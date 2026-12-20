@@ -211,8 +211,12 @@ final class Translations
         return $field->isTranslatable() ? [$field, $value, ''] : [null, null, 'is not translatable'];
     }
 
-    /** @return list<array{field: string, message: string}> */
-    private static function problems(Field $field, string $path, mixed $translation, Site $site): array
+    /**
+     * What is wrong with one Translation of $field, a `{value, source}` at $path.
+     *
+     * @return list<array{field: string, message: string}>
+     */
+    public static function problems(Field $field, string $path, mixed $translation, Site $site): array
     {
         $problems = array_map(static fn (string $message) => ['field' => $path, 'message' => $message], self::shapeProblems($translation));
         if ($problems === [] && $translation instanceof \stdClass && $translation->value !== null) {

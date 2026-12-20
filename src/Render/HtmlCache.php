@@ -7,6 +7,7 @@ namespace Leporello\Render;
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
 use Leporello\Changes\Schedule;
+use Leporello\Content\Ids;
 use Leporello\Content\Pages;
 use Leporello\Http\Htaccess;
 use Leporello\SiteFiles;
@@ -27,6 +28,7 @@ use Leporello\TestHooks;
  *   - adding or removing a Translation can make a Page exist in a language or stop, which changes
  *     the URL links to it take there
  *   - a Page at the top of the URL tree is in the menu on every Page
+ *   - a media file's URL changes with its version, and any Page may show it or its Fields
  *
  * It also keeps the next wake-up: the earliest `publishAt` still ahead, or the earliest date
  * boundary a cached Page compared with (see Dates), whichever comes first. `.htaccess` serves the
@@ -104,6 +106,7 @@ final readonly class HtmlCache
                     $clearAll = $clearAll
                         || in_array($change->field, ['$path', '$page', UrlTree::SLUG], true)
                         || ($change->translates($source) && ($change->before === null || $change->after === null))
+                        || Ids::isMedia($change->page)
                         || !str_contains($pages->pathOf($change->page) ?? '/', '/');
                 }
             }

@@ -1,0 +1,188 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Media;
+
+use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
+use Leporello\Content\Translations;
+use Leporello\ContentError;
+use Leporello\Json;
+use Leporello\Schema\Site;
+use Leporello\SiteFiles;
+
+/**
+ * The media library: `media/<md_ ID>/` per file, holding the bytes of every version it has had and the
+ * `media.json` that names the current one. Bytes are only ever added. A file is in the library while
+ * its `media.json` exists; deleting it removes the record and keeps the bytes for history.
+ *
+ * @phpstan-import-type Version from Upload
+ * @phpstan-type Problem array{file: string, page: string, field?: string, lang?: string, message: string}
+ * @phpstan-type Stale array{file: string, page: string, lang: string, field: string}
+ */
+final readonly class Library
+{
+    /** @param string $folder the Site's `media/` folder */
+    public function __construct(private string $folder, private AtomicFiles $files) {}
+
+    public static function of(SiteFiles $site): self
+    {
+        return new self(dirname($site->content) . '/media', new AtomicFiles("$site->content/.changes/tmp"));
+    }
+
+    public function get(string $id): ?MediaFile
+    {
+        $json = Ids::isMedia($id) ? @file_get_contents($this->record($id)) : false;
+
+        return $json === false ? null : MediaFile::fromJson($json, "media/$id/media.json");
+    }
+
+    /** The URL of the file's current version, or null when no file has the ID. */
+    public function url(string $id): ?string
+    {
+        $file = $this->get($id)?->file();
+
+        return $file === null ? null : "/media/$id/{$file['name']}";
+    }
+
+    /**
+     * Whether the version's bytes are in the file's folder.
+     *
+     * @param Version $version
+     */
+    public function has(string $id, array $version): bool
+    {
+        return Ids::isMedia($id) && is_file("$this->folder/$id/{$version['name']}");
+    }
+
+    /**
+     * Stores a version's bytes in the file's folder, which it creates. Bytes already stored under
+     * the name are the same bytes, so storing twice is a no-op.
+     *
+     * @param Version $version
+     */
+    public function store(string $id, array $version, string $bytes): void
+    {
+        foreach ([$this->folder, "$this->folder/$id"] as $folder) {
+            if (!is_dir($folder) && !mkdir($folder) && !is_dir($folder)) {
+                throw new \RuntimeException("Could not create $folder.");
+            }
+        }
+        $this->files->create("$this->folder/$id/{$version['name']}", $bytes);
+    }
+
+    public function write(MediaFile $file): void
+    {
+        if (!is_dir("$this->folder/$file->id")) {
+            throw new \LogicException("$file->id has no folder: its bytes are stored before its record.");
+        }
+        $this->files->replace($this->record($file->id), $file->toJson());
+    }
+
+    /** Takes the file out of the library. Its bytes stay. */
+    public function remove(string $id): void
+    {
+        if (is_file($this->record($id)) && !unlink($this->record($id))) {
+            throw new \RuntimeException("Could not delete media/$id/media.json.");
+        }
+    }
+
+    /**
+     * The library's part of `leporello check`: every invalid record, value and Translation, and every
+     * Stale translation.
+     *
+     * @return array{list<Problem>, list<Stale>}
+     */
+    public function check(Site $site): array
+    {
+        $problems = [];
+        $stale = [];
+        foreach (glob("$this->folder/*/media.json") ?: [] as $path) {
+            $id = basename(dirname($path));
+            $at = "media/$id/media.json";
+            try {
+                $file = MediaFile::fromJson((string) file_get_contents($path), $at);
+            } catch (ContentError $e) {
+                $problems[] = ['file' => $at, 'page' => $id, 'message' => $e->getMessage()];
+                continue;
+            }
+            $found = match (true) {
+                $file->id !== $id => [['message' => "holds the ID $file->id, but sits in the folder $id"]],
+                !$this->has($id, $file->file()) => [['field' => '$file', 'message' => 'names ' . $file->file()['name'] . ', which is not in the folder']],
+                default => [],
+            };
+            [$valueProblems, $staleHere] = self::problems($file, $site);
+            foreach ([...$found, ...$valueProblems] as $problem) {
+                $problems[] = ['file' => $at, 'page' => $id] + $problem;
+            }
+            foreach ($staleHere as $translation) {
+                $stale[] = ['file' => $at, 'page' => $id] + $translation;
+            }
+        }
+
+        return [$problems, $stale];
+    }
+
+    /**
+     * What is wrong with a record's Field values and Translations, and which Translations are stale.
+     *
+     * @return array{list<array{field?: string, lang?: string, message: string}>, list<array{lang: string, field: string}>}
+     */
+    public static function problems(MediaFile $file, Site $site): array
+    {
+        $fields = MediaFile::fields();
+        $problems = [];
+        foreach ($file->storedFields() as $name => $value) {
+            $field = $fields[$name] ?? null;
+            $found = $field === null ? [['field' => $name, 'message' => self::notAField($name)]] : $field->problems($value, $name, $site);
+            array_push($problems, ...$found);
+        }
+        foreach (array_diff_key($fields, $file->storedFields()) as $name => $field) {
+            $problems[] = ['field' => $name, 'message' => 'is missing; an empty Field is null'];
+        }
+        $stale = [];
+        $languages = $site->translationLanguages();
+        foreach ($file->translations() as $lang => $byField) {
+            if (!in_array($lang, $languages, true) || !$byField instanceof \stdClass) {
+                $problems[] = ['lang' => $lang, 'message' => "the Site does not translate into $lang, or its Translations are not an object by Field"];
+                continue;
+            }
+            foreach (get_object_vars($byField) as $name => $translation) {
+                $name = (string) $name;
+                $field = $fields[$name] ?? null;
+                $found = $field === null ? [['field' => $name, 'message' => self::notAField($name)]] : Translations::problems($field, $name, $translation, $site);
+                foreach ($found as $problem) {
+                    $problems[] = $problem + ['lang' => $lang];
+                }
+                if ($found === [] && $translation instanceof \stdClass && $translation->source !== Translations::source($file->field($name))) {
+                    $stale[] = ['lang' => $lang, 'field' => $name];
+                }
+            }
+        }
+
+        return [$problems, $stale];
+    }
+
+    public static function notAField(string $name): string
+    {
+        return "$name is not a Field of a media file: " . implode(', ', array_keys(MediaFile::fields()));
+    }
+
+    private function record(string $id): string
+    {
+        return "$this->folder/$id/media.json";
+    }
+
+    /** The decoded record a `$media` change compares against, or null when no file has the ID. */
+    public function decoded(string $id): ?\stdClass
+    {
+        $json = Ids::isMedia($id) ? @file_get_contents($this->record($id)) : false;
+        if ($json === false) {
+            return null;
+        }
+        $decoded = Json::decode($json);
+
+        return $decoded instanceof \stdClass ? $decoded : null;
+    }
+}

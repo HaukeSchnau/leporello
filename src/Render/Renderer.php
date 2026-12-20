@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 use Leporello\ContentError;
+use Leporello\Media\Library;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -32,7 +33,7 @@ final readonly class Renderer
         $dump = $this->site->schema()->toDump();
         $templates = (array) ($dump['templates'] ?? []);
         $values = new Values(
-            new Links($tree, $lang),
+            new Links($tree, $lang, Library::of($this->site)),
             array_map(self::fieldTypes(...), (array) ($dump['embeds'] ?? [])),
             "{$this->site->code}/site/embeds",
         );

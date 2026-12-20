@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 use Leporello\Content\Ids;
+use Leporello\Media\Library;
 use Leporello\Schema\Link;
 
 /** Turns a stored link target into the URL a visitor follows, as it is at render time. */
@@ -14,12 +15,14 @@ final readonly class Links
     public function __construct(
         private UrlTree $tree,
         private string $lang,
+        private Library $library,
     ) {}
 
     /**
-     * The URL of $target, or null when it is no allowed target or names no public Page. An external
-     * URL stays as it is. A Page reference becomes the Page's URL in the text's language, or in the
-     * source language when the Page has no Translation into it, so a moved Page keeps its links.
+     * The URL of $target, or null when it is no allowed target or names no public Page or no file in the
+     * library. An external URL stays as it is. A Page reference becomes the Page's URL in the text's
+     * language, or in the source language when the Page has no Translation into it, so a moved Page keeps
+     * its links. A media reference becomes its file's current version, the same in every language.
      */
     public function href(mixed $target): ?string
     {
@@ -31,14 +34,14 @@ final readonly class Links
             return $target;
         }
         [$id, $fragment] = $reference;
-        $url = Ids::isPage($id) ? $this->tree->href($id, $this->lang) : self::media($id);
+        $url = Ids::isPage($id) ? $this->tree->href($id, $this->lang) : $this->media($id);
 
         return $url === null || $fragment === null ? $url : "$url#$fragment";
     }
 
-    /** The media file's folder. Which file in it a visitor gets is for the media library to decide. */
-    public static function media(string $id): string
+    /** The URL of the media file's current version, or null when no file in the library has the ID. */
+    public function media(string $id): ?string
     {
-        return "/media/$id/";
+        return $this->library->url($id);
     }
 }

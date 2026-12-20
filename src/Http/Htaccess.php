@@ -8,8 +8,10 @@ use Leporello\AtomicFiles;
 
 /**
  * The webspace's `.htaccess`, which Leporello owns and rewrites from this template. Its rules run
- * in order: refuse hosts the Site does not allow, serve the HTML cache, and send every other
- * request to PHP. No file is ever served by its own name, so the web root is default-deny.
+ * in order: refuse hosts the Site does not allow, serve media files, serve the HTML cache, and send
+ * every other request to PHP. Only a media file is served by its own name, and only under a name the
+ * library chose with an allowlisted extension, so the web root is default-deny and nothing in
+ * `media/` ever runs.
  */
 final readonly class Htaccess
 {
@@ -46,6 +48,11 @@ final readonly class Htaccess
             RewriteCond %{REQUEST_URI} !/$
             RewriteRule ^ - [R=404,L]
 
+            # A media file of the library, by the name it was stored under, while its record exists.
+            RewriteCond %{DOCUMENT_ROOT}/media/$1/media.json -f
+            RewriteCond %{REQUEST_FILENAME} -f
+            RewriteRule ^media/(md_[0-9A-HJKMNP-TV-Z]{26})/[0-9a-f]{16}\\.(?:jpg|png|webp|pdf)$ - [END]
+
             # The HTML cache: anonymous, cookie-free GETs without a query string.
             $cacheConditions
             RewriteCond %{DOCUMENT_ROOT}/cache%{REQUEST_URI}index.html -f
@@ -55,9 +62,17 @@ final readonly class Htaccess
             RewriteRule ^ index.php [$phpFlags]
 
             AddType "text/html; charset=utf-8" .html
+            AddType image/jpeg .jpg
+            AddType image/png .png
+            AddType image/webp .webp
+            AddType application/pdf .pdf
             <IfModule mod_headers.c>
+            	Header set X-Content-Type-Options "nosniff"
             	<FilesMatch "\\.html$">
             		Header set Cache-Control "no-cache"
+            	</FilesMatch>
+            	<FilesMatch "\\.pdf$">
+            		Header set Content-Disposition "attachment"
             	</FilesMatch>
             </IfModule>
 
