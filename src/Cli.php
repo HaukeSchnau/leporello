@@ -25,6 +25,7 @@ final class Cli
           build          write the Schema dump to build/schema.json
           check          build, then report every problem in the Site
           publish <id>   Publish the pending Change set <id>
+          due            Publish every scheduled Change set whose time has come
           adopt          record hand edits to page.json as a Change set by sync
           --version      print the version
 
@@ -44,6 +45,7 @@ final class Cli
                 $arguments === ['build'] => self::build($site, $site->schema()),
                 $arguments === ['check'] => self::check($site),
                 $arguments === ['adopt'] => self::adopt($site),
+                $arguments === ['due'] => self::due($site),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
                 default => throw new UsageError(),
@@ -115,6 +117,15 @@ final class Cli
         $answer = self::publisher($site, $site->schema())($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function due(SiteFiles $site): array
+    {
+        $due = self::publisher($site, $site->schema())->due();
+        $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
+
+        return [$failed === [] ? 0 : 1, $due];
     }
 
     private static function publisher(SiteFiles $site, Site $schema): Publish

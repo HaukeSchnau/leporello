@@ -79,15 +79,18 @@ final readonly class ChangeLog
     }
 
     /**
-     * Seq, Change set ID and changes of the entry for $seq, or null when it is not JSON. Only a
-     * create by `fopen` that died mid-write leaves such a file, and only at the head.
-     *
-     * @return ?array{int, string, list<FieldChange>}
+     * The Change set that went live as $seq, or null when its entry is not JSON. Only a create by
+     * `fopen` that died mid-write leaves such a file, and only at the head.
      */
-    public function entry(int $seq): ?array
+    public function changeSet(int $seq): ?ChangeSet
     {
+        $file = self::file($seq);
+        $json = file_get_contents("$this->folder/$file");
+        if ($json === false) {
+            throw new ContentError("The log entry $file cannot be read.");
+        }
         try {
-            return $this->changes(self::file($seq));
+            return ChangeSet::fromLogEntry($json, "log/$file");
         } catch (\JsonException) {
             return null;
         }
