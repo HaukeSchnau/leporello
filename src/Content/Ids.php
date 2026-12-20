@@ -14,6 +14,11 @@ final class Ids
         return preg_match('/\Apg_' . self::ULID . '\z/', $id) === 1;
     }
 
+    public static function isMedia(string $id): bool
+    {
+        return preg_match('/\Amd_' . self::ULID . '\z/', $id) === 1;
+    }
+
     /** A Change set, or the scheduled revert of one. */
     public static function isChangeSet(string $id): bool
     {

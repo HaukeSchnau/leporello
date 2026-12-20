@@ -70,7 +70,7 @@ final class Pages
     /** @return array<string, string> page ID => path */
     public function paths(): array
     {
-        return $this->paths ??= $this->scan('');
+        return $this->paths ??= $this->scan();
     }
 
     /** Whether anything at all sits at $path, a Page or not. */
@@ -106,19 +106,31 @@ final class Pages
         $this->paths = null;
     }
 
-    /** @return array<string, string> */
-    private function scan(string $path): array
+    /** @return list<string> the path of every page.json under $folder, in URL-tree order */
+    public static function files(string $folder): array
+    {
+        $files = [];
+        foreach (scandir($folder) ?: [] as $entry) {
+            $path = "$folder/$entry";
+            if ($entry === 'page.json') {
+                $files[] = $path;
+            } elseif ($entry[0] !== '.' && is_dir($path)) {
+                array_push($files, ...self::files($path));
+            }
+        }
+
+        return $files;
+    }
+
+    /** @return array<string, string> page ID => path; of two Pages with one ID, the first in URL-tree order wins */
+    private function scan(): array
     {
         $paths = [];
-        foreach (scandir($path === '' ? $this->root : "$this->root/$path") ?: [] as $entry) {
-            $child = $path === '' ? $entry : "$path/$entry";
-            if ($entry[0] === '.' || !is_dir("$this->root/$child")) {
-                continue;
+        foreach (self::files($this->root) as $file) {
+            $path = substr(dirname($file), strlen($this->root) + 1);
+            if ($path !== '') {
+                $paths[Page::fromJson($this->read($path), "$path/page.json")->id] ??= $path;
             }
-            if (is_file("$this->root/$child/page.json")) {
-                $paths[Page::fromJson($this->read($child), "$child/page.json")->id] = $child;
-            }
-            $paths += $this->scan($child);
         }
 
         return $paths;

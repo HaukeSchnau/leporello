@@ -128,7 +128,8 @@
             find bin src tests webspace -type f \( -name '*.php' -o -path bin/leporello \) -print0 \
               | xargs -0 -n1 php -l
           '';
-          phpstan = check "phpstan" floor "php vendor/phpstan/phpstan/phpstan analyse --no-progress";
+          # PHP's default 128 MB is too little for a PHPStan worker at level max once the code base grows.
+          phpstan = check "phpstan" floor "php vendor/phpstan/phpstan/phpstan analyse --no-progress --memory-limit=512M";
           phpunit-php83 = check "phpunit-php83" pkgs.php83 "php vendor/phpunit/phpunit/phpunit";
           phpunit-php86 = check "phpunit-php86" pkgs.php86 "php vendor/phpunit/phpunit/phpunit";
           stemmers-generated = stemmers.check src;

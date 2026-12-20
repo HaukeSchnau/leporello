@@ -13,7 +13,7 @@ final class PageChangeTest extends TestCase
     use FixtureSite;
 
     private const string TERMINE = 'pg_01JFQ9TERM0000000000000000';
-    private const string KURS = 'pg_01JFQ9KVRS0000000000000000';
+    private const string KURS = 'pg_01JFQ9BR0T0000000000000000';
     private const string KONTAKT = 'pg_01JFQ9K0NTAKT0000000000000';
     private const string NEW = 'pg_01JFQ9NEW00000000000000000';
     private const string FIRST = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
@@ -156,6 +156,27 @@ final class PageChangeTest extends TestCase
             ['result' => 'conflicted', 'id' => self::SECOND, 'conflicts' => [['page' => self::KONTAKT, 'field' => 'title', 'now' => null, 'reason' => 'noPage']]],
             self::decode($stdout),
         );
+    }
+
+    public function testCreatingAPageWithAnInvalidFieldIsRefusedAndNothingApplies(): void
+    {
+        $original = $this->tree();
+        $changes = $this->create();
+        $page = json_decode(self::NEW_PAGE_JSON);
+        self::assertInstanceOf(\stdClass::class, $page);
+        self::assertInstanceOf(\stdClass::class, $page->fields);
+        $page->fields->title = null;
+        $changes[1]['after'] = $page;
+        $this->writeChangeSet(self::FIRST, $changes);
+
+        [$exitCode, $stdout] = $this->leporello(['publish', self::FIRST]);
+
+        self::assertSame(1, $exitCode);
+        $answer = self::decode($stdout);
+        self::assertSame('invalid', $answer['result']);
+        self::assertIsArray($answer['problems']);
+        self::assertSame(['page' => self::NEW, 'field' => 'title'], array_intersect_key((array) $answer['problems'][0], ['page' => 0, 'field' => 0]));
+        self::assertSame($original, $this->tree());
     }
 
     public function testAPathOutsideTheUrlTreeIsRefused(): void

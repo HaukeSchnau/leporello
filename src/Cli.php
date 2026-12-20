@@ -10,6 +10,7 @@ use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
 use Leporello\Schema\SchemaError;
+use Leporello\Schema\Site;
 
 /** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
 final class Cli
@@ -20,7 +21,7 @@ final class Cli
         Usage: leporello <command>
 
           build          write the Schema dump to build/schema.json
-          check          report problems in the Site, such as hand edits the log does not know
+          check          build, then report every problem in the Site
           publish <id>   Publish the pending Change set <id>
           adopt          record hand edits to page.json as a Change set by sync
           --version      print the version
@@ -38,7 +39,7 @@ final class Cli
             $site = SiteFiles::at((string) getcwd());
             [$exitCode, $output] = match (true) {
                 $arguments === ['--version'] => [0, null],
-                $arguments === ['build'] => self::build($site),
+                $arguments === ['build'] => self::build($site, $site->schema()),
                 $arguments === ['check'] => self::check($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -61,9 +62,9 @@ final class Cli
     }
 
     /** @return array{int, array<string, string>} */
-    private static function build(SiteFiles $site): array
+    private static function build(SiteFiles $site, Site $schema): array
     {
-        $dump = Json::encode($site->schema()->toDump());
+        $dump = Json::encode($schema->toDump());
         $build = "$site->code/build";
         if (!is_dir($build) && !mkdir($build) && !is_dir($build)) {
             throw new \RuntimeException('Could not create build/.');
@@ -74,16 +75,26 @@ final class Cli
     }
 
     /**
-     * Each kind of problem under its own key. The command fails when any list is non-empty.
+     * Builds the dump, then lists each kind of problem under its own key. The command fails when
+     * any list is non-empty, and a kind that could not be checked is left out.
      *
      * @return array{int, array<string, list<mixed>>}
      */
     private static function check(SiteFiles $site): array
     {
-        $problems = [
-            'drift' => (new Drift($site->content, $site->schema()->sourceLanguage()))->find(),
-            'clockReads' => ClockReads::in($site->code),
-        ];
+        $schema = $site->schema();
+        self::build($site, $schema);
+        $problems = ['content' => (new Check($site->content, $schema))()];
+        try {
+            $problems['drift'] = (new Drift($site->content, $schema->sourceLanguage()))->find();
+        } catch (ContentError $e) {
+            // Drift reads every page.json strictly. A Page the content list already names as broken
+            // must not hide that list behind a bare error.
+            if ($problems['content'] === []) {
+                throw $e;
+            }
+        }
+        $problems['clockReads'] = ClockReads::in($site->code);
 
         return [array_filter($problems) === [] ? 0 : 1, $problems];
     }
@@ -97,7 +108,7 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function publish(SiteFiles $site, string $id): array
     {
-        $answer = (new Publish($site->content, $site->schema()->sourceLanguage()))($id);
+        $answer = (new Publish($site->content, $site->schema()))($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
     }

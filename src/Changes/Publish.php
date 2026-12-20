@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Schema\Site;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
@@ -17,6 +19,7 @@ use Leporello\Json;
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
+ *     |array{result: 'invalid', id: string, problems: list<array{page: string, field: string, message: string}>}
  */
 final readonly class Publish
 {
@@ -26,7 +29,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private string $sourceLanguage)
+    public function __construct(string $content, private Site $schema)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -60,7 +63,13 @@ final readonly class Publish
         }
         $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
 
-        $conflicts = $this->conflicts($changeSet->changes);
+        $tree = TreeChanges::of($changeSet->changes);
+        $problems = $this->problems($changeSet->changes, $tree);
+        // An invalid set is left as it is, so its author can fix it and publish again.
+        if ($problems !== []) {
+            return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
+        }
+        $conflicts = $this->conflicts($changeSet->changes, $tree);
         if ($conflicts !== []) {
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
 
@@ -99,27 +108,63 @@ final readonly class Publish
      * @param list<FieldChange> $changes
      * @return list<Conflict>
      */
-    private function conflicts(array $changes): array
+    private function conflicts(array $changes, TreeChanges $tree): array
     {
-        $tree = TreeChanges::of($changes);
         $conflicts = [];
         foreach ($changes as $change) {
             if ($change->field !== '$page' && $change->field !== '$path') {
-                if ($tree->createsOrDeletes($change->page)) {
-                    throw new ContentError("{$change->page} {$change->field}: a Change set that creates or deletes a Page changes no Field of it.");
-                }
                 if ($this->pages->pathOf($change->page) === null) {
                     $conflicts[] = ['page' => $change->page, 'field' => $change->field, 'now' => null, 'reason' => 'noPage'];
                     continue;
                 }
             }
-            $now = $this->pages->value($change, $this->sourceLanguage);
+            $now = $this->pages->value($change, $this->schema->sourceLanguage());
             if (!Json::equal($now, $change->before)) {
                 $conflicts[] = ['page' => $change->page, 'field' => $change->field, 'now' => $now];
             }
         }
 
         return $conflicts === [] ? $tree->conflicts($this->pages) : $conflicts;
+    }
+
+    /**
+     * What is wrong with the values the changes set: each Field against its Template, and every Field of a
+     * Page that a `$page` change creates.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<array{page: string, field: string, message: string}>
+     */
+    private function problems(array $changes, TreeChanges $tree): array
+    {
+        $problems = [];
+        foreach ($changes as $change) {
+            if ($change->field === '$path' || ($change->field === '$page' && $change->after === null)) {
+                continue;
+            }
+            if ($change->field !== '$page' && $tree->createsOrDeletes($change->page)) {
+                throw new ContentError("{$change->page} {$change->field}: a Change set that creates or deletes a Page changes no Field of it.");
+            }
+            $page = match (true) {
+                $change->field === '$page' => Page::fromDecoded($change->after, "$change->page \$page"),
+                $this->pages->pathOf($change->page) === null => null,
+                default => $this->pages->get($change->page),
+            };
+            if ($page === null) {
+                // A Field change on a missing Page is a conflict, not a problem.
+                continue;
+            }
+            $template = $this->schema->template($page->template);
+            $found = match (true) {
+                $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare"]],
+                $change->field === '$page' => $template->pageProblems($page->fields()),
+                default => array_map(static fn (string $message) => ['field' => $change->field, 'message' => $message], $template->problems($change->field, $change->after)),
+            };
+            foreach ($found as $problem) {
+                $problems[] = ['page' => $change->page] + $problem;
+            }
+        }
+
+        return $problems;
     }
 
     /**
