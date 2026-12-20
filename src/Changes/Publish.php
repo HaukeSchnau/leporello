@@ -56,17 +56,13 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        return $this->hold(function () use ($id): array {
-            $answer = $this->locked($id);
-            $this->cache?->refresh();
-
-            return $answer;
-        });
+        return $this->hold(fn (): array => $this->locked($id));
     }
 
     /**
-     * Runs $work under the Site lock, once the head is finished and old temp files are gone. Every
-     * writer of `page.json`, the log or an existing pending file goes through here.
+     * Runs $work under the Site lock, once the head is finished and old temp files are gone, and
+     * brings the HTML cache up to the log's head after it. Every writer of `page.json`, the log or an
+     * existing pending file goes through here.
      *
      * @template T
      * @param \Closure(): T $work
@@ -77,8 +73,10 @@ final readonly class Publish
         return $this->lock->hold(function () use ($work): mixed {
             $this->files->deleteOldTemps();
             $this->recover();
+            $result = $work();
+            $this->cache?->refresh();
 
-            return $work();
+            return $result;
         });
     }
 
@@ -92,7 +90,10 @@ final readonly class Publish
 
             return $seq === null ? ['result' => 'missing', 'id' => $id] : ['result' => 'already', 'id' => $id, 'seq' => $seq];
         }
-        $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
+        $changeSet = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+        if ($changeSet->status === 'rejected') {
+            throw new ContentError("pending/$id.json is rejected, and a rejected Change set never goes live.");
+        }
 
         $tree = TreeChanges::of($changeSet->changes);
         $problems = $this->problems($changeSet->changes, $tree);
@@ -105,6 +106,11 @@ final readonly class Publish
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
 
             return ['result' => 'conflicted', 'id' => $id, 'conflicts' => $conflicts];
+        }
+        // A conflicted set that still conflicts gets its conflicts brought up to date above. Once it
+        // no longer does, it still waits for a person to approve it again.
+        if ($changeSet->status === 'conflicted') {
+            throw new ContentError("pending/$id.json is conflicted: a person resolves each conflict and approves it again before it can go live.");
         }
         $problems = $this->valueProblems($changeSet->changes);
         if ($problems !== []) {

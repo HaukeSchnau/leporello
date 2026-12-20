@@ -210,6 +210,21 @@ final class CacheTest extends TestCase
         self::assertSame('cache/index.html', $this->lastServed(), 'Publish re-renders the Pages it touched.');
     }
 
+    public function testAfterAdoptTheNextGetShowsTheHandEditStraightFromTheCache(): void
+    {
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [self::title(self::HOME, self::HOME_TITLE, 'Frisch aus dem Ofen')]);
+        $this->get('/');
+        self::assertSame('cache/index.html', $this->lastServed());
+        $this->plant('content/home/page.json', str_replace('Frisch aus dem Ofen', 'Von Hand gebacken', $this->read('content/home/page.json')));
+
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+        self::assertSame(0, $exitCode, $stdout);
+        $response = $this->get('/');
+
+        self::assertStringContainsString('<h1 data-field="title">Von Hand gebacken</h1>', $response['body']);
+        self::assertSame('cache/index.html', $this->lastServed(), 'adopt re-renders the Pages it recorded.');
+    }
+
     public function testAPublishThatMovesOrDeletesPagesTakesTheirOldPathsOutOfTheCache(): void
     {
         // The fixture has no template for its Termin yet; its title is enough here.
