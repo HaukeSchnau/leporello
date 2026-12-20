@@ -262,6 +262,30 @@ final class TranslationsTest extends TestCase
         $this->assertCheckIsClean();
     }
 
+    public function testATranslationAddedAndRemovedAfterAPageWasCreatedIsNoDrift(): void
+    {
+        $new = 'pg_01JFQ9NEW00000000000000000';
+        $page = ['format' => 1, 'id' => $new, 'template' => 'seite', 'status' => 'draft', 'fields' => ['title' => 'Öffnungszeiten']];
+        $this->writePending(self::FIRST, [[$new, '$path', null, null, 'oeffnungszeiten'], [$new, '$page', null, null, $page]]);
+        $this->leporello(['publish', self::FIRST]);
+        $english = ['value' => 'Opening hours', 'source' => self::source('Öffnungszeiten')];
+        $this->writePending(self::SECOND, [[$new, 'title', 'en', null, $english]]);
+
+        [$exitCode, $stdout] = $this->leporello(['publish', self::SECOND]);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(['en' => ['title' => $english]], $this->translations('content/oeffnungszeiten/page.json'));
+        $this->assertCheckIsClean();
+
+        $third = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B';
+        $this->writePending($third, [[$new, 'title', 'en', $english, null]]);
+        [$exitCode, $stdout] = $this->leporello(['publish', $third]);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame([], $this->translations('content/oeffnungszeiten/page.json'));
+        $this->assertCheckIsClean();
+    }
+
     public function testAGermanOnlySiteThatAddsEnglishValidatesWithoutAnyContentChange(): void
     {
         $schema = $this->read('site/schema.php');

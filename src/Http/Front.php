@@ -50,10 +50,14 @@ final class Front
             return (new PanelApi($site))->answer(Request::fromGlobals($path));
         }
         $query = self::server('QUERY_STRING');
+        $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
         $renderer = new Renderer($site);
 
+        if ($path === '/sitemap.xml') {
+            return [200, $renderer->sitemap(), ['Content-Type' => 'application/xml; charset=utf-8']];
+        }
         if (!str_ends_with($path, '/') && $renderer->has("$path/")) {
-            return [301, self::statusPage('Moved Permanently'), ['Location' => "$path/" . ($query === '' ? '' : "?$query")]];
+            return [301, self::statusPage('Moved Permanently'), ['Location' => $withQuery("$path/")]];
         }
 
         $cache = HtmlCache::of($site);
@@ -76,7 +80,13 @@ final class Front
             $html = $renderer->render($path);
         }
 
-        return $html === null ? [404, self::statusPage('Not Found'), []] : [200, $html, []];
+        if ($html !== null) {
+            return [200, $html, []];
+        }
+        // Found, not Moved Permanently: the Translation may come, and browsers keep a 301 for good.
+        $location = $renderer->redirect($path);
+
+        return $location === null ? [404, self::statusPage('Not Found'), []] : [302, self::statusPage('Found'), ['Location' => $withQuery($location)]];
     }
 
     /** The request's host name in lower case, without its port. */

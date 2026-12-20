@@ -62,6 +62,14 @@ final readonly class Page
         return $this->fields->{$name} ?? null;
     }
 
+    /** A Field's value in $lang: its Translation's value, or the source value when it has none. Null is the source language. */
+    public function fieldIn(string $name, ?string $lang): mixed
+    {
+        $translation = $lang === null ? null : $this->translation($lang, $name);
+
+        return $translation instanceof \stdClass && property_exists($translation, 'value') ? $translation->value : $this->field($name);
+    }
+
     /** @return array<string, mixed> every stored Field value by name, `null` for an empty one */
     public function fields(): array
     {

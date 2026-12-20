@@ -12,6 +12,7 @@ use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
@@ -58,12 +59,7 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        return $this->hold(function () use ($id): array {
-            $answer = $this->locked($id);
-            $this->cache?->refresh();
-
-            return $answer;
-        });
+        return $this->hold(fn (): array => $this->locked($id));
     }
 
     /**
@@ -88,7 +84,6 @@ final readonly class Publish
                     $applied[] = $this->locked($next[2]);
                 }
             } while ($next !== false);
-            $this->cache?->refresh();
             $ahead = array_filter($this->scheduled(), static fn (array $set) => $set[0] > $now);
 
             return ['applied' => $applied, 'nextPublishAt' => reset($ahead)[1] ?? null];
@@ -106,7 +101,7 @@ final readonly class Publish
         $scheduled = [];
         foreach (glob("$this->changes/pending/*.json") ?: [] as $file) {
             try {
-                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file));
+                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file), $this->schema->sourceLanguage());
             } catch (ContentError) {
                 continue;
             }
@@ -131,8 +126,9 @@ final readonly class Publish
     }
 
     /**
-     * Runs $work under the Site lock, once the head is finished and old temp files are gone. Every
-     * writer of `page.json`, the log or an existing pending file goes through here.
+     * Runs $work under the Site lock, once the head is finished and old temp files are gone, and
+     * brings the HTML cache up to the log's head after it. Every writer of `page.json`, the log or an
+     * existing pending file goes through here.
      *
      * @template T
      * @param \Closure(): T $work
@@ -143,8 +139,10 @@ final readonly class Publish
         return $this->lock->hold(function () use ($work): mixed {
             $this->files->deleteOldTemps();
             $this->recover();
+            $result = $work();
+            $this->cache?->refresh();
 
-            return $work();
+            return $result;
         });
     }
 
@@ -158,7 +156,10 @@ final readonly class Publish
 
             return $seq === null ? ['result' => 'missing', 'id' => $id] : ['result' => 'already', 'id' => $id, 'seq' => $seq];
         }
-        $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
+        $changeSet = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+        if ($changeSet->status === 'rejected') {
+            throw new ContentError("pending/$id.json is rejected, and a rejected Change set never goes live.");
+        }
 
         $tree = TreeChanges::of($changeSet->changes);
         $problems = $this->problems($changeSet->changes, $tree);
@@ -171,6 +172,11 @@ final readonly class Publish
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
 
             return ['result' => 'conflicted', 'id' => $id, 'conflicts' => $conflicts];
+        }
+        // A conflicted set that still conflicts gets its conflicts brought up to date above. Once it
+        // no longer does, it still waits for a person to approve it again.
+        if ($changeSet->status === 'conflicted') {
+            throw new ContentError("pending/$id.json is conflicted: a person resolves each conflict and approves it again before it can go live.");
         }
         // A revert puts back the bytes it undoes, a stale Translation's `source` included.
         if ($changeSet->reverts() === null) {
@@ -260,7 +266,14 @@ final readonly class Publish
     {
         $problems = [];
         foreach ($changes as $change) {
-            if ($change->field === '$path' || ($change->field === '$page' && $change->after === null)) {
+            if ($change->field === '$path') {
+                $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->translationLanguages()) : null;
+                if ($unreachable !== null) {
+                    $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable];
+                }
+                continue;
+            }
+            if ($change->field === '$page' && $change->after === null) {
                 continue;
             }
             if ($change->field !== '$page' && $tree->createsOrDeletes($change->page)) {
@@ -437,14 +450,15 @@ final readonly class Publish
     /**
      * Pages are created, moved and deleted first, then Fields change in path order. Each step is
      * idempotent: a value equal to `after` is done, and any other gets `after`. A Page's cached HTML
-     * goes before its file changes, and a Page that moves or goes takes the cache below it along.
+     * goes before its file changes, and a Page that moves, goes or changes a slug takes the cache
+     * below it along.
      *
      * @param list<FieldChange> $changes
      */
     private function apply(array $changes): void
     {
         foreach ($changes as $change) {
-            $tree = $change->field === '$page' || $change->field === '$path' ? $this->pages->pathOf($change->page) : null;
+            $tree = in_array($change->field, ['$page', '$path', UrlTree::SLUG], true) ? $this->pages->pathOf($change->page) : null;
             if ($tree !== null) {
                 $this->cache?->forgetTree($tree);
             }

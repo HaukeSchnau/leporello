@@ -114,7 +114,29 @@ final class DriftTest extends TestCase
         self::assertSame($before, $this->snapshot());
     }
 
+    public function testAFieldEditAfterAPageWasCreatedIsNoDrift(): void
+    {
+        $created = 'pg_01JFQ9NE000000000000000000';
+        $page = ['format' => 1, 'id' => $created, 'template' => 'seite', 'status' => 'draft', 'fields' => ['title' => 'Neu']];
+        $this->publishChanges(self::FIRST, [
+            ['page' => $created, 'field' => '$path', 'before' => null, 'after' => 'neu'],
+            ['page' => $created, 'field' => '$page', 'before' => null, 'after' => $page],
+        ]);
+        $this->publishChanges(self::SECOND, [['page' => $created, 'field' => 'title', 'lang' => 'de', 'before' => 'Neu', 'after' => 'Ganz neu']]);
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame([], self::decode($stdout)['drift']);
+        self::assertSame(0, $exitCode);
+    }
+
     private function publish(string $id, string $before, string $after): void
+    {
+        $this->publishChanges($id, [['page' => self::PAGE, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after]]);
+    }
+
+    /** @param list<array<string, mixed>> $changes */
+    private function publishChanges(string $id, array $changes): void
     {
         @mkdir($this->site . '/content/.changes/pending');
         file_put_contents($this->site . "/content/.changes/pending/$id.json", json_encode([
@@ -122,7 +144,7 @@ final class DriftTest extends TestCase
             'status' => 'editing',
             'format' => 1,
             'author' => 'user:anna',
-            'changes' => [['page' => self::PAGE, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after]],
+            'changes' => $changes,
         ], JSON_THROW_ON_ERROR));
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);
         self::assertSame(0, $exitCode, $stdout);
