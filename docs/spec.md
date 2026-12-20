@@ -275,7 +275,7 @@ return Site::make()
 	);
 ```
 
-The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes`, `embeds` and `templates`. Each Field entry carries `name`, `type`, `label` and its rules.
+The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes`, `embeds`, `fieldTypes` and `templates`. A custom Field type appears under `fieldTypes` as `{label, shape}`, where `shape` is a JSON Schema subset (`type`, `title`, `description`; strings with `minLength`, `maxLength`, `pattern`, `enum`; numbers with `minimum`, `maximum`; objects with `properties`, `required`, `additionalProperties`; lists with `items`, `minItems`, `maxItems`). Its PHP validation runs only on values that fit the shape. Each Field entry carries `name`, `type`, `label` and its rules.
 
 Sections, list items and Embeds share one shape in Content: an ID plus `fields`. A Section is `{id, type, variant, tone, hidden?, fields}`. A list item is `{id, fields}`. An Embed is a rich-text node `{"type": "embed", "attrs": {"id", "type", "fields"}}`. An empty sections Field or list is `null`.
 
