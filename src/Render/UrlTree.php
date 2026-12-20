@@ -5,8 +5,6 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 use Leporello\Content\Page;
-use Leporello\Content\Pages;
-use Leporello\ContentError;
 use Leporello\SiteFiles;
 
 /**
@@ -45,34 +43,15 @@ final readonly class UrlTree
     {
         $schema = $site->schema();
         $languages = [$schema->sourceLanguage(), ...$schema->translationLanguages()];
-        $pages = [];
-        foreach (Pages::files($site->content) as $file) {
-            $tree = substr(dirname($file), strlen($site->content) + 1);
-            if ($tree === '' || self::unreachable($tree, $schema->translationLanguages()) !== null) {
-                continue;
-            }
-            try {
-                $pages[$tree] = Page::fromJson((string) file_get_contents($file), "content/$tree/page.json");
-            } catch (ContentError) {
-                // `check` reports it. One broken file must not take every other Page down with it.
-                continue;
-            }
-        }
-        ksort($pages, SORT_STRING);
+        $pages = UrlState::pagesIn($site->content, $schema->translationLanguages());
+        $urls = UrlState::fromPages($pages, $languages)->urls();
 
         $withUrls = [];
         $routes = [];
         foreach ($pages as $tree => $page) {
-            $urls = [];
-            foreach ($languages as $i => $lang) {
-                $translations = $page->translations()[$lang] ?? null;
-                if ($i === 0 || ($translations instanceof \stdClass && get_object_vars($translations) !== [])) {
-                    $urls[$lang] = self::url($tree, $i === 0 ? null : $lang, $pages);
-                }
-            }
-            $withUrls[$tree] = [$page, $urls];
-            foreach ($page->status === 'draft' ? [] : $urls as $lang => $url) {
-                // Of two Pages with one URL, the first in path order wins.
+            $withUrls[$tree] = [$page, $urls[$tree]];
+            foreach ($page->status === 'draft' ? [] : $urls[$tree] as $lang => $url) {
+                // Of two Pages with one URL, the first in path order wins. Publish refuses a second one, and `check` reports it.
                 $routes[$url] ??= [$tree, $lang];
             }
         }
@@ -149,6 +128,22 @@ final readonly class UrlTree
     }
 
     /**
+     * The Page with this ID that a URL may reach, public or not, and its URL in each language it exists in.
+     *
+     * @return array{Page, array<string, string>}|null
+     */
+    public function byId(string $id): ?array
+    {
+        foreach ($this->pages as $found) {
+            if ($found[0]->id === $id) {
+                return $found;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * The Page's URL in each language it exists in, public or not.
      *
      * @return array<string, string> language => URL
@@ -205,32 +200,5 @@ final readonly class UrlTree
     public function live(): array
     {
         return array_keys($this->routes);
-    }
-
-    /**
-     * The Page's URL in a language: in the source language its path, elsewhere each segment's slug
-     * Translation into the language, or the segment itself.
-     *
-     * @param array<string, Page> $pages by path in `content/`
-     */
-    private static function url(string $tree, ?string $lang, array $pages): string
-    {
-        if ($tree === 'home') {
-            return $lang === null ? '/' : "/$lang/";
-        }
-        $folders = explode('/', $tree);
-        $segments = $folders;
-        if ($lang !== null) {
-            foreach (array_keys($folders) as $i) {
-                $slug = $pages[implode('/', array_slice($folders, 0, $i + 1))] ?? null;
-                $slug = $slug?->translation($lang, self::SLUG);
-                $slug = $slug instanceof \stdClass ? $slug->value ?? null : null;
-                if (is_string($slug) && preg_match(self::SEGMENT, $slug) === 1) {
-                    $segments[$i] = $slug;
-                }
-            }
-        }
-
-        return ($lang === null ? '' : "/$lang") . '/' . implode('/', $segments) . '/';
     }
 }

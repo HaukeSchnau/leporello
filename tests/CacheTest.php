@@ -261,10 +261,14 @@ final class CacheTest extends TestCase
         ]);
         self::assertSame(0, $exitCode, $stdout);
 
-        self::assertSame(404, $this->get('/termine/')['status']);
-        self::assertSame(404, $this->get('/termine/brotbackkurs/')['status'], 'A moved Page takes the Pages below it along.');
+        // PHP answers each old path, with a redirect or Gone, so none of them is served from the cache.
+        self::assertSame(301, $this->get('/termine/')['status']);
+        self::assertSame('index.php', $this->lastServed());
+        self::assertSame(301, $this->get('/termine/brotbackkurs/')['status']);
+        self::assertSame('index.php', $this->lastServed(), 'A moved Page takes the Pages below it along.');
         self::assertStringContainsString('<h1 data-field="title">Brotbackkurs</h1>', $this->get('/veranstaltungen/brotbackkurs/')['body']);
-        self::assertSame(404, $this->get('/kontakt/')['status']);
+        self::assertSame(410, $this->get('/kontakt/')['status']);
+        self::assertSame('index.php', $this->lastServed());
         self::assertStringContainsString('<h1 data-field="title">Termine</h1>', $this->get('/veranstaltungen/')['body']);
         self::assertSame('cache/veranstaltungen/index.html', $this->lastServed(), 'Publish re-renders a moved Page at its new path.');
     }
@@ -306,7 +310,8 @@ final class CacheTest extends TestCase
             ['before' => $retitled, 'after' => null] + $title,
         ]);
         self::assertSame(0, $exitCode, $stdout);
-        self::assertSame(404, $this->get('/en/events/')['status'], 'A Page without English has no English page in the cache.');
+        self::assertSame(302, $this->get('/en/events/')['status']);
+        self::assertSame('index.php', $this->lastServed(), 'A Page without English has no English page in the cache.');
         $redirect = $this->get('/en/termine/');
         self::assertSame(302, $redirect['status']);
         self::assertSame('/termine/', $redirect['headers']['location']);
