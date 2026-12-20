@@ -29,7 +29,7 @@ final class BuildTest extends TestCase
         self::assertSame(1, $dump['format']);
         self::assertSame('de', $dump['sourceLanguage']);
         self::assertSame(['de', 'en'], $dump['languages']);
-        self::assertSame(['seite', 'termin', 'abschnitte', 'angebot'], array_keys(self::array($dump['templates'])));
+        self::assertSame(['seite', 'termin', 'abschnitte', 'angebot', 'artikel'], array_keys(self::array($dump['templates'])));
     }
 
     public function testTheDumpCarriesEveryRuleOfEachCoreFieldType(): void
@@ -130,6 +130,27 @@ final class BuildTest extends TestCase
                 'fields' => [
                     ['name' => 'text', 'type' => 'text', 'label' => 'Text', 'required' => true, 'translatable' => true],
                     ['name' => 'ziel', 'type' => 'link', 'label' => 'Mehr dazu'],
+                ],
+            ],
+            'bild' => [
+                'label' => 'Bild',
+                'fields' => [
+                    ['name' => 'bild', 'type' => 'image', 'label' => 'Bild', 'required' => true],
+                    ['name' => 'alt', 'type' => 'text', 'label' => 'Alternativtext', 'required' => true, 'translatable' => true],
+                ],
+            ],
+            'knopf' => [
+                'label' => 'Knopf',
+                'fields' => [
+                    ['name' => 'text', 'type' => 'text', 'label' => 'Beschriftung', 'required' => true, 'translatable' => true],
+                    ['name' => 'ziel', 'type' => 'link', 'label' => 'Führt zu', 'required' => true],
+                ],
+            ],
+            'download' => [
+                'label' => 'Download',
+                'fields' => [
+                    ['name' => 'text', 'type' => 'text', 'label' => 'Beschriftung', 'required' => true, 'translatable' => true],
+                    ['name' => 'datei', 'type' => 'link', 'label' => 'Datei', 'required' => true],
                 ],
             ],
         ], $dump['embeds']);

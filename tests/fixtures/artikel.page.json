@@ -1,0 +1,267 @@
+{
+    "format": 1,
+    "id": "pg_01JFQ9NEWS0000000000000000",
+    "template": "artikel",
+    "status": "listed",
+    "fields": {
+        "title": "Neu in der Backstube",
+        "text": {
+            "type": "doc",
+            "content": [
+                {
+                    "type": "heading",
+                    "attrs": {
+                        "level": 2
+                    },
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Dinkelbrot"
+                        }
+                    ]
+                },
+                {
+                    "type": "paragraph",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Ab Montag "
+                        },
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "bold"
+                                }
+                            ],
+                            "text": "frisch"
+                        },
+                        {
+                            "type": "text",
+                            "text": " und "
+                        },
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "italic"
+                                }
+                            ],
+                            "text": "warm"
+                        },
+                        {
+                            "type": "text",
+                            "text": ", "
+                        },
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "bold"
+                                },
+                                {
+                                    "type": "italic"
+                                }
+                            ],
+                            "text": "jeden Tag"
+                        },
+                        {
+                            "type": "text",
+                            "text": ". "
+                        },
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "link",
+                                    "attrs": {
+                                        "href": "https://example.org/dinkel?sorte=1&gross=ja"
+                                    }
+                                }
+                            ],
+                            "text": "Mehr"
+                        }
+                    ]
+                },
+                {
+                    "type": "heading",
+                    "attrs": {
+                        "level": 3
+                    },
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Sorten"
+                        }
+                    ]
+                },
+                {
+                    "type": "bulletList",
+                    "content": [
+                        {
+                            "type": "listItem",
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": "Dinkel"
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "listItem",
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": "Roggen"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "orderedList",
+                    "attrs": {
+                        "start": 3
+                    },
+                    "content": [
+                        {
+                            "type": "listItem",
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": "Teig"
+                                        }
+                                    ]
+                                }
+                            ]
+                        },
+                        {
+                            "type": "listItem",
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": "Ofen"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                {
+                    "type": "embed",
+                    "attrs": {
+                        "id": "em_01JFQC00000000000000000001",
+                        "type": "hinweis",
+                        "fields": {
+                            "text": "Montags geschlossen",
+                            "ziel": "pg_01JFQ9H0ME0000000000000000"
+                        }
+                    }
+                },
+                {
+                    "type": "embed",
+                    "attrs": {
+                        "id": "em_01JFQC00000000000000000002",
+                        "type": "bild",
+                        "fields": {
+                            "bild": "md_01JFQB00000000000000000000",
+                            "alt": "Dinkelbrot & Roggenbrot"
+                        }
+                    }
+                },
+                {
+                    "type": "paragraph",
+                    "content": [
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "link",
+                                    "attrs": {
+                                        "href": "tel:+49-4298-123456"
+                                    }
+                                }
+                            ],
+                            "text": "Anrufen"
+                        },
+                        {
+                            "type": "text",
+                            "text": ", "
+                        },
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "link",
+                                    "attrs": {
+                                        "href": "pg_01JFQ9BR0T0000000000000000#anmeldung"
+                                    }
+                                }
+                            ],
+                            "text": "zum Kurs"
+                        },
+                        {
+                            "type": "text",
+                            "text": " oder die "
+                        },
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "link",
+                                    "attrs": {
+                                        "href": "md_01JFQD00000000000000000000"
+                                    }
+                                }
+                            ],
+                            "text": "Preisliste"
+                        },
+                        {
+                            "type": "text",
+                            "text": "."
+                        }
+                    ]
+                },
+                {
+                    "type": "embed",
+                    "attrs": {
+                        "id": "em_01JFQC00000000000000000003",
+                        "type": "knopf",
+                        "fields": {
+                            "text": "Jetzt anmelden",
+                            "ziel": "pg_01JFQ9BR0T0000000000000000"
+                        }
+                    }
+                },
+                {
+                    "type": "embed",
+                    "attrs": {
+                        "id": "em_01JFQC00000000000000000004",
+                        "type": "download",
+                        "fields": {
+                            "text": "Preisliste (PDF)",
+                            "datei": "md_01JFQD00000000000000000000"
+                        }
+                    }
+                }
+            ]
+        }
+    }
+}

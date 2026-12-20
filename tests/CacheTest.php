@@ -235,6 +235,21 @@ final class CacheTest extends TestCase
         self::assertSame('cache/veranstaltungen/index.html', $this->lastServed(), 'Publish re-renders a moved Page at its new path.');
     }
 
+    public function testAPublishThatMovesAPageUpdatesTheCachedLinksToIt(): void
+    {
+        $this->plant('content/aktuelles/page.json', (string) file_get_contents(__DIR__ . '/fixtures/artikel.page.json'));
+        $this->get('/aktuelles/');
+        self::assertStringContainsString('<a href="/termine/brotbackkurs/#anmeldung">', $this->get('/aktuelles/')['body']);
+        self::assertSame('cache/aktuelles/index.html', $this->lastServed());
+
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
+            ['page' => 'pg_01JFQ9BR0T0000000000000000', 'field' => '$path', 'before' => 'termine/brotbackkurs', 'after' => 'termine/brotkurs'],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertStringContainsString('<a href="/termine/brotkurs/#anmeldung">', $this->get('/aktuelles/')['body']);
+    }
+
     public function testAKillDuringTheReRenderAfterAPublishConvergesOnTheNextRequest(): void
     {
         $this->get('/');
