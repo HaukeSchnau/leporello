@@ -56,7 +56,7 @@ final readonly class ChangeLog
     {
         foreach (array_reverse($this->buckets()) as $bucket) {
             foreach (array_reverse($this->files($bucket)) as $file) {
-                yield $this->entry($bucket, $file);
+                yield $this->changes("$bucket/$file");
             }
         }
     }
@@ -73,9 +73,15 @@ final readonly class ChangeLog
                 if ((int) $file <= $seq) {
                     return;
                 }
-                yield $this->entry($bucket, $file);
+                yield $this->changes("$bucket/$file");
             }
         }
+    }
+
+    /** @return array{int, string, list<FieldChange>} seq, Change set ID and changes of the entry for $seq */
+    public function entry(int $seq): array
+    {
+        return $this->changes(sprintf('%04d/%08d.json', intdiv($seq, 1000), $seq));
     }
 
     /** Writes the entry for $seq unless that seq exists. From here, its Change set is live. */
@@ -89,16 +95,16 @@ final readonly class ChangeLog
         return $this->files->create(sprintf('%s/%08d.json', $bucket, $seq), $entry);
     }
 
-    /** @return array{int, string, list<FieldChange>} seq, Change set ID and changes */
-    private function entry(string $bucket, string $file): array
+    /** @return array{int, string, list<FieldChange>} */
+    private function changes(string $file): array
     {
-        [$seq, $entry] = $this->read("$bucket/$file");
+        [$seq, $entry] = $this->read($file);
         if (!is_string($entry->id ?? null) || !is_array($entry->changes ?? null)) {
-            throw new ContentError("The log entry $bucket/$file needs id and changes.");
+            throw new ContentError("The log entry $file needs id and changes.");
         }
         $changes = [];
         foreach (array_values($entry->changes) as $i => $change) {
-            $changes[] = FieldChange::fromJson($change, "log/$bucket/$file changes[$i]");
+            $changes[] = FieldChange::fromJson($change, "log/$file changes[$i]");
         }
 
         return [$seq, $entry->id, $changes];

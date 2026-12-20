@@ -76,7 +76,7 @@ final class RenderTest extends TestCase
     public function testADraftIsNotFound(): void
     {
         $page = $this->read('content/home/page.json');
-        file_put_contents("$this->site/content/home/page.json", str_replace('"status": "published"', '"status": "draft"', $page));
+        file_put_contents("$this->site/content/home/page.json", str_replace('"status": "listed"', '"status": "draft"', $page));
 
         self::assertSame(404, $this->get('/')['status']);
     }
@@ -109,9 +109,6 @@ final class RenderTest extends TestCase
 
     public function testAPagePathWithoutItsTrailingSlashRedirectsToTheCanonicalPath(): void
     {
-        mkdir("$this->site/content/termine");
-        file_put_contents("$this->site/content/termine/page.json", str_replace('pg_01JFQ9H0ME0000000000000000', 'pg_01JFQ9TERM1NE0000000000000', $this->read('content/home/page.json')));
-
         $response = $this->get('/termine');
         $withQuery = $this->get('/termine?seite=2');
 

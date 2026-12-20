@@ -14,6 +14,21 @@ final class Ids
         return preg_match('/\Apg_' . self::ULID . '\z/', $id) === 1;
     }
 
+    public static function isMedia(string $id): bool
+    {
+        return preg_match('/\Amd_' . self::ULID . '\z/', $id) === 1;
+    }
+
+    /**
+     * A Section (`se_`), an Embed (`em_`) or a list item (`it_`), by its prefix.
+     *
+     * @phpstan-assert-if-true string $id
+     */
+    public static function is(string $prefix, mixed $id): bool
+    {
+        return is_string($id) && preg_match('/\A' . $prefix . '_' . self::ULID . '\z/', $id) === 1;
+    }
+
     /** A Change set, or the scheduled revert of one. */
     public static function isChangeSet(string $id): bool
     {

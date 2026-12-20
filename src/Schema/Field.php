@@ -4,22 +4,35 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
-/** A named, typed value on a Page or a Section. Each Field type adds its own rules. */
+use Leporello\Content\Ids;
+
+/**
+ * A named, typed value on a Page or a Section. Each Field type adds its own rules and checks a value
+ * against them. An empty value is stored as `null`, which only an optional Field may hold.
+ *
+ * A problem names the Field path it sits at:
+ * @phpstan-type Problem array{field: string, message: string}
+ */
 abstract class Field
 {
+    private ?string $help = null;
     private bool $required = false;
 
-    /** @var array<string, scalar> the type's rules, in the order its builder methods set them */
-    protected array $rules = [];
-
     final protected function __construct(
-        private readonly string $name,
+        public readonly string $name,
         private readonly string $label,
     ) {}
 
     public static function make(string $name, string $label): static
     {
         return new static($name, $label);
+    }
+
+    public function help(string $help): static
+    {
+        $this->help = $help;
+
+        return $this;
     }
 
     public function required(): static
@@ -29,13 +42,136 @@ abstract class Field
         return $this;
     }
 
-    abstract protected function type(): string;
-
-    /** @return array<string, scalar> the dump entry: name, type, label, then the rules that are set */
-    public function toDump(): array
+    /** @return array<string, mixed> the dump entry: name, type, label, help, required, translatable, then the type's rules */
+    final public function toDump(): array
     {
         return ['name' => $this->name, 'type' => $this->type(), 'label' => $this->label]
+            + ($this->help === null ? [] : ['help' => $this->help])
             + ($this->required ? ['required' => true] : [])
-            + $this->rules;
+            + ($this->isTranslatable() ? ['translatable' => true] : [])
+            + $this->rules();
+    }
+
+    /**
+     * What is wrong with $value, each at its Field path. A Field inside a Section or a list item
+     * has a path below $path, which names items by ID, never by position.
+     *
+     * @param string $path this Field's own path
+     * @return list<Problem> empty when $value is valid
+     */
+    final public function problems(mixed $value, string $path, Site $site): array
+    {
+        if ($value === null) {
+            return $this->required ? [['field' => $path, 'message' => 'is required']] : [];
+        }
+
+        return $this->problemsAt($path, $value, $site);
+    }
+
+    abstract protected function type(): string;
+
+    /** @return array<string, mixed> the rules that are set, in the type's fixed dump order */
+    protected function rules(): array
+    {
+        return [];
+    }
+
+    protected function isTranslatable(): bool
+    {
+        return false;
+    }
+
+    /**
+     * Fields that hold other Fields, such as lists, sections and rich text with Embeds, check those
+     * at their own paths.
+     *
+     * @return list<Problem>
+     */
+    protected function problemsAt(string $path, mixed $value, Site $site): array
+    {
+        return self::at($path, $this->valueProblems($value));
+    }
+
+    /**
+     * What is wrong with a value that is not `null`. Each type that holds no other Fields overrides it.
+     *
+     * @return list<string>
+     */
+    protected function valueProblems(mixed $value): array
+    {
+        return [];
+    }
+
+    /**
+     * @param list<string> $messages
+     * @return list<Problem>
+     */
+    final protected static function at(string $path, array $messages): array
+    {
+        return array_map(static fn (string $message) => ['field' => $path, 'message' => $message], $messages);
+    }
+
+    /** A value as it reads in a problem message. */
+    final protected static function show(mixed $value): string
+    {
+        return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '?';
+    }
+
+    /**
+     * A non-empty string, or the problem with $value. An empty string is never stored: an empty
+     * value is `null`.
+     *
+     * @return list<string>
+     */
+    final protected static function stringProblems(mixed $value): array
+    {
+        return match (true) {
+            !is_string($value) => ['must be a string, got ' . self::show($value)],
+            $value === '' => ['is empty; an empty value is stored as null'],
+            default => [],
+        };
+    }
+
+    /**
+     * The objects of a list that each carry their own ID, keyed by it. An object without a valid ID
+     * can only be named by its position, and a second object with an ID already used is a problem
+     * at that ID's path.
+     *
+     * @param list<mixed> $list
+     * @param string $prefix the ID prefix: `se` or `it`
+     * @return array{array<string, \stdClass>, list<Problem>}
+     */
+    final protected static function byId(array $list, string $prefix, string $kind, string $path): array
+    {
+        $byId = [];
+        $problems = [];
+        foreach ($list as $i => $object) {
+            $id = $object instanceof \stdClass ? $object->id ?? null : null;
+            if (!$object instanceof \stdClass) {
+                $problems[] = ['field' => $path, 'message' => "[$i]: must be a $kind, got " . self::show($object)];
+            } elseif (!Ids::is($prefix, $id)) {
+                $problems[] = ['field' => $path, 'message' => "[$i]: a $kind needs an id, {$prefix}_ and a ULID, got " . self::show($id)];
+            } elseif (isset($byId[$id])) {
+                $problems[] = ['field' => "$path/$id", 'message' => "is the ID of two {$kind}s; each needs its own"];
+            } else {
+                $byId[$id] = $object;
+            }
+        }
+
+        return [$byId, $problems];
+    }
+
+    /**
+     * A non-empty list, or the problem with $value. An empty list is never stored: an empty value is `null`.
+     *
+     * @return list<string>
+     */
+    final protected static function listProblems(mixed $value, string $of): array
+    {
+        return match (true) {
+            !is_array($value) || !array_is_list($value) => ["must be a list of $of, got " . self::show($value)],
+            $value === [] => ['is empty; an empty value is stored as null'],
+            default => [],
+        };
     }
 }

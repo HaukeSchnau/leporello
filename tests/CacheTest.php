@@ -16,7 +16,8 @@ final class CacheTest extends TestCase
 
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
     private const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
-    private const string TERMINE = 'pg_01JFQ9TERM1NE0000000000000';
+    private const string TERMINE = 'pg_01JFQ9TERM0000000000000000';
+    private const string KONTAKT = 'pg_01JFQ9K0NTAKT0000000000000';
 
     public function testTheSecondGetOfAPageIsServedFromTheCacheWithoutIndexPhp(): void
     {
@@ -37,8 +38,6 @@ final class CacheTest extends TestCase
 
     public function testANestedPageIsCachedUnderItsPath(): void
     {
-        $this->addPage('termine', self::TERMINE, 'Termine');
-
         $this->get('/termine/');
         self::assertSame('index.php', $this->lastServed());
         $hit = $this->get('/termine/');
@@ -204,16 +203,40 @@ final class CacheTest extends TestCase
         $this->get('/');
         self::assertSame('cache/index.html', $this->lastServed());
 
-        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [[self::HOME, self::HOME_TITLE, 'Frisch aus dem Ofen']]);
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [self::title(self::HOME, self::HOME_TITLE, 'Frisch aus dem Ofen')]);
         $response = $this->get('/');
 
         self::assertStringContainsString('<h1 data-field="title">Frisch aus dem Ofen</h1>', $response['body']);
         self::assertSame('cache/index.html', $this->lastServed(), 'Publish re-renders the Pages it touched.');
     }
 
+    public function testAPublishThatMovesOrDeletesPagesTakesTheirOldPathsOutOfTheCache(): void
+    {
+        // The fixture has no template for its Termin yet; its title is enough here.
+        file_put_contents($this->release() . '/site/templates/termin.php', "<h1 data-field=\"title\"><?= \$page->title ?></h1>\n");
+        foreach (['/termine/', '/termine/brotbackkurs/', '/kontakt/'] as $path) {
+            $this->get($path);
+            $this->get($path);
+            self::assertSame('cache' . $path . 'index.html', $this->lastServed());
+        }
+
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
+            ['page' => self::TERMINE, 'field' => '$path', 'before' => 'termine', 'after' => 'veranstaltungen'],
+            ['page' => self::KONTAKT, 'field' => '$path', 'before' => 'kontakt', 'after' => null],
+            ['page' => self::KONTAKT, 'field' => '$page', 'before' => json_decode($this->read('content/kontakt/page.json')), 'after' => null],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertSame(404, $this->get('/termine/')['status']);
+        self::assertSame(404, $this->get('/termine/brotbackkurs/')['status'], 'A moved Page takes the Pages below it along.');
+        self::assertStringContainsString('<h1 data-field="title">Brotbackkurs</h1>', $this->get('/veranstaltungen/brotbackkurs/')['body']);
+        self::assertSame(404, $this->get('/kontakt/')['status']);
+        self::assertStringContainsString('<h1 data-field="title">Termine</h1>', $this->get('/veranstaltungen/')['body']);
+        self::assertSame('cache/veranstaltungen/index.html', $this->lastServed(), 'Publish re-renders a moved Page at its new path.');
+    }
+
     public function testAKillDuringTheReRenderAfterAPublishConvergesOnTheNextRequest(): void
     {
-        $this->addPage('termine', self::TERMINE, 'Termine');
         $this->get('/');
         $this->get('/termine/');
         self::assertFileExists("$this->site/cache/termine/index.html");
@@ -228,8 +251,8 @@ final class CacheTest extends TestCase
         ));
 
         [$exitCode] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
-            [self::HOME, self::HOME_TITLE, 'Frisch aus dem Ofen'],
-            [self::TERMINE, 'Termine', 'Termine im Advent'],
+            self::title(self::HOME, self::HOME_TITLE, 'Frisch aus dem Ofen'),
+            self::title(self::TERMINE, 'Termine', 'Termine im Advent'),
         ]);
         self::assertNotSame(0, $exitCode);
         self::assertFileDoesNotExist($flag, 'The kill must come from the re-render.');
@@ -246,31 +269,28 @@ final class CacheTest extends TestCase
     }
 
     /**
-     * Writes a pending Change set of title changes and publishes it with the CLI in the docroot.
+     * Writes a pending Change set and publishes it with the CLI in the docroot.
      *
-     * @param list<array{string, string, string}> $titles page ID, title before, title after
+     * @param list<array<string, mixed>> $changes
      * @return array{int, string, string}
      */
-    private function publish(string $id, array $titles): array
+    private function publish(string $id, array $changes): array
     {
         $this->plant("content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
             'format' => 1,
             'author' => 'user:anna',
-            'changes' => array_map(static fn (array $title): array => ['page' => $title[0], 'field' => 'title', 'lang' => 'de', 'before' => $title[1], 'after' => $title[2]], $titles),
+            'changes' => $changes,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
 
         return $this->leporello(['publish', $id]);
     }
 
-    private function addPage(string $slug, string $id, string $title): void
+    /** @return array<string, mixed> */
+    private static function title(string $page, string $before, string $after): array
     {
-        $this->plant("content/$slug/page.json", str_replace(
-            [self::HOME, json_encode(self::HOME_TITLE, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
-            [$id, json_encode($title, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
-            $this->read('content/home/page.json'),
-        ));
+        return ['page' => $page, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after];
     }
 
     private function plant(string $file, string $bytes): void

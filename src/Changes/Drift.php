@@ -5,14 +5,20 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\Content\FieldPath;
 use Leporello\Content\Pages;
 use Leporello\Json;
 
 /**
- * Hand edits to `page.json`: every Field whose current value differs from the `after` of the newest
- * log entry that touched it. A Field no log entry touched has nothing to differ from.
+ * Hand edits to `page.json`: every Field path whose current value differs from what the log says it
+ * holds. That is the `after` of the newest log entry that touched the path, carried forward through
+ * later changes inside it. A later change that replaces it, such as removing its Section, ends what the
+ * log says about it. A path no log entry touched has nothing to differ from.
  *
- * @phpstan-type Finding array{path: string, page: string, field: string, lang: string, now: mixed, after: mixed, seq: int, id: string}
+ * @phpstan-type Finding array{path: ?string, page: string, field: string, lang: string, now: mixed, after: mixed, seq: int, id: string}
+ * What the log says about one path: seq, Change set ID, lang, the change, its Field path (none for
+ * `$page` and `$path`), and the value the path holds.
+ * @phpstan-type Expected array{int, string, string, FieldChange, ?FieldPath, mixed}
  */
 final readonly class Drift
 {
@@ -27,28 +33,54 @@ final readonly class Drift
         $this->log = new ChangeLog("$content/.changes/log", $files);
     }
 
-    /** @return list<Finding> in the order the log first touched each Field */
+    /** @return list<Finding> in the order the log first touched each Field path, since it last replaced it */
     public function find(): array
     {
-        $newest = [];
+        /** @var array<string, Expected> $expected */
+        $expected = [];
         foreach ($this->log->entries() as [$seq, $id, $changes]) {
             foreach ($changes as $change) {
+                if ($change->field !== '$page' && $change->field !== '$path') {
+                    continue;
+                }
+                if ($change->field === '$path' && is_string($change->before) && is_string($change->after)) {
+                    $expected = self::carryChildren($expected, $change->before, $change->after, $seq, $id);
+                }
+                $expected["$change->page\0" . $this->sourceLanguage . "\0$change->field"] = [$seq, $id, $this->sourceLanguage, $change, null, $change->after];
+            }
+            foreach (ChangeSet::inApplyOrder($changes) as [$path, $change]) {
                 $lang = $change->lang ?? $this->sourceLanguage;
-                $newest["$change->page\0$change->field\0$lang"] = [$seq, $id, $lang, $change];
+                $scope = "$change->page\0$lang\0";
+                foreach ($expected as $key => [, , , , $earlier, $value]) {
+                    if ($earlier === null || !str_starts_with($key, $scope) || $earlier->path === $path->path) {
+                        continue;
+                    }
+                    if ($path->contains($earlier->path)) {
+                        unset($expected[$key]);
+                    } elseif ($earlier->dependsOn($path)) {
+                        $expected[$key][5] = $earlier->read($path->write($earlier->seed($value), $change->after))[1];
+                    }
+                }
+                $expected[$scope . $change->field] = [$seq, $id, $lang, $change, $path, $change->after];
             }
         }
 
         $drift = [];
-        foreach ($newest as [$seq, $id, $lang, $change]) {
-            $now = $this->pages->value($change, $this->sourceLanguage);
-            if (!Json::equal($now, $change->after)) {
+        foreach ($expected as [$seq, $id, $lang, $change, , $after]) {
+            $path = $this->pages->pathOf($change->page);
+            if ($path === null && $change->field !== '$page' && $change->field !== '$path') {
+                // A deleted Page's Fields have no value. Its `$page` shows whether it was deleted by hand.
+                continue;
+            }
+            [$there, $now] = $this->pages->value($change, $this->sourceLanguage);
+            if (!$there || !Json::equal($now, $after)) {
                 $drift[] = [
-                    'path' => 'content' . substr($this->pages->path($change->page), strlen($this->content)),
+                    'path' => $path === null ? null : "content/$path/page.json",
                     'page' => $change->page,
                     'field' => $change->field,
                     'lang' => $lang,
                     'now' => $now,
-                    'after' => $change->after,
+                    'after' => $after,
                     'seq' => $seq,
                     'id' => $id,
                 ];
@@ -56,5 +88,23 @@ final readonly class Drift
         }
 
         return $drift;
+    }
+
+    /**
+     * A move carries the Page's child Pages, so the `$path` each of them should have moves by the same prefix.
+     *
+     * @param array<string, Expected> $expected
+     * @return array<string, Expected>
+     */
+    private static function carryChildren(array $expected, string $from, string $to, int $seq, string $id): array
+    {
+        foreach ($expected as $key => [, , $lang, $known, , $after]) {
+            if ($known->field === '$path' && is_string($after) && str_starts_with($after, "$from/")) {
+                $after = $to . substr($after, strlen($from));
+                $expected[$key] = [$seq, $id, $lang, new FieldChange($known->page, '$path', null, $known->before, $after), null, $after];
+            }
+        }
+
+        return $expected;
     }
 }

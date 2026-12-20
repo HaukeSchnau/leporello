@@ -1,0 +1,100 @@
+{
+    "format": 1,
+    "id": "pg_01JFQ9ABSCHN1TTE0000000000",
+    "template": "abschnitte",
+    "status": "listed",
+    "fields": {
+        "title": "Über die Backstube",
+        "inhalt": [
+            {
+                "id": "se_01JFQA0HER0000000000000000",
+                "type": "hero",
+                "variant": "geteilt",
+                "tone": "dunkel",
+                "fields": {
+                    "titel": "Brot vom Hafen",
+                    "bild": "md_01JFQB00000000000000000000"
+                }
+            },
+            {
+                "id": "se_01JFQA0ZTS0000000000000000",
+                "type": "oeffnungszeiten",
+                "variant": "tabelle",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Öffnungszeiten",
+                    "zeiten": [
+                        {
+                            "id": "it_01JFQA0Z1T0000000000000000",
+                            "fields": {
+                                "tage": "Mo–Fr",
+                                "zeit": "7–18 Uhr"
+                            }
+                        },
+                        {
+                            "id": "it_01JFQA0Z2T0000000000000000",
+                            "fields": {
+                                "tage": "So",
+                                "zeit": null
+                            }
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "se_01JFQA0TXT0000000000000000",
+                "type": "text",
+                "variant": "normal",
+                "tone": "hell",
+                "fields": {
+                    "text": {
+                        "type": "doc",
+                        "content": [
+                            {
+                                "type": "heading",
+                                "attrs": {
+                                    "level": 2
+                                },
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Unser Brot"
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "embed",
+                                "attrs": {
+                                    "id": "em_01JFQA0H1NWE1S000000000000",
+                                    "type": "hinweis",
+                                    "fields": {
+                                        "text": "Montags backen wir nur Brot.",
+                                        "ziel": null
+                                    }
+                                }
+                            },
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Mit "
+                                    },
+                                    {
+                                        "type": "text",
+                                        "marks": [
+                                            {
+                                                "type": "bold"
+                                            }
+                                        ],
+                                        "text": "Sauerteig"
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            }
+        ]
+    }
+}

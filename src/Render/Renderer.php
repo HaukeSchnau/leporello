@@ -39,12 +39,10 @@ final readonly class Renderer
         return $this->page($path) !== null;
     }
 
-    /** The canonical path of the Page whose page.json is $file, which sits under `content/`. */
-    public function pathOf(string $file): string
+    /** The canonical path of the Page at $tree in `content/`, such as `termine/brotbackkurs`. */
+    public function urlOf(string $tree): string
     {
-        $folder = substr(dirname($file), strlen($this->site->content) + 1);
-
-        return $folder === 'home' ? '/' : "/$folder/";
+        return $tree === 'home' ? '/' : "/$tree/";
     }
 
     private function page(string $path): ?Page

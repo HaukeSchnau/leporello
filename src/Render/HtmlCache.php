@@ -7,7 +7,6 @@ namespace Leporello\Render;
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
 use Leporello\Content\Pages;
-use Leporello\ContentError;
 use Leporello\Http\Htaccess;
 use Leporello\SiteFiles;
 
@@ -89,12 +88,22 @@ final readonly class HtmlCache
         $this->files->replace("$this->folder{$path}index.html", $html);
     }
 
-    /** Deletes the cached HTML of the Page whose page.json is $pageFile. Call it before that file changes. */
-    public function forget(string $pageFile): void
+    /** Deletes the cached HTML of the Page at $tree in `content/`. Call it before its page.json changes. */
+    public function forget(string $tree): void
     {
-        $file = $this->folder . $this->renderer->pathOf($pageFile) . 'index.html';
+        $file = $this->folder . $this->renderer->urlOf($tree) . 'index.html';
         if (is_file($file) && !unlink($file)) {
             throw new \RuntimeException("Could not delete the cached $file.");
+        }
+    }
+
+    /** Deletes the cached HTML of the Page at $tree and of every Page below it. Call it before the Page moves or goes. */
+    public function forgetTree(string $tree): void
+    {
+        $this->forget($tree);
+        if (is_dir("$this->folder/$tree")) {
+            $this->clear("$this->folder/$tree");
+            rmdir("$this->folder/$tree");
         }
     }
 
@@ -103,13 +112,12 @@ final readonly class HtmlCache
     {
         $pages = new Pages($this->site->content, $this->files);
         foreach ($ids as $id) {
-            try {
-                $file = $pages->path($id);
-            } catch (ContentError) {
+            $tree = $pages->pathOf($id);
+            if ($tree === null) {
                 continue;
             }
-            $this->forget($file);
-            $path = $this->renderer->pathOf($file);
+            $this->forget($tree);
+            $path = $this->renderer->urlOf($tree);
             try {
                 $html = $this->renderer->render($path);
             } catch (\Throwable $e) {

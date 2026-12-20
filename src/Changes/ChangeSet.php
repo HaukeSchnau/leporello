@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Changes;
 
+use Leporello\Content\FieldPath;
 use Leporello\ContentError;
 use Leporello\Json;
 
@@ -80,7 +81,28 @@ final readonly class ChangeSet
         return new self($id, 'approved', $format, 'sync', [], $changes);
     }
 
-    /** @param list<array{page: string, field: string, now: mixed}> $conflicts */
+    /**
+     * The Field changes, without `$page` and `$path`, with their paths, in the order they apply: see
+     * FieldPath::rank(). The order they are listed in never matters.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<array{FieldPath, FieldChange}>
+     * @throws ContentError for a change whose field is no Field path
+     */
+    public static function inApplyOrder(array $changes): array
+    {
+        $paths = [];
+        foreach ($changes as $change) {
+            if ($change->field !== '$page' && $change->field !== '$path') {
+                $paths[] = [FieldPath::parse($change->field), $change];
+            }
+        }
+        usort($paths, static fn (array $a, array $b) => $a[0]->rank() <=> $b[0]->rank());
+
+        return $paths;
+    }
+
+    /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
         return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $conflicts);
