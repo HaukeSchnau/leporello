@@ -4,3 +4,9 @@ parameters:
         - bin/leporello
         - src
         - tests
+    excludePaths:
+        # Snowball's generated stemmers (nix/snowball.nix). They are regenerated, never edited, and the
+        # stemmers-generated check keeps them identical to the compiler's output. Callers are still checked
+        # against their signatures.
+        analyse:
+            - src/Search/Snowball

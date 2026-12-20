@@ -18,7 +18,43 @@
     },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "snowball": "snowball",
+        "snowball-data": "snowball-data"
+      }
+    },
+    "snowball": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1780446145,
+        "narHash": "sha256-FpvV2brpjl0/l/EmrHN9tWFrXUUz9BDUH548MAjiTa8=",
+        "owner": "snowballstem",
+        "repo": "snowball",
+        "rev": "cd195b51e948a902a4312f023f4a14392516a543",
+        "type": "github"
+      },
+      "original": {
+        "owner": "snowballstem",
+        "ref": "v3.1.1",
+        "repo": "snowball",
+        "type": "github"
+      }
+    },
+    "snowball-data": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1779772009,
+        "narHash": "sha256-iyHW4iA1/7NEDJucMTpHb+qFVnEJqFhR2M4LHi5V36U=",
+        "owner": "snowballstem",
+        "repo": "snowball-data",
+        "rev": "13803281da204fbd56be5b6f62d3efb98f4d74c2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "snowballstem",
+        "repo": "snowball-data",
+        "rev": "13803281da204fbd56be5b6f62d3efb98f4d74c2",
+        "type": "github"
       }
     }
   },
