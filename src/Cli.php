@@ -7,6 +7,7 @@ namespace Leporello;
 use Leporello\Changes\Adopt;
 use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
+use Leporello\Changes\Schedule;
 use Leporello\Changes\SiteLock;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
@@ -106,6 +107,10 @@ final class Cli
             }
         }
         $problems['clockReads'] = ClockReads::in($site->code);
+        $problems['pending'] = array_map(
+            static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,
+            (new Schedule("$site->content/.changes/pending"))->problems(),
+        );
 
         return [array_filter($problems) === [] ? 0 : 1, $problems];
     }

@@ -20,9 +20,48 @@ final class CheckTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
 
         self::assertSame('', $stderr);
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => []], self::decode($stdout));
+        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'pending' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
         self::assertFileExists($this->site . '/build/schema.json');
+    }
+
+    public function testCheckReportsThePendingFilesThatDueSkips(): void
+    {
+        $pending = $this->site . '/content/.changes/pending';
+        @mkdir($pending);
+        $set = static fn (string $id, string $publishAt): string => json_encode([
+            'id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'publishAt' => $publishAt,
+            'changes' => [['page' => 'pg_01JFQ9K0NTAKT0000000000000', 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Neu']],
+        ], JSON_THROW_ON_ERROR);
+        file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json", '{"id": "cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z", "status": ');
+        file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A.json", $set('cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A', 'morgen früh'));
+        file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B.json", $set('cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B', '2027-02-30T08:00:00Z'));
+        file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y3C.json", $set('cs_01JFQ8M3XK7T9V2B5N4R6W8Y3C', '2027-12-24T08:00:00Z'));
+
+        [$dueExit, $due] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-01T00:00:00Z']);
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(0, $dueExit);
+        self::assertSame(['applied' => [], 'nextWakeUp' => '2027-12-24T08:00:00Z'], self::decode($due), 'due skips them quietly.');
+        self::assertSame(1, $exitCode);
+        $problems = self::decode($stdout)['pending'];
+        self::assertIsArray($problems);
+        self::assertSame(
+            [
+                'content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json',
+                'content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A.json',
+                'content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B.json',
+            ],
+            array_column($problems, 'file'),
+            $stdout,
+        );
+        $messages = array_column($problems, 'message');
+        self::assertIsString($messages[0]);
+        self::assertStringContainsString('not valid JSON', $messages[0]);
+        self::assertSame([
+            'publishAt morgen früh is not a time such as 2027-12-20T00:00:00Z',
+            'publishAt 2027-02-30T08:00:00Z is not a time such as 2027-12-20T00:00:00Z',
+        ], array_slice($messages, 1));
     }
 
     /** @return iterable<string, array{string, string}> the template line, and the clock read `check` names */
@@ -76,7 +115,7 @@ final class CheckTest extends TestCase
 
         [$exitCode, $stdout] = $this->leporello(['check']);
 
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => []], self::decode($stdout));
+        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'pending' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 
@@ -151,7 +190,7 @@ final class CheckTest extends TestCase
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
         $output = self::decode($stdout);
-        self::assertSame(['content', 'clockReads'], array_keys($output), 'drift needs every Page to parse, so it is left out until the Content is fixed');
+        self::assertSame(['content', 'clockReads', 'pending'], array_keys($output), 'drift needs every Page to parse, so it is left out until the Content is fixed');
         self::assertIsArray($output['content']);
         self::assertCount(1, $output['content']);
         $problem = $output['content'][0];

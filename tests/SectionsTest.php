@@ -250,7 +250,7 @@ final class SectionsTest extends TestCase
     private function assertCheckIsClean(): void
     {
         [$exitCode, $stdout] = $this->leporello(['check']);
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => []], self::decode($stdout));
+        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'pending' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 

@@ -1,0 +1,308 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Seam 2 on Apache in UTC, with a faked clock: `.htaccess` serves the cache until the next wake-up,
+ * and the first visit from that second on reaches PHP, which applies what is due and serves the
+ * new page. The clock is libfaketime's, frozen at whatever the test writes into the clock file, so
+ * Apache's `%{TIME}`, PHP-FPM and the `leporello` CLI all see the same second.
+ *
+ * `LEPORELLO_TEST_FAKETIME` names libfaketime's `libfaketimeMT.so.1`. Without it the test is skipped.
+ */
+#[Group('apache')]
+final class WakeUpTest extends TestCase
+{
+    use ApacheWebspace {
+        startServer as private startApache;
+        tearDown as private tearDownApache;
+    }
+
+    private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
+    private const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
+    private const string CHRISTMAS = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+    private const string LATER = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A';
+    private const string DEADLINE = '2027-12-20T00:00:00Z';
+
+    public function testAChangeSetDueAtTheDeadlineGoesLiveOnThatSecond(): void
+    {
+        $this->schedule(self::CHRISTMAS, self::DEADLINE, self::HOME_TITLE, 'Weihnachten: 8–12 Uhr');
+        $this->clockAt('2027-12-19T23:59:00Z');
+        $this->leporello(['due'], $this->serverEnvironment);
+        self::assertStringContainsString("RewriteCond %{TIME} <20271220000000\n", $this->read('.htaccess'));
+        $this->get('/');
+
+        $this->clockAt('2027-12-19T23:59:59Z');
+        $before = $this->get('/');
+
+        self::assertSame('cache/index.html', $this->lastServed());
+        self::assertStringContainsString('<h1 data-field="title">' . htmlspecialchars(self::HOME_TITLE) . '</h1>', $before['body']);
+
+        $this->clockAt(self::DEADLINE);
+        $at = $this->get('/');
+
+        self::assertSame('index.php', $this->lastServed());
+        self::assertSame(200, $at['status']);
+        self::assertStringContainsString('<h1 data-field="title">Weihnachten: 8–12 Uhr</h1>', $at['body']);
+        self::assertSame([1], $this->logged());
+        self::assertSame(self::DEADLINE, self::decode($this->read('content/.changes/log/0000/00000001.json'))['appliedAt']);
+
+        $this->clockAt('2027-12-20T00:00:01Z');
+        $after = $this->get('/');
+
+        self::assertSame('cache/index.html', $this->lastServed(), 'The waking visit wrote the next wake-up.');
+        self::assertSame($at['body'], $after['body']);
+    }
+
+    public function testTheRuleComparesAsTextAndHasNoTimeLineWithNothingPending(): void
+    {
+        $this->clockAt('2027-12-19T12:00:00Z');
+        $this->get('/');
+        self::assertStringNotContainsString('RewriteCond %{TIME}', $this->read('.htaccess'));
+
+        $this->schedule(self::CHRISTMAS, self::DEADLINE, self::HOME_TITLE, 'Weihnachten: 8–12 Uhr');
+        $this->leporello(['due'], $this->serverEnvironment);
+        $scheduled = $this->read('.htaccess');
+
+        self::assertSame(1, substr_count($scheduled, '%{TIME} <'), $scheduled);
+        self::assertStringNotContainsString('-lt', $scheduled);
+
+        $this->clockAt('2027-12-20T08:00:00Z');
+        $this->get('/');
+
+        self::assertSame([1], $this->logged());
+        self::assertStringNotContainsString('RewriteCond %{TIME}', $this->read('.htaccess'));
+        self::assertStringNotContainsString('-lt', $this->read('.htaccess'));
+    }
+
+    public function testTwentyVisitorsRightAfterTheDeadlineApplyItOnceAndAllGetTheNewPage(): void
+    {
+        // A slow render keeps the visitors inside PHP together, as the spike's 500 ms render did.
+        $template = $this->release() . '/site/templates/abschnitte.php';
+        file_put_contents($template, "<?php usleep(200_000); ?>\n" . file_get_contents($template));
+        $this->schedule(self::CHRISTMAS, self::DEADLINE, self::HOME_TITLE, 'Weihnachten: 8–12 Uhr');
+        $this->clockAt('2027-12-19T23:59:00Z');
+        $this->leporello(['due'], $this->serverEnvironment);
+        $this->get('/');
+
+        $this->clockAt('2027-12-20T00:00:01Z');
+        $responses = $this->getAtOnce(20, '/');
+
+        self::assertSame([1], $this->logged());
+        foreach ($responses as $i => $response) {
+            self::assertSame(200, $response['status'], "visitor $i");
+            self::assertStringContainsString('<h1 data-field="title">Weihnachten: 8–12 Uhr</h1>', $response['body'], "visitor $i");
+        }
+        $this->get('/');
+        self::assertSame('cache/index.html', $this->lastServed());
+    }
+
+    public function testADueChangeSetWhoseBeforeNoLongerMatchesTurnsConflictedAndThePageStays(): void
+    {
+        $this->schedule(self::CHRISTMAS, self::DEADLINE, 'Ein alter Titel', 'Weihnachten: 8–12 Uhr');
+        $this->clockAt('2027-12-19T23:59:00Z');
+        $this->leporello(['due'], $this->serverEnvironment);
+        $before = $this->get('/');
+
+        $this->clockAt(self::DEADLINE);
+        $at = $this->get('/');
+
+        self::assertSame('index.php', $this->lastServed());
+        self::assertSame($before['body'], $at['body']);
+        self::assertSame([], $this->logged());
+        $pending = self::decode($this->read('content/.changes/pending/' . self::CHRISTMAS . '.json'));
+        self::assertSame('conflicted', $pending['status']);
+        self::assertSame([['page' => self::HOME, 'field' => 'title', 'now' => self::HOME_TITLE]], $pending['conflicts']);
+        self::assertStringNotContainsString('RewriteCond %{TIME}', $this->read('.htaccess'));
+        $this->get('/');
+        self::assertSame('cache/index.html', $this->lastServed());
+    }
+
+    public function testAListBuiltWithTheDateHelpersDropsAnItemAtItsBoundaryWhichIsTheWakeUp(): void
+    {
+        // Wall-clock dates in the Site's zone, Europe/Berlin: the market ends as 20 December
+        // begins there, which is 23:00 UTC the day before.
+        file_put_contents($this->release() . '/site/templates/seite.php', <<<'PHP'
+            <?php /** @var \Leporello\Render\PageView&object{title: \Leporello\Render\Text} $page */ /** @var \Leporello\Render\Dates $dates */ ?>
+            <h1 data-field="title"><?= $page->title ?></h1>
+            <ul>
+            <?php foreach (['Adventsmarkt' => '2027-12-20', 'Neujahrsbrezeln' => '2028-01-01T12:00'] as $name => $ends) { if (!$dates->hasPassed($ends)) { echo "<li>$name</li>\n"; } } ?>
+            </ul>
+
+            PHP);
+        $this->schedule(self::CHRISTMAS, '2027-12-24T08:00:00Z', self::HOME_TITLE, 'Weihnachten: 8–12 Uhr');
+        $this->clockAt('2027-12-19T22:59:00Z');
+        $this->get('/termine/');
+        self::assertStringContainsString("RewriteCond %{TIME} <20271219230000\n", $this->read('.htaccess'), 'The boundary comes before the Change set.');
+        [, $due] = $this->leporello(['due'], $this->serverEnvironment);
+        self::assertSame(['applied' => [], 'nextWakeUp' => '2027-12-19T23:00:00Z'], self::decode($due));
+
+        $this->clockAt('2027-12-19T22:59:59Z');
+        $before = $this->get('/termine/');
+
+        self::assertSame('cache/termine/index.html', $this->lastServed());
+        self::assertStringContainsString('<li>Adventsmarkt</li>', $before['body']);
+
+        $this->clockAt('2027-12-19T23:00:00Z');
+        $at = $this->get('/termine/');
+
+        self::assertSame('index.php', $this->lastServed());
+        self::assertStringNotContainsString('Adventsmarkt', $at['body']);
+        self::assertStringContainsString('<li>Neujahrsbrezeln</li>', $at['body']);
+        self::assertSame([], $this->logged());
+        self::assertStringContainsString("RewriteCond %{TIME} <20271224080000\n", $this->read('.htaccess'), 'Now the Change set comes first.');
+
+        $this->clockAt('2027-12-19T23:00:01Z');
+        self::assertSame($at['body'], $this->get('/termine/')['body']);
+        self::assertSame('cache/termine/index.html', $this->lastServed());
+    }
+
+    public function testRewritingHtaccessUnderLoadGivesNoFailedResponses(): void
+    {
+        $this->clockAt('2027-12-19T12:00:00Z');
+        $this->get('/');
+        $this->get('/termine/');
+        $statuses = [];
+        $rules = [];
+        for ($round = 0; $round < 40; $round++) {
+            // Each round moves the wake-up, so `leporello due` writes a new `.htaccess` while visitors arrive.
+            $this->schedule(self::LATER, sprintf('2027-12-2%dT08:00:00Z', 1 + $round % 2), self::HOME_TITLE, 'Später');
+            $due = $this->startLeporello(['due']);
+            do {
+                foreach ([...$this->getAtOnce(4, '/'), ...$this->getAtOnce(4, '/termine/')] as $response) {
+                    $statuses[] = $response['status'];
+                }
+                $status = proc_get_status($due);
+            } while ($status['running']);
+            proc_close($due);
+            self::assertSame(0, $status['exitcode'], (string) @file_get_contents($this->clockFolder() . '/leporello.log'));
+            $rules[$this->read('.htaccess')] = true;
+        }
+
+        self::assertCount(2, $rules, 'The rule flipped between two wake-ups.');
+        self::assertGreaterThan(300, count($statuses));
+        self::assertSame([200], array_values(array_unique($statuses)));
+        self::assertStringNotContainsString('htaccess', (string) file_get_contents($this->apacheRun() . '/error.log'));
+    }
+
+    /** Runs Apache, PHP-FPM and its workers on the faked clock, in UTC. */
+    private function startServer(): void
+    {
+        $faketime = getenv('LEPORELLO_TEST_FAKETIME');
+        if ($faketime === false || !is_file($faketime)) {
+            self::markTestSkipped('Set LEPORELLO_TEST_FAKETIME to libfaketime\'s libfaketimeMT.so.1.');
+        }
+        mkdir($this->clockFolder());
+        $this->clockAt('2027-12-19T12:00:00Z');
+        $this->serverEnvironment = [
+            'LD_PRELOAD' => $faketime,
+            'FAKETIME_TIMESTAMP_FILE' => $this->clockFile(),
+            // Read the file on every clock call, so a new time holds from the next request on.
+            'FAKETIME_NO_CACHE' => '1',
+            'FAKETIME_DONT_FAKE_MONOTONIC' => '1',
+            // libfaketime reads the file in local time, and Apache's %{TIME} is local time.
+            'TZ' => 'UTC',
+        ];
+        $this->startApache();
+    }
+
+    protected function tearDown(): void
+    {
+        if (is_dir($this->clockFolder())) {
+            self::removeTree($this->clockFolder());
+        }
+        $this->tearDownApache();
+    }
+
+    /** Freezes the clock of the servers and of `leporello` runs at a UTC instant. */
+    private function clockAt(string $instant): void
+    {
+        file_put_contents($this->clockFile(), gmdate('Y-m-d H:i:s', (int) strtotime($instant)) . "\n");
+    }
+
+    private function clockFile(): string
+    {
+        return $this->clockFolder() . '/clock';
+    }
+
+    /** Holds the clock file and what `leporello` runs in the background print, outside the Site. */
+    private function clockFolder(): string
+    {
+        return "$this->site.clock";
+    }
+
+    /** Writes an approved Change set that sets the home Page's title at $publishAt. */
+    private function schedule(string $id, string $publishAt, string $before, string $after): void
+    {
+        @mkdir("$this->site/content/.changes/pending");
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
+            'id' => $id,
+            'status' => 'approved',
+            'format' => 1,
+            'author' => 'user:anna',
+            'publishAt' => $publishAt,
+            'changes' => [['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after]],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
+    /** @return list<int> the seqs in the Change log */
+    private function logged(): array
+    {
+        $seqs = array_map(static fn (string $file): int => (int) basename($file, '.json'), glob("$this->site/content/.changes/log/*/*.json") ?: []);
+        sort($seqs);
+
+        return $seqs;
+    }
+
+    /**
+     * Sends $count GETs before reading any answer, so Apache has them all in hand at once.
+     *
+     * @return list<array{status: int, body: string}>
+     */
+    private function getAtOnce(int $count, string $path): array
+    {
+        $port = substr($this->address, strrpos($this->address, ':') + 1);
+        $sockets = [];
+        for ($i = 0; $i < $count; $i++) {
+            $socket = stream_socket_client("tcp://$this->address", $errorCode, $error, 5);
+            self::assertIsResource($socket, (string) $error);
+            stream_set_timeout($socket, 20);
+            fwrite($socket, "GET $path HTTP/1.0\r\nHost: " . self::HOST . ":$port\r\n\r\n");
+            $sockets[] = $socket;
+        }
+        $responses = [];
+        foreach ($sockets as $socket) {
+            $response = (string) stream_get_contents($socket);
+            fclose($socket);
+            [$head, $body] = explode("\r\n\r\n", $response, 2) + [1 => ''];
+            $responses[] = ['status' => (int) substr($head, 9, 3), 'body' => $body];
+        }
+
+        return $responses;
+    }
+
+    /**
+     * Starts `leporello` in the docroot on the faked clock without waiting for it.
+     *
+     * @param list<string> $arguments
+     * @return resource
+     */
+    private function startLeporello(array $arguments)
+    {
+        $process = proc_open(
+            [PHP_BINARY, dirname(__DIR__) . '/bin/leporello', ...$arguments],
+            [1 => ['file', '/dev/null', 'w'], 2 => ['file', $this->clockFolder() . '/leporello.log', 'a']],
+            $pipes,
+            $this->site,
+            $this->serverEnvironment + getenv(),
+        );
+        self::assertIsResource($process);
+
+        return $process;
+    }
+}

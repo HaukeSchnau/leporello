@@ -37,6 +37,7 @@ final readonly class Publish
     private AtomicFiles $files;
     private Pages $pages;
     private ChangeLog $log;
+    private Schedule $schedule;
 
     /** @param string $content the Site's `content/` folder */
     public function __construct(string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
@@ -51,6 +52,7 @@ final readonly class Publish
             }
         }
         $this->log = new ChangeLog("$this->changes/log", $this->files);
+        $this->schedule = new Schedule("$this->changes/pending");
     }
 
     /** @return Answer */
@@ -67,65 +69,30 @@ final readonly class Publish
     /**
      * Publishes every approved Change set whose `publishAt` has come, scheduled reverts included,
      * earliest first. A revert that falls due during the run goes live in its place in that order.
-     * The wake-up calls this.
+     * The wake-up, the cron tick and `leporello due` call this.
      *
-     * @return array{applied: list<Answer>, nextPublishAt: ?string} what each Publish answered, and
-     *     the earliest `publishAt` still ahead
+     * @return array{applied: list<Answer>, nextWakeUp: ?string} what each Publish answered, and the
+     *     next wake-up in UTC: the earliest `publishAt` still ahead, or on a webspace the earliest
+     *     date boundary of a cached Page if that comes first
      */
     public function due(): array
     {
         return $this->hold(function (): array {
-            $now = self::instant(TestHooks::now()) ?? throw new \RuntimeException('The clock gives no time.');
+            $now = TestHooks::time();
             $applied = [];
             $tried = [];
             do {
-                $due = array_filter($this->scheduled(), static fn (array $set) => $set[0] <= $now && !isset($tried[$set[2]]));
+                $due = array_filter($this->schedule->sets(), static fn (array $set) => $set[0] <= $now && !isset($tried[$set[1]]));
                 $next = reset($due);
                 if ($next !== false) {
-                    $tried[$next[2]] = true;
-                    $applied[] = $this->locked($next[2]);
+                    $tried[$next[1]] = true;
+                    $applied[] = $this->locked($next[1]);
                 }
             } while ($next !== false);
-            $this->cache?->refresh();
-            $ahead = array_filter($this->scheduled(), static fn (array $set) => $set[0] > $now);
+            $wakeUp = $this->cache === null ? $this->schedule->nextAfter($now) : $this->cache->refresh();
 
-            return ['applied' => $applied, 'nextPublishAt' => reset($ahead)[1] ?? null];
+            return ['applied' => $applied, 'nextWakeUp' => $wakeUp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $wakeUp)];
         });
-    }
-
-    /**
-     * Every approved pending Change set with a `publishAt`, earliest first. A file that does not
-     * read as a Change set is skipped, so it cannot hold back the others.
-     *
-     * @return list<array{int, string, string}> its `publishAt` as a Unix time and as written, and its ID
-     */
-    private function scheduled(): array
-    {
-        $scheduled = [];
-        foreach (glob("$this->changes/pending/*.json") ?: [] as $file) {
-            try {
-                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file));
-            } catch (ContentError) {
-                continue;
-            }
-            $at = $set->publishAt();
-            $time = $at === null ? null : self::instant($at);
-            if ($set->status === 'approved' && $at !== null && $time !== null) {
-                $scheduled[] = [$time, $at, $set->id];
-            }
-        }
-        sort($scheduled);
-
-        return $scheduled;
-    }
-
-    private static function instant(string $time): ?int
-    {
-        try {
-            return (new \DateTimeImmutable($time))->getTimestamp();
-        } catch (\Exception) {
-            return null;
-        }
     }
 
     /**

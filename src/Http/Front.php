@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Renderer;
@@ -44,6 +45,12 @@ final class Front
         if (!in_array(self::host(), $site->schema()->allowedHosts(), true)) {
             return [421, self::statusPage('Misdirected Request'), []];
         }
+        $cache = HtmlCache::of($site);
+        $lock = SiteLock::configured("$site->content/.changes");
+        if ($cache?->wakeUpHasPassed() === true) {
+            // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
+            (new Publish($site->content, $site->schema(), $lock, $cache))->due();
+        }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
         if (str_starts_with($path, PanelApi::PREFIX)) {
@@ -56,15 +63,14 @@ final class Front
             return [301, self::statusPage('Moved Permanently'), ['Location' => "$path/" . ($query === '' ? '' : "?$query")]];
         }
 
-        $cache = HtmlCache::of($site);
-        $lock = SiteLock::configured("$site->content/.changes");
         if ($cache !== null && self::isAnonymousGet($query)) {
             // Under the lock, so a Publish cannot re-render this Page between our read and our store.
             $html = $lock->hold(static function () use ($cache, $renderer, $path): ?string {
                 $cache->refresh();
-                $html = $renderer->render($path);
+                $dates = $renderer->dates();
+                $html = $renderer->render($path, $dates);
                 if ($html !== null) {
-                    $cache->store($path, $html);
+                    $cache->store($path, $html, $dates->nextBoundary());
                 }
 
                 return $html;
