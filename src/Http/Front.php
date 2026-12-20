@@ -55,11 +55,20 @@ final class Front
         }
         $cache = HtmlCache::of($site);
         $lock = SiteLock::configured("$site->content/.changes");
+        $zone = $cache?->zoneLearnedFrom(self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME'));
+        if ($cache !== null && $zone !== null) {
+            // Rare: once when the zone is first learned, and when the host's zone changes.
+            $lock->hold(static fn () => $cache->storeApacheZone($zone));
+        }
+        $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
+        $path = is_string($path) && $path !== '' ? $path : '/';
+        if ($cache !== null && $path === Tick::PATH) {
+            // Before the wake-up below, so a refused tick does nothing.
+            return (new Tick($site, $cache))->answer(self::server('REQUEST_METHOD'), self::server('QUERY_STRING'));
+        }
         // Read before migrating: a step's cache refresh writes the next wake-up after now, which
         // passes over a Change set that is due.
         $wakeUp = $cache?->wakeUpHasPassed() === true;
-        $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
-        $path = is_string($path) && $path !== '' ? $path : '/';
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (Migrate::isBehind($site->content, Migrations::shipped()) && !self::migrate($site)) {
             return self::whileMigrating($site, $path);
