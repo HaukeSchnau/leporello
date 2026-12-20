@@ -29,6 +29,7 @@ final class Cli
           build          write the Schema dump, the typed template classes and the PHPStan config to build/
           check          build, then report every problem in the Site
           publish <id>   Publish the pending Change set <id>
+          due            Publish every scheduled Change set whose time has come
           adopt          record hand edits to page.json as a Change set by sync
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
@@ -51,6 +52,7 @@ final class Cli
                 $arguments === ['build'] => self::build($site),
                 $arguments === ['check'] => self::check($site),
                 $arguments === ['adopt'] => self::adopt($site),
+                $arguments === ['due'] => self::due($site),
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -167,6 +169,15 @@ final class Cli
         $answer = self::publisher($site, $site->schema())($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function due(SiteFiles $site): array
+    {
+        $due = self::publisher($site, $site->schema())->due();
+        $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
+
+        return [$failed === [] ? 0 : 1, $due];
     }
 
     private static function publisher(SiteFiles $site, Site $schema): Publish

@@ -34,6 +34,12 @@ final readonly class FieldChange
         return new self($change->page, $change->field, $lang, $change->before, $change->after);
     }
 
+    /** The change that undoes this one. */
+    public function inverse(): self
+    {
+        return new self($this->page, $this->field, $this->lang, $this->after, $this->before);
+    }
+
     /** @return array<string, mixed> */
     public function toJson(): array
     {

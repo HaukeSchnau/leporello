@@ -65,6 +65,70 @@ final readonly class Publish
     }
 
     /**
+     * Publishes every approved Change set whose `publishAt` has come, scheduled reverts included,
+     * earliest first. A revert that falls due during the run goes live in its place in that order.
+     * The wake-up calls this.
+     *
+     * @return array{applied: list<Answer>, nextPublishAt: ?string} what each Publish answered, and
+     *     the earliest `publishAt` still ahead
+     */
+    public function due(): array
+    {
+        return $this->hold(function (): array {
+            $now = self::instant(TestHooks::now()) ?? throw new \RuntimeException('The clock gives no time.');
+            $applied = [];
+            $tried = [];
+            do {
+                $due = array_filter($this->scheduled(), static fn (array $set) => $set[0] <= $now && !isset($tried[$set[2]]));
+                $next = reset($due);
+                if ($next !== false) {
+                    $tried[$next[2]] = true;
+                    $applied[] = $this->locked($next[2]);
+                }
+            } while ($next !== false);
+            $this->cache?->refresh();
+            $ahead = array_filter($this->scheduled(), static fn (array $set) => $set[0] > $now);
+
+            return ['applied' => $applied, 'nextPublishAt' => reset($ahead)[1] ?? null];
+        });
+    }
+
+    /**
+     * Every approved pending Change set with a `publishAt`, earliest first. A file that does not
+     * read as a Change set is skipped, so it cannot hold back the others.
+     *
+     * @return list<array{int, string, string}> its `publishAt` as a Unix time and as written, and its ID
+     */
+    private function scheduled(): array
+    {
+        $scheduled = [];
+        foreach (glob("$this->changes/pending/*.json") ?: [] as $file) {
+            try {
+                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file));
+            } catch (ContentError) {
+                continue;
+            }
+            $at = $set->publishAt();
+            $time = $at === null ? null : self::instant($at);
+            if ($set->status === 'approved' && $at !== null && $time !== null) {
+                $scheduled[] = [$time, $at, $set->id];
+            }
+        }
+        sort($scheduled);
+
+        return $scheduled;
+    }
+
+    private static function instant(string $time): ?int
+    {
+        try {
+            return (new \DateTimeImmutable($time))->getTimestamp();
+        } catch (\Exception) {
+            return null;
+        }
+    }
+
+    /**
      * Runs $work under the Site lock, once the head is finished and old temp files are gone. Every
      * writer of `page.json`, the log or an existing pending file goes through here.
      *
@@ -115,7 +179,7 @@ final readonly class Publish
         if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, TestHooks::now()))) {
             throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
         }
-        $this->finish($id, $changeSet->changes);
+        $this->finish($changeSet);
 
         return ['result' => 'live', 'id' => $id, 'seq' => $seq];
     }
@@ -127,30 +191,29 @@ final readonly class Publish
         if ($head === 0) {
             return;
         }
-        $entry = $this->log->entry($head);
-        if ($entry === null) {
+        $live = $this->log->changeSet($head);
+        if ($live === null) {
             $this->log->dropUnreadableHead($head);
 
             return;
         }
-        [, $id, $changes] = $entry;
-        if (is_file("$this->changes/pending/$id.json")) {
-            $this->finish($id, $changes);
+        if (is_file("$this->changes/pending/$live->id.json")) {
+            $this->finish($live);
         }
     }
 
-    /**
-     * Steps 7 and 9 for a Change set that is live. Safe to repeat. Step 8, writing the scheduled
-     * revert, is not built yet.
-     *
-     * @param list<FieldChange> $changes
-     */
-    private function finish(string $id, array $changes): void
+    /** Steps 7 to 9 for a Change set that is live. Safe to repeat. */
+    private function finish(ChangeSet $live): void
     {
-        $this->apply($changes);
+        $this->apply($live->changes);
         TestHooks::crashPoint('applied');
-        if (!unlink("$this->changes/pending/$id.json")) {
-            throw new \RuntimeException("Could not delete pending/$id.json.");
+        $revert = $live->scheduledRevert(TestHooks::now());
+        if ($revert !== null && !is_file("$this->changes/pending/$revert->id.json") && $this->log->seqOf($revert->id) === null) {
+            $this->files->replace("$this->changes/pending/$revert->id.json", $revert->toJson());
+            TestHooks::crashPoint('revertWritten');
+        }
+        if (!unlink("$this->changes/pending/$live->id.json")) {
+            throw new \RuntimeException("Could not delete pending/$live->id.json.");
         }
         TestHooks::crashPoint('finished');
     }

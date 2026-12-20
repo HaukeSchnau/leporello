@@ -538,6 +538,7 @@ From fu-bfcbad29 (direction C, Schema tokens):
   - `build`: the Schema dump, typed classes, tokens stylesheet and CSS bundle, with the design checks.
   - `schema:diff`: what a Schema change does to Content: orphaned Fields, missing required values and Translations that would go stale.
   - `publish`: Publish a pending Change set.
+  - `due`: publish every approved Change set whose `publishAt` has passed, scheduled reverts included, earliest first, and report the next wake-up time. The wake-up, the cron tick and the Fleet ping all call this.
   - `export`: render every Page to static files, rebuild the search index, and write the next wake-up into the Export's manifest.
   - `adopt`: record drift as a Change set by `sync`.
   - `migrate`: run content format steps up or down.
