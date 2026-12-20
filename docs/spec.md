@@ -423,7 +423,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 
 - **Plain PHP templates** with self-escaping Field values. Helpers such as `$page->bild->img()` emit whole tags.
 - **Typed template classes** come from the Schema build, and `check` runs PHPStan on templates.
-- **Rich text** renders from ProseMirror JSON through a schema-to-HTML function with fixed node and mark types, escaped text, and link schemes limited to `http`, `https` and `mailto`. Stored HTML is never rendered. Invalid UTF-8 is rejected on input.
+- **Rich text** renders from ProseMirror JSON through a schema-to-HTML function with fixed node and mark types, escaped text, and link targets limited to external URLs with `http`, `https`, `mailto` or `tel`, or an internal reference to a Page or media file by ID (`pg_…` or `md_…`, optionally with `#fragment`). Internal references resolve to the current URL at render time, so moving a Page or changing a slug never breaks a link. Stored HTML is never rendered. Invalid UTF-8 is rejected on input.
 - **Link Fields** check their URL scheme on save.
 - **Content is data.** No template or expression language reads Content, and no function or method name comes from a request or stored data.
 - **Field-aware values** know which Field they came from. Auf der Seite uses this to tag each element with its Field.
@@ -674,7 +674,7 @@ Nothing was proposed. Fix these and call propose_change again:
 - changes[3]: "start" is not translatable; it is the same in every language
 ```
 
-- **Rich text over MCP is Markdown;** on disk it stays ProseMirror JSON. The subset covers paragraphs, `#` headings, `- ` lists, `**bold**`, `*italic*` and `[text](href)`, checked against each Field's allowed nodes, marks, heading levels and link schemes. Embeds need a Markdown form, which the build adds.
+- **Rich text over MCP is Markdown;** on disk it stays ProseMirror JSON. The subset covers paragraphs, `#` headings, `- ` lists, `**bold**`, `*italic*` and `[text](href)`, checked against each Field's allowed nodes, marks, heading levels and link targets. Embeds need a Markdown form, which the build adds.
 - **Every tool has an `outputSchema`.** Successes return `structuredContent` and the same JSON as text.
 - **No push to the Assistant.** It calls `get_proposal` when the person asks.
 

@@ -1,0 +1,92 @@
+{
+    "format": 1,
+    "id": "pg_01JFQ9BR0T0000000000000000",
+    "template": "termin",
+    "status": "listed",
+    "fields": {
+        "title": "Brotbackkurs",
+        "untertitel": "Sauerteig von Grund auf\nmit Anna aus der Backstube",
+        "raum": "Backstube",
+        "teaser": {
+            "type": "doc",
+            "content": [
+                {
+                    "type": "heading",
+                    "attrs": {
+                        "level": 2
+                    },
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Brot wie früher"
+                        }
+                    ]
+                },
+                {
+                    "type": "paragraph",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Drei Stunden "
+                        },
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "bold"
+                                }
+                            ],
+                            "text": "Sauerteig"
+                        },
+                        {
+                            "type": "text",
+                            "text": ", dann "
+                        },
+                        {
+                            "type": "text",
+                            "marks": [
+                                {
+                                    "type": "link",
+                                    "attrs": {
+                                        "href": "https://example.org/rezepte"
+                                    }
+                                }
+                            ],
+                            "text": "Rezepte"
+                        }
+                    ]
+                },
+                {
+                    "type": "bulletList",
+                    "content": [
+                        {
+                            "type": "listItem",
+                            "content": [
+                                {
+                                    "type": "paragraph",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": "Schürze mitbringen"
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        },
+        "bild": "md_01JFQB00000000000000000000",
+        "anmeldung": "mailto:kurse@example.org",
+        "start": "2027-02-14T10:00",
+        "ende": null,
+        "einlass": "09:45",
+        "preis": 49.5,
+        "plaetze": 12,
+        "kategorie": "kurs",
+        "ausgebucht": false,
+        "telefon": "+49 4298 123456",
+        "email": "kurse@example.org"
+    }
+}

@@ -153,6 +153,24 @@ final class CrashTest extends TestCase
         self::assertSame(self::PLAN[0][0], self::decode($this->read('content/.changes/log/0000/00000001.json'))['id']);
     }
 
+    public function testAdoptFinishesAHalfAppliedHeadInsteadOfRecordingItAsDrift(): void
+    {
+        $linked = $this->crashPointNamed('linked', self::PLAN[0][0], []);
+
+        [$exitCode] = $this->leporello(['publish', self::PLAN[0][0]], ['LEPORELLO_TEST_CRASH_AT' => (string) $linked]);
+
+        self::assertSame(9, $exitCode);
+        self::assertSame(self::FIRST_TITLE, $this->titles($this->site)[self::HOME]);
+
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+
+        self::assertSame(0, $exitCode);
+        self::assertSame(['result' => 'clean'], self::decode($stdout));
+        self::assertSame('A', $this->titles($this->site)[self::HOME]);
+        self::assertFileDoesNotExist($this->pendingPath(self::PLAN[0][0]));
+        self::assertSame([1], array_column($this->log(), 'seq'));
+    }
+
     public function testTheNextLockHolderDeletesTempFilesOlderThanADay(): void
     {
         $tmp = $this->site . '/content/.changes/tmp';

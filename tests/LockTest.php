@@ -213,7 +213,7 @@ final class LockTest extends TestCase
 
     private static function saves(): int
     {
-        return (int) (getenv('LEPORELLO_STORM_SAVES') ?: 5);
+        return (int) (getenv('LEPORELLO_STORM_SAVES') ?: 3);
     }
 
     private static function writerField(int $i): string

@@ -6,6 +6,7 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\ContentError;
+use Leporello\Json;
 
 /**
  * The append-only record of every live Change set: `log/<bucket>/<seq>.json`, 1,000 entries per
@@ -22,9 +23,9 @@ final readonly class ChangeLog
     public function head(): int
     {
         foreach ($this->buckets() as $bucket) {
-            $entries = $this->entries($bucket);
-            if ($entries !== []) {
-                return (int) $entries[0];
+            $files = $this->files($bucket);
+            if ($files !== []) {
+                return (int) $files[0];
             }
         }
 
@@ -35,15 +36,10 @@ final readonly class ChangeLog
     public function seqOf(string $id): ?int
     {
         foreach ($this->buckets() as $bucket) {
-            foreach ($this->entries($bucket) as $entry) {
-                $path = "$this->folder/$bucket/$entry";
-                try {
-                    $logEntry = LogEntry::fromJson((string) file_get_contents($path), $path);
-                } catch (\JsonException) {
-                    throw new ContentError("The log entry $bucket/$entry cannot be read.");
-                }
-                if ($logEntry->id === $id) {
-                    return $logEntry->seq;
+            foreach ($this->files($bucket) as $file) {
+                [$seq, $entry] = $this->read("$bucket/$file");
+                if (($entry->id ?? null) === $id) {
+                    return $seq;
                 }
             }
         }
@@ -52,14 +48,29 @@ final readonly class ChangeLog
     }
 
     /**
-     * The entry at $seq, or null when it is not JSON. Only a create by `fopen` that died
-     * mid-write leaves such a file, and only at the head.
+     * Every entry, oldest first.
+     *
+     * @return \Generator<int, array{int, string, list<FieldChange>}> seq, Change set ID and changes
      */
-    public function entry(int $seq): ?LogEntry
+    public function entries(): \Generator
     {
-        $path = $this->path($seq);
+        foreach (array_reverse($this->buckets()) as $bucket) {
+            foreach (array_reverse($this->files($bucket)) as $file) {
+                yield $this->changes("$bucket/$file");
+            }
+        }
+    }
+
+    /**
+     * Seq, Change set ID and changes of the entry for $seq, or null when it is not JSON. Only a
+     * create by `fopen` that died mid-write leaves such a file, and only at the head.
+     *
+     * @return ?array{int, string, list<FieldChange>}
+     */
+    public function entry(int $seq): ?array
+    {
         try {
-            return LogEntry::fromJson((string) file_get_contents($path), $path);
+            return $this->changes(self::file($seq));
         } catch (\JsonException) {
             return null;
         }
@@ -68,7 +79,7 @@ final readonly class ChangeLog
     /** Deletes the head entry that a dead `fopen` create left unreadable. Its Change set never went live. */
     public function dropUnreadableHead(int $seq): void
     {
-        if (!unlink($this->path($seq))) {
+        if (!unlink("$this->folder/" . self::file($seq))) {
             throw new \RuntimeException("Could not delete the unreadable log entry $seq.");
         }
     }
@@ -76,7 +87,7 @@ final readonly class ChangeLog
     /** Writes the entry for $seq unless that seq exists. From here, its Change set is live. */
     public function commit(int $seq, string $entry): bool
     {
-        $path = $this->path($seq);
+        $path = "$this->folder/" . self::file($seq);
         $bucket = dirname($path);
         if (!is_dir($bucket) && !mkdir($bucket, 0777, true) && !is_dir($bucket)) {
             throw new \RuntimeException("Could not create the log bucket $bucket.");
@@ -85,24 +96,52 @@ final readonly class ChangeLog
         return $this->files->create($path, $entry);
     }
 
-    private function path(int $seq): string
+    /** @return array{int, string, list<FieldChange>} */
+    private function changes(string $file): array
     {
-        return sprintf('%s/%04d/%08d.json', $this->folder, intdiv($seq, 1000), $seq);
+        [$seq, $entry] = $this->read($file);
+        if (!is_string($entry->id ?? null) || !is_array($entry->changes ?? null)) {
+            throw new ContentError("The log entry $file needs id and changes.");
+        }
+        $changes = [];
+        foreach (array_values($entry->changes) as $i => $change) {
+            $changes[] = FieldChange::fromJson($change, "log/$file changes[$i]");
+        }
+
+        return [$seq, $entry->id, $changes];
+    }
+
+    /** The entry's path inside the log: 1,000 per bucket, named by seq alone. */
+    private static function file(int $seq): string
+    {
+        return sprintf('%04d/%08d.json', intdiv($seq, 1000), $seq);
+    }
+
+    /** @return array{int, \stdClass} the entry's seq and the entry */
+    private function read(string $file): array
+    {
+        $json = file_get_contents("$this->folder/$file");
+        $entry = $json === false ? null : Json::decode($json);
+        if (!$entry instanceof \stdClass || !is_int($entry->seq ?? null)) {
+            throw new ContentError("The log entry $file cannot be read.");
+        }
+
+        return [$entry->seq, $entry];
     }
 
     /** @return list<string> bucket names, newest first */
     private function buckets(): array
     {
-        $buckets = array_filter(scandir($this->folder, SCANDIR_SORT_DESCENDING) ?: [], static fn (string $name) => preg_match('/\A\d{4}\z/', $name) === 1);
+        $buckets = array_filter(is_dir($this->folder) ? scandir($this->folder, SCANDIR_SORT_DESCENDING) ?: [] : [], static fn (string $name) => preg_match('/\A\d{4}\z/', $name) === 1);
 
         return array_values($buckets);
     }
 
     /** @return list<string> entry file names in a bucket, newest first */
-    private function entries(string $bucket): array
+    private function files(string $bucket): array
     {
-        $entries = array_filter(scandir("$this->folder/$bucket", SCANDIR_SORT_DESCENDING) ?: [], static fn (string $name) => preg_match('/\A\d{8}\.json\z/', $name) === 1);
+        $files = array_filter(scandir("$this->folder/$bucket", SCANDIR_SORT_DESCENDING) ?: [], static fn (string $name) => preg_match('/\A\d{8}\.json\z/', $name) === 1);
 
-        return array_values($entries);
+        return array_values($files);
     }
 }

@@ -38,6 +38,17 @@ final class Site
         return $this;
     }
 
+    public function template(string $name): ?Template
+    {
+        foreach ($this->templates as $template) {
+            if ($template->name === $name) {
+                return $template;
+            }
+        }
+
+        return null;
+    }
+
     public function sourceLanguage(): string
     {
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');

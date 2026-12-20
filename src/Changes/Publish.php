@@ -6,8 +6,8 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\Pages;
-use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Schema\Site;
 use Leporello\TestHooks;
 
 /**
@@ -21,6 +21,7 @@ use Leporello\TestHooks;
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<array{page: string, field: string, now: mixed}>}
+ *     |array{result: 'invalid', id: string, problems: list<array{page: string, field: string, message: string}>}
  */
 final readonly class Publish
 {
@@ -30,7 +31,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private string $sourceLanguage, private SiteLock $lock)
+    public function __construct(string $content, private Site $schema, private SiteLock $lock)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -47,11 +48,24 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        return $this->lock->hold(function () use ($id): array {
+        return $this->hold(fn (): array => $this->locked($id));
+    }
+
+    /**
+     * Runs $work under the Site lock, once the head is finished and old temp files are gone. Every
+     * writer of `page.json`, the log or an existing pending file goes through here.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return T
+     */
+    public function hold(\Closure $work): mixed
+    {
+        return $this->lock->hold(function () use ($work): mixed {
             $this->files->deleteOldTemps();
             $this->recover();
 
-            return $this->locked($id);
+            return $work();
         });
     }
 
@@ -65,8 +79,12 @@ final readonly class Publish
         $entry = $this->log->entry($head);
         if ($entry === null) {
             $this->log->dropUnreadableHead($head);
-        } elseif (is_file("$this->changes/pending/$entry->id.json")) {
-            $this->finish($entry->id, $entry->changes);
+
+            return;
+        }
+        [, $id, $changes] = $entry;
+        if (is_file("$this->changes/pending/$id.json")) {
+            $this->finish($id, $changes);
         }
     }
 
@@ -82,12 +100,20 @@ final readonly class Publish
         }
         $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
 
+        $problems = [];
         $conflicts = [];
         foreach ($changeSet->changes as $change) {
-            $now = $this->currentValue($change);
+            $now = $this->pages->value($change, $this->schema->sourceLanguage());
+            foreach ($this->problems($change) as $message) {
+                $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => $message];
+            }
             if (!Json::equal($now, $change->before)) {
                 $conflicts[] = ['page' => $change->page, 'field' => $change->field, 'now' => $now];
             }
+        }
+        // An invalid set is left as it is, so its author can fix it and publish again.
+        if ($problems !== []) {
+            return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
         if ($conflicts !== []) {
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
@@ -131,9 +157,9 @@ final readonly class Publish
         foreach ($changes as $change) {
             $byPage[$change->page][] = $change;
         }
-        foreach ($byPage as $id => $pageChanges) {
+        foreach ($byPage as $id => $fieldChanges) {
             $page = $before = $this->pages->get($id);
-            foreach ($pageChanges as $change) {
+            foreach ($fieldChanges as $change) {
                 if (!Json::equal($page->field($change->field), $change->after)) {
                     $page = $page->withField($change->field, $change->after);
                 }
@@ -144,15 +170,12 @@ final readonly class Publish
         }
     }
 
-    private function currentValue(FieldChange $change): mixed
+    /** @return list<string> what is wrong with the value the change sets */
+    private function problems(FieldChange $change): array
     {
-        if ($change->lang !== null && $change->lang !== $this->sourceLanguage) {
-            throw new ContentError("{$change->page} {$change->field}: publishing Translations ({$change->lang}) is not built yet.");
-        }
-        if (str_contains($change->field, '/') || str_starts_with($change->field, '$')) {
-            throw new ContentError("{$change->page} {$change->field}: only top-level Field paths publish yet.");
-        }
+        $template = $this->pages->get($change->page)->template;
 
-        return $this->pages->get($change->page)->field($change->field);
+        return $this->schema->template($template)?->problems($change->field, $change->after)
+            ?? ["the Page uses the Template $template, which the Schema does not declare"];
     }
 }
