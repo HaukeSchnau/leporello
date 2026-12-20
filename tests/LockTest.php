@@ -115,7 +115,8 @@ final class LockTest extends TestCase
 
     public function testAnExpiredLeaseIsStolenWithoutTwoHoldersOverlapping(): void
     {
-        $lock = ['LEPORELLO_LOCK' => 'mkdir', 'LEPORELLO_LOCK_LEASE' => '1'];
+        // Long enough that no live holder outlasts it on a loaded test host, short enough to wait out.
+        $lock = ['LEPORELLO_LOCK' => 'mkdir', 'LEPORELLO_LOCK_LEASE' => '3'];
         $dead = 'cs_01JFZ00000000000000000DEAD';
         $this->writePending($dead, 'title', 'Backstube Möwe', 'Tot');
         $ids = [];
@@ -144,7 +145,7 @@ final class LockTest extends TestCase
         }
 
         sort($held);
-        self::assertGreaterThan(500_000_000, $held[0][0] - $started, 'the lock was taken before the lease ran out');
+        self::assertGreaterThan(2_000_000_000, $held[0][0] - $started, 'the lock was taken before the lease ran out');
         for ($i = 1; $i < count($held); $i++) {
             self::assertGreaterThan($held[$i - 1][1], $held[$i][0], 'two holders overlapped');
         }

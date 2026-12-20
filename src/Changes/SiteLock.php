@@ -13,6 +13,7 @@ use Leporello\TestHooks;
  * `flock` on `.changes/lock` is the default. Where `flock` does not exclude, the `mkdir` lock
  * holds `.changes/lock.d` instead. A holder that dies leaves that folder behind, so it carries a
  * lease: after `$lease` seconds, the next writer steals it. The lease must outlast the slowest Publish.
+ * File times have whole seconds, so a lease runs between `$lease` and `$lease + 1` seconds.
  */
 final readonly class SiteLock
 {
