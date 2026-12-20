@@ -10,24 +10,19 @@ use PHPUnit\Framework\TestCase;
 /**
  * Seam 2 on Apache in UTC, with a faked clock: `.htaccess` serves the cache until the next wake-up,
  * and the first visit from that second on reaches PHP, which applies what is due and serves the
- * new page. The clock is libfaketime's, frozen at whatever the test writes into the clock file, so
- * Apache's `%{TIME}`, PHP-FPM and the `leporello` CLI all see the same second.
- *
- * `LEPORELLO_TEST_FAKETIME` names libfaketime's `libfaketimeMT.so.1`. Without it the test is skipped.
+ * new page.
  */
 #[Group('apache')]
 final class WakeUpTest extends TestCase
 {
     use FirstAdmin;
+    use WakeUpHarness;
     use ApacheWebspace {
         startServer as private startApache;
         tearDown as private tearDownApache;
     }
 
-    private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
-    private const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
     private const string TERMINE = 'pg_01JFQ9TERM0000000000000000';
-    private const string CHRISTMAS = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
     private const string LATER = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A';
     private const string DEADLINE = '2027-12-20T00:00:00Z';
 
@@ -189,7 +184,7 @@ final class WakeUpTest extends TestCase
         self::assertCount(2, $rules, 'The rule flipped between two wake-ups.');
         self::assertGreaterThan(300, count($statuses));
         self::assertSame([200], array_values(array_unique($statuses)));
-        self::assertStringNotContainsString('htaccess', (string) file_get_contents($this->apacheRun() . '/error.log'));
+        self::assertStringNotContainsString('htaccess', (string) file_get_contents($this->serverRun() . '/error.log'));
     }
 
     public function testDueReportsTheWakeUpThatTheReRenderAfterItsPublishRecorded(): void
@@ -297,61 +292,14 @@ final class WakeUpTest extends TestCase
     /** Runs Apache, PHP-FPM and its workers on the faked clock, in UTC. */
     private function startServer(): void
     {
-        $faketime = getenv('LEPORELLO_TEST_FAKETIME');
-        if ($faketime === false || !is_file($faketime)) {
-            self::markTestSkipped('Set LEPORELLO_TEST_FAKETIME to libfaketime\'s libfaketimeMT.so.1.');
-        }
-        mkdir($this->clockFolder());
-        $this->clockAt('2027-12-19T12:00:00Z');
-        $this->serverEnvironment = [
-            'LD_PRELOAD' => $faketime,
-            'FAKETIME_TIMESTAMP_FILE' => $this->clockFile(),
-            // Read the file on every clock call, so a new time holds from the next request on.
-            'FAKETIME_NO_CACHE' => '1',
-            'FAKETIME_DONT_FAKE_MONOTONIC' => '1',
-            // libfaketime reads the file in local time, and Apache's %{TIME} is local time.
-            'TZ' => 'UTC',
-        ];
+        $this->serverEnvironment = $this->fakeClock('UTC');
         $this->startApache();
     }
 
     protected function tearDown(): void
     {
-        if (is_dir($this->clockFolder())) {
-            self::removeTree($this->clockFolder());
-        }
+        $this->removeClock();
         $this->tearDownApache();
-    }
-
-    /** Freezes the clock of the servers and of `leporello` runs at a UTC instant. */
-    private function clockAt(string $instant): void
-    {
-        file_put_contents($this->clockFile(), gmdate('Y-m-d H:i:s', (int) strtotime($instant)) . "\n");
-    }
-
-    private function clockFile(): string
-    {
-        return $this->clockFolder() . '/clock';
-    }
-
-    /** Holds the clock file and what `leporello` runs in the background print, outside the Site. */
-    private function clockFolder(): string
-    {
-        return "$this->site.clock";
-    }
-
-    /** Writes an approved Change set that sets the home Page's title at $publishAt. */
-    private function schedule(string $id, string $publishAt, string $before, string $after): void
-    {
-        @mkdir("$this->site/content/.changes/pending");
-        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
-            'id' => $id,
-            'status' => 'approved',
-            'format' => 1,
-            'author' => 'user:anna',
-            'publishAt' => $publishAt,
-            'changes' => [['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after]],
-        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
     /**
@@ -406,56 +354,6 @@ final class WakeUpTest extends TestCase
     private static function source(string $value): string
     {
         return substr(hash('sha256', json_encode($value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), 0, 16);
-    }
-
-    /** @return array<string, string> the panel session's cookie and CSRF token as request headers */
-    private function logIn(string $email, string $password): array
-    {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]));
-        self::assertSame(200, $login['status'], $login['body']);
-        if (preg_match('/\Aleporello_session=[^;]*/', $login['headers']['set-cookie'], $cookie) !== 1) {
-            self::fail('The login sets no session cookie.');
-        }
-        $csrf = self::decode($login['body'])['csrf'];
-        self::assertIsString($csrf);
-
-        return ['Cookie' => $cookie[0], 'X-Leporello-Csrf' => $csrf, 'Content-Type' => 'application/json'];
-    }
-
-    /** @return list<int> the seqs in the Change log */
-    private function logged(): array
-    {
-        $seqs = array_map(static fn (string $file): int => (int) basename($file, '.json'), glob("$this->site/content/.changes/log/*/*.json") ?: []);
-        sort($seqs);
-
-        return $seqs;
-    }
-
-    /**
-     * Sends $count GETs before reading any answer, so Apache has them all in hand at once.
-     *
-     * @return list<array{status: int, body: string}>
-     */
-    private function getAtOnce(int $count, string $path): array
-    {
-        $port = substr($this->address, strrpos($this->address, ':') + 1);
-        $sockets = [];
-        for ($i = 0; $i < $count; $i++) {
-            $socket = stream_socket_client("tcp://$this->address", $errorCode, $error, 5);
-            self::assertIsResource($socket, (string) $error);
-            stream_set_timeout($socket, 20);
-            fwrite($socket, "GET $path HTTP/1.0\r\nHost: " . self::HOST . ":$port\r\n\r\n");
-            $sockets[] = $socket;
-        }
-        $responses = [];
-        foreach ($sockets as $socket) {
-            $response = (string) stream_get_contents($socket);
-            fclose($socket);
-            [$head, $body] = explode("\r\n\r\n", $response, 2) + [1 => ''];
-            $responses[] = ['status' => (int) substr($head, 9, 3), 'body' => $body];
-        }
-
-        return $responses;
     }
 
     /**
