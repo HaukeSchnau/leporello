@@ -49,6 +49,9 @@ final class Front
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path));
         }
+        if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
+            return PanelBundle::packaged()->answer($path);
+        }
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
         $renderer = new Renderer($site);
