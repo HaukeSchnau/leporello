@@ -216,7 +216,7 @@ final class CustomFieldTypeTest extends TestCase
                 ->templates(Template::make('probe', 'Probe')->fields($field));
 
             PHP);
-        foreach (['content/home', 'content/backstube', 'content/kontakt', 'content/termine', 'site/templates'] as $gone) {
+        foreach (['content/home', 'content/backstube', 'content/kontakt', 'content/termine', 'site/templates', 'site/embeds'] as $gone) {
             self::removeTree("$this->site/$gone");
         }
     }

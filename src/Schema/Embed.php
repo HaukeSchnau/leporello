@@ -54,7 +54,7 @@ final class Embed
     /** @return list<SchemaProblem> */
     public function schemaProblems(string $path, Site $site): array
     {
-        return $this->fields->schemaProblems($path, $site, "the Embed $this->name", ['id' => "the Embed's ID"]);
+        return $this->fields->schemaProblems($path, $site, "the Embed $this->name");
     }
 
     /** @return array{label: string, fields: list<array<string, mixed>>} */

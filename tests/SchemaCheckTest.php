@@ -42,6 +42,7 @@ final class SchemaCheckTest extends TestCase
                 ['path' => 'templates/termin/title', 'message' => 'has no options: call options() on it'],
                 ['path' => 'templates/abschnitte/title', 'message' => 'has no options: call options() on it'],
                 ['path' => 'templates/angebot/title', 'message' => 'has no options: call options() on it'],
+                ['path' => 'templates/artikel/title', 'message' => 'has no options: call options() on it'],
             ],
         ];
     }

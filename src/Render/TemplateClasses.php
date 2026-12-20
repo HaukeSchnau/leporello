@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
+use Leporello\ContentError;
+
 /**
  * The typed template classes `leporello build` writes from the Schema dump. Each Template, Section
  * type, Embed and list gets a class whose properties are its Fields, and each Tone, set of Variants
@@ -19,6 +21,9 @@ final class TemplateClasses
     /** The PHPDoc type of each Field type a template can read. A type not listed here cannot be read yet: `mixed`. */
     private const array TYPES = [
         'text' => '\\' . Text::class,
+        'richtext' => '\\' . RichText::class,
+        'link' => '\\' . Url::class,
+        'image' => '\\' . Url::class,
         'tel' => '\\' . Text::class,
         'email' => '\\' . Text::class,
         'time' => '\\' . Text::class,
@@ -43,10 +48,10 @@ final class TemplateClasses
         }
         foreach (self::map($dump['embeds']) as $name => $embed) {
             $class = self::studly($name) . 'Embed';
-            $classes->record($class, Unrendered::class, ['string $id', ...$classes->properties($class, self::map($embed)['fields'])]);
+            $classes->record($class, EmbedView::class, $classes->properties($class, self::map($embed)['fields']));
         }
         foreach (self::map($dump['templates']) as $name => $template) {
-            $class = self::page($name);
+            $class = self::studly($name) . 'Page';
             $classes->record($class, PageView::class, $classes->properties($class, self::map($template)['fields']));
         }
 
@@ -54,10 +59,36 @@ final class TemplateClasses
             . implode("\n", $classes->code);
     }
 
-    /** The class of a Page of the Template $name, without its namespace. */
+    /** Loads the classes `leporello build` wrote for the Site whose code is in $code. */
+    public static function load(string $code): void
+    {
+        $file = "$code/build/classes.php";
+        if (!is_file($file)) {
+            throw new ContentError('build/classes.php is missing: run leporello build.');
+        }
+        require_once $file;
+    }
+
+    /** @return class-string<PageView> the class of a Page of the Template $name */
     public static function page(string $name): string
     {
-        return self::studly($name) . 'Page';
+        return self::built('Site\\' . self::studly($name) . 'Page', PageView::class, "the Template $name");
+    }
+
+    /** @return class-string<EmbedView> the class of the Embed $name */
+    public static function embed(string $name): string
+    {
+        return self::built('Site\\' . self::studly($name) . 'Embed', EmbedView::class, "the Embed $name");
+    }
+
+    /**
+     * @template T of object
+     * @param class-string<T> $base
+     * @return class-string<T>
+     */
+    private static function built(string $class, string $base, string $what): string
+    {
+        return is_a($class, $base, true) ? $class : throw new ContentError("build/classes.php has no class for $what: run leporello build.");
     }
 
     /** @param array<mixed> $type */

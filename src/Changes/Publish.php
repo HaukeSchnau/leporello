@@ -14,11 +14,16 @@ use Leporello\Render\HtmlCache;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
+use Leporello\TestHooks;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
  * scheduler and the wake-up all go through this one function. On a webspace it also re-renders
  * the Pages it touched into the HTML cache.
+ *
+ * It is a journal: the exclusive create of the seq file makes a Change set live, and deleting its
+ * pending file marks it finished. A Publish that dies in between leaves the head half-applied,
+ * and the next lock holder finishes it before anything else.
  *
  * @phpstan-import-type Conflict from TreeChanges
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
@@ -34,7 +39,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private Site $schema, private ?HtmlCache $cache = null)
+    public function __construct(string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -51,7 +56,7 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        return SiteLock::hold($this->changes, function () use ($id): array {
+        return $this->hold(function () use ($id): array {
             $answer = $this->locked($id);
             $this->cache?->refresh();
 
@@ -59,11 +64,27 @@ final readonly class Publish
         });
     }
 
+    /**
+     * Runs $work under the Site lock, once the head is finished and old temp files are gone. Every
+     * writer of `page.json`, the log or an existing pending file goes through here.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return T
+     */
+    public function hold(\Closure $work): mixed
+    {
+        return $this->lock->hold(function () use ($work): mixed {
+            $this->files->deleteOldTemps();
+            $this->recover();
+
+            return $work();
+        });
+    }
+
     /** @return Answer */
     private function locked(string $id): array
     {
-        $this->recover();
-
         $pending = "$this->changes/pending/$id.json";
         $json = @file_get_contents($pending);
         if ($json === false) {
@@ -91,29 +112,47 @@ final readonly class Publish
         }
 
         $seq = $this->log->head() + 1;
-        if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, gmdate('Y-m-d\TH:i:s\Z')))) {
+        if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, TestHooks::now()))) {
             throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
         }
-        $this->apply($changeSet->changes);
-        unlink($pending);
+        $this->finish($id, $changeSet->changes);
 
         return ['result' => 'live', 'id' => $id, 'seq' => $seq];
     }
 
-    /** Step 2: a head entry whose pending file still exists went live but did not finish, so finish it. */
+    /** Step 2: finish the head if its pending file still exists. Recovery only ever rolls forward. */
     private function recover(): void
     {
         $head = $this->log->head();
         if ($head === 0) {
             return;
         }
-        [, $id, $changes] = $this->log->entry($head);
-        $pending = "$this->changes/pending/$id.json";
-        if (!is_file($pending)) {
+        $entry = $this->log->entry($head);
+        if ($entry === null) {
+            $this->log->dropUnreadableHead($head);
+
             return;
         }
+        [, $id, $changes] = $entry;
+        if (is_file("$this->changes/pending/$id.json")) {
+            $this->finish($id, $changes);
+        }
+    }
+
+    /**
+     * Steps 7 and 9 for a Change set that is live. Safe to repeat. Step 8, writing the scheduled
+     * revert, is not built yet.
+     *
+     * @param list<FieldChange> $changes
+     */
+    private function finish(string $id, array $changes): void
+    {
         $this->apply($changes);
-        unlink($pending);
+        TestHooks::crashPoint('applied');
+        if (!unlink("$this->changes/pending/$id.json")) {
+            throw new \RuntimeException("Could not delete pending/$id.json.");
+        }
+        TestHooks::crashPoint('finished');
     }
 
     /**

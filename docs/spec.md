@@ -177,6 +177,7 @@ site/sections/<type>.sample.json  sample Content for the Kit preview
 site/embeds/
 assets/fonts/                   self-hosted, no Google Fonts request
 content/                        Pages and the Change log
+storage/                        accounts, sessions, tokens, throttle counters, submissions, secrets, state; never committed, denied over HTTP
 media/                          the media library
 build/                          generated, not committed
 public/                         the Export, for static hosts only; never deployed to the webspace
@@ -191,6 +192,7 @@ content/
 	termine/brotbackkurs/page.json
 	.changes/
 		lock                        flock target, never deleted
+		lock.d/                     the mkdir lock's folder, only on hosts where flock does not exclude
 		format.json                 the Site's content format
 		pending/                    Change sets that are not live
 			cs_<ULID>.json          editing, proposed, approved, conflicted or rejected
@@ -214,6 +216,7 @@ media/
 	pointers/        empty files; the highest name is the live release
 	releases/<id>/   vendor/, site/, panel bundle, hashed CSS; the last 3 are kept
 	content/         never written by a deploy
+	storage/         never written by a deploy, denied over HTTP
 	media/           never written by a deploy
 	cache/           the live HTML cache: one index.html per path, served by the cache rule
 ```
@@ -548,9 +551,10 @@ From fu-9b978ae6:
 
 - **Roles:** `admin` (the agency: users, settings, tokens), `editor` (the client: edits Content and publishes) and the Assistant token.
 - **Login:** a password, plus an optional passkey (WebAuthn). Admins must use a second factor: a passkey or TOTP. One 2FA gate, with no privilege before the second factor.
-- **Accounts:** files outside the web root, or in a directory the web root denies. Passwords are hashed with `password_hash`, Argon2id where available and bcrypt otherwise. Password length is capped before hashing. Every failure gets the same response and timing, with a dummy hash for unknown users. Identifiers are normalized before counting. No email or display name is ever used as a file name.
-- **Sessions:** own random-ID session files. The cookie is Secure, HttpOnly and SameSite=Lax. The ID rotates on login. Changing a password, disabling an account and logging out revoke sessions.
-- **CSRF:** a per-session token in a custom header on the JSON API.
+- **Accounts:** files outside the web root, or in a directory the web root denies. Passwords are 12 to 72 bytes and hashed with `password_hash`: Argon2id at OWASP's setting (19 MiB, 2 passes, which cheap shared hosts can afford) where available, bcrypt cost 12 otherwise. Every failure gets the same response and timing, with a dummy hash for unknown users. Identifiers are normalized before counting. No email or display name is ever used as a file name.
+- **Sessions:** own random-ID session files, stored under the hash of their ID, valid 7 days from login. The cookie `leporello_session` is Secure, HttpOnly and SameSite=Lax, scoped to `/panel/` so public pages stay cookie-free and cacheable. The ID rotates on login. Changing a password, disabling an account and logging out revoke sessions.
+- **CSRF:** a per-session token in the `X-Leporello-Csrf` header on every JSON API write. Login accepts only `application/json`.
+- **First admin:** `leporello setup:secret` mints the one-time setup secret (it refuses once an admin exists), and `leporello user:create --admin <email>` reads the secret and the password from environment variables, never from arguments, because other users on a shared host can read a process's arguments.
 - **Throttling:** counters per account and per IP, kept in files. The client IP comes only from a trusted-proxy list that is empty by default.
 - **Password reset:** a single-use link that expires after 30 minutes, stored hashed. It is built from the configured base URL, never from the `Host` header, and sent over the form-mail SMTP.
 - **Tokens:** shown once, stored hashed, sent only in a header, revocable, with last-used tracking. No wildcard CORS. Every comparison uses `hash_equals`. The API never returns hashes, reset tokens or 2FA secrets.
@@ -905,6 +909,7 @@ No ticket decided these. The lead settled them under Hauke's handover, so phase 
   | `cs_` | Change set |
   | `rv_` | scheduled revert |
   | `mg_` | migration plan |
+  | `us_` | account |
 
   Each prefix is followed by a ULID. The bake-off's `bl_` is dropped.
 - **An empty optional value is stored as `null`.** The key stays, so the key order stays fixed. A required Field can't be `null` at Publish.

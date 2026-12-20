@@ -24,13 +24,20 @@ final readonly class Renderer
             return null;
         }
 
-        $templates = (array) ($this->site->schema()->toDump()['templates'] ?? []);
-
-        return self::include(
-            $this->template($page->template, $templates),
-            $this->view($page, self::fieldTypes($templates[$page->template] ?? null)),
-            new Dates(new \DateTimeImmutable('now', new \DateTimeZone('UTC'))),
+        $dump = $this->site->schema()->toDump();
+        $templates = (array) ($dump['templates'] ?? []);
+        $values = new Values(
+            new Links($this->site),
+            array_map(self::fieldTypes(...), (array) ($dump['embeds'] ?? [])),
+            "{$this->site->code}/site/embeds",
         );
+
+        TemplateClasses::load($this->site->code);
+
+        return self::include($this->template($page->template, $templates), [
+            'page' => new (TemplateClasses::page($page->template))($page, self::fieldTypes($templates[$page->template] ?? null), $values),
+            'dates' => new Dates(new \DateTimeImmutable('now', new \DateTimeZone('UTC'))),
+        ]);
     }
 
     /** Whether a public Page sits at the canonical $path. */
@@ -93,30 +100,13 @@ final readonly class Renderer
     }
 
     /**
-     * `$page` as an instance of its Template's typed class, which `leporello build` wrote.
-     *
-     * @param array<string, string> $fieldTypes
+     * @param mixed $entry a Template's or an Embed's entry in the dump
+     * @return array<string, string> Field name => Field type
      */
-    private function view(Page $page, array $fieldTypes): PageView
-    {
-        $classes = "{$this->site->code}/build/classes.php";
-        if (!is_file($classes)) {
-            throw new ContentError('build/classes.php is missing: run leporello build.');
-        }
-        require_once $classes;
-        $class = 'Site\\' . TemplateClasses::page($page->template);
-        if (!is_a($class, PageView::class, true)) {
-            throw new ContentError("build/classes.php has no class for the Template $page->template: run leporello build.");
-        }
-
-        return new $class($page, $fieldTypes);
-    }
-
-    /** @return array<string, string> Field name => Field type */
-    private static function fieldTypes(mixed $template): array
+    private static function fieldTypes(mixed $entry): array
     {
         $types = [];
-        $fields = is_array($template) ? $template['fields'] ?? null : null;
+        $fields = is_array($entry) ? $entry['fields'] ?? null : null;
         foreach (is_array($fields) ? $fields : [] as $field) {
             if (is_array($field) && is_string($field['name'] ?? null) && is_string($field['type'] ?? null)) {
                 $types[$field['name']] = $field['type'];
@@ -126,8 +116,13 @@ final readonly class Renderer
         return $types;
     }
 
-    /** Renders into a buffer, so a template that fails part-way sends nothing, and any PHP warning fails it. */
-    private static function include(string $template, PageView $page, Dates $dates): string
+    /**
+     * Renders a Page or Embed template into a buffer, so a template that fails part-way sends
+     * nothing, and any PHP warning fails it.
+     *
+     * @param array<string, object> $variables what the template sees, by name
+     */
+    public static function include(string $template, array $variables): string
     {
         $level = ob_get_level();
         ob_start();
@@ -138,9 +133,10 @@ final readonly class Renderer
             throw new \ErrorException($message, 0, $severity, $file, $line);
         });
         try {
-            (static function (PageView $page, Dates $dates, string $templateFile): void {
+            (static function (string $templateFile, array $variables): void {
+                extract($variables);
                 require $templateFile;
-            })($page, $dates, $template);
+            })($template, $variables);
 
             return (string) ob_get_clean();
         } finally {

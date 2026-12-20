@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Leporello;
 
-/** Every write goes to a temp file first and is fsynced before it takes its final name. */
+/**
+ * Every write goes to a temp file first and is fsynced before it takes its final name. The temp
+ * folder holds nothing else that matters: a crash can leave files there, and they are never Content.
+ */
 final readonly class AtomicFiles
 {
+    private const int TEMP_LIFETIME = 86400;
+
     public function __construct(private string $tmp) {}
 
     /** Replaces $path with $bytes by `rename`. */
@@ -14,20 +19,47 @@ final readonly class AtomicFiles
     {
         $temp = $this->tempName();
         $this->write($temp, $bytes);
+        TestHooks::crashPoint('temp-written');
         if (!rename($temp, $path)) {
             throw new \RuntimeException("Could not rename a temp file to $path.");
         }
     }
 
-    /** Creates $path with $bytes by `link`, which fails when $path exists. */
+    /**
+     * Creates $path with $bytes unless it exists. By `link` where the host allows it; where it is
+     * disabled, by `fopen` with mode `x`, which can leave a partial file if the process dies.
+     */
     public function create(string $path, string $bytes): bool
     {
+        if (!function_exists('link')) {
+            $handle = @fopen($path, 'x');
+            if ($handle === false) {
+                return false;
+            }
+            TestHooks::crashPoint('created');
+            self::finishWrite($handle, $bytes, $path);
+
+            return true;
+        }
         $temp = $this->tempName();
         $this->write($temp, $bytes);
+        TestHooks::crashPoint('temp-written');
         $created = @link($temp, $path);
+        TestHooks::crashPoint('linked');
         unlink($temp);
 
         return $created;
+    }
+
+    /** Deletes what dead writers left in the temp folder more than a day ago. */
+    public function deleteOldTemps(): void
+    {
+        foreach (array_diff(scandir($this->tmp) ?: [], ['.', '..']) as $entry) {
+            $mtime = @filemtime("$this->tmp/$entry");
+            if ($mtime !== false && time() - $mtime > self::TEMP_LIFETIME) {
+                self::removeTree("$this->tmp/$entry");
+            }
+        }
     }
 
     /** Creates the folder $path holding one file, by one `rename` of a finished temp folder. */
@@ -61,8 +93,17 @@ final readonly class AtomicFiles
     private function write(string $path, string $bytes): void
     {
         $handle = fopen($path, 'x');
-        if ($handle === false || fwrite($handle, $bytes) !== strlen($bytes) || !fflush($handle) || !fsync($handle)) {
-            throw new \RuntimeException("Could not write the temp file $path.");
+        if ($handle === false) {
+            throw new \RuntimeException("Could not create the temp file $path.");
+        }
+        self::finishWrite($handle, $bytes, $path);
+    }
+
+    /** @param resource $handle */
+    private static function finishWrite($handle, string $bytes, string $path): void
+    {
+        if (fwrite($handle, $bytes) !== strlen($bytes) || !fflush($handle) || !fsync($handle)) {
+            throw new \RuntimeException("Could not write $path.");
         }
         fclose($handle);
     }
