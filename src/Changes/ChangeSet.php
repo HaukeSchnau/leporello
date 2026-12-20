@@ -115,24 +115,30 @@ final readonly class ChangeSet
     }
 
     /**
-     * The Field changes, without `$page` and `$path`, with their paths, in the order they apply: see
-     * FieldPath::rank(). The order they are listed in never matters.
+     * The source-language Field changes, without `$page`, `$path` and Translations, with their paths, in
+     * the order they apply: see FieldPath::rank(). The order they are listed in never matters.
      *
      * @param list<FieldChange> $changes
      * @return list<array{FieldPath, FieldChange}>
      * @throws ContentError for a change whose field is no Field path
      */
-    public static function inApplyOrder(array $changes): array
+    public static function inApplyOrder(array $changes, string $sourceLanguage): array
     {
         $paths = [];
         foreach ($changes as $change) {
-            if ($change->field !== '$page' && $change->field !== '$path') {
+            if ($change->field !== '$page' && $change->field !== '$path' && !$change->translates($sourceLanguage)) {
                 $paths[] = [FieldPath::parse($change->field), $change];
             }
         }
         usort($paths, static fn (array $a, array $b) => $a[0]->rank() <=> $b[0]->rank());
 
         return $paths;
+    }
+
+    /** @param list<FieldChange> $changes */
+    public function withChanges(array $changes): self
+    {
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->conflicts);
     }
 
     /**
@@ -153,6 +159,12 @@ final readonly class ChangeSet
     public function publishAt(): ?string
     {
         return $this->meta['publishAt'] ?? null;
+    }
+
+    /** The ID of the Change set this one undoes, scheduled or by hand. */
+    public function reverts(): ?string
+    {
+        return $this->meta['reverts'] ?? null;
     }
 
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */

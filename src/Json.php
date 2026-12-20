@@ -66,6 +66,30 @@ final class Json
         return $differences;
     }
 
+    /**
+     * One spelling per value, for hashing: object keys sorted, no whitespace, and numbers, slashes
+     * and non-ASCII characters as JavaScript's JSON.stringify writes them, so the panel hashes alike.
+     */
+    public static function canonical(mixed $value): string
+    {
+        if ($value instanceof \stdClass) {
+            $members = get_object_vars($value);
+            ksort($members, SORT_STRING);
+            $pairs = array_map(
+                static fn (int|string $key, mixed $member) => self::canonical((string) $key) . ':' . self::canonical($member),
+                array_keys($members),
+                $members,
+            );
+
+            return '{' . implode(',', $pairs) . '}';
+        }
+        if (is_array($value)) {
+            return '[' . implode(',', array_map(self::canonical(...), $value)) . ']';
+        }
+
+        return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+    }
+
     /** Values compare as decoded JSON with strict equality. */
     public static function equal(mixed $a, mixed $b): bool
     {

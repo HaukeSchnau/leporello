@@ -155,6 +155,12 @@ final class Site
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');
     }
 
+    /** @return list<string> the languages that hold Translations */
+    public function translationLanguages(): array
+    {
+        return array_slice($this->languages, 1);
+    }
+
     /** @return list<string> */
     public function allowedHosts(): array
     {

@@ -80,6 +80,7 @@ final class ReplayTest extends TestCase
                 ['page' => self::BACKSTUBE, 'field' => 'inhalt/' . self::HERO . '/titel', 'before' => 'Brot vom Hafen', 'after' => 'Brot und Kuchen vom Hafen'],
                 ['page' => self::BACKSTUBE, 'field' => 'inhalt/$order', 'before' => $order, 'after' => [self::HOURS, self::HERO, self::TEXT]],
                 ['page' => self::KONTAKT, 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Anfahrt und Kontakt'],
+                ['page' => self::KONTAKT, 'field' => 'title', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'Directions and contact', 'source' => substr(hash('sha256', '"Kontakt"'), 0, 16)]],
             ],
             [
                 ['page' => self::NEW, 'field' => '$path', 'before' => null, 'after' => 'termine/oeffnungszeiten'],

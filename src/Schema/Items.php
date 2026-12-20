@@ -19,6 +19,11 @@ final class Items extends Field
         return $this;
     }
 
+    public function field(string $name): ?Field
+    {
+        return $this->fields->get($name);
+    }
+
     protected function type(): string
     {
         return 'list';

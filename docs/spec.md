@@ -423,6 +423,14 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - **The stale-translation bug from the MCP spike must not ship.** When one Change set changes a source Field and its Translation together, the Translation's `source` is the hash of the source value that Change set publishes, not the old one.
 - **Translatable Fields inside list items** are addressed by item ID.
 - **`schema:diff`** lists the Translations a Schema change would make stale.
+- **Rules settled by ticket #11:**
+  - A Translation's path names Sections and list items by ID. Rich text is translated as one whole value, so a path never reaches into an Embed.
+  - A Field change in another language holds the whole `{value, source}` in `before` and `after`; `null` means no Translation. A Translation is never `{value: null}`: it is removed instead.
+  - Publish restamps `source` only when the same set changes the source value at that path or around it. The log entry records the stamped value. A set that carries `reverts` is never restamped, so a revert restores a Translation byte for byte, stale `source` included.
+  - The hash input is canonical JSON: keys sorted, no whitespace, slashes and non-ASCII unescaped, `1.0` written as `1`, matching `JSON.stringify`, so the panel computes the same hash.
+  - Removing a Section or list item must remove its Translations in the same set.
+  - Custom Fields are not translatable unless the Field opts in with `->translatable()`.
+  - A Stale translation is reported by `check` under `stale` but does not fail it: it is work for the client, not a broken Site.
 
 ### Templates and rendering
 

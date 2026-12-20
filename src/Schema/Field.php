@@ -109,7 +109,8 @@ abstract class Field
         return [];
     }
 
-    protected function isTranslatable(): bool
+    /** Whether the Field's value may differ per language, so it holds Translations. */
+    public function isTranslatable(): bool
     {
         return false;
     }
