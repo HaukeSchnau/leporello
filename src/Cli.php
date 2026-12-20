@@ -18,6 +18,7 @@ final class Cli
         Usage: leporello <command>
 
           build          write the Schema dump to build/schema.json
+          check          build, then validate every Page against the Schema
           publish <id>   Publish the pending Change set <id>
           --version      print the version
 
@@ -34,7 +35,8 @@ final class Cli
         try {
             [$exitCode, $output] = match (true) {
                 $arguments === ['--version'] => [0, null],
-                $arguments === ['build'] => self::build($site),
+                $arguments === ['build'] => self::build($site, self::schema($site)),
+                $arguments === ['check'] => self::check($site),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
                 default => throw new UsageError(),
@@ -55,9 +57,9 @@ final class Cli
     }
 
     /** @return array{int, array<string, string>} */
-    private static function build(string $site): array
+    private static function build(string $site, Site $schema): array
     {
-        $dump = Json::encode(self::schema($site)->toDump());
+        $dump = Json::encode($schema->toDump());
         if (!is_dir("$site/build") && !mkdir("$site/build") && !is_dir("$site/build")) {
             throw new \RuntimeException('Could not create build/.');
         }
@@ -66,10 +68,20 @@ final class Cli
         return [0, ['schema' => 'build/schema.json']];
     }
 
+    /** @return array{int, array{problems: list<array<string, string>>}} */
+    private static function check(string $site): array
+    {
+        $schema = self::schema($site);
+        self::build($site, $schema);
+        $problems = (new Check($site, $schema))();
+
+        return [$problems === [] ? 0 : 1, ['problems' => $problems]];
+    }
+
     /** @return array{int, array<string, mixed>} */
     private static function publish(string $site, string $id): array
     {
-        $answer = (new Publish("$site/content", self::schema($site)->sourceLanguage()))($id);
+        $answer = (new Publish("$site/content", self::schema($site)))($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
     }

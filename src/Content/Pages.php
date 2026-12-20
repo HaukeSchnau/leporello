@@ -40,16 +40,27 @@ final class Pages
     private static function scan(string $folder): array
     {
         $paths = [];
-        foreach (scandir($folder) ?: [] as $entry) {
-            $path = "$folder/$entry";
-            if ($entry === 'page.json') {
-                $paths[self::read($path)->id] = $path;
-            } elseif ($entry[0] !== '.' && is_dir($path)) {
-                $paths += self::scan($path);
-            }
+        foreach (self::files($folder) as $path) {
+            $paths[self::read($path)->id] ??= $path;
         }
 
         return $paths;
+    }
+
+    /** @return list<string> the path of every page.json under $folder, in URL-tree order */
+    public static function files(string $folder): array
+    {
+        $files = [];
+        foreach (scandir($folder) ?: [] as $entry) {
+            $path = "$folder/$entry";
+            if ($entry === 'page.json') {
+                $files[] = $path;
+            } elseif ($entry[0] !== '.' && is_dir($path)) {
+                array_push($files, ...self::files($path));
+            }
+        }
+
+        return $files;
     }
 
     private static function read(string $path): Page

@@ -29,6 +29,12 @@ final readonly class Page
         } catch (\JsonException $e) {
             throw new ContentError("$path is not valid JSON: {$e->getMessage()}");
         }
+
+        return self::fromDecoded($page, $path);
+    }
+
+    public static function fromDecoded(mixed $page, string $path): self
+    {
         if (!$page instanceof \stdClass) {
             throw new ContentError("$path must hold a JSON object.");
         }
@@ -54,6 +60,17 @@ final readonly class Page
     public function field(string $name): mixed
     {
         return $this->fields->{$name} ?? null;
+    }
+
+    /** @return array<string, mixed> every stored Field value by name, `null` for an empty one */
+    public function fields(): array
+    {
+        $fields = [];
+        foreach (get_object_vars($this->fields) as $name => $value) {
+            $fields[(string) $name] = $value;
+        }
+
+        return $fields;
     }
 
     public function withField(string $name, mixed $value): self

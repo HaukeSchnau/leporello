@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Schema\Site;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
@@ -16,6 +17,7 @@ use Leporello\Json;
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<array{page: string, field: string, now: mixed}>}
+ *     |array{result: 'invalid', id: string, problems: list<array{page: string, field: string, message: string}>}
  */
 final readonly class Publish
 {
@@ -25,7 +27,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private string $sourceLanguage)
+    public function __construct(string $content, private Site $schema)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -66,12 +68,20 @@ final readonly class Publish
         }
         $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
 
+        $problems = [];
         $conflicts = [];
         foreach ($changeSet->changes as $change) {
             $now = $this->currentValue($change);
+            foreach ($this->problems($change) as $message) {
+                $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => $message];
+            }
             if (!Json::equal($now, $change->before)) {
                 $conflicts[] = ['page' => $change->page, 'field' => $change->field, 'now' => $now];
             }
+        }
+        // An invalid set is left as it is, so its author can fix it and publish again.
+        if ($problems !== []) {
+            return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
         if ($conflicts !== []) {
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
@@ -109,9 +119,18 @@ final readonly class Publish
         }
     }
 
+    /** @return list<string> what is wrong with the value the change sets */
+    private function problems(FieldChange $change): array
+    {
+        $template = $this->pages->get($change->page)->template;
+
+        return $this->schema->template($template)?->problems($change->field, $change->after)
+            ?? ["the Page uses the Template $template, which the Schema does not declare"];
+    }
+
     private function currentValue(FieldChange $change): mixed
     {
-        if ($change->lang !== null && $change->lang !== $this->sourceLanguage) {
+        if ($change->lang !== null && $change->lang !== $this->schema->sourceLanguage()) {
             throw new ContentError("{$change->page} {$change->field}: publishing Translations ({$change->lang}) is not built yet.");
         }
         if (str_contains($change->field, '/') || str_starts_with($change->field, '$')) {
