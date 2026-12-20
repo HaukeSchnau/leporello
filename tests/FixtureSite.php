@@ -9,6 +9,12 @@ use PHPUnit\Framework\Assert;
 /** A fresh copy of tests/fixtures/site per test, and the `leporello` executable run inside it. */
 trait FixtureSite
 {
+    /**
+     * The environment that makes `leporello check` run PHPStan. Without it, check skips PHPStan, which takes
+     * most of a check's time, for the tests whose point is not the templates' types.
+     */
+    protected const array REAL_PHPSTAN = ['LEPORELLO_TEST_PHPSTAN' => 'run'];
+
     private string $site;
 
     protected function setUp(): void
@@ -36,7 +42,7 @@ trait FixtureSite
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             $this->site,
-            $env + getenv(),
+            $env + ['LEPORELLO_TEST_PHPSTAN' => 'skip'] + getenv(),
         );
         Assert::assertIsResource($process);
 

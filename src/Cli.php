@@ -143,7 +143,7 @@ final class Cli
         [$content, $stale] = (new Check($site->content, $schema))();
         [$media, $mediaStale] = Library::of($site)->check($schema);
         $problems += [
-            'phpstan' => TemplateAnalysis::run($site->code),
+            'phpstan' => TestHooks::skipsPhpstan() ? [] : TemplateAnalysis::run($site->code),
             'content' => [...$content, ...$media],
         ];
         $stale = [...$stale, ...$mediaStale];

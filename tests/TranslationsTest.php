@@ -329,7 +329,7 @@ final class TranslationsTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['publish', self::FIRST]);
 
         self::assertSame(0, $exitCode, $stdout);
-        $this->assertCheckIsClean();
+        $this->assertCheckIsClean(self::REAL_PHPSTAN);
     }
 
     /** A Schema with one Template whose list holds a translatable custom Field, and one Page of it. */
@@ -383,9 +383,10 @@ final class TranslationsTest extends TestCase
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
     }
 
-    private function assertCheckIsClean(): void
+    /** @param array<string, string> $env */
+    private function assertCheckIsClean(array $env = []): void
     {
-        [$exitCode, $stdout] = $this->leporello(['check']);
+        [$exitCode, $stdout] = $this->leporello(['check'], $env);
         self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }

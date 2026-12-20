@@ -11,6 +11,7 @@ namespace Leporello;
  * - `LEPORELLO_TEST_NOW`: the time every write records, such as `appliedAt`.
  * - `LEPORELLO_TEST_CRASH_AT=<n>`: the process kills itself with SIGKILL at the n-th crash point it passes.
  * - `LEPORELLO_TEST_TRACE`: print `crash point <n> <name> <monotonic ns>` to stderr at each one.
+ * - `LEPORELLO_TEST_PHPSTAN=skip`: `leporello check` reports no PHPStan problems without running PHPStan.
  */
 final class TestHooks
 {
@@ -25,6 +26,11 @@ final class TestHooks
     public static function time(): int
     {
         return (new \DateTimeImmutable(self::now()))->getTimestamp();
+    }
+
+    public static function skipsPhpstan(): bool
+    {
+        return getenv('LEPORELLO_TEST_PHPSTAN') === 'skip';
     }
 
     /** A moment where a crash leaves the files in a state that recovery must handle. */
