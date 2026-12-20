@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Content\FieldPath;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Render\HtmlCache;
@@ -30,8 +31,9 @@ use Leporello\TestHooks;
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
- *     |array{result: 'invalid', id: string, problems: list<array{page: string, field: string, message: string}>}
+ *     |array{result: 'invalid', id: string, problems: list<Problem>}
  *     |array{result: 'stale', id: string, rev: ?int}
+ * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string}
  */
 final readonly class Publish
 {
@@ -67,12 +69,7 @@ final readonly class Publish
      */
     public function __invoke(string $id, ?int $rev = null): array
     {
-        return $this->hold(function () use ($id, $rev): array {
-            $answer = $this->locked($id, $rev);
-            $this->cache?->refresh();
-
-            return $answer;
-        });
+        return $this->hold(fn (): array => $this->locked($id, $rev));
     }
 
     /**
@@ -97,7 +94,6 @@ final readonly class Publish
                     $applied[] = $this->locked($next[2]);
                 }
             } while ($next !== false);
-            $this->cache?->refresh();
             $ahead = array_filter($this->scheduled(), static fn (array $set) => $set[0] > $now);
 
             return ['applied' => $applied, 'nextPublishAt' => reset($ahead)[1] ?? null];
@@ -115,7 +111,7 @@ final readonly class Publish
         $scheduled = [];
         foreach (glob("$this->changes/pending/*.json") ?: [] as $file) {
             try {
-                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file));
+                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file), $this->schema->sourceLanguage());
             } catch (ContentError) {
                 continue;
             }
@@ -140,8 +136,9 @@ final readonly class Publish
     }
 
     /**
-     * Runs $work under the Site lock, once the head is finished and old temp files are gone. Every
-     * writer of `page.json`, the log or an existing pending file goes through here.
+     * Runs $work under the Site lock, once the head is finished and old temp files are gone, and
+     * brings the HTML cache up to the log's head after it. Every writer of `page.json`, the log or an
+     * existing pending file goes through here.
      *
      * @template T
      * @param \Closure(): T $work
@@ -152,8 +149,10 @@ final readonly class Publish
         return $this->lock->hold(function () use ($work): mixed {
             $this->files->deleteOldTemps();
             $this->recover();
+            $result = $work();
+            $this->cache?->refresh();
 
-            return $work();
+            return $result;
         });
     }
 
@@ -163,14 +162,15 @@ final readonly class Publish
      * nothing, so it needs no lock.
      *
      * @param list<FieldChange> $changes
-     * @return list<array{page: string, field: string, message: string}>
+     * @return list<Problem>
      */
     public function problemsOf(array $changes): array
     {
+        $source = $this->schema->sourceLanguage();
         $problems = $this->problems($changes, TreeChanges::of($changes));
         $sound = array_filter($changes, static fn (FieldChange $change) => !in_array(
-            ['page' => $change->page, 'field' => $change->field],
-            array_map(static fn (array $problem) => ['page' => $problem['page'], 'field' => $problem['field']], $problems),
+            [$change->page, $change->field, $change->translates($source) ? $change->lang : null],
+            array_map(static fn (array $problem) => [$problem['page'], $problem['field'] ?? null, $problem['lang'] ?? null], $problems),
             true,
         ));
 
@@ -187,7 +187,10 @@ final readonly class Publish
 
             return $seq === null ? ['result' => 'missing', 'id' => $id] : ['result' => 'already', 'id' => $id, 'seq' => $seq];
         }
-        $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
+        $changeSet = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+        if ($changeSet->status === 'rejected') {
+            throw new ContentError("pending/$id.json is rejected, and a rejected Change set never goes live.");
+        }
         if ($rev !== null && $changeSet->rev !== $rev) {
             return ['result' => 'stale', 'id' => $id, 'rev' => $changeSet->rev];
         }
@@ -203,6 +206,15 @@ final readonly class Publish
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
 
             return ['result' => 'conflicted', 'id' => $id, 'conflicts' => $conflicts];
+        }
+        // A conflicted set that still conflicts gets its conflicts brought up to date above. Once it
+        // no longer does, it still waits for a person to approve it again.
+        if ($changeSet->status === 'conflicted') {
+            throw new ContentError("pending/$id.json is conflicted: a person resolves each conflict and approves it again before it can go live.");
+        }
+        // A revert puts back the bytes it undoes, a stale Translation's `source` included.
+        if ($changeSet->reverts() === null) {
+            $changeSet = $changeSet->withChanges($this->stamped($changeSet->changes));
         }
         $problems = $this->valueProblems($changeSet->changes);
         if ($problems !== []) {
@@ -282,7 +294,7 @@ final readonly class Publish
      * against its Template, and every Field of a Page that a `$page` change creates.
      *
      * @param list<FieldChange> $changes
-     * @return list<array{page: string, field: string, message: string}>
+     * @return list<Problem>
      */
     private function problems(array $changes, TreeChanges $tree): array
     {
@@ -293,6 +305,13 @@ final readonly class Publish
             }
             if ($change->field !== '$page' && $tree->createsOrDeletes($change->page)) {
                 throw new ContentError("{$change->page} {$change->field}: a Change set that creates or deletes a Page changes no Field of it.");
+            }
+            if ($change->lang !== null && $change->translates($this->schema->sourceLanguage())) {
+                // Its path is held against the Page once the set applies, which may add the Section it names.
+                if (!in_array($change->lang, $this->schema->translationLanguages(), true)) {
+                    $problems[] = ['page' => $change->page, 'field' => $change->field, 'lang' => $change->lang, 'message' => "the Site does not translate into $change->lang"];
+                }
+                continue;
             }
             $page = match (true) {
                 $change->field === '$page' => Page::fromDecoded($change->after, "$change->page \$page"),
@@ -306,7 +325,10 @@ final readonly class Publish
             $template = $this->schema->template($page->template);
             $found = match (true) {
                 $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare"]],
-                $change->field === '$page' => $template->pageProblems((object) $page->fields(), $this->schema),
+                $change->field === '$page' => [
+                    ...$template->pageProblems((object) $page->fields(), $this->schema),
+                    ...Translations::check($page, $template, $this->schema)[0],
+                ],
                 default => self::pathProblems($change->field, $template),
             };
             foreach ($found as $problem) {
@@ -315,6 +337,80 @@ final readonly class Publish
         }
 
         return $problems;
+    }
+
+    /**
+     * The changes with each Translation's `source` taken from the source value this set publishes,
+     * wherever the set also changes that value or a value around it. Hashing the source value from
+     * before the set would leave the Translation stale the moment it goes live. A Translation the
+     * set changes alone keeps the source its author made it from, which may be stale by now.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<FieldChange>
+     */
+    private function stamped(array $changes): array
+    {
+        $source = $this->schema->sourceLanguage();
+        $pages = [];
+        foreach ($this->byPage($changes) as $id => [$fieldChanges]) {
+            if ($fieldChanges !== []) {
+                [$pages[$id]] = self::applied($this->pages->get($id), $fieldChanges, []);
+            }
+        }
+
+        return array_map(function (FieldChange $change) use ($changes, $pages, $source): FieldChange {
+            if ($change->field === '$page') {
+                return $this->stampedPage($change);
+            }
+            $page = $pages[$change->page] ?? null;
+            $changesSource = static fn (FieldChange $other) => $other->page === $change->page && !$other->translates($source)
+                && ($other->field === $change->field || str_starts_with($change->field, "$other->field/"));
+            if ($page === null || !$change->translates($source) || array_filter($changes, $changesSource) === []) {
+                return $change;
+            }
+            $after = $this->restamped($change->after, $change->field, $page);
+
+            return $after === $change->after ? $change : $change->withAfter($after);
+        }, $changes);
+    }
+
+    /** A Page a `$page` change creates, with each of its Translations' `source` taken from its own Fields. */
+    private function stampedPage(FieldChange $change): FieldChange
+    {
+        $after = $change->after;
+        $translations = $after instanceof \stdClass ? $after->translations ?? null : null;
+        if (!$after instanceof \stdClass || !$translations instanceof \stdClass) {
+            return $change;
+        }
+        $page = Page::fromDecoded($after, "$change->page \$page");
+        $translations = clone $translations;
+        foreach (get_object_vars($translations) as $lang => $byPath) {
+            if ($byPath instanceof \stdClass) {
+                $byPath = clone $byPath;
+                foreach (get_object_vars($byPath) as $path => $translation) {
+                    $byPath->{$path} = $this->restamped($translation, (string) $path, $page);
+                }
+                $translations->{$lang} = $byPath;
+            }
+        }
+        $after = clone $after;
+        $after->translations = $translations;
+
+        return $change->withAfter($after);
+    }
+
+    /** A Translation with its `source` replaced by the hash of the Page's source value at $path, if both are there. */
+    private function restamped(mixed $translation, string $path, Page $page): mixed
+    {
+        $template = $this->schema->template($page->template);
+        $hash = $template === null ? null : Translations::sourceOf($path, $page, $template, $this->schema);
+        if ($hash === null || !$translation instanceof \stdClass || !property_exists($translation, 'source')) {
+            return $translation;
+        }
+        $translation = clone $translation;
+        $translation->source = $hash;
+
+        return $translation;
     }
 
     /**
@@ -345,14 +441,14 @@ final readonly class Publish
      * Page already had elsewhere is not this set's to fix.
      *
      * @param list<FieldChange> $changes
-     * @return list<array{page: string, field: string, message: string}>
+     * @return list<Problem>
      */
     private function valueProblems(array $changes): array
     {
         $problems = [];
-        foreach (self::byPage($changes) as $id => $fieldChanges) {
+        foreach ($this->byPage($changes) as $id => [$fieldChanges, $translationChanges]) {
             $before = $this->pages->get($id);
-            [$after, $cannot] = self::applied($before, $fieldChanges);
+            [$after, $cannot] = self::applied($before, $fieldChanges, $translationChanges);
             array_push($problems, ...$cannot);
             $template = $this->schema->template($before->template) ?? throw new \LogicException('problems() checks the Template.');
             foreach (array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)) as $field) {
@@ -362,6 +458,15 @@ final readonly class Publish
                     if ($changed !== [] || !in_array($problem, $had, true)) {
                         $problems[] = ['page' => $id] + $problem;
                     }
+                }
+            }
+            [$had] = Translations::check($before, $template, $this->schema);
+            foreach (Translations::check($after, $template, $this->schema)[0] as $problem) {
+                $at = $problem['field'] ?? null;
+                $changed = array_filter($translationChanges, static fn (array $change) => $change[0] === $problem['lang']
+                    && $at !== null && ($at === $change[1]->field || str_starts_with($at, "{$change[1]->field}/")));
+                if ($changed !== [] || !in_array($problem, $had, true)) {
+                    $problems[] = ['page' => $id] + $problem;
                 }
             }
         }
@@ -386,9 +491,9 @@ final readonly class Publish
         }
         TreeChanges::of($changes)->apply($this->pages);
 
-        foreach (self::byPage($changes) as $id => $fieldChanges) {
+        foreach ($this->byPage($changes) as $id => [$fieldChanges, $translationChanges]) {
             $before = $this->pages->get($id);
-            [$page] = self::applied($before, $fieldChanges);
+            [$page] = self::applied($before, $fieldChanges, $translationChanges);
             if ($page !== $before) {
                 $this->cache?->forget($this->pages->pathOf($id) ?? throw new \LogicException("$id has no path."));
                 $this->pages->write($page);
@@ -397,12 +502,14 @@ final readonly class Publish
     }
 
     /**
-     * A Page with Field changes applied in memory, and the problem of each change that cannot apply.
+     * A Page with Field changes and Translation changes applied in memory, and the problem of each
+     * change that cannot apply.
      *
      * @param list<array{FieldPath, FieldChange}> $changes in apply order
-     * @return array{Page, list<array{page: string, field: string, message: string}>}
+     * @param list<array{string, FieldChange}> $translations each with its language
+     * @return array{Page, list<Problem>}
      */
-    private static function applied(Page $page, array $changes): array
+    private static function applied(Page $page, array $changes, array $translations): array
     {
         $problems = [];
         foreach ($changes as [$path, $change]) {
@@ -416,19 +523,33 @@ final readonly class Publish
                 $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => $e->getMessage()];
             }
         }
+        foreach ($translations as [$lang, $change]) {
+            if (!Json::equal($page->translation($lang, $change->field), $change->after)) {
+                $page = $page->withTranslation($lang, $change->field, $change->after);
+            }
+        }
 
         return [$page, $problems];
     }
 
     /**
      * @param list<FieldChange> $changes
-     * @return array<string, list<array{FieldPath, FieldChange}>> the Field changes of each Page, in apply order
+     * @return array<string, array{list<array{FieldPath, FieldChange}>, list<array{string, FieldChange}>}> the
+     *     source Field changes of each Page in apply order, and its Translation changes with their language
      */
-    private static function byPage(array $changes): array
+    private function byPage(array $changes): array
     {
+        $source = $this->schema->sourceLanguage();
         $byPage = [];
-        foreach (ChangeSet::inApplyOrder($changes) as $change) {
-            $byPage[$change[1]->page][] = $change;
+        foreach (ChangeSet::inApplyOrder($changes, $source) as $change) {
+            $byPage[$change[1]->page] ??= [[], []];
+            $byPage[$change[1]->page][0][] = $change;
+        }
+        foreach ($changes as $change) {
+            if ($change->lang !== null && $change->translates($source)) {
+                $byPage[$change->page] ??= [[], []];
+                $byPage[$change->page][1][] = [$change->lang, $change];
+            }
         }
 
         return $byPage;

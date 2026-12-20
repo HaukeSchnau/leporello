@@ -20,7 +20,7 @@ final class CheckTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
 
         self::assertSame('', $stderr);
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => []], self::decode($stdout));
+        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
         self::assertFileExists($this->site . '/build/schema.json');
     }
@@ -76,7 +76,7 @@ final class CheckTest extends TestCase
 
         [$exitCode, $stdout] = $this->leporello(['check']);
 
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => []], self::decode($stdout));
+        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 
@@ -100,7 +100,7 @@ final class CheckTest extends TestCase
             'plaetze' => 12,
             'kategorie' => 'konzert',
             'ausgebucht' => 'ja',
-            'telefon' => null,
+            'telefon' => 0,
             'email' => 'kurse at example.org',
             'farbe' => 'rot',
         ];
@@ -129,6 +129,7 @@ final class CheckTest extends TestCase
             $this->problem('preis', 'must be a number, got "49,50"'),
             $this->problem('kategorie', 'must be one of kurs, fest, markt, got "konzert"'),
             $this->problem('ausgebucht', 'must be true or false, got "ja"'),
+            $this->problem('telefon', 'must be a phone number, got 0'),
             $this->problem('email', 'must be an email address, got "kurse at example.org"'),
             $this->problem('farbe', 'is not a Field of the Template termin'),
         ], self::decode($stdout)['content']);
@@ -151,7 +152,7 @@ final class CheckTest extends TestCase
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
         $output = self::decode($stdout);
-        self::assertSame(['content', 'clockReads'], array_keys($output), 'drift needs every Page to parse, so it is left out until the Content is fixed');
+        self::assertSame(['content', 'clockReads', 'stale'], array_keys($output), 'drift needs every Page to parse, so it is left out until the Content is fixed');
         self::assertIsArray($output['content']);
         self::assertCount(1, $output['content']);
         $problem = $output['content'][0];

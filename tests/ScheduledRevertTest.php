@@ -182,6 +182,24 @@ final class ScheduledRevertTest extends TestCase
         self::assertSame([$proposed . '.json', $future . '.json'], $this->pending());
     }
 
+    public function testDueLeavesConflictedAndRejectedSetsAloneThoughTheirPublishAtHasCome(): void
+    {
+        $conflicted = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B';
+        $rejected = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y3C';
+        $this->writePending($conflicted, [self::title(self::HOME, self::HOME_TITLE, 'Konflikt')], ['status' => 'conflicted', 'publishAt' => '2027-12-24T08:00:00Z']);
+        $this->writePending($rejected, [self::title(self::HOME, self::HOME_TITLE, 'Abgelehnt')], ['status' => 'rejected', 'publishAt' => '2027-12-24T08:00:00Z']);
+        $this->writePending(self::LATER, [self::title(self::KONTAKT, 'Kontakt', 'Zwei')], ['status' => 'approved', 'publishAt' => '2027-12-24T09:00:00Z']);
+        $held = [$this->read("content/.changes/pending/$conflicted.json"), $this->read("content/.changes/pending/$rejected.json")];
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-24T09:00:00Z']);
+
+        self::assertSame('', $stderr);
+        self::assertSame(['applied' => [['result' => 'live', 'id' => self::LATER, 'seq' => 1]], 'nextPublishAt' => null], self::decode($stdout));
+        self::assertSame(0, $exitCode);
+        self::assertSame(self::HOME_TITLE, $this->titleOf('home'));
+        self::assertSame($held, [$this->read("content/.changes/pending/$conflicted.json"), $this->read("content/.changes/pending/$rejected.json")]);
+    }
+
     public function testADueSetWithAStaleBeforeTurnsConflictedAndTheRunGoesOn(): void
     {
         $this->writePending(self::CHRISTMAS, [self::title(self::HOME, 'Veraltet', 'Eins')], ['status' => 'approved', 'publishAt' => '2027-12-24T08:00:00Z']);

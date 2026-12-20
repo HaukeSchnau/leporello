@@ -25,7 +25,7 @@ use Leporello\TestHooks;
  * that. Any other is stale, so a second tab never overwrites what the first saved since.
  *
  * @phpstan-type Edit array{field: string, lang: ?string, after: mixed}
- * @phpstan-type Problem array{field: string, lang?: string, message: string}
+ * @phpstan-type Problem array{field?: string, lang?: string, message: string}
  * @phpstan-type Saved array{result: 'saved', changeSet: ?ChangeSet}
  *     |array{result: 'stale', changeSet: ?ChangeSet}
  *     |array{result: 'invalid', problems: list<Problem>}
@@ -51,7 +51,7 @@ final readonly class EditingChangeSets
             if ($json === false) {
                 continue;
             }
-            $set = ChangeSet::fromJson($json, 'pending/' . basename($file));
+            $set = ChangeSet::fromJson($json, 'pending/' . basename($file), $this->schema->sourceLanguage());
             if ($set->isEditingOf($author, $page)) {
                 return $set;
             }
@@ -76,7 +76,8 @@ final readonly class EditingChangeSets
             }
             [$changes, $problems] = $this->stamped($page, $set, $edits);
             foreach ($problems === [] ? $this->publish->problemsOf($changes) : [] as $problem) {
-                $problems[] = ['field' => $problem['field'], 'message' => $problem['message']];
+                unset($problem['page']);
+                $problems[] = $problem;
             }
             if ($problems !== []) {
                 return ['result' => 'invalid', 'problems' => $problems];

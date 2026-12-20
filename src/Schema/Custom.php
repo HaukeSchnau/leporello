@@ -4,16 +4,33 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
-/** A Field of a custom Field type, which the Site declares with `fieldTypes()`. Its dump entry names that type. */
+/**
+ * A Field of a custom Field type, which the Site declares with `fieldTypes()`. Its dump entry names that type.
+ * Unlike a text Field, it is translatable only when it opts in: most custom values, such as a date range,
+ * are the same in every language.
+ */
 final class Custom extends Field
 {
     private ?string $fieldType = null;
+    private bool $translatable = false;
 
     public function of(string $fieldType): static
     {
         $this->fieldType = $fieldType;
 
         return $this;
+    }
+
+    public function translatable(bool $translatable = true): static
+    {
+        $this->translatable = $translatable;
+
+        return $this;
+    }
+
+    public function isTranslatable(): bool
+    {
+        return $this->translatable;
     }
 
     protected function type(): string

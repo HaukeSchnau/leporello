@@ -6,13 +6,15 @@ namespace Leporello;
 
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Content\Translations;
 use Leporello\Schema\Site;
 
 /**
  * The Content part of `leporello check`: every invalid value on every Page, each named by its file
- * and Field path, so an agent can fix them all in one pass.
+ * and Field path, so an agent can fix them all in one pass, and every Stale translation.
  *
- * @phpstan-type Problem array{file: string, page?: string, field?: string, message: string}
+ * @phpstan-type Problem array{file: string, page?: string, field?: string, lang?: string, message: string}
+ * @phpstan-type Stale array{file: string, page: string, lang: string, field: string}
  */
 final readonly class Check
 {
@@ -22,34 +24,37 @@ final readonly class Check
         private Site $schema,
     ) {}
 
-    /** @return list<Problem> */
+    /** @return array{list<Problem>, list<Stale>} */
     public function __invoke(): array
     {
         $problems = [];
+        $stale = [];
         foreach (Pages::files($this->content) as $path) {
-            array_push($problems, ...$this->page($path, 'content' . substr($path, strlen($this->content))));
+            [$found, $staleHere] = $this->page($path, 'content' . substr($path, strlen($this->content)));
+            array_push($problems, ...$found);
+            array_push($stale, ...$staleHere);
         }
 
-        return $problems;
+        return [$problems, $stale];
     }
 
     /**
      * @param string $file the path as the Site's people know it, from `content/` on
-     * @return list<Problem>
+     * @return array{list<Problem>, list<Stale>}
      */
     private function page(string $path, string $file): array
     {
         $json = file_get_contents($path);
         if ($json === false) {
-            return [['file' => $file, 'message' => 'cannot be read']];
+            return [[['file' => $file, 'message' => 'cannot be read']], []];
         }
         try {
             [$decoded, $invalidUtf8] = Json::decodeInvalidUtf8($json);
             $page = Page::fromDecoded($decoded, $file);
         } catch (\JsonException $e) {
-            return [['file' => $file, 'message' => "is not valid JSON: {$e->getMessage()}"]];
+            return [[['file' => $file, 'message' => "is not valid JSON: {$e->getMessage()}"]], []];
         } catch (ContentError $e) {
-            return [['file' => $file, 'message' => $e->getMessage()]];
+            return [[['file' => $file, 'message' => $e->getMessage()]], []];
         }
 
         $problems = [];
@@ -63,12 +68,16 @@ final readonly class Check
         }
         $template = $this->schema->template($page->template);
         if ($template === null) {
-            return [...$problems, ['file' => $file, 'page' => $page->id, 'message' => "uses the Template $page->template, which the Schema does not declare"]];
+            return [[...$problems, ['file' => $file, 'page' => $page->id, 'message' => "uses the Template $page->template, which the Schema does not declare"]], []];
         }
         foreach ($template->pageProblems((object) $page->fields(), $this->schema, $found) as $problem) {
             $problems[] = ['file' => $file, 'page' => $page->id] + $problem;
         }
+        [$translationProblems, $stale] = Translations::check($page, $template, $this->schema);
+        foreach ($translationProblems as $problem) {
+            $problems[] = ['file' => $file, 'page' => $page->id] + $problem;
+        }
 
-        return $problems;
+        return [$problems, array_map(static fn (array $translation) => ['file' => $file, 'page' => $page->id] + $translation, $stale)];
     }
 }

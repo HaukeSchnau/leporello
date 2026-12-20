@@ -11,12 +11,15 @@ use Leporello\Json;
 /**
  * A group of Field changes that goes live as one unit. Pending, it carries a `status`; in the
  * Change log, it carries `seq` and `appliedAt` instead, and reads back with the status `live`.
+ * A pending set holds at most one change per page, field and language, and none whose `before`
+ * equals its `after`.
  */
 final readonly class ChangeSet
 {
     /** Optional keys a Change set carries through to its log entry, in file order around `appliedAt`. */
     private const array BEFORE_APPLIED = ['createdAt', 'approvedBy'];
     private const array AFTER_APPLIED = ['publishAt', 'revertAt', 'reverts', 'note'];
+    private const array STATUSES = ['editing', 'proposed', 'approved', 'conflicted', 'rejected'];
 
     /**
      * @param array<string, string> $meta the optional keys above that are set
@@ -37,7 +40,8 @@ final readonly class ChangeSet
         private mixed $conflicts = null,
     ) {}
 
-    public static function fromJson(string $json, string $path): self
+    /** @param string $sourceLanguage a change without `lang` addresses the same value as one in this language */
+    public static function fromJson(string $json, string $path, string $sourceLanguage): self
     {
         try {
             $set = self::decoded($json, $path, ['status', 'rev', 'baseSeq', 'conflicts']);
@@ -47,12 +51,27 @@ final readonly class ChangeSet
         if (!is_string($set->status ?? null)) {
             throw new ContentError("$path needs a status.");
         }
+        if (!in_array($set->status, self::STATUSES, true)) {
+            throw new ContentError("$path: status must be one of " . implode(', ', self::STATUSES) . ", not $set->status.");
+        }
         [$rev, $baseSeq] = [$set->rev ?? null, $set->baseSeq ?? null];
         if (!($rev === null || is_int($rev)) || !($baseSeq === null || is_int($baseSeq))) {
             throw new ContentError("$path: rev and baseSeq must be whole numbers.");
         }
+        $changeSet = self::of($set, $set->status, $path, $rev, $baseSeq, $set->conflicts ?? null);
+        $seen = [];
+        foreach ($changeSet->changes as $i => $change) {
+            $address = "$change->page $change->field (" . ($change->lang ?? $sourceLanguage) . ')';
+            if (isset($seen[$address])) {
+                throw new ContentError("$path: changes[$seen[$address]] and changes[$i] both change $address; a Change set holds one change per page, field and language.");
+            }
+            if (Json::equal($change->before, $change->after)) {
+                throw new ContentError("$path changes[$i]: $address has a before equal to its after, so it changes nothing.");
+            }
+            $seen[$address] = $i;
+        }
 
-        return self::of($set, $set->status, $path, $rev, $baseSeq, $set->conflicts ?? null);
+        return $changeSet;
     }
 
     /**
@@ -148,24 +167,30 @@ final readonly class ChangeSet
     }
 
     /**
-     * The Field changes, without `$page` and `$path`, with their paths, in the order they apply: see
-     * FieldPath::rank(). The order they are listed in never matters.
+     * The source-language Field changes, without `$page`, `$path` and Translations, with their paths, in
+     * the order they apply: see FieldPath::rank(). The order they are listed in never matters.
      *
      * @param list<FieldChange> $changes
      * @return list<array{FieldPath, FieldChange}>
      * @throws ContentError for a change whose field is no Field path
      */
-    public static function inApplyOrder(array $changes): array
+    public static function inApplyOrder(array $changes, string $sourceLanguage): array
     {
         $paths = [];
         foreach ($changes as $change) {
-            if ($change->field !== '$page' && $change->field !== '$path') {
+            if ($change->field !== '$page' && $change->field !== '$path' && !$change->translates($sourceLanguage)) {
                 $paths[] = [FieldPath::parse($change->field), $change];
             }
         }
         usort($paths, static fn (array $a, array $b) => $a[0]->rank() <=> $b[0]->rank());
 
         return $paths;
+    }
+
+    /** @param list<FieldChange> $changes */
+    public function withChanges(array $changes): self
+    {
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts);
     }
 
     /**
@@ -186,6 +211,12 @@ final readonly class ChangeSet
     public function publishAt(): ?string
     {
         return $this->meta['publishAt'] ?? null;
+    }
+
+    /** The ID of the Change set this one undoes, scheduled or by hand. */
+    public function reverts(): ?string
+    {
+        return $this->meta['reverts'] ?? null;
     }
 
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */

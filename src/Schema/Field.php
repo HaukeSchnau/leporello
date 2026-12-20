@@ -76,7 +76,8 @@ abstract class Field
         return [];
     }
 
-    protected function isTranslatable(): bool
+    /** Whether the Field's value may differ per language, so it holds Translations. */
+    public function isTranslatable(): bool
     {
         return false;
     }
@@ -114,7 +115,9 @@ abstract class Field
     /** A value as it reads in a problem message. */
     final protected static function show(mixed $value): string
     {
-        return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?: '?';
+        $json = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+
+        return $json === false ? '?' : $json;
     }
 
     /**
