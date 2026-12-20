@@ -15,9 +15,12 @@ use Leporello\Json;
 use Leporello\Media\Library;
 use Leporello\Media\Uses;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\UrlState;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
+use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
@@ -35,6 +38,7 @@ use Leporello\TestHooks;
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
+ *     |array{result: 'stale', id: string, rev: ?int}
  * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string, uses?: list<Use>}
  */
 final readonly class Publish
@@ -43,11 +47,12 @@ final readonly class Publish
     private AtomicFiles $files;
     private Pages $pages;
     private ChangeLog $log;
+    private Schedule $schedule;
     private MediaChanges $media;
     private Uses $uses;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -59,14 +64,24 @@ final readonly class Publish
             }
         }
         $this->log = new ChangeLog("$this->changes/log", $this->files);
+        $this->schedule = new Schedule("$this->changes/pending", $schema->sourceLanguage());
         $this->media = new MediaChanges(new Library(dirname($content) . '/media', $this->files), $schema);
         $this->uses = new Uses($content, $this->files);
     }
 
-    /** @return Answer */
-    public function __invoke(string $id): array
+    /** The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has an HTML cache. */
+    public static function of(SiteFiles $site, Site $schema): self
     {
-        return $this->hold(fn (): array => $this->locked($id));
+        return new self($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
+    }
+
+    /**
+     * @param ?int $rev for an editing Change set, the autosave the editor saw: any other is `stale`, and nothing applies
+     * @return Answer
+     */
+    public function __invoke(string $id, ?int $rev = null): array
+    {
+        return $this->hold(fn (): array => $this->locked($id, $rev));
     }
 
     /**
@@ -82,7 +97,8 @@ final readonly class Publish
         return $this->hold(function () use ($changes, $author): array {
             $id = Ids::newChangeSet();
             $pending = "$this->changes/pending/$id.json";
-            $this->files->create($pending, ChangeSet::editing($id, $this->format(), $author, TestHooks::now(), $changes)->toJson());
+            $set = ChangeSet::editing($id, ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
+            $this->files->create($pending, $set->toJson());
             $answer = $this->locked($id);
             if ($answer['result'] !== 'live' && is_file($pending) && !unlink($pending)) {
                 throw new \RuntimeException("Could not delete pending/$id.json.");
@@ -92,79 +108,35 @@ final readonly class Publish
         });
     }
 
-    /** The Site's content format, which every Change set and record it writes carries. */
-    public function format(): int
-    {
-        $json = @file_get_contents("$this->changes/format.json");
-        $format = $json === false ? null : Json::decode($json);
-        if (!$format instanceof \stdClass || !is_int($format->format ?? null)) {
-            throw new ContentError('content/.changes/format.json must hold the Site\'s content format.');
-        }
-
-        return $format->format;
-    }
-
     /**
      * Publishes every approved Change set whose `publishAt` has come, scheduled reverts included,
      * earliest first. A revert that falls due during the run goes live in its place in that order.
-     * The wake-up calls this.
+     * The wake-up, the cron tick and `leporello due` call this.
      *
-     * @return array{applied: list<Answer>, nextPublishAt: ?string} what each Publish answered, and
-     *     the earliest `publishAt` still ahead
+     * @return array{applied: list<Answer>, nextWakeUp: ?string} what each Publish answered, and the
+     *     next wake-up in UTC: the earliest `publishAt` still ahead, or on a webspace the earliest
+     *     date boundary of a cached Page if that comes first
      */
     public function due(): array
     {
-        return $this->hold(function (): array {
-            $now = self::instant(TestHooks::now()) ?? throw new \RuntimeException('The clock gives no time.');
+        [[$applied, $now], $wakeUp] = $this->held(function (): array {
+            $now = TestHooks::time();
             $applied = [];
             $tried = [];
             do {
-                $due = array_filter($this->scheduled(), static fn (array $set) => $set[0] <= $now && !isset($tried[$set[2]]));
+                $due = array_filter($this->schedule->sets(), static fn (array $set) => $set[0] <= $now && !isset($tried[$set[1]]));
                 $next = reset($due);
                 if ($next !== false) {
-                    $tried[$next[2]] = true;
-                    $applied[] = $this->locked($next[2]);
+                    $tried[$next[1]] = true;
+                    $applied[] = $this->locked($next[1]);
                 }
             } while ($next !== false);
-            $ahead = array_filter($this->scheduled(), static fn (array $set) => $set[0] > $now);
 
-            return ['applied' => $applied, 'nextPublishAt' => reset($ahead)[1] ?? null];
+            return [$applied, $now];
         });
-    }
+        $wakeUp = $this->cache === null ? $this->schedule->nextAfter($now) : $wakeUp;
 
-    /**
-     * Every approved pending Change set with a `publishAt`, earliest first. A file that does not
-     * read as a Change set is skipped, so it cannot hold back the others.
-     *
-     * @return list<array{int, string, string}> its `publishAt` as a Unix time and as written, and its ID
-     */
-    private function scheduled(): array
-    {
-        $scheduled = [];
-        foreach (glob("$this->changes/pending/*.json") ?: [] as $file) {
-            try {
-                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file), $this->schema->sourceLanguage());
-            } catch (ContentError) {
-                continue;
-            }
-            $at = $set->publishAt();
-            $time = $at === null ? null : self::instant($at);
-            if ($set->status === 'approved' && $at !== null && $time !== null) {
-                $scheduled[] = [$time, $at, $set->id];
-            }
-        }
-        sort($scheduled);
-
-        return $scheduled;
-    }
-
-    private static function instant(string $time): ?int
-    {
-        try {
-            return (new \DateTimeImmutable($time))->getTimestamp();
-        } catch (\Exception) {
-            return null;
-        }
+        return ['applied' => $applied, 'nextWakeUp' => $wakeUp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $wakeUp)];
     }
 
     /**
@@ -178,18 +150,50 @@ final readonly class Publish
      */
     public function hold(\Closure $work): mixed
     {
-        return $this->lock->hold(function () use ($work): mixed {
+        return $this->held($work)[0];
+    }
+
+    /**
+     * hold(), which also gives the next wake-up that the cache refresh wrote, or null without a cache.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return array{T, ?int}
+     */
+    private function held(\Closure $work): array
+    {
+        return $this->lock->hold(function () use ($work): array {
             $this->files->deleteOldTemps();
             $this->recover();
             $result = $work();
-            $this->cache?->refresh();
 
-            return $result;
+            return [$result, $this->cache?->refresh()];
         });
     }
 
+    /**
+     * Everything wrong with $changes on the live Site, short of conflicts: each Field path against its
+     * Template, and the value of each change whose path is sound once the changes apply. It writes
+     * nothing, so it needs no lock.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<Problem>
+     */
+    public function problemsOf(array $changes): array
+    {
+        $source = $this->schema->sourceLanguage();
+        $problems = $this->problems($changes, TreeChanges::of($changes));
+        $sound = array_filter($changes, static fn (FieldChange $change) => !in_array(
+            [$change->page, $change->field, $change->translates($source) ? $change->lang : null],
+            array_map(static fn (array $problem) => [$problem['page'], $problem['field'] ?? null, $problem['lang'] ?? null], $problems),
+            true,
+        ));
+
+        return [...$problems, ...$this->valueProblems(array_values($sound))];
+    }
+
     /** @return Answer */
-    private function locked(string $id): array
+    private function locked(string $id, ?int $rev = null): array
     {
         $pending = "$this->changes/pending/$id.json";
         $json = @file_get_contents($pending);
@@ -201,6 +205,9 @@ final readonly class Publish
         $changeSet = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
         if ($changeSet->status === 'rejected') {
             throw new ContentError("pending/$id.json is rejected, and a rejected Change set never goes live.");
+        }
+        if ($rev !== null && $changeSet->rev !== $rev) {
+            return ['result' => 'stale', 'id' => $id, 'rev' => $changeSet->rev];
         }
 
         $mediaChanges = array_values(array_filter($changeSet->changes, MediaChanges::addresses(...)));
@@ -226,7 +233,12 @@ final readonly class Publish
         if ($changeSet->reverts() === null) {
             $changeSet = $changeSet->withChanges($this->media->stamped($this->stamped($changeSet->changes)));
         }
-        $problems = [...$this->valueProblems($changeSet->changes), ...$this->media->valueProblems($mediaChanges), ...$this->stillUsed($changeSet->changes)];
+        $problems = [
+            ...$this->valueProblems($changeSet->changes),
+            ...$this->media->valueProblems($mediaChanges),
+            ...$this->stillUsed($changeSet->changes),
+            ...UrlState::of($this->content, $this->schema)->clashesAfter($changeSet->changes),
+        ];
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
@@ -310,7 +322,14 @@ final readonly class Publish
     {
         $problems = [];
         foreach ($changes as $change) {
-            if ($change->field === '$path' || ($change->field === '$page' && $change->after === null)) {
+            if ($change->field === '$path') {
+                $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->translationLanguages()) : null;
+                if ($unreachable !== null) {
+                    $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable];
+                }
+                continue;
+            }
+            if ($change->field === '$page' && $change->after === null) {
                 continue;
             }
             if ($change->field !== '$page' && $tree->createsOrDeletes($change->page)) {
@@ -523,14 +542,15 @@ final readonly class Publish
     /**
      * Pages are created, moved and deleted first, then Fields change in path order. Each step is
      * idempotent: a value equal to `after` is done, and any other gets `after`. A Page's cached HTML
-     * goes before its file changes, and a Page that moves or goes takes the cache below it along.
+     * goes before its file changes, and a Page that moves, goes or changes a slug takes the cache
+     * below it along.
      *
      * @param list<FieldChange> $changes
      */
     private function apply(array $changes): void
     {
         foreach ($changes as $change) {
-            $tree = $change->field === '$page' || $change->field === '$path' ? $this->pages->pathOf($change->page) : null;
+            $tree = in_array($change->field, ['$page', '$path', UrlTree::SLUG], true) ? $this->pages->pathOf($change->page) : null;
             if ($tree !== null) {
                 $this->cache?->forgetTree($tree);
             }

@@ -77,6 +77,40 @@ final class RichTextTest extends TestCase
         self::assertStringContainsString('<a class="knopf" href="/termine/brotkurs/">Jetzt anmelden</a>', $body);
     }
 
+    public function testEnglishRichTextLinksAPageToItsEnglishUrlAndAMediaFileToItsCurrentVersion(): void
+    {
+        $termine = 'pg_01JFQ9TERM0000000000000000';
+        $kurs = 'pg_01JFQ9BR0T0000000000000000';
+        $link = static fn (string $text, string $href): array => ['type' => 'text', 'marks' => [['type' => 'link', 'attrs' => ['href' => $href]]], 'text' => $text];
+        $text = ['type' => 'doc', 'content' => [
+            ['type' => 'paragraph', 'content' => [$link('Bread class', "$kurs#anmeldung"), ['type' => 'text', 'text' => ', '], $link('price list', self::PDF)]],
+            ['type' => 'embed', 'attrs' => ['id' => 'em_01JFQC00000000000000000002', 'type' => 'bild', 'fields' => ['bild' => self::IMAGE, 'alt' => 'Spelt bread']]],
+        ]];
+        $translation = static fn (mixed $value, mixed $german): array => [
+            'value' => $value,
+            'source' => substr(hash('sha256', json_encode($german, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), 0, 16),
+        ];
+        $article = self::decode($this->read(self::PAGE));
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+        @mkdir("$this->site/content/.changes/pending", 0777, true);
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
+            'id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => [
+                ['page' => $termine, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => $translation('events', 'termine')],
+                ['page' => $kurs, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => $translation('bread-class', 'brotbackkurs')],
+                ['page' => 'pg_01JFQ9NEWS0000000000000000', 'field' => 'text', 'lang' => 'en', 'before' => null, 'after' => $translation($text, self::at($article, 'fields', 'text'))],
+            ],
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        [$exitCode, $stdout] = $this->leporello(['publish', $id]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        $english = $this->get('/en/aktuelles/');
+
+        self::assertSame(200, $english['status']);
+        self::assertStringContainsString('<p><a href="/en/events/bread-class/#anmeldung">Bread class</a>, <a href="' . $this->pdf . '">price list</a></p>', $english['body']);
+        self::assertStringContainsString('<img src="' . $this->image . '" alt="Spelt bread">', $english['body']);
+        self::assertStringContainsString('<a class="knopf" href="/termine/brotbackkurs/">Jetzt anmelden</a>', $this->get('/aktuelles/')['body'], 'The German text keeps the German URL.');
+    }
+
     public function testAReferenceToAPageThatIsNotPublicRendersItsTextOnly(): void
     {
         $course = 'content/termine/brotbackkurs/page.json';
@@ -152,5 +186,15 @@ final class RichTextTest extends TestCase
         file_put_contents("$this->site/media/$id/media.json", json_encode($record, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
 
         return "/media/$id/$name";
+    }
+
+    private static function at(mixed $value, string|int ...$keys): mixed
+    {
+        foreach ($keys as $key) {
+            self::assertIsArray($value);
+            $value = $value[$key] ?? null;
+        }
+
+        return $value;
     }
 }

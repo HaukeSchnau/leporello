@@ -105,6 +105,20 @@ final readonly class MediaFile
         return $image ? $version + ['width' => $file->width, 'height' => $file->height] : $version;
     }
 
+    /**
+     * Why $to cannot replace $from, or null when it can. A replacement keeps the file's kind, an image
+     * or a PDF, because a Page shows the two differently; a file of the other kind is a new file.
+     *
+     * @param Version $from
+     * @param Version $to
+     */
+    public static function replacementProblem(array $from, array $to): ?string
+    {
+        $kind = static fn (array $version): string => $version['type'] === 'application/pdf' ? 'a PDF' : 'an image';
+
+        return $kind($from) === $kind($to) ? null : 'replaces ' . $kind($from) . ' with ' . $kind($to) . '; import it as a new file instead';
+    }
+
     /** @return Version */
     public function file(): array
     {

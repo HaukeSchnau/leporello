@@ -229,6 +229,48 @@ final class MediaTest extends TestCase
         self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000002.json");
     }
 
+    /** @return iterable<string, array{string, string, string}> the file, its replacement and the message */
+    public static function replacementsOfAnotherKind(): iterable
+    {
+        yield 'an image by a PDF' => ['foto.jpg', 'flyer.pdf', 'flyer.pdf replaces an image with a PDF; import it as a new file instead.'];
+        yield 'a PDF by an image' => ['flyer.pdf', 'logo.png', 'logo.png replaces a PDF with an image; import it as a new file instead.'];
+    }
+
+    #[DataProvider('replacementsOfAnotherKind')]
+    public function testReplacingAFileWithOneOfAnotherKindIsRefusedAndNothingIsWritten(string $file, string $replacement, string $message): void
+    {
+        $id = $this->import($file);
+        $record = $this->read("media/$id/media.json");
+        $files = $this->files("media/$id");
+
+        [$exitCode, $stdout] = $this->leporello(['media:replace', $id, self::FIXTURES . "/$replacement"]);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame(['error' => $message], self::decode($stdout));
+        self::assertSame($record, $this->read("media/$id/media.json"));
+        self::assertSame($files, $this->files("media/$id"), 'The replacement\'s bytes are not stored.');
+        self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000002.json");
+    }
+
+    public function testAChangeSetThatReplacesAnImageWithAPdfIsInvalid(): void
+    {
+        $id = $this->import('foto.jpg');
+        $pdf = $this->import('flyer.pdf');
+        $image = self::at(self::decode($this->read("media/$id/media.json")), 'file');
+        $flyer = self::at(self::decode($this->read("media/$pdf/media.json")), 'file');
+        self::assertIsArray($flyer);
+        $name = self::string($flyer['name']);
+        copy("$this->site/media/$pdf/$name", "$this->site/media/$id/$name");
+        $this->writePending(self::FIRST, [['page' => $id, 'field' => '$file', 'before' => $image, 'after' => $flyer]]);
+
+        [$exitCode, $stdout] = $this->leporello(['publish', self::FIRST]);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame(['result' => 'invalid', 'id' => self::FIRST, 'problems' => [
+            ['page' => $id, 'field' => '$file', 'message' => 'replaces an image with a PDF; import it as a new file instead'],
+        ]], self::decode($stdout));
+    }
+
     public function testAnIndexRebuiltFromScratchMatchesTheIncrementalOne(): void
     {
         $first = $this->import('foto.jpg');
@@ -371,7 +413,7 @@ final class MediaTest extends TestCase
     private function assertCheckIsClean(): void
     {
         [$exitCode, $stdout] = $this->leporello(['check']);
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 
@@ -413,6 +455,13 @@ final class MediaTest extends TestCase
             self::assertArrayHasKey($key, $value);
             $value = $value[$key];
         }
+
+        return $value;
+    }
+
+    private static function string(mixed $value): string
+    {
+        self::assertIsString($value);
 
         return $value;
     }

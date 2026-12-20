@@ -22,6 +22,9 @@ trait ApacheWebspace
     /** How many access log lines lastServed() has seen. */
     private int $logged = 0;
 
+    /** @var array<string, string> added to the environment of Apache, PHP-FPM and its workers */
+    private array $serverEnvironment = [];
+
     private function startServer(): void
     {
         $httpd = getenv('LEPORELLO_TEST_HTTPD');
@@ -35,6 +38,8 @@ trait ApacheWebspace
         mkdir($run);
         // FastCGI over loopback TCP: a socket path under the test's temp folder can pass the 108-byte limit.
         $fastCgi = self::freeAddress();
+        // PHP-FPM clears its workers' environment and sets only the variables named here.
+        $workerEnvironment = implode("\n", array_map(static fn (string $name, string $value): string => "env[$name] = $value", array_keys($this->serverEnvironment), $this->serverEnvironment));
         file_put_contents("$run/fpm.conf", <<<CONF
             [global]
             error_log = $run/fpm.log
@@ -47,15 +52,16 @@ trait ApacheWebspace
             decorate_workers_output = no
             php_admin_value[error_log] = $run/fpm.log
             php_admin_flag[log_errors] = on
+            $workerEnvironment
 
             CONF);
-        $this->spawn([$fpm, '--nodaemonize', '--fpm-config', "$run/fpm.conf"], "$run/fpm.out");
+        $this->spawn([$fpm, '--nodaemonize', '--fpm-config', "$run/fpm.conf"], "$run/fpm.out", $this->serverEnvironment);
         $this->address = $fastCgi;
         $this->awaitServer();
 
         $this->address = self::freeAddress();
         file_put_contents("$run/httpd.conf", $this->httpdConf(dirname($httpd, 2), $run, $fastCgi));
-        $this->spawn([$httpd, '-f', "$run/httpd.conf", '-DFOREGROUND'], "$run/httpd.out");
+        $this->spawn([$httpd, '-f', "$run/httpd.conf", '-DFOREGROUND'], "$run/httpd.out", $this->serverEnvironment);
         $this->awaitServer();
 
         // The webspace starts without `.htaccess`, as after a first upload. Its first PHP request,

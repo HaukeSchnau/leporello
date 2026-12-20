@@ -5,17 +5,17 @@ declare(strict_types=1);
 namespace Leporello;
 
 use Leporello\Changes\Adopt;
+use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Drift;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
-use Leporello\Changes\SiteLock;
+use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\Render\ClockReads;
-use Leporello\Render\HtmlCache;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 use Leporello\Users\AccountError;
@@ -130,6 +130,10 @@ final class Cli
             }
         }
         $problems['clockReads'] = ClockReads::in($site->code);
+        $problems['pending'] = array_map(
+            static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,
+            (new Schedule("$site->content/.changes/pending", $schema->sourceLanguage()))->problems(),
+        );
         $exitCode = array_filter($problems) === [] ? 0 : 1;
 
         // A Stale translation is work to do, not a problem, so it leaves the exit code alone.
@@ -141,7 +145,7 @@ final class Cli
     {
         $schema = $site->schema();
 
-        return [0, (new Adopt($site->content, $schema->sourceLanguage(), self::publisher($site, $schema)))()];
+        return [0, (new Adopt($site->content, $schema->sourceLanguage(), Publish::of($site, $schema)))()];
     }
 
     /**
@@ -164,7 +168,7 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function publish(SiteFiles $site, string $id): array
     {
-        $answer = self::publisher($site, $site->schema())($id);
+        $answer = Publish::of($site, $site->schema())($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
     }
@@ -172,7 +176,7 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function due(SiteFiles $site): array
     {
-        $due = self::publisher($site, $site->schema())->due();
+        $due = Publish::of($site, $site->schema())->due();
         $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
 
         return [$failed === [] ? 0 : 1, $due];
@@ -188,10 +192,10 @@ final class Cli
     {
         $bytes = self::upload($file);
         $version = Upload::check($bytes, basename($file));
-        $publish = self::publisher($site, $site->schema());
+        $publish = Publish::of($site, $site->schema());
         $id = Ids::new('md');
         Library::of($site)->store($id, $version, $bytes);
-        $record = MediaFile::new($publish->format(), $id, $version)->decoded();
+        $record = MediaFile::new(ChangeSet::siteFormat("$site->content/.changes"), $id, $version)->decoded();
 
         return self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id);
     }
@@ -206,10 +210,15 @@ final class Cli
         if ($current['name'] === $version['name']) {
             throw new ContentError(basename($file) . " is already the current version of $id.");
         }
+        // Refused before its bytes are stored, as Publish would refuse the change.
+        $problem = MediaFile::replacementProblem($current, $version);
+        if ($problem !== null) {
+            throw new ContentError(basename($file) . " $problem.");
+        }
         $library->store($id, $version, $bytes);
         $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
 
-        return self::published(self::publisher($site, $site->schema())->now([$change], self::AUTHOR), $id);
+        return self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id);
     }
 
     /** @return array{int, array<string, mixed>} */
@@ -218,14 +227,14 @@ final class Cli
         $record = Library::of($site)->get($id)?->decoded() ?? throw new ContentError("No media file has the ID $id.");
         $change = new FieldChange($id, '$media', null, $record, null);
 
-        return self::published(self::publisher($site, $site->schema())->now([$change], self::AUTHOR), $id);
+        return self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id);
     }
 
     /** @return array{int, array<string, mixed>} */
     private static function mediaUses(SiteFiles $site, bool $rebuild): array
     {
         $uses = new Uses($site->content, new AtomicFiles("$site->content/.changes/tmp"));
-        $index = self::publisher($site, $site->schema())->hold(static fn () => $rebuild ? $uses->rebuild() : $uses->refresh());
+        $index = Publish::of($site, $site->schema())->hold(static fn () => $rebuild ? $uses->rebuild() : $uses->refresh());
 
         return [0, ['seq' => $index['seq'], 'uses' => (object) $index['uses']]];
     }
@@ -251,8 +260,4 @@ final class Cli
         return Ids::isMedia($id) ? $id : throw new UsageError("$id is not a media ID.");
     }
 
-    private static function publisher(SiteFiles $site, Site $schema): Publish
-    {
-        return new Publish($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
-    }
 }

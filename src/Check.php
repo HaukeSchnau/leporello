@@ -7,11 +7,14 @@ namespace Leporello;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
+use Leporello\Render\UrlState;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
 
 /**
  * The Content part of `leporello check`: every invalid value on every Page, each named by its file
- * and Field path, so an agent can fix them all in one pass, and every Stale translation.
+ * and Field path, so an agent can fix them all in one pass, every URL two Pages share, and every
+ * Stale translation.
  *
  * @phpstan-type Problem array{file: string, page?: string, field?: string, lang?: string, message: string}
  * @phpstan-type Stale array{file: string, page: string, lang: string, field: string}
@@ -33,6 +36,13 @@ final readonly class Check
             [$found, $staleHere] = $this->page($path, 'content' . substr($path, strlen($this->content)));
             array_push($problems, ...$found);
             array_push($stale, ...$staleHere);
+        }
+        $urls = UrlState::of($this->content, $this->schema);
+        foreach ($urls->clashes() as $url => [$lang, $paths]) {
+            $ids = array_map(static fn (string $path) => (string) $urls->id($path), $paths);
+            foreach ($paths as $i => $path) {
+                $problems[] = ['file' => "content/$path/page.json"] + $urls->clash($ids[$i], $lang, $url, $ids);
+            }
         }
 
         return [$problems, $stale];
@@ -58,6 +68,10 @@ final readonly class Check
         }
 
         $problems = [];
+        $unreachable = UrlTree::unreachable(substr(dirname($file), strlen('content/')), $this->schema->translationLanguages());
+        if ($unreachable !== null) {
+            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $unreachable];
+        }
         $found = [];
         foreach ($invalidUtf8 as $at) {
             if (count($at) >= 2 && $at[0] === 'fields') {

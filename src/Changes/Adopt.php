@@ -34,7 +34,7 @@ final readonly class Adopt
             if ($drift === []) {
                 return ['result' => 'clean'];
             }
-            $changeSet = ChangeSet::bySync(Ids::newChangeSet(), $this->publish->format(), array_map(
+            $changeSet = ChangeSet::bySync(Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), array_map(
                 static fn (array $finding) => new FieldChange($finding['page'], $finding['field'], $finding['lang'], $finding['after'], $finding['now']),
                 $drift,
             ));

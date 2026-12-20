@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Content;
 
 use Leporello\Json;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
 use Leporello\Schema\Items;
 use Leporello\Schema\SchemaError;
@@ -23,6 +24,10 @@ use Leporello\Schema\Template;
  *
  * A Translation is `{value, source}`, where `source` is the hash of the source value it was made from. It
  * is stale when that no longer matches the current source value. Stale is derived here, never stored.
+ *
+ * `$slug` holds the Page's slug in the language, made from its folder name. A slug names a Page rather
+ * than saying something, so a new German slug leaves the English one as good as it was: it is never
+ * stale, and Publish never restamps it.
  *
  * @phpstan-type Problem array{field?: string, lang: string, message: string}
  * @phpstan-type Stale array{lang: string, field: string}
@@ -59,6 +64,12 @@ final class Translations
             }
             foreach (get_object_vars($byPath) as $path => $translation) {
                 $path = (string) $path;
+                if ($path === UrlTree::SLUG) {
+                    foreach (self::slugProblems($translation) as $message) {
+                        $problems[] = ['field' => $path, 'lang' => $lang, 'message' => $message];
+                    }
+                    continue;
+                }
                 [$field, $source, $message] = self::resolve($path, $page, $template, $site);
                 $found = $field === null ? [['field' => $path, 'message' => $message]] : self::problems($field, $path, $translation, $site);
                 foreach ($found as $problem) {
@@ -140,19 +151,39 @@ final class Translations
      */
     public static function problems(Field $field, string $path, mixed $translation, Site $site): array
     {
+        $problems = array_map(static fn (string $message) => ['field' => $path, 'message' => $message], self::shapeProblems($translation));
+        if ($problems === [] && $translation instanceof \stdClass && $translation->value !== null) {
+            array_push($problems, ...$field->problems($translation->value, $path, $site));
+        }
+
+        return $problems;
+    }
+
+    /** @return list<string> */
+    private static function slugProblems(mixed $translation): array
+    {
+        $problems = self::shapeProblems($translation);
+        if ($problems === [] && $translation instanceof \stdClass && (!is_string($translation->value) || preg_match(UrlTree::SEGMENT, $translation->value) !== 1)) {
+            $problems[] = 'a slug is lower-case letters and digits joined by single hyphens, got ' . self::show($translation->value);
+        }
+
+        return $problems;
+    }
+
+    /** @return list<string> what is wrong with a Translation's `{value, source}`, whatever it translates */
+    private static function shapeProblems(mixed $translation): array
+    {
         $keys = $translation instanceof \stdClass ? array_keys(get_object_vars($translation)) : [];
         sort($keys);
         if (!$translation instanceof \stdClass || $keys !== ['source', 'value']) {
-            return [['field' => $path, 'message' => 'a Translation is {"value", "source"}, got ' . self::show($translation)]];
+            return ['a Translation is {"value", "source"}, got ' . self::show($translation)];
         }
         $problems = [];
         if (!is_string($translation->source) || preg_match('/\A[0-9a-f]{16}\z/', $translation->source) !== 1) {
-            $problems[] = ['field' => $path, 'message' => 'source must be 16 lowercase hex characters, got ' . self::show($translation->source)];
+            $problems[] = 'source must be 16 lowercase hex characters, got ' . self::show($translation->source);
         }
         if ($translation->value === null) {
-            $problems[] = ['field' => $path, 'message' => 'value is empty; remove the Translation instead'];
-        } else {
-            array_push($problems, ...$field->problems($translation->value, $path, $site));
+            $problems[] = 'value is empty; remove the Translation instead';
         }
 
         return $problems;

@@ -210,12 +210,14 @@ final readonly class MediaChanges
             return 'a $file change carries no lang, and replaces one version with another';
         }
         try {
+            $before = MediaFile::version($change->before, "$change->page \$file before");
             $version = MediaFile::version($change->after, "$change->page \$file");
         } catch (ContentError $e) {
             return $e->getMessage();
         }
 
-        return $this->library->has($change->page, $version) ? null : "names {$version['name']}, which is not in the file's folder";
+        return MediaFile::replacementProblem($before, $version)
+            ?? ($this->library->has($change->page, $version) ? null : "names {$version['name']}, which is not in the file's folder");
     }
 
     private function value(MediaFile $file, FieldChange $change): mixed
