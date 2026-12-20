@@ -47,6 +47,11 @@ final class Front
         }
         $cache = HtmlCache::of($site);
         $lock = SiteLock::configured("$site->content/.changes");
+        $zone = $cache?->zoneLearnedFrom(self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME'));
+        if ($cache !== null && $zone !== null) {
+            // Rare: once when the zone is first learned, and when the host's zone changes.
+            $lock->hold(static fn () => $cache->storeApacheZone($zone));
+        }
         if ($cache?->wakeUpHasPassed() === true) {
             // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
             Publish::of($site, $site->schema())->due();

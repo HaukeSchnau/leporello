@@ -18,7 +18,6 @@ trait WakeUpHarness
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
     private const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
     private const string CHRISTMAS = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
-    private const string LATER = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A';
 
     /**
      * Sets the clock to 2027-12-19 12:00 UTC and returns the environment that puts a process on it.
@@ -87,6 +86,20 @@ trait WakeUpHarness
             'publishAt' => $publishAt,
             'changes' => [['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after]],
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
+    /** @return array<string, string> the panel session's cookie and CSRF token as request headers */
+    private function logIn(string $email, string $password): array
+    {
+        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]));
+        Assert::assertSame(200, $login['status'], $login['body']);
+        if (preg_match('/\Aleporello_session=[^;]*/', $login['headers']['set-cookie'], $cookie) !== 1) {
+            Assert::fail('The login sets no session cookie.');
+        }
+        $csrf = self::decode($login['body'])['csrf'];
+        Assert::assertIsString($csrf);
+
+        return ['Cookie' => $cookie[0], 'X-Leporello-Csrf' => $csrf, 'Content-Type' => 'application/json'];
     }
 
     /** @return list<int> the seqs in the Change log */

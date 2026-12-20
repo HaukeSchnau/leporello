@@ -12,6 +12,7 @@ use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
 use Leporello\Json;
+use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
 use Leporello\Users\Accounts;
@@ -69,12 +70,25 @@ final readonly class PanelApi
             ['GET', 'session'] => $read(static fn (Account $account, Session $session): array => self::json(200, self::describe($account, $session))),
             ['POST', 'logout'] => $write($this->logOut(...)),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
+            ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
             ['GET', 'pages'] => $read($this->pages(...)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
             default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
+    }
+
+    /**
+     * What the panel warns about the host the Site runs on.
+     *
+     * @return list<array<string, string>>
+     */
+    private function warnings(): array
+    {
+        $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->schema()->timeZone());
+
+        return $warning === null ? [] : [$warning];
     }
 
     /** @return array{int, string, array<string, string>} */

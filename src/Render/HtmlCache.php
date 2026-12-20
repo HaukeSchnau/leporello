@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Pages;
+use Leporello\Http\ApacheZone;
 use Leporello\Http\Htaccess;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
@@ -32,6 +33,9 @@ use Leporello\TestHooks;
  * boundary a cached Page compared with (see Dates), whichever comes first. `.htaccess` serves the
  * cache only until then, and `cache/.wake` holds it for PHP. `cache/.boundaries` maps each cached
  * path to its next boundary; it lives and dies with the cache, so re-rendering rebuilds it.
+ * `.htaccess` writes the wake-up on Apache's wall clock, in the zone `cache/.zone` holds: what PHP
+ * last learned from Apache (see ApacheZone). Clearing the cache keeps it, and without it the
+ * wake-up is written in UTC until the next PHP request through Apache learns the zone again.
  *
  * Every write here happens under the Site lock, which the caller holds.
  */
@@ -118,6 +122,31 @@ final readonly class HtmlCache
         $this->rerenderPassedBoundaries($now);
 
         return $this->writeWakeUp($now);
+    }
+
+    /** The zone of Apache's wall clock, as last learned. */
+    public function apacheZone(): ApacheZone
+    {
+        return ApacheZone::fromFile(@file_get_contents("$this->folder/.zone"));
+    }
+
+    /**
+     * What Apache's `%{TIME}` says about its zone, when that differs from the stored one. Checked
+     * without the lock; storeApacheZone() stores it under the lock.
+     */
+    public function zoneLearnedFrom(string $apacheTime): ?ApacheZone
+    {
+        $stored = $this->apacheZone();
+        $learned = $stored->learn($apacheTime, TestHooks::time(), $this->site->schema()->timeZone());
+
+        return $learned === null || $learned->toFile() === $stored->toFile() ? null : $learned;
+    }
+
+    /** Stores the zone of Apache's wall clock. The next refresh() writes `.htaccess` in it. */
+    public function storeApacheZone(ApacheZone $zone): void
+    {
+        self::ensureFolder($this->folder);
+        $this->files->replace("$this->folder/.zone", $zone->toFile());
     }
 
     /**
@@ -307,7 +336,7 @@ final readonly class HtmlCache
 
     private function htaccess(?int $wakeUp): Htaccess
     {
-        return new Htaccess($this->site->schema()->allowedHosts(), $wakeUp);
+        return new Htaccess($this->site->schema()->allowedHosts(), $wakeUp, $this->apacheZone()->zone);
     }
 
     private static function ensureFolder(string $folder): void
@@ -319,11 +348,11 @@ final readonly class HtmlCache
 
     /**
      * Deletes everything inside $folder but the cache's `.seq`, so a re-render a crash cuts short after
-     * a clear starts again from the same seq.
+     * a clear starts again from the same seq, and `.zone`, which comes from Apache, not from Content.
      */
     private function clear(string $folder): void
     {
-        foreach (array_diff(scandir($folder) ?: [], ['.', '..', ...($folder === $this->folder ? ['.seq'] : [])]) as $entry) {
+        foreach (array_diff(scandir($folder) ?: [], ['.', '..', ...($folder === $this->folder ? ['.seq', '.zone'] : [])]) as $entry) {
             $path = "$folder/$entry";
             if (is_dir($path) && !is_link($path)) {
                 $this->clear($path);

@@ -23,6 +23,7 @@ final class WakeUpTest extends TestCase
     }
 
     private const string TERMINE = 'pg_01JFQ9TERM0000000000000000';
+    private const string LATER = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A';
     private const string DEADLINE = '2027-12-20T00:00:00Z';
 
     public function testAChangeSetDueAtTheDeadlineGoesLiveOnThatSecond(): void
@@ -353,20 +354,6 @@ final class WakeUpTest extends TestCase
     private static function source(string $value): string
     {
         return substr(hash('sha256', json_encode($value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), 0, 16);
-    }
-
-    /** @return array<string, string> the panel session's cookie and CSRF token as request headers */
-    private function logIn(string $email, string $password): array
-    {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]));
-        self::assertSame(200, $login['status'], $login['body']);
-        if (preg_match('/\Aleporello_session=[^;]*/', $login['headers']['set-cookie'], $cookie) !== 1) {
-            self::fail('The login sets no session cookie.');
-        }
-        $csrf = self::decode($login['body'])['csrf'];
-        self::assertIsString($csrf);
-
-        return ['Cookie' => $cookie[0], 'X-Leporello-Csrf' => $csrf, 'Content-Type' => 'application/json'];
     }
 
     /**
