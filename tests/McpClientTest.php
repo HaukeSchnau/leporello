@@ -66,9 +66,18 @@ final class McpClientTest extends TestCase
         $run = self::decode($stdout);
         self::assertSame([$era, $version], [self::at($run, 'era'), self::at($run, 'protocolVersion')]);
         self::assertSame(['name' => 'leporello', 'version' => '1.0.0'], self::at($run, 'server'));
-        self::assertSame(['get_site'], self::at($run, 'tools'));
+        self::assertSame(['get_site', 'get_page', 'get_schema'], self::at($run, 'tools'));
         self::assertFalse(self::at($run, 'getSite', 'isError'));
         self::assertCount(5, self::array(self::at($run, 'getSite', 'structuredContent', 'pages')), 'The client checked it against the outputSchema.');
+        $page = ['id', 'path', 'url', 'template', 'status', 'fields', 'sections', 'pendingProposals'];
+        $schema = ['kind', 'name', 'label', 'description', 'variants', 'tones', 'schema'];
+        self::assertSame([
+            ['isError' => false, 'keys' => $page],
+            ['isError' => false, 'keys' => $page],
+            ['isError' => false, 'keys' => $schema],
+            ['isError' => false, 'keys' => $schema],
+        ], self::at($run, 'calls'), 'The client checked each against its outputSchema.');
+        self::assertSame(['valid' => true, 'errors' => []], self::at($run, 'termin'), "get_page's values fit get_schema's JSON Schema.");
 
         $requests = self::at($run, 'requests');
         self::assertIsArray($requests);
@@ -110,7 +119,7 @@ final class McpClientTest extends TestCase
         self::assertSame(0, $exitCode, $stderr . $stdout);
         $envelope = self::decode($stdout);
         self::assertArrayNotHasKey('schemaFindings', $envelope, 'Not even a warning.');
-        self::assertSame(['get_site'], array_column(self::array(self::at($envelope, 'result', 'tools')), 'name'));
+        self::assertSame(['get_site', 'get_page', 'get_schema'], array_column(self::array(self::at($envelope, 'result', 'tools')), 'name'));
         self::assertStringNotContainsString('Schema portability', $stderr);
     }
 
