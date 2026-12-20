@@ -282,6 +282,7 @@ final readonly class PanelApi
             'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
             'conflicted' => self::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert.'] + $answer),
             'invalid' => self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.'] + $answer),
+            'format-mismatch' => self::json(409, ['error' => 'Leporello wurde inzwischen aktualisiert. Bitte lade die Seite neu.'] + $answer),
             'missing' => self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']),
         };
     }

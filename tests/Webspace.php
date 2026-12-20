@@ -53,6 +53,10 @@ trait Webspace
 
     protected function tearDown(): void
     {
+        if (!isset($this->site)) {
+            // The test skipped in its setUp before it made a Site.
+            return;
+        }
         foreach ($this->servers as $server) {
             proc_terminate($server);
             proc_close($server);
@@ -127,6 +131,24 @@ trait Webspace
         $this->address = self::freeAddress();
         $log = $this->serverLogFile();
         $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $log);
+        $this->awaitServer();
+    }
+
+    /**
+     * Stops the server and serves the Site from a fresh one, with $env added to its environment, as a
+     * Deploy's switch to another release does.
+     *
+     * @param array<string, string> $env
+     */
+    private function restartServer(array $env): void
+    {
+        foreach ($this->servers as $server) {
+            proc_terminate($server);
+            proc_close($server);
+        }
+        $this->servers = [];
+        $this->address = self::freeAddress();
+        $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
         $this->awaitServer();
     }
 

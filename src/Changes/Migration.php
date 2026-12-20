@@ -1,0 +1,163 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Changes;
+
+use Leporello\AtomicFiles;
+use Leporello\Content\Page;
+use Leporello\Content\Pages;
+use Leporello\ContentError;
+use Leporello\Json;
+use Leporello\TestHooks;
+
+/**
+ * One content format step in one direction. Its Change set replaces each Page at `from` whole: a
+ * `$page` change whose `before` and `after` are both Pages. So a Field it renames leaves no key
+ * behind, and the Page reads exactly as the migration wrote it.
+ */
+final readonly class Migration
+{
+    public function __construct(
+        public string $name,
+        public int $from,
+        public int $to,
+        private \Closure $page,
+        private \Closure $path,
+    ) {}
+
+    /**
+     * The step's Change set, derived from the Pages as they are now. It also rewrites every pending
+     * Change set once in memory, so a migration that throws does so before anything is written.
+     *
+     * @param string $changes the Site's `content/.changes` folder
+     * @throws ContentError when the migration throws or makes something that is not a Page
+     */
+    public function plan(Pages $pages, string $changes, string $id, string $now): ChangeSet
+    {
+        $replaced = [];
+        foreach (array_keys($pages->paths()) as $page) {
+            [, $before] = $pages->value(new FieldChange($page, '$page', null, null, null), '');
+            if ($before instanceof \stdClass && ($before->format ?? null) === $this->from) {
+                $replaced[] = new FieldChange($page, '$page', null, $before, $this->migrated($before));
+            }
+        }
+        $plan = ChangeSet::migration($id, $this->name, $this->from, $this->to, $now, $replaced);
+        foreach ($this->pending($changes) as $set) {
+            $this->rewritten($set, $plan);
+        }
+
+        return $plan;
+    }
+
+    /**
+     * Applies the step once it is live, and finishes with the Site's format, so the format moves on
+     * only after every Page and pending Change set has. Safe to repeat. The cached HTML stays until
+     * the cache catches up with the log: a format step changes how Content is stored, not what a
+     * visitor sees.
+     */
+    public function finish(ChangeSet $live, Pages $pages, AtomicFiles $files, string $changes): void
+    {
+        foreach ($live->changes as $change) {
+            if ($pages->pathOf($change->page) === null) {
+                continue;
+            }
+            [, $now] = $pages->value($change, '');
+            if (!Json::equal($now, $change->after)) {
+                $pages->write(Page::fromDecoded($change->after, "$live->id $change->page"));
+            }
+        }
+        foreach ($this->pending($changes) as $file => $set) {
+            $files->replace($file, $this->rewritten($set, $live)->toJson());
+        }
+        $files->replace("$changes/format.json", Json::encode(['format' => $this->to]));
+        TestHooks::crashPoint('formatWritten');
+    }
+
+    /**
+     * The pending Change sets still at `from`. A file that does not read as one is left as it is.
+     *
+     * @return array<string, ChangeSet> by file
+     */
+    private function pending(string $changes): array
+    {
+        $pending = [];
+        foreach (glob("$changes/pending/*.json") ?: [] as $file) {
+            if (str_starts_with(basename($file), 'mg_')) {
+                continue;
+            }
+            try {
+                // The source language only tells two changes to one value apart, which a rewrite never needs.
+                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file), '');
+            } catch (ContentError) {
+                continue;
+            }
+            if ($set->format === $this->from) {
+                $pending[$file] = $set;
+            }
+        }
+
+        return $pending;
+    }
+
+    /**
+     * A pending Change set at the new format: each Field path rewritten, and each whole Page it creates
+     * or deletes migrated too. A change to a media file stays as it is, since a content format step
+     * migrates Pages and a media file's Fields are the library's own. An editing set's `rev` moves on,
+     * so a panel tab holding the old paths is told its set changed.
+     */
+    private function rewritten(ChangeSet $set, ChangeSet $step): ChangeSet
+    {
+        $before = [];
+        foreach ($step->changes as $change) {
+            $before[$change->page] = $change->before;
+        }
+        $changes = array_map(fn (FieldChange $change) => match (true) {
+            MediaChanges::addresses($change), $change->field === '$path' => $change,
+            $change->field === '$page' => new FieldChange($change->page, '$page', null, $this->migratedOrNull($change->before), $this->migratedOrNull($change->after)),
+            default => new FieldChange($change->page, $this->rewrittenPath($change->field, $before[$change->page] ?? null), $change->lang, $change->before, $change->after),
+        }, $set->changes);
+
+        return $set->migrated($this->to, $changes);
+    }
+
+    private function rewrittenPath(string $field, mixed $page): string
+    {
+        $path = $this->call($this->path, $field, $field, $page);
+
+        return is_string($path) ? $path : throw new ContentError("The migration $this->name turned the path $field into something that is not a path.");
+    }
+
+    private function migratedOrNull(mixed $page): mixed
+    {
+        return $page instanceof \stdClass ? $this->migrated($page) : $page;
+    }
+
+    /** The Page at the new format, in page.json's key order. */
+    private function migrated(\stdClass $before): \stdClass
+    {
+        $id = is_string($before->id ?? null) ? $before->id : '?';
+        $after = $this->call($this->page, $id, Json::decode(Json::encode($before)));
+        if (!$after instanceof \stdClass) {
+            throw new ContentError("The migration $this->name turned $id into something that is not a Page.");
+        }
+        $after->format = $this->to;
+        $page = Page::fromDecoded($after, "The migration $this->name's $id");
+        if ($page->id !== $id) {
+            throw new ContentError("The migration $this->name turned $id into $page->id.");
+        }
+        $normalized = Json::decode($page->toJson());
+
+        return $normalized instanceof \stdClass ? $normalized : throw new \LogicException('A Page encodes as an object.');
+    }
+
+    /** Runs the migration's own code, so whatever it throws names the step and what it worked on. */
+    private function call(\Closure $code, string $on, mixed ...$arguments): mixed
+    {
+        try {
+            return $code(...$arguments);
+        } catch (\Throwable $e) {
+            throw new ContentError("The migration $this->name failed on $on: {$e->getMessage()}");
+        }
+    }
+}

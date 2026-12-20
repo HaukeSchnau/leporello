@@ -25,16 +25,13 @@ final readonly class Schedule
         return $this->read()[0];
     }
 
-    /** The earliest `publishAt` after $now, as a Unix time. */
-    public function nextAfter(int $now): ?int
+    /**
+     * The earliest `publishAt`, as a Unix time, even when it has passed: a set still pending after
+     * its time is due until `due` applies it.
+     */
+    public function next(): ?int
     {
-        foreach ($this->sets() as [$at]) {
-            if ($at > $now) {
-                return $at;
-            }
-        }
-
-        return null;
+        return $this->sets()[0][0] ?? null;
     }
 
     /** @return list<array{file: string, message: string}> the pending files sets() leaves out, by file name */

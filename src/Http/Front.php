@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\Migrate;
 use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Mcp\Server;
@@ -63,6 +64,10 @@ final class Front
         if ($cache !== null && $path === Tick::PATH) {
             // Before the wake-up below, so a refused tick does nothing.
             return (new Tick($site, $cache))->answer(self::server('REQUEST_METHOD'), self::server('QUERY_STRING'));
+        }
+        // Migrating comes first, because behind the format every due Change set is a format-mismatch.
+        if (!Migrate::caughtUp($site)) {
+            return self::whileMigrating($site, $path);
         }
         if ($cache?->wakeUpHasPassed() === true) {
             // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
@@ -132,6 +137,19 @@ final class Front
         };
 
         return [$status, self::statusPage($reason), $location === null ? [] : ['Location' => $withQuery($location)]];
+    }
+
+    /**
+     * What a visitor gets while the Content is behind this release's format: the cached page, which
+     * the release before rendered, or a 503 to come back shortly.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private static function whileMigrating(SiteFiles $site, string $path): array
+    {
+        $html = self::isAnonymousGet(self::server('QUERY_STRING')) ? HtmlCache::of($site)?->cached($path) : null;
+
+        return $html === null ? [503, self::statusPage('Service Unavailable'), ['Retry-After' => '5']] : [200, $html, []];
     }
 
     /** The request's host name in lower case, without its port. */

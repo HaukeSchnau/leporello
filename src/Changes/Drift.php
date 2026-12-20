@@ -60,6 +60,14 @@ final readonly class Drift
                 if ($change->field !== '$page' && $change->field !== '$path') {
                     continue;
                 }
+                if ($change->field === '$page') {
+                    // A whole Page replaces everything the log said about its Fields and Translations.
+                    foreach (array_keys($expected) as $key) {
+                        if (str_starts_with($key, "$change->page\0") && !str_ends_with($key, "\0\$path")) {
+                            unset($expected[$key]);
+                        }
+                    }
+                }
                 if ($change->field === '$path' && is_string($change->before) && is_string($change->after)) {
                     $expected = self::carryChildren($expected, $change->before, $change->after, $seq, $id);
                 }

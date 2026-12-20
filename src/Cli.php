@@ -8,6 +8,8 @@ use Leporello\Changes\Adopt;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Drift;
 use Leporello\Changes\FieldChange;
+use Leporello\Changes\Migrate;
+use Leporello\Changes\Migrations;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
@@ -41,6 +43,8 @@ final class Cli
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
           adopt          record hand edits to page.json as a Change set by sync
+          migrate [<format>]
+                         bring Content to the format this release needs, or up or down to <format>
           media:import <file>
                          add a file to the media library
           media:replace <md_id> <file>
@@ -73,6 +77,8 @@ final class Cli
                 $arguments === ['check'] => self::check($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
+                $arguments === ['migrate'] => self::migrate($site, null),
+                count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -214,6 +220,14 @@ final class Cli
         $answer = Publish::of($site, $site->schema())($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function migrate(SiteFiles $site, ?int $target): array
+    {
+        $schema = $site->schema();
+
+        return [0, (new Migrate($site->content, Publish::of($site, $schema), Migrations::shipped()))($target)];
     }
 
     /** @return array{int, array<string, mixed>} */
