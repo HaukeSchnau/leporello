@@ -41,6 +41,11 @@ final readonly class Drift
         $expected = [];
         foreach ($this->log->entries() as [$seq, $id, $changes]) {
             foreach ($changes as $change) {
+                if ($change->lang !== null && $change->translates($this->sourceLanguage)) {
+                    // A Translation is one value under its path, apart from the source Fields around it.
+                    $expected["$change->page\0$change->lang\0$change->field"] = [$seq, $id, $change->lang, $change, null, $change->after];
+                    continue;
+                }
                 if ($change->field !== '$page' && $change->field !== '$path') {
                     continue;
                 }
@@ -49,7 +54,7 @@ final readonly class Drift
                 }
                 $expected["$change->page\0" . $this->sourceLanguage . "\0$change->field"] = [$seq, $id, $this->sourceLanguage, $change, null, $change->after];
             }
-            foreach (ChangeSet::inApplyOrder($changes) as [$path, $change]) {
+            foreach (ChangeSet::inApplyOrder($changes, $this->sourceLanguage) as [$path, $change]) {
                 $lang = $change->lang ?? $this->sourceLanguage;
                 $scope = "$change->page\0$lang\0";
                 foreach ($expected as $key => [, , , , $earlier, $value]) {

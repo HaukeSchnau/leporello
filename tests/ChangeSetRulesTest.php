@@ -66,6 +66,19 @@ final class ChangeSetRulesTest extends TestCase
             [self::change('inhalt/' . self::TEXT . '/text', $doc, self::reversed($doc))],
             ['changes[0]', self::PAGE . ' inhalt/' . self::TEXT . '/text (de)'],
         ];
+        $english = ['value' => 'About us', 'source' => '0123456789abcdef'];
+        yield 'two Translations of one Field into one language' => [
+            [
+                self::change('title', 'Über die Backstube', 'Über uns'),
+                ['lang' => 'en'] + self::change('title', null, $english),
+                ['lang' => 'en'] + self::change('title', null, ['value' => 'About', 'source' => '0123456789abcdef']),
+            ],
+            ['changes[1] and changes[2]', self::PAGE . ' title (en)'],
+        ];
+        yield 'a Translation whose before equals its after but for key order' => [
+            [['lang' => 'en'] + self::change('title', $english, array_reverse($english))],
+            ['changes[0]', self::PAGE . ' title (en)'],
+        ];
     }
 
     /**

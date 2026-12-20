@@ -25,9 +25,9 @@ final class Ids
     }
 
     /**
-     * A Section (`se_`), an Embed (`em_`) or a list item (`it_`), by its prefix.
+     * A Section (`se_`), an Embed (`em_`) or a list item (`it_`), by its prefix. A string can still fail.
      *
-     * @phpstan-assert-if-true string $id
+     * @phpstan-assert-if-true =string $id
      */
     public static function is(string $prefix, mixed $id): bool
     {

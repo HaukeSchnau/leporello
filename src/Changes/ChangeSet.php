@@ -10,8 +10,9 @@ use Leporello\Json;
 
 /**
  * A group of Field changes that goes live as one unit. Pending, it carries a `status`; in the
- * Change log, it carries `seq` and `appliedAt` instead. It holds at most one change per page, field
- * and language, and none whose `before` equals its `after`.
+ * Change log, it carries `seq` and `appliedAt` instead, and reads back with the status `live`.
+ * A pending set holds at most one change per page, field and language, and none whose `before`
+ * equals its `after`.
  */
 final readonly class ChangeSet
 {
@@ -41,38 +42,19 @@ final readonly class ChangeSet
     public static function fromJson(string $json, string $path, string $sourceLanguage): self
     {
         try {
-            $set = Json::decode($json);
+            $set = self::decoded($json, $path, ['status', 'rev', 'conflicts']);
         } catch (\JsonException $e) {
             throw new ContentError("$path is not valid JSON: {$e->getMessage()}");
         }
-        if (
-            !$set instanceof \stdClass
-            || !is_string($set->id ?? null)
-            || !is_string($set->status ?? null)
-            || !is_int($set->format ?? null)
-            || !is_string($set->author ?? null)
-            || !is_array($set->changes ?? null)
-        ) {
-            throw new ContentError("$path needs id, status, format, author and changes.");
-        }
-        $known = ['id', 'status', 'format', 'author', ...self::BEFORE_APPLIED, ...self::AFTER_APPLIED, 'rev', 'conflicts', 'changes'];
-        $unknown = array_diff(array_keys(get_object_vars($set)), $known);
-        if ($unknown !== []) {
-            throw new ContentError("$path has unknown keys: " . implode(', ', $unknown) . '.');
+        if (!is_string($set->status ?? null)) {
+            throw new ContentError("$path needs a status.");
         }
         if (!in_array($set->status, self::STATUSES, true)) {
             throw new ContentError("$path: status must be one of " . implode(', ', self::STATUSES) . ", not $set->status.");
         }
-        $meta = [];
-        foreach ([...self::BEFORE_APPLIED, ...self::AFTER_APPLIED] as $key) {
-            if (isset($set->{$key})) {
-                $meta[$key] = is_string($set->{$key}) ? $set->{$key} : throw new ContentError("$path: $key must be a string.");
-            }
-        }
-        $changes = [];
+        $changeSet = self::of($set, $set->status, $path, $set->rev ?? null, $set->conflicts ?? null);
         $seen = [];
-        foreach (array_values($set->changes) as $i => $change) {
-            $change = FieldChange::fromJson($change, "$path changes[$i]");
+        foreach ($changeSet->changes as $i => $change) {
             $address = "$change->page $change->field (" . ($change->lang ?? $sourceLanguage) . ')';
             if (isset($seen[$address])) {
                 throw new ContentError("$path: changes[$seen[$address]] and changes[$i] both change $address; a Change set holds one change per page, field and language.");
@@ -81,10 +63,64 @@ final readonly class ChangeSet
                 throw new ContentError("$path changes[$i]: $address has a before equal to its after, so it changes nothing.");
             }
             $seen[$address] = $i;
-            $changes[] = $change;
         }
 
-        return new self($set->id, $set->status, $set->format, $set->author, $meta, $changes, $set->rev ?? null, $set->conflicts ?? null);
+        return $changeSet;
+    }
+
+    /**
+     * A log entry read back as the Change set that went live, so Publish can finish it.
+     *
+     * @throws \JsonException when the entry is not JSON
+     */
+    public static function fromLogEntry(string $json, string $path): self
+    {
+        $entry = self::decoded($json, $path, ['seq', 'appliedAt']);
+        if (!is_int($entry->seq ?? null) || !is_string($entry->appliedAt ?? null)) {
+            throw new ContentError("The log entry $path needs seq and appliedAt.");
+        }
+
+        return self::of($entry, 'live', $path);
+    }
+
+    /**
+     * The decoded file, once it has no key outside $own and those every Change set may carry.
+     *
+     * @param list<string> $own the keys only a pending file or only a log entry carries
+     * @throws \JsonException
+     */
+    private static function decoded(string $json, string $path, array $own): \stdClass
+    {
+        $set = Json::decode($json);
+        if (!$set instanceof \stdClass) {
+            throw new ContentError("$path is not a JSON object.");
+        }
+        $known = ['id', 'format', 'author', ...self::BEFORE_APPLIED, ...self::AFTER_APPLIED, 'changes', ...$own];
+        $unknown = array_diff(array_keys(get_object_vars($set)), $known);
+        if ($unknown !== []) {
+            throw new ContentError("$path has unknown keys: " . implode(', ', $unknown) . '.');
+        }
+
+        return $set;
+    }
+
+    private static function of(\stdClass $set, string $status, string $path, mixed $rev = null, mixed $conflicts = null): self
+    {
+        if (!is_string($set->id ?? null) || !is_int($set->format ?? null) || !is_string($set->author ?? null) || !is_array($set->changes ?? null)) {
+            throw new ContentError("$path needs id, format, author and changes.");
+        }
+        $meta = [];
+        foreach ([...self::BEFORE_APPLIED, ...self::AFTER_APPLIED] as $key) {
+            if (isset($set->{$key})) {
+                $meta[$key] = is_string($set->{$key}) ? $set->{$key} : throw new ContentError("$path: $key must be a string.");
+            }
+        }
+        $changes = [];
+        foreach (array_values($set->changes) as $i => $change) {
+            $changes[] = FieldChange::fromJson($change, "$path changes[$i]");
+        }
+
+        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $rev, $conflicts);
     }
 
     /**
@@ -98,24 +134,56 @@ final readonly class ChangeSet
     }
 
     /**
-     * The Field changes, without `$page` and `$path`, with their paths, in the order they apply: see
-     * FieldPath::rank(). The order they are listed in never matters.
+     * The source-language Field changes, without `$page`, `$path` and Translations, with their paths, in
+     * the order they apply: see FieldPath::rank(). The order they are listed in never matters.
      *
      * @param list<FieldChange> $changes
      * @return list<array{FieldPath, FieldChange}>
      * @throws ContentError for a change whose field is no Field path
      */
-    public static function inApplyOrder(array $changes): array
+    public static function inApplyOrder(array $changes, string $sourceLanguage): array
     {
         $paths = [];
         foreach ($changes as $change) {
-            if ($change->field !== '$page' && $change->field !== '$path') {
+            if ($change->field !== '$page' && $change->field !== '$path' && !$change->translates($sourceLanguage)) {
                 $paths[] = [FieldPath::parse($change->field), $change];
             }
         }
         usort($paths, static fn (array $a, array $b) => $a[0]->rank() <=> $b[0]->rank());
 
         return $paths;
+    }
+
+    /** @param list<FieldChange> $changes */
+    public function withChanges(array $changes): self
+    {
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->conflicts);
+    }
+
+    /**
+     * The scheduled revert that `revertAt` asks for: the inverse changes, approved, going live at
+     * `revertAt`. Its ID is derived from this one, so it can only ever be written once.
+     */
+    public function scheduledRevert(string $now): ?self
+    {
+        if (!isset($this->meta['revertAt'])) {
+            return null;
+        }
+        $meta = ['createdAt' => $now, 'publishAt' => $this->meta['revertAt'], 'reverts' => $this->id];
+        $changes = array_map(static fn (FieldChange $change) => $change->inverse(), $this->changes);
+
+        return new self('rv_' . substr($this->id, 3), 'approved', $this->format, 'schedule', $meta, $changes);
+    }
+
+    public function publishAt(): ?string
+    {
+        return $this->meta['publishAt'] ?? null;
+    }
+
+    /** The ID of the Change set this one undoes, scheduled or by hand. */
+    public function reverts(): ?string
+    {
+        return $this->meta['reverts'] ?? null;
     }
 
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */

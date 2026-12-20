@@ -26,7 +26,7 @@ final class CrashTest extends TestCase
 
     /**
      * Four Change sets, published in this order by the clean run. The second and fourth touch two
-     * Pages. The third is stale, so it ends conflicted.
+     * Pages, and the second schedules its revert. The third is stale, so it ends conflicted.
      *
      * @var list<array{string, list<array{string, string, string}>}>
      */
@@ -72,6 +72,8 @@ final class CrashTest extends TestCase
         $initial = $this->snapshot();
         [$golden, $starts, $points, $results] = $this->cleanRun($php);
         self::assertSame(['live', 'live', 'conflicted', 'live'], $results);
+        self::assertContains('revertWritten', $points[1]);
+        self::assertArrayHasKey('.changes/pending/rv_01JFZ000000000000000000002.json', $golden);
 
         $killed = 0;
         foreach (self::PLAN as $k => [$id]) {
@@ -373,6 +375,7 @@ final class CrashTest extends TestCase
             'status' => 'approved',
             'format' => 1,
             'author' => 'user:anna',
+            ...($id === self::PLAN[1][0] ? ['revertAt' => '2028-01-02T00:00:00Z'] : []),
             'changes' => array_map(
                 static fn (array $change) => ['page' => $change[0], 'field' => 'title', 'before' => $change[1], 'after' => $change[2]],
                 $changes,

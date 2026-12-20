@@ -16,7 +16,7 @@ trait Translatable
         return $this;
     }
 
-    protected function isTranslatable(): bool
+    public function isTranslatable(): bool
     {
         return $this->translatable;
     }
