@@ -46,19 +46,6 @@ final class CrashTest extends TestCase
         foreach (['pending', 'log', 'tmp'] as $folder) {
             @mkdir($this->site . "/content/.changes/$folder");
         }
-        mkdir($this->site . '/content/kontakt');
-        file_put_contents($this->site . '/content/kontakt/page.json', <<<'JSON'
-            {
-                "format": 1,
-                "id": "pg_01JFQ9K0NTAKT0000000000000",
-                "template": "seite",
-                "status": "listed",
-                "fields": {
-                    "title": "Kontakt"
-                }
-            }
-
-            JSON);
         foreach (self::PLAN as [$id, $changes]) {
             $this->writePending($id, $changes);
         }
@@ -202,7 +189,8 @@ final class CrashTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['publish', $ghostSet]);
 
         self::assertSame(1, $exitCode);
-        self::assertSame(['error' => "No Page has the ID $ghost."], self::decode($stdout));
+        self::assertSame('conflicted', self::decode($stdout)['result']);
+        self::assertSame([['page' => $ghost, 'field' => 'title', 'now' => null, 'reason' => 'noPage']], self::decode($stdout)['conflicts']);
 
         [$exitCode, $stdout] = $this->leporello(['publish', self::PLAN[0][0]]);
 

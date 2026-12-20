@@ -7,11 +7,18 @@ namespace Leporello\Content;
 use Leporello\AtomicFiles;
 use Leporello\Changes\FieldChange;
 use Leporello\ContentError;
+use Leporello\Json;
 
-/** The Pages under `content/`, which sit where the URL tree puts them. */
+/**
+ * The Pages under `content/`, which sit where the URL tree puts them. A Page's path is its folder relative to
+ * `content/`, such as `termine/brotbackkurs`; its child Pages are the folders inside it.
+ */
 final class Pages
 {
-    /** @var array<string, string>|null page ID => path of its page.json */
+    /** One URL segment: what a path is made of, so a path can never leave `content/` or reach `.changes/`. */
+    private const string SEGMENT = '[a-z0-9]+(?:-[a-z0-9]+)*';
+
+    /** @var array<string, string>|null page ID => path */
     private ?array $paths = null;
 
     public function __construct(
@@ -19,50 +26,84 @@ final class Pages
         private readonly AtomicFiles $files,
     ) {}
 
-    public function get(string $id): Page
+    public static function isPath(string $path): bool
     {
-        return self::read($this->path($id));
+        return preg_match('~\A' . self::SEGMENT . '(?:/' . self::SEGMENT . ')*\z~', $path) === 1;
     }
 
-    /** The value a Field change addresses on its Page now. */
+    public function get(string $id): Page
+    {
+        $path = $this->pathOf($id) ?? throw new ContentError("No Page has the ID $id.");
+
+        return Page::fromJson($this->read($path), "$path/page.json");
+    }
+
+    /**
+     * The value a change addresses now: a Field, the whole Page as its `page.json` decodes (`$page`), or its
+     * path (`$path`). The last two are `null` when no Page has the ID.
+     */
     public function value(FieldChange $change, string $sourceLanguage): mixed
     {
+        if ($change->field === '$path') {
+            return $this->pathOf($change->page);
+        }
+        if ($change->field === '$page') {
+            $path = $this->pathOf($change->page);
+
+            return $path === null ? null : Json::decode($this->read($path));
+        }
         if ($change->lang !== null && $change->lang !== $sourceLanguage) {
             throw new ContentError("{$change->page} {$change->field}: Translations ({$change->lang}) are not built yet.");
         }
         if (str_contains($change->field, '/') || str_starts_with($change->field, '$')) {
-            throw new ContentError("{$change->page} {$change->field}: only top-level Field paths are built yet.");
+            throw new ContentError("{$change->page} {$change->field}: only top-level Field paths, \$page and \$path are built yet.");
         }
 
         return $this->get($change->page)->field($change->field);
     }
 
-    /** The path of a Page's page.json. */
-    public function path(string $id): string
+    public function pathOf(string $id): ?string
     {
-        return $this->paths()[$id] ?? throw new ContentError("No Page has the ID $id.");
+        return $this->paths()[$id] ?? null;
+    }
+
+    /** @return array<string, string> page ID => path */
+    public function paths(): array
+    {
+        return $this->paths ??= $this->scan();
+    }
+
+    /** Whether anything at all sits at $path, a Page or not. */
+    public function occupied(string $path): bool
+    {
+        return file_exists("$this->root/$path");
     }
 
     public function write(Page $page): void
     {
-        $this->files->replace($this->path($page->id), $page->toJson());
+        $path = $this->pathOf($page->id) ?? throw new ContentError("No Page has the ID $page->id.");
+        $this->files->replace("$this->root/$path/page.json", $page->toJson());
     }
 
-    /** @return array<string, string> */
-    private function paths(): array
+    public function create(string $path, Page $page): void
     {
-        return $this->paths ??= self::scan($this->root);
+        $this->files->createFolder("$this->root/$path", 'page.json', $page->toJson());
+        $this->paths = null;
     }
 
-    /** @return array<string, string> */
-    private static function scan(string $folder): array
+    /** Moves a Page with its child Pages, by one `rename` of its folder. */
+    public function move(string $from, string $to): void
     {
-        $paths = [];
-        foreach (self::files($folder) as $path) {
-            $paths[self::read($path)->id] ??= $path;
+        if (!rename("$this->root/$from", "$this->root/$to")) {
+            throw new \RuntimeException("Could not move the Page at $from to $to.");
         }
+        $this->paths = null;
+    }
 
-        return $paths;
+    public function delete(string $path): void
+    {
+        $this->files->removeFolder("$this->root/$path");
+        $this->paths = null;
     }
 
     /** @return list<string> the path of every page.json under $folder, in URL-tree order */
@@ -81,13 +122,24 @@ final class Pages
         return $files;
     }
 
-    private static function read(string $path): Page
+    /** @return array<string, string> page ID => path; of two Pages with one ID, the first in URL-tree order wins */
+    private function scan(): array
     {
-        $json = file_get_contents($path);
-        if ($json === false) {
-            throw new ContentError("Could not read $path.");
+        $paths = [];
+        foreach (self::files($this->root) as $file) {
+            $path = substr(dirname($file), strlen($this->root) + 1);
+            if ($path !== '') {
+                $paths[Page::fromJson($this->read($path), "$path/page.json")->id] ??= $path;
+            }
         }
 
-        return Page::fromJson($json, $path);
+        return $paths;
+    }
+
+    private function read(string $path): string
+    {
+        $json = file_get_contents("$this->root/$path/page.json");
+
+        return $json === false ? throw new ContentError("Could not read $path/page.json.") : $json;
     }
 }

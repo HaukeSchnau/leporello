@@ -80,7 +80,7 @@ final readonly class ChangeSet
         return new self($id, 'approved', $format, 'sync', [], $changes);
     }
 
-    /** @param list<array{page: string, field: string, now: mixed}> $conflicts */
+    /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
         return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $conflicts);

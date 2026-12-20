@@ -17,7 +17,8 @@ final readonly class AtomicFiles
     /** Replaces $path with $bytes by `rename`. */
     public function replace(string $path, string $bytes): void
     {
-        $temp = $this->temp($bytes);
+        $temp = $this->tempName();
+        $this->write($temp, $bytes);
         TestHooks::crashPoint('temp-written');
         if (!rename($temp, $path)) {
             throw new \RuntimeException("Could not rename a temp file to $path.");
@@ -36,11 +37,12 @@ final readonly class AtomicFiles
                 return false;
             }
             TestHooks::crashPoint('created');
-            self::write($handle, $bytes, $path);
+            self::finishWrite($handle, $bytes, $path);
 
             return true;
         }
-        $temp = $this->temp($bytes);
+        $temp = $this->tempName();
+        $this->write($temp, $bytes);
         TestHooks::crashPoint('temp-written');
         $created = @link($temp, $path);
         TestHooks::crashPoint('linked');
@@ -52,29 +54,53 @@ final readonly class AtomicFiles
     /** Deletes what dead writers left in the temp folder more than a day ago. */
     public function deleteOldTemps(): void
     {
-        foreach (scandir($this->tmp) ?: [] as $entry) {
-            $path = "$this->tmp/$entry";
-            $mtime = @filemtime($path);
-            if ($entry !== '.' && $entry !== '..' && $mtime !== false && time() - $mtime > self::TEMP_LIFETIME) {
-                self::delete($path);
+        foreach (array_diff(scandir($this->tmp) ?: [], ['.', '..']) as $entry) {
+            $mtime = @filemtime("$this->tmp/$entry");
+            if ($mtime !== false && time() - $mtime > self::TEMP_LIFETIME) {
+                self::removeTree("$this->tmp/$entry");
             }
         }
     }
 
-    private function temp(string $bytes): string
+    /** Creates the folder $path holding one file, by one `rename` of a finished temp folder. */
+    public function createFolder(string $path, string $file, string $bytes): void
     {
-        $path = $this->tmp . '/' . bin2hex(random_bytes(8)) . '.tmp';
+        $temp = $this->tempName();
+        if (!mkdir($temp)) {
+            throw new \RuntimeException("Could not create the temp folder $temp.");
+        }
+        $this->write("$temp/$file", $bytes);
+        if (!rename($temp, $path)) {
+            throw new \RuntimeException("Could not rename a temp folder to $path.");
+        }
+    }
+
+    /** Takes the folder $path away by one `rename` into the temp folder, then deletes what it held. */
+    public function removeFolder(string $path): void
+    {
+        $temp = $this->tempName();
+        if (!rename($path, $temp)) {
+            throw new \RuntimeException("Could not move $path to the temp folder.");
+        }
+        self::removeTree($temp);
+    }
+
+    private function tempName(): string
+    {
+        return $this->tmp . '/' . bin2hex(random_bytes(8)) . '.tmp';
+    }
+
+    private function write(string $path, string $bytes): void
+    {
         $handle = fopen($path, 'x');
         if ($handle === false) {
             throw new \RuntimeException("Could not create the temp file $path.");
         }
-        self::write($handle, $bytes, $path);
-
-        return $path;
+        self::finishWrite($handle, $bytes, $path);
     }
 
     /** @param resource $handle */
-    private static function write($handle, string $bytes, string $path): void
+    private static function finishWrite($handle, string $bytes, string $path): void
     {
         if (fwrite($handle, $bytes) !== strlen($bytes) || !fflush($handle) || !fsync($handle)) {
             throw new \RuntimeException("Could not write $path.");
@@ -82,15 +108,16 @@ final readonly class AtomicFiles
         fclose($handle);
     }
 
-    private static function delete(string $path): void
+    private static function removeTree(string $path): void
     {
-        if (is_dir($path) && !is_link($path)) {
-            foreach (array_diff(scandir($path) ?: [], ['.', '..']) as $entry) {
-                self::delete("$path/$entry");
-            }
-            @rmdir($path);
-        } else {
-            @unlink($path);
+        if (is_link($path) || !is_dir($path)) {
+            unlink($path);
+
+            return;
         }
+        foreach (array_diff(scandir($path) ?: [], ['.', '..']) as $entry) {
+            self::removeTree("$path/$entry");
+        }
+        rmdir($path);
     }
 }
