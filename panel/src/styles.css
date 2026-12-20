@@ -346,6 +346,199 @@ textarea.in {
   box-shadow: inset 0 -1px 0 var(--c-bad);
 }
 
+select.in {
+  appearance: auto;
+  padding-left: 0;
+}
+
+/* Native date and time pickers draw their icon in the system's ink. */
+input.in[type="date"],
+input.in[type="datetime-local"],
+input.in[type="time"] {
+  min-height: 2.1em;
+}
+
+.unit-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.unit {
+  color: var(--c-mute);
+}
+
+.tgl {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+/* A switch drawn in ink: the knob's side and the filled track both say on, not colour alone. */
+.tgl input {
+  appearance: none;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1.5px var(--c-mute);
+  position: relative;
+  cursor: pointer;
+  transition:
+    background-color var(--fade),
+    box-shadow var(--fade);
+}
+
+.tgl input::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--c-mute);
+  transition:
+    transform var(--fade),
+    background-color var(--fade);
+}
+
+.tgl input:checked {
+  background: var(--c-ink);
+  box-shadow: none;
+}
+
+.tgl input:checked::after {
+  background: var(--c-surf);
+  transform: translateX(12px);
+}
+
+.tgl-l {
+  font-size: 14.5px;
+}
+
+p.hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+
+.ro {
+  margin: 0;
+  color: var(--c-mute);
+  overflow-wrap: anywhere;
+}
+
+.lst {
+  border: 0;
+  padding: 0;
+  margin: 0 0 14px;
+  min-width: 0;
+}
+
+.lst legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.lst-items {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.li {
+  background: var(--c-surf);
+  box-shadow: inset 2px 0 0 var(--c-line);
+  padding: 2px 0 2px 12px;
+  position: relative;
+}
+
+.li.dragging {
+  z-index: 1;
+  box-shadow:
+    inset 2px 0 0 var(--c-ink),
+    0 6px 18px rgb(0 0 0 / 0.12);
+}
+
+.li-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+
+.li-n {
+  flex: 1;
+}
+
+.handle {
+  width: 24px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  margin-left: -6px;
+  border-radius: 4px;
+  color: var(--c-mute);
+  cursor: grab;
+  touch-action: none;
+}
+
+.handle svg {
+  width: 10px;
+  height: 16px;
+}
+
+.handle:hover,
+.li.dragging .handle {
+  color: var(--c-ink);
+}
+
+.li-x {
+  font-size: 12px;
+  color: var(--c-mute);
+  text-decoration: underline;
+  text-decoration-color: var(--c-line);
+  text-underline-offset: 3px;
+  padding: 4px 0;
+}
+
+.li-x:hover {
+  color: var(--c-ink);
+  text-decoration-color: var(--c-ink);
+}
+
+.li-fs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 0 12px;
+}
+
+.li-fs .fld {
+  margin-bottom: 6px;
+}
+
+.btn-sm {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+
+.lst > .btn-sm {
+  justify-self: start;
+}
+
+.btn-sm:hover {
+  box-shadow: inset 0 0 0 1px var(--c-ink);
+}
+
 .fld-about {
   display: flex;
   gap: 8px;
