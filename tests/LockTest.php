@@ -115,8 +115,8 @@ final class LockTest extends TestCase
 
     public function testAnExpiredLeaseIsStolenWithoutTwoHoldersOverlapping(): void
     {
-        // Long enough that no live holder outlasts it on a loaded test host, short enough to wait out.
-        $lock = ['LEPORELLO_LOCK' => 'mkdir', 'LEPORELLO_LOCK_LEASE' => '3'];
+        // A live holder can stall for seconds on a loaded test host, so it gets a full lease.
+        $lock = ['LEPORELLO_LOCK' => 'mkdir', 'LEPORELLO_LOCK_LEASE' => '30'];
         $dead = 'cs_01JFZ00000000000000000DEAD';
         $this->writePending($dead, 'title', 'Backstube Möwe', 'Tot');
         $ids = [];
@@ -128,7 +128,10 @@ final class LockTest extends TestCase
         [$exitCode] = $this->leporello(['publish', $dead], $lock + ['LEPORELLO_TEST_CRASH_AT' => '1']);
 
         self::assertSame(9, $exitCode);
-        self::assertDirectoryExists($this->site . '/content/.changes/lock.d', 'the dead holder left its lock behind');
+        $claims = glob($this->site . '/content/.changes/lock.d/*') ?: [];
+        self::assertCount(1, $claims, 'the dead holder left its lock behind');
+        // The dead holder took the lock 27 s ago, so its lease runs out 3 to 4 s from now.
+        touch($claims[0], time() - 27);
 
         $started = hrtime(true);
         $holders = [];
@@ -137,7 +140,7 @@ final class LockTest extends TestCase
         }
         $held = [];
         foreach ($holders as [$process, $stdout, $stderr]) {
-            self::assertSame(0, proc_close($process));
+            self::assertSame(0, proc_close($process), file_get_contents($stdout) . file_get_contents($stderr));
             self::assertSame('live', self::decode((string) file_get_contents($stdout))['result']);
             preg_match_all('/^crash point \d+ (locked|unlocking) (\d+)$/m', (string) file_get_contents($stderr), $matches);
             self::assertSame(['locked', 'unlocking'], $matches[1]);
