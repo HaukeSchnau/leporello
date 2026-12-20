@@ -5,15 +5,22 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 use Leporello\ContentError;
+use Leporello\Media\Library;
 use Leporello\SiteFiles;
+use Leporello\TestHooks;
 
 /** Renders the Page at a URL path, in the language the path is in, through its Template. */
 final readonly class Renderer
 {
     public function __construct(private SiteFiles $site) {}
 
-    /** The Page's HTML, or null when no public Page sits at the canonical $path. */
-    public function render(string $path): ?string
+    /**
+     * The Page's HTML, or null when no public Page sits at the canonical $path.
+     *
+     * @param Dates|null $dates the clock the template reads, from dates(), for a caller that wants
+     *     to know the boundaries it compared with
+     */
+    public function render(string $path, ?Dates $dates = null): ?string
     {
         $tree = UrlTree::of($this->site);
         $found = $tree->page($path);
@@ -26,7 +33,7 @@ final readonly class Renderer
         $dump = $this->site->schema()->toDump();
         $templates = (array) ($dump['templates'] ?? []);
         $values = new Values(
-            new Links($tree, $lang),
+            new Links($tree, $lang, Library::of($this->site)),
             array_map(self::fieldTypes(...), (array) ($dump['embeds'] ?? [])),
             "{$this->site->code}/site/embeds",
         );
@@ -36,8 +43,10 @@ final readonly class Renderer
             $menu[] = new MenuItem(new Url($item->id, '$path', $url), new Text($item->id, 'title', is_string($title) ? $title : null));
         }
 
+        TemplateClasses::load($this->site->code);
+
         return self::include($this->template($page->template, $templates), [
-            'page' => new PageView(
+            'page' => new (TemplateClasses::page($page->template))(
                 $page,
                 self::fieldTypes($templates[$page->template] ?? null),
                 $values,
@@ -45,9 +54,15 @@ final readonly class Renderer
                 $translation,
                 new Hreflang(array_map(static fn (string $url) => $tree->origin . $url, $urls)),
             ),
-            'dates' => new Dates(new \DateTimeImmutable('now', new \DateTimeZone('UTC'))),
+            'dates' => $dates ?? $this->dates(),
             'menu' => $menu,
         ]);
+    }
+
+    /** Fresh date helpers at the current instant, for one render. */
+    public function dates(): Dates
+    {
+        return new Dates(new \DateTimeImmutable('@' . TestHooks::time()), $this->site->schema()->timeZone());
     }
 
     /**

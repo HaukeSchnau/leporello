@@ -12,11 +12,14 @@ use Leporello\Content\Ids;
  *
  * A problem names the Field path it sits at:
  * @phpstan-type Problem array{field: string, message: string}
+ * @phpstan-import-type SchemaProblem from Site
  */
 abstract class Field
 {
     private ?string $help = null;
     private bool $required = false;
+    /** @var list<string> what a builder call got wrong, reported by `check` rather than thrown */
+    private array $mistakes = [];
 
     final protected function __construct(
         public readonly string $name,
@@ -68,7 +71,37 @@ abstract class Field
         return $this->problemsAt($path, $value, $site);
     }
 
+    /**
+     * What breaks the Schema's rules in this Field's own configuration.
+     *
+     * @param string $path where the Field sits in the Schema: `templates/termin/title`
+     * @return list<SchemaProblem>
+     */
+    final public function schemaProblems(string $path, Site $site): array
+    {
+        return [
+            ...array_map(static fn (string $message) => ['path' => $path, 'message' => $message], $this->mistakes),
+            ...$this->ruleProblems($path, $site),
+        ];
+    }
+
     abstract protected function type(): string;
+
+    /** Records a builder call that breaks a rule, so `check` lists it with every other problem. */
+    final protected function mistake(string $message): void
+    {
+        $this->mistakes[] = $message;
+    }
+
+    /**
+     * What breaks the type's rules once every builder call is made, such as a select without options.
+     *
+     * @return list<SchemaProblem>
+     */
+    protected function ruleProblems(string $path, Site $site): array
+    {
+        return [];
+    }
 
     /** @return array<string, mixed> the rules that are set, in the type's fixed dump order */
     protected function rules(): array

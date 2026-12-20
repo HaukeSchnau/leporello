@@ -4,14 +4,17 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
-/** `$embed` in an Embed template: each Field its Embed declares, as a value that escapes itself. */
-final readonly class EmbedView
+/**
+ * `$embed` in an Embed template: each Field its Embed declares, as a value that escapes itself. An
+ * Embed is an instance of its typed class, which extends this one (see TemplateClasses).
+ */
+abstract readonly class EmbedView
 {
     /**
      * @param string $path the Embed's path: its rich text Field's path, then its ID
      * @param array<string, string> $fieldTypes the Embed's Field names and their types, from the dump
      */
-    public function __construct(
+    final public function __construct(
         private Values $values,
         private string $page,
         private string $path,

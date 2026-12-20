@@ -1,4 +1,4 @@
-<?php /** @var \Leporello\Render\PageView&object{title: \Leporello\Render\Text, untertitel: \Leporello\Render\Text} $page */ ?>
+<?php /** @var \Site\TerminPage $page */ ?>
 <!doctype html>
 <html lang="<?= $page->lang() ?>">
 <meta charset="utf-8">

@@ -1,0 +1,87 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\TestCase;
+
+/** Seam 1: `leporello check` runs PHPStan on the fixture Site's templates against the typed template classes. */
+final class TemplateTypesTest extends TestCase
+{
+    use FixtureSite;
+
+    /** The schema-shapes prototype's three planted mistakes, written against the fixture's Schema. */
+    private const string TYPOS = <<<'PHP'
+        <?php /** @var \Site\TerminPage $page */ ?>
+        <time><?= $page->strat->format('d.m.Y') ?></time>
+        <p><?= $page->kategorie->label() ?></p>
+        <?php /** @var \Site\AbschnittePage $other */ ?>
+        <?php foreach ($other->inhalt as $section): ?>
+          <?php if ($section instanceof \Site\TextSection && $section->tone === \Site\Tone::Dunkel): ?>dark<?php endif ?>
+        <?php endforeach ?>
+
+        PHP;
+
+    /** The same reads, written correctly. */
+    private const string CORRECT = <<<'PHP'
+        <?php /** @var \Site\TerminPage $page */ /** @var \Site\AbschnittePage $other */ ?>
+        <h1 data-field="<?= $page->title->field ?>"><?= $page->title ?></h1>
+        <p><?= $page->kategorie?->label() ?><?= $page->ausgebucht ? ' · Ausgebucht' : '' ?></p>
+        <?php foreach ($other->inhalt as $section): ?>
+          <?php if ($section instanceof \Site\HeroSection && $section->tone === \Site\Tone::Dunkel): ?>
+            <h2 class="v-<?= $section->variant->value ?>"><?= $section->titel ?></h2>
+          <?php elseif ($section instanceof \Site\OeffnungszeitenSection): ?>
+            <?php foreach ($section->zeiten as $zeit): ?><?= $zeit->tage ?>: <?= $zeit->zeit ?><?php endforeach ?>
+          <?php endif ?>
+        <?php endforeach ?>
+
+        PHP;
+
+    public function testCheckReportsEachPlantedTemplateMistakeWithFileAndLine(): void
+    {
+        file_put_contents("$this->site/site/templates/termin.php", self::TYPOS);
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+
+        self::assertSame('', $stderr);
+        self::assertSame(1, $exitCode);
+        $output = self::decode($stdout);
+        self::assertSame([], $output['schema']);
+        $found = [];
+        foreach (self::array($output['phpstan']) as $problem) {
+            $problem = self::array($problem);
+            self::assertSame(['path', 'line', 'message'], array_keys($problem));
+            self::assertIsInt($problem['line']);
+            $found[] = self::string($problem['path']) . ":{$problem['line']}: " . self::string($problem['message']);
+        }
+        self::assertContains('site/templates/termin.php:2: Access to an undefined property Site\TerminPage::$strat.', $found);
+        self::assertContains('site/templates/termin.php:3: Cannot call method label() on Site\TerminPageKategorieOption|null.', $found);
+        self::assertContains('site/templates/termin.php:6: Strict comparison using === between Site\Tone::Hell and Site\Tone::Dunkel will always evaluate to false.', $found);
+    }
+
+    public function testTheSameReadsWrittenCorrectlyPass(): void
+    {
+        file_put_contents("$this->site/site/templates/termin.php", self::CORRECT);
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame([], self::decode($stdout)['phpstan'], $stdout);
+        self::assertSame(0, $exitCode);
+    }
+
+    /** @return array<mixed> */
+    private static function array(mixed $value): array
+    {
+        self::assertIsArray($value);
+
+        return $value;
+    }
+
+    private static function string(mixed $value): string
+    {
+        self::assertIsString($value);
+
+        return $value;
+    }
+}

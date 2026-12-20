@@ -67,7 +67,7 @@ final class CustomFieldTypeTest extends TestCase
     public function testPublishRefusesAValueThatFailsTheSitesValidation(): void
     {
         $this->writePage('winter', self::WINTER, 'angebot', ['title' => 'Stollen', 'gilt' => ['von' => '2027-12-01', 'bis' => '2027-12-24']]);
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'stale' => []], self::decode($this->leporello(['check'])[1]));
+        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($this->leporello(['check'])[1]));
         $original = $this->read('content/winter/page.json');
         $this->writeChange(self::WINTER, 'gilt', ['von' => '2027-12-01', 'bis' => '2027-12-24'], ['von' => '2027-12-24', 'bis' => '2027-12-01']);
 
@@ -174,9 +174,11 @@ final class CustomFieldTypeTest extends TestCase
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
-        $error = self::decode($stdout)['error'];
-        self::assertIsString($error);
-        self::assertStringContainsString($named, $error);
+        $output = self::decode($stdout);
+        self::assertIsString($output['error']);
+        self::assertIsArray($output['problems']);
+        self::assertCount(1, $output['problems'], $stdout);
+        self::assertStringContainsString($named, json_encode($output['problems'], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         self::assertFileDoesNotExist($this->site . '/build/schema.json');
     }
 
@@ -214,8 +216,8 @@ final class CustomFieldTypeTest extends TestCase
                 ->templates(Template::make('probe', 'Probe')->fields($field));
 
             PHP);
-        foreach (['home', 'backstube', 'kontakt', 'termine'] as $page) {
-            self::removeTree($this->site . "/content/$page");
+        foreach (['content/home', 'content/backstube', 'content/kontakt', 'content/termine', 'site/templates', 'site/embeds'] as $gone) {
+            self::removeTree("$this->site/$gone");
         }
     }
 

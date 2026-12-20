@@ -23,12 +23,23 @@ final class Sections extends Field
         return 'sections';
     }
 
-    protected function rules(): array
+    protected function ruleProblems(string $path, Site $site): array
     {
         if ($this->allow === []) {
-            throw new SchemaError("The sections Field $this->name allows no Section types: call allow() on it.");
+            return [['path' => $path, 'message' => 'allows no Section types: call allow() on it']];
+        }
+        $problems = [];
+        foreach ($this->allow as $type) {
+            if (!$site->hasSectionType($type)) {
+                $problems[] = ['path' => $path, 'message' => "allows the Section type $type, which the Kit does not have"];
+            }
         }
 
+        return $problems;
+    }
+
+    protected function rules(): array
+    {
         return ['allow' => $this->allow];
     }
 

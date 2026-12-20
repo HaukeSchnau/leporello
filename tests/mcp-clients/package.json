@@ -1,0 +1,10 @@
+{
+  "name": "leporello-mcp-clients",
+  "private": true,
+  "type": "module",
+  "description": "The official MCP clients that McpClientTest runs against the endpoint",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/inspector": "2.20.0"
+  }
+}

@@ -15,7 +15,8 @@ final class Select extends Field
     {
         foreach ($options as $value => $label) {
             if (!is_string($value)) {
-                throw new SchemaError("Select $this->name: name each option, as in options(kurs: 'Kurs').");
+                $this->mistake("name each option, as in options(kurs: 'Kurs')");
+                continue;
             }
             $this->options[$value] = $label;
         }
@@ -28,11 +29,17 @@ final class Select extends Field
         return 'select';
     }
 
-    protected function rules(): array
+    protected function ruleProblems(string $path, Site $site): array
     {
         if ($this->options === []) {
-            throw new SchemaError("Select $this->name has no options: call options() on it.");
+            return [['path' => $path, 'message' => 'has no options: call options() on it']];
         }
+
+        return Site::nameProblems($path, 'option', array_keys($this->options));
+    }
+
+    protected function rules(): array
+    {
         $options = [];
         foreach ($this->options as $value => $label) {
             $options[] = ['value' => $value, 'label' => $label];

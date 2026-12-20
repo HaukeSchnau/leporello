@@ -1,0 +1,115 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/** Seam 1: `leporello check` and `build` name each broken Schema rule by its path in the Schema. */
+final class SchemaCheckTest extends TestCase
+{
+    use FixtureSite;
+
+    /**
+     * Each mistake is a replacement in the fixture's `site/schema.php`.
+     *
+     * @return iterable<string, array{array<string, string>, list<array{path: string, message: string}>}>
+     */
+    public static function mistakes(): iterable
+    {
+        yield 'a preset used twice in one Template' => [
+            ["Template::make('seite', 'Seite')->fields(\n            \$titel(),\n" => "Template::make('seite', 'Seite')->fields(\n            \$titel(),\n            \$titel(),\n"],
+            [['path' => 'templates/seite/title', 'message' => 'is declared twice; each Field of the Template seite needs its own name']],
+        ];
+        yield 'an undeclared Tone' => [
+            ["->tones('hell')\n            ->fields(\n                RichText" => "->tones('hell', 'creme')\n            ->fields(\n                RichText"],
+            [['path' => 'sectionTypes/text', 'message' => 'accepts the Tone creme, which the Site does not declare']],
+        ];
+        yield 'a sections Field allowing an undeclared type' => [
+            ["->allow('hero', 'oeffnungszeiten', 'text')" => "->allow('hero', 'oeffnungszeiten', 'text', 'faq')"],
+            [['path' => 'templates/abschnitte/inhalt', 'message' => 'allows the Section type faq, which the Kit does not have']],
+        ];
+        yield 'a Field name that cannot be a property of its typed class' => [
+            ["Text::make('raum', 'Raum')" => "Text::make('raum-nr', 'Raum')"],
+            [['path' => 'templates/termin/raum-nr', 'message' => 'is not a valid Field name: use letters and digits, starting with a lower-case letter']],
+        ];
+        yield 'a time zone that is no IANA name' => [
+            ["->zone('Europe/Berlin')" => "->zone('Europe/Hamburg')"],
+            [['path' => 'zone', 'message' => 'the zone Europe/Hamburg is not an IANA time zone name such as Europe/Berlin']],
+        ];
+        yield 'an invalid preset, used in every Template' => [
+            ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],
+            [
+                ['path' => 'templates/seite/title', 'message' => 'has no options: call options() on it'],
+                ['path' => 'templates/termin/title', 'message' => 'has no options: call options() on it'],
+                ['path' => 'templates/abschnitte/title', 'message' => 'has no options: call options() on it'],
+                ['path' => 'templates/angebot/title', 'message' => 'has no options: call options() on it'],
+                ['path' => 'templates/artikel/title', 'message' => 'has no options: call options() on it'],
+            ],
+        ];
+    }
+
+    /**
+     * @param array<string, string> $replace
+     * @param list<array{path: string, message: string}> $problems
+     */
+    #[DataProvider('mistakes')]
+    public function testCheckNamesEachSchemaMistakeByItsPath(array $replace, array $problems): void
+    {
+        $this->editSchema($replace);
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+
+        self::assertSame('', $stderr);
+        self::assertSame(1, $exitCode);
+        self::assertSame(['schema' => $problems], self::decode($stdout), 'the other checks need a sound Schema, so they are left out');
+    }
+
+    public function testCheckListsEveryMistakeInOneRun(): void
+    {
+        $replace = [];
+        $expected = [];
+        foreach (self::mistakes() as [$edit, $problems]) {
+            $replace += $edit;
+            array_push($expected, ...$problems);
+        }
+        $this->editSchema($replace);
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode);
+        $found = self::decode($stdout)['schema'];
+        self::assertIsArray($found);
+        foreach ($expected as $problem) {
+            self::assertContains($problem, $found, $stdout);
+        }
+    }
+
+    public function testBuildRefusesASchemaWithMistakesAndWritesNothing(): void
+    {
+        $this->editSchema(["->allow('hero', 'oeffnungszeiten', 'text')" => "->allow('hero', 'faq')"]);
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['build']);
+
+        self::assertSame('', $stderr);
+        self::assertSame(1, $exitCode);
+        self::assertSame([
+            'error' => 'The Schema has 1 problem. leporello check lists it.',
+            'problems' => [['path' => 'templates/abschnitte/inhalt', 'message' => 'allows the Section type faq, which the Kit does not have']],
+        ], self::decode($stdout));
+        self::assertDirectoryDoesNotExist("$this->site/build");
+    }
+
+    /** @param array<string, string> $replace */
+    private function editSchema(array $replace): void
+    {
+        $schema = $this->read('site/schema.php');
+        foreach ($replace as $search => $replacement) {
+            self::assertStringContainsString($search, $schema);
+            $schema = str_replace($search, $replacement, $schema);
+        }
+        file_put_contents("$this->site/site/schema.php", $schema);
+    }
+}

@@ -218,6 +218,48 @@ final class PanelApiTest extends TestCase
         self::assertSame(404, $this->api('GET', 'pages/pg_01JFQ9N0PE0000000000000000')['status']);
     }
 
+    public function testAPanelEditingSetHoldsNoMediaChangesAndPendingMediaChangesDoNotTripTheEditor(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/foto.jpg']);
+        self::assertSame(0, $exitCode, $stdout);
+        $image = self::string(self::decode($stdout)['media']);
+        $alt = static fn (string $id, string $status, string $author, array $extra = []): string => (string) json_encode([
+            'id' => $id, 'status' => $status, 'format' => 1, 'author' => $author, ...$extra,
+            'changes' => [['page' => $image, 'field' => 'alt', 'lang' => 'de', 'before' => null, 'after' => 'Ein Dinkelbrot']],
+        ]);
+        $pending = [
+            // Anna's own, from the CLI or a later media panel, and one scheduled for Christmas.
+            'cs_01JFQC0MED1A00000000000000' => $alt('cs_01JFQC0MED1A00000000000000', 'editing', "user:$this->accountId"),
+            'cs_01JFQC0MED1A00000000000001' => $alt('cs_01JFQC0MED1A00000000000001', 'approved', 'user:ben', ['publishAt' => '2099-12-24T08:00:00Z']),
+        ];
+        foreach ($pending as $id => $json) {
+            file_put_contents("$this->site/content/.changes/pending/$id.json", $json);
+        }
+
+        $page = $this->api('GET', 'pages/' . self::KURS);
+        self::assertSame(200, $page['status'], $page['body']);
+        self::assertNull(self::decode($page['body'])['changeSet'], 'A set on a media file is no editing set of the Page.');
+        $saved = $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame(1, self::changeSet($saved)['rev']);
+
+        foreach ([['GET', "pages/$image"], ['PUT', "pages/$image/change-set"], ['POST', "pages/$image/change-set/publish"]] as [$method, $path]) {
+            $response = $this->api($method, $path, $method === 'GET' ? null : ['rev' => 0, 'changes' => [['field' => 'alt', 'after' => 'Brot']]]);
+            self::assertSame(400, $response['status'], "$method $path: {$response['body']}");
+            self::assertSame('Das ist keine Seiten-ID.', self::decode($response['body'])['error']);
+        }
+
+        $published = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1]);
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertSame([['page' => self::KURS, 'field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen']], $this->logEntry(2)['changes'] ?? null);
+        foreach ($pending as $id => $json) {
+            self::assertSame($json, $this->read("content/.changes/pending/$id.json"), 'The media Change sets wait untouched.');
+        }
+        $fields = self::decode($this->read("media/$image/media.json"))['fields'];
+        self::assertIsArray($fields);
+        self::assertNull($fields['alt']);
+    }
+
     public function testCorsHeadersAppearOnlyForThePanelsOwnOrigin(): void
     {
         $own = 'https://backstube-moewe.test';

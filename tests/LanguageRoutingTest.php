@@ -260,7 +260,7 @@ final class LanguageRoutingTest extends TestCase
     private function assertCheckIsClean(): void
     {
         [$exitCode, $stdout] = $this->leporello(['check']);
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 

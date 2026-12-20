@@ -166,7 +166,7 @@ final class CacheTest extends TestCase
         yield 'a template' => ['/releases/test/site/templates/seite.php'];
         yield 'vendor' => ['/releases/test/vendor/autoload.php'];
         yield 'a cache file by name' => ['/cache/index.html'];
-        yield 'media, until the media library allows its types' => ['/media/md_01JFQ9MED1A000000000000000/media.json'];
+        yield 'a media record' => ['/media/md_01JFQ9MED1A000000000000000/media.json'];
     }
 
     #[DataProvider('deniedPaths')]
@@ -353,6 +353,73 @@ final class CacheTest extends TestCase
         self::assertStringContainsString('<a href="/kontakt/">So finden Sie uns</a>', $this->get('/termine/')['body']);
     }
 
+    public function testAMediaChangeTakesEveryPageOutOfTheCacheAndOldUrlsStillRedirect(): void
+    {
+        $image = $this->showTheCourseImage();
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
+            ['page' => self::KONTAKT, 'field' => '$path', 'before' => 'kontakt', 'after' => 'anfahrt'],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+        $paths = ['/', '/termine/', '/termine/brotbackkurs/', '/anfahrt/'];
+        foreach ($paths as $path) {
+            $this->get($path);
+            $this->get($path);
+            self::assertSame('cache' . $path . 'index.html', $this->lastServed());
+        }
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['media:replace', $image, __DIR__ . '/fixtures/media/foto-neu.jpg']);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame('', $stderr, 'Re-rendering after a media change fails on nothing.');
+
+        self::assertSame([], glob("$this->site/cache/{,*/,*/*/}index.html", GLOB_BRACE), 'A media change clears the whole cache.');
+        $course = $this->get('/termine/brotbackkurs/');
+        self::assertSame('index.php', $this->lastServed());
+        self::assertStringContainsString('<img src="/media/' . $image . '/' . substr(hash('sha256', (string) file_get_contents(__DIR__ . '/fixtures/media/foto-neu.jpg')), 0, 16) . '.jpg">', $course['body']);
+        foreach ($paths as $path) {
+            self::assertSame(200, $this->get($path)['status'], $path);
+            $this->get($path);
+            self::assertSame('cache' . $path . 'index.html', $this->lastServed());
+        }
+        $moved = $this->get('/kontakt/');
+        self::assertSame(301, $moved['status']);
+        self::assertSame('/anfahrt/', $moved['headers']['location']);
+        self::assertSame(302, $this->get('/en/termine/')['status']);
+    }
+
+    public function testADueMediaChangeGoesLiveAndTheNextGetRendersThePagesThatShowIt(): void
+    {
+        $image = $this->showTheCourseImage();
+        $this->get('/termine/brotbackkurs/');
+        $this->get('/termine/brotbackkurs/');
+        self::assertSame('cache/termine/brotbackkurs/index.html', $this->lastServed());
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A';
+        $this->plant("content/.changes/pending/$id.json", json_encode([
+            'id' => $id,
+            'status' => 'approved',
+            'format' => 1,
+            'author' => 'user:anna',
+            'publishAt' => '2027-12-24T08:00:00Z',
+            'changes' => [
+                ['page' => $image, 'field' => 'alt', 'lang' => 'de', 'before' => null, 'after' => 'Ein Dinkelbrot'],
+            ],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-24T08:00:00Z']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame('', $stderr);
+        $due = self::decode($stdout);
+        self::assertSame([['result' => 'live', 'id' => $id, 'seq' => 3]], $due['applied']);
+        self::assertNull($due['nextWakeUp']);
+        $record = self::decode($this->read("media/$image/media.json"));
+        self::assertIsArray($record['fields']);
+        self::assertSame('Ein Dinkelbrot', $record['fields']['alt']);
+        self::assertSame(200, $this->get('/termine/brotbackkurs/')['status']);
+        self::assertSame('index.php', $this->lastServed(), 'The Page that shows the file renders again.');
+        $this->get('/termine/brotbackkurs/');
+        self::assertSame('cache/termine/brotbackkurs/index.html', $this->lastServed());
+    }
+
     public function testAKillDuringTheReRenderAfterAPublishConvergesOnTheNextRequest(): void
     {
         $this->get('/');
@@ -403,6 +470,27 @@ final class CacheTest extends TestCase
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
 
         return $this->leporello(['publish', $id]);
+    }
+
+    /**
+     * Imports a photo and makes it the course's image, which its Template now shows.
+     *
+     * @return string the photo's media ID
+     */
+    private function showTheCourseImage(): string
+    {
+        $template = $this->release() . '/site/templates/termin.php';
+        file_put_contents($template, str_replace('</html>', "<img src=\"<?= \$page->bild ?>\">\n</html>", (string) file_get_contents($template)));
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/foto.jpg']);
+        self::assertSame(0, $exitCode, $stdout);
+        $image = self::decode($stdout)['media'];
+        self::assertIsString($image);
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B', [
+            ['page' => 'pg_01JFQ9BR0T0000000000000000', 'field' => 'bild', 'lang' => 'de', 'before' => 'md_01JFQB00000000000000000000', 'after' => $image],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        return $image;
     }
 
     /** @return array<string, mixed> */

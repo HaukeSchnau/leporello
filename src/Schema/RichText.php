@@ -49,7 +49,7 @@ final class RichText extends Field
     {
         foreach ($levels as $level) {
             if ($level < 1 || $level > 6) {
-                throw new SchemaError("RichText $this->name: heading levels run from 1 to 6, got $level.");
+                $this->mistake("heading levels run from 1 to 6, got $level");
             }
         }
         $this->headingLevels = array_values($levels);
@@ -78,12 +78,24 @@ final class RichText extends Field
         return 'richtext';
     }
 
+    protected function ruleProblems(string $path, Site $site): array
+    {
+        $problems = [];
+        if (in_array('heading', $this->nodes, true) && $this->headingLevels === []) {
+            $problems[] = ['path' => $path, 'message' => 'allows headings: say which levels with headingLevels()'];
+        }
+        foreach ($this->embeds as $embed) {
+            if (!$site->hasEmbed($embed)) {
+                $problems[] = ['path' => $path, 'message' => "allows the Embed $embed, which the Schema does not declare"];
+            }
+        }
+
+        return $problems;
+    }
+
     protected function rules(): array
     {
         $headings = in_array('heading', $this->nodes, true);
-        if ($headings && $this->headingLevels === []) {
-            throw new SchemaError("RichText $this->name allows headings: say which levels with headingLevels().");
-        }
 
         return ($this->marks === [] ? [] : ['marks' => $this->marks])
             + ['nodes' => $this->nodes]
@@ -283,9 +295,9 @@ final class RichText extends Field
     {
         $unknown = array_diff($names, $known);
         if ($unknown !== []) {
-            throw new SchemaError("RichText $this->name: unknown $kind " . implode(', ', $unknown) . '; known: ' . implode(', ', $known) . '.');
+            $this->mistake("unknown $kind " . implode(', ', $unknown) . '; known: ' . implode(', ', $known));
         }
 
-        return array_values($names);
+        return array_values(array_intersect($names, $known));
     }
 }

@@ -22,6 +22,7 @@ A test drives one of three public seams and asserts what a user, an agent or a c
 - The PHP floor is 8.3. The checks run PHPUnit on 8.3 and on the newest PHP nixpkgs ships. `config.platform.php` in `composer.json` keeps the lock installable on 8.3.
 - PHPStan runs at level max. Fix the code rather than baselining or ignoring an error.
 - Dev dependencies are pinned to exact versions. A change to `composer.json` or `composer.lock` changes the vendor directory's hash: set `vendorHash` in `flake.nix` to the hash the failed build prints.
+- The panel's npm dependencies are pinned the same way, and pnpm installs them. A change to `panel/package.json` or `panel/pnpm-lock.yaml` changes `pnpmDeps.hash` in `nix/panel.nix`: set it to the hash the failed build prints. `@playwright/test` stays at the version of nixpkgs' `playwright-driver`, whose Chromium the browser check runs.
 
 ## A public repository
 

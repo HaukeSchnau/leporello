@@ -441,7 +441,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - **Link Fields** check their URL scheme on save.
 - **Content is data.** No template or expression language reads Content, and no function or method name comes from a request or stored data.
 - **Field-aware values** know which Field they came from. Auf der Seite uses this to tag each element with its Field.
-- **Templates read the clock only through Leporello's date helpers,** so every time boundary they depend on is known at render time (Dated Content).
+- **Templates read the clock only through Leporello's date helpers,** so every time boundary they depend on is known at render time (Dated Content). `$dates->hasPassed('YYYY-MM-DD' | 'YYYY-MM-DDTHH:MM')` reads the time on the Site's wall clock and records each future boundary. The cache keeps each path's next boundary in `cache/.boundaries` and the next wake-up in `cache/.wake`. Both are derived: a clear deletes them and the next refresh writes them again. Reading the current year or date (a "© 2027" footer) records the next year or day start as a boundary too.
 - **Re-rendering after Publish** is driven by "rendered at seq < head", so it converges after a crash.
 
 ### HTML cache and wake-up
@@ -473,7 +473,7 @@ RewriteRule ^ index.php [END,E=LEP_TIME:%{TIME}]
 ```
 
 - **Compare with `<`, never `-lt`.** mod_rewrite's `-lt` uses `atoi()`, which overflows on 14 digits, so the Site never wakes.
-- **Times are stored in UTC.** Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first.
+- **Times are stored in UTC.** `publishAt` and `revertAt` are RFC 3339 with seconds; anything looser is reported by `check` under `pending` and skipped by `due`. Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first. The Site's zone is a setting (`Site::zone()`, UTC if unset), kept next to the allowed hosts.
 - **The `%{TIME}` string is written in Apache's own zone, by name.** Never PHP's `date.timezone`, never a fixed offset. A fixed offset goes live an hour late after the autumn change.
 - **PHP learns Apache's zone** from `LEP_TIME` on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result for Exports and CLI runs. If neither matches, the panel warns.
 - **Late arrivals block on the Site lock** until the render ends, then get the new page.

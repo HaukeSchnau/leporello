@@ -4,11 +4,17 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
-/** One of the fixed background treatments from the Site's palette, set by its six colour roles. */
+/**
+ * One of the fixed background treatments from the Site's palette, set by its six colour roles.
+ *
+ * @phpstan-import-type SchemaProblem from Site
+ */
 final class Tone
 {
     /** @var array<string, string> role => colour, in role order */
     private array $tokens = [];
+    /** @var list<string> */
+    private array $mistakes = [];
 
     private function __construct(
         public readonly string $name,
@@ -26,7 +32,7 @@ final class Tone
         $tokens = ['bg' => $bg, 'fg' => $fg, 'muted' => $muted, 'accent' => $accent, 'onAccent' => $onAccent, 'line' => $line];
         foreach ($tokens as $role => $colour) {
             if (preg_match('/\A#[0-9a-f]{6}\z/i', $colour) !== 1) {
-                throw new SchemaError("Tone $this->name: $role must be a colour as #rrggbb, got $colour.");
+                $this->mistakes[] = "$role must be a colour as #rrggbb, got $colour";
             }
         }
         $this->tokens = $tokens;
@@ -34,13 +40,17 @@ final class Tone
         return $this;
     }
 
+    /** @return list<SchemaProblem> */
+    public function schemaProblems(string $path): array
+    {
+        $messages = $this->tokens === [] ? ['sets no colours: call tokens() on it'] : $this->mistakes;
+
+        return array_map(static fn (string $message) => ['path' => $path, 'message' => $message], $messages);
+    }
+
     /** @return array{label: string, tokens: array<string, string>} */
     public function toDump(): array
     {
-        if ($this->tokens === []) {
-            throw new SchemaError("Tone $this->name sets no colours: call tokens() on it.");
-        }
-
         return ['label' => $this->label, 'tokens' => $this->tokens];
     }
 }

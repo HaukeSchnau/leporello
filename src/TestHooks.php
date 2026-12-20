@@ -28,6 +28,12 @@ final class TestHooks
         return getenv('LEPORELLO_TEST_MIGRATIONS') ?: null;
     }
 
+    /** now() as a Unix time. */
+    public static function time(): int
+    {
+        return (new \DateTimeImmutable(self::now()))->getTimestamp();
+    }
+
     /** A moment where a crash leaves the files in a state that recovery must handle. */
     public static function crashPoint(string $name): void
     {

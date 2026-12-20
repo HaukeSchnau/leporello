@@ -8,6 +8,7 @@ use Leporello\Changes\Migrate;
 use Leporello\Changes\Migrations;
 use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
+use Leporello\Mcp\Server;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Renderer;
 use Leporello\SiteFiles;
@@ -32,7 +33,12 @@ final class Front
         }
 
         http_response_code($status);
-        header('Content-Type: text/html; charset=utf-8');
+        if ($body === '' && !isset($headers['Content-Type'])) {
+            // An empty answer, such as a 202 or a 405, has nothing to type.
+            ini_set('default_mimetype', '');
+        } else {
+            header('Content-Type: text/html; charset=utf-8');
+        }
         // A browser revalidates every time, so a stale page never outlives a Publish or a deadline.
         header('Cache-Control: no-cache');
         foreach ($headers as $name => $value) {
@@ -47,6 +53,12 @@ final class Front
         if (!in_array(self::host(), $site->schema()->allowedHosts(), true)) {
             return [421, self::statusPage('Misdirected Request'), []];
         }
+        $cache = HtmlCache::of($site);
+        $lock = SiteLock::configured("$site->content/.changes");
+        if ($cache?->wakeUpHasPassed() === true) {
+            // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
+            Publish::of($site, $site->schema())->due();
+        }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
         if (Migrate::isBehind($site->content, Migrations::shipped()) && !self::migrate($site)) {
@@ -54,6 +66,12 @@ final class Front
         }
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path));
+        }
+        if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
+            return PanelBundle::packaged()->answer($path);
+        }
+        if ($path === Server::PATH) {
+            return (new Server($site))->answer(Request::fromGlobals($path));
         }
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
@@ -69,15 +87,14 @@ final class Front
                 : self::redirected($renderer->redirect("$path/"), $withQuery);
         }
 
-        $cache = HtmlCache::of($site);
-        $lock = SiteLock::configured("$site->content/.changes");
         if ($cache !== null && self::isAnonymousGet($query)) {
             // Under the lock, so a Publish cannot re-render this Page between our read and our store.
             $html = $lock->hold(static function () use ($cache, $renderer, $path): ?string {
                 $cache->refresh();
-                $html = $renderer->render($path);
+                $dates = $renderer->dates();
+                $html = $renderer->render($path, $dates);
                 if ($html !== null) {
-                    $cache->store($path, $html);
+                    $cache->store($path, $html, $dates->nextBoundary());
                 }
 
                 return $html;

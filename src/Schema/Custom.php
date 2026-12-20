@@ -38,6 +38,15 @@ final class Custom extends Field
         return $this->fieldType ?? throw new SchemaError("The custom Field $this->name names no Field type: call of() on it.");
     }
 
+    protected function ruleProblems(string $path, Site $site): array
+    {
+        return match (true) {
+            $this->fieldType === null => [['path' => $path, 'message' => 'names no Field type: call of() on it']],
+            !$site->hasFieldType($this->fieldType) => [['path' => $path, 'message' => "has the type $this->fieldType, which the Site does not declare: add it with fieldTypes()"]],
+            default => [],
+        };
+    }
+
     protected function problemsAt(string $path, mixed $value, Site $site): array
     {
         return self::at($path, $site->fieldType($this->type())->problems($value));

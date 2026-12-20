@@ -8,6 +8,7 @@ namespace Leporello\Schema;
  * A kind of Page, with its own Fields.
  *
  * @phpstan-import-type Problem from Field
+ * @phpstan-import-type SchemaProblem from Site
  */
 final class Template
 {
@@ -57,6 +58,12 @@ final class Template
     public function pageProblems(\stdClass $values, Site $site, array $found = []): array
     {
         return $this->fields->problems($values, '', $site, "the Template $this->name", $found);
+    }
+
+    /** @return list<SchemaProblem> */
+    public function schemaProblems(string $path, Site $site): array
+    {
+        return $this->fields->schemaProblems($path, $site, "the Template $this->name");
     }
 
     /** @return array{label: string, fields: list<array<string, mixed>>} */

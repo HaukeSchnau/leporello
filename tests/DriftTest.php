@@ -24,7 +24,7 @@ final class DriftTest extends TestCase
 
         [$exitCode, $stdout] = $this->leporello(['check']);
 
-        self::assertSame(0, $exitCode);
+        self::assertSame(0, $exitCode, $stdout);
         self::assertSame([], self::decode($stdout)['drift']);
     }
 

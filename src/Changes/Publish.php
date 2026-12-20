@@ -6,11 +6,14 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\FieldPath;
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Media\Library;
+use Leporello\Media\Uses;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
@@ -30,13 +33,14 @@ use Leporello\TestHooks;
  * and the next lock holder finishes it before anything else.
  *
  * @phpstan-import-type Conflict from TreeChanges
+ * @phpstan-import-type Use from Uses
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
  *     |array{result: 'stale', id: string, rev: ?int}
  *     |array{result: 'format-mismatch', id: string, needs: int, site: int, changeSet: int}
- * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string}
+ * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string, uses?: list<Use>}
  */
 final readonly class Publish
 {
@@ -44,6 +48,9 @@ final readonly class Publish
     private AtomicFiles $files;
     private Pages $pages;
     private ChangeLog $log;
+    private Schedule $schedule;
+    private MediaChanges $media;
+    private Uses $uses;
 
     /** @param string $content the Site's `content/` folder */
     public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
@@ -58,6 +65,9 @@ final readonly class Publish
             }
         }
         $this->log = new ChangeLog("$this->changes/log", $this->files);
+        $this->schedule = new Schedule("$this->changes/pending", $schema->sourceLanguage());
+        $this->media = new MediaChanges(new Library(dirname($content) . '/media', $this->files), $schema);
+        $this->uses = new Uses($content, $this->files);
     }
 
     /** The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has an HTML cache. */
@@ -76,66 +86,58 @@ final readonly class Publish
     }
 
     /**
-     * Publishes every approved Change set whose `publishAt` has come, scheduled reverts included,
-     * earliest first. A revert that falls due during the run goes live in its place in that order.
-     * The wake-up calls this.
+     * Publishes a Change set made on the spot by $author, such as a CLI import. It goes through a pending
+     * file like any other, so a crash after it went live is finished by the next lock holder. A set that
+     * cannot go live leaves no pending file behind.
      *
-     * @return array{applied: list<Answer>, nextPublishAt: ?string} what each Publish answered, and
-     *     the earliest `publishAt` still ahead
+     * @param list<FieldChange> $changes
+     * @return Answer
      */
-    public function due(): array
+    public function now(array $changes, string $author): array
     {
-        return $this->hold(function (): array {
-            $now = self::instant(TestHooks::now()) ?? throw new \RuntimeException('The clock gives no time.');
-            $applied = [];
-            $tried = [];
-            do {
-                $due = array_filter($this->scheduled(), static fn (array $set) => $set[0] <= $now && !isset($tried[$set[2]]));
-                $next = reset($due);
-                if ($next !== false) {
-                    $tried[$next[2]] = true;
-                    $applied[] = $this->locked($next[2]);
-                }
-            } while ($next !== false);
-            $ahead = array_filter($this->scheduled(), static fn (array $set) => $set[0] > $now);
+        return $this->hold(function () use ($changes, $author): array {
+            $id = Ids::newChangeSet();
+            $pending = "$this->changes/pending/$id.json";
+            $set = ChangeSet::editing($id, ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
+            $this->files->create($pending, $set->toJson());
+            $answer = $this->locked($id);
+            if ($answer['result'] !== 'live' && is_file($pending) && !unlink($pending)) {
+                throw new \RuntimeException("Could not delete pending/$id.json.");
+            }
 
-            return ['applied' => $applied, 'nextPublishAt' => reset($ahead)[1] ?? null];
+            return $answer;
         });
     }
 
     /**
-     * Every approved pending Change set with a `publishAt`, earliest first. A file that does not
-     * read as a Change set is skipped, so it cannot hold back the others.
+     * Publishes every approved Change set whose `publishAt` has come, scheduled reverts included,
+     * earliest first. A revert that falls due during the run goes live in its place in that order.
+     * The wake-up, the cron tick and `leporello due` call this.
      *
-     * @return list<array{int, string, string}> its `publishAt` as a Unix time and as written, and its ID
+     * @return array{applied: list<Answer>, nextWakeUp: ?string} what each Publish answered, and the
+     *     next wake-up in UTC: the earliest `publishAt` still ahead, or on a webspace the earliest
+     *     date boundary of a cached Page if that comes first
      */
-    private function scheduled(): array
+    public function due(): array
     {
-        $scheduled = [];
-        foreach (glob("$this->changes/pending/*.json") ?: [] as $file) {
-            try {
-                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file), $this->schema->sourceLanguage());
-            } catch (ContentError) {
-                continue;
-            }
-            $at = $set->publishAt();
-            $time = $at === null ? null : self::instant($at);
-            if ($set->status === 'approved' && $at !== null && $time !== null) {
-                $scheduled[] = [$time, $at, $set->id];
-            }
-        }
-        sort($scheduled);
+        [[$applied, $now], $wakeUp] = $this->held(function (): array {
+            $now = TestHooks::time();
+            $applied = [];
+            $tried = [];
+            do {
+                $due = array_filter($this->schedule->sets(), static fn (array $set) => $set[0] <= $now && !isset($tried[$set[1]]));
+                $next = reset($due);
+                if ($next !== false) {
+                    $tried[$next[1]] = true;
+                    $applied[] = $this->locked($next[1]);
+                }
+            } while ($next !== false);
 
-        return $scheduled;
-    }
+            return [$applied, $now];
+        });
+        $wakeUp = $this->cache === null ? $this->schedule->nextAfter($now) : $wakeUp;
 
-    private static function instant(string $time): ?int
-    {
-        try {
-            return (new \DateTimeImmutable($time))->getTimestamp();
-        } catch (\Exception) {
-            return null;
-        }
+        return ['applied' => $applied, 'nextWakeUp' => $wakeUp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $wakeUp)];
     }
 
     /**
@@ -149,7 +151,7 @@ final readonly class Publish
      */
     public function hold(\Closure $work): mixed
     {
-        return $this->lock->hold(fn (): mixed => $this->held($work));
+        return $this->held($work)[0];
     }
 
     /**
@@ -161,7 +163,9 @@ final readonly class Publish
      */
     public function holdIfFree(\Closure $work): ?array
     {
-        return $this->lock->holdIfFree(fn (): mixed => $this->held($work));
+        $held = $this->lock->holdIfFree($this->underLock($work));
+
+        return $held === null ? null : [$held[0][0]];
     }
 
     /**
@@ -184,18 +188,33 @@ final readonly class Publish
     }
 
     /**
+     * hold(), which also gives the next wake-up that the cache refresh wrote, or null without a cache.
+     *
      * @template T
      * @param \Closure(): T $work
-     * @return T
+     * @return array{T, ?int}
      */
-    private function held(\Closure $work): mixed
+    private function held(\Closure $work): array
     {
-        $this->files->deleteOldTemps();
-        $this->recover();
-        $result = $work();
-        $this->cache?->refresh();
+        return $this->lock->hold($this->underLock($work));
+    }
 
-        return $result;
+    /**
+     * What runs under the lock: finish the head, run $work, then refresh the cache once.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return \Closure(): array{T, ?int}
+     */
+    private function underLock(\Closure $work): \Closure
+    {
+        return function () use ($work): array {
+            $this->files->deleteOldTemps();
+            $this->recover();
+            $result = $work();
+
+            return [$result, $this->cache?->refresh()];
+        };
     }
 
     /**
@@ -243,13 +262,15 @@ final readonly class Publish
             return ['result' => 'format-mismatch', 'id' => $id, 'needs' => $needs, 'site' => $site, 'changeSet' => $changeSet->format];
         }
 
-        $tree = TreeChanges::of($changeSet->changes);
-        $problems = $this->problems($changeSet->changes, $tree);
+        $mediaChanges = array_values(array_filter($changeSet->changes, MediaChanges::addresses(...)));
+        $pageChanges = array_values(array_filter($changeSet->changes, static fn (FieldChange $change) => !MediaChanges::addresses($change)));
+        $tree = TreeChanges::of($pageChanges);
+        $problems = [...$this->problems($pageChanges, $tree), ...$this->media->problems($mediaChanges)];
         // An invalid set is left as it is, so its author can fix it and publish again.
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
-        $conflicts = $this->conflicts($changeSet->changes, $tree);
+        $conflicts = [...$this->conflicts($pageChanges, $tree), ...$this->media->conflicts($mediaChanges)];
         if ($conflicts !== []) {
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
 
@@ -262,9 +283,14 @@ final readonly class Publish
         }
         // A revert puts back the bytes it undoes, a stale Translation's `source` included.
         if ($changeSet->reverts() === null) {
-            $changeSet = $changeSet->withChanges($this->stamped($changeSet->changes));
+            $changeSet = $changeSet->withChanges($this->media->stamped($this->stamped($changeSet->changes)));
         }
-        $problems = [...$this->valueProblems($changeSet->changes), ...UrlState::of($this->content, $this->schema)->clashesAfter($changeSet->changes)];
+        $problems = [
+            ...$this->valueProblems($changeSet->changes),
+            ...$this->media->valueProblems($mediaChanges),
+            ...$this->stillUsed($changeSet->changes),
+            ...UrlState::of($this->content, $this->schema)->clashesAfter($changeSet->changes),
+        ];
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
@@ -474,6 +500,42 @@ final readonly class Publish
     }
 
     /**
+     * A file the set deletes while a Page still references it, once the set applies: the set may take
+     * the references away itself, as when a Page goes together with the files only it used.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<Problem>
+     */
+    private function stillUsed(array $changes): array
+    {
+        $deleted = MediaChanges::deletes($changes);
+        if ($deleted === []) {
+            return [];
+        }
+        $byPage = Uses::byPage($this->uses->refresh()['uses']);
+        foreach ($changes as $change) {
+            if ($change->field === '$page') {
+                $byPage[$change->page] = $change->after === null ? [] : Uses::inPage(Page::fromDecoded($change->after, "$change->page \$page"));
+            }
+        }
+        foreach ($this->byPage($changes) as $id => [$fieldChanges, $translationChanges]) {
+            $byPage[$id] = Uses::inPage(self::applied($this->pages->get($id), $fieldChanges, $translationChanges)[0]);
+        }
+        $uses = Uses::merged($byPage);
+
+        $problems = [];
+        foreach ($deleted as $media) {
+            $count = count($uses[$media] ?? []);
+            if ($count > 0) {
+                $places = $count === 1 ? 'one place' : "$count places";
+                $problems[] = ['page' => $media, 'field' => '$media', 'message' => "is still used in $places; remove every reference first", 'uses' => $uses[$media]];
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * A change addresses a path its Page's Template has: a Field, or a place inside a sections Field.
      *
      * @return list<array{field: string, message: string}>
@@ -560,6 +622,7 @@ final readonly class Publish
                 $this->pages->write($page);
             }
         }
+        $this->media->apply($changes);
     }
 
     /**
@@ -607,7 +670,7 @@ final readonly class Publish
             $byPage[$change[1]->page][0][] = $change;
         }
         foreach ($changes as $change) {
-            if ($change->lang !== null && $change->translates($source)) {
+            if ($change->lang !== null && $change->translates($source) && !MediaChanges::addresses($change)) {
                 $byPage[$change->page] ??= [[], []];
                 $byPage[$change->page][1][] = [$change->lang, $change];
             }

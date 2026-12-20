@@ -1,0 +1,60 @@
+import * as Effect from "effect/Effect"
+import * as Atom from "effect/reactivity/Atom"
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
+import * as Result from "effect/Result"
+import { Api } from "./Api.ts"
+import type { Dump } from "./Dump.ts"
+
+// Who is logged in, and what the panel loaded for them: the dump and the list of Pages.
+
+export type Auth =
+  | { readonly kind: "checking" }
+  | { readonly kind: "out"; readonly message: string | null }
+  | { readonly kind: "in"; readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary> }
+
+export const authAtom = Atom.make<Auth>({ kind: "checking" }).pipe(Atom.keepAlive)
+
+const enter = (session: Api.Session) =>
+  Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(Effect.map(([dump, pages]) => ({ kind: "in", session, dump, pages }) as const))
+
+const settle = async (registry: AtomRegistry.AtomRegistry, effect: Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Refused | Api.Offline>) => {
+  const result = await Effect.runPromise(Effect.result(effect))
+  if (Result.isSuccess(result)) return registry.set(authAtom, result.success)
+  switch (result.failure._tag) {
+    case "Api.Unauthorized":
+    case "Api.Refused":
+      return registry.set(authAtom, { kind: "out", message: result.failure.message })
+    case "Api.Stale":
+    case "Api.Offline":
+      return registry.set(authAtom, { kind: "out", message: "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal." })
+  }
+}
+
+/** Opens the panel with the session the cookie carries, or the login without one. */
+export const boot = (registry: AtomRegistry.AtomRegistry) =>
+  settle(
+    registry,
+    Api.session.pipe(
+      Effect.flatMap(enter),
+      Effect.catchTag("Api.Unauthorized", () => Effect.succeed({ kind: "out", message: null } as const)),
+    ),
+  )
+
+export const logIn = (registry: AtomRegistry.AtomRegistry, credentials: { readonly email: string; readonly password: string }) =>
+  settle(registry, Api.logIn(credentials).pipe(Effect.flatMap(enter)))
+
+export const logOut = async (registry: AtomRegistry.AtomRegistry, csrf: string) => {
+  await Effect.runPromise(Effect.result(Api.logOut(csrf)))
+  registry.set(authAtom, { kind: "out", message: null })
+}
+
+/** Reads the list of Pages again, whose titles a Publish may have changed. */
+export const refreshPages = async (registry: AtomRegistry.AtomRegistry) => {
+  const result = await Effect.runPromise(Effect.result(Api.pages))
+  if (Result.isSuccess(result)) registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, pages: result.success } : auth))
+}
+
+export const signedOut = (registry: AtomRegistry.AtomRegistry) =>
+  registry.set(authAtom, { kind: "out", message: "Deine Sitzung ist abgelaufen. Melde dich bitte neu an." })
+
+export * as Panel from "./Panel.ts"

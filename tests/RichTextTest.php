@@ -17,12 +17,20 @@ final class RichTextTest extends TestCase
     }
 
     private const string PAGE = 'content/aktuelles/page.json';
+    private const string IMAGE = 'md_01JFQB00000000000000000000';
+    private const string PDF = 'md_01JFQD00000000000000000000';
+
+    /** The URL of each media file the article references, by its fixture. */
+    private string $image;
+    private string $pdf;
 
     protected function setUp(): void
     {
         $this->setUpWebspace();
         mkdir("$this->site/content/aktuelles");
         copy(__DIR__ . '/fixtures/artikel.page.json', "$this->site/" . self::PAGE);
+        $this->image = $this->plantMedia(self::IMAGE, 'foto.jpg', ['type' => 'image/jpeg', 'width' => 12, 'height' => 8]);
+        $this->pdf = $this->plantMedia(self::PDF, 'flyer.pdf', ['type' => 'application/pdf']);
     }
 
     public function testNodesMarksAndLinksRenderAsHtml(): void
@@ -49,17 +57,17 @@ final class RichTextTest extends TestCase
             $body,
         );
         self::assertStringContainsString(
-            '<figure class="bild" data-field="text/em_01JFQC00000000000000000002/bild"><img src="/media/md_01JFQB00000000000000000000/" alt="Dinkelbrot &amp; Roggenbrot"></figure>',
+            '<figure class="bild" data-field="text/em_01JFQC00000000000000000002/bild"><img src="' . $this->image . '" alt="Dinkelbrot &amp; Roggenbrot"></figure>',
             $body,
         );
         self::assertStringContainsString('<a class="knopf" href="/termine/brotbackkurs/">Jetzt anmelden</a>', $body);
-        self::assertStringContainsString('<a class="download" href="/media/md_01JFQD00000000000000000000/" download>Preisliste (PDF)</a>', $body);
+        self::assertStringContainsString('<a class="download" href="' . $this->pdf . '" download>Preisliste (PDF)</a>', $body);
     }
 
     public function testTelLinksAndInternalReferencesRenderAsTheTargetsCurrentUrl(): void
     {
         $links = '<p><a href="tel:+49-4298-123456">Anrufen</a>, <a href="%s">zum Kurs</a> oder die '
-            . '<a href="/media/md_01JFQD00000000000000000000/">Preisliste</a>.</p>';
+            . '<a href="' . $this->pdf . '">Preisliste</a>.</p>';
         self::assertStringContainsString(sprintf($links, '/termine/brotbackkurs/#anmeldung'), $this->get('/aktuelles/')['body']);
 
         rename("$this->site/content/termine/brotbackkurs", "$this->site/content/termine/brotkurs");
@@ -67,6 +75,40 @@ final class RichTextTest extends TestCase
         $body = $this->get('/aktuelles/')['body'];
         self::assertStringContainsString(sprintf($links, '/termine/brotkurs/#anmeldung'), $body);
         self::assertStringContainsString('<a class="knopf" href="/termine/brotkurs/">Jetzt anmelden</a>', $body);
+    }
+
+    public function testEnglishRichTextLinksAPageToItsEnglishUrlAndAMediaFileToItsCurrentVersion(): void
+    {
+        $termine = 'pg_01JFQ9TERM0000000000000000';
+        $kurs = 'pg_01JFQ9BR0T0000000000000000';
+        $link = static fn (string $text, string $href): array => ['type' => 'text', 'marks' => [['type' => 'link', 'attrs' => ['href' => $href]]], 'text' => $text];
+        $text = ['type' => 'doc', 'content' => [
+            ['type' => 'paragraph', 'content' => [$link('Bread class', "$kurs#anmeldung"), ['type' => 'text', 'text' => ', '], $link('price list', self::PDF)]],
+            ['type' => 'embed', 'attrs' => ['id' => 'em_01JFQC00000000000000000002', 'type' => 'bild', 'fields' => ['bild' => self::IMAGE, 'alt' => 'Spelt bread']]],
+        ]];
+        $translation = static fn (mixed $value, mixed $german): array => [
+            'value' => $value,
+            'source' => substr(hash('sha256', json_encode($german, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), 0, 16),
+        ];
+        $article = self::decode($this->read(self::PAGE));
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+        @mkdir("$this->site/content/.changes/pending", 0777, true);
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
+            'id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => [
+                ['page' => $termine, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => $translation('events', 'termine')],
+                ['page' => $kurs, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => $translation('bread-class', 'brotbackkurs')],
+                ['page' => 'pg_01JFQ9NEWS0000000000000000', 'field' => 'text', 'lang' => 'en', 'before' => null, 'after' => $translation($text, self::at($article, 'fields', 'text'))],
+            ],
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        [$exitCode, $stdout] = $this->leporello(['publish', $id]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        $english = $this->get('/en/aktuelles/');
+
+        self::assertSame(200, $english['status']);
+        self::assertStringContainsString('<p><a href="/en/events/bread-class/#anmeldung">Bread class</a>, <a href="' . $this->pdf . '">price list</a></p>', $english['body']);
+        self::assertStringContainsString('<img src="' . $this->image . '" alt="Spelt bread">', $english['body']);
+        self::assertStringContainsString('<a class="knopf" href="/termine/brotbackkurs/">Jetzt anmelden</a>', $this->get('/aktuelles/')['body'], 'The German text keeps the German URL.');
     }
 
     public function testAReferenceToAPageThatIsNotPublicRendersItsTextOnly(): void
@@ -125,5 +167,34 @@ final class RichTextTest extends TestCase
         self::assertIsArray($page['fields']);
         $page['fields']['text'] = ['type' => 'doc', 'content' => $content];
         file_put_contents("$this->site/" . self::PAGE, json_encode($page, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+    }
+
+    /**
+     * A file in the media library under a fixed ID, as an import leaves it.
+     *
+     * @param array<string, int|string> $file the record's file, but for its name and size
+     * @return string the URL of the file
+     */
+    private function plantMedia(string $id, string $fixture, array $file): string
+    {
+        $bytes = (string) file_get_contents(__DIR__ . "/fixtures/media/$fixture");
+        $name = substr(hash('sha256', $bytes), 0, 16) . '.' . pathinfo($fixture, PATHINFO_EXTENSION);
+        mkdir("$this->site/media/$id");
+        file_put_contents("$this->site/media/$id/$name", $bytes);
+        $file = ['name' => $name, 'type' => $file['type'], 'size' => strlen($bytes)] + $file;
+        $record = ['format' => 1, 'id' => $id, 'file' => $file, 'fields' => ['title' => null, 'alt' => null, 'caption' => null, 'credit' => null]];
+        file_put_contents("$this->site/media/$id/media.json", json_encode($record, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
+
+        return "/media/$id/$name";
+    }
+
+    private static function at(mixed $value, string|int ...$keys): mixed
+    {
+        foreach ($keys as $key) {
+            self::assertIsArray($value);
+            $value = $value[$key] ?? null;
+        }
+
+        return $value;
     }
 }

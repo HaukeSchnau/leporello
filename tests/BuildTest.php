@@ -19,7 +19,7 @@ final class BuildTest extends TestCase
 
         self::assertSame('', $stderr);
         self::assertSame(0, $exitCode);
-        self::assertSame(['schema' => 'build/schema.json'], self::decode($stdout));
+        self::assertSame(['schema' => 'build/schema.json', 'classes' => 'build/classes.php', 'phpstan' => 'build/phpstan.neon'], self::decode($stdout));
 
         $dump = self::decode($this->read('build/schema.json'));
         self::assertSame(
@@ -30,6 +30,30 @@ final class BuildTest extends TestCase
         self::assertSame('de', $dump['sourceLanguage']);
         self::assertSame(['de', 'en'], $dump['languages']);
         self::assertSame(['seite', 'termin', 'abschnitte', 'angebot', 'artikel'], array_keys(self::array($dump['templates'])));
+    }
+
+    public function testBuildWritesATypedClassForEveryTemplateSectionTypeAndEmbed(): void
+    {
+        $this->leporello(['build']);
+        $classes = $this->read('build/classes.php');
+
+        preg_match_all('/^final readonly class (\w+) extends/m', $classes, $found);
+        self::assertSame([
+            'HeroSection', 'OeffnungszeitenSectionZeitenItem', 'OeffnungszeitenSection', 'TextSection', 'ZitatSection',
+            'HinweisEmbed', 'BildEmbed', 'KnopfEmbed', 'DownloadEmbed', 'SeitePage', 'TerminPage', 'AbschnittePage', 'AngebotPage', 'ArtikelPage',
+        ], $found[1]);
+    }
+
+    public function testARebuildWithoutASchemaChangeWritesIdenticalFiles(): void
+    {
+        $files = ['build/schema.json', 'build/classes.php', 'build/phpstan.neon'];
+        $this->leporello(['build']);
+        $first = array_map($this->read(...), $files);
+
+        [$exitCode] = $this->leporello(['build']);
+
+        self::assertSame(0, $exitCode);
+        self::assertSame($first, array_map($this->read(...), $files));
     }
 
     public function testTheDumpCarriesEveryRuleOfEachCoreFieldType(): void

@@ -27,8 +27,14 @@
       ];
       forSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       stemmersFor = pkgs: import ./nix/snowball.nix { inherit pkgs snowball; };
+      panelFor = pkgs: import ./nix/panel.nix { inherit pkgs; };
     in
     {
+      # The prebuilt panel that a Site serves under /panel/: index.html and assets/.
+      packages = forSystems (pkgs: {
+        panel = (panelFor pkgs).bundle;
+      });
+
       apps = forSystems (pkgs: {
         generate-stemmers = {
           type = "app";
@@ -43,6 +49,7 @@
             pkgs.php83
             pkgs.php83Packages.composer
             pkgs.nodejs
+            pkgs.pnpm
           ];
           SNOWBALL_DATA = snowball-data;
         };
@@ -57,6 +64,7 @@
           floor = pkgs.php83;
           composer = floor.packages.composer;
           stemmers = stemmersFor pkgs;
+          panel = panelFor pkgs;
 
           src = lib.fileset.toSource {
             root = ./.;
@@ -99,6 +107,18 @@
                 HOME=$TMPDIR COMPOSER_ROOT_VERSION=0.0.0 composer dump-autoload --no-interaction --quiet
               '';
 
+          # The official MCP clients McpClientTest runs. Each package is a fixed-output fetch, pinned by
+          # the hash in tests/mcp-clients/package-lock.json.
+          mcpClients = pkgs.importNpmLock.buildNodeModules {
+            npmRoot = ./tests/mcp-clients;
+            inherit (pkgs) nodejs;
+          };
+          phpunit = ''
+            ln -s ${mcpClients}/node_modules tests/mcp-clients/node_modules
+            export LEPORELLO_TEST_MCP_CLIENTS=required
+            php vendor/phpunit/phpunit/phpunit --exclude-group apache
+          '';
+
           check =
             name: php: script:
             pkgs.runCommand "leporello-${name}"
@@ -130,14 +150,23 @@
           '';
           # PHP's default 128 MB is too little for a PHPStan worker at level max once the code base grows.
           phpstan = check "phpstan" floor "php vendor/phpstan/phpstan/phpstan analyse --no-progress --memory-limit=512M";
-          phpunit-php83 = check "phpunit-php83" pkgs.php83 "php vendor/phpunit/phpunit/phpunit --exclude-group apache";
-          phpunit-php86 = check "phpunit-php86" pkgs.php86 "php vendor/phpunit/phpunit/phpunit --exclude-group apache";
+          phpunit-php83 = check "phpunit-php83" pkgs.php83 phpunit;
+          phpunit-php86 = check "phpunit-php86" pkgs.php86 phpunit;
           # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP.
+          # The wake-up tests fake the clock with libfaketime.
           phpunit-apache = check "phpunit-apache" floor ''
             export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
+            export LEPORELLO_TEST_FAKETIME=${pkgs.libfaketime}/lib/libfaketimeMT.so.1
             php vendor/phpunit/phpunit/phpunit --group apache --fail-on-skipped
           '';
           stemmers-generated = stemmers.check src;
+          panel-typecheck = panel.step "panel-typecheck" "pnpm run typecheck";
+          panel-test = panel.step "panel-test" "pnpm run test";
+          # Seam 3: the built bundle in Chromium, against the fixture Site on PHP's built-in server.
+          panel-browser = panel.browser {
+            inherit tree;
+            php = floor;
+          };
         }
       );
     };

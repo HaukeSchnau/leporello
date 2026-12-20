@@ -6,14 +6,18 @@ namespace Leporello\Render;
 
 use Leporello\Content\Page;
 
-/** `$page` in a template: each Field its Template declares, in the language being rendered, as a value that escapes itself. */
-final readonly class PageView
+/**
+ * `$page` in a template: each Field its Template declares, in the language being rendered, as a
+ * value that escapes itself. A Page is an instance of its Template's typed class, which extends this
+ * one (see TemplateClasses).
+ */
+abstract readonly class PageView
 {
     /**
      * @param array<string, string> $fieldTypes the Template's Field names and their types, from the dump
      * @param ?string $translation the language rendered when it is not the source language
      */
-    public function __construct(
+    final public function __construct(
         private Page $page,
         private array $fieldTypes,
         private Values $values,

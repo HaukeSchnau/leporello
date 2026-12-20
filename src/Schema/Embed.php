@@ -10,6 +10,7 @@ namespace Leporello\Schema;
  * "type": <name>, "fields": {…}}}`.
  *
  * @phpstan-import-type Problem from Field
+ * @phpstan-import-type SchemaProblem from Site
  */
 final class Embed
 {
@@ -48,6 +49,12 @@ final class Embed
         }
 
         return $this->fields->problems($attrs->fields ?? null, $path, $site, "the Embed $this->name");
+    }
+
+    /** @return list<SchemaProblem> */
+    public function schemaProblems(string $path, Site $site): array
+    {
+        return $this->fields->schemaProblems($path, $site, "the Embed $this->name");
     }
 
     /** @return array{label: string, fields: list<array<string, mixed>>} */

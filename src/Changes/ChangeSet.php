@@ -139,7 +139,7 @@ final readonly class ChangeSet
     }
 
     /**
-     * An editor's fresh editing Change set, at its first autosave.
+     * A fresh editing Change set: an editor's at its first autosave, or one the CLI publishes on the spot.
      *
      * @param int $baseSeq the head seq now, so the panel knows when the live Site moved under it
      * @param list<FieldChange> $changes
@@ -205,7 +205,7 @@ final readonly class ChangeSet
     }
 
     /**
-     * The source-language Field changes, without `$page`, `$path` and Translations, with their paths, in
+     * The source-language Field changes of Pages, without `$page`, `$path` and Translations, with their paths, in
      * the order they apply: see FieldPath::rank(). The order they are listed in never matters.
      *
      * @param list<FieldChange> $changes
@@ -216,7 +216,7 @@ final readonly class ChangeSet
     {
         $paths = [];
         foreach ($changes as $change) {
-            if ($change->field !== '$page' && $change->field !== '$path' && !$change->translates($sourceLanguage)) {
+            if ($change->field !== '$page' && $change->field !== '$path' && !$change->translates($sourceLanguage) && !MediaChanges::addresses($change)) {
                 $paths[] = [FieldPath::parse($change->field), $change];
             }
         }
@@ -244,6 +244,17 @@ final readonly class ChangeSet
         $changes = array_map(static fn (FieldChange $change) => $change->inverse(), $this->changes);
 
         return new self('rv_' . substr($this->id, 3), 'approved', $this->format, 'schedule', $meta, $changes);
+    }
+
+    public function createdAt(): ?string
+    {
+        return $this->meta['createdAt'] ?? null;
+    }
+
+    /** What the author wrote for the reviewer. */
+    public function note(): ?string
+    {
+        return $this->meta['note'] ?? null;
     }
 
     public function publishAt(): ?string

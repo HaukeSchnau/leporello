@@ -27,7 +27,7 @@ final readonly class Values
             $type === 'text' && ($value === null || is_string($value)) => new Text($page, $field, $value),
             $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($page, $field, $value, $this),
             $type === 'link' && ($value === null || is_string($value)) => new Url($page, $field, $this->links->href($value)),
-            $type === 'image' && ($value === null || is_string($value)) => new Url($page, $field, is_string($value) && Ids::isMedia($value) ? Links::media($value) : null),
+            $type === 'image' && ($value === null || is_string($value)) => new Url($page, $field, is_string($value) ? $this->links->media($value) : null),
             !in_array($type, ['text', 'richtext', 'link', 'image'], true) => throw new \LogicException("Rendering $type Fields is not built yet ($field)."),
             default => throw new ContentError("$page $field: a $type Field cannot hold " . get_debug_type($value) . '.'),
         };
@@ -58,7 +58,7 @@ final readonly class Values
         $fields = $attrs->fields ?? null;
 
         return Renderer::include($file, [
-            'embed' => new EmbedView($this, $page, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), $this->embeds[$type]),
+            'embed' => new (TemplateClasses::embed($type))($this, $page, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), $this->embeds[$type]),
         ]);
     }
 }

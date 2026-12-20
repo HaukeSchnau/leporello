@@ -8,6 +8,8 @@ namespace Leporello\Schema;
  * A custom Field type, which a Site declares for data the core types lack: a named value shape,
  * given as JSON Schema in the dump, plus PHP validation for what a shape cannot say. A `Custom`
  * Field holds a value of it.
+ *
+ * @phpstan-import-type SchemaProblem from Site
  */
 final class FieldType
 {
@@ -16,6 +18,8 @@ final class FieldType
 
     private ?ValueShape $shape = null;
     private ?\Closure $validate = null;
+    /** @var list<string> */
+    private array $mistakes = [];
 
     private function __construct(
         public readonly string $name,
@@ -24,11 +28,12 @@ final class FieldType
 
     public static function make(string $name, string $label): self
     {
+        $type = new self($name, $label);
         if (self::isCore($name)) {
-            throw new SchemaError("A custom Field type cannot be named $name: that is a core Field type.");
+            $type->mistakes[] = 'is the name of a core Field type; choose another name';
         }
 
-        return new self($name, $label);
+        return $type;
     }
 
     public static function isCore(string $type): bool
@@ -46,7 +51,11 @@ final class FieldType
      */
     public function shape(array $shape): self
     {
-        $this->shape = ValueShape::of($shape, "the Field type $this->name");
+        try {
+            $this->shape = ValueShape::of($shape, "the Field type $this->name");
+        } catch (SchemaError $e) {
+            $this->mistakes[] = $e->getMessage();
+        }
 
         return $this;
     }
@@ -77,6 +86,14 @@ final class FieldType
 
         /** @var list<string> $messages */
         return $messages;
+    }
+
+    /** @return list<SchemaProblem> */
+    public function schemaProblems(string $path): array
+    {
+        $messages = $this->shape === null && $this->mistakes === [] ? ['has no value shape: call shape() on it'] : $this->mistakes;
+
+        return array_map(static fn (string $message) => ['path' => $path, 'message' => $message], $messages);
     }
 
     /** @return array{label: string, shape: array<string, mixed>} */
