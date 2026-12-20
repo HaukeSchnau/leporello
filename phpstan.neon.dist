@@ -11,3 +11,6 @@ parameters:
         # against their signatures.
         analyse:
             - src/Search/Snowball
+            # The fixture Site's code is checked the way every Site's is: by `leporello check`, against
+            # the typed template classes its build writes (TemplateTypesTest, CheckTest).
+            - tests/fixtures/site/site

@@ -9,20 +9,57 @@ namespace Leporello\Schema;
  * sit in one object with a key for every Field, `null` for an empty one.
  *
  * @phpstan-import-type Problem from Field
+ * @phpstan-import-type SchemaProblem from Site
  */
 final readonly class Fields
 {
-    /** @param array<string, Field> $byName in declared order */
-    private function __construct(private array $byName) {}
+    /** A Field name is a template's property name and a segment of a Field path. */
+    private const string NAME = '/\A[a-z][a-zA-Z0-9]*\z/';
+
+    /**
+     * @param list<Field> $fields in declared order
+     * @param array<string, Field> $byName the first Field of each name
+     */
+    private function __construct(
+        private array $fields,
+        private array $byName,
+    ) {}
 
     public static function of(Field ...$fields): self
     {
         $byName = [];
         foreach ($fields as $field) {
-            $byName[$field->name] = $field;
+            $byName[$field->name] ??= $field;
         }
 
-        return new self($byName);
+        return new self(array_values($fields), $byName);
+    }
+
+    /**
+     * What breaks the Schema's rules in these Fields: names that are invalid, reserved or used twice,
+     * and each Field's own configuration.
+     *
+     * @param string $at the owner's path in the Schema
+     * @param string $owner as a problem names it: "the Template termin"
+     * @param array<string, string> $reserved names the owner's typed class uses already => what for
+     * @return list<SchemaProblem>
+     */
+    public function schemaProblems(string $at, Site $site, string $owner, array $reserved = []): array
+    {
+        $problems = [];
+        $seen = [];
+        foreach ($this->fields as $field) {
+            $path = "$at/$field->name";
+            $problems = [...$problems, ...match (true) {
+                preg_match(self::NAME, $field->name) !== 1 => [['path' => $path, 'message' => 'is not a valid Field name: use letters and digits, starting with a lower-case letter']],
+                isset($reserved[$field->name]) => [['path' => $path, 'message' => "is the name of {$reserved[$field->name]}; choose another name"]],
+                isset($seen[$field->name]) => [['path' => $path, 'message' => "is declared twice; each Field of $owner needs its own name"]],
+                default => $field->schemaProblems($path, $site),
+            }];
+            $seen[$field->name] = true;
+        }
+
+        return $problems;
     }
 
     public function get(string $name): ?Field
@@ -74,6 +111,6 @@ final readonly class Fields
     /** @return list<array<string, mixed>> */
     public function toDump(): array
     {
-        return array_values(array_map(static fn (Field $field) => $field->toDump(), $this->byName));
+        return array_map(static fn (Field $field) => $field->toDump(), $this->fields);
     }
 }

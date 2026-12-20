@@ -4,22 +4,35 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
-/** The root of a Site's Schema, returned by its `site/schema.php`. */
+/**
+ * The root of a Site's Schema, returned by its `site/schema.php`.
+ *
+ * A Schema problem names where it sits in the Schema, as the dump nests it: `sectionTypes/hero`,
+ * `templates/termin/title`, or `sectionTypes/oeffnungszeiten/zeiten/tage` inside a list.
+ * @phpstan-type SchemaProblem array{path: string, message: string}
+ */
 final class Site
 {
     /** The dump's own format, which the panel and the MCP server read. */
     public const int DUMP_FORMAT = 1;
 
+    /**
+     * The name of a Tone, Section type, Embed, Template, Variant or option. It names a file, a CSS
+     * hook or a stored value, and its typed class or enum case (see TemplateClasses).
+     */
+    private const string NAME = '/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/';
+    private const string NAME_RULE = 'use lower-case letters and digits, starting with a letter, words joined by single hyphens';
+
     /** @var list<string> */
     private array $languages = [];
 
-    /** @var array<string, Tone> */
+    /** @var list<Tone> */
     private array $tones = [];
 
-    /** @var array<string, SectionType> */
+    /** @var list<SectionType> */
     private array $kit = [];
 
-    /** @var array<string, Embed> */
+    /** @var list<Embed> */
     private array $embeds = [];
 
     /** @var list<Template> */
@@ -42,10 +55,7 @@ final class Site
 
     public function tones(Tone ...$tones): self
     {
-        $this->tones = [];
-        foreach ($tones as $tone) {
-            $this->tones[$tone->name] = $tone;
-        }
+        $this->tones = array_values($tones);
 
         return $this;
     }
@@ -53,20 +63,14 @@ final class Site
     /** The Section types a page body may be built from. */
     public function kit(SectionType ...$types): self
     {
-        $this->kit = [];
-        foreach ($types as $type) {
-            $this->kit[$type->name] = $type;
-        }
+        $this->kit = array_values($types);
 
         return $this;
     }
 
     public function embeds(Embed ...$embeds): self
     {
-        $this->embeds = [];
-        foreach ($embeds as $embed) {
-            $this->embeds[$embed->name] = $embed;
-        }
+        $this->embeds = array_values($embeds);
 
         return $this;
     }
@@ -80,23 +84,32 @@ final class Site
 
     public function template(string $name): ?Template
     {
-        foreach ($this->templates as $template) {
-            if ($template->name === $name) {
-                return $template;
-            }
-        }
-
-        return null;
+        return self::named($this->templates, $name);
     }
 
     public function sectionType(string $name): SectionType
     {
-        return $this->kit[$name] ?? throw new SchemaError("The Kit has no Section type $name.");
+        return self::named($this->kit, $name) ?? throw new SchemaError("The Kit has no Section type $name.");
+    }
+
+    public function hasSectionType(string $name): bool
+    {
+        return self::named($this->kit, $name) !== null;
     }
 
     public function embed(string $name): Embed
     {
-        return $this->embeds[$name] ?? throw new SchemaError("The Schema declares no Embed $name.");
+        return self::named($this->embeds, $name) ?? throw new SchemaError("The Schema declares no Embed $name.");
+    }
+
+    public function hasEmbed(string $name): bool
+    {
+        return self::named($this->embeds, $name) !== null;
+    }
+
+    public function hasTone(string $name): bool
+    {
+        return self::named($this->tones, $name) !== null;
     }
 
     public function sourceLanguage(): string
@@ -104,71 +117,93 @@ final class Site
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');
     }
 
+    /**
+     * Everything that breaks the Schema's own rules, in dump order: names that are invalid or used
+     * twice, references to Tones, Section types and Embeds the Schema does not declare, and Fields
+     * configured against their type's rules. A Schema with problems has no dump.
+     *
+     * @return list<SchemaProblem>
+     */
+    public function problems(): array
+    {
+        $problems = $this->languages === [] ? [['path' => 'languages', 'message' => 'declares no languages: call languages() on the Site']] : [];
+        foreach ([['tones', 'Tone', $this->tones], ['sectionTypes', 'Section type', $this->kit], ['embeds', 'Embed', $this->embeds], ['templates', 'Template', $this->templates]] as [$kind, $noun, $entries]) {
+            $seen = [];
+            foreach ($entries as $entry) {
+                $path = "$kind/$entry->name";
+                array_push($problems, ...match (true) {
+                    preg_match(self::NAME, $entry->name) !== 1 => [['path' => $path, 'message' => 'is not a valid name: ' . self::NAME_RULE]],
+                    isset($seen[$entry->name]) => [['path' => $path, 'message' => "is declared twice; each $noun needs its own name"]],
+                    $entry instanceof Tone => $entry->schemaProblems($path),
+                    default => $entry->schemaProblems($path, $this),
+                });
+                $seen[$entry->name] = true;
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The names among $names that break the name rule, each as a problem at $path.
+     *
+     * @param list<string> $names
+     * @return list<SchemaProblem>
+     */
+    public static function nameProblems(string $path, string $noun, array $names): array
+    {
+        $problems = [];
+        foreach ($names as $name) {
+            if (preg_match(self::NAME, $name) !== 1) {
+                $problems[] = ['path' => $path, 'message' => "the $noun $name is not a valid name: " . self::NAME_RULE];
+            }
+        }
+
+        return $problems;
+    }
+
     /** @return array<string, mixed> */
     public function toDump(): array
     {
-        $templates = [];
-        foreach ($this->templates as $template) {
-            $templates[$template->name] = $template->toDump();
+        $problems = $this->problems();
+        if ($problems !== []) {
+            throw new SchemaError("The Schema has problems, first {$problems[0]['path']}: {$problems[0]['message']}. leporello check lists them all.");
         }
-        $dump = [
+        return [
             'format' => self::DUMP_FORMAT,
             'sourceLanguage' => $this->sourceLanguage(),
             'languages' => $this->languages,
-            'tones' => (object) array_map(static fn (Tone $tone) => $tone->toDump(), $this->tones),
-            'sectionTypes' => (object) array_map(static fn (SectionType $type) => $type->toDump(), $this->kit),
-            'embeds' => (object) array_map(static fn (Embed $embed) => $embed->toDump(), $this->embeds),
-            'templates' => (object) $templates,
+            'tones' => self::byName($this->tones),
+            'sectionTypes' => self::byName($this->kit),
+            'embeds' => self::byName($this->embeds),
+            'templates' => self::byName($this->templates),
         ];
-        $this->checkReferences($dump);
+    }
+
+    /** @param list<Tone|SectionType|Embed|Template> $entries */
+    private static function byName(array $entries): \stdClass
+    {
+        $dump = new \stdClass();
+        foreach ($entries as $entry) {
+            $dump->{$entry->name} = $entry->toDump();
+        }
 
         return $dump;
     }
 
     /**
-     * Every Tone, Section type and Embed that the dump names is declared.
-     *
-     * @param array<string, mixed> $dump
+     * @template T of Tone|SectionType|Embed|Template
+     * @param list<T> $entries
+     * @return T|null the first entry named $name
      */
-    private function checkReferences(array $dump): void
+    private static function named(array $entries, string $name): Tone|SectionType|Embed|Template|null
     {
-        foreach ((array) $dump['sectionTypes'] as $name => $type) {
-            foreach (is_array($type) && is_array($type['tones'] ?? null) ? $type['tones'] : [] as $tone) {
-                if (is_string($tone) && !isset($this->tones[$tone])) {
-                    throw new SchemaError("Section type $name accepts the Tone $tone, which the Site does not declare.");
-                }
+        foreach ($entries as $entry) {
+            if ($entry->name === $name) {
+                return $entry;
             }
         }
-        foreach (['templates', 'sectionTypes', 'embeds'] as $kind) {
-            foreach ((array) $dump[$kind] as $owner) {
-                $this->checkFieldReferences(is_array($owner) && is_array($owner['fields'] ?? null) ? $owner['fields'] : []);
-            }
-        }
-    }
 
-    /** @param array<mixed> $fields field entries of the dump */
-    private function checkFieldReferences(array $fields): void
-    {
-        foreach ($fields as $field) {
-            if (!is_array($field)) {
-                continue;
-            }
-            foreach (is_array($field['allow'] ?? null) ? $field['allow'] : [] as $type) {
-                if (is_string($type) && !isset($this->kit[$type])) {
-                    throw new SchemaError("The sections Field {$this->show($field['name'] ?? null)} allows the Section type $type, which the Kit does not have.");
-                }
-            }
-            foreach (is_array($field['embeds'] ?? null) ? $field['embeds'] : [] as $embed) {
-                if (is_string($embed) && !isset($this->embeds[$embed])) {
-                    throw new SchemaError("The rich text Field {$this->show($field['name'] ?? null)} allows the Embed $embed, which the Schema does not declare.");
-                }
-            }
-            $this->checkFieldReferences(is_array($field['fields'] ?? null) ? $field['fields'] : []);
-        }
-    }
-
-    private function show(mixed $name): string
-    {
-        return is_string($name) ? $name : '?';
+        return null;
     }
 }

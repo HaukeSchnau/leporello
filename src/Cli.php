@@ -9,6 +9,8 @@ use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
+use Leporello\Render\TemplateAnalysis;
+use Leporello\Render\TemplateClasses;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 
@@ -20,7 +22,7 @@ final class Cli
     private const string USAGE = <<<'TXT'
         Usage: leporello <command>
 
-          build          write the Schema dump to build/schema.json
+          build          write the Schema dump, the typed template classes and the PHPStan config to build/
           check          build, then report every problem in the Site
           publish <id>   Publish the pending Change set <id>
           adopt          record hand edits to page.json as a Change set by sync
@@ -39,7 +41,7 @@ final class Cli
             $site = SiteFiles::at((string) getcwd());
             [$exitCode, $output] = match (true) {
                 $arguments === ['--version'] => [0, null],
-                $arguments === ['build'] => self::build($site, $site->schema()),
+                $arguments === ['build'] => self::build($site),
                 $arguments === ['check'] => self::check($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -61,30 +63,56 @@ final class Cli
         return $exitCode;
     }
 
-    /** @return array{int, array<string, string>} */
-    private static function build(SiteFiles $site, Site $schema): array
+    /**
+     * Writes the dump and everything built from it, or nothing when the Schema has problems.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function build(SiteFiles $site): array
     {
+        $schema = $site->schema();
+        $problems = $schema->problems();
+        if ($problems !== []) {
+            $count = count($problems) === 1 ? '1 problem. leporello check lists it.' : count($problems) . ' problems. leporello check lists them.';
+
+            return [1, ['error' => "The Schema has $count", 'problems' => $problems]];
+        }
         $dump = Json::encode($schema->toDump());
         $build = "$site->code/build";
         if (!is_dir($build) && !mkdir($build) && !is_dir($build)) {
             throw new \RuntimeException('Could not create build/.');
         }
-        file_put_contents("$build/schema.json", $dump);
+        $files = [
+            'schema' => ['schema.json', $dump],
+            'classes' => ['classes.php', TemplateClasses::php((array) json_decode($dump, true))],
+            'phpstan' => ['phpstan.neon', TemplateAnalysis::CONFIG],
+        ];
+        foreach ($files as [$name, $bytes]) {
+            file_put_contents("$build/$name", $bytes);
+        }
 
-        return [0, ['schema' => 'build/schema.json']];
+        return [0, array_map(static fn (array $file): string => "build/$file[0]", $files)];
     }
 
     /**
      * Builds the dump, then lists each kind of problem under its own key. The command fails when
-     * any list is non-empty, and a kind that could not be checked is left out.
+     * any list is non-empty, and a kind that could not be checked is left out: every other check
+     * needs a Schema without problems.
      *
      * @return array{int, array<string, list<mixed>>}
      */
     private static function check(SiteFiles $site): array
     {
         $schema = $site->schema();
-        self::build($site, $schema);
-        $problems = ['content' => (new Check($site->content, $schema))()];
+        $problems = ['schema' => $schema->problems()];
+        if ($problems['schema'] !== []) {
+            return [1, $problems];
+        }
+        self::build($site);
+        $problems += [
+            'phpstan' => TemplateAnalysis::run($site->code),
+            'content' => (new Check($site->content, $schema))(),
+        ];
         try {
             $problems['drift'] = (new Drift($site->content, $schema->sourceLanguage()))->find();
         } catch (ContentError $e) {

@@ -24,14 +24,18 @@ final class Items extends Field
         return 'list';
     }
 
-    protected function rules(): array
+    protected function ruleProblems(string $path, Site $site): array
     {
-        $fields = isset($this->fields) ? $this->fields->toDump() : [];
-        if ($fields === []) {
-            throw new SchemaError("The list $this->name has no Fields: call fields() on it.");
+        if (!isset($this->fields) || $this->fields->toDump() === []) {
+            return [['path' => $path, 'message' => 'has no Fields: call fields() on it']];
         }
 
-        return ['fields' => $fields];
+        return $this->fields->schemaProblems($path, $site, "the list $this->name", ['id' => "the list item's ID"]);
+    }
+
+    protected function rules(): array
+    {
+        return ['fields' => $this->fields->toDump()];
     }
 
     protected function problemsAt(string $path, mixed $value, Site $site): array

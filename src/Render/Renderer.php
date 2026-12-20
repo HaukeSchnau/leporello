@@ -32,7 +32,7 @@ final readonly class Renderer
 
         return self::include(
             $this->template($page->template, $templates),
-            new PageView($page, self::fieldTypes($templates[$page->template] ?? null)),
+            $this->view($page, self::fieldTypes($templates[$page->template] ?? null)),
             new Dates(new \DateTimeImmutable('now', new \DateTimeZone('UTC'))),
         );
     }
@@ -65,6 +65,26 @@ final readonly class Renderer
         }
 
         return $file;
+    }
+
+    /**
+     * `$page` as an instance of its Template's typed class, which `leporello build` wrote.
+     *
+     * @param array<string, string> $fieldTypes
+     */
+    private function view(Page $page, array $fieldTypes): PageView
+    {
+        $classes = "{$this->site->code}/build/classes.php";
+        if (!is_file($classes)) {
+            throw new ContentError('build/classes.php is missing: run leporello build.');
+        }
+        require_once $classes;
+        $class = 'Site\\' . TemplateClasses::page($page->template);
+        if (!is_a($class, PageView::class, true)) {
+            throw new ContentError("build/classes.php has no class for the Template $page->template: run leporello build.");
+        }
+
+        return new $class($page, $fieldTypes);
     }
 
     /** @return array<string, string> Field name => Field type */

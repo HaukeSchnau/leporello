@@ -9,6 +9,7 @@ namespace Leporello\Schema;
  * accepts. A Section is `{"id": "se_…", "type", "variant", "tone", "hidden"?, "fields": {…}}`.
  *
  * @phpstan-import-type Problem from Field
+ * @phpstan-import-type SchemaProblem from Site
  */
 final class SectionType
 {
@@ -20,6 +21,7 @@ final class SectionType
     /** @var list<string> */
     private array $tones = [];
     private Fields $fields;
+    private bool $unnamedVariant = false;
 
     private function __construct(
         public readonly string $name,
@@ -45,7 +47,8 @@ final class SectionType
     {
         foreach ($variants as $name => $label) {
             if (!is_string($name)) {
-                throw new SchemaError("Section type $this->name: name each Variant, as in variants(geteilt: 'Bild daneben').");
+                $this->unnamedVariant = true;
+                continue;
             }
             $this->variants[$name] = $label;
         }
@@ -101,13 +104,38 @@ final class SectionType
         return [...$problems, ...$this->fields->problems($section->fields ?? null, $path, $site, "the Section type $this->name")];
     }
 
+    /**
+     * What breaks the Schema's rules in this Section type.
+     *
+     * @return list<SchemaProblem>
+     */
+    public function schemaProblems(string $path, Site $site): array
+    {
+        $messages = [];
+        if ($this->unnamedVariant) {
+            $messages[] = "name each Variant, as in variants(geteilt: 'Bild daneben')";
+        }
+        if ($this->variants === [] || $this->tones === []) {
+            $messages[] = 'needs at least one Variant and one Tone: call variants() and tones() on it';
+        }
+        foreach ($this->tones as $tone) {
+            if (!$site->hasTone($tone)) {
+                $messages[] = "accepts the Tone $tone, which the Site does not declare";
+            }
+        }
+
+        return [
+            ...array_map(static fn (string $message) => ['path' => $path, 'message' => $message], $messages),
+            ...Site::nameProblems($path, 'Variant', array_keys($this->variants)),
+            ...$this->fields->schemaProblems($path, $site, "the Section type $this->name", [
+                'id' => "the Section's ID", 'variant' => "the Section's Variant", 'tone' => "the Section's Tone",
+            ]),
+        ];
+    }
+
     /** @return array<string, mixed> */
     public function toDump(): array
     {
-        if ($this->variants === [] || $this->tones === []) {
-            throw new SchemaError("Section type $this->name needs at least one Variant and one Tone: call variants() and tones() on it.");
-        }
-
         return ['label' => $this->label]
             + ($this->description === null ? [] : ['description' => $this->description])
             + ['variants' => $this->variants, 'tones' => $this->tones, 'fields' => $this->fields->toDump()];
