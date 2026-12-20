@@ -31,8 +31,10 @@ use Leporello\TestHooks;
  *   - a Page at the top of the URL tree is in the menu on every Page
  *   - a media file's URL changes with its version, and any Page may show it or its Fields
  *
- * It also keeps the next wake-up: the earliest `publishAt` still ahead, or the earliest date
- * boundary a cached Page compared with (see Dates), whichever comes first. `.htaccess` serves the
+ * It also keeps the next wake-up: the earliest `publishAt` still pending, or the earliest date
+ * boundary ahead that a cached Page compared with (see Dates), whichever comes first. A `publishAt`
+ * that has passed stays the wake-up until `due` applies its set, so a writer other than `due`
+ * never moves the wake-up past it. `.htaccess` serves the
  * cache only until then, and `cache/.wake` holds it for PHP. `cache/.boundaries` maps each cached
  * path to its next boundary; it lives and dies with the cache, so re-rendering rebuilds it.
  * `.htaccess` writes the wake-up on Apache's wall clock, in the zone `cache/.zone` holds: what PHP
@@ -278,7 +280,7 @@ final readonly class HtmlCache
      */
     private function writeWakeUp(int $now): ?int
     {
-        $wakeUp = $this->schedule->nextAfter($now);
+        $wakeUp = $this->schedule->next();
         foreach ($this->boundaries() as $at) {
             if ($at > $now) {
                 $wakeUp = min($wakeUp ?? $at, $at);

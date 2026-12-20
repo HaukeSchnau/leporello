@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
+use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
@@ -29,8 +30,28 @@ final readonly class Migrate
         $this->changes = "$content/.changes";
     }
 
+    /**
+     * Whether the Content is at this release's format, once a request has migrated it if it was
+     * behind: the first request after a Deploy does. Not while another process holds the Site lock,
+     * most likely an earlier request migrating, nor when the migration fails.
+     */
+    public static function caughtUp(SiteFiles $site): bool
+    {
+        $migrations = Migrations::shipped();
+        if (!self::isBehind($site->content, $migrations)) {
+            return true;
+        }
+        try {
+            return (new self($site->content, Publish::of($site, $site->schema()), $migrations))->ifFree() !== null;
+        } catch (\Throwable $e) {
+            error_log("Leporello: migrating the Content failed: $e");
+
+            return false;
+        }
+    }
+
     /** Whether the Site's Content is at an older format than this release needs. */
-    public static function isBehind(string $content, Migrations $migrations): bool
+    private static function isBehind(string $content, Migrations $migrations): bool
     {
         return ChangeSet::siteFormat("$content/.changes") < $migrations->format();
     }

@@ -53,6 +53,10 @@ trait Webspace
 
     protected function tearDown(): void
     {
+        if (!isset($this->site)) {
+            // The test skipped in its setUp before it made a Site.
+            return;
+        }
         foreach ($this->servers as $server) {
             proc_terminate($server);
             proc_close($server);

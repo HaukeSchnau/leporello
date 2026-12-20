@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Leporello\Http;
 
 use Leporello\Changes\Migrate;
-use Leporello\Changes\Migrations;
 use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Mcp\Server;
@@ -66,14 +65,11 @@ final class Front
             // Before the wake-up below, so a refused tick does nothing.
             return (new Tick($site, $cache))->answer(self::server('REQUEST_METHOD'), self::server('QUERY_STRING'));
         }
-        // Read before migrating: a step's cache refresh writes the next wake-up after now, which
-        // passes over a Change set that is due.
-        $wakeUp = $cache?->wakeUpHasPassed() === true;
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
-        if (Migrate::isBehind($site->content, Migrations::shipped()) && !self::migrate($site)) {
+        if (!Migrate::caughtUp($site)) {
             return self::whileMigrating($site, $path);
         }
-        if ($wakeUp) {
+        if ($cache?->wakeUpHasPassed() === true) {
             // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
             Publish::of($site, $site->schema())->due();
         }
@@ -141,22 +137,6 @@ final class Front
         };
 
         return [$status, self::statusPage($reason), $location === null ? [] : ['Location' => $withQuery($location)]];
-    }
-
-    /**
-     * Brings the Content to this release's format, the first request after a Deploy that finds it
-     * behind. Whether the format now matches: not while another process holds the Site lock, most
-     * likely an earlier request migrating, nor when the migration fails.
-     */
-    private static function migrate(SiteFiles $site): bool
-    {
-        try {
-            return (new Migrate($site->content, Publish::of($site, $site->schema()), Migrations::shipped()))->ifFree() !== null;
-        } catch (\Throwable $e) {
-            error_log("Leporello: migrating the Content failed: $e");
-
-            return false;
-        }
     }
 
     /**

@@ -81,6 +81,22 @@ final class MigrateHttpTest extends TestCase
         self::assertSame("none\n", $this->read('cache/.wake'));
     }
 
+    public function testTheCronTickMigratesBeforeItAppliesWhatIsDue(): void
+    {
+        $this->writePending(self::LATER, [[self::BACKSTUBE, self::HERO . '/titel', 'Brot vom Hafen', 'Brot von der Küste']], '2027-12-20T00:00:00Z');
+        $this->restartServer(['LEPORELLO_TEST_NOW' => '2027-12-19T12:00:00Z']);
+        self::assertSame(200, $this->get('/backstube/')['status'], $this->serverLog());
+        $this->renameInSchema();
+        $this->restartServer(['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/rename', 'LEPORELLO_TEST_NOW' => '2027-12-20T00:00:05Z']);
+
+        $tick = $this->get('/_leporello/tick');
+
+        self::assertSame([200, ['published' => 1]], [$tick['status'], self::decode($tick['body'])], $this->serverLog());
+        $later = self::decode($this->read('content/.changes/log/0000/00000002.json'));
+        self::assertSame([self::LATER, 2], [$later['id'], $later['format']]);
+        self::assertSame(2, self::decode($this->read('content/.changes/format.json'))['format']);
+    }
+
     public function testAStepThatChangesNothingVisitorsSeeKeepsTheWakeUpAndBringsTheCacheToTheHead(): void
     {
         $this->writePending(self::LATER, [[self::BACKSTUBE, self::HERO . '/titel', 'Brot vom Hafen', 'Brot von der Küste']], '2028-01-02T00:00:00Z');

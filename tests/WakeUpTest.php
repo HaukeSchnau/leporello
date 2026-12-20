@@ -56,6 +56,31 @@ final class WakeUpTest extends TestCase
         self::assertSame($at['body'], $after['body']);
     }
 
+    public function testACliPublishAfterAnUnappliedDeadlineKeepsTheWakeUpSoTheNextVisitAppliesIt(): void
+    {
+        $this->schedule(self::CHRISTMAS, self::DEADLINE, self::HOME_TITLE, 'Weihnachten: 8–12 Uhr');
+        $this->clockAt('2027-12-19T23:59:00Z');
+        $this->leporello(['due'], $this->serverEnvironment);
+        $this->get('/');
+
+        // Nobody visits at the deadline, and then another Change set goes live from the CLI.
+        $this->clockAt('2027-12-20T00:05:00Z');
+        [$exitCode, $stdout] = $this->publishByCli('cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B', [
+            ['page' => self::TERMINE, 'field' => 'title', 'before' => 'Termine', 'after' => 'Termine im Advent'],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertStringContainsString("RewriteCond %{TIME} <20271220000000\n", $this->read('.htaccess'));
+        $visit = $this->get('/');
+
+        self::assertSame('index.php', $this->lastServed());
+        self::assertStringContainsString('<h1 data-field="title">Weihnachten: 8–12 Uhr</h1>', $visit['body']);
+        self::assertSame([1, 2], $this->logged());
+        $this->clockAt('2027-12-20T00:05:01Z');
+        $this->get('/');
+        self::assertSame('cache/index.html', $this->lastServed(), 'Once applied, the deadline no longer holds the wake-up.');
+    }
+
     public function testTheRuleComparesAsTextAndHasNoTimeLineWithNothingPending(): void
     {
         $this->clockAt('2027-12-19T12:00:00Z');

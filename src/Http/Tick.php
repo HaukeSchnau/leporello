@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\Migrate;
 use Leporello\Changes\Publish;
 use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
@@ -38,6 +39,10 @@ final readonly class Tick
         $wait = $this->claimWindow();
         if ($wait > 0) {
             return self::json(429, ['error' => "Zu viele Ticks. Der nächste läuft in $wait Sekunden."], ['Retry-After' => (string) $wait]);
+        }
+        // As on any request: behind the format, every due Change set is a format-mismatch.
+        if (!Migrate::caughtUp($this->site)) {
+            return self::json(503, ['error' => 'Leporello bringt die Inhalte gerade auf den neuen Stand.'], ['Retry-After' => '5']);
         }
         $published = 0;
         if ($this->cache->wakeUpHasPassed()) {

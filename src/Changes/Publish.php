@@ -115,12 +115,13 @@ final readonly class Publish
      * The wake-up, the cron tick and `leporello due` call this.
      *
      * @return array{applied: list<Answer>, nextWakeUp: ?string} what each Publish answered, and the
-     *     next wake-up in UTC: the earliest `publishAt` still ahead, or on a webspace the earliest
-     *     date boundary of a cached Page if that comes first
+     *     next wake-up in UTC: the earliest `publishAt` still pending, which has passed when a set
+     *     could not go live, or on a webspace the earliest date boundary of a cached Page if that
+     *     comes first
      */
     public function due(): array
     {
-        [[$applied, $now], $wakeUp] = $this->held(function (): array {
+        [$applied, $wakeUp] = $this->held(function (): array {
             $now = TestHooks::time();
             $applied = [];
             $tried = [];
@@ -133,9 +134,9 @@ final readonly class Publish
                 }
             } while ($next !== false);
 
-            return [$applied, $now];
+            return $applied;
         });
-        $wakeUp = $this->cache === null ? $this->schedule->nextAfter($now) : $wakeUp;
+        $wakeUp = $this->cache === null ? $this->schedule->next() : $wakeUp;
 
         return ['applied' => $applied, 'nextWakeUp' => $wakeUp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $wakeUp)];
     }
