@@ -14,6 +14,11 @@ final class Ids
         return preg_match('/\Apg_' . self::ULID . '\z/', $id) === 1;
     }
 
+    public static function isAccount(string $id): bool
+    {
+        return preg_match('/\Aus_' . self::ULID . '\z/', $id) === 1;
+    }
+
     public static function isMedia(string $id): bool
     {
         return preg_match('/\Amd_' . self::ULID . '\z/', $id) === 1;
@@ -35,8 +40,13 @@ final class Ids
         return preg_match('/\A(cs|rv)_' . self::ULID . '\z/', $id) === 1;
     }
 
-    /** A fresh `cs_` ID: 48 bits of milliseconds, then 80 random bits. */
     public static function newChangeSet(): string
+    {
+        return self::new('cs');
+    }
+
+    /** A fresh ID of the kind $prefix: 48 bits of milliseconds, then 80 random bits. */
+    public static function new(string $prefix): string
     {
         $alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
         $ulid = '';
@@ -47,6 +57,6 @@ final class Ids
             $ulid .= $alphabet[ord($byte) % 32];
         }
 
-        return 'cs_' . $ulid;
+        return "{$prefix}_$ulid";
     }
 }
