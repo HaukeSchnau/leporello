@@ -8,10 +8,11 @@ use Leporello\Changes\Adopt;
 use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
+use Leporello\Render\ClockReads;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 
-/** The `leporello` command. It works on the Site in the current directory and prints JSON. */
+/** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
 final class Cli
 {
     public const string VERSION = '0.0.0';
@@ -20,7 +21,7 @@ final class Cli
         Usage: leporello <command>
 
           build          write the Schema dump to build/schema.json
-          check          build, then report problems in the Site: invalid Content, hand edits the log does not know
+          check          build, then report every problem in the Site
           publish <id>   Publish the pending Change set <id>
           adopt          record hand edits to page.json as a Change set by sync
           --version      print the version
@@ -34,11 +35,11 @@ final class Cli
      */
     public static function run(array $arguments, $stdout, $stderr): int
     {
-        $site = (string) getcwd();
         try {
+            $site = SiteFiles::at((string) getcwd());
             [$exitCode, $output] = match (true) {
                 $arguments === ['--version'] => [0, null],
-                $arguments === ['build'] => self::build($site, self::schema($site)),
+                $arguments === ['build'] => self::build($site, $site->schema()),
                 $arguments === ['check'] => self::check($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -61,13 +62,14 @@ final class Cli
     }
 
     /** @return array{int, array<string, string>} */
-    private static function build(string $site, Site $schema): array
+    private static function build(SiteFiles $site, Site $schema): array
     {
         $dump = Json::encode($schema->toDump());
-        if (!is_dir("$site/build") && !mkdir("$site/build") && !is_dir("$site/build")) {
+        $build = "$site->code/build";
+        if (!is_dir($build) && !mkdir($build) && !is_dir($build)) {
             throw new \RuntimeException('Could not create build/.');
         }
-        file_put_contents("$site/build/schema.json", $dump);
+        file_put_contents("$build/schema.json", $dump);
 
         return [0, ['schema' => 'build/schema.json']];
     }
@@ -78,13 +80,13 @@ final class Cli
      *
      * @return array{int, array<string, list<mixed>>}
      */
-    private static function check(string $site): array
+    private static function check(SiteFiles $site): array
     {
-        $schema = self::schema($site);
+        $schema = $site->schema();
         self::build($site, $schema);
-        $problems = ['content' => (new Check($site, $schema))()];
+        $problems = ['content' => (new Check($site->content, $schema))()];
         try {
-            $problems['drift'] = (new Drift("$site/content", $schema->sourceLanguage()))->find();
+            $problems['drift'] = (new Drift($site->content, $schema->sourceLanguage()))->find();
         } catch (ContentError $e) {
             // Drift reads every page.json strictly. A Page the content list already names as broken
             // must not hide that list behind a bare error.
@@ -92,35 +94,22 @@ final class Cli
                 throw $e;
             }
         }
+        $problems['clockReads'] = ClockReads::in($site->code);
 
         return [array_filter($problems) === [] ? 0 : 1, $problems];
     }
 
     /** @return array{int, array<string, mixed>} */
-    private static function adopt(string $site): array
+    private static function adopt(SiteFiles $site): array
     {
-        return [0, (new Adopt("$site/content", self::schema($site)->sourceLanguage()))()];
+        return [0, (new Adopt($site->content, $site->schema()->sourceLanguage()))()];
     }
 
     /** @return array{int, array<string, mixed>} */
-    private static function publish(string $site, string $id): array
+    private static function publish(SiteFiles $site, string $id): array
     {
-        $answer = (new Publish("$site/content", self::schema($site)))($id);
+        $answer = (new Publish($site->content, $site->schema()))($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
-    }
-
-    private static function schema(string $site): Site
-    {
-        $file = "$site/site/schema.php";
-        if (!is_file($file)) {
-            throw new SchemaError('site/schema.php is missing. Run leporello in the Site\'s folder.');
-        }
-        $schema = (static fn () => require $file)();
-        if (!$schema instanceof Site) {
-            throw new SchemaError('site/schema.php must return a Leporello\Schema\Site.');
-        }
-
-        return $schema;
     }
 }

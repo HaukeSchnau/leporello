@@ -16,8 +16,9 @@ use Leporello\Schema\Site;
  */
 final readonly class Check
 {
+    /** @param string $content the Site's `content/` folder */
     public function __construct(
-        private string $site,
+        private string $content,
         private Site $schema,
     ) {}
 
@@ -25,17 +26,20 @@ final readonly class Check
     public function __invoke(): array
     {
         $problems = [];
-        foreach (Pages::files("$this->site/content") as $path) {
-            array_push($problems, ...$this->page(substr($path, strlen($this->site) + 1)));
+        foreach (Pages::files($this->content) as $path) {
+            array_push($problems, ...$this->page($path, 'content' . substr($path, strlen($this->content))));
         }
 
         return $problems;
     }
 
-    /** @return list<Problem> */
-    private function page(string $file): array
+    /**
+     * @param string $file the path as the Site's people know it, from `content/` on
+     * @return list<Problem>
+     */
+    private function page(string $path, string $file): array
     {
-        $json = file_get_contents("$this->site/$file");
+        $json = file_get_contents($path);
         if ($json === false) {
             return [['file' => $file, 'message' => 'cannot be read']];
         }
