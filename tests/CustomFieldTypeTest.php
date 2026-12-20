@@ -67,7 +67,7 @@ final class CustomFieldTypeTest extends TestCase
     public function testPublishRefusesAValueThatFailsTheSitesValidation(): void
     {
         $this->writePage('winter', self::WINTER, 'angebot', ['title' => 'Stollen', 'gilt' => ['von' => '2027-12-01', 'bis' => '2027-12-24']]);
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'pending' => []], self::decode($this->leporello(['check'])[1]));
+        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($this->leporello(['check'])[1]));
         $original = $this->read('content/winter/page.json');
         $this->writeChange(self::WINTER, 'gilt', ['von' => '2027-12-01', 'bis' => '2027-12-24'], ['von' => '2027-12-24', 'bis' => '2027-12-01']);
 

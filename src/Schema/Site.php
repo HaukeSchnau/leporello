@@ -167,6 +167,12 @@ final class Site
         return new \DateTimeZone($this->zone);
     }
 
+    /** @return list<string> the languages that hold Translations */
+    public function translationLanguages(): array
+    {
+        return array_slice($this->languages, 1);
+    }
+
     /** @return list<string> */
     public function allowedHosts(): array
     {
