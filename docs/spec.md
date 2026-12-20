@@ -284,13 +284,14 @@ The dump's top level, from the same prototype: `format`, `sourceLanguage`, `lang
 - **Source language fields** live in `fields`. Other languages live in `translations.<lang>`, keyed by the same Field path the Change log uses. Each Translation stores `{ value, source }`, where `source` is a hash of the source-language value it was made from.
 - **A Stale translation** is one whose `source` no longer matches the hash of the current source value. A Site that adds English later needs no migration.
 - **Images and files** are referenced by media ID, never by path.
+- **`status`** is `draft` (not public), `listed` (public and in menus) or `unlisted` (public, not in menus). A Section can carry `hidden: true`: it is kept, but not rendered and not indexed.
 
 ```json
 {
 	"format": 2,
 	"id": "pg_01JFQ9BROT…",
 	"template": "termin",
-	"status": "published",
+	"status": "listed",
 	"fields": {
 		"title": "Brotbackkurs",
 		"start": "2027-02-14T10:00",
