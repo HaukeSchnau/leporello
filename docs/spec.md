@@ -423,7 +423,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - **German at the source,** English as Translations, per fu-1a6b7373 and Round 3.
 - **The stale-translation bug from the MCP spike must not ship.** When one Change set changes a source Field and its Translation together, the Translation's `source` is the hash of the source value that Change set publishes, not the old one.
 - **Translatable Fields inside list items** are addressed by item ID.
-- **`schema:diff`** lists the Translations a Schema change would make stale.
+- **`schema:diff`** compares the last build's `build/schema.json` with the current Schema, writes nothing, and exits 0 with `{orphaned, missing, stale, orphanedTranslations}`, each grouped by Schema path with the Pages it touches. A Translation goes stale when its Field's type changes, and is orphaned when its Field is removed, stops being translatable, or its language leaves `languages`. A rename shows as orphaned plus new; only a migration carries a renamed Field's Translations along. Values the new Schema merely invalidates are `check`'s job.
 - **Rules settled by ticket #11:**
   - A Translation's path names Sections and list items by ID. Rich text is translated as one whole value, so a path never reaches into an Embed.
   - A Field change in another language holds the whole `{value, source}` in `before` and `after`; `null` means no Translation. A Translation is never `{value: null}`: it is removed instead.
@@ -787,7 +787,7 @@ return [
 
 Live host facts were never probed (fu-4907a2b7 was dropped). Leporello checks the host itself at install and in the panel, and degrades when a capability is missing:
 
-- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib; intl optional; GD or Imagick).
+- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib, ctype, tokenizer; intl optional; GD or Imagick).
 - `memory_limit` of at least 128 MB, and the resulting pixel budget. GD's WebP support through `imagetypes()`.
 - `flock` excludes across concurrent requests; otherwise switch to the `mkdir` lock. `link()` works and is exclusive.
 - `.htaccess` deny rules apply, and the host honours `%{TIME}`: a probe path with a past deadline must come from PHP. The check also learns Apache's zone.
