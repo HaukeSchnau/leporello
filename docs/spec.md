@@ -361,7 +361,8 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 ```
 
 - `status` is `editing`, `proposed`, `approved`, `conflicted` or `rejected`. A conflicted set also carries `conflicts: [{ page, field, now }]`. An editing set carries a `rev` counter. A rejected set carries who rejected it and an optional reason.
-- `author` is `user:<name>`, `mcp:<token>`, `schedule`, `sync` (from `adopt`) or `system:migrate`.
+- `author` is `user:us_<ULID>` (an account ID, never a name or email), `mcp:<token>`, `schedule`, `sync` (from `adopt`), `system:cli` (the media commands) or `system:migrate`.
+- An editing set also carries `baseSeq`, the head seq it started from, and `createdAt`.
 
 **A log entry** has the same changes plus `seq` and `appliedAt`, and no `status`. It never changes after it is written. "Reverted" is not stored: a later entry with `reverts: <id>` is what reverted it.
 
@@ -576,8 +577,15 @@ From fu-9b978ae6:
 
 - **Validates every write against the Schema dump** on the server.
 - **Takes no path from the client.** Resources are identified by IDs and slugs that match one strict pattern. Paths are built from server-held IDs, then the real path is checked to sit under the data root.
-- **Sends CORS only for the panel's own origin.**
-- **Editing Change set:** each editor has one autosaved `editing` Change set on the server, with a `rev` counter. An autosave with an old `rev` is refused, and that tab reloads. It remembers the head seq it started from, so the panel re-checks only its own Fields when the head moves and warns before Publish.
+- **Sends CORS only for the panel's own origin:** the Site's allowed hosts over `https://`, with no port.
+- **Routes** under `/panel/api/`: `GET schema`, `GET pages` (`{id, path, template, status, title}` each), `GET pages/<id>` (`{path, page, changeSet}`), `PUT pages/<id>/change-set` with `{rev, changes: [{field, lang?, after}]}`, and `POST pages/<id>/change-set/publish` with `{rev}`. Request bodies are limited to 1 MiB, because a long article's autosave passes 64 KiB.
+- **Editing Change set:** each editor has one autosaved `editing` Change set per Page on the server, with a `rev` counter. An autosave with an old `rev` is refused with 409 and the current set, and that tab reloads.
+  - The panel sends the whole set every time. The server stamps `before` from the live Page when a Field first enters the set and keeps it after that. A Field back at its `before` drops out, and an empty set is deleted.
+  - Autosave refuses an invalid value with 422 `{problems: [{field, lang?, message}]}` and stores nothing, so the panel never autosaves a value its own Effect Schema rejects.
+  - A Translation autosave sends `lang`, and `before` and `after` are the whole `{value, source}`. Publish restamps `source` when the set also changes the source value.
+  - The set lists `moved`: its Fields whose live value no longer equals their `before`, so the panel warns before Publish. Comparing live values also catches hand edits.
+  - A set a panel Publish found conflicted stays the editor's. Publishing it again answers 409 while it is `conflicted`. The next autosave makes it `editing` again, and counts as the editor resolving it. Publish still checks every `before`.
+  - Publish through the API is the CLI's Publish (`Publish::of`), and a stale `rev` gets `stale`.
 - **Accept** carries the hash of the Proposal the person reviewed.
 
 ### Panel
