@@ -12,10 +12,12 @@ use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
+use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
@@ -32,6 +34,7 @@ use Leporello\TestHooks;
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
+ *     |array{result: 'stale', id: string, rev: ?int}
  * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string}
  */
 final readonly class Publish
@@ -42,7 +45,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -56,10 +59,19 @@ final readonly class Publish
         $this->log = new ChangeLog("$this->changes/log", $this->files);
     }
 
-    /** @return Answer */
-    public function __invoke(string $id): array
+    /** The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has an HTML cache. */
+    public static function of(SiteFiles $site, Site $schema): self
     {
-        return $this->hold(fn (): array => $this->locked($id));
+        return new self($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
+    }
+
+    /**
+     * @param ?int $rev for an editing Change set, the autosave the editor saw: any other is `stale`, and nothing applies
+     * @return Answer
+     */
+    public function __invoke(string $id, ?int $rev = null): array
+    {
+        return $this->hold(fn (): array => $this->locked($id, $rev));
     }
 
     /**
@@ -146,8 +158,29 @@ final readonly class Publish
         });
     }
 
+    /**
+     * Everything wrong with $changes on the live Site, short of conflicts: each Field path against its
+     * Template, and the value of each change whose path is sound once the changes apply. It writes
+     * nothing, so it needs no lock.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<Problem>
+     */
+    public function problemsOf(array $changes): array
+    {
+        $source = $this->schema->sourceLanguage();
+        $problems = $this->problems($changes, TreeChanges::of($changes));
+        $sound = array_filter($changes, static fn (FieldChange $change) => !in_array(
+            [$change->page, $change->field, $change->translates($source) ? $change->lang : null],
+            array_map(static fn (array $problem) => [$problem['page'], $problem['field'] ?? null, $problem['lang'] ?? null], $problems),
+            true,
+        ));
+
+        return [...$problems, ...$this->valueProblems(array_values($sound))];
+    }
+
     /** @return Answer */
-    private function locked(string $id): array
+    private function locked(string $id, ?int $rev = null): array
     {
         $pending = "$this->changes/pending/$id.json";
         $json = @file_get_contents($pending);
@@ -159,6 +192,9 @@ final readonly class Publish
         $changeSet = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
         if ($changeSet->status === 'rejected') {
             throw new ContentError("pending/$id.json is rejected, and a rejected Change set never goes live.");
+        }
+        if ($rev !== null && $changeSet->rev !== $rev) {
+            return ['result' => 'stale', 'id' => $id, 'rev' => $changeSet->rev];
         }
 
         $tree = TreeChanges::of($changeSet->changes);
@@ -182,7 +218,7 @@ final readonly class Publish
         if ($changeSet->reverts() === null) {
             $changeSet = $changeSet->withChanges($this->stamped($changeSet->changes));
         }
-        $problems = $this->valueProblems($changeSet->changes);
+        $problems = [...$this->valueProblems($changeSet->changes), ...UrlState::of($this->content, $this->schema)->clashesAfter($changeSet->changes)];
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
