@@ -5,17 +5,26 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
+import { FieldPath } from "./FieldPath.ts"
 
-// The open Page: its Formular Fields, their value schemas from the dump, and the draft. One atom per
-// Field path reads and writes its value, so typing re-renders only that Field.
+// The open Page: its Template's Fields, the draft, and what the server refused. One atom per Field
+// path reads and writes its value, so typing re-renders only that Field, inside a list item too.
+
+/** A value the server refused at a Field path. Its problem shows while the value stays the same. */
+interface Refusal {
+  readonly value: unknown
+  readonly message: string
+}
 
 export interface Editing {
   readonly kind: "editing"
   readonly page: string
   readonly path: string
-  readonly fields: ReadonlyArray<Dump.TextField>
-  readonly schemas: Readonly<Record<string, Dump.ValueSchema>>
+  readonly fields: ReadonlyArray<Dump.Field>
+  /** The Page's Fields as loaded, for those the Formular shows but does not edit. */
+  readonly content: Readonly<Record<string, unknown>>
   readonly draft: Draft
+  readonly refused: Readonly<Record<string, Refusal>>
   /** True from a Publish until the next edit. */
   readonly published: boolean
 }
@@ -40,22 +49,63 @@ const updateDraft = (open: Open, f: (draft: Draft) => Draft): Open => {
   return current === undefined ? open : { ...current, draft: f(current.draft), published: false }
 }
 
+const valueAt = (open: Editing, path: string) => {
+  const field = FieldPath.field(path)
+  return FieldPath.read(field in open.draft.values ? open.draft.values[field] : open.content[field], path)
+}
+
+/** Writes a Field's value at `path`: in a list item, the list's value changes. */
+const writeAt = (draft: Draft, path: string, value: unknown) => {
+  const field = FieldPath.field(path)
+  return Draft.edit(draft, field, FieldPath.write(draft.values[field], path, value), path)
+}
+
 export const valueAtom = Atom.family((path: string) =>
   Atom.writable(
-    (get) => editing(get(openAtom))?.draft.values[path] ?? null,
-    (ctx, value: unknown) => ctx.set(openAtom, updateDraft(ctx.get(openAtom), (draft) => Draft.edit(draft, path, value))),
+    (get) => {
+      const open = editing(get(openAtom))
+      return open === undefined ? null : valueAt(open, path)
+    },
+    (ctx, value: unknown) => ctx.set(openAtom, updateDraft(ctx.get(openAtom), (draft) => writeAt(draft, path, value))),
   ),
 )
 
+const schemas = new WeakMap<Dump.EditableField, Dump.ValueSchema>()
+const schemaOf = (field: Dump.EditableField) => {
+  const known = schemas.get(field)
+  if (known !== undefined) return known
+  const schema = Dump.valueSchema(field)
+  schemas.set(field, schema)
+  return schema
+}
+
+const refusalAt = (open: Editing, path: string, value: unknown) => {
+  const refusal = open.refused[path]
+  return refusal !== undefined && Draft.equal(refusal.value, value) ? refusal : undefined
+}
+
+/** Whether autosave may send a Field's value: its schema accepts it, and the server refused none of it. */
+const isValid = (open: Editing, field: string, value: unknown) => {
+  const definition = Dump.fieldAt(open.fields, field)
+  return (
+    (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(definition), value) === undefined) &&
+    Object.keys(open.refused).every((path) => FieldPath.field(path) !== field || refusalAt(open, path, FieldPath.read(value, path)) === undefined)
+  )
+}
+
+/** What is wrong at a Field path. A list's own problem leaves out those of its items, which show at their Fields. */
 const problemOf = (open: Editing, path: string, value: unknown) => {
-  const schema = open.schemas[path]
-  return schema === undefined ? undefined : Dump.problem(schema, value)
+  const field = Dump.fieldAt(open.fields, path)
+  if (field === undefined || !Dump.isEditable(field)) return undefined
+  const own = field.type === "list" ? undefined : Dump.problem(schemaOf(field), value)
+  const refusal = refusalAt(open, path, value)
+  return own ?? (refusal === undefined ? undefined : `Der Server nimmt das nicht an: ${refusal.message}`)
 }
 
 export const problemAtom = Atom.family((path: string) =>
   Atom.make((get) => {
     const open = editing(get(openAtom))
-    return open === undefined ? undefined : problemOf(open, path, open.draft.values[path])
+    return open === undefined ? undefined : problemOf(open, path, valueAt(open, path))
   }),
 )
 
@@ -71,12 +121,24 @@ export const canUndoAtom = Atom.make((get) => {
 
 export const hasProblemsAtom = Atom.make((get) => {
   const open = editing(get(openAtom))
-  return open !== undefined && Object.entries(open.draft.values).some(([path, value]) => problemOf(open, path, value) !== undefined)
+  return open !== undefined && Object.entries(open.draft.values).some(([field, value]) => !isValid(open, field, value))
 })
 
 export const publishedAtom = Atom.make((get) => editing(get(openAtom))?.published ?? false)
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect))
+
+/** Problems the Formular can't show at a Field, such as one in a Translation, as one sentence. */
+const listed = (problems: ReadonlyArray<Api.Problem>) => problems.map((problem) => `${problem.field}: ${problem.message}`).join("; ")
+
+/** The server's problems at the Fields the Formular edits, each with the value the autosave sent there. */
+const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray<Api.Problem>) =>
+  Object.fromEntries(
+    problems.flatMap((problem) => {
+      const sent = problem.lang === undefined ? request.changes.find((change) => change.lang === undefined && change.field === FieldPath.field(problem.field)) : undefined
+      return sent === undefined || !(sent.field in open.draft.before) ? [] : [[problem.field, { value: FieldPath.read(sent.after, problem.field), message: problem.message }]]
+    }),
+  )
 
 /**
  * Opens Pages, autosaves the open one and publishes it. At most one autosave is in flight; edits
@@ -96,7 +158,7 @@ export const make = (options: {
   let inFlight: Draft.Request | undefined
 
   const current = () => editing(registry.get(openAtom))
-  const requestOf = (open: Editing) => Draft.request(open.draft, (path, value) => problemOf(open, path, value) === undefined)
+  const requestOf = (open: Editing) => Draft.request(open.draft, (field, value) => isValid(open, field, value))
 
   const open = async (page: string, notice: string | null = null) => {
     clearTimeout(timer)
@@ -108,25 +170,22 @@ export const make = (options: {
           return options.onUnauthorized()
         case "Api.Refused":
           return registry.set(openAtom, { kind: "failed", page, message: result.failure.message })
+        case "Api.Invalid":
         case "Api.Stale":
         case "Api.Offline":
           return registry.set(openAtom, { kind: "failed", page, message: "Die Seite ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen." })
       }
     }
     const { path, page: content, changeSet } = result.success
-    const template = options.dump.templates[content.template]
-    const fields = (template?.fields ?? []).filter(Dump.isText)
-    const schema = template === undefined ? undefined : Dump.fieldsSchema(template)
+    const fields = options.dump.templates[content.template]?.fields ?? []
     registry.set(openAtom, {
       kind: "editing",
       page,
       path,
       fields,
-      schemas: Object.fromEntries(fields.flatMap((field) => {
-        const value = schema?.fields[field.name]
-        return value === undefined ? [] : [[field.name, value]]
-      })),
-      draft: Draft.make({ paths: fields.map((field) => field.name), live: content.fields, changeSet }),
+      content: content.fields,
+      draft: Draft.make({ fields: fields.filter(Dump.isEditable).map((field) => field.name), live: content.fields, changeSet }),
+      refused: {},
       published: false,
     })
     registry.set(savingAtom, "saved")
@@ -155,6 +214,21 @@ export const make = (options: {
         return reloadAfterStale(before.page)
       case "Api.Unauthorized":
         return options.onUnauthorized()
+      case "Api.Invalid": {
+        const refused = refusals(before, request, result.failure.problems)
+        if (Object.keys(refused).length > 0) {
+          registry.update(openAtom, (open) => {
+            const now = editing(open)
+            return now?.page === before.page ? { ...now, refused: { ...now.refused, ...refused } } : open
+          })
+          // The next autosave leaves the refused values out.
+          again = true
+          return
+        }
+        registry.set(noticeAtom, `Der Server nimmt das nicht an: ${listed(result.failure.problems)}`)
+        registry.set(savingAtom, "failed")
+        return
+      }
       case "Api.Refused":
       case "Api.Offline":
         registry.set(savingAtom, "failed")
@@ -217,9 +291,23 @@ export const make = (options: {
         return options.onUnauthorized()
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
+      case "Api.Invalid":
+        return registry.set(noticeAtom, `Veröffentlichen ging nicht: ${listed(result.failure.problems)}`)
       case "Api.Offline":
         return registry.set(noticeAtom, "Veröffentlichen hat nicht geklappt. Versuch es gleich noch einmal.")
     }
+  }
+
+  /** Adds, moves or removes a list's items, as one undo step. */
+  const changeItems = (path: string, change: (items: ReadonlyArray<FieldPath.Item>) => ReadonlyArray<FieldPath.Item>) => {
+    registry.update(openAtom, (open) =>
+      updateDraft(open, (draft) => {
+        const settled = Draft.settle(draft)
+        const field = FieldPath.field(path)
+        return Draft.settle(writeAt(settled, path, FieldPath.changeItems(FieldPath.read(settled.values[field], path), change)))
+      }),
+    )
+    void flush()
   }
 
   const undo = () => {
@@ -232,7 +320,7 @@ export const make = (options: {
     void flush()
   }
 
-  return { open, schedule, flush, flushOnExit, publish, undo, settle }
+  return { open, schedule, flush, flushOnExit, publish, changeItems, undo, settle }
 }
 
 export type Controller = ReturnType<typeof make>
