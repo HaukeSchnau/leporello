@@ -6,8 +6,6 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
-use Leporello\ContentError;
-use Leporello\Json;
 use Leporello\TestHooks;
 
 /**
@@ -36,7 +34,7 @@ final readonly class Adopt
             if ($drift === []) {
                 return ['result' => 'clean'];
             }
-            $changeSet = ChangeSet::bySync(Ids::newChangeSet(), $this->format(), array_map(
+            $changeSet = ChangeSet::bySync(Ids::newChangeSet(), $this->publish->format(), array_map(
                 static fn (array $finding) => new FieldChange($finding['page'], $finding['field'], $finding['lang'], $finding['after'], $finding['now']),
                 $drift,
             ));
@@ -49,16 +47,5 @@ final readonly class Adopt
 
             return ['result' => 'live', 'id' => $changeSet->id, 'seq' => $seq];
         });
-    }
-
-    private function format(): int
-    {
-        $json = @file_get_contents("$this->changes/format.json");
-        $format = $json === false ? null : Json::decode($json);
-        if (!$format instanceof \stdClass || !is_int($format->format ?? null)) {
-            throw new ContentError('content/.changes/format.json must hold the Site\'s content format.');
-        }
-
-        return $format->format;
     }
 }

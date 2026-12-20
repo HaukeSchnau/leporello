@@ -133,8 +133,12 @@ final class Translations
         return $field->isTranslatable() ? [$field, $value, ''] : [null, null, 'is not translatable'];
     }
 
-    /** @return list<array{field: string, message: string}> */
-    private static function problems(Field $field, string $path, mixed $translation, Site $site): array
+    /**
+     * What is wrong with one Translation of $field, a `{value, source}` at $path.
+     *
+     * @return list<array{field: string, message: string}>
+     */
+    public static function problems(Field $field, string $path, mixed $translation, Site $site): array
     {
         $keys = $translation instanceof \stdClass ? array_keys(get_object_vars($translation)) : [];
         sort($keys);

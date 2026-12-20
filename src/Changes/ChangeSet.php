@@ -115,7 +115,17 @@ final readonly class ChangeSet
     }
 
     /**
-     * The source-language Field changes, without `$page`, `$path` and Translations, with their paths, in
+     * A Change set made on the spot, still being edited.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public static function editing(string $id, int $format, string $author, string $createdAt, array $changes): self
+    {
+        return new self($id, 'editing', $format, $author, ['createdAt' => $createdAt], $changes);
+    }
+
+    /**
+     * The source-language Field changes of Pages, without `$page`, `$path` and Translations, with their paths, in
      * the order they apply: see FieldPath::rank(). The order they are listed in never matters.
      *
      * @param list<FieldChange> $changes
@@ -126,7 +136,7 @@ final readonly class ChangeSet
     {
         $paths = [];
         foreach ($changes as $change) {
-            if ($change->field !== '$page' && $change->field !== '$path' && !$change->translates($sourceLanguage)) {
+            if ($change->field !== '$page' && $change->field !== '$path' && !$change->translates($sourceLanguage) && !MediaChanges::addresses($change)) {
                 $paths[] = [FieldPath::parse($change->field), $change];
             }
         }

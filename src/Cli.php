@@ -6,9 +6,14 @@ namespace Leporello;
 
 use Leporello\Changes\Adopt;
 use Leporello\Changes\Drift;
+use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Content\Ids;
+use Leporello\Media\Library;
+use Leporello\Media\MediaFile;
+use Leporello\Media\Upload;
+use Leporello\Media\Uses;
 use Leporello\Render\ClockReads;
 use Leporello\Render\HtmlCache;
 use Leporello\Schema\SchemaError;
@@ -21,6 +26,9 @@ final class Cli
 {
     public const string VERSION = '0.0.0';
 
+    /** Who a media command's Change set is by, until the panel's upload names a person. */
+    private const string AUTHOR = 'system:cli';
+
     private const string USAGE = <<<'TXT'
         Usage: leporello <command>
 
@@ -29,6 +37,14 @@ final class Cli
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
           adopt          record hand edits to page.json as a Change set by sync
+          media:import <file>
+                         add a file to the media library
+          media:replace <md_id> <file>
+                         make a file the media file's new version; the old bytes stay
+          media:delete <md_id>
+                         take a file out of the media library, once nothing uses it
+          media:uses [--rebuild]
+                         where each media file is used, read again from every Page with --rebuild
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -55,6 +71,10 @@ final class Cli
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
+                count($arguments) === 2 && $arguments[0] === 'media:import' => self::importMedia($site, $arguments[1]),
+                count($arguments) === 3 && $arguments[0] === 'media:replace' => self::replaceMedia($site, self::mediaId($arguments[1]), $arguments[2]),
+                count($arguments) === 2 && $arguments[0] === 'media:delete' => self::deleteMedia($site, self::mediaId($arguments[1])),
+                in_array($arguments, [['media:uses'], ['media:uses', '--rebuild']], true) => self::mediaUses($site, $arguments === ['media:uses', '--rebuild']),
                 default => throw new UsageError(),
             };
         } catch (UsageError $e) {
@@ -97,7 +117,9 @@ final class Cli
         $schema = $site->schema();
         self::build($site, $schema);
         [$content, $stale] = (new Check($site->content, $schema))();
-        $problems = ['content' => $content];
+        [$media, $mediaStale] = Library::of($site)->check($schema);
+        $problems = ['content' => [...$content, ...$media]];
+        $stale = [...$stale, ...$mediaStale];
         try {
             $problems['drift'] = (new Drift($site->content, $schema->sourceLanguage()))->find();
         } catch (ContentError $e) {
@@ -154,6 +176,79 @@ final class Cli
         $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
 
         return [$failed === [] ? 0 : 1, $due];
+    }
+
+    /**
+     * The file is checked before anything is written. Its bytes go into a new folder first, and
+     * the Change set that adds its record goes live at once.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function importMedia(SiteFiles $site, string $file): array
+    {
+        $bytes = self::upload($file);
+        $version = Upload::check($bytes, basename($file));
+        $publish = self::publisher($site, $site->schema());
+        $id = Ids::new('md');
+        Library::of($site)->store($id, $version, $bytes);
+        $record = MediaFile::new($publish->format(), $id, $version)->decoded();
+
+        return self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id);
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function replaceMedia(SiteFiles $site, string $id, string $file): array
+    {
+        $bytes = self::upload($file);
+        $version = Upload::check($bytes, basename($file));
+        $library = Library::of($site);
+        $current = $library->get($id)?->file() ?? throw new ContentError("No media file has the ID $id.");
+        if ($current['name'] === $version['name']) {
+            throw new ContentError(basename($file) . " is already the current version of $id.");
+        }
+        $library->store($id, $version, $bytes);
+        $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
+
+        return self::published(self::publisher($site, $site->schema())->now([$change], self::AUTHOR), $id);
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function deleteMedia(SiteFiles $site, string $id): array
+    {
+        $record = Library::of($site)->get($id)?->decoded() ?? throw new ContentError("No media file has the ID $id.");
+        $change = new FieldChange($id, '$media', null, $record, null);
+
+        return self::published(self::publisher($site, $site->schema())->now([$change], self::AUTHOR), $id);
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function mediaUses(SiteFiles $site, bool $rebuild): array
+    {
+        $uses = new Uses($site->content, new AtomicFiles("$site->content/.changes/tmp"));
+        $index = self::publisher($site, $site->schema())->hold(static fn () => $rebuild ? $uses->rebuild() : $uses->refresh());
+
+        return [0, ['seq' => $index['seq'], 'uses' => (object) $index['uses']]];
+    }
+
+    /**
+     * @param array<string, mixed> $answer what Publish answered
+     * @return array{int, array<string, mixed>}
+     */
+    private static function published(array $answer, string $id): array
+    {
+        return [$answer['result'] === 'live' ? 0 : 1, $answer + ['media' => $id]];
+    }
+
+    private static function upload(string $file): string
+    {
+        $bytes = is_file($file) ? file_get_contents($file) : false;
+
+        return $bytes === false ? throw new ContentError(basename($file) . ' cannot be read.') : $bytes;
+    }
+
+    private static function mediaId(string $id): string
+    {
+        return Ids::isMedia($id) ? $id : throw new UsageError("$id is not a media ID.");
     }
 
     private static function publisher(SiteFiles $site, Site $schema): Publish

@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+
+/** Seam 2 on Apache: the media library is served as static files of allowlisted types, and never runs PHP. */
+#[Group('apache')]
+final class MediaApacheTest extends TestCase
+{
+    use ApacheWebspace;
+
+    private const string FIXTURES = __DIR__ . '/fixtures/media';
+
+    public function testAnImageIsServedByApacheWithNosniff(): void
+    {
+        [$id, $name] = $this->import('foto.jpg');
+
+        $response = $this->get("/media/$id/$name");
+
+        self::assertSame(200, $response['status'], $this->serverLog());
+        self::assertSame("media/$id/$name", $this->lastServed(), 'Apache serves the file itself, not PHP.');
+        self::assertSame((string) file_get_contents(self::FIXTURES . '/foto.jpg'), $response['body']);
+        self::assertSame('image/jpeg', $response['headers']['content-type']);
+        self::assertSame('nosniff', $response['headers']['x-content-type-options']);
+        self::assertArrayNotHasKey('content-disposition', $response['headers']);
+    }
+
+    public function testAPdfIsServedAsAnAttachment(): void
+    {
+        [$id, $name] = $this->import('flyer.pdf');
+
+        $response = $this->get("/media/$id/$name");
+
+        self::assertSame(200, $response['status'], $this->serverLog());
+        self::assertSame('application/pdf', $response['headers']['content-type']);
+        self::assertSame('attachment', $response['headers']['content-disposition']);
+        self::assertSame('nosniff', $response['headers']['x-content-type-options']);
+    }
+
+    /** @return iterable<string, array{string}> where a PHP file is planted, `<id>` standing for a real media folder */
+    public static function plantedPhp(): iterable
+    {
+        yield 'in a media folder' => ['media/<id>/shell.php'];
+        yield 'in a media folder in upper case' => ['media/<id>/shell.PHP'];
+        yield 'under a server-style name' => ['media/<id>/0123456789abcdef.php'];
+        yield 'with a double extension' => ['media/<id>/0123456789abcdef.php.jpg'];
+        yield 'in the media folder itself' => ['media/shell.php'];
+        yield 'as .phtml' => ['media/<id>/shell.phtml'];
+        yield 'as .phar' => ['media/<id>/shell.phar'];
+    }
+
+    #[DataProvider('plantedPhp')]
+    public function testAPhpFilePlantedInMediaIsNotExecuted(string $file): void
+    {
+        [$id] = $this->import('foto.jpg');
+        $file = str_replace('<id>', $id, $file);
+        file_put_contents("$this->site/$file", "<?php echo 'PLANTED-' . 'EXECUTED';\n");
+
+        $response = $this->get("/$file");
+
+        self::assertStringNotContainsString('PLANTED-EXECUTED', $response['body']);
+        self::assertSame(404, $response['status']);
+    }
+
+    public function testPhpUnderAnAllowedNameIsServedAsBytesAndNeverRun(): void
+    {
+        [$id] = $this->import('foto.jpg');
+        $name = '0123456789abcdef.jpg';
+        file_put_contents("$this->site/media/$id/$name", "<?php echo 'PLANTED-' . 'EXECUTED';\n");
+
+        $response = $this->get("/media/$id/$name");
+
+        self::assertStringNotContainsString('PLANTED-EXECUTED', $response['body']);
+        self::assertSame('image/jpeg', $response['headers']['content-type'] ?? null);
+        self::assertSame('nosniff', $response['headers']['x-content-type-options'] ?? null);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function deniedMediaPaths(): iterable
+    {
+        yield 'the record' => ['/media/<id>/media.json'];
+        yield 'the folder' => ['/media/<id>/'];
+        yield 'the folder without its slash' => ['/media/<id>'];
+        yield 'the library' => ['/media/'];
+        yield 'the file in upper case' => ['/MEDIA/<id>/<name>'];
+        yield 'the file with its extension in upper case' => ['/media/<id>/<NAME>'];
+        yield 'the file through a parent folder' => ['/media/<id>/../<id>/media.json'];
+    }
+
+    #[DataProvider('deniedMediaPaths')]
+    public function testOnlyTheFilesThemselvesAreServed(string $path): void
+    {
+        [$id, $name] = $this->import('foto.jpg');
+        $path = str_replace(['<id>', '<name>', '<NAME>'], [$id, $name, strtoupper($name)], $path);
+
+        $response = $this->get($path);
+
+        self::assertSame(404, $response['status'], $path);
+        self::assertStringNotContainsString('"format"', $response['body']);
+    }
+
+    public function testADeletedFileIsNoLongerServed(): void
+    {
+        [$id, $name] = $this->import('foto.jpg');
+        [$exitCode, $stdout] = $this->leporello(['media:delete', $id]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertFileExists("$this->site/media/$id/$name");
+        self::assertSame(404, $this->get("/media/$id/$name")['status']);
+    }
+
+    /** @return array{string, string} the media ID and the stored file's name */
+    private function import(string $fixture): array
+    {
+        [$exitCode, $stdout] = $this->leporello(['media:import', self::FIXTURES . "/$fixture"]);
+        self::assertSame(0, $exitCode, $stdout);
+        $id = self::decode($stdout)['media'];
+        self::assertIsString($id);
+        $record = self::decode($this->read("media/$id/media.json"));
+        self::assertIsArray($record['file']);
+        self::assertIsString($record['file']['name']);
+
+        return [$id, $record['file']['name']];
+    }
+}

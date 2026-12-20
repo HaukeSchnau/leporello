@@ -6,11 +6,14 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\FieldPath;
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Media\Library;
+use Leporello\Media\Uses;
 use Leporello\Render\HtmlCache;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
@@ -27,11 +30,12 @@ use Leporello\TestHooks;
  * and the next lock holder finishes it before anything else.
  *
  * @phpstan-import-type Conflict from TreeChanges
+ * @phpstan-import-type Use from Uses
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
- * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string}
+ * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string, uses?: list<Use>}
  */
 final readonly class Publish
 {
@@ -39,6 +43,8 @@ final readonly class Publish
     private AtomicFiles $files;
     private Pages $pages;
     private ChangeLog $log;
+    private MediaChanges $media;
+    private Uses $uses;
 
     /** @param string $content the Site's `content/` folder */
     public function __construct(string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
@@ -53,6 +59,8 @@ final readonly class Publish
             }
         }
         $this->log = new ChangeLog("$this->changes/log", $this->files);
+        $this->media = new MediaChanges(new Library(dirname($content) . '/media', $this->files), $schema);
+        $this->uses = new Uses($content, $this->files);
     }
 
     /** @return Answer */
@@ -64,6 +72,42 @@ final readonly class Publish
 
             return $answer;
         });
+    }
+
+    /**
+     * Publishes a Change set made on the spot by $author, such as a CLI import. It goes through a pending
+     * file like any other, so a crash after it went live is finished by the next lock holder. A set that
+     * cannot go live leaves no pending file behind.
+     *
+     * @param list<FieldChange> $changes
+     * @return Answer
+     */
+    public function now(array $changes, string $author): array
+    {
+        return $this->hold(function () use ($changes, $author): array {
+            $id = Ids::newChangeSet();
+            $pending = "$this->changes/pending/$id.json";
+            $this->files->create($pending, ChangeSet::editing($id, $this->format(), $author, TestHooks::now(), $changes)->toJson());
+            $answer = $this->locked($id);
+            if ($answer['result'] !== 'live' && is_file($pending) && !unlink($pending)) {
+                throw new \RuntimeException("Could not delete pending/$id.json.");
+            }
+            $this->cache?->refresh();
+
+            return $answer;
+        });
+    }
+
+    /** The Site's content format, which every Change set and record it writes carries. */
+    public function format(): int
+    {
+        $json = @file_get_contents("$this->changes/format.json");
+        $format = $json === false ? null : Json::decode($json);
+        if (!$format instanceof \stdClass || !is_int($format->format ?? null)) {
+            throw new ContentError('content/.changes/format.json must hold the Site\'s content format.');
+        }
+
+        return $format->format;
     }
 
     /**
@@ -160,13 +204,15 @@ final readonly class Publish
         }
         $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
 
-        $tree = TreeChanges::of($changeSet->changes);
-        $problems = $this->problems($changeSet->changes, $tree);
+        $mediaChanges = array_values(array_filter($changeSet->changes, MediaChanges::addresses(...)));
+        $pageChanges = array_values(array_filter($changeSet->changes, static fn (FieldChange $change) => !MediaChanges::addresses($change)));
+        $tree = TreeChanges::of($pageChanges);
+        $problems = [...$this->problems($pageChanges, $tree), ...$this->media->problems($mediaChanges)];
         // An invalid set is left as it is, so its author can fix it and publish again.
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
-        $conflicts = $this->conflicts($changeSet->changes, $tree);
+        $conflicts = [...$this->conflicts($pageChanges, $tree), ...$this->media->conflicts($mediaChanges)];
         if ($conflicts !== []) {
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
 
@@ -174,9 +220,9 @@ final readonly class Publish
         }
         // A revert puts back the bytes it undoes, a stale Translation's `source` included.
         if ($changeSet->reverts() === null) {
-            $changeSet = $changeSet->withChanges($this->stamped($changeSet->changes));
+            $changeSet = $changeSet->withChanges($this->media->stamped($this->stamped($changeSet->changes)));
         }
-        $problems = $this->valueProblems($changeSet->changes);
+        $problems = [...$this->valueProblems($changeSet->changes), ...$this->media->valueProblems($mediaChanges), ...$this->stillUsed($changeSet->changes)];
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
@@ -374,6 +420,42 @@ final readonly class Publish
     }
 
     /**
+     * A file the set deletes while a Page still references it, once the set applies: the set may take
+     * the references away itself, as when a Page goes together with the files only it used.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<Problem>
+     */
+    private function stillUsed(array $changes): array
+    {
+        $deleted = MediaChanges::deletes($changes);
+        if ($deleted === []) {
+            return [];
+        }
+        $byPage = Uses::byPage($this->uses->refresh()['uses']);
+        foreach ($changes as $change) {
+            if ($change->field === '$page') {
+                $byPage[$change->page] = $change->after === null ? [] : Uses::inPage(Page::fromDecoded($change->after, "$change->page \$page"));
+            }
+        }
+        foreach ($this->byPage($changes) as $id => [$fieldChanges, $translationChanges]) {
+            $byPage[$id] = Uses::inPage(self::applied($this->pages->get($id), $fieldChanges, $translationChanges)[0]);
+        }
+        $uses = Uses::merged($byPage);
+
+        $problems = [];
+        foreach ($deleted as $media) {
+            $count = count($uses[$media] ?? []);
+            if ($count > 0) {
+                $places = $count === 1 ? 'one place' : "$count places";
+                $problems[] = ['page' => $media, 'field' => '$media', 'message' => "is still used in $places; remove every reference first", 'uses' => $uses[$media]];
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
      * A change addresses a path its Page's Template has: a Field, or a place inside a sections Field.
      *
      * @return list<array{field: string, message: string}>
@@ -459,6 +541,7 @@ final readonly class Publish
                 $this->pages->write($page);
             }
         }
+        $this->media->apply($changes);
     }
 
     /**
@@ -506,7 +589,7 @@ final readonly class Publish
             $byPage[$change[1]->page][0][] = $change;
         }
         foreach ($changes as $change) {
-            if ($change->lang !== null && $change->translates($source)) {
+            if ($change->lang !== null && $change->translates($source) && !MediaChanges::addresses($change)) {
                 $byPage[$change->page] ??= [[], []];
                 $byPage[$change->page][1][] = [$change->lang, $change];
             }

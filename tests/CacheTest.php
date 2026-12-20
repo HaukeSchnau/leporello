@@ -166,7 +166,7 @@ final class CacheTest extends TestCase
         yield 'a template' => ['/releases/test/site/templates/seite.php'];
         yield 'vendor' => ['/releases/test/vendor/autoload.php'];
         yield 'a cache file by name' => ['/cache/index.html'];
-        yield 'media, until the media library allows its types' => ['/media/md_01JFQ9MED1A000000000000000/media.json'];
+        yield 'a media record' => ['/media/md_01JFQ9MED1A000000000000000/media.json'];
     }
 
     #[DataProvider('deniedPaths')]

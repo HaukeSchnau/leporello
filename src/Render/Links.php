@@ -7,6 +7,7 @@ namespace Leporello\Render;
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
+use Leporello\Media\Library;
 use Leporello\Schema\Link;
 use Leporello\SiteFiles;
 
@@ -14,6 +15,7 @@ use Leporello\SiteFiles;
 final class Links
 {
     private ?Pages $pages = null;
+    private ?Library $library = null;
 
     public function __construct(private readonly SiteFiles $site) {}
 
@@ -32,15 +34,17 @@ final class Links
             return $target;
         }
         [$id, $fragment] = $reference;
-        $url = Ids::isPage($id) ? $this->page($id) : self::media($id);
+        $url = Ids::isPage($id) ? $this->page($id) : $this->media($id);
 
         return $url === null || $fragment === null ? $url : "$url#$fragment";
     }
 
-    /** The media file's folder. Which file in it a visitor gets is for the media library to decide. */
-    public static function media(string $id): string
+    /** The URL of the media file's current version, or null when no file in the library has the ID. */
+    public function media(string $id): ?string
     {
-        return "/media/$id/";
+        $this->library ??= Library::of($this->site);
+
+        return $this->library->url($id);
     }
 
     private function page(string $id): ?string

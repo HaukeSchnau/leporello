@@ -6,6 +6,7 @@ namespace Leporello\Render;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
+use Leporello\Content\Ids;
 use Leporello\Content\Pages;
 use Leporello\Http\Htaccess;
 use Leporello\SiteFiles;
@@ -19,8 +20,8 @@ use Leporello\SiteFiles;
  * - `cache/.seq` holds the seq the cache was last rendered at. While it is below the log's head,
  *   refresh() re-renders the Pages the newer entries touched. Publish and every PHP request run it,
  *   so a re-render a crash cut short finishes on the next one. An entry that creates, moves or
- *   deletes a Page, or replaces it whole, clears the rest of the cache too: any Page may link to
- *   it, and a link renders as its target's current URL.
+ *   deletes a Page, or replaces it whole, or changes a media file, clears the rest of the cache too:
+ *   any Page may link to it or show it, and a reference renders as its target's current URL.
  *
  * Every write here happens under the Site lock, which the caller holds.
  */
@@ -68,7 +69,8 @@ final readonly class HtmlCache
             foreach ($this->log->since($rendered) as [, , $changes]) {
                 foreach ($changes as $change) {
                     $pages[$change->page] = true;
-                    $movesAPage = $movesAPage || in_array($change->field, ['$path', '$page'], true);
+                    // A media file's URL changes with its version, and any Page may show it.
+                    $movesAPage = $movesAPage || in_array($change->field, ['$path', '$page'], true) || Ids::isMedia($change->page);
                 }
             }
             if ($movesAPage) {
