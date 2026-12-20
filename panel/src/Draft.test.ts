@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Draft } from "./Draft.ts"
 
-const fresh = () => Draft.make({ paths: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null })
+const fresh = () => Draft.make({ fields: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null })
 const valid = () => true
 
 describe("Draft", () => {
@@ -65,7 +65,7 @@ describe("Draft", () => {
         { field: "title", lang: "en", before: null, after: { value: "Bread course", source: "Brotbackkurs" } },
       ],
     }
-    const draft = Draft.make({ paths: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet })
+    const draft = Draft.make({ fields: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet })
 
     expect(draft.values.title).toBe("Brotbackkurs am Hafen")
     expect(Draft.count(draft)).toBe(2)
