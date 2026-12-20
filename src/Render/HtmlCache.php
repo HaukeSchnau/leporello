@@ -18,7 +18,9 @@ use Leporello\SiteFiles;
  *   cached page older than the file it came from.
  * - `cache/.seq` holds the seq the cache was last rendered at. While it is below the log's head,
  *   refresh() re-renders the Pages the newer entries touched. Publish and every PHP request run it,
- *   so a re-render a crash cut short finishes on the next one.
+ *   so a re-render a crash cut short finishes on the next one. An entry that creates, moves or
+ *   deletes a Page, or replaces it whole, clears the rest of the cache too: any Page may link to
+ *   it, and a link renders as its target's current URL.
  *
  * Every write here happens under the Site lock, which the caller holds.
  */
@@ -62,10 +64,15 @@ final readonly class HtmlCache
             $this->clear($this->folder);
         } elseif ($rendered < $head) {
             $pages = [];
+            $movesAPage = false;
             foreach ($this->log->since($rendered) as [, , $changes]) {
                 foreach ($changes as $change) {
                     $pages[$change->page] = true;
+                    $movesAPage = $movesAPage || in_array($change->field, ['$path', '$page'], true);
                 }
+            }
+            if ($movesAPage) {
+                $this->clear($this->folder);
             }
             $this->rerender(array_keys($pages));
         }

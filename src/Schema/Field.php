@@ -83,7 +83,7 @@ abstract class Field
 
     /**
      * Fields that hold other Fields, such as lists, sections and rich text with Embeds, check those
-     * at their own paths.
+     * at their own paths. A custom Field looks its Field type up on the Site here.
      *
      * @return list<Problem>
      */

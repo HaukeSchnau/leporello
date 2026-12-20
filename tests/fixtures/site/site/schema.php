@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Leporello\Schema\Custom;
 use Leporello\Schema\Date;
 use Leporello\Schema\Email;
 use Leporello\Schema\Embed;
+use Leporello\Schema\FieldType;
 use Leporello\Schema\Image;
 use Leporello\Schema\Items;
 use Leporello\Schema\Link;
@@ -69,6 +71,32 @@ return Site::make()
             Text::make('text', 'Text')->required(),
             Link::make('ziel', 'Mehr dazu'),
         ),
+        Embed::make('bild', 'Bild')->fields(
+            Image::make('bild', 'Bild')->required(),
+            Text::make('alt', 'Alternativtext')->required(),
+        ),
+        Embed::make('knopf', 'Knopf')->fields(
+            Text::make('text', 'Beschriftung')->required(),
+            Link::make('ziel', 'Führt zu')->required(),
+        ),
+        Embed::make('download', 'Download')->fields(
+            Text::make('text', 'Beschriftung')->required(),
+            Link::make('datei', 'Datei')->required(),
+        ),
+    )
+    // A custom Field type: the shape says what a value looks like, the closure what a shape cannot say.
+    ->fieldTypes(
+        FieldType::make('zeitraum', 'Zeitraum')
+            ->shape([
+                'type' => 'object',
+                'properties' => [
+                    'von' => ['type' => 'string', 'title' => 'Von', 'pattern' => '^\d{4}-\d{2}-\d{2}$'],
+                    'bis' => ['type' => 'string', 'title' => 'Bis', 'pattern' => '^\d{4}-\d{2}-\d{2}$'],
+                ],
+                'required' => ['von', 'bis'],
+                'additionalProperties' => false,
+            ])
+            ->validate(static fn (\stdClass $zeitraum): array => $zeitraum->bis < $zeitraum->von ? ['ends before it starts'] : []),
     )
     ->templates(
         Template::make('seite', 'Seite')->fields(
@@ -96,5 +124,16 @@ return Site::make()
         Template::make('abschnitte', 'Seite mit Abschnitten')->fields(
             $titel(),
             Sections::make('inhalt', 'Inhalt')->required()->allow('hero', 'oeffnungszeiten', 'text'),
+        ),
+        Template::make('angebot', 'Angebot')->fields(
+            $titel(),
+            Custom::make('gilt', 'Gilt')->of('zeitraum')->required(),
+        ),
+        // Rich text with every node, mark and Embed.
+        Template::make('artikel', 'Artikel')->fields(
+            $titel(),
+            RichText::make('text', 'Text')->required()
+                ->marks('bold', 'italic', 'link')->nodes('paragraph', 'heading', 'bulletList', 'orderedList')->headingLevels(2, 3)
+                ->embeds('hinweis', 'bild', 'knopf', 'download'),
         ),
     );
