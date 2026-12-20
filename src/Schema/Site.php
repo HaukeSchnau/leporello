@@ -13,6 +13,15 @@ final class Site
     /** @var list<string> */
     private array $languages = [];
 
+    /** @var array<string, Tone> */
+    private array $tones = [];
+
+    /** @var array<string, SectionType> */
+    private array $kit = [];
+
+    /** @var array<string, Embed> */
+    private array $embeds = [];
+
     /** @var list<Template> */
     private array $templates = [];
 
@@ -27,6 +36,37 @@ final class Site
     public function languages(string $source, string ...$translations): self
     {
         $this->languages = [$source, ...array_values($translations)];
+
+        return $this;
+    }
+
+    public function tones(Tone ...$tones): self
+    {
+        $this->tones = [];
+        foreach ($tones as $tone) {
+            $this->tones[$tone->name] = $tone;
+        }
+
+        return $this;
+    }
+
+    /** The Section types a page body may be built from. */
+    public function kit(SectionType ...$types): self
+    {
+        $this->kit = [];
+        foreach ($types as $type) {
+            $this->kit[$type->name] = $type;
+        }
+
+        return $this;
+    }
+
+    public function embeds(Embed ...$embeds): self
+    {
+        $this->embeds = [];
+        foreach ($embeds as $embed) {
+            $this->embeds[$embed->name] = $embed;
+        }
 
         return $this;
     }
@@ -49,6 +89,16 @@ final class Site
         return null;
     }
 
+    public function sectionType(string $name): SectionType
+    {
+        return $this->kit[$name] ?? throw new SchemaError("The Kit has no Section type $name.");
+    }
+
+    public function embed(string $name): Embed
+    {
+        return $this->embeds[$name] ?? throw new SchemaError("The Schema declares no Embed $name.");
+    }
+
     public function sourceLanguage(): string
     {
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');
@@ -61,14 +111,64 @@ final class Site
         foreach ($this->templates as $template) {
             $templates[$template->name] = $template->toDump();
         }
-
-        return [
+        $dump = [
             'format' => self::DUMP_FORMAT,
             'sourceLanguage' => $this->sourceLanguage(),
             'languages' => $this->languages,
-            'tones' => new \stdClass(),
-            'sectionTypes' => new \stdClass(),
+            'tones' => (object) array_map(static fn (Tone $tone) => $tone->toDump(), $this->tones),
+            'sectionTypes' => (object) array_map(static fn (SectionType $type) => $type->toDump(), $this->kit),
+            'embeds' => (object) array_map(static fn (Embed $embed) => $embed->toDump(), $this->embeds),
             'templates' => (object) $templates,
         ];
+        $this->checkReferences($dump);
+
+        return $dump;
+    }
+
+    /**
+     * Every Tone, Section type and Embed that the dump names is declared.
+     *
+     * @param array<string, mixed> $dump
+     */
+    private function checkReferences(array $dump): void
+    {
+        foreach ((array) $dump['sectionTypes'] as $name => $type) {
+            foreach (is_array($type) && is_array($type['tones'] ?? null) ? $type['tones'] : [] as $tone) {
+                if (is_string($tone) && !isset($this->tones[$tone])) {
+                    throw new SchemaError("Section type $name accepts the Tone $tone, which the Site does not declare.");
+                }
+            }
+        }
+        foreach (['templates', 'sectionTypes', 'embeds'] as $kind) {
+            foreach ((array) $dump[$kind] as $owner) {
+                $this->checkFieldReferences(is_array($owner) && is_array($owner['fields'] ?? null) ? $owner['fields'] : []);
+            }
+        }
+    }
+
+    /** @param array<mixed> $fields field entries of the dump */
+    private function checkFieldReferences(array $fields): void
+    {
+        foreach ($fields as $field) {
+            if (!is_array($field)) {
+                continue;
+            }
+            foreach (is_array($field['allow'] ?? null) ? $field['allow'] : [] as $type) {
+                if (is_string($type) && !isset($this->kit[$type])) {
+                    throw new SchemaError("The sections Field {$this->show($field['name'] ?? null)} allows the Section type $type, which the Kit does not have.");
+                }
+            }
+            foreach (is_array($field['embeds'] ?? null) ? $field['embeds'] : [] as $embed) {
+                if (is_string($embed) && !isset($this->embeds[$embed])) {
+                    throw new SchemaError("The rich text Field {$this->show($field['name'] ?? null)} allows the Embed $embed, which the Schema does not declare.");
+                }
+            }
+            $this->checkFieldReferences(is_array($field['fields'] ?? null) ? $field['fields'] : []);
+        }
+    }
+
+    private function show(mixed $name): string
+    {
+        return is_string($name) ? $name : '?';
     }
 }

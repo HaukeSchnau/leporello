@@ -65,7 +65,7 @@ final readonly class Check
         if ($template === null) {
             return [...$problems, ['file' => $file, 'page' => $page->id, 'message' => "uses the Template $page->template, which the Schema does not declare"]];
         }
-        foreach ($template->pageProblems($page->fields(), $found) as $problem) {
+        foreach ($template->pageProblems((object) $page->fields(), $this->schema, $found) as $problem) {
             $problems[] = ['file' => $file, 'page' => $page->id] + $problem;
         }
 

@@ -24,17 +24,20 @@ final class Pages
         return self::read($this->path($id));
     }
 
-    /** The value a Field change addresses on its Page now. */
-    public function value(FieldChange $change, string $sourceLanguage): mixed
+    /**
+     * The value a Field change addresses on its Page now, and whether it is there at all: a Field
+     * inside a Section that is gone is not.
+     *
+     * @return array{bool, mixed}
+     */
+    public function value(FieldChange $change, string $sourceLanguage): array
     {
         if ($change->lang !== null && $change->lang !== $sourceLanguage) {
             throw new ContentError("{$change->page} {$change->field}: Translations ({$change->lang}) are not built yet.");
         }
-        if (str_contains($change->field, '/') || str_starts_with($change->field, '$')) {
-            throw new ContentError("{$change->page} {$change->field}: only top-level Field paths are built yet.");
-        }
+        $path = FieldPath::parse($change->field);
 
-        return $this->get($change->page)->field($change->field);
+        return $path->read($this->get($change->page)->field($path->field));
     }
 
     /** The path of a Page's page.json. */

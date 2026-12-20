@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\Content\FieldPath;
 use Leporello\Content\Pages;
 use Leporello\Json;
 
 /**
- * Hand edits to `page.json`: every Field whose current value differs from the `after` of the newest
- * log entry that touched it. A Field no log entry touched has nothing to differ from.
+ * Hand edits to `page.json`: every Field path whose current value differs from what the log says it
+ * holds. That is the `after` of the newest log entry that touched the path, carried forward through
+ * later changes inside it. A later change that replaces it, such as removing its Section, ends what the
+ * log says about it. A path no log entry touched has nothing to differ from.
  *
  * @phpstan-type Finding array{path: string, page: string, field: string, lang: string, now: mixed, after: mixed, seq: int, id: string}
  */
@@ -27,28 +30,40 @@ final readonly class Drift
         $this->log = new ChangeLog("$content/.changes/log", $files);
     }
 
-    /** @return list<Finding> in the order the log first touched each Field */
+    /** @return list<Finding> in the order the log first touched each Field path, since it last replaced it */
     public function find(): array
     {
-        $newest = [];
+        /** @var array<string, array{int, string, string, FieldChange, FieldPath, mixed}> $expected seq, Change set ID, lang, the change, its path and the value the log says it holds */
+        $expected = [];
         foreach ($this->log->entries() as [$seq, $id, $changes]) {
-            foreach ($changes as $change) {
+            foreach (ChangeSet::inApplyOrder($changes) as [$path, $change]) {
                 $lang = $change->lang ?? $this->sourceLanguage;
-                $newest["$change->page\0$change->field\0$lang"] = [$seq, $id, $lang, $change];
+                $scope = "$change->page\0$lang\0";
+                foreach ($expected as $key => [, , , , $earlierPath, $value]) {
+                    if (!str_starts_with($key, $scope) || $earlierPath->path === $path->path) {
+                        continue;
+                    }
+                    if ($path->contains($earlierPath->path)) {
+                        unset($expected[$key]);
+                    } elseif ($earlierPath->dependsOn($path)) {
+                        $expected[$key][5] = $earlierPath->read($path->write($earlierPath->seed($value), $change->after))[1];
+                    }
+                }
+                $expected[$scope . $change->field] = [$seq, $id, $lang, $change, $path, $change->after];
             }
         }
 
         $drift = [];
-        foreach ($newest as [$seq, $id, $lang, $change]) {
-            $now = $this->pages->value($change, $this->sourceLanguage);
-            if (!Json::equal($now, $change->after)) {
+        foreach ($expected as [$seq, $id, $lang, $change, , $after]) {
+            [$there, $now] = $this->pages->value($change, $this->sourceLanguage);
+            if (!$there || !Json::equal($now, $after)) {
                 $drift[] = [
                     'path' => 'content' . substr($this->pages->path($change->page), strlen($this->content)),
                     'page' => $change->page,
                     'field' => $change->field,
                     'lang' => $lang,
                     'now' => $now,
-                    'after' => $change->after,
+                    'after' => $after,
                     'seq' => $seq,
                     'id' => $id,
                 ];

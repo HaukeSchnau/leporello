@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
+use Leporello\Content\Ids;
+
 /**
  * A ProseMirror document limited to the nodes, marks and heading levels the Field allows. Only the
- * fixed node and mark types below exist, and a link mark carries nothing but `href`.
+ * fixed node and mark types below exist, and a link mark carries nothing but `href`. The Embeds it
+ * allows sit between the document's blocks as `embed` nodes (see Embed).
+ *
+ * @phpstan-import-type Problem from Field
  */
 final class RichText extends Field
 {
@@ -22,6 +27,8 @@ final class RichText extends Field
     private array $nodes = ['paragraph'];
     /** @var list<int> */
     private array $headingLevels = [];
+    /** @var list<string> */
+    private array $embeds = [];
     private ?int $maxLength = null;
 
     public function marks(string ...$marks): static
@@ -50,6 +57,14 @@ final class RichText extends Field
         return $this;
     }
 
+    /** The names of the Site's Embeds this Field may hold. */
+    public function embeds(string ...$embeds): static
+    {
+        $this->embeds = array_values($embeds);
+
+        return $this;
+    }
+
     /** In characters of text, not counting markup. */
     public function maxLength(int $characters): static
     {
@@ -73,19 +88,51 @@ final class RichText extends Field
         return ($this->marks === [] ? [] : ['marks' => $this->marks])
             + ['nodes' => $this->nodes]
             + ($headings ? ['headingLevels' => $this->headingLevels] : [])
+            + ($this->embeds === [] ? [] : ['embeds' => $this->embeds])
             + ($this->maxLength === null ? [] : ['maxLength' => $this->maxLength]);
     }
 
-    protected function valueProblems(mixed $value): array
+    protected function problemsAt(string $path, mixed $value, Site $site): array
     {
         if (!$value instanceof \stdClass || ($value->type ?? null) !== 'doc' || !is_array($value->content ?? null) || !self::only($value, ['type', 'content'])) {
-            return ['must be a rich text document: {"type": "doc", "content": [...]}'];
+            return self::at($path, ['must be a rich text document: {"type": "doc", "content": [...]}']);
         }
         $problems = [];
         $length = 0;
-        $this->blocks($value->content, 'content', $this->nodes, $problems, $length);
+        $embeds = [];
+        $this->blocks($value->content, 'content', [...$this->nodes, ...($this->embeds === [] ? [] : ['embed'])], $problems, $length, $embeds);
         if ($this->maxLength !== null && $length > $this->maxLength) {
             $problems[] = "at most {$this->maxLength} characters, got $length";
+        }
+
+        return [...self::at($path, $problems), ...$this->embedProblems($embeds, $path, $site)];
+    }
+
+    /**
+     * @param list<array{string, \stdClass}> $embeds each `embed` node and where it sits
+     * @return list<Problem>
+     */
+    private function embedProblems(array $embeds, string $path, Site $site): array
+    {
+        $problems = [];
+        $seen = [];
+        foreach ($embeds as [$here, $node]) {
+            $attrs = $node->attrs ?? null;
+            $id = $attrs instanceof \stdClass ? $attrs->id ?? null : null;
+            $type = $attrs instanceof \stdClass ? $attrs->type ?? null : null;
+            if (!$attrs instanceof \stdClass || !self::only($node, ['type', 'attrs'])) {
+                $problems[] = ['field' => $path, 'message' => "$here: an embed node has only attrs: {\"id\", \"type\", \"fields\"}"];
+            } elseif (!Ids::is('em', $id)) {
+                $problems[] = ['field' => $path, 'message' => "$here: an Embed needs an id, em_ and a ULID, got " . self::show($id)];
+            } elseif (isset($seen[$id])) {
+                $problems[] = ['field' => "$path/$id", 'message' => 'is the ID of two Embeds; each needs its own'];
+            } elseif (!in_array($type, $this->embeds, true)) {
+                $seen[$id] = true;
+                $problems[] = ['field' => "$path/$id", 'message' => self::show($type) . " is not allowed in $this->name; allowed: " . implode(', ', $this->embeds)];
+            } else {
+                $seen[$id] = true;
+                array_push($problems, ...$site->embed($type)->problems($attrs, "$path/$id", $site));
+            }
         }
 
         return $problems;
@@ -95,8 +142,9 @@ final class RichText extends Field
      * @param array<mixed> $blocks
      * @param list<string> $allowed
      * @param list<string> $problems
+     * @param list<array{string, \stdClass}> $embeds the `embed` nodes found, for the caller to check
      */
-    private function blocks(array $blocks, string $at, array $allowed, array &$problems, int &$length): void
+    private function blocks(array $blocks, string $at, array $allowed, array &$problems, int &$length, array &$embeds): void
     {
         foreach (array_values($blocks) as $i => $node) {
             $here = "{$at}[$i]";
@@ -105,6 +153,8 @@ final class RichText extends Field
                 $problems[] = "$here: must be a node with a type";
             } elseif (!in_array($type, $allowed, true)) {
                 $problems[] = "$here: $type is not allowed here; allowed: " . implode(', ', $allowed);
+            } elseif ($type === 'embed') {
+                $embeds[] = [$here, $node];
             } elseif ($type === 'paragraph') {
                 if ($this->shaped($node, ['type', 'content'], $here, $problems)) {
                     $this->inline($node->content ?? [], "$here.content", $problems, $length);
@@ -119,13 +169,16 @@ final class RichText extends Field
                     $this->inline($node->content ?? [], "$here.content", $problems, $length);
                 }
             } else {
-                $this->list($node, $type, $here, $problems, $length);
+                $this->list($node, $type, $here, $problems, $length, $embeds);
             }
         }
     }
 
-    /** @param list<string> $problems */
-    private function list(\stdClass $list, string $type, string $at, array &$problems, int &$length): void
+    /**
+     * @param list<string> $problems
+     * @param list<array{string, \stdClass}> $embeds
+     */
+    private function list(\stdClass $list, string $type, string $at, array &$problems, int &$length, array &$embeds): void
     {
         $attrs = $list->attrs ?? null;
         if (
@@ -143,7 +196,7 @@ final class RichText extends Field
             if (!$item instanceof \stdClass || ($item->type ?? null) !== 'listItem' || !self::only($item, ['type', 'content']) || !is_array($item->content ?? null)) {
                 $problems[] = "$here: must be a listItem with content";
             } else {
-                $this->blocks($item->content, "$here.content", $nested, $problems, $length);
+                $this->blocks($item->content, "$here.content", $nested, $problems, $length, $embeds);
             }
         }
     }

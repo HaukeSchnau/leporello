@@ -4,9 +4,14 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
+use Leporello\Content\Ids;
+
 /**
  * A named, typed value on a Page or a Section. Each Field type adds its own rules and checks a value
  * against them. An empty value is stored as `null`, which only an optional Field may hold.
+ *
+ * A problem names the Field path it sits at:
+ * @phpstan-type Problem array{field: string, message: string}
  */
 abstract class Field
 {
@@ -47,14 +52,20 @@ abstract class Field
             + $this->rules();
     }
 
-    /** @return list<string> what is wrong with $value, empty when it is valid */
-    final public function problems(mixed $value): array
+    /**
+     * What is wrong with $value, each at its Field path. A Field inside a Section or a list item
+     * has a path below $path, which names items by ID, never by position.
+     *
+     * @param string $path this Field's own path
+     * @return list<Problem> empty when $value is valid
+     */
+    final public function problems(mixed $value, string $path, Site $site): array
     {
         if ($value === null) {
-            return $this->required ? ['is required'] : [];
+            return $this->required ? [['field' => $path, 'message' => 'is required']] : [];
         }
 
-        return $this->valueProblems($value);
+        return $this->problemsAt($path, $value, $site);
     }
 
     abstract protected function type(): string;
@@ -70,8 +81,35 @@ abstract class Field
         return false;
     }
 
-    /** @return list<string> */
-    abstract protected function valueProblems(mixed $value): array;
+    /**
+     * Fields that hold other Fields, such as lists, sections and rich text with Embeds, check those
+     * at their own paths.
+     *
+     * @return list<Problem>
+     */
+    protected function problemsAt(string $path, mixed $value, Site $site): array
+    {
+        return self::at($path, $this->valueProblems($value));
+    }
+
+    /**
+     * What is wrong with a value that is not `null`. Each type that holds no other Fields overrides it.
+     *
+     * @return list<string>
+     */
+    protected function valueProblems(mixed $value): array
+    {
+        return [];
+    }
+
+    /**
+     * @param list<string> $messages
+     * @return list<Problem>
+     */
+    final protected static function at(string $path, array $messages): array
+    {
+        return array_map(static fn (string $message) => ['field' => $path, 'message' => $message], $messages);
+    }
 
     /** A value as it reads in a problem message. */
     final protected static function show(mixed $value): string
@@ -90,6 +128,49 @@ abstract class Field
         return match (true) {
             !is_string($value) => ['must be a string, got ' . self::show($value)],
             $value === '' => ['is empty; an empty value is stored as null'],
+            default => [],
+        };
+    }
+
+    /**
+     * The objects of a list that each carry their own ID, keyed by it. An object without a valid ID
+     * can only be named by its position, and a second object with an ID already used is a problem
+     * at that ID's path.
+     *
+     * @param list<mixed> $list
+     * @param string $prefix the ID prefix: `se` or `it`
+     * @return array{array<string, \stdClass>, list<Problem>}
+     */
+    final protected static function byId(array $list, string $prefix, string $kind, string $path): array
+    {
+        $byId = [];
+        $problems = [];
+        foreach ($list as $i => $object) {
+            $id = $object instanceof \stdClass ? $object->id ?? null : null;
+            if (!$object instanceof \stdClass) {
+                $problems[] = ['field' => $path, 'message' => "[$i]: must be a $kind, got " . self::show($object)];
+            } elseif (!Ids::is($prefix, $id)) {
+                $problems[] = ['field' => $path, 'message' => "[$i]: a $kind needs an id, {$prefix}_ and a ULID, got " . self::show($id)];
+            } elseif (isset($byId[$id])) {
+                $problems[] = ['field' => "$path/$id", 'message' => "is the ID of two {$kind}s; each needs its own"];
+            } else {
+                $byId[$id] = $object;
+            }
+        }
+
+        return [$byId, $problems];
+    }
+
+    /**
+     * A non-empty list, or the problem with $value. An empty list is never stored: an empty value is `null`.
+     *
+     * @return list<string>
+     */
+    final protected static function listProblems(mixed $value, string $of): array
+    {
+        return match (true) {
+            !is_array($value) || !array_is_list($value) => ["must be a list of $of, got " . self::show($value)],
+            $value === [] => ['is empty; an empty value is stored as null'],
             default => [],
         };
     }
