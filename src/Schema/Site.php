@@ -32,6 +32,8 @@ final class Site
     /** @var list<string> */
     private array $hosts = [];
 
+    private string $zone = 'UTC';
+
     /** @var list<Tone> */
     private array $tones = [];
 
@@ -69,6 +71,17 @@ final class Site
     public function hosts(string $host, string ...$aliases): self
     {
         $this->hosts = [$host, ...array_values($aliases)];
+
+        return $this;
+    }
+
+    /**
+     * The Site's time zone by IANA name, such as `Europe/Berlin`. Templates write dates and times
+     * on the wall clock of this zone, and Leporello turns them into UTC instants. UTC if unset.
+     */
+    public function zone(string $name): self
+    {
+        $this->zone = $name;
 
         return $this;
     }
@@ -155,6 +168,11 @@ final class Site
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');
     }
 
+    public function timeZone(): \DateTimeZone
+    {
+        return new \DateTimeZone($this->zone);
+    }
+
     /** @return list<string> the languages that hold Translations */
     public function translationLanguages(): array
     {
@@ -181,6 +199,9 @@ final class Site
             if (preg_match(self::HOST, $host) !== 1) {
                 $problems[] = ['path' => 'hosts', 'message' => "the host $host must be a lower-case host name without a scheme or port"];
             }
+        }
+        if (!in_array($this->zone, \DateTimeZone::listIdentifiers(), true) && $this->zone !== 'UTC') {
+            $problems[] = ['path' => 'zone', 'message' => "the zone $this->zone is not an IANA time zone name such as Europe/Berlin"];
         }
         $kinds = [
             ['tones', 'Tone', $this->tones], ['sectionTypes', 'Section type', $this->kit], ['embeds', 'Embed', $this->embeds],

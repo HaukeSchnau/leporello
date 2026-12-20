@@ -141,10 +141,13 @@ trait Webspace
         return $address;
     }
 
-    /** @param list<string> $command */
-    private function spawn(array $command, string $log): void
+    /**
+     * @param list<string> $command
+     * @param array<string, string> $env added to this process's environment
+     */
+    private function spawn(array $command, string $log, array $env = []): void
     {
-        $server = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes);
+        $server = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, null, $env === [] ? null : $env + getenv());
         Assert::assertIsResource($server);
         $this->servers[] = $server;
     }
