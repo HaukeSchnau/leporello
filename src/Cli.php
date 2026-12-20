@@ -77,8 +77,9 @@ final class Cli
     }
 
     /**
-     * Builds the dump, then lists each kind of problem under its own key. The command fails when
-     * any list is non-empty, and a kind that could not be checked is left out.
+     * Builds the dump, then lists each kind of problem under its own key, and the Stale translations
+     * last. The command fails when any list of problems is non-empty, and a kind that could not be
+     * checked is left out.
      *
      * @return array{int, array<string, list<mixed>>}
      */
@@ -86,7 +87,8 @@ final class Cli
     {
         $schema = $site->schema();
         self::build($site, $schema);
-        $problems = ['content' => (new Check($site->content, $schema))()];
+        [$content, $stale] = (new Check($site->content, $schema))();
+        $problems = ['content' => $content];
         try {
             $problems['drift'] = (new Drift($site->content, $schema->sourceLanguage()))->find();
         } catch (ContentError $e) {
@@ -97,8 +99,10 @@ final class Cli
             }
         }
         $problems['clockReads'] = ClockReads::in($site->code);
+        $exitCode = array_filter($problems) === [] ? 0 : 1;
 
-        return [array_filter($problems) === [] ? 0 : 1, $problems];
+        // A Stale translation is work to do, not a problem, so it leaves the exit code alone.
+        return [$exitCode, $problems + ['stale' => $stale]];
     }
 
     /** @return array{int, array<string, mixed>} */

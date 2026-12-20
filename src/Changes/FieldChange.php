@@ -34,6 +34,21 @@ final readonly class FieldChange
         return new self($change->page, $change->field, $lang, $change->before, $change->after);
     }
 
+    /**
+     * Whether this change addresses a Translation in `translations.<lang>` rather than a source-language
+     * value in `fields`. Its `before` and `after` are then the whole `{value, source}`, or `null` for none.
+     */
+    public function translates(string $sourceLanguage): bool
+    {
+        return $this->lang !== null && $this->lang !== $sourceLanguage;
+    }
+
+    /** The same change with another `after`. */
+    public function withAfter(mixed $after): self
+    {
+        return new self($this->page, $this->field, $this->lang, $this->before, $after);
+    }
+
     /** @return array<string, mixed> */
     public function toJson(): array
     {

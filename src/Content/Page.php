@@ -81,6 +81,45 @@ final readonly class Page
         return new self($this->format, $this->id, $this->template, $this->status, $fields, $this->translations);
     }
 
+    /** @return array<string, mixed> each language's Translations, as stored, by language */
+    public function translations(): array
+    {
+        $translations = [];
+        foreach (get_object_vars($this->translations ?? new \stdClass()) as $lang => $byPath) {
+            $translations[(string) $lang] = $byPath;
+        }
+
+        return $translations;
+    }
+
+    /** The Translation at a Field path, `null` when there is none. */
+    public function translation(string $lang, string $path): mixed
+    {
+        $byPath = $this->translations->{$lang} ?? null;
+
+        return $byPath instanceof \stdClass ? $byPath->{$path} ?? null : null;
+    }
+
+    /** A Translation set at the end of its language, or removed by `null`. An empty language and block go. */
+    public function withTranslation(string $lang, string $path, mixed $translation): self
+    {
+        $translations = $this->translations === null ? new \stdClass() : clone $this->translations;
+        $byPath = $translations->{$lang} ?? null;
+        $byPath = $byPath instanceof \stdClass ? clone $byPath : new \stdClass();
+        if ($translation === null) {
+            unset($byPath->{$path});
+        } else {
+            $byPath->{$path} = $translation;
+        }
+        if (get_object_vars($byPath) === []) {
+            unset($translations->{$lang});
+        } else {
+            $translations->{$lang} = $byPath;
+        }
+
+        return new self($this->format, $this->id, $this->template, $this->status, $this->fields, get_object_vars($translations) === [] ? null : $translations);
+    }
+
     public function toJson(): string
     {
         $page = [
