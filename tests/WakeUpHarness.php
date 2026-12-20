@@ -31,6 +31,10 @@ trait WakeUpHarness
         if ($faketime === false || !is_file($faketime)) {
             Assert::markTestSkipped('Set LEPORELLO_TEST_FAKETIME to libfaketime\'s libfaketimeMT.so.1.');
         }
+        if ($zone !== 'UTC') {
+            // glibc runs a process in UTC when it finds no file for its TZ, and says nothing.
+            Assert::assertFileExists((getenv('TZDIR') ?: '/usr/share/zoneinfo') . "/$zone", "The servers could not run in $zone: set TZDIR to a zoneinfo folder.");
+        }
         mkdir($this->clockFolder());
         $this->clockAt('2027-12-19T12:00:00Z');
 

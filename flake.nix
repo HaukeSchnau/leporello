@@ -138,6 +138,8 @@
             export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
             export LEPORELLO_TEST_NGINX=${pkgs.nginx}/bin/nginx
             export LEPORELLO_TEST_FAKETIME=${pkgs.libfaketime}/lib/libfaketimeMT.so.1
+            # The sandbox has no zoneinfo, and without it glibc runs Apache in UTC whatever TZ says.
+            export TZDIR=${pkgs.tzdata}/share/zoneinfo
             php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped
           '';
           stemmers-generated = stemmers.check src;
