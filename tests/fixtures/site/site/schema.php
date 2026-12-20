@@ -68,6 +68,18 @@ return Site::make()
             Text::make('text', 'Text')->required(),
             Link::make('ziel', 'Mehr dazu'),
         ),
+        Embed::make('bild', 'Bild')->fields(
+            Image::make('bild', 'Bild')->required(),
+            Text::make('alt', 'Alternativtext')->required(),
+        ),
+        Embed::make('knopf', 'Knopf')->fields(
+            Text::make('text', 'Beschriftung')->required(),
+            Link::make('ziel', 'Führt zu')->required(),
+        ),
+        Embed::make('download', 'Download')->fields(
+            Text::make('text', 'Beschriftung')->required(),
+            Link::make('datei', 'Datei')->required(),
+        ),
     )
     ->templates(
         Template::make('seite', 'Seite')->fields(
@@ -95,5 +107,12 @@ return Site::make()
         Template::make('abschnitte', 'Seite mit Abschnitten')->fields(
             $titel(),
             Sections::make('inhalt', 'Inhalt')->required()->allow('hero', 'oeffnungszeiten', 'text'),
+        ),
+        // Rich text with every node, mark and Embed.
+        Template::make('artikel', 'Artikel')->fields(
+            $titel(),
+            RichText::make('text', 'Text')->required()
+                ->marks('bold', 'italic', 'link')->nodes('paragraph', 'heading', 'bulletList', 'orderedList')->headingLevels(2, 3)
+                ->embeds('hinweis', 'bild', 'knopf', 'download'),
         ),
     );
