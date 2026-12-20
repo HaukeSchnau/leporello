@@ -6,14 +6,16 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\FieldPath;
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Json;
 
 /**
  * Hand edits to `page.json`: every Field path whose current value differs from what the log says it
  * holds. That is the `after` of the newest log entry that touched the path, carried forward through
- * later changes inside it. A later change that replaces it, such as removing its Section, ends what the
- * log says about it. A path no log entry touched has nothing to differ from.
+ * later changes inside it, and a whole Page from `$page` carries every later Field change and
+ * Translation. A later change that replaces a path, such as removing its Section, ends what the log
+ * says about it. A path no log entry touched has nothing to differ from.
  *
  * @phpstan-type Finding array{path: ?string, page: string, field: string, lang: string, now: mixed, after: mixed, seq: int, id: string}
  * What the log says about one path: seq, Change set ID, lang, the change, its Field path (none for
@@ -67,6 +69,17 @@ final readonly class Drift
                     }
                 }
                 $expected[$scope . $change->field] = [$seq, $id, $lang, $change, $path, $change->after];
+                $page = $scope . '$page';
+                if ($lang === $this->sourceLanguage && ($expected[$page][5] ?? null) instanceof \stdClass) {
+                    $expected[$page][5] = self::withField($expected[$page][5], $path, $change->after);
+                }
+            }
+            // Publish applies Translations after the source Fields, whatever order the set lists them in.
+            foreach ($changes as $change) {
+                $page = "$change->page\0$this->sourceLanguage\0\$page";
+                if ($change->lang !== null && $change->translates($this->sourceLanguage) && ($expected[$page][5] ?? null) instanceof \stdClass) {
+                    $expected[$page][5] = Json::decode(Page::fromDecoded($expected[$page][5], "$change->page \$page")->withTranslation($change->lang, $change->field, $change->after)->toJson());
+                }
             }
         }
 
@@ -93,6 +106,16 @@ final readonly class Drift
         }
 
         return $drift;
+    }
+
+    /** The whole Page a `$page` change left, as a later Field change leaves it. */
+    private static function withField(\stdClass $page, FieldPath $path, mixed $after): \stdClass
+    {
+        $page = clone $page;
+        $page->fields = $page->fields instanceof \stdClass ? clone $page->fields : new \stdClass();
+        $page->fields->{$path->field} = $path->write($page->fields->{$path->field} ?? null, $after);
+
+        return $page;
     }
 
     /**

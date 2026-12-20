@@ -90,18 +90,36 @@ final class Json
         return json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
     }
 
-    /** Values compare as decoded JSON with strict equality. */
+    /**
+     * Values compare as decoded JSON with strict equality. An object's keys may sit in any order, a
+     * list's items may not, and an object never equals a list, not even `{}` and `[]`.
+     */
     public static function equal(mixed $a, mixed $b): bool
     {
-        return self::plain($a) === self::plain($b);
-    }
+        if ($a instanceof \stdClass && $b instanceof \stdClass) {
+            $a = get_object_vars($a);
+            $b = get_object_vars($b);
+            foreach ($a as $key => $value) {
+                if (!array_key_exists($key, $b) || !self::equal($value, $b[$key])) {
+                    return false;
+                }
+            }
 
-    private static function plain(mixed $value): mixed
-    {
-        if ($value instanceof \stdClass) {
-            $value = get_object_vars($value);
+            return count($a) === count($b);
+        }
+        if (is_array($a) && is_array($b)) {
+            if (array_keys($a) !== array_keys($b)) {
+                return false;
+            }
+            foreach ($a as $key => $value) {
+                if (!self::equal($value, $b[$key])) {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
-        return is_array($value) ? array_map(self::plain(...), $value) : $value;
+        return $a === $b;
     }
 }
