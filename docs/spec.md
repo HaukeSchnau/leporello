@@ -491,7 +491,11 @@ From fu-1a6b7373:
 - **Menu:** `$menu` lists listed top-level Pages, home first, in folder order until a ticket adds an order, labelled by their `title` Field. The English menu lists only Pages that exist in English.
 - **Links in English text** lead to the target's English URL, or to its German one when the target has no English.
 - **Reserved paths:** no Page sits at a top-level `content`, `storage`, `media`, `cache`, `pointers`, `releases`, `panel` or a language code, nor under `home/`. Publish refuses a move there, `check` reports a Page there, and no URL serves one. The home Page has only `/`, so `/home/` is a 404.
-- **Slug changes:** the old URL gets a 301 automatically, built from the Change log. Two sibling Pages with the same English slug are refused by Publish and reported by `check` (#21).
+- **Slug changes and moves:** the old URL gets a 301 automatically, straight to the newest URL, built by walking the Change log back from the current `content/`. The table is derived and kept in `cache/.redirects` with the seq it was built at. Children of a moved Page redirect too, in every language. A live Page at an old URL wins.
+  - A deleted Page's old URLs answer 410 Gone, so search engines drop them. A URL that never existed is a 404.
+  - After an English Translation is removed, the old English URL answers 302 to the German page, by the missing-Translation rule.
+  - A Page that is now a draft gets no redirect, so nothing points visitors at a draft.
+  - Two sibling Pages with the same English slug are refused by Publish and reported by `check`.
 - **Search engines:** hreflang only between pages that exist in both languages, printed by `$page->hreflang()` as absolute links. `/sitemap.xml` lists every live URL, listed and unlisted, in every language the Page exists in. The origin for both is `https://` plus the first allowed host, until hosts move into the config file.
 - **Static Export:** redirects are written as `.htaccess` rules, with a meta-refresh fallback for hosts without `.htaccess`.
 

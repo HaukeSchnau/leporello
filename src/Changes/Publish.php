@@ -12,6 +12,7 @@ use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
@@ -45,7 +46,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -263,7 +264,7 @@ final readonly class Publish
         if ($changeSet->reverts() === null) {
             $changeSet = $changeSet->withChanges($this->stamped($changeSet->changes));
         }
-        $problems = $this->valueProblems($changeSet->changes);
+        $problems = [...$this->valueProblems($changeSet->changes), ...UrlState::of($this->content, $this->schema)->clashesAfter($changeSet->changes)];
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
