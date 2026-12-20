@@ -66,11 +66,13 @@ trait Webspace
 
     /**
      * @param array<string, string> $headers
+     * @param string $from the loopback address the request comes from, such as `127.0.0.2`
      * @return array{status: int, headers: array<string, string>, body: string} header names in lower case
      */
-    private function request(string $method, string $path, array $headers = [], string $body = ''): array
+    private function request(string $method, string $path, array $headers = [], string $body = '', string $from = '127.0.0.1'): array
     {
-        $socket = stream_socket_client("tcp://$this->address", $errorCode, $error, 5);
+        $context = stream_context_create(['socket' => ['bindto' => "$from:0"]]);
+        $socket = stream_socket_client("tcp://$this->address", $errorCode, $error, 5, STREAM_CLIENT_CONNECT, $context);
         Assert::assertIsResource($socket, "Could not connect to the test server: $error");
         stream_set_timeout($socket, 10);
 
