@@ -75,7 +75,7 @@ final class RenderTest extends TestCase
     public function testADraftIsNotFound(): void
     {
         $page = $this->read('content/home/page.json');
-        file_put_contents("$this->site/content/home/page.json", str_replace('"status": "published"', '"status": "draft"', $page));
+        file_put_contents("$this->site/content/home/page.json", str_replace('"status": "listed"', '"status": "draft"', $page));
 
         self::assertSame(404, $this->get('/')['status']);
     }

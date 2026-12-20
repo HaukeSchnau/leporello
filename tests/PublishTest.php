@@ -43,7 +43,7 @@ final class PublishTest extends TestCase
                 "format": 1,
                 "id": "pg_01JFQ9H0ME0000000000000000",
                 "template": "seite",
-                "status": "published",
+                "status": "listed",
                 "fields": {
                     "title": "Backstube Möwe – Brot/Kuchen"
                 }

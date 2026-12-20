@@ -82,8 +82,8 @@ final readonly class ChangeSet
     }
 
     /**
-     * Changes with their paths, in the order they apply: see FieldPath::rank(). The order they are
-     * listed in never matters.
+     * The Field changes, without `$page` and `$path`, with their paths, in the order they apply: see
+     * FieldPath::rank(). The order they are listed in never matters.
      *
      * @param list<FieldChange> $changes
      * @return list<array{FieldPath, FieldChange}>
@@ -91,13 +91,18 @@ final readonly class ChangeSet
      */
     public static function inApplyOrder(array $changes): array
     {
-        $paths = array_map(static fn (FieldChange $change) => [FieldPath::parse($change->field), $change], $changes);
+        $paths = [];
+        foreach ($changes as $change) {
+            if ($change->field !== '$page' && $change->field !== '$path') {
+                $paths[] = [FieldPath::parse($change->field), $change];
+            }
+        }
         usort($paths, static fn (array $a, array $b) => $a[0]->rank() <=> $b[0]->rank());
 
         return $paths;
     }
 
-    /** @param list<array{page: string, field: string, now: mixed}> $conflicts */
+    /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
         return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $conflicts);
