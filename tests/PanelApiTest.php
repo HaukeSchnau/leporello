@@ -1,0 +1,513 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/** Seam 2: the panel's JSON API reads Pages and the dump and keeps each editor's editing Change set. */
+final class PanelApiTest extends TestCase
+{
+    use FirstAdmin;
+    use Webspace {
+        setUp as private setUpWebspace;
+    }
+
+    private const string EMAIL = 'anna@backstube-moewe.test';
+    private const string PASSWORD = 'Sauerteig seit 1987';
+    private const string KURS = 'pg_01JFQ9BR0T0000000000000000';
+    private const string BACKSTUBE = 'pg_01JFQ9ABSCHN1TTE0000000000';
+
+    private string $accountId;
+
+    /** @var array{cookie: string, csrf: string} */
+    private array $anna;
+
+    protected function setUp(): void
+    {
+        $this->setUpWebspace();
+        $this->accountId = $this->createFirstAdmin(self::EMAIL, self::PASSWORD);
+        $this->anna = $this->logIn();
+    }
+
+    public function testAnEditorReadsAPageWithItsFields(): void
+    {
+        $response = $this->api('GET', 'pages/' . self::KURS);
+
+        self::assertSame(200, $response['status'], $response['body']);
+        self::assertSame('no-store', $response['headers']['cache-control']);
+        $body = self::decode($response['body']);
+        self::assertSame('termine/brotbackkurs', $body['path']);
+        self::assertSame(self::decode($this->read('content/termine/brotbackkurs/page.json')), $body['page']);
+        self::assertNull($body['changeSet'], 'Nothing is being edited yet.');
+    }
+
+    public function testAnEditorReadsTheSchemaDump(): void
+    {
+        self::assertSame(0, $this->leporello(['build'])[0]);
+
+        $response = $this->api('GET', 'schema');
+
+        self::assertSame(200, $response['status'], $response['body']);
+        self::assertSame(self::decode($this->read('releases/test/build/schema.json')), self::decode($response['body']));
+    }
+
+    public function testAnEditorListsThePages(): void
+    {
+        $response = $this->api('GET', 'pages');
+
+        self::assertSame(200, $response['status'], $response['body']);
+        $pages = self::decode($response['body'])['pages'];
+        self::assertIsArray($pages);
+        self::assertContains(
+            ['id' => self::KURS, 'path' => 'termine/brotbackkurs', 'template' => 'termin', 'status' => 'listed', 'title' => 'Brotbackkurs'],
+            $pages,
+        );
+        self::assertCount(5, $pages);
+    }
+
+    public function testAnAutosaveWritesTheEditorsEditingChangeSetWithRev(): void
+    {
+        $first = $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);
+
+        self::assertSame(200, $first['status'], $first['body']);
+        $set = self::changeSet($first);
+        self::assertSame(1, $set['rev']);
+        self::assertSame(0, $set['baseSeq']);
+        self::assertSame([['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen']], $set['changes']);
+        self::assertSame([], $set['moved']);
+        $file = $this->pendingFile();
+        self::assertSame('content/.changes/pending/' . self::string($set['id']) . '.json', $file);
+        $onDisk = self::decode($this->read(self::string($file)));
+        self::assertSame(['id', 'status', 'rev', 'baseSeq', 'format', 'author', 'createdAt', 'changes'], array_keys($onDisk));
+        self::assertSame(['editing', 1, 0, 1, "user:$this->accountId"], [$onDisk['status'], $onDisk['rev'], $onDisk['baseSeq'], $onDisk['format'], $onDisk['author']]);
+        self::assertSame([['page' => self::KURS, 'field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen']], $onDisk['changes']);
+        self::assertStringContainsString('"title": "Brotbackkurs",', $this->read('content/termine/brotbackkurs/page.json'), 'An autosave never touches live Content.');
+
+        $second = $this->autosave(self::KURS, 1, ['title' => 'Brotbackkurs im Hafen', 'plaetze' => 10]);
+
+        self::assertSame(200, $second['status'], $second['body']);
+        $set = self::changeSet($second);
+        self::assertSame(2, $set['rev']);
+        self::assertSame([
+            ['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs im Hafen'],
+            ['field' => 'plaetze', 'before' => 12, 'after' => 10],
+        ], $set['changes'], 'A Field keeps the before it entered the set with.');
+        self::assertSame($file, $this->pendingFile(), 'One editing Change set per editor and Page.');
+    }
+
+    public function testTheEditingChangeSetSurvivesAClosedTab(): void
+    {
+        $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);
+
+        $laptop = $this->logIn(from: '127.0.0.2');
+        $set = self::changeSet($this->api('GET', 'pages/' . self::KURS, as: $laptop));
+
+        self::assertSame(1, $set['rev']);
+        self::assertSame([['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen']], $set['changes']);
+        self::assertSame(200, $this->autosave(self::KURS, 1, ['title' => 'Brotbackkurs am Deich'], as: $laptop)['status'], 'The laptop carries on where the phone stopped.');
+    }
+
+    public function testEachPageHasItsOwnEditingChangeSet(): void
+    {
+        $kurs = self::changeSet($this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']));
+        $home = self::changeSet($this->autosave('pg_01JFQ9H0ME0000000000000000', 0, ['title' => 'Backstube Möwe']));
+
+        self::assertNotSame($kurs['id'], $home['id']);
+        self::assertSame(1, $home['rev']);
+    }
+
+    public function testAnAutosaveWithAnOlderRevIsRefused(): void
+    {
+        $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);
+        $this->autosave(self::KURS, 1, ['title' => 'Brotbackkurs im Hafen']);
+        $saved = $this->read(self::string($this->pendingFile()));
+
+        $stale = $this->autosave(self::KURS, 1, ['title' => 'Brotbackkurs vom Handy']);
+        $fresh = $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs aus einem neuen Tab']);
+
+        foreach (['stale' => $stale, 'fresh' => $fresh] as $kind => $response) {
+            self::assertSame(409, $response['status'], $kind);
+            $set = self::changeSet($response);
+            self::assertSame(2, $set['rev'], 'The refused tab gets what to reload.');
+            self::assertSame([['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs im Hafen']], $set['changes']);
+        }
+        self::assertSame($saved, $this->read(self::string($this->pendingFile())), 'A refused autosave writes nothing.');
+    }
+
+    public function testAFieldBackAtItsBeforeDropsOutAndAnEmptySetIsGone(): void
+    {
+        $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen', 'plaetze' => 10]);
+
+        $undone = $this->autosave(self::KURS, 1, ['title' => 'Brotbackkurs', 'plaetze' => 10]);
+
+        self::assertSame([['field' => 'plaetze', 'before' => 12, 'after' => 10]], self::changeSet($undone)['changes']);
+
+        $empty = $this->autosave(self::KURS, 2, ['plaetze' => 12]);
+
+        self::assertSame(200, $empty['status'], $empty['body']);
+        self::assertNull(self::decode($empty['body'])['changeSet']);
+        self::assertNull($this->pendingFile());
+        self::assertSame(200, $this->autosave(self::KURS, 0, ['plaetze' => 11])['status'], 'The next edit starts a new set.');
+    }
+
+    public function testALongArticleAutosaves(): void
+    {
+        $paragraph = ['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => str_repeat('Sauerteig braucht Zeit. ', 40)]]];
+        $article = ['type' => 'doc', 'content' => array_fill(0, 300, $paragraph)];
+        self::assertGreaterThan(300_000, strlen((string) json_encode($article)));
+
+        $saved = $this->autosave(self::BACKSTUBE, 0, ['inhalt/se_01JFQA0TXT0000000000000000/text' => $article]);
+
+        self::assertSame(200, $saved['status'], substr($saved['body'], 0, 500));
+    }
+
+    public function testAWriteThatBreaksTheSchemaIsRefusedWithEveryProblemAndItsPath(): void
+    {
+        $kurs = $this->autosave(self::KURS, 0, [
+            'title' => str_repeat('Brot ', 15),
+            'preis' => 'teuer',
+            'kategorie' => 'workshop',
+            'farbe' => 'rot',
+        ]);
+        $hero = 'inhalt/se_01JFQA0HER0000000000000000/titel';
+        $backstube = $this->autosave(self::BACKSTUBE, 0, [$hero => null, 'inhalt/se_01JFQA0ZTS0000000000000000/$tone' => 'neon']);
+
+        self::assertSame(422, $kurs['status'], $kurs['body']);
+        self::assertEqualsCanonicalizing(['title', 'preis', 'kategorie', 'farbe'], self::problemFields($kurs), $kurs['body']);
+        self::assertSame(422, $backstube['status'], $backstube['body']);
+        self::assertEqualsCanonicalizing([$hero, 'inhalt/se_01JFQA0ZTS0000000000000000/$tone'], self::problemFields($backstube), $backstube['body']);
+        foreach ([$kurs, $backstube] as $response) {
+            foreach ((array) self::decode($response['body'])['problems'] as $problem) {
+                self::assertIsArray($problem);
+                self::assertIsString($problem['message']);
+            }
+        }
+        self::assertNull($this->pendingFile(), 'Nothing is written.');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function badAddresses(): iterable
+    {
+        yield 'a path up' => ['pages/../../storage/setup.json'];
+        yield 'an encoded path up' => ['pages/..%2F..%2Fstorage%2Fsetup.json'];
+        yield 'an encoded slash after an ID' => ['pages/' . self::KURS . '%2F..'];
+        yield 'an encoded dot' => ['pages/%2e%2e'];
+        yield 'a lower-case ID' => ['pages/' . strtolower(self::KURS)];
+        yield 'a slug for an ID' => ['pages/termine'];
+        yield 'a null byte' => ['pages/' . self::KURS . '%00'];
+        yield 'a backslash' => ['pages/..%5C..%5Cstorage'];
+        yield 'an encoded path up outside pages' => ['..%2Fstorage%2Fsetup.json'];
+    }
+
+    #[DataProvider('badAddresses')]
+    public function testAnIdOrSlugOutsideTheStrictPatternIsRefusedBeforeAnyFileAccess(string $address): void
+    {
+        // Without a session too: the address is refused before the session file is looked up.
+        $anonymous = $this->get("/panel/api/$address");
+        $signedIn = $this->api('GET', $address);
+        $write = $this->api('PUT', "$address/change-set", ['rev' => 0, 'changes' => []]);
+
+        foreach (['anonymous' => $anonymous, 'signed in' => $signedIn, 'write' => $write] as $kind => $response) {
+            self::assertSame(400, $response['status'], "$kind: {$response['body']}");
+            self::assertStringNotContainsString('setupSecret', $response['body']);
+        }
+        self::assertSame(401, $this->get('/panel/api/pages/' . self::KURS)['status'], 'A well-formed ID goes on to the session check.');
+        self::assertSame(404, $this->api('GET', 'pages/pg_01JFQ9N0PE0000000000000000')['status']);
+    }
+
+    public function testCorsHeadersAppearOnlyForThePanelsOwnOrigin(): void
+    {
+        $own = 'https://backstube-moewe.test';
+
+        $read = $this->api('GET', 'pages', headers: ['Origin' => $own]);
+        $preflight = $this->request('OPTIONS', '/panel/api/pages/' . self::KURS . '/change-set', ['Origin' => $own, 'Access-Control-Request-Method' => 'PUT', 'Access-Control-Request-Headers' => 'content-type, x-leporello-csrf']);
+
+        self::assertSame(200, $read['status']);
+        self::assertSame($own, $read['headers']['access-control-allow-origin']);
+        self::assertSame('true', $read['headers']['access-control-allow-credentials']);
+        self::assertSame(204, $preflight['status']);
+        self::assertSame($own, $preflight['headers']['access-control-allow-origin']);
+        self::assertStringContainsString('PUT', $preflight['headers']['access-control-allow-methods']);
+        self::assertStringContainsString('X-Leporello-Csrf', $preflight['headers']['access-control-allow-headers']);
+
+        foreach (['https://evil.test', 'http://backstube-moewe.test', 'https://backstube-moewe.test.evil.test', 'https://backstube-moewe.test:8443', 'null', ''] as $origin) {
+            $responses = [
+                $this->api('GET', 'pages', headers: ['Origin' => $origin]),
+                $this->request('OPTIONS', '/panel/api/pages', ['Origin' => $origin, 'Access-Control-Request-Method' => 'PUT']),
+                $this->get('/panel/api/session', ['Origin' => $origin]),
+            ];
+            foreach ($responses as $response) {
+                $cors = array_filter(array_keys($response['headers']), static fn (string $name) => str_starts_with($name, 'access-control-'));
+                self::assertSame([], array_values($cors), "Origin: $origin");
+            }
+        }
+    }
+
+    public function testAfterAnotherPublishMovesTheHeadTheApiReportsWhichOfTheSetsFieldsChanged(): void
+    {
+        $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen', 'plaetze' => 10]);
+
+        $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)'], 'raum' => ['Backstube', 'Laden']]);
+        $set = self::changeSet($this->api('GET', 'pages/' . self::KURS));
+
+        self::assertSame([0, 1], [$set['baseSeq'], $set['head']]);
+        self::assertSame([['field' => 'title', 'now' => 'Brotbackkurs (ausgebucht)']], $set['moved'], 'Only the set\'s own Fields, and only those that changed.');
+        self::assertSame(['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen'], ((array) $set['changes'])[0], 'The before stays what the editor started from.');
+
+        $publish = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1]);
+
+        self::assertSame(409, $publish['status'], $publish['body']);
+        self::assertSame('conflicted', self::decode($publish['body'])['result']);
+        self::assertStringContainsString('"title": "Brotbackkurs (ausgebucht)",', $this->read('content/termine/brotbackkurs/page.json'), 'Nothing applies.');
+        self::assertSame('conflicted', self::changeSet($this->api('GET', 'pages/' . self::KURS))['status'], 'The conflicted set is still the editor\'s to fix.');
+        $kept = $this->autosave(self::KURS, 1, ['plaetze' => 10]);
+        self::assertSame('editing', self::changeSet($kept)['status'], $kept['body']);
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2])['status']);
+    }
+
+    public function testPublishGoesThroughTheSamePublishAsTheCli(): void
+    {
+        $home = 'pg_01JFQ9H0ME0000000000000000';
+        self::assertStringContainsString('Backstube Möwe – Brot &amp; Kuchen', $this->get('/')['body']);
+        $this->autosave($home, 0, ['title' => 'Backstube Möwe am Hafen']);
+        $this->autosave($home, 1, ['title' => 'Backstube Möwe im Hafen']);
+
+        $stale = $this->api('POST', "pages/$home/change-set/publish", ['rev' => 1]);
+        self::assertSame(409, $stale['status'], 'The editor publishes only the autosave they saw.');
+        self::assertNull($this->logEntry(1));
+
+        $publish = $this->api('POST', "pages/$home/change-set/publish", ['rev' => 2]);
+
+        self::assertSame(200, $publish['status'], $publish['body']);
+        self::assertSame(['live', 1], [self::decode($publish['body'])['result'], self::decode($publish['body'])['seq']]);
+        self::assertStringContainsString('"title": "Backstube Möwe im Hafen"', $this->read('content/home/page.json'));
+        $entry = $this->logEntry(1);
+        self::assertIsArray($entry);
+        self::assertSame("user:$this->accountId", $entry['author']);
+        self::assertNull($this->pendingFile());
+        self::assertNull(self::decode($this->api('GET', "pages/$home")['body'])['changeSet']);
+        self::assertStringContainsString('Backstube Möwe im Hafen', $this->get('/')['body'], 'The live page changes at once.');
+    }
+
+    public function testAutosaveAndPublishNeedTheCsrfToken(): void
+    {
+        $headers = ['X-Leporello-Csrf' => 'falsch'];
+
+        self::assertSame(403, $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'x']]], $headers)['status']);
+        self::assertSame(403, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 0], $headers)['status']);
+        self::assertNull($this->pendingFile());
+    }
+
+    public function testReadingNeedsASession(): void
+    {
+        self::assertSame(401, $this->get('/panel/api/pages/' . self::KURS)['status']);
+        self::assertSame(401, $this->get('/panel/api/schema')['status']);
+    }
+
+    /**
+     * @param array<string, mixed> $after Field path => value after
+     * @param ?array{cookie: string, csrf: string} $as
+     * @return array{status: int, headers: array<string, string>, body: string}
+     */
+    private function autosave(string $page, int $rev, array $after, ?array $as = null): array
+    {
+        $changes = array_map(static fn (string $field, mixed $value) => ['field' => $field, 'after' => $value], array_keys($after), $after);
+
+        return $this->api('PUT', "pages/$page/change-set", ['rev' => $rev, 'changes' => $changes], as: $as);
+    }
+
+    public function testAConflictedSetGoesLiveOnlyOnceTheEditorSavesItAgain(): void
+    {
+        $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
+        self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1])['status']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs (ausgebucht)', 'Brotbackkurs']], 'cs_01JFQC011EGE00000000000001');
+
+        $again = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1]);
+
+        self::assertSame(409, $again['status'], 'Every before matches again, but a conflicted set never goes live: ' . $again['body']);
+        self::assertSame('conflicted', self::changeSet($again)['status']);
+        self::assertNull($this->logEntry(3));
+        self::assertStringContainsString('"title": "Brotbackkurs",', $this->read('content/termine/brotbackkurs/page.json'));
+
+        $saved = $this->autosave(self::KURS, 1, ['title' => 'Brotbackkurs am Hafen']);
+        self::assertSame('editing', self::changeSet($saved)['status'], 'Saving it is the editor resolving it.');
+        $publish = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2]);
+
+        self::assertSame(200, $publish['status'], $publish['body']);
+        self::assertStringContainsString('"title": "Brotbackkurs am Hafen",', $this->read('content/termine/brotbackkurs/page.json'));
+    }
+
+    public function testAnAutosaveThatOnlyReordersAnObjectsKeysChangesNothing(): void
+    {
+        $fields = self::decode($this->read('content/termine/brotbackkurs/page.json'))['fields'];
+        self::assertIsArray($fields);
+        $teaser = $fields['teaser'];
+
+        $saved = $this->autosave(self::KURS, 0, ['teaser' => self::reversedKeys($teaser), 'plaetze' => 10]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame([['field' => 'plaetze', 'before' => 12, 'after' => 10]], self::changeSet($saved)['changes'], 'A Change set never holds a before equal to its after.');
+    }
+
+    public function testAnEditorTranslatesAFieldAndPublishStampsItsSource(): void
+    {
+        $english = ['value' => 'Bread baking by the harbour', 'source' => self::source('Brotbackkurs')];
+
+        $saved = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [
+            ['field' => 'title', 'after' => 'Brotbackkurs am Hafen'],
+            ['field' => 'title', 'lang' => 'en', 'after' => $english],
+        ]]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame([
+            ['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen'],
+            ['field' => 'title', 'lang' => 'en', 'before' => null, 'after' => $english],
+        ], self::changeSet($saved)['changes']);
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1])['status']);
+        $live = ['value' => 'Bread baking by the harbour', 'source' => self::source('Brotbackkurs am Hafen')];
+        self::assertSame(
+            ['en' => ['title' => $live]],
+            self::decode($this->read('content/termine/brotbackkurs/page.json'))['translations'],
+            'The Translation is current with the German it went live with.',
+        );
+
+        $french = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'fr', 'after' => $english]]]);
+        $broken = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'en', 'after' => ['value' => 'Bread']]]]);
+        $undone = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'en', 'after' => $live]]]);
+
+        self::assertSame([422, ['fr']], [$french['status'], self::problemLangs($french)], $french['body']);
+        self::assertSame([422, ['en']], [$broken['status'], self::problemLangs($broken)], $broken['body']);
+        self::assertSame(200, $undone['status'], $undone['body']);
+        self::assertNull(self::decode($undone['body'])['changeSet'], 'A Translation back at its before drops out.');
+    }
+
+    /** A decoded JSON value with every object's keys in reverse order. */
+    private static function reversedKeys(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $value = array_map(self::reversedKeys(...), $value);
+
+        return array_is_list($value) ? $value : array_reverse($value, true);
+    }
+
+    /** The source hash as the spec defines it, for the plain strings these tests hash. */
+    private static function source(string $value): string
+    {
+        return substr(hash('sha256', (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)), 0, 16);
+    }
+
+    /**
+     * A colleague's Change set on the Brotbackkurs, published from the CLI.
+     *
+     * @param array<string, array{mixed, mixed}> $changes Field => [before, after]
+     */
+    private function publishAsColleague(array $changes, string $id = 'cs_01JFQC011EGE00000000000000'): void
+    {
+        file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
+            'id' => $id,
+            'status' => 'approved',
+            'format' => 1,
+            'author' => 'user:ben',
+            'changes' => array_map(static fn (string $field, array $values) => ['page' => self::KURS, 'field' => $field, 'before' => $values[0], 'after' => $values[1]], array_keys($changes), $changes),
+        ]));
+        [$exitCode, $stdout] = $this->leporello(['publish', $id]);
+        self::assertSame(0, $exitCode, $stdout);
+    }
+
+    /** The one Change set file in `pending/`, from the Site's folder on, or null when there is none. */
+    private function pendingFile(): ?string
+    {
+        $files = glob("$this->site/content/.changes/pending/cs_*.json") ?: [];
+        self::assertLessThanOrEqual(1, count($files));
+
+        return $files === [] ? null : substr($files[0], strlen("$this->site/"));
+    }
+
+    /**
+     * The editing Change set a response carries, which must be there.
+     *
+     * @param array{status: int, headers: array<string, string>, body: string} $response
+     * @return array<mixed>
+     */
+    private static function changeSet(array $response): array
+    {
+        $set = self::decode($response['body'])['changeSet'] ?? null;
+        self::assertIsArray($set, $response['body']);
+
+        return $set;
+    }
+
+    private static function string(mixed $value): string
+    {
+        self::assertIsString($value);
+
+        return $value;
+    }
+
+    /** @return ?array<mixed> */
+    private function logEntry(int $seq): ?array
+    {
+        $file = sprintf('%s/content/.changes/log/%04d/%08d.json', $this->site, intdiv($seq, 1000), $seq);
+
+        return is_file($file) ? self::decode((string) file_get_contents($file)) : null;
+    }
+
+    /**
+     * @param array{status: int, headers: array<string, string>, body: string} $response
+     * @return list<mixed>
+     */
+    private static function problemFields(array $response): array
+    {
+        $problems = self::decode($response['body'])['problems'];
+        self::assertIsArray($problems);
+
+        return array_map(static fn (mixed $problem) => is_array($problem) ? $problem['field'] : null, array_values($problems));
+    }
+
+    /**
+     * @param array{status: int, headers: array<string, string>, body: string} $response
+     * @return list<mixed>
+     */
+    private static function problemLangs(array $response): array
+    {
+        $problems = self::decode($response['body'])['problems'];
+        self::assertIsArray($problems);
+
+        return array_map(static fn (mixed $problem) => is_array($problem) ? $problem['lang'] ?? null : null, array_values($problems));
+    }
+
+    /** @return array{cookie: string, csrf: string} */
+    private function logIn(string $from = '127.0.0.1'): array
+    {
+        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD]), $from);
+        self::assertSame(200, $login['status'], $login['body']);
+        if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $match) !== 1) {
+            self::fail('The login sets no session cookie.');
+        }
+        $csrf = self::decode($login['body'])['csrf'];
+        self::assertIsString($csrf);
+
+        return ['cookie' => 'leporello_session=' . $match[1], 'csrf' => $csrf];
+    }
+
+    /**
+     * A request to the API as Anna, with her CSRF token on every write.
+     *
+     * @param array<string, string> $headers
+     * @param ?array{cookie: string, csrf: string} $as
+     * @return array{status: int, headers: array<string, string>, body: string}
+     */
+    private function api(string $method, string $path, mixed $body = null, array $headers = [], ?array $as = null): array
+    {
+        $as ??= $this->anna;
+        $headers = ['Cookie' => $as['cookie'], ...($method === 'GET' ? [] : ['X-Leporello-Csrf' => $as['csrf'], 'Content-Type' => 'application/json']), ...$headers];
+
+        return $this->request($method, "/panel/api/$path", $headers, $body === null ? '' : (string) json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
+}
