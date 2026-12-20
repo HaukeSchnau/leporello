@@ -102,8 +102,9 @@ final readonly class Migration
 
     /**
      * A pending Change set at the new format: each Field path rewritten, and each whole Page it creates
-     * or deletes migrated too. An editing set's `rev` moves on, so a panel tab holding the old paths is
-     * told its set changed.
+     * or deletes migrated too. A change to a media file stays as it is, since a content format step
+     * migrates Pages and a media file's Fields are the library's own. An editing set's `rev` moves on,
+     * so a panel tab holding the old paths is told its set changed.
      */
     private function rewritten(ChangeSet $set, ChangeSet $step): ChangeSet
     {
@@ -111,9 +112,9 @@ final readonly class Migration
         foreach ($step->changes as $change) {
             $before[$change->page] = $change->before;
         }
-        $changes = array_map(fn (FieldChange $change) => match ($change->field) {
-            '$path' => $change,
-            '$page' => new FieldChange($change->page, '$page', null, $this->migratedOrNull($change->before), $this->migratedOrNull($change->after)),
+        $changes = array_map(fn (FieldChange $change) => match (true) {
+            MediaChanges::addresses($change), $change->field === '$path' => $change,
+            $change->field === '$page' => new FieldChange($change->page, '$page', null, $this->migratedOrNull($change->before), $this->migratedOrNull($change->after)),
             default => new FieldChange($change->page, $this->rewrittenPath($change->field, $before[$change->page] ?? null), $change->lang, $change->before, $change->after),
         }, $set->changes);
 

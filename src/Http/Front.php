@@ -55,14 +55,18 @@ final class Front
         }
         $cache = HtmlCache::of($site);
         $lock = SiteLock::configured("$site->content/.changes");
-        if ($cache?->wakeUpHasPassed() === true) {
-            // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
-            Publish::of($site, $site->schema())->due();
-        }
+        // Read before migrating: a step's cache refresh writes the next wake-up after now, which
+        // passes over a Change set that is due.
+        $wakeUp = $cache?->wakeUpHasPassed() === true;
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
+        // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (Migrate::isBehind($site->content, Migrations::shipped()) && !self::migrate($site)) {
             return self::whileMigrating($site, $path);
+        }
+        if ($wakeUp) {
+            // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
+            Publish::of($site, $site->schema())->due();
         }
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path));

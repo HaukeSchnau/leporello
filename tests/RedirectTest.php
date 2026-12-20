@@ -18,6 +18,8 @@ final class RedirectTest extends TestCase
     private const string KONTAKT = 'pg_01JFQ9K0NTAKT0000000000000';
     private const string NEW = 'pg_01JFQ9NEW00000000000000000';
     private const string LAST = 'cs_01JFQ8M3XK7T9V2B5N4R6WZZZZ';
+    private const string BACKSTUBE = 'pg_01JFQ9ABSCHN1TTE0000000000';
+    private const string HERO = 'inhalt/se_01JFQA0HER0000000000000000';
 
     private const string NEW_PAGE = <<<'JSON'
         {
@@ -163,6 +165,33 @@ final class RedirectTest extends TestCase
             'file' => 'content/termine/page.json', 'page' => self::TERMINE, 'field' => '$slug', 'lang' => 'en',
             'message' => 'its URL /en/events/ is the URL of pg_01JFQ9K0NTAKT0000000000000 too',
         ]], self::decode($stdout)['content']);
+    }
+
+    public function testAContentFormatStepLeavesEveryUrlAnsweringAsBefore(): void
+    {
+        $this->publish(self::move(self::KONTAKT, 'kontakt', 'impressum'));
+        $this->publish(self::translateTermine());
+        // The Backstube is in English only through the hero's `titel`, a path the step renames.
+        $this->publish([[self::BACKSTUBE, self::HERO . '/titel', 'en', null, self::translation('Bread from the harbour', 'Brot vom Hafen')]]);
+        $urls = ['/', '/backstube/', '/en/backstube/', '/impressum/', '/kontakt/', '/termine/', '/termine/brotbackkurs/', '/en/events/', '/en/events/bread-class/', '/en/termine/', '/en/kontakt/'];
+        $before = array_map($this->answer(...), $urls);
+        self::assertSame([301, '/impressum/'], $before[4]);
+        self::assertSame(200, $before[2][0]);
+
+        $release = ['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/rename'];
+        [$exitCode, $stdout] = $this->leporello(['migrate'], $release);
+        self::assertSame(0, $exitCode, $stdout);
+        $this->restartServer($release);
+
+        self::assertSame(array_combine($urls, $before), array_combine($urls, array_map($this->answer(...), $urls)));
+    }
+
+    /** @return array{int, ?string} the status and `Location` a URL answers with */
+    private function answer(string $url): array
+    {
+        $response = $this->get($url);
+
+        return [$response['status'], $response['headers']['location'] ?? null];
     }
 
     /** @param array{status: int, headers: array<string, string>, body: string} $response */

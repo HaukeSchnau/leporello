@@ -28,6 +28,7 @@ final class MigrateTest extends TestCase
     private const string LATER = 'cs_01JFZ000000000000000000002';
     private const string DRAFT = 'cs_01JFZ000000000000000000003';
     private const string AUTHOR = 'user:us_01JFZ0000000000000000ANNA';
+    private const string FOTO = 'md_01JFQB00000000000000000000';
     private const array PAGES = ['backstube', 'home', 'kontakt', 'termine', 'termine/brotbackkurs'];
     private const array ENGLISH = ['value' => 'Bread from the harbour', 'source' => '0000000000000000'];
 
@@ -101,8 +102,12 @@ final class MigrateTest extends TestCase
         self::assertSame('Brot von der Küste', self::at($this->page('backstube'), 'fields', 'inhalt', 0, 'fields', 'ueberschrift'));
 
         [$exitCode, $stdout] = $this->leporello(['check'], $this->release('rename'));
-        $check = self::decode($stdout);
-        self::assertSame([[], []], [$check['content'], $check['drift']], $stdout);
+        // Every key of check is clean. The Translation followed its Field and is stale, since the
+        // later Change set changed the German it was made from.
+        self::assertSame([
+            'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [],
+            'stale' => [['file' => 'content/backstube/page.json', 'page' => self::BACKSTUBE, 'lang' => 'en', 'field' => self::HERO . '/ueberschrift']],
+        ], self::decode($stdout), $stdout);
         self::assertSame(0, $exitCode);
     }
 
@@ -239,6 +244,30 @@ final class MigrateTest extends TestCase
         self::assertSame(1, $exitCode);
         self::assertSame(['result' => 'format-mismatch', 'id' => self::LATER, 'needs' => 2, 'site' => 2, 'changeSet' => 1], self::decode($stdout));
         self::assertSame($migrated, $this->tree());
+    }
+
+    public function testPendingMediaChangesKeepTheirFieldsThroughAPageMigration(): void
+    {
+        $this->writePending(self::LATER, [
+            [self::BACKSTUBE, 'title', null, 'Über die Backstube', 'Unsere Backstube'],
+            [self::FOTO, 'title', null, null, 'Brot vom Hafen'],
+            [self::FOTO, 'alt', 'en', null, ['value' => 'Bread from the harbour', 'source' => '0000000000000000']],
+        ], ['publishAt' => '2028-01-02T00:00:00Z']);
+        $this->writePending(self::DRAFT, [[self::FOTO, '$file', null, 'foto.jpg', 'foto-neu.jpg']], ['status' => 'editing', 'rev' => 1, 'baseSeq' => 0, 'author' => self::AUTHOR, 'createdAt' => self::NOW]);
+
+        [$exitCode, $stdout] = $this->migrate('title');
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame('Über die Backstube', self::at($this->page('backstube'), 'fields', 'name'));
+        $later = $this->pending(self::LATER);
+        self::assertSame(2, $later['format']);
+        self::assertSame(
+            [[self::BACKSTUBE, 'name'], [self::FOTO, 'title'], [self::FOTO, 'alt']],
+            array_map(static fn (mixed $change) => [self::at($change, 'page'), self::at($change, 'field')], self::list($later['changes'])),
+        );
+        $draft = $this->pending(self::DRAFT);
+        self::assertSame([2, 2], [$draft['format'], $draft['rev']]);
+        self::assertSame([['page' => self::FOTO, 'field' => '$file', 'before' => 'foto.jpg', 'after' => 'foto-neu.jpg']], $draft['changes']);
     }
 
     /** An edit to the hero's `titel` and its English Translation, live as seq 1 before any migration. */

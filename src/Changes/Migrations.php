@@ -21,7 +21,8 @@ use Leporello\TestHooks;
  *
  * `up` and `down` turn a whole Page, as its `page.json` decodes, into the Page at the other format.
  * Each gets its own copy and may change it. `upPath` and `downPath` rewrite a Field path of a pending
- * Change set, given its Page as it was before the step, or null.
+ * Change set, given its Page as it was before the step, or null. A pending change to a media file
+ * never reaches them: a step migrates Pages, and media files keep their Fields.
  *
  * The format a release needs is the highest one its steps reach, 1 when it ships none.
  *
