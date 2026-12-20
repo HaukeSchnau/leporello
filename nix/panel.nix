@@ -32,7 +32,7 @@ let
       ];
     };
     fetcherVersion = 5;
-    hash = "sha256-Zqwv76Ieg53rWoS5cjcS4MKKTvBrLteaYPZewvGI1KY=";
+    hash = "sha256-JguL5rdwTjBI92De1XIvRIJRLU3u9ab5H1ybv1NT1fc=";
   };
 
   # Runs `script` in the panel's sources with node_modules installed.
