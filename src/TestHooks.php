@@ -11,6 +11,7 @@ namespace Leporello;
  * - `LEPORELLO_TEST_NOW`: the time every write records, such as `appliedAt`.
  * - `LEPORELLO_TEST_CRASH_AT=<n>`: the process kills itself with SIGKILL at the n-th crash point it passes.
  * - `LEPORELLO_TEST_TRACE`: print `crash point <n> <name> <monotonic ns>` to stderr at each one.
+ * - `LEPORELLO_TEST_MIGRATIONS=<folder>`: the content format steps the release ships, in place of its own.
  */
 final class TestHooks
 {
@@ -19,6 +20,12 @@ final class TestHooks
     public static function now(): string
     {
         return getenv('LEPORELLO_TEST_NOW') ?: gmdate('Y-m-d\TH:i:s\Z');
+    }
+
+    /** The folder of content format steps a test release ships, if a test set one. */
+    public static function migrations(): ?string
+    {
+        return getenv('LEPORELLO_TEST_MIGRATIONS') ?: null;
     }
 
     /** A moment where a crash leaves the files in a state that recovery must handle. */

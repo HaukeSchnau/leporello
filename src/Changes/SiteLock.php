@@ -61,26 +61,45 @@ final readonly class SiteLock
      */
     public function hold(callable $work): mixed
     {
-        return $this->directory ? $this->holdDirectory($work) : $this->holdFlock($work);
+        $held = $this->directory ? $this->holdDirectory($work, true) : $this->holdFlock($work, true);
+
+        return $held === null ? throw new \LogicException('A lock that waits always runs its work.') : $held[0];
+    }
+
+    /**
+     * Runs $work under the lock if no one holds it now, and nothing otherwise.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return ?array{T} what $work returned, or null when the lock was taken
+     */
+    public function holdIfFree(callable $work): ?array
+    {
+        return $this->directory ? $this->holdDirectory($work, false) : $this->holdFlock($work, false);
     }
 
     /**
      * @template T
      * @param callable(): T $work
-     * @return T
+     * @return ?array{T}
      */
-    private function holdFlock(callable $work): mixed
+    private function holdFlock(callable $work, bool $wait): ?array
     {
         $lock = fopen("$this->changes/lock", 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
+        if ($lock === false) {
             throw new \RuntimeException('Could not take the Site lock.');
+        }
+        if (!flock($lock, $wait ? LOCK_EX : LOCK_EX | LOCK_NB)) {
+            fclose($lock);
+
+            return $wait ? throw new \RuntimeException('Could not take the Site lock.') : null;
         }
         try {
             TestHooks::crashPoint('locked');
             $result = $work();
             TestHooks::crashPoint('unlocking');
 
-            return $result;
+            return [$result];
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
@@ -94,9 +113,9 @@ final readonly class SiteLock
      *
      * @template T
      * @param callable(): T $work
-     * @return T
+     * @return ?array{T}
      */
-    private function holdDirectory(callable $work): mixed
+    private function holdDirectory(callable $work, bool $wait): ?array
     {
         $lock = "$this->changes/lock.d";
         $token = bin2hex(random_bytes(8));
@@ -111,6 +130,15 @@ final readonly class SiteLock
                 break;
             }
             $this->stealExpired($lock);
+            if (!$wait) {
+                if (@rename($claim, $lock)) {
+                    break;
+                }
+                @unlink("$claim/$token");
+                @rmdir($claim);
+
+                return null;
+            }
             usleep(random_int(1_000, 10_000));
         }
         try {
@@ -118,7 +146,7 @@ final readonly class SiteLock
             $result = $work();
             TestHooks::crashPoint('unlocking');
 
-            return $result;
+            return [$result];
         } finally {
             if (!@unlink("$lock/$token")) {
                 throw new \RuntimeException("The Site lock was stolen: this Publish took longer than the {$this->lease} s lease.");

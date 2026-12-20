@@ -34,6 +34,7 @@ use Leporello\TestHooks;
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
  *     |array{result: 'stale', id: string, rev: ?int}
+ *     |array{result: 'format-mismatch', id: string, needs: int, site: int, changeSet: int}
  * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string}
  */
 final readonly class Publish
@@ -147,14 +148,53 @@ final readonly class Publish
      */
     public function hold(\Closure $work): mixed
     {
-        return $this->lock->hold(function () use ($work): mixed {
-            $this->files->deleteOldTemps();
-            $this->recover();
-            $result = $work();
-            $this->cache?->refresh();
+        return $this->lock->hold(fn (): mixed => $this->held($work));
+    }
 
-            return $result;
-        });
+    /**
+     * The same as hold(), unless another process holds the Site lock: then it runs nothing.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return ?array{T} what $work returned, or null when the lock was taken
+     */
+    public function holdIfFree(\Closure $work): ?array
+    {
+        return $this->lock->holdIfFree(fn (): mixed => $this->held($work));
+    }
+
+    /**
+     * Writes a Change set that needs no checks to the log and applies it: a content format step,
+     * which Migrate plans under the lock it holds through hold().
+     *
+     * @return int its seq
+     */
+    public function goLive(ChangeSet $changeSet): int
+    {
+        $this->files->replace("$this->changes/pending/$changeSet->id.json", $changeSet->toJson());
+        TestHooks::crashPoint('planned');
+        $seq = $this->log->head() + 1;
+        if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, TestHooks::now()))) {
+            throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
+        }
+        $this->finish($changeSet);
+
+        return $seq;
+    }
+
+    /**
+     * @template T
+     * @param \Closure(): T $work
+     * @return T
+     */
+    private function held(\Closure $work): mixed
+    {
+        $this->files->deleteOldTemps();
+        $this->recover();
+        $result = $work();
+        $this->cache?->refresh();
+
+        return $result;
     }
 
     /**
@@ -194,6 +234,12 @@ final readonly class Publish
         }
         if ($rev !== null && $changeSet->rev !== $rev) {
             return ['result' => 'stale', 'id' => $id, 'rev' => $changeSet->rev];
+        }
+        // Paths written at another format may point at Fields that no longer exist, or not yet.
+        $needs = Migrations::shipped()->format();
+        $site = ChangeSet::siteFormat($this->changes);
+        if ($site !== $needs || $changeSet->format !== $needs) {
+            return ['result' => 'format-mismatch', 'id' => $id, 'needs' => $needs, 'site' => $site, 'changeSet' => $changeSet->format];
         }
 
         $tree = TreeChanges::of($changeSet->changes);
@@ -252,7 +298,12 @@ final readonly class Publish
     /** Steps 7 to 9 for a Change set that is live. Safe to repeat. */
     private function finish(ChangeSet $live): void
     {
-        $this->apply($live->changes);
+        $to = $live->migratesTo();
+        if ($to === null) {
+            $this->apply($live->changes);
+        } else {
+            Migrations::shipped()->step($live->format, $to)->finish($live, $this->pages, $this->files, $this->changes);
+        }
         TestHooks::crashPoint('applied');
         $revert = $live->scheduledRevert(TestHooks::now());
         if ($revert !== null && !is_file("$this->changes/pending/$revert->id.json") && $this->log->seqOf($revert->id) === null) {

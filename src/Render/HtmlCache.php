@@ -30,6 +30,9 @@ use Leporello\SiteFiles;
  */
 final readonly class HtmlCache
 {
+    /** A canonical path, the only kind the cache holds. */
+    private const string CANONICAL = '~\A/(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*\z~';
+
     private string $folder;
     private AtomicFiles $files;
     private ChangeLog $log;
@@ -94,10 +97,18 @@ final readonly class HtmlCache
         }
     }
 
+    /** The HTML cached for a path, or null when there is none. */
+    public function cached(string $path): ?string
+    {
+        $html = preg_match(self::CANONICAL, $path) === 1 ? @file_get_contents("$this->folder{$path}index.html") : false;
+
+        return $html === false ? null : $html;
+    }
+
     /** Stores the HTML for a canonical path, which the Renderer resolved to a Page. */
     public function store(string $path, string $html): void
     {
-        if (preg_match('~\A/(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*\z~', $path) !== 1) {
+        if (preg_match(self::CANONICAL, $path) !== 1) {
             throw new \LogicException("$path is not a canonical path.");
         }
         self::ensureFolder($this->folder . $path);

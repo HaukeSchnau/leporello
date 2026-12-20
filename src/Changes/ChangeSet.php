@@ -27,6 +27,7 @@ final readonly class ChangeSet
      * @param ?int $rev an editing set's autosave counter
      * @param ?int $baseSeq the head seq an editing set started from
      * @param mixed $conflicts a conflicted set's conflicts, kept as they are
+     * @param ?array{string, int} $migration a content format step's migration and the format it goes to
      */
     private function __construct(
         public string $id,
@@ -38,6 +39,7 @@ final readonly class ChangeSet
         public ?int $rev = null,
         public ?int $baseSeq = null,
         private mixed $conflicts = null,
+        private ?array $migration = null,
     ) {}
 
     /** @param string $sourceLanguage a change without `lang` addresses the same value as one in this language */
@@ -101,7 +103,7 @@ final readonly class ChangeSet
         if (!$set instanceof \stdClass) {
             throw new ContentError("$path is not a JSON object.");
         }
-        $known = ['id', 'format', 'author', ...self::BEFORE_APPLIED, ...self::AFTER_APPLIED, 'changes', ...$own];
+        $known = ['id', 'format', 'author', ...self::BEFORE_APPLIED, ...self::AFTER_APPLIED, 'migration', 'to', 'changes', ...$own];
         $unknown = array_diff(array_keys(get_object_vars($set)), $known);
         if ($unknown !== []) {
             throw new ContentError("$path has unknown keys: " . implode(', ', $unknown) . '.');
@@ -121,12 +123,19 @@ final readonly class ChangeSet
                 $meta[$key] = is_string($set->{$key}) ? $set->{$key} : throw new ContentError("$path: $key must be a string.");
             }
         }
+        $migration = null;
+        if (isset($set->migration) || isset($set->to)) {
+            if (!is_string($set->migration ?? null) || !is_int($set->to ?? null)) {
+                throw new ContentError("$path: a content format step names its migration and the format it goes to.");
+            }
+            $migration = [$set->migration, $set->to];
+        }
         $changes = [];
         foreach (array_values($set->changes) as $i => $change) {
             $changes[] = FieldChange::fromJson($change, "$path changes[$i]");
         }
 
-        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $rev, $baseSeq, $conflicts);
+        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $rev, $baseSeq, $conflicts, $migration);
     }
 
     /**
@@ -154,6 +163,35 @@ final readonly class ChangeSet
         }
 
         return $format->format;
+    }
+
+    /**
+     * A content format step from $from to $to, by `system:migrate`. It goes live through the Publish
+     * journal like any other set, but is never checked against the Schema or the live Site.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public static function migration(string $id, string $migration, int $from, int $to, string $createdAt, array $changes): self
+    {
+        return new self($id, 'approved', $from, 'system:migrate', ['createdAt' => $createdAt], $changes, migration: [$migration, $to]);
+    }
+
+    /** The format a content format step goes to, or null for any other set. */
+    public function migratesTo(): ?int
+    {
+        return $this->migration[1] ?? null;
+    }
+
+    /**
+     * This pending set rewritten to another content format. An editing set's `rev` moves on with it.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function migrated(int $format, array $changes): self
+    {
+        $rev = $this->rev === null ? null : $this->rev + 1;
+
+        return new self($this->id, $this->status, $format, $this->author, $this->meta, $changes, $rev, $this->baseSeq, $this->conflicts);
     }
 
     /**
@@ -190,7 +228,7 @@ final readonly class ChangeSet
     /** @param list<FieldChange> $changes */
     public function withChanges(array $changes): self
     {
-        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts);
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration);
     }
 
     /**
@@ -259,6 +297,7 @@ final readonly class ChangeSet
             + $this->meta(self::BEFORE_APPLIED)
             + $this->meta(self::AFTER_APPLIED)
             + ($this->conflicts === null ? [] : ['conflicts' => $this->conflicts])
+            + $this->migrationJson()
             + ['changes' => $this->changesJson()],
         );
     }
@@ -271,8 +310,15 @@ final readonly class ChangeSet
             + $this->meta(self::BEFORE_APPLIED)
             + ['appliedAt' => $appliedAt]
             + $this->meta(self::AFTER_APPLIED)
+            + $this->migrationJson()
             + ['changes' => $this->changesJson()],
         );
+    }
+
+    /** @return array{migration?: string, to?: int} */
+    private function migrationJson(): array
+    {
+        return $this->migration === null ? [] : ['migration' => $this->migration[0], 'to' => $this->migration[1]];
     }
 
     /**

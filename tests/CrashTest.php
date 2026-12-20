@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class CrashTest extends TestCase
 {
+    use CrashHarness;
     use FixtureSite {
         setUp as copyFixture;
         tearDown as removeFixture;
@@ -37,9 +38,6 @@ final class CrashTest extends TestCase
         ['cs_01JFZ000000000000000000004', [[self::KONTAKT, 'B', 'D'], [self::HOME, 'B', 'D']]],
     ];
 
-    /** @var list<string> the folders this test made beside the Site */
-    private array $snapshots = [];
-
     protected function setUp(): void
     {
         $this->copyFixture();
@@ -54,9 +52,7 @@ final class CrashTest extends TestCase
     protected function tearDown(): void
     {
         $this->removeFixture();
-        foreach ($this->snapshots as $snapshot) {
-            self::removeTree($snapshot);
-        }
+        $this->removeSnapshots();
     }
 
     /** @return array<string, array{list<string>}> */
@@ -234,18 +230,6 @@ final class CrashTest extends TestCase
         return $n;
     }
 
-    /** @return array<int, string> crash point names by number */
-    private static function crashPoints(string $trace): array
-    {
-        preg_match_all('/^crash point (\d+) (\S+) \d+$/m', $trace, $matches, PREG_SET_ORDER);
-        $points = [];
-        foreach ($matches as [, $n, $name]) {
-            $points[(int) $n] = $name;
-        }
-
-        return $points;
-    }
-
     /**
      * Before recovery: every entry below the head is fully applied and finished, and the head's
      * Fields each hold its `before` or its `after`, all of them `after` once its pending file is gone.
@@ -323,39 +307,6 @@ final class CrashTest extends TestCase
         ksort($titles);
 
         return $titles;
-    }
-
-    /** @return array<string, string> every file of the Content that matters, by path: Pages, pending and log */
-    private function tree(): array
-    {
-        $files = [];
-        $content = $this->site . '/content';
-        $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($content, \FilesystemIterator::SKIP_DOTS));
-        foreach ($iterator as $file) {
-            self::assertInstanceOf(\SplFileInfo::class, $file);
-            $path = substr($file->getPathname(), strlen($content) + 1);
-            if ($file->isFile() && preg_match('#\A\.changes/(tmp/|lock\z|lock\.d/)#', $path) !== 1) {
-                $files[$path] = (string) file_get_contents($file->getPathname());
-            }
-        }
-        ksort($files);
-
-        return $files;
-    }
-
-    private function snapshot(): string
-    {
-        $snapshot = $this->site . '-snapshot-' . count($this->snapshots);
-        self::copyTree($this->site, $snapshot);
-        $this->snapshots[] = $snapshot;
-
-        return $snapshot;
-    }
-
-    private function restore(string $snapshot): void
-    {
-        self::removeTree($this->site);
-        self::copyTree($snapshot, $this->site);
     }
 
     private function pendingPath(string $id): string

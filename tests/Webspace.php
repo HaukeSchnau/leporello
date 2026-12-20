@@ -127,6 +127,24 @@ trait Webspace
         $this->awaitServer();
     }
 
+    /**
+     * Stops the server and serves the Site from a fresh one, with $env added to its environment, as a
+     * Deploy's switch to another release does.
+     *
+     * @param array<string, string> $env
+     */
+    private function restartServer(array $env): void
+    {
+        foreach ($this->servers as $server) {
+            proc_terminate($server);
+            proc_close($server);
+        }
+        $this->servers = [];
+        $this->address = self::freeAddress();
+        $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
+        $this->awaitServer();
+    }
+
     /** Asks the kernel for a free port; the server takes it over right after. */
     private static function freeAddress(): string
     {
@@ -138,10 +156,13 @@ trait Webspace
         return $address;
     }
 
-    /** @param list<string> $command */
-    private function spawn(array $command, string $log): void
+    /**
+     * @param list<string> $command
+     * @param array<string, string> $env added to this process's environment
+     */
+    private function spawn(array $command, string $log, array $env = []): void
     {
-        $server = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes);
+        $server = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes, null, $env === [] ? null : $env + getenv());
         Assert::assertIsResource($server);
         $this->servers[] = $server;
     }

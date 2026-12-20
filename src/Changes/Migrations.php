@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Changes;
+
+use Leporello\ContentError;
+use Leporello\TestHooks;
+
+/**
+ * The content format steps a release ships: one file per step in the package's `migrations/` folder,
+ * named after it, such as `0002-bild-unterschrift.php`. Each file returns
+ *
+ *     [
+ *         'from' => 1, 'to' => 2,
+ *         'up'       => fn (\stdClass $page): \stdClass => …,
+ *         'down'     => fn (\stdClass $page): \stdClass => …,
+ *         'upPath'   => fn (string $field, ?\stdClass $page): string => …,
+ *         'downPath' => fn (string $field, ?\stdClass $page): string => …,
+ *     ]
+ *
+ * `up` and `down` turn a whole Page, as its `page.json` decodes, into the Page at the other format.
+ * Each gets its own copy and may change it. `upPath` and `downPath` rewrite a Field path of a pending
+ * Change set, given its Page as it was before the step, or null.
+ *
+ * The format a release needs is the highest one its steps reach, 1 when it ships none.
+ *
+ * @phpstan-type Definition array{name: string, up: \Closure, down: \Closure, upPath: \Closure, downPath: \Closure}
+ */
+final readonly class Migrations
+{
+    /** @param array<int, Definition> $steps by the format each step goes up to */
+    private function __construct(private array $steps) {}
+
+    /** The steps this release ships. */
+    public static function shipped(): self
+    {
+        /** @var array<string, self> $loaded */
+        static $loaded = [];
+        $folder = TestHooks::migrations() ?? dirname(__DIR__, 2) . '/migrations';
+
+        return $loaded[$folder] ??= self::in($folder);
+    }
+
+    private static function in(string $folder): self
+    {
+        $steps = [];
+        foreach (glob("$folder/*.php") ?: [] as $file) {
+            $name = basename($file, '.php');
+            $step = (static fn () => require $file)();
+            $closures = ['up', 'down', 'upPath', 'downPath'];
+            if (
+                !is_array($step) || !is_int($step['from'] ?? null) || ($step['to'] ?? null) !== $step['from'] + 1
+                || array_filter($closures, static fn (string $key) => !($step[$key] ?? null) instanceof \Closure) !== []
+            ) {
+                throw new \UnexpectedValueException("The migration $name must return from, to = from + 1, up, down, upPath and downPath.");
+            }
+            if (isset($steps[$step['to']])) {
+                throw new \UnexpectedValueException("The migrations {$steps[$step['to']]['name']} and $name both go to format {$step['to']}.");
+            }
+            /** @var array{to: int, up: \Closure, down: \Closure, upPath: \Closure, downPath: \Closure} $step */
+            $steps[$step['to']] = ['name' => $name, 'up' => $step['up'], 'down' => $step['down'], 'upPath' => $step['upPath'], 'downPath' => $step['downPath']];
+        }
+        ksort($steps);
+        if ($steps !== [] && array_keys($steps) !== range(2, count($steps) + 1)) {
+            throw new \UnexpectedValueException('The migrations must go up from format 1 one step at a time.');
+        }
+
+        return new self($steps);
+    }
+
+    public function format(): int
+    {
+        return $this->steps === [] ? 1 : (int) array_key_last($this->steps);
+    }
+
+    /** The step between two neighbouring formats, up or down. */
+    public function step(int $from, int $to): Migration
+    {
+        $definition = abs($to - $from) === 1 ? $this->steps[max($from, $to)] ?? null : null;
+        if ($definition === null) {
+            throw new ContentError("This release has no migration from format $from to $to.");
+        }
+        $up = $to > $from;
+
+        return new Migration($definition['name'], $from, $to, $up ? $definition['up'] : $definition['down'], $up ? $definition['upPath'] : $definition['downPath']);
+    }
+}

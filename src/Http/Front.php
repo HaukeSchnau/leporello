@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\Migrate;
+use Leporello\Changes\Migrations;
+use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Renderer;
@@ -46,6 +49,9 @@ final class Front
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
+        if (Migrate::isBehind($site->content, Migrations::shipped()) && !self::migrate($site)) {
+            return self::whileMigrating($site, $path);
+        }
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path));
         }
@@ -87,6 +93,35 @@ final class Front
         $location = $renderer->redirect($path);
 
         return $location === null ? [404, self::statusPage('Not Found'), []] : [302, self::statusPage('Found'), ['Location' => $withQuery($location)]];
+    }
+
+    /**
+     * Brings the Content to this release's format, the first request after a Deploy that finds it
+     * behind. Whether the format now matches: not while another process holds the Site lock, most
+     * likely an earlier request migrating, nor when the migration fails.
+     */
+    private static function migrate(SiteFiles $site): bool
+    {
+        try {
+            return (new Migrate($site->content, Publish::of($site, $site->schema()), Migrations::shipped()))->ifFree() !== null;
+        } catch (\Throwable $e) {
+            error_log("Leporello: migrating the Content failed: $e");
+
+            return false;
+        }
+    }
+
+    /**
+     * What a visitor gets while the Content is behind this release's format: the cached page, which
+     * the release before rendered, or a 503 to come back shortly.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private static function whileMigrating(SiteFiles $site, string $path): array
+    {
+        $html = self::isAnonymousGet(self::server('QUERY_STRING')) ? HtmlCache::of($site)?->cached($path) : null;
+
+        return $html === null ? [503, self::statusPage('Service Unavailable'), ['Retry-After' => '5']] : [200, $html, []];
     }
 
     /** The request's host name in lower case, without its port. */
