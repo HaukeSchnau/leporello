@@ -39,27 +39,28 @@ final class Pages
     }
 
     /**
-     * The value a change addresses now: a Field, the whole Page as its `page.json` decodes (`$page`), or its
-     * path (`$path`). The last two are `null` when no Page has the ID.
+     * The value a change addresses now, and whether it is there at all: a Field, the whole Page as its
+     * `page.json` decodes (`$page`), or its path (`$path`). The last two are `null` when no Page has the
+     * ID. A Field inside a Section that is gone is not there.
+     *
+     * @return array{bool, mixed}
      */
-    public function value(FieldChange $change, string $sourceLanguage): mixed
+    public function value(FieldChange $change, string $sourceLanguage): array
     {
         if ($change->field === '$path') {
-            return $this->pathOf($change->page);
+            return [true, $this->pathOf($change->page)];
         }
         if ($change->field === '$page') {
             $path = $this->pathOf($change->page);
 
-            return $path === null ? null : Json::decode($this->read($path));
+            return [true, $path === null ? null : Json::decode($this->read($path))];
         }
         if ($change->lang !== null && $change->lang !== $sourceLanguage) {
             throw new ContentError("{$change->page} {$change->field}: Translations ({$change->lang}) are not built yet.");
         }
-        if (str_contains($change->field, '/') || str_starts_with($change->field, '$')) {
-            throw new ContentError("{$change->page} {$change->field}: only top-level Field paths, \$page and \$path are built yet.");
-        }
+        $path = FieldPath::parse($change->field);
 
-        return $this->get($change->page)->field($change->field);
+        return $path->read($this->get($change->page)->field($path->field));
     }
 
     public function pathOf(string $id): ?string

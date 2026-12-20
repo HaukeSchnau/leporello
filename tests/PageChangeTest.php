@@ -126,7 +126,7 @@ final class PageChangeTest extends TestCase
 
         self::assertSame(['result' => 'live', 'id' => self::FIRST, 'seq' => 1], self::decode($stdout));
         self::assertSame(0, $exitCode);
-        self::assertSame(['.changes', 'home', 'kontakt'], $this->entries('content'));
+        self::assertSame(['.changes', 'backstube', 'home', 'kontakt'], $this->entries('content'));
     }
 
     public function testCreatingAPageUnderAMissingParentConflicts(): void

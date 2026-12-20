@@ -23,14 +23,13 @@ final class BuildTest extends TestCase
 
         $dump = self::decode($this->read('build/schema.json'));
         self::assertSame(
-            ['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'templates'],
+            ['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'templates'],
             array_keys($dump),
         );
         self::assertSame(1, $dump['format']);
         self::assertSame('de', $dump['sourceLanguage']);
         self::assertSame(['de', 'en'], $dump['languages']);
-        self::assertSame(['seite', 'termin'], array_keys(self::array($dump['templates'])));
-        self::assertStringContainsString('"tones": {}', $this->read('build/schema.json'), 'an empty map stays a JSON object');
+        self::assertSame(['seite', 'termin', 'abschnitte'], array_keys(self::array($dump['templates'])));
     }
 
     public function testTheDumpCarriesEveryRuleOfEachCoreFieldType(): void
@@ -71,6 +70,74 @@ final class BuildTest extends TestCase
 
         self::assertSame(self::TITLE, self::array($this->template('seite')['fields'])[0]);
         self::assertSame(self::TITLE, self::array($this->template('termin')['fields'])[0]);
+    }
+
+    public function testTheDumpListsTonesSectionTypesEmbedsAndSectionsFields(): void
+    {
+        $this->leporello(['build']);
+        $dump = self::decode($this->read('build/schema.json'));
+
+        self::assertSame([
+            'hell' => ['label' => 'Hell', 'tokens' => ['bg' => '#fffaf1', 'fg' => '#1e3a4c', 'muted' => '#76665a', 'accent' => '#b46029', 'onAccent' => '#ffffff', 'line' => '#e5d8c4']],
+            'dunkel' => ['label' => 'Dunkel', 'tokens' => ['bg' => '#1e3a4c', 'fg' => '#f4ead9', 'muted' => '#b9c8d2', 'accent' => '#e2a46b', 'onAccent' => '#1e3a4c', 'line' => '#3b566a']],
+        ], $dump['tones']);
+
+        self::assertSame([
+            'hero' => [
+                'label' => 'Titelbild',
+                'description' => 'Begrüßung mit Bild',
+                'variants' => ['geteilt' => 'Bild daneben', 'schlicht' => 'Nur Text'],
+                'tones' => ['hell', 'dunkel'],
+                'fields' => [
+                    ['name' => 'titel', 'type' => 'text', 'label' => 'Überschrift', 'required' => true, 'translatable' => true, 'maxLength' => 70],
+                    ['name' => 'bild', 'type' => 'image', 'label' => 'Bild'],
+                ],
+            ],
+            'oeffnungszeiten' => [
+                'label' => 'Öffnungszeiten',
+                'variants' => ['tabelle' => 'Tabelle'],
+                'tones' => ['hell', 'dunkel'],
+                'fields' => [
+                    ['name' => 'titel', 'type' => 'text', 'label' => 'Überschrift', 'translatable' => true],
+                    ['name' => 'zeiten', 'type' => 'list', 'label' => 'Zeiten', 'fields' => [
+                        ['name' => 'tage', 'type' => 'text', 'label' => 'Tage', 'required' => true, 'translatable' => true],
+                        ['name' => 'zeit', 'type' => 'text', 'label' => 'Uhrzeit', 'help' => 'Leer heißt geschlossen.', 'translatable' => true],
+                    ]],
+                ],
+            ],
+            'text' => [
+                'label' => 'Text',
+                'variants' => ['normal' => 'Normal', 'zentriert' => 'Zentriert'],
+                'tones' => ['hell'],
+                'fields' => [
+                    [
+                        'name' => 'text', 'type' => 'richtext', 'label' => 'Text', 'required' => true, 'translatable' => true,
+                        'marks' => ['bold', 'link'], 'nodes' => ['paragraph', 'heading'], 'headingLevels' => [2, 3], 'embeds' => ['hinweis'],
+                    ],
+                ],
+            ],
+            'zitat' => [
+                'label' => 'Zitat',
+                'variants' => ['gross' => 'Groß'],
+                'tones' => ['hell'],
+                'fields' => [['name' => 'text', 'type' => 'text', 'label' => 'Zitat', 'required' => true, 'translatable' => true, 'multiline' => true]],
+            ],
+        ], $dump['sectionTypes']);
+
+        self::assertSame([
+            'hinweis' => [
+                'label' => 'Hinweis',
+                'fields' => [
+                    ['name' => 'text', 'type' => 'text', 'label' => 'Text', 'required' => true, 'translatable' => true],
+                    ['name' => 'ziel', 'type' => 'link', 'label' => 'Mehr dazu'],
+                ],
+            ],
+        ], $dump['embeds']);
+
+        self::assertSame(
+            ['name' => 'inhalt', 'type' => 'sections', 'label' => 'Inhalt', 'required' => true, 'allow' => ['hero', 'oeffnungszeiten', 'text']],
+            self::array($this->template('abschnitte')['fields'])[1],
+        );
     }
 
     /** @return array<mixed> the Template's entry in the dump */

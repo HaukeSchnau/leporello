@@ -275,7 +275,9 @@ return Site::make()
 	);
 ```
 
-The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes` and `templates`. Each Field entry carries `name`, `type`, `label` and its rules.
+The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes`, `embeds` and `templates`. Each Field entry carries `name`, `type`, `label` and its rules.
+
+Sections, list items and Embeds share one shape in Content: an ID plus `fields`. A Section is `{id, type, variant, tone, hidden?, fields}`. A list item is `{id, fields}`. An Embed is a rich-text node `{"type": "embed", "attrs": {"id", "type", "fields"}}`. An empty sections Field or list is `null`.
 
 ### Content and page.json
 

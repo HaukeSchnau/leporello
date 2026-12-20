@@ -62,6 +62,23 @@ final readonly class ChangeLog
     }
 
     /**
+     * The entries after $seq, newest first.
+     *
+     * @return \Generator<int, array{int, string, list<FieldChange>}> seq, Change set ID and changes
+     */
+    public function since(int $seq): \Generator
+    {
+        foreach ($this->buckets() as $bucket) {
+            foreach ($this->files($bucket) as $file) {
+                if ((int) $file <= $seq) {
+                    return;
+                }
+                yield $this->changes("$bucket/$file");
+            }
+        }
+    }
+
+    /**
      * Seq, Change set ID and changes of the entry for $seq, or null when it is not JSON. Only a
      * create by `fopen` that died mid-write leaves such a file, and only at the head.
      *

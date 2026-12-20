@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 use Leporello\Schema\Date;
 use Leporello\Schema\Email;
+use Leporello\Schema\Embed;
 use Leporello\Schema\Image;
+use Leporello\Schema\Items;
 use Leporello\Schema\Link;
 use Leporello\Schema\Number;
 use Leporello\Schema\RichText;
+use Leporello\Schema\Sections;
+use Leporello\Schema\SectionType;
 use Leporello\Schema\Select;
 use Leporello\Schema\Site;
 use Leporello\Schema\Tel;
@@ -15,12 +19,57 @@ use Leporello\Schema\Template;
 use Leporello\Schema\Text;
 use Leporello\Schema\Time;
 use Leporello\Schema\Toggle;
+use Leporello\Schema\Tone;
 
 // A preset: a configured Field under a name, reused across the Schema.
 $titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);
 
 return Site::make()
     ->languages('de', 'en')
+    ->hosts('backstube-moewe.test')
+    ->tones(
+        Tone::make('hell', 'Hell')
+            ->tokens(bg: '#fffaf1', fg: '#1e3a4c', muted: '#76665a', accent: '#b46029', onAccent: '#ffffff', line: '#e5d8c4'),
+        Tone::make('dunkel', 'Dunkel')
+            ->tokens(bg: '#1e3a4c', fg: '#f4ead9', muted: '#b9c8d2', accent: '#e2a46b', onAccent: '#1e3a4c', line: '#3b566a'),
+    )
+    ->kit(
+        SectionType::make('hero', 'Titelbild')->description('Begrüßung mit Bild')
+            ->variants(geteilt: 'Bild daneben', schlicht: 'Nur Text')
+            ->tones('hell', 'dunkel')
+            ->fields(
+                Text::make('titel', 'Überschrift')->required()->maxLength(70),
+                Image::make('bild', 'Bild'),
+            ),
+        SectionType::make('oeffnungszeiten', 'Öffnungszeiten')
+            ->variants(tabelle: 'Tabelle')
+            ->tones('hell', 'dunkel')
+            ->fields(
+                Text::make('titel', 'Überschrift'),
+                Items::make('zeiten', 'Zeiten')->fields(
+                    Text::make('tage', 'Tage')->required(),
+                    Text::make('zeit', 'Uhrzeit')->help('Leer heißt geschlossen.'),
+                ),
+            ),
+        SectionType::make('text', 'Text')
+            ->variants(normal: 'Normal', zentriert: 'Zentriert')
+            ->tones('hell')
+            ->fields(
+                RichText::make('text', 'Text')->required()
+                    ->marks('bold', 'link')->nodes('paragraph', 'heading')->headingLevels(2, 3)->embeds('hinweis'),
+            ),
+        // In the Kit, but not allowed in any sections Field.
+        SectionType::make('zitat', 'Zitat')
+            ->variants(gross: 'Groß')
+            ->tones('hell')
+            ->fields(Text::make('text', 'Zitat')->required()->multiline()),
+    )
+    ->embeds(
+        Embed::make('hinweis', 'Hinweis')->fields(
+            Text::make('text', 'Text')->required(),
+            Link::make('ziel', 'Mehr dazu'),
+        ),
+    )
     ->templates(
         Template::make('seite', 'Seite')->fields(
             $titel(),
@@ -43,5 +92,9 @@ return Site::make()
             Toggle::make('ausgebucht', 'Ausgebucht'),
             Tel::make('telefon', 'Telefon'),
             Email::make('email', 'E-Mail'),
+        ),
+        Template::make('abschnitte', 'Seite mit Abschnitten')->fields(
+            $titel(),
+            Sections::make('inhalt', 'Inhalt')->required()->allow('hero', 'oeffnungszeiten', 'text'),
         ),
     );

@@ -1,0 +1,304 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+
+/** Seam 2 on Apache: the HTML cache and the default-deny web root, both made by Leporello's `.htaccess`. */
+#[Group('apache')]
+final class CacheTest extends TestCase
+{
+    use ApacheWebspace;
+
+    private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
+    private const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
+    private const string TERMINE = 'pg_01JFQ9TERM0000000000000000';
+    private const string KONTAKT = 'pg_01JFQ9K0NTAKT0000000000000';
+
+    public function testTheSecondGetOfAPageIsServedFromTheCacheWithoutIndexPhp(): void
+    {
+        $miss = $this->get('/');
+        self::assertSame('index.php', $this->lastServed());
+
+        $hit = $this->get('/');
+
+        self::assertSame('cache/index.html', $this->lastServed());
+        self::assertSame(200, $hit['status']);
+        self::assertStringContainsString('<h1 data-field="title">Backstube Möwe – Brot &amp; Kuchen</h1>', $hit['body']);
+        self::assertSame($miss['body'], $hit['body']);
+        foreach (['miss' => $miss, 'hit' => $hit] as $kind => $response) {
+            self::assertSame('text/html; charset=utf-8', $response['headers']['content-type'], $kind);
+            self::assertSame('no-cache', $response['headers']['cache-control'], $kind);
+        }
+    }
+
+    public function testANestedPageIsCachedUnderItsPath(): void
+    {
+        $this->get('/termine/');
+        self::assertSame('index.php', $this->lastServed());
+        $hit = $this->get('/termine/');
+
+        self::assertSame('cache/termine/index.html', $this->lastServed());
+        self::assertStringContainsString('<h1 data-field="title">Termine</h1>', $hit['body']);
+    }
+
+    /** @return iterable<string, array{string, string, array<string, string>}> */
+    public static function requestsThatAreNotAnonymousGets(): iterable
+    {
+        yield 'a cookie' => ['GET', '/', ['Cookie' => 'session=abc']];
+        yield 'a query string' => ['GET', '/?utm_source=newsletter', []];
+        yield 'POST' => ['POST', '/', []];
+        yield 'HEAD' => ['HEAD', '/', []];
+        yield 'an Authorization header' => ['GET', '/', ['Authorization' => 'Bearer abc']];
+    }
+
+    /** @param array<string, string> $headers */
+    #[DataProvider('requestsThatAreNotAnonymousGets')]
+    public function testARequestThatIsNotAnAnonymousGetReachesPhpAndIsNeverCached(string $method, string $path, array $headers): void
+    {
+        $cold = $this->request($method, $path, $headers);
+        self::assertSame(200, $cold['status']);
+        self::assertSame('index.php', $this->lastServed());
+        $this->request($method, $path, $headers);
+        self::assertSame('index.php', $this->lastServed());
+        self::assertFileDoesNotExist("$this->site/cache/index.html");
+
+        $this->get('/');
+        self::assertFileExists("$this->site/cache/index.html");
+        $warm = $this->request($method, $path, $headers);
+
+        self::assertSame('index.php', $this->lastServed());
+        self::assertSame(200, $warm['status']);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function unknownHosts(): iterable
+    {
+        yield 'another host' => ['evil.test'];
+        yield 'a subdomain' => ['www.backstube-moewe.test'];
+        yield 'a longer name' => ['backstube-moewe.test.evil.test'];
+        yield 'a prefix' => ['backstube-moewe.tes'];
+        yield 'the IP address' => ['127.0.0.1'];
+        yield 'no host' => [''];
+    }
+
+    #[DataProvider('unknownHosts')]
+    public function testAnUnknownHostIsRefusedBeforeAndAfterThePageIsCached(string $host): void
+    {
+        $cold = $this->get('/', ['Host' => $host]);
+        self::assertSame(421, $cold['status']);
+        self::assertStringNotContainsString('Backstube', $cold['body']);
+        self::assertFileDoesNotExist("$this->site/cache/index.html");
+
+        $this->get('/');
+        $warm = $this->get('/', ['Host' => $host]);
+
+        self::assertSame(421, $warm['status']);
+        self::assertStringNotContainsString('Backstube', $warm['body']);
+    }
+
+    public function testTheAllowedHostMatchesInAnyCaseAndOnAnyPort(): void
+    {
+        self::assertSame(200, $this->get('/', ['Host' => 'BACKSTUBE-MOEWE.test'])['status']);
+        self::assertSame(200, $this->get('/', ['Host' => 'backstube-moewe.test'])['status']);
+        self::assertSame('cache/index.html', $this->lastServed());
+    }
+
+    /** Files a Site keeps next to its docroot, each holding a marker that must never reach a visitor. */
+    private const array SECRETS = [
+        'content/home/.git/config',
+        'content/.changes/log/0000/00000001.json',
+        'content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json',
+        'content/.accounts/anna.json',
+        'content/.tokens/tk_anna.json',
+        'accounts/anna.json',
+        'config.php',
+        'config.json',
+        '.env',
+        '.git/config',
+        '.git/HEAD',
+        'backups/2026-12-20.tar.gz',
+        'deploy-token.txt',
+        'releases/test/site/secret.php',
+        'media/md_01JFQ9MED1A000000000000000/media.json',
+    ];
+
+    /** @return iterable<string, array{string}> */
+    public static function deniedPaths(): iterable
+    {
+        yield 'a page.json' => ['/content/home/page.json'];
+        yield 'content in upper case' => ['/CONTENT/HOME/PAGE.JSON'];
+        yield 'content in mixed case' => ['/Content/Home/page.json'];
+        yield 'content, percent-encoded' => ['/%63ontent/home/page.json'];
+        yield 'content through a parent folder' => ['/cache/../content/home/page.json'];
+        yield 'content through index.php' => ['/index.php/../content/home/page.json'];
+        yield 'the content folder' => ['/content/'];
+        yield 'the content folder without its slash' => ['/content'];
+        yield 'a nested .git' => ['/content/home/.git/config'];
+        yield 'a nested .git in upper case' => ['/content/home/.GIT/config'];
+        yield 'the Change log' => ['/content/.changes/log/0000/00000001.json'];
+        yield 'the Change log folder' => ['/content/.changes/log/'];
+        yield 'a pending Change set' => ['/content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json'];
+        yield 'the Site lock' => ['/content/.changes/lock'];
+        yield 'the content format' => ['/content/.changes/format.json'];
+        yield 'accounts in content' => ['/content/.accounts/anna.json'];
+        yield 'accounts' => ['/accounts/anna.json'];
+        yield 'accounts in upper case' => ['/ACCOUNTS/anna.json'];
+        yield 'tokens' => ['/content/.tokens/tk_anna.json'];
+        yield 'a token file' => ['/deploy-token.txt'];
+        yield 'config as PHP' => ['/config.php'];
+        yield 'config as PHP in upper case' => ['/CONFIG.PHP'];
+        yield 'config as JSON' => ['/config.json'];
+        yield '.env' => ['/.env'];
+        yield '.git' => ['/.git/config'];
+        yield '.git in mixed case' => ['/.Git/HEAD'];
+        yield 'a backup' => ['/backups/2026-12-20.tar.gz'];
+        yield '.htaccess' => ['/.htaccess'];
+        yield '.htaccess in upper case' => ['/.HTACCESS'];
+        yield 'the release pointer' => ['/pointers/00000001-test'];
+        yield 'the release bootstrap' => ['/releases/test/bootstrap.php'];
+        yield 'the Schema' => ['/releases/test/site/schema.php'];
+        yield 'PHP in a release' => ['/releases/test/site/secret.php'];
+        yield 'a template' => ['/releases/test/site/templates/seite.php'];
+        yield 'vendor' => ['/releases/test/vendor/autoload.php'];
+        yield 'a cache file by name' => ['/cache/index.html'];
+        yield 'media, until the media library allows its types' => ['/media/md_01JFQ9MED1A000000000000000/media.json'];
+    }
+
+    #[DataProvider('deniedPaths')]
+    public function testThePathIsDenied(string $path): void
+    {
+        foreach (self::SECRETS as $file) {
+            $this->plant($file, match (true) {
+                str_ends_with($file, '.php') => "<?php echo 'SECRET-' . 'EXECUTED';\n// SECRET-SOURCE\n",
+                // A log entry the renderer reads, since the log's head moved.
+                str_contains($file, '/log/') => json_encode(['seq' => 1, 'id' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', 'format' => 1, 'author' => 'user:anna', 'appliedAt' => '2026-12-20T12:00:00Z', 'note' => 'SECRET-SOURCE', 'changes' => []], JSON_THROW_ON_ERROR),
+                default => "SECRET-SOURCE\n",
+            });
+        }
+        $this->get('/');
+
+        $response = $this->get($path);
+
+        self::assertContains($response['status'], [403, 404], $response['body']);
+        self::assertStringNotContainsString('SECRET', $response['body']);
+    }
+
+    public function testAnErrorPageIsHtmlWithNoCache(): void
+    {
+        $response = $this->get('/gibt-es-nicht/');
+
+        self::assertSame(404, $response['status']);
+        self::assertSame('no-cache', $response['headers']['cache-control']);
+        self::assertFileDoesNotExist("$this->site/cache/gibt-es-nicht/index.html");
+    }
+
+    public function testAfterAPublishTheNextGetShowsTheChangeStraightFromTheCache(): void
+    {
+        $this->get('/');
+        $this->get('/');
+        self::assertSame('cache/index.html', $this->lastServed());
+
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [self::title(self::HOME, self::HOME_TITLE, 'Frisch aus dem Ofen')]);
+        $response = $this->get('/');
+
+        self::assertStringContainsString('<h1 data-field="title">Frisch aus dem Ofen</h1>', $response['body']);
+        self::assertSame('cache/index.html', $this->lastServed(), 'Publish re-renders the Pages it touched.');
+    }
+
+    public function testAPublishThatMovesOrDeletesPagesTakesTheirOldPathsOutOfTheCache(): void
+    {
+        // The fixture has no template for its Termin yet; its title is enough here.
+        file_put_contents($this->release() . '/site/templates/termin.php', "<h1 data-field=\"title\"><?= \$page->title ?></h1>\n");
+        foreach (['/termine/', '/termine/brotbackkurs/', '/kontakt/'] as $path) {
+            $this->get($path);
+            $this->get($path);
+            self::assertSame('cache' . $path . 'index.html', $this->lastServed());
+        }
+
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
+            ['page' => self::TERMINE, 'field' => '$path', 'before' => 'termine', 'after' => 'veranstaltungen'],
+            ['page' => self::KONTAKT, 'field' => '$path', 'before' => 'kontakt', 'after' => null],
+            ['page' => self::KONTAKT, 'field' => '$page', 'before' => json_decode($this->read('content/kontakt/page.json')), 'after' => null],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertSame(404, $this->get('/termine/')['status']);
+        self::assertSame(404, $this->get('/termine/brotbackkurs/')['status'], 'A moved Page takes the Pages below it along.');
+        self::assertStringContainsString('<h1 data-field="title">Brotbackkurs</h1>', $this->get('/veranstaltungen/brotbackkurs/')['body']);
+        self::assertSame(404, $this->get('/kontakt/')['status']);
+        self::assertStringContainsString('<h1 data-field="title">Termine</h1>', $this->get('/veranstaltungen/')['body']);
+        self::assertSame('cache/veranstaltungen/index.html', $this->lastServed(), 'Publish re-renders a moved Page at its new path.');
+    }
+
+    public function testAKillDuringTheReRenderAfterAPublishConvergesOnTheNextRequest(): void
+    {
+        $this->get('/');
+        $this->get('/termine/');
+        self::assertFileExists("$this->site/cache/termine/index.html");
+        // The re-render dies on its first Page, so neither Page is in the cache again.
+        $flag = "$this->site.kill";
+        touch($flag);
+        $template = $this->release() . '/site/templates/seite.php';
+        file_put_contents($template, sprintf(
+            "<?php if (\$page->title->raw() === 'Frisch aus dem Ofen' && @unlink(%s)) { posix_kill(posix_getpid(), 9); } ?>\n%s",
+            var_export($flag, true),
+            file_get_contents($template),
+        ));
+
+        [$exitCode] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
+            self::title(self::HOME, self::HOME_TITLE, 'Frisch aus dem Ofen'),
+            self::title(self::TERMINE, 'Termine', 'Termine im Advent'),
+        ]);
+        self::assertNotSame(0, $exitCode);
+        self::assertFileDoesNotExist($flag, 'The kill must come from the re-render.');
+        self::assertStringContainsString('Frisch aus dem Ofen', $this->read('content/home/page.json'));
+
+        $termine = $this->get('/termine/');
+        self::assertStringContainsString('<h1 data-field="title">Termine im Advent</h1>', $termine['body']);
+        self::assertSame('index.php', $this->lastServed());
+        $home = $this->get('/');
+        self::assertStringContainsString('<h1 data-field="title">Frisch aus dem Ofen</h1>', $home['body']);
+        self::assertSame('cache/index.html', $this->lastServed(), 'The first request after the kill finishes the re-render.');
+        $this->get('/termine/');
+        self::assertSame('cache/termine/index.html', $this->lastServed());
+    }
+
+    /**
+     * Writes a pending Change set and publishes it with the CLI in the docroot.
+     *
+     * @param list<array<string, mixed>> $changes
+     * @return array{int, string, string}
+     */
+    private function publish(string $id, array $changes): array
+    {
+        $this->plant("content/.changes/pending/$id.json", json_encode([
+            'id' => $id,
+            'status' => 'editing',
+            'format' => 1,
+            'author' => 'user:anna',
+            'changes' => $changes,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+
+        return $this->leporello(['publish', $id]);
+    }
+
+    /** @return array<string, mixed> */
+    private static function title(string $page, string $before, string $after): array
+    {
+        return ['page' => $page, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after];
+    }
+
+    private function plant(string $file, string $bytes): void
+    {
+        $path = "$this->site/$file";
+        if (!is_dir(dirname($path))) {
+            mkdir(dirname($path), 0777, true);
+        }
+        file_put_contents($path, $bytes);
+    }
+}

@@ -5,16 +5,21 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\Content\FieldPath;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Render\HtmlCache;
+use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
+use Leporello\Schema\Template;
 use Leporello\TestHooks;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
- * scheduler and the wake-up all go through this one function.
+ * scheduler and the wake-up all go through this one function. On a webspace it also re-renders
+ * the Pages it touched into the HTML cache.
  *
  * It is a journal: the exclusive create of the seq file makes a Change set live, and deleting its
  * pending file marks it finished. A Publish that dies in between leaves the head half-applied,
@@ -34,7 +39,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private Site $schema, private SiteLock $lock)
+    public function __construct(string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -51,7 +56,12 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        return $this->hold(fn (): array => $this->locked($id));
+        return $this->hold(function () use ($id): array {
+            $answer = $this->locked($id);
+            $this->cache?->refresh();
+
+            return $answer;
+        });
     }
 
     /**
@@ -95,6 +105,10 @@ final readonly class Publish
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
 
             return ['result' => 'conflicted', 'id' => $id, 'conflicts' => $conflicts];
+        }
+        $problems = $this->valueProblems($changeSet->changes);
+        if ($problems !== []) {
+            return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
 
         $seq = $this->log->head() + 1;
@@ -157,8 +171,8 @@ final readonly class Publish
                     continue;
                 }
             }
-            $now = $this->pages->value($change, $this->schema->sourceLanguage());
-            if (!Json::equal($now, $change->before)) {
+            [$there, $now] = $this->pages->value($change, $this->schema->sourceLanguage());
+            if (!$there || !Json::equal($now, $change->before)) {
                 $conflicts[] = ['page' => $change->page, 'field' => $change->field, 'now' => $now];
             }
         }
@@ -167,8 +181,8 @@ final readonly class Publish
     }
 
     /**
-     * What is wrong with the values the changes set: each Field against its Template, and every Field of a
-     * Page that a `$page` change creates.
+     * What is wrong with the changes before they are checked against the live Site: each Field path
+     * against its Template, and every Field of a Page that a `$page` change creates.
      *
      * @param list<FieldChange> $changes
      * @return list<array{page: string, field: string, message: string}>
@@ -195,8 +209,8 @@ final readonly class Publish
             $template = $this->schema->template($page->template);
             $found = match (true) {
                 $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare"]],
-                $change->field === '$page' => $template->pageProblems($page->fields()),
-                default => array_map(static fn (string $message) => ['field' => $change->field, 'message' => $message], $template->problems($change->field, $change->after)),
+                $change->field === '$page' => $template->pageProblems((object) $page->fields(), $this->schema),
+                default => self::pathProblems($change->field, $template),
             };
             foreach ($found as $problem) {
                 $problems[] = ['page' => $change->page] + $problem;
@@ -207,31 +221,119 @@ final readonly class Publish
     }
 
     /**
-     * Pages are created, moved and deleted first, then Fields change. Each step is idempotent: a Field equal to
-     * `after` is done, and any other gets `after`.
+     * A change addresses a path its Page's Template has: a Field, or a place inside a sections Field.
+     *
+     * @return list<array{field: string, message: string}>
+     */
+    private static function pathProblems(string $field, Template $template): array
+    {
+        try {
+            $path = FieldPath::parse($field);
+        } catch (ContentError $e) {
+            return [['field' => $field, 'message' => $e->getMessage()]];
+        }
+        $declared = $template->field($path->field);
+        $message = match (true) {
+            $declared === null => "$path->field is not a Field of the Template $template->name",
+            $path->isInsideSections() && !$declared instanceof Sections => "$path->field is not a sections Field",
+            default => null,
+        };
+
+        return $message === null ? [] : [['field' => $field, 'message' => $message]];
+    }
+
+    /**
+     * What is wrong with the Pages once the Field changes apply. A problem counts when it sits at or
+     * inside a path the set changes, or when the set brings it into a Field it touches; a problem the
+     * Page already had elsewhere is not this set's to fix.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<array{page: string, field: string, message: string}>
+     */
+    private function valueProblems(array $changes): array
+    {
+        $problems = [];
+        foreach (self::byPage($changes) as $id => $fieldChanges) {
+            $before = $this->pages->get($id);
+            [$after, $cannot] = self::applied($before, $fieldChanges);
+            array_push($problems, ...$cannot);
+            $template = $this->schema->template($before->template) ?? throw new \LogicException('problems() checks the Template.');
+            foreach (array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)) as $field) {
+                $had = $template->problems($field, $before->field($field), $this->schema);
+                foreach ($template->problems($field, $after->field($field), $this->schema) as $problem) {
+                    $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
+                    if ($changed !== [] || !in_array($problem, $had, true)) {
+                        $problems[] = ['page' => $id] + $problem;
+                    }
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Pages are created, moved and deleted first, then Fields change in path order. Each step is
+     * idempotent: a value equal to `after` is done, and any other gets `after`. A Page's cached HTML
+     * goes before its file changes, and a Page that moves or goes takes the cache below it along.
      *
      * @param list<FieldChange> $changes
      */
     private function apply(array $changes): void
     {
-        TreeChanges::of($changes)->apply($this->pages);
-
-        $byPage = [];
         foreach ($changes as $change) {
-            if ($change->field !== '$page' && $change->field !== '$path') {
-                $byPage[$change->page][] = $change;
+            $tree = $change->field === '$page' || $change->field === '$path' ? $this->pages->pathOf($change->page) : null;
+            if ($tree !== null) {
+                $this->cache?->forgetTree($tree);
             }
         }
-        foreach ($byPage as $id => $fieldChanges) {
-            $page = $before = $this->pages->get($id);
-            foreach ($fieldChanges as $change) {
-                if (!Json::equal($page->field($change->field), $change->after)) {
-                    $page = $page->withField($change->field, $change->after);
-                }
-            }
+        TreeChanges::of($changes)->apply($this->pages);
+
+        foreach (self::byPage($changes) as $id => $fieldChanges) {
+            $before = $this->pages->get($id);
+            [$page] = self::applied($before, $fieldChanges);
             if ($page !== $before) {
+                $this->cache?->forget($this->pages->pathOf($id) ?? throw new \LogicException("$id has no path."));
                 $this->pages->write($page);
             }
         }
+    }
+
+    /**
+     * A Page with Field changes applied in memory, and the problem of each change that cannot apply.
+     *
+     * @param list<array{FieldPath, FieldChange}> $changes in apply order
+     * @return array{Page, list<array{page: string, field: string, message: string}>}
+     */
+    private static function applied(Page $page, array $changes): array
+    {
+        $problems = [];
+        foreach ($changes as [$path, $change]) {
+            $value = $page->field($path->field);
+            if (Json::equal($path->read($value), [true, $change->after])) {
+                continue;
+            }
+            try {
+                $page = $page->withField($path->field, $path->write($value, $change->after));
+            } catch (ContentError $e) {
+                $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => $e->getMessage()];
+            }
+        }
+
+        return [$page, $problems];
+    }
+
+    /**
+     * @param list<FieldChange> $changes
+     * @return array<string, list<array{FieldPath, FieldChange}>> the Field changes of each Page, in apply order
+     */
+    private static function byPage(array $changes): array
+    {
+        $byPage = [];
+        foreach (ChangeSet::inApplyOrder($changes) as $change) {
+            $byPage[$change[1]->page][] = $change;
+        }
+
+        return $byPage;
     }
 }

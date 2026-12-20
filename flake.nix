@@ -130,8 +130,13 @@
           '';
           # PHP's default 128 MB is too little for a PHPStan worker at level max once the code base grows.
           phpstan = check "phpstan" floor "php vendor/phpstan/phpstan/phpstan analyse --no-progress --memory-limit=512M";
-          phpunit-php83 = check "phpunit-php83" pkgs.php83 "php vendor/phpunit/phpunit/phpunit";
-          phpunit-php86 = check "phpunit-php86" pkgs.php86 "php vendor/phpunit/phpunit/phpunit";
+          phpunit-php83 = check "phpunit-php83" pkgs.php83 "php vendor/phpunit/phpunit/phpunit --exclude-group apache";
+          phpunit-php86 = check "phpunit-php86" pkgs.php86 "php vendor/phpunit/phpunit/phpunit --exclude-group apache";
+          # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP.
+          phpunit-apache = check "phpunit-apache" floor ''
+            export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
+            php vendor/phpunit/phpunit/phpunit --group apache --fail-on-skipped
+          '';
           stemmers-generated = stemmers.check src;
         }
       );
