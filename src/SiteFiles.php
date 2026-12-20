@@ -16,10 +16,12 @@ final readonly class SiteFiles
     /**
      * @param string $code the folder that holds `site/`
      * @param string $content the `content/` folder
+     * @param string|null $webspace the docroot, or null for a Site's repository
      */
     private function __construct(
         public string $code,
         public string $content,
+        public ?string $webspace = null,
     ) {}
 
     /** The Site in $folder: a Site's repository, or a webspace's docroot, which has `pointers/`. */
@@ -39,7 +41,7 @@ final readonly class SiteFiles
 
     public static function release(string $webspace, string $release): self
     {
-        return new self($release, "$webspace/content");
+        return new self($release, "$webspace/content", $webspace);
     }
 
     public function schema(): Site

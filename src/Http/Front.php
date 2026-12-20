@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\SiteLock;
+use Leporello\Render\HtmlCache;
 use Leporello\Render\Renderer;
 use Leporello\SiteFiles;
 
 /**
- * Answers one request to a webspace. A failure reaches the server's error log in full and the
- * visitor as a bare status page, which names no system path, PHP version or stack trace.
+ * Answers one request to a webspace that `.htaccess` did not answer from the HTML cache. A failure
+ * reaches the server's error log in full and the visitor as a bare status page, which names no
+ * system path, PHP version or stack trace.
  */
 final class Front
 {
@@ -19,18 +22,81 @@ final class Front
         header_remove('X-Powered-By');
 
         try {
-            $uri = $_SERVER['REQUEST_URI'] ?? '/';
-            $path = parse_url(is_string($uri) ? $uri : '/', PHP_URL_PATH);
-            $html = (new Renderer(SiteFiles::release($webspace, $release)))->render(is_string($path) ? $path : '');
-            [$status, $body] = $html === null ? [404, self::statusPage('Not Found')] : [200, $html];
+            [$status, $body, $headers] = self::answer(SiteFiles::release($webspace, $release));
         } catch (\Throwable $e) {
             error_log("Leporello: $e");
-            [$status, $body] = [500, self::statusPage('Internal Server Error')];
+            [$status, $body, $headers] = [500, self::statusPage('Internal Server Error'), []];
         }
 
         http_response_code($status);
         header('Content-Type: text/html; charset=utf-8');
+        // A browser revalidates every time, so a stale page never outlives a Publish or a deadline.
+        header('Cache-Control: no-cache');
+        foreach ($headers as $name => $value) {
+            header("$name: $value");
+        }
         echo $body;
+    }
+
+    /** @return array{int, string, array<string, string>} status, body and extra headers */
+    private static function answer(SiteFiles $site): array
+    {
+        if (!in_array(self::host(), $site->schema()->allowedHosts(), true)) {
+            return [421, self::statusPage('Misdirected Request'), []];
+        }
+        $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
+        $path = is_string($path) && $path !== '' ? $path : '/';
+        $query = self::server('QUERY_STRING');
+        $renderer = new Renderer($site);
+
+        if (!str_ends_with($path, '/') && $renderer->has("$path/")) {
+            return [301, self::statusPage('Moved Permanently'), ['Location' => "$path/" . ($query === '' ? '' : "?$query")]];
+        }
+
+        $cache = HtmlCache::of($site);
+        $lock = "$site->content/.changes";
+        if ($cache !== null && self::isAnonymousGet($query)) {
+            // Under the lock, so a Publish cannot re-render this Page between our read and our store.
+            $html = SiteLock::hold($lock, static function () use ($cache, $renderer, $path): ?string {
+                $cache->refresh();
+                $html = $renderer->render($path);
+                if ($html !== null) {
+                    $cache->store($path, $html);
+                }
+
+                return $html;
+            });
+        } else {
+            if ($cache?->isStale() === true) {
+                SiteLock::hold($lock, $cache->refresh(...));
+            }
+            $html = $renderer->render($path);
+        }
+
+        return $html === null ? [404, self::statusPage('Not Found'), []] : [200, $html, []];
+    }
+
+    /** The request's host name in lower case, without its port. */
+    private static function host(): string
+    {
+        return (string) preg_replace('/:\d+\z/', '', strtolower(self::server('HTTP_HOST')));
+    }
+
+    /** The requests the cache may answer, the same ones `.htaccess` sends to it. */
+    private static function isAnonymousGet(string $query): bool
+    {
+        return self::server('REQUEST_METHOD') === 'GET'
+            && $query === ''
+            && self::server('HTTP_COOKIE') === ''
+            && self::server('HTTP_AUTHORIZATION') === ''
+            && self::server('REDIRECT_HTTP_AUTHORIZATION') === '';
+    }
+
+    private static function server(string $name): string
+    {
+        $value = $_SERVER[$name] ?? '';
+
+        return is_string($value) ? $value : '';
     }
 
     private static function statusPage(string $reason): string

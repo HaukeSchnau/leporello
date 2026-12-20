@@ -28,6 +28,7 @@ $titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70)
 
 return Site::make()
     ->languages('de', 'en')
+    ->hosts('backstube-moewe.test')
     ->tones(
         Tone::make('hell', 'Hell')
             ->tokens(bg: '#fffaf1', fg: '#1e3a4c', muted: '#76665a', accent: '#b46029', onAccent: '#ffffff', line: '#e5d8c4'),
