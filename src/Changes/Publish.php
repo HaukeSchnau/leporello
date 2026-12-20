@@ -12,6 +12,7 @@ use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
@@ -300,7 +301,14 @@ final readonly class Publish
     {
         $problems = [];
         foreach ($changes as $change) {
-            if ($change->field === '$path' || ($change->field === '$page' && $change->after === null)) {
+            if ($change->field === '$path') {
+                $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->translationLanguages()) : null;
+                if ($unreachable !== null) {
+                    $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable];
+                }
+                continue;
+            }
+            if ($change->field === '$page' && $change->after === null) {
                 continue;
             }
             if ($change->field !== '$page' && $tree->createsOrDeletes($change->page)) {
@@ -477,14 +485,15 @@ final readonly class Publish
     /**
      * Pages are created, moved and deleted first, then Fields change in path order. Each step is
      * idempotent: a value equal to `after` is done, and any other gets `after`. A Page's cached HTML
-     * goes before its file changes, and a Page that moves or goes takes the cache below it along.
+     * goes before its file changes, and a Page that moves, goes or changes a slug takes the cache
+     * below it along.
      *
      * @param list<FieldChange> $changes
      */
     private function apply(array $changes): void
     {
         foreach ($changes as $change) {
-            $tree = $change->field === '$page' || $change->field === '$path' ? $this->pages->pathOf($change->page) : null;
+            $tree = in_array($change->field, ['$page', '$path', UrlTree::SLUG], true) ? $this->pages->pathOf($change->page) : null;
             if ($tree !== null) {
                 $this->cache?->forgetTree($tree);
             }
