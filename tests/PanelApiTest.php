@@ -319,14 +319,96 @@ final class PanelApiTest extends TestCase
         return $this->api('PUT', "pages/$page/change-set", ['rev' => $rev, 'changes' => $changes], as: $as);
     }
 
+    public function testAConflictedSetGoesLiveOnlyOnceTheEditorSavesItAgain(): void
+    {
+        $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
+        self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1])['status']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs (ausgebucht)', 'Brotbackkurs']], 'cs_01JFQC011EGE00000000000001');
+
+        $again = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1]);
+
+        self::assertSame(409, $again['status'], 'Every before matches again, but a conflicted set never goes live: ' . $again['body']);
+        self::assertSame('conflicted', self::changeSet($again)['status']);
+        self::assertNull($this->logEntry(3));
+        self::assertStringContainsString('"title": "Brotbackkurs",', $this->read('content/termine/brotbackkurs/page.json'));
+
+        $saved = $this->autosave(self::KURS, 1, ['title' => 'Brotbackkurs am Hafen']);
+        self::assertSame('editing', self::changeSet($saved)['status'], 'Saving it is the editor resolving it.');
+        $publish = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2]);
+
+        self::assertSame(200, $publish['status'], $publish['body']);
+        self::assertStringContainsString('"title": "Brotbackkurs am Hafen",', $this->read('content/termine/brotbackkurs/page.json'));
+    }
+
+    public function testAnAutosaveThatOnlyReordersAnObjectsKeysChangesNothing(): void
+    {
+        $fields = self::decode($this->read('content/termine/brotbackkurs/page.json'))['fields'];
+        self::assertIsArray($fields);
+        $teaser = $fields['teaser'];
+
+        $saved = $this->autosave(self::KURS, 0, ['teaser' => self::reversedKeys($teaser), 'plaetze' => 10]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame([['field' => 'plaetze', 'before' => 12, 'after' => 10]], self::changeSet($saved)['changes'], 'A Change set never holds a before equal to its after.');
+    }
+
+    public function testAnEditorTranslatesAFieldAndPublishStampsItsSource(): void
+    {
+        $english = ['value' => 'Bread baking by the harbour', 'source' => self::source('Brotbackkurs')];
+
+        $saved = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [
+            ['field' => 'title', 'after' => 'Brotbackkurs am Hafen'],
+            ['field' => 'title', 'lang' => 'en', 'after' => $english],
+        ]]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame([
+            ['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen'],
+            ['field' => 'title', 'lang' => 'en', 'before' => null, 'after' => $english],
+        ], self::changeSet($saved)['changes']);
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1])['status']);
+        $live = ['value' => 'Bread baking by the harbour', 'source' => self::source('Brotbackkurs am Hafen')];
+        self::assertSame(
+            ['en' => ['title' => $live]],
+            self::decode($this->read('content/termine/brotbackkurs/page.json'))['translations'],
+            'The Translation is current with the German it went live with.',
+        );
+
+        $french = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'fr', 'after' => $english]]]);
+        $broken = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'en', 'after' => ['value' => 'Bread']]]]);
+        $undone = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'en', 'after' => $live]]]);
+
+        self::assertSame([422, ['fr']], [$french['status'], self::problemLangs($french)], $french['body']);
+        self::assertSame([422, ['en']], [$broken['status'], self::problemLangs($broken)], $broken['body']);
+        self::assertSame(200, $undone['status'], $undone['body']);
+        self::assertNull(self::decode($undone['body'])['changeSet'], 'A Translation back at its before drops out.');
+    }
+
+    /** A decoded JSON value with every object's keys in reverse order. */
+    private static function reversedKeys(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        $value = array_map(self::reversedKeys(...), $value);
+
+        return array_is_list($value) ? $value : array_reverse($value, true);
+    }
+
+    /** The source hash as the spec defines it, for the plain strings these tests hash. */
+    private static function source(string $value): string
+    {
+        return substr(hash('sha256', (string) json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)), 0, 16);
+    }
+
     /**
      * A colleague's Change set on the Brotbackkurs, published from the CLI.
      *
      * @param array<string, array{mixed, mixed}> $changes Field => [before, after]
      */
-    private function publishAsColleague(array $changes): void
+    private function publishAsColleague(array $changes, string $id = 'cs_01JFQC011EGE00000000000000'): void
     {
-        $id = 'cs_01JFQC011EGE00000000000000';
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
             'id' => $id,
             'status' => 'approved',
@@ -386,6 +468,18 @@ final class PanelApiTest extends TestCase
         self::assertIsArray($problems);
 
         return array_map(static fn (mixed $problem) => is_array($problem) ? $problem['field'] : null, array_values($problems));
+    }
+
+    /**
+     * @param array{status: int, headers: array<string, string>, body: string} $response
+     * @return list<mixed>
+     */
+    private static function problemLangs(array $response): array
+    {
+        $problems = self::decode($response['body'])['problems'];
+        self::assertIsArray($problems);
+
+        return array_map(static fn (mixed $problem) => is_array($problem) ? $problem['lang'] ?? null : null, array_values($problems));
     }
 
     /** @return array{cookie: string, csrf: string} */

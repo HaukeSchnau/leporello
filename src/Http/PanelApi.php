@@ -169,8 +169,12 @@ final readonly class PanelApi
         if ($set === null) {
             return self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']);
         }
+        // A conflicted set never goes live. The editor's next autosave resolves it and makes it editing again.
+        if ($set->status === 'conflicted') {
+            return self::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert.', 'result' => 'conflicted', 'changeSet' => $this->changeSet($sets, $set)]);
+        }
 
-        $answer = Publish::of($this->site, $this->site->schema())($set->id, $rev);
+        $answer =Publish::of($this->site, $this->site->schema())($set->id, $rev);
 
         return match ($answer['result']) {
             'live', 'already' => self::json(200, $answer),
