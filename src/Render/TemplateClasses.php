@@ -23,7 +23,7 @@ final class TemplateClasses
         'text' => '\\' . Text::class,
         'richtext' => '\\' . RichText::class,
         'link' => '\\' . Url::class,
-        'image' => '\\' . Url::class,
+        'image' => '\\' . Image::class,
         'tel' => '\\' . Text::class,
         'email' => '\\' . Text::class,
         'time' => '\\' . Text::class,

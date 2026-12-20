@@ -374,7 +374,10 @@ final class CacheTest extends TestCase
         self::assertSame([], glob("$this->site/cache/{,*/,*/*/}index.html", GLOB_BRACE), 'A media change clears the whole cache.');
         $course = $this->get('/termine/brotbackkurs/');
         self::assertSame('index.php', $this->lastServed());
-        self::assertStringContainsString('<img src="/media/' . $image . '/' . substr(hash('sha256', (string) file_get_contents(__DIR__ . '/fixtures/media/foto-neu.jpg')), 0, 16) . '.jpg">', $course['body']);
+        $record = self::decode($this->read("media/$image/media.json"));
+        self::assertIsArray($record['file']);
+        self::assertIsString($record['file']['name']);
+        self::assertStringContainsString('<img src="/media/' . $image . '/' . $record['file']['name'] . '">', $course['body']);
         foreach ($paths as $path) {
             self::assertSame(200, $this->get($path)['status'], $path);
             $this->get($path);

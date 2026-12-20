@@ -38,12 +38,54 @@ final readonly class Library
         return $json === false ? null : MediaFile::fromJson($json, "media/$id/media.json");
     }
 
+    /** @return list<string> the ID of every file in the library, sorted */
+    public function ids(): array
+    {
+        $ids = array_map(static fn (string $record): string => basename(dirname($record)), glob("$this->folder/md_*/media.json") ?: []);
+        sort($ids, SORT_STRING);
+
+        return array_values(array_filter($ids, Ids::isMedia(...)));
+    }
+
+    /** Whether a file with the ID is in the library: its record exists, whatever it holds. */
+    public function holds(string $id): bool
+    {
+        return Ids::isMedia($id) && is_file($this->record($id));
+    }
+
     /** The URL of the file's current version, or null when no file has the ID. */
     public function url(string $id): ?string
     {
         $file = $this->get($id)?->file();
 
         return $file === null ? null : "/media/$id/{$file['name']}";
+    }
+
+    /**
+     * The file as a page shows it, with its alt text in $lang, or null when no image has the ID. Only
+     * the widths whose files are in the folder are offered, so a page never points at a missing one.
+     */
+    public function picture(string $id, string $lang): ?Picture
+    {
+        $file = $this->get($id);
+        $version = $file?->file();
+        if ($file === null || !isset($version['width'], $version['height'])) {
+            return null;
+        }
+        $sources = [];
+        foreach (['webp', ImagePipeline::fallbackExtension($version['type'])] as $extension) {
+            $sources[$extension] = [];
+            foreach (ImagePipeline::widths(max(1, $version['width'])) as $width) {
+                $name = ImagePipeline::derivedName($version['name'], $width, $extension);
+                if (is_file("$this->folder/$id/$name")) {
+                    $sources[$extension][] = ["/media/$id/$name", $width];
+                }
+            }
+        }
+        $translation = $file->translation($lang, 'alt');
+        $alt = $translation instanceof \stdClass ? $translation->value ?? null : $file->field('alt');
+
+        return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
     }
 
     /**
@@ -57,19 +99,22 @@ final readonly class Library
     }
 
     /**
-     * Stores a version's bytes in the file's folder, which it creates. Bytes already stored under
-     * the name are the same bytes, so storing twice is a no-op.
+     * Stores a version's files, as ImagePipeline::files() names them, in the file's folder, which it
+     * creates. A name is chosen from the bytes, so bytes already stored under it are the same bytes,
+     * and storing twice is a no-op.
      *
-     * @param Version $version
+     * @param array<string, string> $files the bytes by name
      */
-    public function store(string $id, array $version, string $bytes): void
+    public function store(string $id, array $files): void
     {
         foreach ([$this->folder, "$this->folder/$id"] as $folder) {
             if (!is_dir($folder) && !mkdir($folder) && !is_dir($folder)) {
                 throw new \RuntimeException("Could not create $folder.");
             }
         }
-        $this->files->create("$this->folder/$id/{$version['name']}", $bytes);
+        foreach ($files as $name => $bytes) {
+            $this->files->create("$this->folder/$id/$name", $bytes);
+        }
     }
 
     public function write(MediaFile $file): void

@@ -21,13 +21,15 @@ final readonly class Values
     ) {}
 
     /** @param string $field the value's Field path */
-    public function of(string $page, string $field, string $type, mixed $value): Text|RichText|Url
+    public function of(string $page, string $field, string $type, mixed $value): Text|RichText|Url|Image
     {
         return match (true) {
             $type === 'text' && ($value === null || is_string($value)) => new Text($page, $field, $value),
             $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($page, $field, $value, $this),
             $type === 'link' && ($value === null || is_string($value)) => new Url($page, $field, $this->links->href($value)),
-            $type === 'image' && ($value === null || is_string($value)) => new Url($page, $field, is_string($value) ? $this->links->media($value) : null),
+            $type === 'image' && ($value === null || is_string($value)) => is_string($value)
+                ? new Image($page, $field, $this->links->media($value), $this->links->picture($value))
+                : new Image($page, $field, null, null),
             !in_array($type, ['text', 'richtext', 'link', 'image'], true) => throw new \LogicException("Rendering $type Fields is not built yet ($field)."),
             default => throw new ContentError("$page $field: a $type Field cannot hold " . get_debug_type($value) . '.'),
         };

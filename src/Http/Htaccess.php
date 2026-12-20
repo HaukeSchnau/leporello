@@ -48,10 +48,11 @@ final readonly class Htaccess
             RewriteCond %{REQUEST_URI} !/$
             RewriteRule ^ - [R=404,L]
 
-            # A media file of the library, by the name it was stored under, while its record exists.
+            # A media file of the library, or one of the widths written beside an image, by the name it
+            # was stored under, while its record exists.
             RewriteCond %{DOCUMENT_ROOT}/media/$1/media.json -f
             RewriteCond %{REQUEST_FILENAME} -f
-            RewriteRule ^media/(md_[0-9A-HJKMNP-TV-Z]{26})/[0-9a-f]{16}\\.(?:jpg|png|webp|pdf)$ - [END]
+            RewriteRule ^media/(md_[0-9A-HJKMNP-TV-Z]{26})/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\\.(?:jpg|png|webp|pdf)$ - [END]
 
             # The HTML cache: anonymous, cookie-free GETs without a query string.
             $cacheConditions

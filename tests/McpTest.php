@@ -383,9 +383,27 @@ final class McpTest extends TestCase
         ], self::at($site, 'sectionTypes', 0));
         self::assertNull(self::at($site, 'sectionTypes', 1, 'description'));
 
-        self::assertSame([], self::at($site, 'images'), 'The media library is not built yet.');
+        // The fixture's one image, which the Backstube's hero and the course show. A PDF is no image.
+        $this->importPdf();
+        self::assertSame([[
+            'id' => 'md_01JFQB00000000000000000000',
+            'url' => 'https://backstube-moewe.test/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg',
+            'width' => 12,
+            'height' => 8,
+            'title' => null,
+            'alt' => 'Ein Laib Brot',
+            'caption' => null,
+            'credit' => null,
+            'usedOn' => [self::BACKSTUBE, 'pg_01JFQ9BR0T0000000000000000'],
+        ]], self::at($this->getSite(), 'images'));
         self::assertSame([], self::at($site, 'openProposals'));
         self::assertArrayNotHasKey('nextCursor', $site);
+    }
+
+    private function importPdf(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/flyer.pdf']);
+        self::assertSame(0, $exitCode, $stdout);
     }
 
     public function testGetSiteListsOnlyTheCallersOwnOpenProposals(): void

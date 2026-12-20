@@ -11,6 +11,7 @@ use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Upload;
@@ -140,7 +141,7 @@ final class Cli
             return [1, $problems];
         }
         self::build($site);
-        [$content, $stale] = (new Check($site->content, $schema))();
+        [$content, $stale] = (new Check($site->content, $schema, Library::of($site)))();
         [$media, $mediaStale] = Library::of($site)->check($schema);
         $problems += [
             'phpstan' => TemplateAnalysis::run($site->code),
@@ -218,10 +219,10 @@ final class Cli
     private static function importMedia(SiteFiles $site, string $file): array
     {
         $bytes = self::upload($file);
-        $version = Upload::check($bytes, basename($file));
+        [$version, $files] = ImagePipeline::files($bytes, Upload::check($bytes, basename($file)), basename($file));
         $publish = Publish::of($site, $site->schema());
         $id = Ids::new('md');
-        Library::of($site)->store($id, $version, $bytes);
+        Library::of($site)->store($id, $files);
         $record = MediaFile::new(ChangeSet::siteFormat("$site->content/.changes"), $id, $version)->decoded();
 
         return self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id);
@@ -231,18 +232,19 @@ final class Cli
     private static function replaceMedia(SiteFiles $site, string $id, string $file): array
     {
         $bytes = self::upload($file);
-        $version = Upload::check($bytes, basename($file));
+        $upload = Upload::check($bytes, basename($file));
         $library = Library::of($site);
         $current = $library->get($id)?->file() ?? throw new ContentError("No media file has the ID $id.");
-        if ($current['name'] === $version['name']) {
-            throw new ContentError(basename($file) . " is already the current version of $id.");
-        }
-        // Refused before its bytes are stored, as Publish would refuse the change.
-        $problem = MediaFile::replacementProblem($current, $version);
+        // Refused before anything is decoded or stored, as Publish would refuse the change.
+        $problem = MediaFile::replacementProblem($current, $upload);
         if ($problem !== null) {
             throw new ContentError(basename($file) . " $problem.");
         }
-        $library->store($id, $version, $bytes);
+        [$version, $files] = ImagePipeline::files($bytes, $upload, basename($file));
+        if ($current['name'] === $version['name']) {
+            throw new ContentError(basename($file) . " is already the current version of $id.");
+        }
+        $library->store($id, $files);
         $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
 
         return self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id);

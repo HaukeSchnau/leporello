@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Media\Library;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 
@@ -55,7 +56,7 @@ final readonly class SiteFiles
             throw new SchemaError('site/schema.php must return a Leporello\Schema\Site.');
         }
 
-        return $schema;
+        return $schema->withLibrary(Library::of($this));
     }
 
     /**

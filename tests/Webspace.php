@@ -44,7 +44,7 @@ trait Webspace
         file_put_contents("$release/vendor/autoload.php", sprintf("<?php\n\nreturn require %s;\n", var_export(dirname(__DIR__) . '/vendor/autoload.php', true)));
         copy(dirname(__DIR__) . '/webspace/index.php', "$this->site/index.php");
         foreach (['pointers', 'cache', 'media'] as $folder) {
-            mkdir("$this->site/$folder");
+            is_dir("$this->site/$folder") || mkdir("$this->site/$folder");
         }
         touch("$this->site/pointers/00000001-" . self::RELEASE);
 

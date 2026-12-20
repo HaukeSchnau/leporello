@@ -22,7 +22,7 @@ abstract readonly class EmbedView
         private array $fieldTypes,
     ) {}
 
-    public function __get(string $name): Text|RichText|Url
+    public function __get(string $name): Text|RichText|Url|Image
     {
         $type = $this->fieldTypes[$name] ?? throw new \LogicException("The Embed at $this->path has no Field $name.");
 

@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 final class MediaApacheTest extends TestCase
 {
     use ApacheWebspace;
+    use TestImages;
 
     private const string FIXTURES = __DIR__ . '/fixtures/media';
 
@@ -24,10 +25,37 @@ final class MediaApacheTest extends TestCase
 
         self::assertSame(200, $response['status'], $this->serverLog());
         self::assertSame("media/$id/$name", $this->lastServed(), 'Apache serves the file itself, not PHP.');
-        self::assertSame((string) file_get_contents(self::FIXTURES . '/foto.jpg'), $response['body']);
+        self::assertSame($this->read("media/$id/$name"), $response['body']);
         self::assertSame('image/jpeg', $response['headers']['content-type']);
         self::assertSame('nosniff', $response['headers']['x-content-type-options']);
         self::assertArrayNotHasKey('content-disposition', $response['headers']);
+    }
+
+    public function testEachWrittenWidthIsServedByApacheAndAnyOtherWidthIsNotFound(): void
+    {
+        $upload = "$this->site.upload.jpg";
+        file_put_contents($upload, self::photo(1200, 800));
+        [$exitCode, $stdout] = $this->leporello(['media:import', $upload]);
+        unlink($upload);
+        self::assertSame(0, $exitCode, $stdout);
+        $id = self::decode($stdout)['media'];
+        self::assertIsString($id);
+        $record = self::decode($this->read("media/$id/media.json"));
+        self::assertIsArray($record['file']);
+        $master = $record['file']['name'];
+        self::assertIsString($master);
+        $stem = substr($master, 0, 16);
+
+        foreach (["$stem-480.jpg" => 'image/jpeg', "$stem-1200.webp" => 'image/webp'] as $name => $type) {
+            $response = $this->get("/media/$id/$name");
+            self::assertSame(200, $response['status'], $this->serverLog());
+            self::assertSame("media/$id/$name", $this->lastServed(), 'Apache serves the file itself, not PHP.');
+            self::assertSame($type, $response['headers']['content-type']);
+            self::assertSame($this->read("media/$id/$name"), $response['body']);
+        }
+        foreach (["$stem-500.jpg", "$stem-1600.jpg", "$stem-0480.jpg", "$stem-480.jpeg", "$stem-480.JPG"] as $name) {
+            self::assertSame(404, $this->get("/media/$id/$name")['status'], $name);
+        }
     }
 
     public function testAPdfIsServedAsAnAttachment(): void

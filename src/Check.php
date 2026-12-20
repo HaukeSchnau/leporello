@@ -7,14 +7,16 @@ namespace Leporello;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
+use Leporello\Media\Library;
+use Leporello\Media\Uses;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
 
 /**
  * The Content part of `leporello check`: every invalid value on every Page, each named by its file
- * and Field path, so an agent can fix them all in one pass, every URL two Pages share, and every
- * Stale translation.
+ * and Field path, so an agent can fix them all in one pass, every reference to a media file that is
+ * not in the library, every URL two Pages share, and every Stale translation.
  *
  * @phpstan-type Problem array{file: string, page?: string, field?: string, lang?: string, message: string}
  * @phpstan-type Stale array{file: string, page: string, lang: string, field: string}
@@ -25,6 +27,7 @@ final readonly class Check
     public function __construct(
         private string $content,
         private Site $schema,
+        private Library $library,
     ) {}
 
     /** @return array{list<Problem>, list<Stale>} */
@@ -86,6 +89,14 @@ final readonly class Check
         }
         foreach ($template->pageProblems((object) $page->fields(), $this->schema, $found) as $problem) {
             $problems[] = ['file' => $file, 'page' => $page->id] + $problem;
+        }
+        foreach (Uses::inPage($page) as $media => $uses) {
+            if (!$this->library->holds($media)) {
+                foreach ($uses as $use) {
+                    $problems[] = ['file' => $file, 'page' => $page->id, 'field' => $use['field']] + (isset($use['lang']) ? ['lang' => $use['lang']] : [])
+                        + ['message' => "references $media, which is not in the media library"];
+                }
+            }
         }
         [$translationProblems, $stale] = Translations::check($page, $template, $this->schema);
         foreach ($translationProblems as $problem) {

@@ -26,7 +26,7 @@ abstract readonly class PageView
         private Hreflang $hreflang,
     ) {}
 
-    public function __get(string $name): Text|RichText|Url
+    public function __get(string $name): Text|RichText|Url|Image
     {
         $type = $this->fieldTypes[$name] ?? throw new \LogicException("The Template {$this->page->template} has no Field $name.");
 

@@ -54,7 +54,7 @@ const layOut = async () => {
   await cp(join(repo, "webspace/bootstrap.php"), join(release, "bootstrap.php"))
   await writeFile(join(release, "vendor/autoload.php"), `<?php\n\nreturn require ${JSON.stringify(join(repo, "vendor/autoload.php"))};\n`)
   await cp(join(repo, "webspace/index.php"), join(root, "index.php"))
-  for (const folder of ["pointers", "cache", "media"]) await mkdir(join(root, folder))
+  for (const folder of ["pointers", "cache", "media"]) await mkdir(join(root, folder), { recursive: true })
   await writeFile(join(root, "pointers/00000001-test"), "")
 
   const { setupSecret } = Schema.decodeUnknownSync(SetupSecret)(await leporello(root, ["setup:secret"]))
