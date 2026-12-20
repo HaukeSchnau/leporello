@@ -37,10 +37,9 @@ final readonly class ChangeLog
     {
         foreach ($this->buckets() as $bucket) {
             foreach ($this->entries($bucket) as $entry) {
-                $json = file_get_contents("$this->folder/$bucket/$entry");
-                $decoded = $json === false ? null : Json::decode($json);
-                if (!$decoded instanceof \stdClass || !is_int($decoded->seq ?? null)) {
-                    throw new ContentError("The log entry $bucket/$entry cannot be read.");
+                $decoded = $this->read("$bucket/$entry");
+                if (!is_int($decoded->seq ?? null)) {
+                    throw new ContentError("The log entry $bucket/$entry has no seq.");
                 }
                 if (($decoded->id ?? null) === $id) {
                     return $decoded->seq;
@@ -49,6 +48,11 @@ final readonly class ChangeLog
         }
 
         return null;
+    }
+
+    public function entry(int $seq): \stdClass
+    {
+        return $this->read(sprintf('%04d/%08d.json', intdiv($seq, 1000), $seq));
     }
 
     /** Writes the entry for $seq unless that seq exists. From here, its Change set is live. */
@@ -60,6 +64,14 @@ final readonly class ChangeLog
         }
 
         return $this->files->create(sprintf('%s/%08d.json', $bucket, $seq), $entry);
+    }
+
+    private function read(string $file): \stdClass
+    {
+        $json = @file_get_contents("$this->folder/$file");
+        $decoded = $json === false ? null : Json::decode($json);
+
+        return $decoded instanceof \stdClass ? $decoded : throw new ContentError("The log entry $file cannot be read.");
     }
 
     /** @return list<string> bucket names, newest first */

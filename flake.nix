@@ -107,7 +107,9 @@
                   composer
                   # StemmerTest runs the JS stemmer.
                   pkgs.nodejs
-                ];
+                ]
+                # PageChangeTest's crash sweep kills Publish at each write syscall through strace.
+                ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.strace;
                 SNOWBALL_DATA = snowball-data;
               }
               ''
