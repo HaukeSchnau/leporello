@@ -48,6 +48,16 @@ export class Stale extends Data.TaggedError("Api.Stale")<{ readonly changeSet: C
 /** The server refused, with its own message for the person. */
 export class Refused extends Data.TaggedError("Api.Refused")<{ readonly status: number; readonly message: string }> {}
 
+/** One rule the server found broken, at its Field path. */
+export interface Problem {
+  readonly field: string
+  readonly lang?: string | undefined
+  readonly message: string
+}
+
+/** The server refused values that break the Schema, each at its Field path. */
+export class Invalid extends Data.TaggedError("Api.Invalid")<{ readonly problems: ReadonlyArray<Problem> }> {}
+
 /** The request never got an answer the panel could read. */
 export class Offline extends Data.TaggedError("Api.Offline")<{ readonly cause: unknown }> {}
 
@@ -86,6 +96,9 @@ const ErrorBody = Schema.Struct({ error: Schema.String })
 const StaleBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet) })
 // A conflicted set also answers 409 with its changeSet, but reloading would not resolve it.
 const ConflictedBody = Schema.Struct({ result: Schema.Literal("conflicted") })
+const InvalidBody = Schema.Struct({
+  problems: Schema.Array(Schema.Struct({ field: Schema.String, lang: Schema.optionalKey(Schema.String), message: Schema.String })),
+})
 
 const refused = (answer: Answer) =>
   new Refused({
@@ -95,9 +108,10 @@ const refused = (answer: Answer) =>
 
 const decode =
   <S extends Schema.Decoder<unknown>>(schema: S) =>
-  (answer: Answer): Effect.Effect<S["Type"], Unauthorized | Stale | Refused> => {
+  (answer: Answer): Effect.Effect<S["Type"], Unauthorized | Stale | Invalid | Refused> => {
     if (answer.status === 401) return Effect.fail(new Unauthorized({ message: refused(answer).message }))
     if (answer.status === 409 && Schema.is(StaleBody)(answer.body) && !Schema.is(ConflictedBody)(answer.body)) return Effect.fail(new Stale({ changeSet: answer.body.changeSet }))
+    if (answer.status === 422 && Schema.is(InvalidBody)(answer.body)) return Effect.fail(new Invalid({ problems: answer.body.problems }))
     if (answer.status < 200 || answer.status > 299) return Effect.fail(refused(answer))
     return Schema.decodeUnknownEffect(schema)(answer.body).pipe(
       Effect.mapError(() => new Refused({ status: answer.status, message: "Die Antwort des Servers passt nicht zum Panel." })),
