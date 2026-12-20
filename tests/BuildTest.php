@@ -23,13 +23,13 @@ final class BuildTest extends TestCase
 
         $dump = self::decode($this->read('build/schema.json'));
         self::assertSame(
-            ['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'templates'],
+            ['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'fieldTypes', 'templates'],
             array_keys($dump),
         );
         self::assertSame(1, $dump['format']);
         self::assertSame('de', $dump['sourceLanguage']);
         self::assertSame(['de', 'en'], $dump['languages']);
-        self::assertSame(['seite', 'termin', 'abschnitte', 'artikel'], array_keys(self::array($dump['templates'])));
+        self::assertSame(['seite', 'termin', 'abschnitte', 'angebot', 'artikel'], array_keys(self::array($dump['templates'])));
     }
 
     public function testTheDumpCarriesEveryRuleOfEachCoreFieldType(): void
