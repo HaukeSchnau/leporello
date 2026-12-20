@@ -14,6 +14,7 @@ use Leporello\Render\HtmlCache;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
+use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
@@ -30,6 +31,7 @@ use Leporello\TestHooks;
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<array{page: string, field: string, message: string}>}
+ *     |array{result: 'stale', id: string, rev: ?int}
  */
 final readonly class Publish
 {
@@ -53,11 +55,20 @@ final readonly class Publish
         $this->log = new ChangeLog("$this->changes/log", $this->files);
     }
 
-    /** @return Answer */
-    public function __invoke(string $id): array
+    /** The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has an HTML cache. */
+    public static function of(SiteFiles $site, Site $schema): self
     {
-        return $this->hold(function () use ($id): array {
-            $answer = $this->locked($id);
+        return new self($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
+    }
+
+    /**
+     * @param ?int $rev for an editing Change set, the autosave the editor saw: any other is `stale`, and nothing applies
+     * @return Answer
+     */
+    public function __invoke(string $id, ?int $rev = null): array
+    {
+        return $this->hold(function () use ($id, $rev): array {
+            $answer = $this->locked($id, $rev);
             $this->cache?->refresh();
 
             return $answer;
@@ -82,8 +93,28 @@ final readonly class Publish
         });
     }
 
+    /**
+     * Everything wrong with $changes on the live Site, short of conflicts: each Field path against its
+     * Template, and the value of each change whose path is sound once the changes apply. It writes
+     * nothing, so it needs no lock.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<array{page: string, field: string, message: string}>
+     */
+    public function problemsOf(array $changes): array
+    {
+        $problems = $this->problems($changes, TreeChanges::of($changes));
+        $sound = array_filter($changes, static fn (FieldChange $change) => !in_array(
+            ['page' => $change->page, 'field' => $change->field],
+            array_map(static fn (array $problem) => ['page' => $problem['page'], 'field' => $problem['field']], $problems),
+            true,
+        ));
+
+        return [...$problems, ...$this->valueProblems(array_values($sound))];
+    }
+
     /** @return Answer */
-    private function locked(string $id): array
+    private function locked(string $id, ?int $rev): array
     {
         $pending = "$this->changes/pending/$id.json";
         $json = @file_get_contents($pending);
@@ -93,6 +124,9 @@ final readonly class Publish
             return $seq === null ? ['result' => 'missing', 'id' => $id] : ['result' => 'already', 'id' => $id, 'seq' => $seq];
         }
         $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
+        if ($rev !== null && $changeSet->rev !== $rev) {
+            return ['result' => 'stale', 'id' => $id, 'rev' => $changeSet->rev];
+        }
 
         $tree = TreeChanges::of($changeSet->changes);
         $problems = $this->problems($changeSet->changes, $tree);

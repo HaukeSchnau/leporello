@@ -7,10 +7,8 @@ namespace Leporello;
 use Leporello\Changes\Adopt;
 use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
-use Leporello\Changes\SiteLock;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
-use Leporello\Render\HtmlCache;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 use Leporello\Users\AccountError;
@@ -113,7 +111,7 @@ final class Cli
     {
         $schema = $site->schema();
 
-        return [0, (new Adopt($site->content, $schema->sourceLanguage(), self::publisher($site, $schema)))()];
+        return [0, (new Adopt($site->content, $schema->sourceLanguage(), Publish::of($site, $schema)))()];
     }
 
     /**
@@ -136,13 +134,8 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function publish(SiteFiles $site, string $id): array
     {
-        $answer = self::publisher($site, $site->schema())($id);
+        $answer = Publish::of($site, $site->schema())($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
-    }
-
-    private static function publisher(SiteFiles $site, Site $schema): Publish
-    {
-        return new Publish($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
     }
 }

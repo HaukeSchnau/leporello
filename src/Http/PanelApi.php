@@ -4,6 +4,14 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\AtomicFiles;
+use Leporello\Changes\ChangeSet;
+use Leporello\Changes\EditingChangeSets;
+use Leporello\Changes\FieldChange;
+use Leporello\Changes\Publish;
+use Leporello\Content\Ids;
+use Leporello\Content\Pages;
+use Leporello\Json;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
 use Leporello\Users\Accounts;
@@ -30,12 +38,229 @@ final readonly class PanelApi
     /** @return array{int, string, array<string, string>} status, body and headers */
     public function answer(Request $request): array
     {
-        return match ([$request->method, substr($request->path, strlen(self::PREFIX))]) {
+        [$status, $body, $headers] = $this->route($request, substr($request->path, strlen(self::PREFIX)));
+
+        return [$status, $body, $headers + $this->cors($request)];
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function route(Request $request, string $route): array
+    {
+        // Before anything reads a file: an ID or slug outside this one pattern, such as `..` or an
+        // encoded slash, never reaches a route. A trailing slash names no route, so it gets a 404.
+        if (preg_match('~\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/?\z~', $route) !== 1) {
+            return self::json(400, ['error' => 'Diese Adresse ist ungültig.']);
+        }
+        $parts = explode('/', $route);
+        $page = $parts[0] === 'pages' ? $parts[1] ?? null : null;
+        if ($page !== null && !Ids::isPage($page)) {
+            return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
+        }
+        if ($request->method === 'OPTIONS') {
+            // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
+            return [204, '', ['Cache-Control' => 'no-store']];
+        }
+        $read = fn (\Closure $then): array => $this->withSession($request, write: false, then: $then);
+        $write = fn (\Closure $then): array => $this->withSession($request, write: true, then: $then);
+        $at = [$request->method, $page === null ? $route : implode('/', ['pages', '{page}', ...array_slice($parts, 2)])];
+
+        return match ($at) {
             ['POST', 'login'] => $this->logIn($request),
-            ['GET', 'session'] => $this->withSession($request, write: false, then: static fn (Account $account, Session $session): array => self::json(200, self::describe($account, $session))),
-            ['POST', 'logout'] => $this->withSession($request, write: true, then: $this->logOut(...)),
+            ['GET', 'session'] => $read(static fn (Account $account, Session $session): array => self::json(200, self::describe($account, $session))),
+            ['POST', 'logout'] => $write($this->logOut(...)),
+            ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
+            ['GET', 'pages'] => $read($this->pages(...)),
+            ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
+            ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
             default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function pages(): array
+    {
+        $pages = $this->livePages();
+        $list = [];
+        foreach ($pages->paths() as $id => $path) {
+            $page = $pages->get($id);
+            $title = $page->field('title');
+            $list[] = ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null];
+        }
+
+        return self::json(200, ['pages' => $list]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function page(Account $account, string $id): array
+    {
+        $pages = $this->livePages();
+        $path = $pages->pathOf($id);
+        if ($path === null) {
+            return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
+        }
+        $sets = $this->editingSets();
+
+        return self::json(200, [
+            'path' => $path,
+            'page' => Json::decode($pages->get($id)->toJson()),
+            'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
+        ]);
+    }
+
+    /**
+     * Saves the editor's editing Change set for the Page from `{rev, changes: [{field, lang?, after}]}`,
+     * which lists every Field change the editor holds.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function autosave(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $rev = $input->rev ?? null;
+        $changes = $input->changes ?? null;
+        if (!is_int($rev) || $rev < 0 || !is_array($changes)) {
+            return self::json(400, ['error' => 'Das Speichern braucht rev und changes.']);
+        }
+        $edits = [];
+        foreach ($changes as $i => $change) {
+            $lang = $change instanceof \stdClass ? $change->lang ?? null : null;
+            if (!$change instanceof \stdClass || !is_string($change->field ?? null) || !property_exists($change, 'after') || !($lang === null || is_string($lang))) {
+                return self::json(400, ['error' => "changes[$i] braucht field und after, und lang ist ein Text."]);
+            }
+            $edits[] = ['field' => $change->field, 'lang' => $lang, 'after' => $change->after];
+        }
+        if ($this->livePages()->pathOf($page) === null) {
+            return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
+        }
+
+        $sets = $this->editingSets();
+        $saved = $sets->save(self::author($account), $page, $rev, $edits);
+
+        return match ($saved['result']) {
+            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
+            // The tab reloads from what the other tab saved.
+            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
+            'invalid' => self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'problems' => $saved['problems']]),
+        };
+    }
+
+    /**
+     * Publishes the editor's editing Change set for the Page, through the same Publish as the CLI.
+     * `{rev}` names the autosave the editor saw, so a newer one from another tab is not published unseen.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function publish(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $rev = $input->rev ?? null;
+        if (!is_int($rev)) {
+            return self::json(400, ['error' => 'Das Veröffentlichen braucht rev.']);
+        }
+        $sets = $this->editingSets();
+        $set = $sets->of(self::author($account), $page);
+        if ($set === null) {
+            return self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']);
+        }
+
+        $answer = Publish::of($this->site, $this->site->schema())($set->id, $rev);
+
+        return match ($answer['result']) {
+            'live', 'already' => self::json(200, $answer),
+            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
+            'conflicted' => self::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert.'] + $answer),
+            'invalid' => self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.'] + $answer),
+            'missing' => self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']),
+        };
+    }
+
+    /**
+     * What the panel sees of an editing Change set: its changes, and which of their Fields moved on
+     * the live Site since their `before`, with the head seq to compare with the set's `baseSeq`.
+     *
+     * @return ?array<string, mixed>
+     */
+    private function changeSet(EditingChangeSets $sets, ?ChangeSet $set): ?array
+    {
+        if ($set === null) {
+            return null;
+        }
+
+        return [
+            'id' => $set->id,
+            'status' => $set->status,
+            'rev' => $set->rev,
+            'baseSeq' => $set->baseSeq,
+            'head' => $sets->head(),
+            'changes' => array_map(static fn (FieldChange $change): array => array_diff_key($change->toJson(), ['page' => true]), $set->changes),
+            'moved' => $sets->moved($set),
+        ];
+    }
+
+    private function editingSets(): EditingChangeSets
+    {
+        $schema = $this->site->schema();
+
+        return new EditingChangeSets($this->site->content, $schema, Publish::of($this->site, $schema));
+    }
+
+    private function livePages(): Pages
+    {
+        return new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
+    }
+
+    /**
+     * The request's JSON body, with objects as stdClass like every value in Content, or the answer that refuses it.
+     *
+     * @return \stdClass|array{int, string, array<string, string>}
+     */
+    private static function input(Request $request): \stdClass|array
+    {
+        if ($request->body === null) {
+            return self::json(413, ['error' => 'Die Anfrage ist zu groß.']);
+        }
+        try {
+            $input = Json::decode($request->body);
+        } catch (\JsonException) {
+            return self::json(400, ['error' => 'Die Anfrage ist kein gültiges JSON.']);
+        }
+
+        return $input instanceof \stdClass ? $input : self::json(400, ['error' => 'Die Anfrage muss ein JSON-Objekt sein.']);
+    }
+
+    /** Who a Change set names as its author: the account by its ID, which never changes, unlike an address. */
+    private static function author(Account $account): string
+    {
+        return "user:$account->id";
+    }
+
+    /**
+     * CORS headers for the panel's own origin, an allowed host over HTTPS, and for no other.
+     *
+     * @return array<string, string>
+     */
+    private function cors(Request $request): array
+    {
+        $origin = $request->header('Origin');
+        $own = array_map(static fn (string $host): string => "https://$host", $this->site->schema()->allowedHosts());
+        if (!in_array($origin, $own, true)) {
+            return [];
+        }
+
+        return [
+            'Access-Control-Allow-Origin' => $origin,
+            'Access-Control-Allow-Credentials' => 'true',
+            'Access-Control-Allow-Methods' => 'GET, POST, PUT',
+            'Access-Control-Allow-Headers' => 'Content-Type, X-Leporello-Csrf',
+            'Vary' => 'Origin',
+        ];
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -124,7 +349,7 @@ final readonly class PanelApi
      */
     private static function json(int $status, array $body, array $headers = []): array
     {
-        return [$status, json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), [
+        return [$status, json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR), [
             'Content-Type' => 'application/json; charset=utf-8',
             'Cache-Control' => 'no-store',
             ...$headers,

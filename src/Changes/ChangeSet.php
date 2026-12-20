@@ -21,7 +21,8 @@ final readonly class ChangeSet
     /**
      * @param array<string, string> $meta the optional keys above that are set
      * @param list<FieldChange> $changes
-     * @param mixed $rev an editing set's autosave counter, kept as it is
+     * @param ?int $rev an editing set's autosave counter
+     * @param ?int $baseSeq the head seq an editing set started from
      * @param mixed $conflicts a conflicted set's conflicts, kept as they are
      */
     private function __construct(
@@ -31,7 +32,8 @@ final readonly class ChangeSet
         public string $author,
         private array $meta,
         public array $changes,
-        private mixed $rev = null,
+        public ?int $rev = null,
+        public ?int $baseSeq = null,
         private mixed $conflicts = null,
     ) {}
 
@@ -52,7 +54,7 @@ final readonly class ChangeSet
         ) {
             throw new ContentError("$path needs id, status, format, author and changes.");
         }
-        $known = ['id', 'status', 'format', 'author', ...self::BEFORE_APPLIED, ...self::AFTER_APPLIED, 'rev', 'conflicts', 'changes'];
+        $known = ['id', 'status', 'format', 'author', ...self::BEFORE_APPLIED, ...self::AFTER_APPLIED, 'rev', 'baseSeq', 'conflicts', 'changes'];
         $unknown = array_diff(array_keys(get_object_vars($set)), $known);
         if ($unknown !== []) {
             throw new ContentError("$path has unknown keys: " . implode(', ', $unknown) . '.');
@@ -63,12 +65,43 @@ final readonly class ChangeSet
                 $meta[$key] = is_string($set->{$key}) ? $set->{$key} : throw new ContentError("$path: $key must be a string.");
             }
         }
+        [$rev, $baseSeq] = [$set->rev ?? null, $set->baseSeq ?? null];
+        if (!($rev === null || is_int($rev)) || !($baseSeq === null || is_int($baseSeq))) {
+            throw new ContentError("$path: rev and baseSeq must be whole numbers.");
+        }
         $changes = [];
         foreach (array_values($set->changes) as $i => $change) {
             $changes[] = FieldChange::fromJson($change, "$path changes[$i]");
         }
 
-        return new self($set->id, $set->status, $set->format, $set->author, $meta, $changes, $set->rev ?? null, $set->conflicts ?? null);
+        return new self($set->id, $set->status, $set->format, $set->author, $meta, $changes, $rev, $baseSeq, $set->conflicts ?? null);
+    }
+
+    /**
+     * An editor's fresh editing Change set, at its first autosave.
+     *
+     * @param int $baseSeq the head seq now, so the panel knows when the live Site moved under it
+     * @param list<FieldChange> $changes
+     */
+    public static function editing(string $id, int $format, string $author, string $createdAt, int $baseSeq, array $changes): self
+    {
+        return new self($id, 'editing', $format, $author, ['createdAt' => $createdAt], $changes, 1, $baseSeq);
+    }
+
+    /**
+     * The Site's content format, which every new Change set carries.
+     *
+     * @param string $changes the Site's `content/.changes` folder
+     */
+    public static function siteFormat(string $changes): int
+    {
+        $json = @file_get_contents("$changes/format.json");
+        $format = $json === false ? null : Json::decode($json);
+        if (!$format instanceof \stdClass || !is_int($format->format ?? null)) {
+            throw new ContentError('content/.changes/format.json must hold the Site\'s content format.');
+        }
+
+        return $format->format;
     }
 
     /**
@@ -105,7 +138,30 @@ final readonly class ChangeSet
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
-        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $conflicts);
+        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $conflicts);
+    }
+
+    /**
+     * This editing set at its next autosave, holding $changes. A set that a Publish found
+     * conflicted is editing again, and its conflicts are worked out afresh from the live Site.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function edited(array $changes): self
+    {
+        return new self($this->id, 'editing', $this->format, $this->author, $this->meta, $changes, ($this->rev ?? 0) + 1, $this->baseSeq);
+    }
+
+    /**
+     * Whether this is $author's editing Change set for the Page $page: one being edited, or one a
+     * Publish from the panel found conflicted. A scheduled set that turned conflicted is not.
+     */
+    public function isEditingOf(string $author, string $page): bool
+    {
+        return $this->author === $author
+            && ($this->status === 'editing' || ($this->status === 'conflicted' && !isset($this->meta['publishAt'])))
+            && $this->changes !== []
+            && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $page) === [];
     }
 
     /** The pending file. */
@@ -114,6 +170,7 @@ final readonly class ChangeSet
         return Json::encode(
             ['id' => $this->id, 'status' => $this->status]
             + ($this->rev === null ? [] : ['rev' => $this->rev])
+            + ($this->baseSeq === null ? [] : ['baseSeq' => $this->baseSeq])
             + ['format' => $this->format, 'author' => $this->author]
             + $this->meta(self::BEFORE_APPLIED)
             + $this->meta(self::AFTER_APPLIED)
