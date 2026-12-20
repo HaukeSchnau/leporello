@@ -455,7 +455,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 
 1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the `%{TIME}` line is left out.
 2. **A due check on every PHP request** (panel, form post, cache miss). It compares a stored wake-up time with the clock. It is the only trigger on nginx.
-3. **Optional:** a ping at the wake-up time from a host cron URL. Later the Fleet takes this over.
+3. **Optional:** a ping at the wake-up time from a host cron URL, `GET /_leporello/tick`. It runs only the due check and answers `{"published": n}`. It runs at most once per 10 seconds for the whole Site, and other calls get 429. Page slugs can't contain an underscore, so the path needs no reservation. Later the Fleet takes this over.
 4. **Static CDN Exports:** CI or the Fleet runs a fresh Export at the wake-up time.
 
 The rule, from the schedule spike:
@@ -475,7 +475,7 @@ RewriteRule ^ index.php [END,E=LEP_TIME:%{TIME}]
 - **Compare with `<`, never `-lt`.** mod_rewrite's `-lt` uses `atoi()`, which overflows on 14 digits, so the Site never wakes.
 - **Times are stored in UTC.** `publishAt` and `revertAt` are RFC 3339 with seconds; anything looser is reported by `check` under `pending` and skipped by `due`. Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first. The Site's zone is a setting (`Site::zone()`, UTC if unset), kept next to the allowed hosts.
 - **The `%{TIME}` string is written in Apache's own zone, by name.** Never PHP's `date.timezone`, never a fixed offset. A fixed offset goes live an hour late after the autumn change.
-- **PHP learns Apache's zone** from `LEP_TIME` on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result for Exports and CLI runs. If neither matches, the panel warns.
+- **PHP learns Apache's zone** from `LEP_TIME` on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result in `cache/.zone` (a full clear keeps it) for Exports and CLI runs. If neither matches, the last zone that matched stays in use, never a fixed offset, and `GET /panel/api/warnings` reports `{code: "apacheZone", offset, siteZone}` so the panel warns. The first request after a Deploy carries no `LEP_TIME`, so the zone is learned on the next one.
 - **Late arrivals block on the Site lock** until the render ends, then get the new page.
 
 **How late a change goes live:** on Apache, at the first visit after the deadline. On nginx, at the first PHP request after it. With a ping, within a minute.
@@ -508,7 +508,10 @@ From fu-cded4993:
 - **References:** Content points at a file by its ID. Moving or renaming Pages never breaks an image. The library shows where each file is used, from a rebuildable index.
 - **Deleting:** a referenced file cannot be deleted until every reference is removed, and the panel lists them. Deleting a Page offers to delete the files only it used.
 - **History:** an upload or deletion is a Change set on the file record. Bytes are immutable: replacing a file creates a new version under the same ID, and the old bytes stay until history is pruned. `redact` purges bytes for GDPR erasure.
-- **Security:** the server chooses file names, sniffs the real type and allows only an allowlist of extensions. No SVG in v1. The media folder serves only allowlisted static types, never runs PHP, and sends `X-Content-Type-Options: nosniff`. Non-images go out with `Content-Disposition: attachment`.
+- **Record:** `media/md_<ULID>/media.json` holds `{format, id, file: {name, type, size, width?, height?}, fields: {title, alt, caption, credit}, translations?}`. Each version's bytes are stored as the first 16 hex characters of their SHA-256 plus `.jpg`, `.png`, `.webp` or `.pdf`, and bytes are only ever added. A Field change addresses the file by its `md_` ID in the `page` key: `$media` adds or deletes the file, `$file` replaces the current version, and `alt`, `title` and so on edit a Field. A replacement keeps the file's kind: an image can't become a PDF or the other way round.
+- **Where used:** `storage/state/media-uses.json` catches up from the log like the HTML cache. A reference inside rich text, or one of its Embeds, names the rich text Field. Publish refuses a delete with every `{page, field, lang?}` that still uses the file, counted as it will be after the set applies.
+- **CLI:** `media:import`, `media:replace`, `media:delete` and `media:uses [--rebuild]`, by `system:cli`. Any media change clears the whole HTML cache, because a file's URL changes with its version. Panel editing sets hold no media changes yet; the panel API refuses an `md_` ID with 400.
+- **Security:** the server chooses file names, sniffs the real type and allows only an allowlist of extensions. A file must end where its format says it ends and must not contain `<?php` or `__halt_compiler`, which refuses polyglots. No SVG in v1. The media folder serves only allowlisted static types, never runs PHP, and sends `X-Content-Type-Options: nosniff`. Non-images go out with `Content-Disposition: attachment`.
 
 ### Image pipeline
 
@@ -552,7 +555,10 @@ From fu-bfcbad29 (direction C, Schema tokens):
 
 - **One `leporello` command** with these subcommands, each with JSON output an agent can read:
   - `check`: builds the dump and typed classes, checks the Schema's rules (unique names, existing Tones and Variants, valid presets), runs PHPStan on templates, validates every Page against the dump, renders every Page as a smoke test, and reports drift between `page.json` and the log.
-  - `build`: the Schema dump, typed classes, tokens stylesheet and CSS bundle, with the design checks.
+  - `build`: the Schema dump, typed classes, tokens stylesheet and CSS bundle, with the design checks. It writes `build/schema.json`, `build/classes.php` and `build/phpstan.neon`, and writes nothing while the Schema has problems. A release ships `build/`, because the Renderer loads the typed classes.
+  - **`check` output** is JSON with the keys `schema`, `phpstan`, `content`, `drift`, `clockReads`, `pending` and `stale`, in that order. While the Schema has problems, only `schema` is printed, because the other checks need a sound Schema. A Schema problem is `{path, message}` with paths like `templates/termin/title`. Without PHPStan installed, `check` reports a `phpstan` problem rather than passing, so client Sites carry `phpstan/phpstan` as a dev dependency.
+  - **Typed classes** live in the namespace `Site`: `TerminPage`, `HeroSection`, `HinweisEmbed`, `…ZeitenItem`, and enums (`Tone`, `HeroSectionVariant`, `…KategorieOption`) with `label()`. A Section's `$tone` is narrowed to the Tones its type accepts. Text-like Fields are `Text`, rich text is `RichText`, links and images are `Url`, number is `int|float|null`, toggle is `bool`, select is a nullable enum, lists and sections are `list<…>`, and date and custom types are `mixed` until they render.
+  - **Names:** Templates, Section types, Embeds, Tones, Variants and options are lower-case letters and digits joined by single hyphens. Field names are letters and digits starting with a lower-case letter. A Section can't have a Field named `id`, `variant` or `tone`, nor a list item one named `id`.
   - `schema:diff`: what a Schema change does to Content: orphaned Fields, missing required values and Translations that would go stale.
   - `publish`: Publish a pending Change set.
   - `due`: publish every approved Change set whose `publishAt` has passed, scheduled reverts included, earliest first, and report the next wake-up time. The wake-up, the cron tick and the Fleet ping all call this.
@@ -597,7 +603,8 @@ From fu-9b978ae6:
 - **Stack:** React 19 + Effect. An Effect Schema is built at runtime from the Schema dump and decodes, validates and writes the ordered JSON. State lives in Effect atoms, one per Field path. dnd-kit handles drag, with keyboard sorting and screen-reader announcements.
 - **Rich text:** TipTap 3, storing ProseMirror JSON, generated per Field from its allowed nodes and marks. Restrict the Link mark to `href`. Add a paste rule so table cells don't run together. Use a link dialog, not `window.prompt`. Ship one editor.
 - **IDs** for new Sections and items are minted as ULIDs, never from `Math.random`.
-- **Shipped prebuilt** inside each package release. The host never runs Node.
+- **Shipped prebuilt** inside each package release. The host never runs Node. Vite builds `panel/dist/`, which `Http\PanelBundle` serves under `/panel/`; JS dependencies come from pnpm, which Nix fetches with one hash on every platform. The panel routes by URL hash (`#/seiten/<pg_id>`), so the Site serves one `index.html`. Its font, Instrument Sans, ships inside the bundle.
+- **Undo labels:** "Schritt zurück" steps back before Publish; "Rückgängig" is the undo after Publish.
 - **Three Surfaces of one screen:** Formular is the fields card, Auf der Seite is the page canvas, Abschnitte is the outline rail. Clients get all three.
 - **Layout (A + D docking):**
   - On wide screens the outline rail is pinned, the page sits in the middle, and the fields card docks on the right as the inspector.
@@ -671,7 +678,7 @@ From fu-22d1e983 and the MCP design doc.
 
 **Protocol**
 
-- **One endpoint, plain PHP, MCP 2026-07-28** over Streamable HTTP, answering every request with one JSON response. No SSE, no sessions, no `listChanged`.
+- **One endpoint at `/mcp`, plain PHP, MCP 2026-07-28** over Streamable HTTP, answering every request with one JSON response. `mcp` is a reserved slug. No SSE, no sessions, no `listChanged`.
 - **Dual-era:** the same endpoint also serves the legacy `initialize` handshake for 2025-11-25, 2025-06-18 and 2025-03-26, without a session ID.
 - **Headers:** every modern POST is checked for `MCP-Protocol-Version` (equal to the `_meta` version), `Mcp-Method` and, for `tools/call`, `Mcp-Name`, including its Base64 form. A mismatch gets 400 and `-32020`. An unsupported version gets `-32022`. GET and DELETE get 405 with `Allow: POST`. `subscriptions/listen` gets 404.
 - **Caching hints:** `tools/list` has `ttlMs` 300000 and `cacheScope: "private"`. `server/discover` has one hour and is public.
@@ -714,7 +721,7 @@ Nothing was proposed. Fix these and call propose_change again:
 - **OAuth with Client ID Metadata Documents is in v1,** so ChatGPT and Claude connect through a login and consent screen. The panel's login is the consent screen. What it adds: Protected Resource Metadata and authorization-server metadata, an authorize page with PKCE in the panel, and a token endpoint with refresh rotation.
 - **OAuth issues the same Assistant token** behind the scenes: hashed, revocable, with the publish switch.
 - **The metadata fetch is limited to an allowlist** of known clients (Claude, ChatGPT), so the no-outbound-fetch rule still holds.
-- **The personal header token stays** for Claude and scripts: `lep_` plus 256 random bits in base64url, shown once, stored as SHA-256, sent as `Authorization: Bearer`. A token in the query string gets 400. An unknown or revoked token gets 401 with `error="invalid_token"`.
+- **The personal header token stays** for Claude and scripts: `lep_` plus 256 random bits in base64url, shown once, stored as SHA-256, sent as `Authorization: Bearer`. Each token has a `tk_` ID and writes as `mcp:<tk_>`. Its record lives in `storage/tokens/<sha256>.json` and its use in `storage/token-use/<tk_>.json`, so counting calls never rewrites the record. The panel API creates (`POST accounts/<us_>/tokens` with `{name, publish?}`), lists and revokes tokens, admin or self only. Call 61 within a minute gets 429 with `Retry-After` and JSON-RPC code `-32600`, because MCP defines no rate-limit code. A token in the query string gets 400. An unknown or revoked token gets 401 with `error="invalid_token"`.
 - **`X-Api-Key` is the fallback** where the doctor check finds Apache drops the `Authorization` header.
 - **The log records `approvedBy: "mcp:<token>"`** for an Assistant's own publish.
 
@@ -844,7 +851,7 @@ PHP's built-in server runs the Site for most tests. Apache runs in CI for every 
 
 ### Seam 3: the prebuilt panel in a real browser
 
-agent-browser drives the built panel at 390 and 1440 px against a Site from seam 2. Prior art: the bake-off seats' drive scripts and the unified-panel prototype's test sequence.
+Playwright with nixpkgs' Chromium drives the built panel at 390 and 1440 px against a Site from seam 2, inside `nix flake check`; agent-browser stays the tool for exploring by hand. Prior art: the bake-off seats' drive scripts and the unified-panel prototype's test sequence.
 
 - **Editing flows:** select on the page and see it selected in card and rail; edit in each Surface; one undo history and one count; add, move and remove Sections; switch Variant and Tone; rich text limited to allowed nodes and marks; Publish; Rückgängig; resolve a conflict per Field.
 - **Layout:** card docked on wide screens, in the flow below about 900 px, the dock button on wide screens.
@@ -932,6 +939,7 @@ No ticket decided these. The lead settled them under Hauke's handover, so phase 
   | `it_` | list item |
   | `md_` | media file |
   | `cs_` | Change set |
+  | `tk_` | Assistant token |
   | `rv_` | scheduled revert |
   | `mg_` | migration plan |
   | `us_` | account |
