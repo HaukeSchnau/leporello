@@ -16,15 +16,11 @@ final readonly class Renderer
 
     public function __construct(private SiteFiles $site) {}
 
-    /** The Page's HTML, or null when no public Page sits at $path. */
+    /** The Page's HTML, or null when no public Page sits at the canonical $path. */
     public function render(string $path): ?string
     {
-        $file = $this->pageFile($path);
-        if ($file === null) {
-            return null;
-        }
-        $page = Page::fromJson((string) file_get_contents($file), substr($file, strlen(dirname($this->site->content)) + 1));
-        if ($page->status === 'draft') {
+        $page = $this->page($path);
+        if ($page === null) {
             return null;
         }
 
@@ -42,10 +38,39 @@ final readonly class Renderer
         ]);
     }
 
-    /** The URL tree: `/` is `content/home/`, and `/termine/brotbackkurs/` is that folder. */
+    /** Whether a public Page sits at the canonical $path. */
+    public function has(string $path): bool
+    {
+        return $this->page($path) !== null;
+    }
+
+    /** The canonical path of the Page at $tree in `content/`, such as `termine/brotbackkurs`. */
+    public function urlOf(string $tree): string
+    {
+        return $tree === 'home' ? '/' : "/$tree/";
+    }
+
+    private function page(string $path): ?Page
+    {
+        $file = $this->pageFile($path);
+        if ($file === null) {
+            return null;
+        }
+        $page = Page::fromJson((string) file_get_contents($file), substr($file, strlen(dirname($this->site->content)) + 1));
+
+        return $page->status === 'draft' ? null : $page;
+    }
+
+    /**
+     * The URL tree: `/` is `content/home/`, and `/termine/brotbackkurs/` is that folder. A canonical
+     * path ends in a slash, so each Page has one path and one cache file.
+     */
     private function pageFile(string $path): ?string
     {
-        $segments = $path === '/' ? ['home'] : explode('/', trim($path, '/'));
+        if ($path !== '/' && (!str_starts_with($path, '/') || !str_ends_with($path, '/'))) {
+            return null;
+        }
+        $segments = $path === '/' ? ['home'] : explode('/', substr($path, 1, -1));
         foreach ($segments as $segment) {
             if (preg_match(self::SEGMENT, $segment) !== 1) {
                 return null;
