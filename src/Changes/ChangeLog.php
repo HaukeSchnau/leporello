@@ -6,7 +6,6 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\ContentError;
-use Leporello\Json;
 
 /**
  * The append-only record of every live Change set: `log/<bucket>/<seq>.json`, 1,000 entries per
@@ -37,13 +36,14 @@ final readonly class ChangeLog
     {
         foreach ($this->buckets() as $bucket) {
             foreach ($this->entries($bucket) as $entry) {
-                $json = file_get_contents("$this->folder/$bucket/$entry");
-                $decoded = $json === false ? null : Json::decode($json);
-                if (!$decoded instanceof \stdClass || !is_int($decoded->seq ?? null)) {
+                $path = "$this->folder/$bucket/$entry";
+                try {
+                    $logEntry = LogEntry::fromJson((string) file_get_contents($path), $path);
+                } catch (\JsonException) {
                     throw new ContentError("The log entry $bucket/$entry cannot be read.");
                 }
-                if (($decoded->id ?? null) === $id) {
-                    return $decoded->seq;
+                if ($logEntry->id === $id) {
+                    return $logEntry->seq;
                 }
             }
         }
@@ -51,15 +51,43 @@ final readonly class ChangeLog
         return null;
     }
 
+    /**
+     * The entry at $seq, or null when it is not JSON. Only a create by `fopen` that died
+     * mid-write leaves such a file, and only at the head.
+     */
+    public function entry(int $seq): ?LogEntry
+    {
+        $path = $this->path($seq);
+        try {
+            return LogEntry::fromJson((string) file_get_contents($path), $path);
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /** Deletes the head entry that a dead `fopen` create left unreadable. Its Change set never went live. */
+    public function dropUnreadableHead(int $seq): void
+    {
+        if (!unlink($this->path($seq))) {
+            throw new \RuntimeException("Could not delete the unreadable log entry $seq.");
+        }
+    }
+
     /** Writes the entry for $seq unless that seq exists. From here, its Change set is live. */
     public function commit(int $seq, string $entry): bool
     {
-        $bucket = sprintf('%s/%04d', $this->folder, intdiv($seq, 1000));
+        $path = $this->path($seq);
+        $bucket = dirname($path);
         if (!is_dir($bucket) && !mkdir($bucket, 0777, true) && !is_dir($bucket)) {
             throw new \RuntimeException("Could not create the log bucket $bucket.");
         }
 
-        return $this->files->create(sprintf('%s/%08d.json', $bucket, $seq), $entry);
+        return $this->files->create($path, $entry);
+    }
+
+    private function path(int $seq): string
+    {
+        return sprintf('%s/%04d/%08d.json', $this->folder, intdiv($seq, 1000), $seq);
     }
 
     /** @return list<string> bucket names, newest first */

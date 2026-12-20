@@ -24,15 +24,18 @@ trait FixtureSite
 
     /**
      * @param list<string> $arguments
+     * @param array<string, string> $env added to this process's environment
+     * @param list<string> $php options for the PHP binary, such as `-d disable_functions=link`
      * @return array{int, string, string} the exit code, stdout and stderr
      */
-    private function leporello(array $arguments): array
+    private function leporello(array $arguments, array $env = [], array $php = []): array
     {
         $process = proc_open(
-            [PHP_BINARY, dirname(__DIR__) . '/bin/leporello', ...$arguments],
+            [PHP_BINARY, ...$php, dirname(__DIR__) . '/bin/leporello', ...$arguments],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             $this->site,
+            $env + getenv(),
         );
         Assert::assertIsResource($process);
 

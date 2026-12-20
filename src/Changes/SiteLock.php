@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Changes;
+
+use Leporello\TestHooks;
+
+/**
+ * The one lock per Site. Every write to `page.json`, the Change log and an existing pending file
+ * happens while it is held. Readers never take it, and neither does creating a fresh pending file.
+ *
+ * `flock` on `.changes/lock` is the default. Where `flock` does not exclude, the `mkdir` lock
+ * holds `.changes/lock.d` instead. A holder that dies leaves that folder behind, so it carries a
+ * lease: after `$lease` seconds, the next writer steals it. The lease must outlast the slowest Publish.
+ */
+final readonly class SiteLock
+{
+    public const int DEFAULT_LEASE = 30;
+
+    private function __construct(
+        private string $changes,
+        private bool $directory,
+        private int $lease,
+    ) {}
+
+    public static function flock(string $changes): self
+    {
+        return new self($changes, false, self::DEFAULT_LEASE);
+    }
+
+    public static function mkdir(string $changes, int $lease = self::DEFAULT_LEASE): self
+    {
+        return new self($changes, true, $lease);
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    public function hold(callable $work): mixed
+    {
+        return $this->directory ? $this->holdDirectory($work) : $this->holdFlock($work);
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    private function holdFlock(callable $work): mixed
+    {
+        $lock = fopen("$this->changes/lock", 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            throw new \RuntimeException('Could not take the Site lock.');
+        }
+        try {
+            TestHooks::crashPoint('locked');
+            $result = $work();
+            TestHooks::crashPoint('unlocking');
+
+            return $result;
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * The holder is the one whose claim folder took the name `lock.d`. A claim carries one file
+     * named by its token, so a steal deletes exactly the claim it judged expired and never a fresh
+     * one. A rename onto an empty `lock.d`, which a steal or a release leaves, replaces it.
+     *
+     * @template T
+     * @param callable(): T $work
+     * @return T
+     */
+    private function holdDirectory(callable $work): mixed
+    {
+        $lock = "$this->changes/lock.d";
+        $token = bin2hex(random_bytes(8));
+        $claim = "$this->changes/tmp/lock-$token";
+        if (!mkdir($claim)) {
+            throw new \RuntimeException("Could not create the lock claim $claim.");
+        }
+        while (true) {
+            // The lease runs from the moment the claim lands, not from when this writer started waiting.
+            touch("$claim/$token");
+            if (@rename($claim, $lock)) {
+                break;
+            }
+            $this->stealExpired($lock);
+            usleep(random_int(1_000, 10_000));
+        }
+        try {
+            TestHooks::crashPoint('locked');
+            $result = $work();
+            TestHooks::crashPoint('unlocking');
+
+            return $result;
+        } finally {
+            if (!@unlink("$lock/$token")) {
+                throw new \RuntimeException("The Site lock was stolen: this Publish took longer than the {$this->lease} s lease.");
+            }
+            @rmdir($lock);
+        }
+    }
+
+    private function stealExpired(string $lock): void
+    {
+        foreach (@scandir($lock) ?: [] as $token) {
+            $path = "$lock/$token";
+            clearstatcache(true, $path);
+            $mtime = @filemtime($path);
+            if ($token !== '.' && $token !== '..' && $mtime !== false && time() - $mtime > $this->lease) {
+                @unlink($path);
+            }
+        }
+    }
+}

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello;
 
 use Leporello\Changes\Publish;
+use Leporello\Changes\SiteLock;
 use Leporello\Content\Ids;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
@@ -69,9 +70,27 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function publish(string $site, string $id): array
     {
-        $answer = (new Publish("$site/content", self::schema($site)->sourceLanguage()))($id);
+        $answer = (new Publish("$site/content", self::schema($site)->sourceLanguage(), self::lock("$site/content/.changes")))($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
+    }
+
+    /**
+     * `LEPORELLO_LOCK=mkdir` picks the `mkdir` lock where `flock` does not exclude, with the lease
+     * in seconds from `LEPORELLO_LOCK_LEASE`. Until the doctor check picks it, this is the setting.
+     */
+    private static function lock(string $changes): SiteLock
+    {
+        $lease = getenv('LEPORELLO_LOCK_LEASE');
+        if ($lease !== false && !ctype_digit($lease)) {
+            throw new UsageError("LEPORELLO_LOCK_LEASE must be a whole number of seconds, not $lease.");
+        }
+
+        return match (getenv('LEPORELLO_LOCK') ?: 'flock') {
+            'flock' => SiteLock::flock($changes),
+            'mkdir' => SiteLock::mkdir($changes, $lease === false ? SiteLock::DEFAULT_LEASE : (int) $lease),
+            default => throw new UsageError('LEPORELLO_LOCK must be flock or mkdir.'),
+        };
     }
 
     private static function schema(string $site): Site

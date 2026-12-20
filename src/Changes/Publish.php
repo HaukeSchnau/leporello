@@ -8,10 +8,15 @@ use Leporello\AtomicFiles;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\TestHooks;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
  * scheduler and the wake-up all go through this one function.
+ *
+ * It is a journal: the exclusive create of the seq file makes a Change set live, and deleting its
+ * pending file marks it finished. A Publish that dies in between leaves the head half-applied,
+ * and the next lock holder finishes it before anything else.
  *
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
@@ -25,7 +30,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private string $sourceLanguage)
+    public function __construct(string $content, private string $sourceLanguage, private SiteLock $lock)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -42,15 +47,26 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        $lock = fopen("$this->changes/lock", 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
-            throw new \RuntimeException('Could not take the Site lock.');
-        }
-        try {
+        return $this->lock->hold(function () use ($id): array {
+            $this->files->deleteOldTemps();
+            $this->recover();
+
             return $this->locked($id);
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
+        });
+    }
+
+    /** Step 2: finish the head if its pending file still exists. Recovery only ever rolls forward. */
+    private function recover(): void
+    {
+        $head = $this->log->head();
+        if ($head === 0) {
+            return;
+        }
+        $entry = $this->log->entry($head);
+        if ($entry === null) {
+            $this->log->dropUnreadableHead($head);
+        } elseif (is_file("$this->changes/pending/$entry->id.json")) {
+            $this->finish($entry->id, $entry->changes);
         }
     }
 
@@ -80,25 +96,44 @@ final readonly class Publish
         }
 
         $seq = $this->log->head() + 1;
-        if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, gmdate('Y-m-d\TH:i:s\Z')))) {
+        if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, TestHooks::now()))) {
             throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
         }
-        $this->apply($changeSet);
-        unlink($pending);
+        $this->finish($id, $changeSet->changes);
 
         return ['result' => 'live', 'id' => $id, 'seq' => $seq];
     }
 
-    /** Idempotent per Field: a value equal to `after` is done, and any other gets `after`. */
-    private function apply(ChangeSet $changeSet): void
+    /**
+     * Steps 7 and 9 for a Change set that is live. Safe to repeat. Step 8, writing the scheduled
+     * revert, is not built yet.
+     *
+     * @param list<FieldChange> $changes
+     */
+    private function finish(string $id, array $changes): void
+    {
+        $this->apply($changes);
+        TestHooks::crashPoint('applied');
+        if (!unlink("$this->changes/pending/$id.json")) {
+            throw new \RuntimeException("Could not delete pending/$id.json.");
+        }
+        TestHooks::crashPoint('finished');
+    }
+
+    /**
+     * Idempotent per Field: a value equal to `after` is done, and any other gets `after`.
+     *
+     * @param list<FieldChange> $changes
+     */
+    private function apply(array $changes): void
     {
         $byPage = [];
-        foreach ($changeSet->changes as $change) {
+        foreach ($changes as $change) {
             $byPage[$change->page][] = $change;
         }
-        foreach ($byPage as $id => $changes) {
+        foreach ($byPage as $id => $pageChanges) {
             $page = $before = $this->pages->get($id);
-            foreach ($changes as $change) {
+            foreach ($pageChanges as $change) {
                 if (!Json::equal($page->field($change->field), $change->after)) {
                     $page = $page->withField($change->field, $change->after);
                 }
