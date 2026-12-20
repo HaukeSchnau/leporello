@@ -1,0 +1,82 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Content;
+
+use Leporello\ContentError;
+use Leporello\Json;
+
+/** One `page.json`: the truth for a Page's current state, always written in this key order. */
+final readonly class Page
+{
+    private const array KEYS = ['format', 'id', 'template', 'status', 'fields', 'translations'];
+
+    /** @param \stdClass $fields Field values in their stored order; never changed after construction */
+    private function __construct(
+        public int $format,
+        public string $id,
+        public string $template,
+        public string $status,
+        private \stdClass $fields,
+        private ?\stdClass $translations,
+    ) {}
+
+    public static function fromJson(string $json, string $path): self
+    {
+        try {
+            $page = Json::decode($json);
+        } catch (\JsonException $e) {
+            throw new ContentError("$path is not valid JSON: {$e->getMessage()}");
+        }
+        if (!$page instanceof \stdClass) {
+            throw new ContentError("$path must hold a JSON object.");
+        }
+        $unknown = array_diff(array_keys(get_object_vars($page)), self::KEYS);
+        if ($unknown !== []) {
+            throw new ContentError("$path has unknown keys: " . implode(', ', $unknown) . '.');
+        }
+        $translations = $page->translations ?? null;
+        if (
+            !is_int($page->format ?? null)
+            || !is_string($page->id ?? null) || !Ids::isPage($page->id)
+            || !is_string($page->template ?? null)
+            || !is_string($page->status ?? null)
+            || !($page->fields ?? null) instanceof \stdClass
+            || !($translations === null || $translations instanceof \stdClass)
+        ) {
+            throw new ContentError("$path needs format, a pg_ id, template, status and fields.");
+        }
+
+        return new self($page->format, $page->id, $page->template, $page->status, $page->fields, $translations);
+    }
+
+    public function field(string $name): mixed
+    {
+        return $this->fields->{$name} ?? null;
+    }
+
+    public function withField(string $name, mixed $value): self
+    {
+        $fields = clone $this->fields;
+        $fields->{$name} = $value;
+
+        return new self($this->format, $this->id, $this->template, $this->status, $fields, $this->translations);
+    }
+
+    public function toJson(): string
+    {
+        $page = [
+            'format' => $this->format,
+            'id' => $this->id,
+            'template' => $this->template,
+            'status' => $this->status,
+            'fields' => $this->fields,
+        ];
+        if ($this->translations !== null) {
+            $page['translations'] = $this->translations;
+        }
+
+        return Json::encode($page);
+    }
+}

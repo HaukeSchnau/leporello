@@ -1,0 +1,44 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Changes;
+
+use Leporello\ContentError;
+
+/** One value on one Page, addressed by page, field path and language, with its value before and after. */
+final readonly class FieldChange
+{
+    private function __construct(
+        public string $page,
+        public string $field,
+        public ?string $lang,
+        public mixed $before,
+        public mixed $after,
+    ) {}
+
+    public static function fromJson(mixed $change, string $at): self
+    {
+        $lang = $change instanceof \stdClass ? $change->lang ?? null : null;
+        if (
+            !$change instanceof \stdClass
+            || !is_string($change->page ?? null)
+            || !is_string($change->field ?? null)
+            || !property_exists($change, 'before')
+            || !property_exists($change, 'after')
+            || !($lang === null || is_string($lang))
+        ) {
+            throw new ContentError("$at needs page, field, before and after, and lang if any must be a string.");
+        }
+
+        return new self($change->page, $change->field, $lang, $change->before, $change->after);
+    }
+
+    /** @return array<string, mixed> */
+    public function toJson(): array
+    {
+        return ['page' => $this->page, 'field' => $this->field]
+            + ($this->lang === null ? [] : ['lang' => $this->lang])
+            + ['before' => $this->before, 'after' => $this->after];
+    }
+}

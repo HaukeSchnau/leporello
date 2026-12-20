@@ -4,7 +4,7 @@ Leporello is a flat-file PHP CMS for small-business websites. It keeps the schem
 
 ## Status
 
-Pre-alpha. Phase 0 of the [v1 spec](docs/spec.md) is in place: the Composer package `leporello/cms`, its checks and CI. There are no product features yet, and nothing is released on Packagist. The name may still change before the first release.
+Pre-alpha. Phase 0 of the [v1 spec](docs/spec.md) is in place: the Composer package `leporello/cms`, its checks and CI. Phase 1 has begun: `leporello build` writes the Schema dump, and `leporello publish <id>` publishes a pending Change set into the Change log. Nothing is released on Packagist. The name may still change before the first release.
 
 - [v1 spec](docs/spec.md): what v1 builds, phase by phase, and every decision behind it.
 - [Glossary](docs/GLOSSARY.md): the domain terms the code and docs use.

@@ -1,0 +1,90 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\Assert;
+
+/** A fresh copy of tests/fixtures/site per test, and the `leporello` executable run inside it. */
+trait FixtureSite
+{
+    private string $site;
+
+    protected function setUp(): void
+    {
+        $this->site = sys_get_temp_dir() . '/leporello-test-' . bin2hex(random_bytes(6));
+        self::copyTree(__DIR__ . '/fixtures/site', $this->site);
+    }
+
+    protected function tearDown(): void
+    {
+        self::removeTree($this->site);
+    }
+
+    /**
+     * @param list<string> $arguments
+     * @return array{int, string, string} the exit code, stdout and stderr
+     */
+    private function leporello(array $arguments): array
+    {
+        $process = proc_open(
+            [PHP_BINARY, dirname(__DIR__) . '/bin/leporello', ...$arguments],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            $this->site,
+        );
+        Assert::assertIsResource($process);
+
+        $stdout = stream_get_contents($pipes[1]);
+        $stderr = stream_get_contents($pipes[2]);
+        Assert::assertIsString($stdout);
+        Assert::assertIsString($stderr);
+
+        return [proc_close($process), $stdout, $stderr];
+    }
+
+    /** @return array<mixed> */
+    private static function decode(string $json): array
+    {
+        $decoded = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        Assert::assertIsArray($decoded);
+
+        return $decoded;
+    }
+
+    private function read(string $path): string
+    {
+        $bytes = file_get_contents($this->site . '/' . $path);
+        Assert::assertIsString($bytes, "$path is missing");
+
+        return $bytes;
+    }
+
+    private static function copyTree(string $from, string $to): void
+    {
+        mkdir($to, 0777, true);
+        $entries = scandir($from);
+        Assert::assertIsArray($entries);
+        foreach (array_diff($entries, ['.', '..']) as $entry) {
+            is_dir("$from/$entry")
+                ? self::copyTree("$from/$entry", "$to/$entry")
+                : copy("$from/$entry", "$to/$entry");
+        }
+    }
+
+    private static function removeTree(string $path): void
+    {
+        if (!is_dir($path)) {
+            unlink($path);
+
+            return;
+        }
+        $entries = scandir($path);
+        Assert::assertIsArray($entries);
+        foreach (array_diff($entries, ['.', '..']) as $entry) {
+            self::removeTree("$path/$entry");
+        }
+        rmdir($path);
+    }
+}
