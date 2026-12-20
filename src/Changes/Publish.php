@@ -7,10 +7,12 @@ namespace Leporello\Changes;
 use Leporello\AtomicFiles;
 use Leporello\Content\Pages;
 use Leporello\Json;
+use Leporello\Render\HtmlCache;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
- * scheduler and the wake-up all go through this one function.
+ * scheduler and the wake-up all go through this one function. On a webspace it also re-renders
+ * the Pages it touched into the HTML cache.
  *
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
@@ -24,7 +26,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private string $sourceLanguage)
+    public function __construct(string $content, private string $sourceLanguage, private ?HtmlCache $cache = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -41,7 +43,12 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        return SiteLock::hold($this->changes, fn () => $this->locked($id));
+        return SiteLock::hold($this->changes, function () use ($id): array {
+            $answer = $this->locked($id);
+            $this->cache?->refresh();
+
+            return $answer;
+        });
     }
 
     /** @return Answer */
@@ -94,6 +101,7 @@ final readonly class Publish
                 }
             }
             if ($page !== $before) {
+                $this->cache?->forget($this->pages->path($id));
                 $this->pages->write($page);
             }
         }

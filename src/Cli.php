@@ -9,6 +9,7 @@ use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
+use Leporello\Render\HtmlCache;
 use Leporello\Schema\SchemaError;
 
 /** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
@@ -97,7 +98,7 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function publish(SiteFiles $site, string $id): array
     {
-        $answer = (new Publish($site->content, $site->schema()->sourceLanguage()))($id);
+        $answer = (new Publish($site->content, $site->schema()->sourceLanguage(), HtmlCache::of($site)))($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
     }

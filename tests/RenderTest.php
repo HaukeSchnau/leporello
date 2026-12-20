@@ -60,6 +60,7 @@ final class RenderTest extends TestCase
         yield 'an encoded parent folder' => ['/%2e%2e/content/home/'];
         yield 'a parent folder' => ['/../content/home/'];
         yield 'upper case' => ['/HOME/'];
+        yield 'unknown path without a trailing slash' => ['/gibt-es-nicht'];
     }
 
     #[DataProvider('pathsWithoutAPage')]
@@ -94,6 +95,30 @@ final class RenderTest extends TestCase
         $this->assertLeaksNothing($response);
         self::assertStringNotContainsString('Backstube', $response['body'], 'Output before the throw must not reach the visitor.');
         self::assertStringContainsString('boom in ' . $this->release() . '/site/templates/seite.php', $this->serverLog());
+    }
+
+    public function testPhpRefusesAnUnknownHostWithoutHtaccess(): void
+    {
+        $response = $this->get('/', ['Host' => 'evil.test']);
+
+        self::assertSame(421, $response['status']);
+        self::assertStringNotContainsString('Backstube', $response['body']);
+        $this->assertLeaksNothing($response);
+        self::assertFileDoesNotExist("$this->site/cache/index.html");
+    }
+
+    public function testAPagePathWithoutItsTrailingSlashRedirectsToTheCanonicalPath(): void
+    {
+        mkdir("$this->site/content/termine");
+        file_put_contents("$this->site/content/termine/page.json", str_replace('pg_01JFQ9H0ME0000000000000000', 'pg_01JFQ9TERM1NE0000000000000', $this->read('content/home/page.json')));
+
+        $response = $this->get('/termine');
+        $withQuery = $this->get('/termine?seite=2');
+
+        self::assertSame(301, $response['status']);
+        self::assertSame('/termine/', $response['headers']['location']);
+        self::assertSame('/termine/?seite=2', $withQuery['headers']['location']);
+        self::assertSame(200, $this->get('/termine/')['status']);
     }
 
     /** @param array{status: int, headers: array<string, string>, body: string} $response */

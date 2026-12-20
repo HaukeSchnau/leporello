@@ -56,15 +56,24 @@ final readonly class ChangeLog
     {
         foreach (array_reverse($this->buckets()) as $bucket) {
             foreach (array_reverse($this->files($bucket)) as $file) {
-                [$seq, $entry] = $this->read("$bucket/$file");
-                if (!is_string($entry->id ?? null) || !is_array($entry->changes ?? null)) {
-                    throw new ContentError("The log entry $bucket/$file needs id and changes.");
+                yield $this->entry($bucket, $file);
+            }
+        }
+    }
+
+    /**
+     * The entries after $seq, newest first.
+     *
+     * @return \Generator<int, array{int, string, list<FieldChange>}> seq, Change set ID and changes
+     */
+    public function since(int $seq): \Generator
+    {
+        foreach ($this->buckets() as $bucket) {
+            foreach ($this->files($bucket) as $file) {
+                if ((int) $file <= $seq) {
+                    return;
                 }
-                $changes = [];
-                foreach (array_values($entry->changes) as $i => $change) {
-                    $changes[] = FieldChange::fromJson($change, "log/$bucket/$file changes[$i]");
-                }
-                yield [$seq, $entry->id, $changes];
+                yield $this->entry($bucket, $file);
             }
         }
     }
@@ -78,6 +87,21 @@ final readonly class ChangeLog
         }
 
         return $this->files->create(sprintf('%s/%08d.json', $bucket, $seq), $entry);
+    }
+
+    /** @return array{int, string, list<FieldChange>} seq, Change set ID and changes */
+    private function entry(string $bucket, string $file): array
+    {
+        [$seq, $entry] = $this->read("$bucket/$file");
+        if (!is_string($entry->id ?? null) || !is_array($entry->changes ?? null)) {
+            throw new ContentError("The log entry $bucket/$file needs id and changes.");
+        }
+        $changes = [];
+        foreach (array_values($entry->changes) as $i => $change) {
+            $changes[] = FieldChange::fromJson($change, "log/$bucket/$file changes[$i]");
+        }
+
+        return [$seq, $entry->id, $changes];
     }
 
     /** @return array{int, \stdClass} the entry's seq and the entry */

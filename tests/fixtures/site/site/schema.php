@@ -8,6 +8,7 @@ use Leporello\Schema\Text;
 
 return Site::make()
     ->languages('de', 'en')
+    ->hosts('backstube-moewe.test')
     ->templates(
         Template::make('seite', 'Seite')->fields(
             Text::make('title', 'Titel')->required()->maxLength(70),
