@@ -1,0 +1,136 @@
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import type { Draft } from "./Draft.ts"
+import { Dump } from "./Dump.ts"
+
+// The panel's JSON API under /panel/api/ (src/Http/PanelApi.php). The session cookie authenticates;
+// every write carries the session's CSRF token in a header.
+
+const Change = Schema.Struct({
+  field: Schema.String,
+  lang: Schema.optionalKey(Schema.String),
+  before: Schema.Unknown,
+  after: Schema.Unknown,
+})
+
+const ChangeSet = Schema.Struct({ id: Schema.String, status: Schema.String, rev: Schema.Number, changes: Schema.Array(Change) })
+export interface ChangeSet extends Schema.Schema.Type<typeof ChangeSet> {}
+
+const Session = Schema.Struct({
+  account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String }),
+  csrf: Schema.String,
+})
+export interface Session extends Schema.Schema.Type<typeof Session> {}
+
+const PageSummary = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  template: Schema.String,
+  status: Schema.String,
+  title: Schema.NullOr(Schema.String),
+})
+export interface PageSummary extends Schema.Schema.Type<typeof PageSummary> {}
+
+const Page = Schema.Struct({
+  path: Schema.String,
+  page: Schema.Struct({ id: Schema.String, template: Schema.String, fields: Schema.Record(Schema.String, Schema.Unknown) }),
+  changeSet: Schema.NullOr(ChangeSet),
+})
+export interface Page extends Schema.Schema.Type<typeof Page> {}
+
+/** No session, or it ended: the panel shows the login. */
+export class Unauthorized extends Data.TaggedError("Api.Unauthorized")<{ readonly message: string }> {}
+
+/** Another tab saved the editing Change set since this one last saw it. */
+export class Stale extends Data.TaggedError("Api.Stale")<{ readonly changeSet: ChangeSet | null }> {}
+
+/** The server refused, with its own message for the person. */
+export class Refused extends Data.TaggedError("Api.Refused")<{ readonly status: number; readonly message: string }> {}
+
+/** The request never got an answer the panel could read. */
+export class Offline extends Data.TaggedError("Api.Offline")<{ readonly cause: unknown }> {}
+
+interface Answer {
+  readonly status: number
+  readonly body: unknown
+}
+
+const send = (
+  method: "GET" | "POST" | "PUT",
+  route: string,
+  options: { readonly csrf?: string; readonly body?: unknown; readonly keepalive?: boolean } = {},
+) =>
+  Effect.tryPromise({
+    try: async (signal): Promise<Answer> => {
+      const response = await fetch(`/panel/api/${route}`, {
+        method,
+        signal,
+        credentials: "same-origin",
+        // A request with keepalive outlives the tab, so an autosave sent as it closes still arrives.
+        keepalive: options.keepalive ?? false,
+        headers: {
+          Accept: "application/json",
+          ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(options.csrf === undefined ? {} : { "X-Leporello-Csrf": options.csrf }),
+        },
+        ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+      })
+      const text = await response.text()
+      return { status: response.status, body: text === "" ? null : JSON.parse(text) }
+    },
+    catch: (cause) => new Offline({ cause }),
+  })
+
+const ErrorBody = Schema.Struct({ error: Schema.String })
+const StaleBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet) })
+// A conflicted set also answers 409 with its changeSet, but reloading would not resolve it.
+const ConflictedBody = Schema.Struct({ result: Schema.Literal("conflicted") })
+
+const refused = (answer: Answer) =>
+  new Refused({
+    status: answer.status,
+    message: Schema.is(ErrorBody)(answer.body) ? answer.body.error : `Der Server hat mit ${answer.status} geantwortet.`,
+  })
+
+const decode =
+  <S extends Schema.Decoder<unknown>>(schema: S) =>
+  (answer: Answer): Effect.Effect<S["Type"], Unauthorized | Stale | Refused> => {
+    if (answer.status === 401) return Effect.fail(new Unauthorized({ message: refused(answer).message }))
+    if (answer.status === 409 && Schema.is(StaleBody)(answer.body) && !Schema.is(ConflictedBody)(answer.body)) return Effect.fail(new Stale({ changeSet: answer.body.changeSet }))
+    if (answer.status < 200 || answer.status > 299) return Effect.fail(refused(answer))
+    return Schema.decodeUnknownEffect(schema)(answer.body).pipe(
+      Effect.mapError(() => new Refused({ status: answer.status, message: "Die Antwort des Servers passt nicht zum Panel." })),
+    )
+  }
+
+export const session = send("GET", "session").pipe(Effect.flatMap(decode(Session)))
+
+export const logIn = (credentials: { readonly email: string; readonly password: string }) =>
+  send("POST", "login", { body: credentials }).pipe(Effect.flatMap(decode(Session)))
+
+export const logOut = (csrf: string) => send("POST", "logout", { csrf }).pipe(Effect.asVoid)
+
+export const schema = send("GET", "schema").pipe(Effect.flatMap(decode(Dump.Shape)))
+
+export const pages = send("GET", "pages").pipe(
+  Effect.flatMap(decode(Schema.Struct({ pages: Schema.Array(PageSummary) }))),
+  Effect.map((answer) => answer.pages),
+)
+
+export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatMap(decode(Page)))
+
+/** Saves the whole editing Change set. An empty one deletes it, and the answer's changeSet is null. */
+export const save = (options: { readonly csrf: string; readonly page: string; readonly request: Draft.Request; readonly keepalive?: boolean }) =>
+  send("PUT", `pages/${options.page}/change-set`, { csrf: options.csrf, body: options.request, keepalive: options.keepalive ?? false }).pipe(
+    Effect.flatMap(decode(StaleBody)),
+    Effect.map((answer) => answer.changeSet),
+  )
+
+export const publish = (options: { readonly csrf: string; readonly page: string; readonly rev: number }) =>
+  send("POST", `pages/${options.page}/change-set/publish`, { csrf: options.csrf, body: { rev: options.rev } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "already"]) }))),
+    Effect.asVoid,
+  )
+
+export * as Api from "./Api.ts"
