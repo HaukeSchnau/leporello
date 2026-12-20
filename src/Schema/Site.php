@@ -22,6 +22,9 @@ final class Site
     /** @var array<string, Embed> */
     private array $embeds = [];
 
+    /** @var array<string, FieldType> */
+    private array $fieldTypes = [];
+
     /** @var list<Template> */
     private array $templates = [];
 
@@ -71,6 +74,17 @@ final class Site
         return $this;
     }
 
+    /** The custom Field types a `Custom` Field may name. */
+    public function fieldTypes(FieldType ...$fieldTypes): self
+    {
+        $this->fieldTypes = [];
+        foreach ($fieldTypes as $fieldType) {
+            $this->fieldTypes[$fieldType->name] = $fieldType;
+        }
+
+        return $this;
+    }
+
     public function templates(Template ...$templates): self
     {
         $this->templates = array_values($templates);
@@ -99,6 +113,11 @@ final class Site
         return $this->embeds[$name] ?? throw new SchemaError("The Schema declares no Embed $name.");
     }
 
+    public function fieldType(string $name): FieldType
+    {
+        return $this->fieldTypes[$name] ?? throw new SchemaError("The Site declares no Field type $name.");
+    }
+
     public function sourceLanguage(): string
     {
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');
@@ -118,6 +137,7 @@ final class Site
             'tones' => (object) array_map(static fn (Tone $tone) => $tone->toDump(), $this->tones),
             'sectionTypes' => (object) array_map(static fn (SectionType $type) => $type->toDump(), $this->kit),
             'embeds' => (object) array_map(static fn (Embed $embed) => $embed->toDump(), $this->embeds),
+            'fieldTypes' => (object) array_map(static fn (FieldType $fieldType) => $fieldType->toDump(), $this->fieldTypes),
             'templates' => (object) $templates,
         ];
         $this->checkReferences($dump);
@@ -126,7 +146,7 @@ final class Site
     }
 
     /**
-     * Every Tone, Section type and Embed that the dump names is declared.
+     * Every Tone, Section type, Embed and custom Field type that the dump names is declared.
      *
      * @param array<string, mixed> $dump
      */
@@ -152,6 +172,9 @@ final class Site
         foreach ($fields as $field) {
             if (!is_array($field)) {
                 continue;
+            }
+            if (is_string($field['type'] ?? null) && !FieldType::isCore($field['type']) && !isset($this->fieldTypes[$field['type']])) {
+                throw new SchemaError("The Field {$this->show($field['name'] ?? null)} has the type {$field['type']}, which the Site does not declare: add it with fieldTypes().");
             }
             foreach (is_array($field['allow'] ?? null) ? $field['allow'] : [] as $type) {
                 if (is_string($type) && !isset($this->kit[$type])) {
