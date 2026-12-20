@@ -11,6 +11,7 @@ use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Mcp\Markdown;
 use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
@@ -48,6 +49,8 @@ final class Cli
                          take a file out of the media library, once nothing uses it
           media:uses [--rebuild]
                          where each media file is used, read again from every Page with --rebuild
+          richtext:from-markdown <file>
+                         the rich text document a Markdown file holds, as get_page writes it
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -77,6 +80,7 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'media:import' => self::importMedia($site, $arguments[1]),
                 count($arguments) === 3 && $arguments[0] === 'media:replace' => self::replaceMedia($site, self::mediaId($arguments[1]), $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'media:delete' => self::deleteMedia($site, self::mediaId($arguments[1])),
+                count($arguments) === 2 && $arguments[0] === 'richtext:from-markdown' => self::fromMarkdown($arguments[1]),
                 in_array($arguments, [['media:uses'], ['media:uses', '--rebuild']], true) => self::mediaUses($site, $arguments === ['media:uses', '--rebuild']),
                 default => throw new UsageError(),
             };
@@ -191,6 +195,17 @@ final class Cli
         $account = Accounts::of($site)->createFirstAdmin((string) getenv('LEPORELLO_SETUP_SECRET'), $email, $password);
 
         return [0, ['account' => $account->toJson()]];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function fromMarkdown(string $file): array
+    {
+        $markdown = is_file($file) ? file_get_contents($file) : false;
+        if ($markdown === false) {
+            throw new UsageError("Could not read $file.");
+        }
+
+        return [0, ['doc' => Markdown::toDocument($markdown)]];
     }
 
     /** @return array{int, array<string, mixed>} */

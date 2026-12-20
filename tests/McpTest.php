@@ -255,11 +255,12 @@ final class McpTest extends TestCase
         self::assertSame(200, $response['status'], $response['body']);
         $result = self::at(self::decode($response['body']), 'result');
         self::assertSame([300_000, 'private'], [self::at($result, 'ttlMs'), self::at($result, 'cacheScope')]);
-        self::assertSame(['get_site'], array_column(self::array(self::at($result, 'tools')), 'name'));
-        $tool = self::at($result, 'tools', 0);
-        self::assertSame(['readOnlyHint' => true, 'openWorldHint' => false], self::at($tool, 'annotations'));
-        self::assertSame('object', self::at($tool, 'outputSchema', 'type'));
-        self::assertSame('object', self::at($tool, 'inputSchema', 'type'));
+        self::assertSame(['get_site', 'get_page', 'get_schema'], array_column(self::array(self::at($result, 'tools')), 'name'));
+        foreach (self::array(self::at($result, 'tools')) as $tool) {
+            self::assertSame(['readOnlyHint' => true, 'openWorldHint' => false], self::at($tool, 'annotations'));
+            self::assertSame('object', self::at($tool, 'outputSchema', 'type'));
+            self::assertSame('object', self::at($tool, 'inputSchema', 'type'));
+        }
     }
 
     public function testSubscriptionsListenAndUnknownMethodsGet404(): void
@@ -299,7 +300,7 @@ final class McpTest extends TestCase
         self::assertArrayNotHasKey('resultType', self::array($result), 'Legacy results carry no 2026 fields.');
         self::assertSame([202, ''], [$initialized['status'], $initialized['body']]);
         self::assertArrayNotHasKey('content-type', $initialized['headers']);
-        self::assertSame(['get_site'], array_column(self::array(self::at(self::decode($list['body']), 'result', 'tools')), 'name'));
+        self::assertSame(['get_site', 'get_page', 'get_schema'], array_column(self::array(self::at(self::decode($list['body']), 'result', 'tools')), 'name'));
         self::assertArrayNotHasKey('ttlMs', self::array(self::at(self::decode($list['body']), 'result')));
         self::assertSame([], self::at(self::decode($ping['body']), 'result'));
         self::assertSame('2025-11-25', self::at(self::decode($newer['body']), 'result', 'protocolVersion'), 'A version it does not know gets the newest legacy one.');
@@ -478,6 +479,396 @@ final class McpTest extends TestCase
         }
     }
 
+    public function testGetPageReturnsEveryFieldWithItsPathLabelRulesValueAndTranslationState(): void
+    {
+        $this->translate('backstube', [
+            'title' => ['About the bakery', 'Über die Backstube'],
+            'inhalt/se_01JFQA0HER0000000000000000/titel' => ['Bread from the harbour', 'Brot vom alten Hafen'],
+            'inhalt/se_01JFQA0ZTS0000000000000000/zeiten/it_01JFQA0Z1T0000000000000000/tage' => ['Mon–Fri', 'Mo–Fr'],
+        ]);
+
+        $page = $this->tool('get_page', ['page' => 'backstube']);
+
+        self::assertSame([self::BACKSTUBE, 'backstube', 'https://backstube-moewe.test/backstube/', 'abschnitte', 'listed'], [$page['id'], $page['path'], $page['url'], $page['template'], $page['status']]);
+        $text = 'text, at most 70 characters, one line, required, translatable';
+        $hero = 'inhalt/se_01JFQA0HER0000000000000000';
+        $hours = 'inhalt/se_01JFQA0ZTS0000000000000000';
+        $monday = "$hours/zeiten/it_01JFQA0Z1T0000000000000000";
+        $sunday = "$hours/zeiten/it_01JFQA0Z2T0000000000000000";
+        self::assertSame([
+            ['path' => 'title', 'label' => 'Titel', 'type' => 'text', 'rules' => $text, 'value' => 'Über die Backstube', 'translations' => ['en' => ['state' => 'current', 'value' => 'About the bakery']]],
+            ['path' => 'inhalt', 'label' => 'Inhalt', 'type' => 'sections', 'rules' => 'sections of the types hero, oeffnungszeiten, text, required', 'value' => ['se_01JFQA0HER0000000000000000', 'se_01JFQA0ZTS0000000000000000', 'se_01JFQA0TXT0000000000000000']],
+            ['path' => "$hero/titel", 'label' => 'Überschrift', 'type' => 'text', 'rules' => $text, 'value' => 'Brot vom Hafen', 'translations' => ['en' => ['state' => 'stale', 'value' => 'Bread from the harbour']]],
+            ['path' => "$hero/bild", 'label' => 'Bild', 'type' => 'image', 'rules' => 'image: a media ID, md_…', 'value' => 'md_01JFQB00000000000000000000'],
+            ['path' => "$hours/titel", 'label' => 'Überschrift', 'type' => 'text', 'rules' => 'text, one line, translatable', 'value' => 'Öffnungszeiten', 'translations' => ['en' => ['state' => 'missing']]],
+            ['path' => "$hours/zeiten", 'label' => 'Zeiten', 'type' => 'list', 'rules' => "list of items {id, fields: {tage, zeit}}, set as one value; keep each item's id, and leave it out for a new item", 'value' => [
+                ['id' => 'it_01JFQA0Z1T0000000000000000', 'fields' => ['tage' => 'Mo–Fr', 'zeit' => '7–18 Uhr']],
+                ['id' => 'it_01JFQA0Z2T0000000000000000', 'fields' => ['tage' => 'So', 'zeit' => null]],
+            ]],
+            ['path' => "$monday/tage", 'label' => 'Tage', 'type' => 'text', 'rules' => 'text, one line, required, translatable', 'value' => 'Mo–Fr', 'translations' => ['en' => ['state' => 'current', 'value' => 'Mon–Fri']]],
+            ['path' => "$monday/zeit", 'label' => 'Uhrzeit', 'type' => 'text', 'rules' => 'text, one line, translatable. Leer heißt geschlossen.', 'value' => '7–18 Uhr', 'translations' => ['en' => ['state' => 'missing']]],
+            ['path' => "$sunday/tage", 'label' => 'Tage', 'type' => 'text', 'rules' => 'text, one line, required, translatable', 'value' => 'So', 'translations' => ['en' => ['state' => 'missing']]],
+            // Empty, so there is nothing to translate.
+            ['path' => "$sunday/zeit", 'label' => 'Uhrzeit', 'type' => 'text', 'rules' => 'text, one line, translatable. Leer heißt geschlossen.', 'value' => null, 'translations' => []],
+            [
+                'path' => 'inhalt/se_01JFQA0TXT0000000000000000/text',
+                'label' => 'Text',
+                'type' => 'richtext',
+                'rules' => 'rich text as Markdown with paragraphs, ## ### headings; **bold**, [links](url); the Embeds hinweis as ```embed blocks of JSON {"type", "id", "fields"}; write \ before a literal * [ ] or \, required, translatable',
+                'value' => "## Unser Brot\n\n```embed\n{\"type\":\"hinweis\",\"id\":\"em_01JFQA0H1NWE1S000000000000\",\"fields\":{\"text\":\"Montags backen wir nur Brot.\",\"ziel\":null}}\n```\n\nMit **Sauerteig**",
+                'translations' => ['en' => ['state' => 'missing']],
+            ],
+        ], $page['fields']);
+
+        $tones = [['name' => 'hell', 'label' => 'Hell'], ['name' => 'dunkel', 'label' => 'Dunkel']];
+        self::assertSame([
+            ['path' => $hero, 'id' => 'se_01JFQA0HER0000000000000000', 'type' => 'hero', 'label' => 'Titelbild', 'variant' => 'geteilt', 'tone' => 'dunkel', 'hidden' => false, 'variants' => [['name' => 'geteilt', 'label' => 'Bild daneben'], ['name' => 'schlicht', 'label' => 'Nur Text']], 'tones' => $tones],
+            ['path' => $hours, 'id' => 'se_01JFQA0ZTS0000000000000000', 'type' => 'oeffnungszeiten', 'label' => 'Öffnungszeiten', 'variant' => 'tabelle', 'tone' => 'hell', 'hidden' => false, 'variants' => [['name' => 'tabelle', 'label' => 'Tabelle']], 'tones' => $tones],
+            ['path' => 'inhalt/se_01JFQA0TXT0000000000000000', 'id' => 'se_01JFQA0TXT0000000000000000', 'type' => 'text', 'label' => 'Text', 'variant' => 'normal', 'tone' => 'hell', 'hidden' => false, 'variants' => [['name' => 'normal', 'label' => 'Normal'], ['name' => 'zentriert', 'label' => 'Zentriert']], 'tones' => [['name' => 'hell', 'label' => 'Hell']]],
+        ], $page['sections']);
+        self::assertSame([], $page['pendingProposals']);
+    }
+
+    public function testGetPageShowsEveryCoreFieldTypeByIdOrPath(): void
+    {
+        $byPath = $this->tool('get_page', ['page' => 'termine/brotbackkurs']);
+        $byId = $this->tool('get_page', ['page' => 'pg_01JFQ9BR0T0000000000000000']);
+
+        self::assertSame($byPath, $byId);
+        $fields = array_column(self::array($byPath['fields']), null, 'path');
+        $show = static fn (string $path): array => [self::at($fields, $path, 'type'), self::at($fields, $path, 'rules'), self::at($fields, $path, 'value')];
+        self::assertSame(['text', 'text, at most 200 characters, may hold line breaks, translatable. Steht unter dem Titel.', "Sauerteig von Grund auf\nmit Anna aus der Backstube"], $show('untertitel'));
+        self::assertSame(['text', 'text, one line', 'Backstube'], $show('raum'));
+        self::assertArrayNotHasKey('translations', self::array($fields['raum']), 'raum opted out of translation.');
+        self::assertSame(['richtext', 'rich text as Markdown with paragraphs, ## ### headings, "- " lists; **bold**, *italic*, [links](url); write \ before a literal * [ ] or \, at most 280 characters of text, translatable', "## Brot wie früher\n\nDrei Stunden **Sauerteig**, dann [Rezepte](https://example.org/rezepte)\n\n- Schürze mitbringen"], $show('teaser'));
+        self::assertSame(['link', 'link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment', 'mailto:kurse@example.org'], $show('anmeldung'));
+        self::assertSame(['date', 'date and time as YYYY-MM-DDTHH:MM, required', '2027-02-14T10:00'], $show('start'));
+        self::assertSame(['date', 'date as YYYY-MM-DD', null], $show('ende'));
+        self::assertSame(['time', 'time as HH:MM', '09:45'], $show('einlass'));
+        self::assertSame(['number', 'number with at most 2 decimals, in €', 49.5], $show('preis'));
+        self::assertSame(['number', 'whole number', 12], $show('plaetze'));
+        self::assertSame(['select', 'one of kurs (Kurs), fest (Fest), markt (Markt)', 'kurs'], $show('kategorie'));
+        self::assertSame(['toggle', 'true or false', false], $show('ausgebucht'));
+        self::assertSame(['tel', 'phone number', '+49 4298 123456'], $show('telefon'));
+        self::assertSame(['email', 'email address', 'kurse@example.org'], $show('email'));
+        self::assertSame([], $byPath['sections']);
+    }
+
+    public function testGetPageListsThePendingProposalsThatTouchThePage(): void
+    {
+        $mine = 'mcp:' . self::string($this->tokens()[0]['id']);
+        $bens = 'mcp:' . self::string($this->createToken($this->plantEditor('ben@backstube-moewe.test', 'Roggen und Dinkel 42'))['token']['id']);
+        $this->plantChangeSet('cs_01JFQC0M1NE00000000000000A', 'proposed', $mine, 'Neuer Titel', self::BACKSTUBE);
+        $this->plantChangeSet('cs_01JFQC0BENS00000000000000B', 'conflicted', $bens, 'Von Ben', self::BACKSTUBE);
+        $this->plantChangeSet('cs_01JFQC0M1NE00000000000000C', 'rejected', $mine, 'Abgelehnt', self::BACKSTUBE);
+        $this->plantChangeSet('cs_01JFQC0M1NE00000000000000D', 'proposed', $mine, 'Andere Seite');
+        $this->plantChangeSet('cs_01JFQC0ANNA00000000000000E', 'editing', "user:$this->accountId", null, self::BACKSTUBE);
+        $this->plantChangeSet('cs_01JFQC0ANNA00000000000000F', 'approved', "user:$this->accountId", 'Geplant', self::BACKSTUBE);
+
+        $page = $this->tool('get_page', ['page' => self::BACKSTUBE]);
+
+        self::assertSame(['cs_01JFQC0BENS00000000000000B', 'cs_01JFQC0M1NE00000000000000A'], $page['pendingProposals'], "Every Assistant's open Proposals on this Page, and none of a person's Change sets.");
+    }
+
+    public function testGetPageNamesAnUnknownPage(): void
+    {
+        foreach ([['page' => 'gibt-es-nicht'], ['page' => 'pg_01JFQ9N1CHT0000000000000000'], [], ['page' => 'home', 'lang' => 'en']] as $arguments) {
+            $result = $this->callTool('get_page', $arguments);
+
+            self::assertTrue(self::at($result, 'isError'), (string) json_encode($arguments));
+            self::assertArrayNotHasKey('structuredContent', $result);
+        }
+        self::assertStringContainsString('get_site', self::string(self::at($this->callTool('get_page', ['page' => 'gibt-es-nicht']), 'content', 0, 'text')));
+    }
+
+    public function testGetSchemaListsTemplatesAndSectionTypesAsEnums(): void
+    {
+        $tools = array_column(self::array(self::at(self::decode($this->call('tools/list')['body']), 'result', 'tools')), null, 'name');
+
+        self::assertSame(['seite', 'termin', 'abschnitte', 'angebot', 'artikel'], self::at($tools, 'get_schema', 'inputSchema', 'properties', 'template', 'enum'));
+        self::assertSame(['hero', 'oeffnungszeiten', 'text', 'zitat'], self::at($tools, 'get_schema', 'inputSchema', 'properties', 'sectionType', 'enum'));
+    }
+
+    public function testGetSchemaReturnsJsonSchemaForATemplate(): void
+    {
+        $termin = $this->tool('get_schema', ['template' => 'termin']);
+
+        self::assertSame(['template', 'termin', 'Termin', null, [], []], [$termin['kind'], $termin['name'], $termin['label'], $termin['description'], $termin['variants'], $termin['tones']]);
+        $schema = self::array($termin['schema']);
+        self::assertSame(['https://json-schema.org/draft/2020-12/schema', 'object', false], [$schema['$schema'], $schema['type'], $schema['additionalProperties']]);
+        self::assertSame(['title', 'untertitel', 'raum', 'teaser', 'bild', 'anmeldung', 'start', 'ende', 'einlass', 'preis', 'plaetze', 'kategorie', 'ausgebucht', 'telefon', 'email'], $schema['required'], 'Every key is there; an empty one holds null.');
+        $properties = self::array($schema['properties']);
+        self::assertSame(['title' => 'Titel', 'description' => 'text, at most 70 characters, one line, required, translatable', 'type' => 'string', 'minLength' => 1, 'maxLength' => 70, 'pattern' => '^[^\r\n]*$'], $properties['title']);
+        self::assertSame(['type' => 'string', 'minLength' => 1], self::at($properties, 'teaser', 'anyOf', 0), 'Rich text is Markdown.');
+        self::assertSame(['type' => 'null'], self::at($properties, 'teaser', 'anyOf', 1));
+        self::assertSame(['type' => 'string', 'enum' => ['kurs', 'fest', 'markt']], self::at($properties, 'kategorie', 'anyOf', 0));
+        self::assertSame(['number', 'integer', 'boolean'], [self::at($properties, 'preis', 'anyOf', 0, 'type'), self::at($properties, 'plaetze', 'anyOf', 0, 'type'), self::at($properties, 'ausgebucht', 'anyOf', 0, 'type')]);
+        self::assertSame('^md_[0-9A-HJKMNP-TV-Z]{26}$', self::at($properties, 'bild', 'pattern'));
+        self::assertSame('^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$', self::at($properties, 'start', 'pattern'));
+
+        $angebot = self::array($this->tool('get_schema', ['template' => 'angebot'])['schema']);
+        self::assertSame(['von', 'bis'], self::at($angebot, 'properties', 'gilt', 'required'), "A custom Field is its type's value shape.");
+    }
+
+    public function testGetSchemaListsTheSectionTypesASectionsFieldAllows(): void
+    {
+        $inhalt = self::at($this->tool('get_schema', ['template' => 'abschnitte']), 'schema', 'properties', 'inhalt');
+        $sections = self::array(self::at($inhalt, 'items', 'oneOf'));
+
+        self::assertSame([['const' => 'hero'], ['const' => 'oeffnungszeiten'], ['const' => 'text']], array_map(static fn (mixed $section): mixed => self::at($section, 'properties', 'type'), $sections));
+        self::assertSame(['type' => 'string', 'enum' => ['geteilt', 'schlicht']], self::at($sections, 0, 'properties', 'variant'));
+        self::assertSame(['type' => 'string', 'enum' => ['hell', 'dunkel']], self::at($sections, 0, 'properties', 'tone'));
+        self::assertSame(['type', 'variant', 'tone', 'fields'], self::at($sections, 0, 'required'), 'A new Section leaves out its id.');
+    }
+
+    public function testGetSchemaReturnsASectionTypeWithItsVariantsAndTones(): void
+    {
+        $hero = $this->tool('get_schema', ['sectionType' => 'hero']);
+
+        self::assertSame(['sectionType', 'hero', 'Titelbild', 'Begrüßung mit Bild'], [$hero['kind'], $hero['name'], $hero['label'], $hero['description']]);
+        self::assertSame([['name' => 'geteilt', 'label' => 'Bild daneben'], ['name' => 'schlicht', 'label' => 'Nur Text']], $hero['variants']);
+        self::assertSame([['name' => 'hell', 'label' => 'Hell'], ['name' => 'dunkel', 'label' => 'Dunkel']], $hero['tones']);
+        self::assertSame(['geteilt', 'schlicht'], self::at($hero, 'schema', 'properties', 'variant', 'enum'));
+        self::assertSame(['hell', 'dunkel'], self::at($hero, 'schema', 'properties', 'tone', 'enum'));
+        self::assertSame(['titel', 'bild'], array_keys(self::array(self::at($hero, 'schema', 'properties', 'fields', 'properties'))));
+        self::assertSame(['type' => 'string', 'pattern' => '^it_[0-9A-HJKMNP-TV-Z]{26}$'], self::at($this->tool('get_schema', ['sectionType' => 'oeffnungszeiten']), 'schema', 'properties', 'fields', 'properties', 'zeiten', 'anyOf', 0, 'items', 'properties', 'id'));
+    }
+
+    public function testGetSchemaTakesOneTemplateOrSectionType(): void
+    {
+        foreach ([[], ['template' => 'termin', 'sectionType' => 'hero'], ['template' => 'hero'], ['name' => 'termin']] as $arguments) {
+            self::assertTrue(self::at($this->callTool('get_schema', $arguments), 'isError'), (string) json_encode($arguments));
+        }
+    }
+
+    /** @return iterable<string, array{string, array<string, string>}> */
+    public static function toolCalls(): iterable
+    {
+        yield 'get_site' => ['get_site', []];
+        yield 'get_page' => ['get_page', ['page' => 'backstube']];
+        yield 'get_schema' => ['get_schema', ['template' => 'abschnitte']];
+    }
+
+    /** @param array<string, string> $arguments */
+    #[DataProvider('toolCalls')]
+    public function testEveryToolAnswersStructuredContentAndTheSameJsonAsText(string $tool, array $arguments): void
+    {
+        $response = $this->call('tools/call', ['name' => $tool, 'arguments' => (object) $arguments]);
+
+        $body = json_decode($response['body'], false, flags: JSON_THROW_ON_ERROR);
+        self::assertInstanceOf(\stdClass::class, $body);
+        $result = $body->result;
+        self::assertInstanceOf(\stdClass::class, $result);
+        self::assertFalse($result->isError);
+        self::assertEquals([(object) ['type' => 'text', 'text' => json_encode($result->structuredContent, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION)]], $result->content);
+    }
+
+    public function testRichTextComesBackAsMarkdown(): void
+    {
+        $this->plantPage('aktuelles', (string) file_get_contents(__DIR__ . '/fixtures/artikel.page.json'));
+
+        $text = self::at(array_column(self::array($this->tool('get_page', ['page' => 'aktuelles'])['fields']), 'value', 'path'), 'text');
+
+        self::assertSame(<<<'MD'
+            ## Dinkelbrot
+
+            Ab Montag **frisch** und *warm*, ***jeden Tag***. [Mehr](https://example.org/dinkel?sorte=1&gross=ja)
+
+            ### Sorten
+
+            - Dinkel
+            - Roggen
+
+            3. Teig
+            4. Ofen
+
+            ```embed
+            {"type":"hinweis","id":"em_01JFQC00000000000000000001","fields":{"text":"Montags geschlossen","ziel":"pg_01JFQ9H0ME0000000000000000"}}
+            ```
+
+            ```embed
+            {"type":"bild","id":"em_01JFQC00000000000000000002","fields":{"bild":"md_01JFQB00000000000000000000","alt":"Dinkelbrot & Roggenbrot"}}
+            ```
+
+            [Anrufen](tel:+49-4298-123456), [zum Kurs](pg_01JFQ9BR0T0000000000000000#anmeldung) oder die [Preisliste](md_01JFQD00000000000000000000).
+
+            ```embed
+            {"type":"knopf","id":"em_01JFQC00000000000000000003","fields":{"text":"Jetzt anmelden","ziel":"pg_01JFQ9BR0T0000000000000000"}}
+            ```
+
+            ```embed
+            {"type":"download","id":"em_01JFQC00000000000000000004","fields":{"text":"Preisliste (PDF)","datei":"md_01JFQD00000000000000000000"}}
+            ```
+            MD, $text);
+    }
+
+    /**
+     * #73's propose_change writes Markdown back, so what get_page shows must read back as the stored
+     * document: every node and mark, in every combination of marks, and text that looks like Markdown.
+     */
+    public function testRichTextMarkdownReadsBackAsTheSameDocument(): void
+    {
+        $document = ['type' => 'doc', 'content' => [...self::everyNode(), ...self::everyMarkCombination()]];
+        $page = self::array(json_decode((string) file_get_contents(__DIR__ . '/fixtures/artikel.page.json'), true));
+        $page['fields'] = ['title' => 'Neu in der Backstube', 'text' => $document];
+        $this->plantPage('aktuelles', (string) json_encode($page, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION));
+
+        $markdown = self::string(self::at(array_column(self::array($this->tool('get_page', ['page' => 'aktuelles'])['fields']), 'value', 'path'), 'text'));
+        file_put_contents("$this->site.md", $markdown);
+        [$exitCode, $stdout] = $this->leporello(['richtext:from-markdown', "$this->site.md"]);
+        unlink("$this->site.md");
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame($document, self::at(self::decode($stdout), 'doc'));
+    }
+
+    public function testMarkdownAssistantsWriteReadsAsRichText(): void
+    {
+        $markdown = "# Titel\n\nEin *kursiver **und fetter** Satz* mit\n[Link](https://de.wikipedia.org/wiki/Brot_(Begriffsklärung)).\n\n* eins\n* zwei\n  weiter\n\n1) erstens\n\n2) zweitens";
+        file_put_contents("$this->site.md", $markdown);
+        [$exitCode, $stdout] = $this->leporello(['richtext:from-markdown', "$this->site.md"]);
+        unlink("$this->site.md");
+
+        self::assertSame(0, $exitCode, $stdout);
+        $text = static fn (string $text, string ...$marks): array => ['type' => 'text', ...($marks === [] ? [] : ['marks' => array_map(static fn (string $mark): array => str_starts_with($mark, 'http') ? ['type' => 'link', 'attrs' => ['href' => $mark]] : ['type' => $mark], $marks)]), 'text' => $text];
+        $item = static fn (string $text): array => ['type' => 'listItem', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => $text]]]]];
+        self::assertSame(['type' => 'doc', 'content' => [
+            ['type' => 'heading', 'attrs' => ['level' => 1], 'content' => [$text('Titel')]],
+            ['type' => 'paragraph', 'content' => [
+                $text('Ein '),
+                $text('kursiver ', 'italic'),
+                $text('und fetter', 'bold', 'italic'),
+                $text(' Satz', 'italic'),
+                $text(' mit '),
+                $text('Link', 'https://de.wikipedia.org/wiki/Brot_(Begriffsklärung)'),
+                $text('.'),
+            ]],
+            ['type' => 'bulletList', 'content' => [$item('eins'), $item('zwei weiter')]],
+            ['type' => 'orderedList', 'content' => [$item('erstens'), $item('zweitens')]],
+        ]], self::at(self::decode($stdout), 'doc'));
+    }
+
+    public function testMarkdownThatIsNotRichTextIsRefusedWithTheReason(): void
+    {
+        foreach (['**offen' => 'not closed', '[Text] dahinter' => '[text](url)', 'a ] b' => 'No [', "```php\necho 1;\n```" => 'embed', "```embed\n{\"fields\": {}}\n```" => '"type"', '[**fett](x)**' => 'Close **'] as $markdown => $reason) {
+            file_put_contents("$this->site.md", $markdown);
+            [$exitCode, $stdout] = $this->leporello(['richtext:from-markdown', "$this->site.md"]);
+
+            self::assertSame(1, $exitCode, $markdown);
+            self::assertStringContainsString($reason, self::string(self::at(self::decode($stdout), 'error')), $markdown);
+        }
+        unlink("$this->site.md");
+    }
+
+    /**
+     * Every node a rich text Field may hold, and text that would read as Markdown unless escaped.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function everyNode(): array
+    {
+        $text = static fn (string $text, array ...$marks): array => ['type' => 'text', ...($marks === [] ? [] : ['marks' => $marks]), 'text' => $text];
+        $paragraph = static fn (array ...$content): array => ['type' => 'paragraph', 'content' => $content];
+        $item = static fn (array ...$content): array => ['type' => 'listItem', 'content' => $content];
+        $bold = ['type' => 'bold'];
+        $italic = ['type' => 'italic'];
+        $embed = static fn (string $type, string $id, array $fields): array => ['type' => 'embed', 'attrs' => ['id' => $id, 'type' => $type, 'fields' => $fields]];
+
+        return [
+            ...array_map(static fn (int $level): array => ['type' => 'heading', 'attrs' => ['level' => $level], 'content' => [$text("Ebene $level")]], range(1, 6)),
+            ['type' => 'heading', 'attrs' => ['level' => 2]],
+            ['type' => 'heading', 'attrs' => ['level' => 3], 'content' => [$text(' # mit *Sternen* '), $text('fett', $bold)]],
+            ['type' => 'paragraph'],
+            ...array_map(static fn (string $line): array => $paragraph($text($line)), [
+                '# keine Überschrift', '#', '###### auch nicht', '- kein Punkt', '-', '+ kein Punkt', '* kein Punkt', '1. kein Schritt', '3) auch keiner',
+                '```embed', '\\', '<br>', '<BR />', ' führendes Leerzeichen', "\tTab", "Zeile\numbrochen\n\nmit Leerzeile\r\nund CRLF", 'Sterne * und ** und [Klammern] und \\ Schrägstriche',
+                '_unterstrichen_ und `Code` und <b>HTML</b> & &amp; Entities', 'endet mit Leerzeichen ', 'endet mit \\', '+49 4298 123456', 'Möwe – Brot & Kuchen 🥖',
+            ]),
+            $paragraph($text(' kursiv mit Leerzeichen', $italic), $text(' danach')),
+            $paragraph($text('Drei '), $text('Sauerteig ', $bold), $text('und '), $text(' warm ', $italic)),
+            $paragraph(
+                $text('Klammern', ['type' => 'link', 'attrs' => ['href' => 'https://de.wikipedia.org/wiki/Brot_(Begriffsklärung)']]),
+                $text(', '),
+                $text('Mail', ['type' => 'link', 'attrs' => ['href' => 'mailto:kurse@example.org']]),
+                $text(' und '),
+                $text('Seite', ['type' => 'link', 'attrs' => ['href' => 'pg_01JFQ9BR0T0000000000000000#anmeldung']]),
+                $text(' mit [eckigen] Klammern', $bold, ['type' => 'link', 'attrs' => ['href' => 'md_01JFQD00000000000000000000']]),
+            ),
+            ['type' => 'bulletList', 'content' => [
+                $item($paragraph($text('Dinkel'))),
+                $item($paragraph($text('Roggen')), ['type' => 'bulletList', 'content' => [$item($paragraph($text('hell'))), $item($paragraph($text('dunkel')), ['type' => 'orderedList', 'content' => [$item($paragraph($text('tief')))]])]]),
+                $item($paragraph($text('zwei')), $paragraph($text('Absätze'))),
+                $item(['type' => 'paragraph']),
+                $item($paragraph($text('- sieht aus wie ein Punkt'))),
+                $item(),
+            ]],
+            ['type' => 'bulletList', 'content' => [$item($paragraph($text('gleich danach eine zweite Liste')))]],
+            ['type' => 'bulletList', 'content' => [$item($paragraph($text('und eine dritte')))]],
+            ['type' => 'orderedList', 'content' => [$item($paragraph($text('eins')))]],
+            ['type' => 'orderedList', 'attrs' => ['start' => 3], 'content' => [$item($paragraph($text('drei'))), $item($paragraph($text('vier')))]],
+            ['type' => 'orderedList', 'attrs' => ['start' => 0], 'content' => [$item($paragraph($text('null')))]],
+            ['type' => 'orderedList', 'attrs' => ['start' => 9], 'content' => [$item($paragraph($text('neun'))), $item($paragraph($text('zehn')), $paragraph($text("breiter\nMarker")))]],
+            $embed('hinweis', 'em_01JFQC00000000000000000001', ['text' => "Achtung:\n```\n\"zitiert\" \\ \u{2028}", 'ziel' => null]),
+            $embed('bild', 'em_01JFQC00000000000000000002', ['bild' => 'md_01JFQB00000000000000000000', 'alt' => 'Dinkelbrot & Roggenbrot', 'zahl' => 1.0, 'leer' => []]),
+            $embed('knopf', 'em_01JFQC00000000000000000003', ['text' => 'Jetzt anmelden', 'ziel' => 'pg_01JFQ9BR0T0000000000000000']),
+            $embed('download', 'em_01JFQC00000000000000000004', ['text' => 'Preisliste (PDF)', 'datei' => 'md_01JFQD00000000000000000000']),
+            $paragraph($text('nach den Embeds')),
+        ];
+    }
+
+    /**
+     * One paragraph for each run of three text nodes whose marks differ from their neighbour's.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function everyMarkCombination(): array
+    {
+        $link = static fn (string $href): array => ['type' => 'link', 'attrs' => ['href' => $href]];
+        $sets = [[], [['type' => 'bold']], [['type' => 'italic']], [['type' => 'bold'], ['type' => 'italic']]];
+        foreach ([[], [['type' => 'bold']], [['type' => 'italic']], [['type' => 'bold'], ['type' => 'italic']]] as $marks) {
+            $sets[] = [...$marks, $link('https://example.org/a')];
+        }
+        $sets[] = [$link('https://example.org/b')];
+        $sets[] = [['type' => 'italic'], $link('https://example.org/b')];
+        $paragraphs = [];
+        foreach ($sets as $first) {
+            foreach ($sets as $second) {
+                foreach ($sets as $third) {
+                    if ($first === $second || $second === $third) {
+                        continue;
+                    }
+                    $paragraphs[] = ['type' => 'paragraph', 'content' => array_map(
+                        static fn (array $marks, string $text): array => ['type' => 'text', ...($marks === [] ? [] : ['marks' => $marks]), 'text' => $text],
+                        [$first, $second, $third],
+                        ['eins', 'zwei', 'drei'],
+                    )];
+                }
+            }
+        }
+
+        return $paragraphs;
+    }
+
+    /**
+     * The structured result of a tool call that must succeed.
+     *
+     * @param array<string, mixed> $arguments
+     * @return array<mixed>
+     */
+    private function tool(string $name, array $arguments): array
+    {
+        $result = $this->callTool($name, $arguments);
+        self::assertFalse(self::at($result, 'isError'), self::string(self::at($result, 'content', 0, 'text')));
+
+        return self::array(self::at($result, 'structuredContent'));
+    }
+
+    private function plantPage(string $path, string $json): void
+    {
+        mkdir("$this->site/content/$path");
+        file_put_contents("$this->site/content/$path/page.json", $json);
+    }
+
     /**
      * The fields of a get_site result.
      *
@@ -596,7 +987,7 @@ final class McpTest extends TestCase
         return $id;
     }
 
-    private function plantChangeSet(string $id, string $status, string $author, ?string $note): void
+    private function plantChangeSet(string $id, string $status, string $author, ?string $note, string $page = self::HOME): void
     {
         if (!is_dir("$this->site/content/.changes/pending")) {
             mkdir("$this->site/content/.changes/pending", 0777, true);
@@ -608,7 +999,7 @@ final class McpTest extends TestCase
             'format' => 1,
             'author' => $author,
             'createdAt' => '2026-12-20T10:00:00Z',
-            'changes' => [['page' => self::HOME, 'field' => 'title', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Backstube Möwe']],
+            'changes' => [['page' => $page, 'field' => 'title', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Backstube Möwe']],
             'note' => $note,
         ], static fn (mixed $value): bool => $value !== null)));
     }

@@ -165,7 +165,7 @@ final readonly class Server
     /** @return array<string, Tool> by name, in the order tools/list shows them */
     private function tools(): array
     {
-        $tools = [new GetSite($this->site)];
+        $tools = [new GetSite($this->site), new GetPage($this->site), new GetSchema($this->site)];
 
         return array_combine(array_map(static fn (Tool $tool): string => $tool->definition()['name'], $tools), $tools);
     }

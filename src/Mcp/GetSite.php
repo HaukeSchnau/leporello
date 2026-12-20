@@ -34,8 +34,8 @@ final readonly class GetSite implements Tool
         $string = ['type' => 'string'];
         $nullableString = ['anyOf' => [$string, ['type' => 'null']]];
         $count = ['type' => 'integer', 'minimum' => 0];
-        $named = self::object(['name' => $string, 'label' => $string]);
-        $fields = ['type' => 'array', 'items' => self::object(['name' => $string, 'label' => $string, 'type' => $string, 'required' => ['type' => 'boolean'], 'translatable' => ['type' => 'boolean']])];
+        $named = JsonSchema::object(['name' => $string, 'label' => $string]);
+        $fields = ['type' => 'array', 'items' => JsonSchema::object(['name' => $string, 'label' => $string, 'type' => $string, 'required' => ['type' => 'boolean'], 'translatable' => ['type' => 'boolean']])];
 
         return [
             'name' => 'get_site',
@@ -48,19 +48,19 @@ final readonly class GetSite implements Tool
                 'properties' => ['cursor' => ['type' => 'string', 'description' => 'nextCursor from the previous get_site']],
                 'additionalProperties' => false,
             ],
-            'outputSchema' => self::object([
-                'site' => self::object(['url' => $string, 'sourceLanguage' => $string, 'languages' => ['type' => 'array', 'items' => $string]]),
-                'pages' => ['type' => 'array', 'items' => self::object([
+            'outputSchema' => JsonSchema::object([
+                'site' => JsonSchema::object(['url' => $string, 'sourceLanguage' => $string, 'languages' => ['type' => 'array', 'items' => $string]]),
+                'pages' => ['type' => 'array', 'items' => JsonSchema::object([
                     'id' => $string,
                     'path' => $string,
                     'url' => $nullableString,
                     'template' => $string,
                     'status' => $string,
                     'title' => $nullableString,
-                    'translations' => ['type' => 'object', 'additionalProperties' => self::object(['current' => $count, 'stale' => $count, 'missing' => $count])],
+                    'translations' => ['type' => 'object', 'additionalProperties' => JsonSchema::object(['current' => $count, 'stale' => $count, 'missing' => $count])],
                 ])],
-                'templates' => ['type' => 'array', 'items' => self::object(['name' => $string, 'label' => $string, 'fields' => $fields])],
-                'sectionTypes' => ['type' => 'array', 'items' => self::object([
+                'templates' => ['type' => 'array', 'items' => JsonSchema::object(['name' => $string, 'label' => $string, 'fields' => $fields])],
+                'sectionTypes' => ['type' => 'array', 'items' => JsonSchema::object([
                     'name' => $string,
                     'label' => $string,
                     'description' => $nullableString,
@@ -68,7 +68,7 @@ final readonly class GetSite implements Tool
                     'tones' => ['type' => 'array', 'items' => $named],
                     'fields' => $fields,
                 ])],
-                'images' => ['type' => 'array', 'items' => self::object([
+                'images' => ['type' => 'array', 'items' => JsonSchema::object([
                     'id' => $string,
                     'url' => $string,
                     'width' => $count,
@@ -79,7 +79,7 @@ final readonly class GetSite implements Tool
                     'credit' => $nullableString,
                     'usedOn' => ['type' => 'array', 'items' => $string],
                 ])],
-                'openProposals' => ['type' => 'array', 'items' => self::object([
+                'openProposals' => ['type' => 'array', 'items' => JsonSchema::object([
                     'id' => $string,
                     'status' => ['type' => 'string', 'enum' => self::OPEN],
                     'note' => $nullableString,
@@ -298,17 +298,5 @@ final readonly class GetSite implements Tool
         }
 
         return (int) $match[1];
-    }
-
-    /**
-     * A JSON Schema object that requires every property but the optional ones, and allows no other.
-     *
-     * @param array<string, mixed> $properties
-     * @param list<string> $optional
-     * @return array<string, mixed>
-     */
-    private static function object(array $properties, array $optional = []): array
-    {
-        return ['type' => 'object', 'properties' => $properties, 'required' => array_values(array_diff(array_keys($properties), $optional)), 'additionalProperties' => false];
     }
 }
