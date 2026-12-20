@@ -2,9 +2,23 @@
   description = "Leporello, a flat-file PHP CMS";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  inputs.snowball = {
+    url = "github:snowballstem/snowball/v3.1.1";
+    flake = false;
+  };
+  # The sample vocabularies and their reference stems. The last commit before Snowball 3.1.1 was released.
+  inputs.snowball-data = {
+    url = "github:snowballstem/snowball-data/13803281da204fbd56be5b6f62d3efb98f4d74c2";
+    flake = false;
+  };
 
   outputs =
-    { nixpkgs, ... }:
+    {
+      nixpkgs,
+      snowball,
+      snowball-data,
+      ...
+    }:
     let
       systems = [
         "aarch64-darwin"
@@ -12,14 +26,25 @@
         "x86_64-linux"
       ];
       forSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      stemmersFor = pkgs: import ./nix/snowball.nix { inherit pkgs snowball; };
     in
     {
+      apps = forSystems (pkgs: {
+        generate-stemmers = {
+          type = "app";
+          program = "${(stemmersFor pkgs).generate}/bin/generate-stemmers";
+          meta.description = "Regenerate the Snowball stemmers in src/ and js/";
+        };
+      });
+
       devShells = forSystems (pkgs: {
         default = pkgs.mkShellNoCC {
           packages = [
             pkgs.php83
             pkgs.php83Packages.composer
+            pkgs.nodejs
           ];
+          SNOWBALL_DATA = snowball-data;
         };
       });
 
@@ -31,11 +56,13 @@
           # composer.json's floor. phpunit-php86 tracks the newest PHP nixpkgs ships; move it when a newer one lands.
           floor = pkgs.php83;
           composer = floor.packages.composer;
+          stemmers = stemmersFor pkgs;
 
           src = lib.fileset.toSource {
             root = ./.;
             fileset = lib.fileset.unions [
               ./bin
+              ./js
               ./src
               ./tests
               ./composer.json
@@ -78,7 +105,10 @@
                 nativeBuildInputs = [
                   php
                   composer
+                  # StemmerTest runs the JS stemmer.
+                  pkgs.nodejs
                 ];
+                SNOWBALL_DATA = snowball-data;
               }
               ''
                 cp -r ${tree} work
@@ -98,6 +128,7 @@
           phpstan = check "phpstan" floor "php vendor/phpstan/phpstan/phpstan analyse --no-progress";
           phpunit-php83 = check "phpunit-php83" pkgs.php83 "php vendor/phpunit/phpunit/phpunit";
           phpunit-php86 = check "phpunit-php86" pkgs.php86 "php vendor/phpunit/phpunit/phpunit";
+          stemmers-generated = stemmers.check src;
         }
       );
     };

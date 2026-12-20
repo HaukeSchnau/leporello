@@ -20,6 +20,7 @@ bin/leporello --version
 vendor/bin/phpunit
 vendor/bin/phpstan analyse
 nix flake check      # everything CI runs
+nix run .#generate-stemmers   # after a Snowball update: regenerate the stemmers in src/ and js/
 ```
 
 ## Licence
