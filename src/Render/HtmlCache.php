@@ -17,10 +17,14 @@ use Leporello\SiteFiles;
  * - A Page's cache file is deleted before its `page.json` changes, so a crash never leaves a
  *   cached page older than the file it came from.
  * - `cache/.seq` holds the seq the cache was last rendered at. While it is below the log's head,
- *   refresh() re-renders the Pages the newer entries touched. Publish and every PHP request run it,
- *   so a re-render a crash cut short finishes on the next one. An entry that creates, moves or
- *   deletes a Page, or replaces it whole, clears the rest of the cache too: any Page may link to
- *   it, and a link renders as its target's current URL.
+ *   refresh() re-renders the Pages the newer entries touched, in every language they exist in.
+ *   Publish and every PHP request run it, so a re-render a crash cut short finishes on the next
+ *   one. Some entries clear the rest of the cache too, because other Pages show what they change:
+ *   - creating, moving or deleting a Page, or replacing it whole, and changing its slug
+ *     Translation, change its URL, and any Page may link to it
+ *   - adding or removing a Translation can make a Page exist in a language or stop, which changes
+ *     the URL links to it take there
+ *   - a Page at the top of the URL tree is in the menu on every Page
  *
  * Every write here happens under the Site lock, which the caller holds.
  */
@@ -63,18 +67,23 @@ final readonly class HtmlCache
             // A cache with no known seq may hold anything, so none of it is kept.
             $this->clear($this->folder);
         } elseif ($rendered < $head) {
-            $pages = [];
-            $movesAPage = false;
+            $pages = new Pages($this->site->content, $this->files);
+            $source = $this->site->schema()->sourceLanguage();
+            $touched = [];
+            $clearAll = false;
             foreach ($this->log->since($rendered) as [, , $changes]) {
                 foreach ($changes as $change) {
-                    $pages[$change->page] = true;
-                    $movesAPage = $movesAPage || in_array($change->field, ['$path', '$page'], true);
+                    $touched[$change->page] = true;
+                    $clearAll = $clearAll
+                        || in_array($change->field, ['$path', '$page', UrlTree::SLUG], true)
+                        || ($change->translates($source) && ($change->before === null || $change->after === null))
+                        || !str_contains($pages->pathOf($change->page) ?? '/', '/');
                 }
             }
-            if ($movesAPage) {
+            if ($clearAll) {
                 $this->clear($this->folder);
             }
-            $this->rerender(array_keys($pages));
+            $this->rerender($pages, array_keys($touched));
         }
         if ($rendered !== $head) {
             $this->files->replace("$this->folder/.seq", "$head\n");
@@ -95,47 +104,69 @@ final readonly class HtmlCache
         $this->files->replace("$this->folder{$path}index.html", $html);
     }
 
-    /** Deletes the cached HTML of the Page at $tree in `content/`. Call it before its page.json changes. */
+    /** Deletes the cached HTML of the Page at $tree in `content/`, in every language. Call it before its page.json changes. */
     public function forget(string $tree): void
     {
-        $file = $this->folder . $this->renderer->urlOf($tree) . 'index.html';
-        if (is_file($file) && !unlink($file)) {
-            throw new \RuntimeException("Could not delete the cached $file.");
+        foreach ($this->urls($tree) as $url) {
+            $file = "$this->folder{$url}index.html";
+            if (is_file($file) && !unlink($file)) {
+                throw new \RuntimeException("Could not delete the cached $file.");
+            }
         }
     }
 
-    /** Deletes the cached HTML of the Page at $tree and of every Page below it. Call it before the Page moves or goes. */
+    /**
+     * Deletes the cached HTML of the Page at $tree and of every Page below it, in every language. Call
+     * it before the Page moves or goes, or its slug changes. In each language the Pages below it sit
+     * below its URL.
+     */
     public function forgetTree(string $tree): void
     {
+        $urls = $this->urls($tree);
         $this->forget($tree);
-        if (is_dir("$this->folder/$tree")) {
-            $this->clear("$this->folder/$tree");
-            rmdir("$this->folder/$tree");
+        foreach ($tree === 'home' ? [] : $urls as $url) {
+            if (is_dir($this->folder . $url)) {
+                $this->clear($this->folder . $url);
+                rmdir($this->folder . $url);
+            }
         }
     }
 
     /** @param list<string> $ids Page IDs */
-    private function rerender(array $ids): void
+    private function rerender(Pages $pages, array $ids): void
     {
-        $pages = new Pages($this->site->content, $this->files);
         foreach ($ids as $id) {
             $tree = $pages->pathOf($id);
             if ($tree === null) {
                 continue;
             }
             $this->forget($tree);
-            $path = $this->renderer->urlOf($tree);
-            try {
-                $html = $this->renderer->render($path);
-            } catch (\Throwable $e) {
-                // The Change set is live either way. A Page that fails stays uncached, and its next visit renders it again.
-                error_log("Leporello: re-rendering $path failed: $e");
-                continue;
-            }
-            if ($html !== null) {
-                $this->store($path, $html);
+            foreach (UrlTree::of($this->site)->urls($tree) as $url) {
+                try {
+                    $html = $this->renderer->render($url);
+                } catch (\Throwable $e) {
+                    // The Change set is live either way. A Page that fails stays uncached, and its next visit renders it again.
+                    error_log("Leporello: re-rendering $url failed: $e");
+                    continue;
+                }
+                if ($html !== null) {
+                    $this->store($url, $html);
+                }
             }
         }
+    }
+
+    /**
+     * The Page's URL in every language it exists in, and its source-language path even when its
+     * page.json does not parse, so a broken Page's cache still goes.
+     *
+     * @return list<string>
+     */
+    private function urls(string $tree): array
+    {
+        $urls = UrlTree::of($this->site)->urls($tree);
+
+        return array_values(array_unique([$tree === 'home' ? '/' : "/$tree/", ...array_values($urls)]));
     }
 
     private function renderedAt(): ?int
@@ -157,10 +188,13 @@ final readonly class HtmlCache
         }
     }
 
-    /** Deletes everything inside $folder. */
+    /**
+     * Deletes everything inside $folder but the cache's `.seq`, so a re-render a crash cuts short after
+     * a clear starts again from the same seq.
+     */
     private function clear(string $folder): void
     {
-        foreach (array_diff(scandir($folder) ?: [], ['.', '..']) as $entry) {
+        foreach (array_diff(scandir($folder) ?: [], ['.', '..', ...($folder === $this->folder ? ['.seq'] : [])]) as $entry) {
             $path = "$folder/$entry";
             if (is_dir($path) && !is_link($path)) {
                 $this->clear($path);
