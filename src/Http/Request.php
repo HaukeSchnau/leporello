@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
-/** The parts of the current request the panel's API reads. */
+/** The parts of the current request the panel's API and the MCP endpoint read. */
 final readonly class Request
 {
     /**
@@ -15,6 +15,7 @@ final readonly class Request
 
     /**
      * @param string $path the URL path, still percent-encoded
+     * @param string $query the query string, still percent-encoded
      * @param array<string, string> $headers by lower-case name
      * @param array<string, string> $cookies
      * @param string $address the peer's IP address: no forwarded header counts while no proxy is trusted
@@ -23,6 +24,7 @@ final readonly class Request
     public function __construct(
         public string $method,
         public string $path,
+        public string $query,
         private array $headers,
         private array $cookies,
         public string $address,
@@ -37,6 +39,11 @@ final readonly class Request
                 $headers[strtolower(str_replace('_', '-', $match[1]))] = $value;
             }
         }
+        // Apache with PHP-FPM drops this header. `.htaccess` passes it on, and Apache prefixes the copy after the rewrite.
+        $redirected = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? null;
+        if (!isset($headers['authorization']) && is_string($redirected) && $redirected !== '') {
+            $headers['authorization'] = $redirected;
+        }
         $cookies = [];
         foreach ($_COOKIE as $name => $value) {
             if (is_string($value)) {
@@ -48,6 +55,7 @@ final readonly class Request
         return new self(
             method: is_string($_SERVER['REQUEST_METHOD'] ?? null) ? $_SERVER['REQUEST_METHOD'] : 'GET',
             path: $path,
+            query: is_string($_SERVER['QUERY_STRING'] ?? null) ? $_SERVER['QUERY_STRING'] : '',
             headers: $headers,
             cookies: $cookies,
             address: is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '',

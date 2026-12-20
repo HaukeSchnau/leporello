@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Http;
 
 use Leporello\Changes\SiteLock;
+use Leporello\Mcp\Server;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Renderer;
 use Leporello\SiteFiles;
@@ -29,7 +30,12 @@ final class Front
         }
 
         http_response_code($status);
-        header('Content-Type: text/html; charset=utf-8');
+        if ($body === '' && !isset($headers['Content-Type'])) {
+            // An empty answer, such as a 202 or a 405, has nothing to type.
+            ini_set('default_mimetype', '');
+        } else {
+            header('Content-Type: text/html; charset=utf-8');
+        }
         // A browser revalidates every time, so a stale page never outlives a Publish or a deadline.
         header('Cache-Control: no-cache');
         foreach ($headers as $name => $value) {
@@ -48,6 +54,9 @@ final class Front
         $path = is_string($path) && $path !== '' ? $path : '/';
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path));
+        }
+        if ($path === Server::PATH) {
+            return (new Server($site))->answer(Request::fromGlobals($path));
         }
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");

@@ -1,0 +1,176 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Users;
+
+use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
+use Leporello\Json;
+use Leporello\SiteFiles;
+
+/**
+ * Assistant tokens, one file each in `storage/tokens/`, named by the SHA-256 of the token. The token
+ * itself is shown once and stored nowhere, so the folder alone authenticates no one.
+ *
+ * Each token's use sits apart in `storage/token-use/<tk_ ID>.json`: the times of its calls in the
+ * last minute and when it was last used. Only a call writes there and only the panel writes the
+ * token's own file, so neither write can lose the other's.
+ */
+final readonly class AssistantTokens
+{
+    public const int CALLS_PER_MINUTE = 60;
+
+    private const string FORMAT = '/\Alep_[A-Za-z0-9_-]{43}\z/';
+
+    private function __construct(
+        private string $folder,
+        private string $useFolder,
+        private AtomicFiles $files,
+    ) {}
+
+    public static function of(SiteFiles $site): self
+    {
+        return new self($site->storage('tokens'), $site->storage('token-use'), new AtomicFiles($site->storage('tmp')));
+    }
+
+    /** @return array{string, AssistantToken} the token, `lep_` plus 256 random bits in URL-safe base64, and its record */
+    public function create(Account $account, string $name, bool $publish): array
+    {
+        $secret = 'lep_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $token = new AssistantToken(Ids::new('tk'), $account->id, $name, $publish, gmdate('Y-m-d\TH:i:s\Z'), null);
+        $this->write(hash('sha256', $secret), $token);
+
+        return [$secret, $token];
+    }
+
+    /** The token a request presented, unless it is unknown or revoked. */
+    public function find(string $secret): ?AssistantToken
+    {
+        if (preg_match(self::FORMAT, $secret) !== 1) {
+            return null;
+        }
+        $token = $this->read("$this->folder/" . hash('sha256', $secret) . '.json');
+
+        return $token?->revokedAt === null ? $token : null;
+    }
+
+    /** @return list<AssistantToken> the account's tokens, revoked ones included, oldest first */
+    public function ofAccount(string $accountId): array
+    {
+        $tokens = array_values(array_filter($this->all(), static fn (AssistantToken $token): bool => $token->accountId === $accountId));
+        usort($tokens, static fn (AssistantToken $a, AssistantToken $b): int => [$a->createdAt, $a->id] <=> [$b->createdAt, $b->id]);
+
+        return $tokens;
+    }
+
+    /** Revokes the account's token $id for good, or returns null when the account has no such token. */
+    public function revoke(string $accountId, string $id): ?AssistantToken
+    {
+        foreach ($this->all() as $hash => $token) {
+            if ($token->id === $id && $token->accountId === $accountId) {
+                if ($token->revokedAt !== null) {
+                    return $token;
+                }
+                $revoked = new AssistantToken($token->id, $token->accountId, $token->name, $token->publish, $token->createdAt, gmdate('Y-m-d\TH:i:s\Z'));
+                $this->write($hash, $revoked);
+
+                return $revoked;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Counts one call against the token's limit of CALLS_PER_MINUTE. A refused call does not count,
+     * so a client that waits as told gets through.
+     *
+     * @return int 0 when the call may go on, or the seconds until it may
+     */
+    public function admit(AssistantToken $token): int
+    {
+        $handle = fopen($this->useFile($token->id), 'c+');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            throw new \RuntimeException('Could not lock a token\'s use counter.');
+        }
+        try {
+            $now = time();
+            $use = json_decode((string) stream_get_contents($handle), true);
+            $recent = array_values(array_filter(
+                is_array($use) && is_array($use['recent'] ?? null) ? $use['recent'] : [],
+                static fn (mixed $time): bool => is_int($time) && $time > $now - 60,
+            ));
+            if (count($recent) >= self::CALLS_PER_MINUTE) {
+                return max(1, $recent[count($recent) - self::CALLS_PER_MINUTE] + 60 - $now);
+            }
+            $recent = array_slice([...$recent, $now], -self::CALLS_PER_MINUTE);
+            // In place: a rename would leave the lock on the old file.
+            ftruncate($handle, 0);
+            rewind($handle);
+            fwrite($handle, (string) json_encode(['lastUsedAt' => gmdate('Y-m-d\TH:i:s\Z', $now), 'recent' => $recent]));
+            fflush($handle);
+
+            return 0;
+        } finally {
+            flock($handle, LOCK_UN);
+            fclose($handle);
+        }
+    }
+
+    public function lastUsedAt(AssistantToken $token): ?string
+    {
+        $use = json_decode((string) @file_get_contents($this->useFile($token->id)), true);
+
+        return is_array($use) && is_string($use['lastUsedAt'] ?? null) ? $use['lastUsedAt'] : null;
+    }
+
+    /** @return array<string, AssistantToken> every token by the hash its file is named by */
+    private function all(): array
+    {
+        $tokens = [];
+        foreach (glob("$this->folder/*.json") ?: [] as $file) {
+            $token = $this->read($file);
+            if ($token !== null) {
+                $tokens[basename($file, '.json')] = $token;
+            }
+        }
+
+        return $tokens;
+    }
+
+    private function read(string $file): ?AssistantToken
+    {
+        $bytes = @file_get_contents($file);
+        $record = is_string($bytes) ? json_decode($bytes) : null;
+        if (
+            !$record instanceof \stdClass || !is_string($record->id ?? null) || !is_string($record->account ?? null) || !is_string($record->name ?? null)
+            || !is_bool($record->publish ?? null) || !is_string($record->createdAt ?? null)
+        ) {
+            return null;
+        }
+        $revokedAt = $record->revokedAt ?? null;
+        if ($revokedAt !== null && !is_string($revokedAt)) {
+            return null;
+        }
+
+        return new AssistantToken($record->id, $record->account, $record->name, $record->publish, $record->createdAt, $revokedAt);
+    }
+
+    private function write(string $hash, AssistantToken $token): void
+    {
+        $this->files->replace("$this->folder/$hash.json", Json::encode([
+            'id' => $token->id,
+            'account' => $token->accountId,
+            'name' => $token->name,
+            'publish' => $token->publish,
+            'createdAt' => $token->createdAt,
+            'revokedAt' => $token->revokedAt,
+        ]));
+    }
+
+    private function useFile(string $id): string
+    {
+        return "$this->useFolder/$id.json";
+    }
+}
