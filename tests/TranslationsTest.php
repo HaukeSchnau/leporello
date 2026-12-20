@@ -93,6 +93,27 @@ final class TranslationsTest extends TestCase
         $this->assertCheckIsClean();
     }
 
+    public function testTheScheduledRevertOfAGermanAndEnglishChangeRestoresTheStaleEnglishByteForByte(): void
+    {
+        // Stale before the set: a revert that hashed the German again would make it current.
+        $stale = ['value' => 'About the bakehouse', 'source' => self::source('Die Backstube')];
+        $this->writeTranslations(self::PAGE_FILE, ['en' => ['title' => $stale]]);
+        $original = $this->read(self::PAGE_FILE);
+        $this->writePending(self::FIRST, [
+            [self::PAGE, 'title', 'de', 'Über die Backstube', 'Über uns'],
+            [self::PAGE, 'title', 'en', $stale, ['value' => 'About us', 'source' => $stale['source']]],
+        ], ['revertAt' => '2028-01-02T00:00:00Z']);
+        $this->leporello(['publish', self::FIRST]);
+        self::assertSame(['en' => ['title' => ['value' => 'About us', 'source' => self::source('Über uns')]]], $this->translations(self::PAGE_FILE));
+
+        [$exitCode, $stdout] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2028-01-02T00:00:00Z']);
+
+        $revert = ['result' => 'live', 'id' => 'rv_' . substr(self::FIRST, 3), 'seq' => 2];
+        self::assertSame(['applied' => [$revert], 'nextPublishAt' => null], self::decode($stdout));
+        self::assertSame(0, $exitCode);
+        self::assertSame($original, $this->read(self::PAGE_FILE));
+    }
+
     public function testChangingOnlyTheGermanMakesTheEnglishStale(): void
     {
         $this->writePending(self::FIRST, [[self::PAGE, 'title', 'en', null, ['value' => 'About the bakery', 'source' => self::source('Über die Backstube')]]]);

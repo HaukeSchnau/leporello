@@ -172,7 +172,10 @@ final readonly class Publish
 
             return ['result' => 'conflicted', 'id' => $id, 'conflicts' => $conflicts];
         }
-        $changeSet = $changeSet->withChanges($this->stamped($changeSet->changes));
+        // A revert puts back the bytes it undoes, a stale Translation's `source` included.
+        if ($changeSet->reverts() === null) {
+            $changeSet = $changeSet->withChanges($this->stamped($changeSet->changes));
+        }
         $problems = $this->valueProblems($changeSet->changes);
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];

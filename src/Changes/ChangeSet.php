@@ -161,6 +161,12 @@ final readonly class ChangeSet
         return $this->meta['publishAt'] ?? null;
     }
 
+    /** The ID of the Change set this one undoes, scheduled or by hand. */
+    public function reverts(): ?string
+    {
+        return $this->meta['reverts'] ?? null;
+    }
+
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
