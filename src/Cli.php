@@ -13,6 +13,8 @@ use Leporello\Render\ClockReads;
 use Leporello\Render\HtmlCache;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
+use Leporello\Users\AccountError;
+use Leporello\Users\Accounts;
 
 /** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
 final class Cli
@@ -27,6 +29,9 @@ final class Cli
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
           adopt          record hand edits to page.json as a Change set by sync
+          setup:secret   mint the one-time secret that creates the first admin
+          user:create --admin <email>
+                         create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
           --version      print the version
 
         TXT;
@@ -46,6 +51,8 @@ final class Cli
                 $arguments === ['check'] => self::check($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
+                $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
+                count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
                 default => throw new UsageError(),
@@ -54,7 +61,7 @@ final class Cli
             fwrite($stderr, ($e->getMessage() === '' ? '' : $e->getMessage() . "\n") . self::USAGE);
 
             return 2;
-        } catch (ContentError | SchemaError | \JsonException $e) {
+        } catch (ContentError | SchemaError | AccountError | \JsonException $e) {
             fwrite($stdout, Json::encode(['error' => $e->getMessage()]));
 
             return 1;
@@ -109,6 +116,23 @@ final class Cli
         $schema = $site->schema();
 
         return [0, (new Adopt($site->content, $schema->sourceLanguage(), self::publisher($site, $schema)))()];
+    }
+
+    /**
+     * The secret and the password come from the environment, since other users on a shared host
+     * can read a process's arguments.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function createFirstAdmin(SiteFiles $site, string $email): array
+    {
+        $password = getenv('LEPORELLO_PASSWORD');
+        if ($password === false || $password === '') {
+            throw new AccountError('Set LEPORELLO_PASSWORD to the new admin\'s password.');
+        }
+        $account = Accounts::of($site)->createFirstAdmin((string) getenv('LEPORELLO_SETUP_SECRET'), $email, $password);
+
+        return [0, ['account' => $account->toJson()]];
     }
 
     /** @return array{int, array<string, mixed>} */
