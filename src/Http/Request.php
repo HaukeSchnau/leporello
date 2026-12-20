@@ -1,0 +1,64 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Http;
+
+/** The parts of the current request the panel's API reads. */
+final readonly class Request
+{
+    /** Larger bodies are refused unread. */
+    private const int MAX_BODY_BYTES = 65536;
+
+    /**
+     * @param string $path the URL path, still percent-encoded
+     * @param array<string, string> $headers by lower-case name
+     * @param array<string, string> $cookies
+     * @param string $address the peer's IP address: no forwarded header counts while no proxy is trusted
+     * @param ?string $body null when it is over MAX_BODY_BYTES
+     */
+    public function __construct(
+        public string $method,
+        public string $path,
+        private array $headers,
+        private array $cookies,
+        public string $address,
+        public ?string $body,
+    ) {}
+
+    public static function fromGlobals(string $path): self
+    {
+        $headers = [];
+        foreach ($_SERVER as $name => $value) {
+            if (is_string($value) && preg_match('/\A(?:HTTP_|(?=CONTENT_(?:TYPE|LENGTH)\z))(.+)\z/', (string) $name, $match) === 1) {
+                $headers[strtolower(str_replace('_', '-', $match[1]))] = $value;
+            }
+        }
+        $cookies = [];
+        foreach ($_COOKIE as $name => $value) {
+            if (is_string($value)) {
+                $cookies[(string) $name] = $value;
+            }
+        }
+        $body = file_get_contents('php://input', length: self::MAX_BODY_BYTES + 1);
+
+        return new self(
+            method: is_string($_SERVER['REQUEST_METHOD'] ?? null) ? $_SERVER['REQUEST_METHOD'] : 'GET',
+            path: $path,
+            headers: $headers,
+            cookies: $cookies,
+            address: is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '',
+            body: is_string($body) && strlen($body) <= self::MAX_BODY_BYTES ? $body : null,
+        );
+    }
+
+    public function header(string $name): string
+    {
+        return $this->headers[strtolower($name)] ?? '';
+    }
+
+    public function cookie(string $name): string
+    {
+        return $this->cookies[$name] ?? '';
+    }
+}

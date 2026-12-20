@@ -46,6 +46,9 @@ final class Front
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
+        if (str_starts_with($path, PanelApi::PREFIX)) {
+            return (new PanelApi($site))->answer(Request::fromGlobals($path));
+        }
         $query = self::server('QUERY_STRING');
         $renderer = new Renderer($site);
 
