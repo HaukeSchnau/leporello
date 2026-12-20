@@ -1,0 +1,108 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Render;
+
+use Leporello\Content\Page;
+use Leporello\ContentError;
+use Leporello\SiteFiles;
+
+/** Renders the Page at a URL path through its Template. */
+final readonly class Renderer
+{
+    /** A slug: lower-case letters and digits, joined by single hyphens. */
+    private const string SEGMENT = '/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/';
+
+    public function __construct(private SiteFiles $site) {}
+
+    /** The Page's HTML, or null when no public Page sits at $path. */
+    public function render(string $path): ?string
+    {
+        $file = $this->pageFile($path);
+        if ($file === null) {
+            return null;
+        }
+        $page = Page::fromJson((string) file_get_contents($file), substr($file, strlen(dirname($this->site->content)) + 1));
+        if ($page->status === 'draft') {
+            return null;
+        }
+
+        $templates = (array) ($this->site->schema()->toDump()['templates'] ?? []);
+
+        return self::include(
+            $this->template($page->template, $templates),
+            new PageView($page, self::fieldTypes($templates[$page->template] ?? null)),
+            new Dates(new \DateTimeImmutable('now', new \DateTimeZone('UTC'))),
+        );
+    }
+
+    /** The URL tree: `/` is `content/home/`, and `/termine/brotbackkurs/` is that folder. */
+    private function pageFile(string $path): ?string
+    {
+        $segments = $path === '/' ? ['home'] : explode('/', trim($path, '/'));
+        foreach ($segments as $segment) {
+            if (preg_match(self::SEGMENT, $segment) !== 1) {
+                return null;
+            }
+        }
+        $root = realpath($this->site->content);
+        $file = realpath($this->site->content . '/' . implode('/', $segments) . '/page.json');
+
+        return $root !== false && $file !== false && str_starts_with($file, "$root/") ? $file : null;
+    }
+
+    /**
+     * Only a Template the Schema declares picks a file, so stored Content never names a path.
+     *
+     * @param array<mixed> $templates the dump's templates
+     */
+    private function template(string $name, array $templates): string
+    {
+        $file = "{$this->site->code}/site/templates/$name.php";
+        if (!array_key_exists($name, $templates) || !is_file($file)) {
+            throw new ContentError("The Template $name has no site/templates/$name.php.");
+        }
+
+        return $file;
+    }
+
+    /** @return array<string, string> Field name => Field type */
+    private static function fieldTypes(mixed $template): array
+    {
+        $types = [];
+        $fields = is_array($template) ? $template['fields'] ?? null : null;
+        foreach (is_array($fields) ? $fields : [] as $field) {
+            if (is_array($field) && is_string($field['name'] ?? null) && is_string($field['type'] ?? null)) {
+                $types[$field['name']] = $field['type'];
+            }
+        }
+
+        return $types;
+    }
+
+    /** Renders into a buffer, so a template that fails part-way sends nothing, and any PHP warning fails it. */
+    private static function include(string $template, PageView $page, Dates $dates): string
+    {
+        $level = ob_get_level();
+        ob_start();
+        set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+            if ((error_reporting() & $severity) === 0) {
+                return false;
+            }
+            throw new \ErrorException($message, 0, $severity, $file, $line);
+        });
+        try {
+            (static function (PageView $page, Dates $dates, string $templateFile): void {
+                require $templateFile;
+            })($page, $dates, $template);
+
+            return (string) ob_get_clean();
+        } finally {
+            restore_error_handler();
+            while (ob_get_level() > $level) {
+                ob_end_clean();
+            }
+        }
+    }
+}

@@ -8,10 +8,10 @@ use Leporello\Changes\Adopt;
 use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
+use Leporello\Render\ClockReads;
 use Leporello\Schema\SchemaError;
-use Leporello\Schema\Site;
 
-/** The `leporello` command. It works on the Site in the current directory and prints JSON. */
+/** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
 final class Cli
 {
     public const string VERSION = '0.0.0';
@@ -34,8 +34,8 @@ final class Cli
      */
     public static function run(array $arguments, $stdout, $stderr): int
     {
-        $site = (string) getcwd();
         try {
+            $site = SiteFiles::at((string) getcwd());
             [$exitCode, $output] = match (true) {
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site),
@@ -61,13 +61,14 @@ final class Cli
     }
 
     /** @return array{int, array<string, string>} */
-    private static function build(string $site): array
+    private static function build(SiteFiles $site): array
     {
-        $dump = Json::encode(self::schema($site)->toDump());
-        if (!is_dir("$site/build") && !mkdir("$site/build") && !is_dir("$site/build")) {
+        $dump = Json::encode($site->schema()->toDump());
+        $build = "$site->code/build";
+        if (!is_dir($build) && !mkdir($build) && !is_dir($build)) {
             throw new \RuntimeException('Could not create build/.');
         }
-        file_put_contents("$site/build/schema.json", $dump);
+        file_put_contents("$build/schema.json", $dump);
 
         return [0, ['schema' => 'build/schema.json']];
     }
@@ -77,40 +78,27 @@ final class Cli
      *
      * @return array{int, array<string, list<mixed>>}
      */
-    private static function check(string $site): array
+    private static function check(SiteFiles $site): array
     {
         $problems = [
-            'drift' => (new Drift("$site/content", self::schema($site)->sourceLanguage()))->find(),
+            'drift' => (new Drift($site->content, $site->schema()->sourceLanguage()))->find(),
+            'clockReads' => ClockReads::in($site->code),
         ];
 
         return [array_filter($problems) === [] ? 0 : 1, $problems];
     }
 
     /** @return array{int, array<string, mixed>} */
-    private static function adopt(string $site): array
+    private static function adopt(SiteFiles $site): array
     {
-        return [0, (new Adopt("$site/content", self::schema($site)->sourceLanguage()))()];
+        return [0, (new Adopt($site->content, $site->schema()->sourceLanguage()))()];
     }
 
     /** @return array{int, array<string, mixed>} */
-    private static function publish(string $site, string $id): array
+    private static function publish(SiteFiles $site, string $id): array
     {
-        $answer = (new Publish("$site/content", self::schema($site)->sourceLanguage()))($id);
+        $answer = (new Publish($site->content, $site->schema()->sourceLanguage()))($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
-    }
-
-    private static function schema(string $site): Site
-    {
-        $file = "$site/site/schema.php";
-        if (!is_file($file)) {
-            throw new SchemaError('site/schema.php is missing. Run leporello in the Site\'s folder.');
-        }
-        $schema = (static fn () => require $file)();
-        if (!$schema instanceof Site) {
-            throw new SchemaError('site/schema.php must return a Leporello\Schema\Site.');
-        }
-
-        return $schema;
     }
 }
