@@ -361,7 +361,8 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 ```
 
 - `status` is `editing`, `proposed`, `approved`, `conflicted` or `rejected`. A conflicted set also carries `conflicts: [{ page, field, now }]`. An editing set carries a `rev` counter. A rejected set carries who rejected it and an optional reason.
-- `author` is `user:<name>`, `mcp:<token>`, `schedule`, `sync` (from `adopt`) or `system:migrate`.
+- `author` is `user:us_<ULID>` (an account ID, never a name or email), `mcp:<token>`, `schedule`, `sync` (from `adopt`), `system:cli` (the media commands) or `system:migrate`.
+- An editing set also carries `baseSeq`, the head seq it started from, and `createdAt`.
 
 **A log entry** has the same changes plus `seq` and `appliedAt`, and no `status`. It never changes after it is written. "Reverted" is not stored: a later entry with `reverts: <id>` is what reverted it.
 
@@ -484,10 +485,14 @@ RewriteRule ^ index.php [END,E=LEP_TIME:%{TIME}]
 From fu-1a6b7373:
 
 - **Paths:** German at the root, English under `/en/`. Example: `/termine/brotbackkurs` and `/en/events/bread-class`.
-- **Slugs:** translated, stored in the translations block like any other Field.
-- **Missing Translation:** `/en/…` redirects to the German page. The English menu lists only translated pages.
-- **Slug changes:** the old URL gets a 301 automatically, built from the Change log.
-- **Search engines:** hreflang only between pages that exist in both languages. The sitemap lists every live URL.
+- **Slugs:** translated, stored in the translations block as `translations.en.$slug = {value, source}` and changed by `{field: "$slug", lang: "en"}`. The value matches the slug pattern. A slug names a Page rather than saying something, so it is never stale and Publish never restamps it.
+- **A Page exists in English** once it holds any English Translation. Each English URL segment is that Page's `$slug`, or its German folder name when it has none. Further translation languages get `/<lang>/` the same way. `Render\UrlTree` is the one place that knows every Page's URL in every language.
+- **Missing Translation:** `/en/…` redirects to the German page with a 302, not a 301, because the Translation may come later and browsers keep a 301 for good. `/en/` plus the German path of a translated Page goes to its English URL.
+- **Menu:** `$menu` lists listed top-level Pages, home first, in folder order until a ticket adds an order, labelled by their `title` Field. The English menu lists only Pages that exist in English.
+- **Links in English text** lead to the target's English URL, or to its German one when the target has no English.
+- **Reserved paths:** no Page sits at a top-level `content`, `storage`, `media`, `cache`, `pointers`, `releases`, `panel` or a language code, nor under `home/`. Publish refuses a move there, `check` reports a Page there, and no URL serves one. The home Page has only `/`, so `/home/` is a 404.
+- **Slug changes:** the old URL gets a 301 automatically, built from the Change log. Two sibling Pages with the same English slug are refused by Publish and reported by `check` (#21).
+- **Search engines:** hreflang only between pages that exist in both languages, printed by `$page->hreflang()` as absolute links. `/sitemap.xml` lists every live URL, listed and unlisted, in every language the Page exists in. The origin for both is `https://` plus the first allowed host, until hosts move into the config file.
 - **Static Export:** redirects are written as `.htaccess` rules, with a meta-refresh fallback for hosts without `.htaccess`.
 
 ### Media library
@@ -572,8 +577,15 @@ From fu-9b978ae6:
 
 - **Validates every write against the Schema dump** on the server.
 - **Takes no path from the client.** Resources are identified by IDs and slugs that match one strict pattern. Paths are built from server-held IDs, then the real path is checked to sit under the data root.
-- **Sends CORS only for the panel's own origin.**
-- **Editing Change set:** each editor has one autosaved `editing` Change set on the server, with a `rev` counter. An autosave with an old `rev` is refused, and that tab reloads. It remembers the head seq it started from, so the panel re-checks only its own Fields when the head moves and warns before Publish.
+- **Sends CORS only for the panel's own origin:** the Site's allowed hosts over `https://`, with no port.
+- **Routes** under `/panel/api/`: `GET schema`, `GET pages` (`{id, path, template, status, title}` each), `GET pages/<id>` (`{path, page, changeSet}`), `PUT pages/<id>/change-set` with `{rev, changes: [{field, lang?, after}]}`, and `POST pages/<id>/change-set/publish` with `{rev}`. Request bodies are limited to 1 MiB, because a long article's autosave passes 64 KiB.
+- **Editing Change set:** each editor has one autosaved `editing` Change set per Page on the server, with a `rev` counter. An autosave with an old `rev` is refused with 409 and the current set, and that tab reloads.
+  - The panel sends the whole set every time. The server stamps `before` from the live Page when a Field first enters the set and keeps it after that. A Field back at its `before` drops out, and an empty set is deleted.
+  - Autosave refuses an invalid value with 422 `{problems: [{field, lang?, message}]}` and stores nothing, so the panel never autosaves a value its own Effect Schema rejects.
+  - A Translation autosave sends `lang`, and `before` and `after` are the whole `{value, source}`. Publish restamps `source` when the set also changes the source value.
+  - The set lists `moved`: its Fields whose live value no longer equals their `before`, so the panel warns before Publish. Comparing live values also catches hand edits.
+  - A set a panel Publish found conflicted stays the editor's. Publishing it again answers 409 while it is `conflicted`. The next autosave makes it `editing` again, and counts as the editor resolving it. Publish still checks every `before`.
+  - Publish through the API is the CLI's Publish (`Publish::of`), and a stale `rev` gets `stale`.
 - **Accept** carries the hash of the Proposal the person reviewed.
 
 ### Panel

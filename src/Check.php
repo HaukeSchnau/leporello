@@ -7,6 +7,7 @@ namespace Leporello;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
 
 /**
@@ -58,6 +59,10 @@ final readonly class Check
         }
 
         $problems = [];
+        $unreachable = UrlTree::unreachable(substr(dirname($file), strlen('content/')), $this->schema->translationLanguages());
+        if ($unreachable !== null) {
+            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $unreachable];
+        }
         $found = [];
         foreach ($invalidUtf8 as $at) {
             if (count($at) >= 2 && $at[0] === 'fields') {

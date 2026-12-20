@@ -7,8 +7,11 @@ namespace Leporello\Http;
 /** The parts of the current request the panel's API reads. */
 final readonly class Request
 {
-    /** Larger bodies are refused unread. */
-    private const int MAX_BODY_BYTES = 65536;
+    /**
+     * Larger bodies are refused unread. An autosave sends every change of an editing Change set, and
+     * a long article's rich text runs to hundreds of kilobytes of ProseMirror JSON.
+     */
+    private const int MAX_BODY_BYTES = 1048576;
 
     /**
      * @param string $path the URL path, still percent-encoded

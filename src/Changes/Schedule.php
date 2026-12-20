@@ -17,7 +17,7 @@ final readonly class Schedule
     private const string INSTANT = '/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)\z/';
 
     /** @param string $pending the Site's `content/.changes/pending/` folder */
-    public function __construct(private string $pending) {}
+    public function __construct(private string $pending, private string $sourceLanguage) {}
 
     /** @return list<array{int, string}> each set's `publishAt` as a Unix time and its ID, earliest first */
     public function sets(): array
@@ -51,7 +51,7 @@ final readonly class Schedule
         foreach (glob("$this->pending/*.json") ?: [] as $file) {
             $name = basename($file);
             try {
-                $set = ChangeSet::fromJson((string) file_get_contents($file), "pending/$name");
+                $set = ChangeSet::fromJson((string) file_get_contents($file), "pending/$name", $this->sourceLanguage);
             } catch (ContentError $e) {
                 $problems[] = ['file' => $name, 'message' => $e->getMessage()];
                 continue;

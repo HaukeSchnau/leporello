@@ -12,9 +12,11 @@ use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
+use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
@@ -31,6 +33,7 @@ use Leporello\TestHooks;
  *     |array{result: 'missing', id: string}
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
+ *     |array{result: 'stale', id: string, rev: ?int}
  * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string}
  */
 final readonly class Publish
@@ -54,18 +57,22 @@ final readonly class Publish
             }
         }
         $this->log = new ChangeLog("$this->changes/log", $this->files);
-        $this->schedule = new Schedule("$this->changes/pending");
+        $this->schedule = new Schedule("$this->changes/pending", $schema->sourceLanguage());
     }
 
-    /** @return Answer */
-    public function __invoke(string $id): array
+    /** The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has an HTML cache. */
+    public static function of(SiteFiles $site, Site $schema): self
     {
-        return $this->hold(function () use ($id): array {
-            $answer = $this->locked($id);
-            $this->cache?->refresh();
+        return new self($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
+    }
 
-            return $answer;
-        });
+    /**
+     * @param ?int $rev for an editing Change set, the autosave the editor saw: any other is `stale`, and nothing applies
+     * @return Answer
+     */
+    public function __invoke(string $id, ?int $rev = null): array
+    {
+        return $this->hold(fn (): array => $this->locked($id, $rev));
     }
 
     /**
@@ -79,7 +86,7 @@ final readonly class Publish
      */
     public function due(): array
     {
-        return $this->hold(function (): array {
+        [[$applied, $now], $wakeUp] = $this->held(function (): array {
             $now = TestHooks::time();
             $applied = [];
             $tried = [];
@@ -91,15 +98,18 @@ final readonly class Publish
                     $applied[] = $this->locked($next[1]);
                 }
             } while ($next !== false);
-            $wakeUp = $this->cache === null ? $this->schedule->nextAfter($now) : $this->cache->refresh();
 
-            return ['applied' => $applied, 'nextWakeUp' => $wakeUp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $wakeUp)];
+            return [$applied, $now];
         });
+        $wakeUp = $this->cache === null ? $this->schedule->nextAfter($now) : $wakeUp;
+
+        return ['applied' => $applied, 'nextWakeUp' => $wakeUp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $wakeUp)];
     }
 
     /**
-     * Runs $work under the Site lock, once the head is finished and old temp files are gone. Every
-     * writer of `page.json`, the log or an existing pending file goes through here.
+     * Runs $work under the Site lock, once the head is finished and old temp files are gone, and
+     * brings the HTML cache up to the log's head after it. Every writer of `page.json`, the log or an
+     * existing pending file goes through here.
      *
      * @template T
      * @param \Closure(): T $work
@@ -107,16 +117,50 @@ final readonly class Publish
      */
     public function hold(\Closure $work): mixed
     {
-        return $this->lock->hold(function () use ($work): mixed {
+        return $this->held($work)[0];
+    }
+
+    /**
+     * hold(), which also gives the next wake-up that the cache refresh wrote, or null without a cache.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return array{T, ?int}
+     */
+    private function held(\Closure $work): array
+    {
+        return $this->lock->hold(function () use ($work): array {
             $this->files->deleteOldTemps();
             $this->recover();
+            $result = $work();
 
-            return $work();
+            return [$result, $this->cache?->refresh()];
         });
     }
 
+    /**
+     * Everything wrong with $changes on the live Site, short of conflicts: each Field path against its
+     * Template, and the value of each change whose path is sound once the changes apply. It writes
+     * nothing, so it needs no lock.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<Problem>
+     */
+    public function problemsOf(array $changes): array
+    {
+        $source = $this->schema->sourceLanguage();
+        $problems = $this->problems($changes, TreeChanges::of($changes));
+        $sound = array_filter($changes, static fn (FieldChange $change) => !in_array(
+            [$change->page, $change->field, $change->translates($source) ? $change->lang : null],
+            array_map(static fn (array $problem) => [$problem['page'], $problem['field'] ?? null, $problem['lang'] ?? null], $problems),
+            true,
+        ));
+
+        return [...$problems, ...$this->valueProblems(array_values($sound))];
+    }
+
     /** @return Answer */
-    private function locked(string $id): array
+    private function locked(string $id, ?int $rev = null): array
     {
         $pending = "$this->changes/pending/$id.json";
         $json = @file_get_contents($pending);
@@ -125,7 +169,13 @@ final readonly class Publish
 
             return $seq === null ? ['result' => 'missing', 'id' => $id] : ['result' => 'already', 'id' => $id, 'seq' => $seq];
         }
-        $changeSet = ChangeSet::fromJson($json, "pending/$id.json");
+        $changeSet = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+        if ($changeSet->status === 'rejected') {
+            throw new ContentError("pending/$id.json is rejected, and a rejected Change set never goes live.");
+        }
+        if ($rev !== null && $changeSet->rev !== $rev) {
+            return ['result' => 'stale', 'id' => $id, 'rev' => $changeSet->rev];
+        }
 
         $tree = TreeChanges::of($changeSet->changes);
         $problems = $this->problems($changeSet->changes, $tree);
@@ -138,6 +188,11 @@ final readonly class Publish
             $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
 
             return ['result' => 'conflicted', 'id' => $id, 'conflicts' => $conflicts];
+        }
+        // A conflicted set that still conflicts gets its conflicts brought up to date above. Once it
+        // no longer does, it still waits for a person to approve it again.
+        if ($changeSet->status === 'conflicted') {
+            throw new ContentError("pending/$id.json is conflicted: a person resolves each conflict and approves it again before it can go live.");
         }
         // A revert puts back the bytes it undoes, a stale Translation's `source` included.
         if ($changeSet->reverts() === null) {
@@ -227,7 +282,14 @@ final readonly class Publish
     {
         $problems = [];
         foreach ($changes as $change) {
-            if ($change->field === '$path' || ($change->field === '$page' && $change->after === null)) {
+            if ($change->field === '$path') {
+                $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->translationLanguages()) : null;
+                if ($unreachable !== null) {
+                    $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable];
+                }
+                continue;
+            }
+            if ($change->field === '$page' && $change->after === null) {
                 continue;
             }
             if ($change->field !== '$page' && $tree->createsOrDeletes($change->page)) {
@@ -404,14 +466,15 @@ final readonly class Publish
     /**
      * Pages are created, moved and deleted first, then Fields change in path order. Each step is
      * idempotent: a value equal to `after` is done, and any other gets `after`. A Page's cached HTML
-     * goes before its file changes, and a Page that moves or goes takes the cache below it along.
+     * goes before its file changes, and a Page that moves, goes or changes a slug takes the cache
+     * below it along.
      *
      * @param list<FieldChange> $changes
      */
     private function apply(array $changes): void
     {
         foreach ($changes as $change) {
-            $tree = $change->field === '$page' || $change->field === '$path' ? $this->pages->pathOf($change->page) : null;
+            $tree = in_array($change->field, ['$page', '$path', UrlTree::SLUG], true) ? $this->pages->pathOf($change->page) : null;
             if ($tree !== null) {
                 $this->cache?->forgetTree($tree);
             }

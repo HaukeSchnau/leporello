@@ -210,10 +210,44 @@ final class CacheTest extends TestCase
         self::assertSame('cache/index.html', $this->lastServed(), 'Publish re-renders the Pages it touched.');
     }
 
+    public function testAfterDueTheNextGetShowsTheChangeStraightFromTheCache(): void
+    {
+        $this->get('/');
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+        $this->plant("content/.changes/pending/$id.json", json_encode([
+            'id' => $id,
+            'status' => 'approved',
+            'format' => 1,
+            'author' => 'user:anna',
+            'publishAt' => '2027-12-24T08:00:00Z',
+            'changes' => [self::title(self::HOME, self::HOME_TITLE, 'Frohe Weihnachten')],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+
+        [$exitCode, $stdout] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-24T08:00:00Z']);
+        self::assertSame(0, $exitCode, $stdout);
+        $response = $this->get('/');
+
+        self::assertStringContainsString('<h1 data-field="title">Frohe Weihnachten</h1>', $response['body']);
+        self::assertSame('cache/index.html', $this->lastServed(), 'due re-renders the Pages it published.');
+    }
+
+    public function testAfterAdoptTheNextGetShowsTheHandEditStraightFromTheCache(): void
+    {
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [self::title(self::HOME, self::HOME_TITLE, 'Frisch aus dem Ofen')]);
+        $this->get('/');
+        self::assertSame('cache/index.html', $this->lastServed());
+        $this->plant('content/home/page.json', str_replace('Frisch aus dem Ofen', 'Von Hand gebacken', $this->read('content/home/page.json')));
+
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+        self::assertSame(0, $exitCode, $stdout);
+        $response = $this->get('/');
+
+        self::assertStringContainsString('<h1 data-field="title">Von Hand gebacken</h1>', $response['body']);
+        self::assertSame('cache/index.html', $this->lastServed(), 'adopt re-renders the Pages it recorded.');
+    }
+
     public function testAPublishThatMovesOrDeletesPagesTakesTheirOldPathsOutOfTheCache(): void
     {
-        // The fixture has no template for its Termin yet; its title is enough here.
-        file_put_contents($this->release() . '/site/templates/termin.php', "<h1 data-field=\"title\"><?= \$page->title ?></h1>\n");
         foreach (['/termine/', '/termine/brotbackkurs/', '/kontakt/'] as $path) {
             $this->get($path);
             $this->get($path);
@@ -248,6 +282,70 @@ final class CacheTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
 
         self::assertStringContainsString('<a href="/termine/brotkurs/#anmeldung">', $this->get('/aktuelles/')['body']);
+    }
+
+    public function testAnEnglishPageIsCachedUnderItsEnglishUrlAndFollowsItsTranslations(): void
+    {
+        $events = ['page' => self::TERMINE, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'events', 'source' => self::source('termine')]];
+        $title = ['page' => self::TERMINE, 'field' => 'title', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'Events', 'source' => self::source('Termine')]];
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [$events, $title]);
+        self::assertSame(0, $exitCode, $stdout);
+        $this->get('/en/events/');
+        $this->get('/termine/');
+        $this->get('/en/events/');
+        self::assertSame('cache/en/events/index.html', $this->lastServed());
+
+        $retitled = ['value' => 'Dates', 'source' => self::source('Termine')];
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A', [['after' => $retitled, 'before' => $title['after']] + $title]);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertStringContainsString('<h1 data-field="title">Dates</h1>', $this->get('/en/events/')['body']);
+        self::assertSame('cache/en/events/index.html', $this->lastServed(), 'Publish re-renders the English page too.');
+
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B', [
+            ['before' => $events['after'], 'after' => null] + $events,
+            ['before' => $retitled, 'after' => null] + $title,
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(404, $this->get('/en/events/')['status'], 'A Page without English has no English page in the cache.');
+        $redirect = $this->get('/en/termine/');
+        self::assertSame(302, $redirect['status']);
+        self::assertSame('/termine/', $redirect['headers']['location']);
+        self::assertStringNotContainsString('hreflang', $this->get('/termine/')['body']);
+    }
+
+    public function testAPageThatGainsAnEnglishTranslationUpdatesTheCachedEnglishLinksToIt(): void
+    {
+        $kurs = 'pg_01JFQ9BR0T0000000000000000';
+        $this->plant('content/aktuelles/page.json', (string) file_get_contents(__DIR__ . '/fixtures/artikel.page.json'));
+        $text = ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [
+            ['type' => 'text', 'marks' => [['type' => 'link', 'attrs' => ['href' => $kurs]]], 'text' => 'Bread class'],
+        ]]]];
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
+            ['page' => 'pg_01JFQ9NEWS0000000000000000', 'field' => 'text', 'lang' => 'en', 'before' => null, 'after' => ['value' => $text, 'source' => self::source('')]],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+        $this->get('/en/aktuelles/');
+        self::assertStringContainsString('<a href="/termine/brotbackkurs/">', $this->get('/en/aktuelles/')['body']);
+        self::assertSame('cache/en/aktuelles/index.html', $this->lastServed());
+
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A', [
+            ['page' => $kurs, 'field' => 'title', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'Bread baking class', 'source' => self::source('Brotbackkurs')]],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertStringContainsString('<a href="/en/termine/brotbackkurs/">', $this->get('/en/aktuelles/')['body']);
+    }
+
+    public function testAPublishThatChangesAPageInTheMenuReRendersEveryPage(): void
+    {
+        $this->get('/termine/');
+        $this->get('/termine/');
+        self::assertSame('cache/termine/index.html', $this->lastServed());
+
+        [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [self::title(self::KONTAKT, 'Kontakt', 'So finden Sie uns')]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertStringContainsString('<a href="/kontakt/">So finden Sie uns</a>', $this->get('/termine/')['body']);
     }
 
     public function testAKillDuringTheReRenderAfterAPublishConvergesOnTheNextRequest(): void
@@ -306,6 +404,12 @@ final class CacheTest extends TestCase
     private static function title(string $page, string $before, string $after): array
     {
         return ['page' => $page, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after];
+    }
+
+    /** The source hash of a string, as the spec defines it. */
+    private static function source(string $value): string
+    {
+        return substr(hash('sha256', json_encode($value, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), 0, 16);
     }
 
     private function plant(string $file, string $bytes): void

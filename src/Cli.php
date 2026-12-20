@@ -8,10 +8,8 @@ use Leporello\Changes\Adopt;
 use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Schedule;
-use Leporello\Changes\SiteLock;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
-use Leporello\Render\HtmlCache;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 use Leporello\Users\AccountError;
@@ -111,7 +109,7 @@ final class Cli
         $problems['clockReads'] = ClockReads::in($site->code);
         $problems['pending'] = array_map(
             static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,
-            (new Schedule("$site->content/.changes/pending"))->problems(),
+            (new Schedule("$site->content/.changes/pending", $schema->sourceLanguage()))->problems(),
         );
         $exitCode = array_filter($problems) === [] ? 0 : 1;
 
@@ -124,7 +122,7 @@ final class Cli
     {
         $schema = $site->schema();
 
-        return [0, (new Adopt($site->content, $schema->sourceLanguage(), self::publisher($site, $schema)))()];
+        return [0, (new Adopt($site->content, $schema->sourceLanguage(), Publish::of($site, $schema)))()];
     }
 
     /**
@@ -147,7 +145,7 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function publish(SiteFiles $site, string $id): array
     {
-        $answer = self::publisher($site, $site->schema())($id);
+        $answer = Publish::of($site, $site->schema())($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
     }
@@ -155,14 +153,9 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function due(SiteFiles $site): array
     {
-        $due = self::publisher($site, $site->schema())->due();
+        $due = Publish::of($site, $site->schema())->due();
         $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
 
         return [$failed === [] ? 0 : 1, $due];
-    }
-
-    private static function publisher(SiteFiles $site, Site $schema): Publish
-    {
-        return new Publish($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
     }
 }

@@ -4,17 +4,13 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
-use Leporello\Content\Page;
 use Leporello\ContentError;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
-/** Renders the Page at a URL path through its Template. */
+/** Renders the Page at a URL path, in the language the path is in, through its Template. */
 final readonly class Renderer
 {
-    /** A slug: lower-case letters and digits, joined by single hyphens. */
-    private const string SEGMENT = '/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/';
-
     public function __construct(private SiteFiles $site) {}
 
     /**
@@ -25,22 +21,38 @@ final readonly class Renderer
      */
     public function render(string $path, ?Dates $dates = null): ?string
     {
-        $page = $this->page($path);
-        if ($page === null) {
+        $tree = UrlTree::of($this->site);
+        $found = $tree->page($path);
+        if ($found === null) {
             return null;
         }
+        [$page, $lang, $urls] = $found;
+        $translation = $lang === $this->site->schema()->sourceLanguage() ? null : $lang;
 
         $dump = $this->site->schema()->toDump();
         $templates = (array) ($dump['templates'] ?? []);
         $values = new Values(
-            new Links($this->site),
+            new Links($tree, $lang),
             array_map(self::fieldTypes(...), (array) ($dump['embeds'] ?? [])),
             "{$this->site->code}/site/embeds",
         );
+        $menu = [];
+        foreach ($tree->menu($lang) as [$item, $url]) {
+            $title = $item->fieldIn('title', $translation);
+            $menu[] = new MenuItem(new Url($item->id, '$path', $url), new Text($item->id, 'title', is_string($title) ? $title : null));
+        }
 
         return self::include($this->template($page->template, $templates), [
-            'page' => new PageView($page, self::fieldTypes($templates[$page->template] ?? null), $values),
+            'page' => new PageView(
+                $page,
+                self::fieldTypes($templates[$page->template] ?? null),
+                $values,
+                $lang,
+                $translation,
+                new Hreflang(array_map(static fn (string $url) => $tree->origin . $url, $urls)),
+            ),
             'dates' => $dates ?? $this->dates(),
+            'menu' => $menu,
         ]);
     }
 
@@ -50,48 +62,33 @@ final readonly class Renderer
         return new Dates(new \DateTimeImmutable('@' . TestHooks::time()), $this->site->schema()->timeZone());
     }
 
-    /** Whether a public Page sits at the canonical $path. */
+    /**
+     * Where a path under `/<lang>/` sends its visitor when it serves no Page in that language, but its
+     * Page is there in the source language. A Page without a Translation is never an empty page.
+     */
+    public function redirect(string $path): ?string
+    {
+        return UrlTree::of($this->site)->redirect($path);
+    }
+
+    /** Whether the canonical $path serves a Page or a redirect. */
     public function has(string $path): bool
     {
-        return $this->page($path) !== null;
+        $tree = UrlTree::of($this->site);
+
+        return $tree->page($path) !== null || $tree->redirect($path) !== null;
     }
 
-    /** The canonical path of the Page at $tree in `content/`, such as `termine/brotbackkurs`. */
-    public function urlOf(string $tree): string
+    /** The sitemap: every URL that serves a Page, in every language. */
+    public function sitemap(): string
     {
-        return $tree === 'home' ? '/' : "/$tree/";
-    }
-
-    private function page(string $path): ?Page
-    {
-        $file = $this->pageFile($path);
-        if ($file === null) {
-            return null;
+        $tree = UrlTree::of($this->site);
+        $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
+        foreach ($tree->live() as $url) {
+            $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
         }
-        $page = Page::fromJson((string) file_get_contents($file), substr($file, strlen(dirname($this->site->content)) + 1));
 
-        return $page->status === 'draft' ? null : $page;
-    }
-
-    /**
-     * The URL tree: `/` is `content/home/`, and `/termine/brotbackkurs/` is that folder. A canonical
-     * path ends in a slash, so each Page has one path and one cache file.
-     */
-    private function pageFile(string $path): ?string
-    {
-        if ($path !== '/' && (!str_starts_with($path, '/') || !str_ends_with($path, '/'))) {
-            return null;
-        }
-        $segments = $path === '/' ? ['home'] : explode('/', substr($path, 1, -1));
-        foreach ($segments as $segment) {
-            if (preg_match(self::SEGMENT, $segment) !== 1) {
-                return null;
-            }
-        }
-        $root = realpath($this->site->content);
-        $file = realpath($this->site->content . '/' . implode('/', $segments) . '/page.json');
-
-        return $root !== false && $file !== false && str_starts_with($file, "$root/") ? $file : null;
+        return "$xml</urlset>\n";
     }
 
     /**
@@ -130,7 +127,7 @@ final readonly class Renderer
      * Renders a Page or Embed template into a buffer, so a template that fails part-way sends
      * nothing, and any PHP warning fails it.
      *
-     * @param array<string, object> $variables what the template sees, by name
+     * @param array<string, mixed> $variables what the template sees, by name
      */
     public static function include(string $template, array $variables): string
     {

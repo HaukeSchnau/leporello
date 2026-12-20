@@ -139,7 +139,7 @@ final class CheckTest extends TestCase
             'plaetze' => 12,
             'kategorie' => 'konzert',
             'ausgebucht' => 'ja',
-            'telefon' => null,
+            'telefon' => 0,
             'email' => 'kurse at example.org',
             'farbe' => 'rot',
         ];
@@ -168,6 +168,7 @@ final class CheckTest extends TestCase
             $this->problem('preis', 'must be a number, got "49,50"'),
             $this->problem('kategorie', 'must be one of kurs, fest, markt, got "konzert"'),
             $this->problem('ausgebucht', 'must be true or false, got "ja"'),
+            $this->problem('telefon', 'must be a phone number, got 0'),
             $this->problem('email', 'must be an email address, got "kurse at example.org"'),
             $this->problem('farbe', 'is not a Field of the Template termin'),
         ], self::decode($stdout)['content']);

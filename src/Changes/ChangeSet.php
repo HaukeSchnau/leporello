@@ -11,17 +11,21 @@ use Leporello\Json;
 /**
  * A group of Field changes that goes live as one unit. Pending, it carries a `status`; in the
  * Change log, it carries `seq` and `appliedAt` instead, and reads back with the status `live`.
+ * A pending set holds at most one change per page, field and language, and none whose `before`
+ * equals its `after`.
  */
 final readonly class ChangeSet
 {
     /** Optional keys a Change set carries through to its log entry, in file order around `appliedAt`. */
     private const array BEFORE_APPLIED = ['createdAt', 'approvedBy'];
     private const array AFTER_APPLIED = ['publishAt', 'revertAt', 'reverts', 'note'];
+    private const array STATUSES = ['editing', 'proposed', 'approved', 'conflicted', 'rejected'];
 
     /**
      * @param array<string, string> $meta the optional keys above that are set
      * @param list<FieldChange> $changes
-     * @param mixed $rev an editing set's autosave counter, kept as it is
+     * @param ?int $rev an editing set's autosave counter
+     * @param ?int $baseSeq the head seq an editing set started from
      * @param mixed $conflicts a conflicted set's conflicts, kept as they are
      */
     private function __construct(
@@ -31,22 +35,43 @@ final readonly class ChangeSet
         public string $author,
         private array $meta,
         public array $changes,
-        private mixed $rev = null,
+        public ?int $rev = null,
+        public ?int $baseSeq = null,
         private mixed $conflicts = null,
     ) {}
 
-    public static function fromJson(string $json, string $path): self
+    /** @param string $sourceLanguage a change without `lang` addresses the same value as one in this language */
+    public static function fromJson(string $json, string $path, string $sourceLanguage): self
     {
         try {
-            $set = self::decoded($json, $path, ['status', 'rev', 'conflicts']);
+            $set = self::decoded($json, $path, ['status', 'rev', 'baseSeq', 'conflicts']);
         } catch (\JsonException $e) {
             throw new ContentError("$path is not valid JSON: {$e->getMessage()}");
         }
         if (!is_string($set->status ?? null)) {
             throw new ContentError("$path needs a status.");
         }
+        if (!in_array($set->status, self::STATUSES, true)) {
+            throw new ContentError("$path: status must be one of " . implode(', ', self::STATUSES) . ", not $set->status.");
+        }
+        [$rev, $baseSeq] = [$set->rev ?? null, $set->baseSeq ?? null];
+        if (!($rev === null || is_int($rev)) || !($baseSeq === null || is_int($baseSeq))) {
+            throw new ContentError("$path: rev and baseSeq must be whole numbers.");
+        }
+        $changeSet = self::of($set, $set->status, $path, $rev, $baseSeq, $set->conflicts ?? null);
+        $seen = [];
+        foreach ($changeSet->changes as $i => $change) {
+            $address = "$change->page $change->field (" . ($change->lang ?? $sourceLanguage) . ')';
+            if (isset($seen[$address])) {
+                throw new ContentError("$path: changes[$seen[$address]] and changes[$i] both change $address; a Change set holds one change per page, field and language.");
+            }
+            if (Json::equal($change->before, $change->after)) {
+                throw new ContentError("$path changes[$i]: $address has a before equal to its after, so it changes nothing.");
+            }
+            $seen[$address] = $i;
+        }
 
-        return self::of($set, $set->status, $path, $set->rev ?? null, $set->conflicts ?? null);
+        return $changeSet;
     }
 
     /**
@@ -85,7 +110,7 @@ final readonly class ChangeSet
         return $set;
     }
 
-    private static function of(\stdClass $set, string $status, string $path, mixed $rev = null, mixed $conflicts = null): self
+    private static function of(\stdClass $set, string $status, string $path, ?int $rev = null, ?int $baseSeq = null, mixed $conflicts = null): self
     {
         if (!is_string($set->id ?? null) || !is_int($set->format ?? null) || !is_string($set->author ?? null) || !is_array($set->changes ?? null)) {
             throw new ContentError("$path needs id, format, author and changes.");
@@ -101,7 +126,34 @@ final readonly class ChangeSet
             $changes[] = FieldChange::fromJson($change, "$path changes[$i]");
         }
 
-        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $rev, $conflicts);
+        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $rev, $baseSeq, $conflicts);
+    }
+
+    /**
+     * An editor's fresh editing Change set, at its first autosave.
+     *
+     * @param int $baseSeq the head seq now, so the panel knows when the live Site moved under it
+     * @param list<FieldChange> $changes
+     */
+    public static function editing(string $id, int $format, string $author, string $createdAt, int $baseSeq, array $changes): self
+    {
+        return new self($id, 'editing', $format, $author, ['createdAt' => $createdAt], $changes, 1, $baseSeq);
+    }
+
+    /**
+     * The Site's content format, which every new Change set carries.
+     *
+     * @param string $changes the Site's `content/.changes` folder
+     */
+    public static function siteFormat(string $changes): int
+    {
+        $json = @file_get_contents("$changes/format.json");
+        $format = $json === false ? null : Json::decode($json);
+        if (!$format instanceof \stdClass || !is_int($format->format ?? null)) {
+            throw new ContentError('content/.changes/format.json must hold the Site\'s content format.');
+        }
+
+        return $format->format;
     }
 
     /**
@@ -138,7 +190,7 @@ final readonly class ChangeSet
     /** @param list<FieldChange> $changes */
     public function withChanges(array $changes): self
     {
-        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->conflicts);
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts);
     }
 
     /**
@@ -170,7 +222,30 @@ final readonly class ChangeSet
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
-        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $conflicts);
+        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $conflicts);
+    }
+
+    /**
+     * This editing set at its next autosave, holding $changes. A set that a Publish found
+     * conflicted is editing again, and its conflicts are worked out afresh from the live Site.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function edited(array $changes): self
+    {
+        return new self($this->id, 'editing', $this->format, $this->author, $this->meta, $changes, ($this->rev ?? 0) + 1, $this->baseSeq);
+    }
+
+    /**
+     * Whether this is $author's editing Change set for the Page $page: one being edited, or one a
+     * Publish from the panel found conflicted. A scheduled set that turned conflicted is not.
+     */
+    public function isEditingOf(string $author, string $page): bool
+    {
+        return $this->author === $author
+            && ($this->status === 'editing' || ($this->status === 'conflicted' && !isset($this->meta['publishAt'])))
+            && $this->changes !== []
+            && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $page) === [];
     }
 
     /** The pending file. */
@@ -179,6 +254,7 @@ final readonly class ChangeSet
         return Json::encode(
             ['id' => $this->id, 'status' => $this->status]
             + ($this->rev === null ? [] : ['rev' => $this->rev])
+            + ($this->baseSeq === null ? [] : ['baseSeq' => $this->baseSeq])
             + ['format' => $this->format, 'author' => $this->author]
             + $this->meta(self::BEFORE_APPLIED)
             + $this->meta(self::AFTER_APPLIED)
