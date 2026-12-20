@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Changes\Adopt;
+use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Schema\SchemaError;
@@ -18,8 +20,9 @@ final class Cli
         Usage: leporello <command>
 
           build          write the Schema dump to build/schema.json
-          check          build, then validate every Page against the Schema
+          check          build, then report problems in the Site: invalid Content, hand edits the log does not know
           publish <id>   Publish the pending Change set <id>
+          adopt          record hand edits to page.json as a Change set by sync
           --version      print the version
 
         TXT;
@@ -37,6 +40,7 @@ final class Cli
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site, self::schema($site)),
                 $arguments === ['check'] => self::check($site),
+                $arguments === ['adopt'] => self::adopt($site),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
                 default => throw new UsageError(),
@@ -68,14 +72,34 @@ final class Cli
         return [0, ['schema' => 'build/schema.json']];
     }
 
-    /** @return array{int, array{problems: list<array<string, string>>}} */
+    /**
+     * Builds the dump, then lists each kind of problem under its own key. The command fails when
+     * any list is non-empty, and a kind that could not be checked is left out.
+     *
+     * @return array{int, array<string, list<mixed>>}
+     */
     private static function check(string $site): array
     {
         $schema = self::schema($site);
         self::build($site, $schema);
-        $problems = (new Check($site, $schema))();
+        $problems = ['content' => (new Check($site, $schema))()];
+        try {
+            $problems['drift'] = (new Drift("$site/content", $schema->sourceLanguage()))->find();
+        } catch (ContentError $e) {
+            // Drift reads every page.json strictly. A Page the content list already names as broken
+            // must not hide that list behind a bare error.
+            if ($problems['content'] === []) {
+                throw $e;
+            }
+        }
 
-        return [$problems === [] ? 0 : 1, ['problems' => $problems]];
+        return [array_filter($problems) === [] ? 0 : 1, $problems];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function adopt(string $site): array
+    {
+        return [0, (new Adopt("$site/content", self::schema($site)->sourceLanguage()))()];
     }
 
     /** @return array{int, array<string, mixed>} */

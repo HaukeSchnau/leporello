@@ -19,7 +19,7 @@ final class CheckTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
 
         self::assertSame('', $stderr);
-        self::assertSame(['problems' => []], self::decode($stdout));
+        self::assertSame(['content' => [], 'drift' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
         self::assertFileExists($this->site . '/build/schema.json');
     }
@@ -60,7 +60,7 @@ final class CheckTest extends TestCase
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
-        self::assertSame(['problems' => [
+        self::assertSame([
             $this->problem('title', 'at most 70 characters, got 75'),
             $this->problem('untertitel', 'is not valid UTF-8'),
             $this->problem('raum', 'is missing; an empty value is stored as null'),
@@ -75,7 +75,35 @@ final class CheckTest extends TestCase
             $this->problem('ausgebucht', 'must be true or false, got "ja"'),
             $this->problem('email', 'must be an email address, got "kurse at example.org"'),
             $this->problem('farbe', 'is not a Field of the Template termin'),
-        ]], self::decode($stdout));
+        ], self::decode($stdout)['content']);
+    }
+
+    public function testAPageThatDoesNotParseIsReportedWhenTheLogHasEntries(): void
+    {
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+        mkdir($this->site . '/content/.changes/pending');
+        file_put_contents($this->site . "/content/.changes/pending/$id.json", json_encode([
+            'id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna',
+            'changes' => [['page' => 'pg_01JFQ9H0ME0000000000000000', 'field' => 'title', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Backstube Möwe']],
+        ], JSON_THROW_ON_ERROR));
+        self::assertSame(0, $this->leporello(['publish', $id])[0]);
+        mkdir($this->site . '/content/termine/kaputt');
+        file_put_contents($this->site . '/' . self::FILE, '{"format": 1,');
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+
+        self::assertSame('', $stderr);
+        self::assertSame(1, $exitCode);
+        $output = self::decode($stdout);
+        self::assertSame(['content'], array_keys($output), 'drift needs every Page to parse, so it is left out until the Content is fixed');
+        self::assertIsArray($output['content']);
+        self::assertCount(1, $output['content']);
+        $problem = $output['content'][0];
+        self::assertIsArray($problem);
+        self::assertSame(self::FILE, $problem['file']);
+        self::assertIsString($problem['message']);
+        // PHP's own wording follows; newer versions add the location.
+        self::assertStringStartsWith('is not valid JSON: Syntax error', $problem['message']);
     }
 
     /** @return array{file: string, page: string, field: string, message: string} */

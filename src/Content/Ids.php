@@ -24,4 +24,19 @@ final class Ids
     {
         return preg_match('/\A(cs|rv)_' . self::ULID . '\z/', $id) === 1;
     }
+
+    /** A fresh `cs_` ID: 48 bits of milliseconds, then 80 random bits. */
+    public static function newChangeSet(): string
+    {
+        $alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+        $ulid = '';
+        for ($ms = (int) (microtime(true) * 1000), $i = 0; $i < 10; $i++, $ms = intdiv($ms, 32)) {
+            $ulid = $alphabet[$ms % 32] . $ulid;
+        }
+        foreach (str_split(random_bytes(16)) as $byte) {
+            $ulid .= $alphabet[ord($byte) % 32];
+        }
+
+        return 'cs_' . $ulid;
+    }
 }

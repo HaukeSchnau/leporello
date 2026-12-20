@@ -9,8 +9,8 @@ use Leporello\Content\Pages;
 use Leporello\Schema\Site;
 
 /**
- * `leporello check`: every problem in a Site's Content, each named by its file and Field path, so an
- * agent can fix them all in one pass.
+ * The Content part of `leporello check`: every invalid value on every Page, each named by its file
+ * and Field path, so an agent can fix them all in one pass.
  *
  * @phpstan-type Problem array{file: string, page?: string, field?: string, message: string}
  */

@@ -6,7 +6,6 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\Pages;
-use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Schema\Site;
 
@@ -44,16 +43,7 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        $lock = fopen("$this->changes/lock", 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
-            throw new \RuntimeException('Could not take the Site lock.');
-        }
-        try {
-            return $this->locked($id);
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-        }
+        return SiteLock::hold($this->changes, fn () => $this->locked($id));
     }
 
     /** @return Answer */
@@ -71,7 +61,7 @@ final readonly class Publish
         $problems = [];
         $conflicts = [];
         foreach ($changeSet->changes as $change) {
-            $now = $this->currentValue($change);
+            $now = $this->pages->value($change, $this->schema->sourceLanguage());
             foreach ($this->problems($change) as $message) {
                 $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => $message];
             }
@@ -126,17 +116,5 @@ final readonly class Publish
 
         return $this->schema->template($template)?->problems($change->field, $change->after)
             ?? ["the Page uses the Template $template, which the Schema does not declare"];
-    }
-
-    private function currentValue(FieldChange $change): mixed
-    {
-        if ($change->lang !== null && $change->lang !== $this->schema->sourceLanguage()) {
-            throw new ContentError("{$change->page} {$change->field}: publishing Translations ({$change->lang}) is not built yet.");
-        }
-        if (str_contains($change->field, '/') || str_starts_with($change->field, '$')) {
-            throw new ContentError("{$change->page} {$change->field}: only top-level Field paths publish yet.");
-        }
-
-        return $this->pages->get($change->page)->field($change->field);
     }
 }

@@ -23,9 +23,9 @@ final readonly class ChangeLog
     public function head(): int
     {
         foreach ($this->buckets() as $bucket) {
-            $entries = $this->entries($bucket);
-            if ($entries !== []) {
-                return (int) $entries[0];
+            $files = $this->files($bucket);
+            if ($files !== []) {
+                return (int) $files[0];
             }
         }
 
@@ -36,19 +36,37 @@ final readonly class ChangeLog
     public function seqOf(string $id): ?int
     {
         foreach ($this->buckets() as $bucket) {
-            foreach ($this->entries($bucket) as $entry) {
-                $json = file_get_contents("$this->folder/$bucket/$entry");
-                $decoded = $json === false ? null : Json::decode($json);
-                if (!$decoded instanceof \stdClass || !is_int($decoded->seq ?? null)) {
-                    throw new ContentError("The log entry $bucket/$entry cannot be read.");
-                }
-                if (($decoded->id ?? null) === $id) {
-                    return $decoded->seq;
+            foreach ($this->files($bucket) as $file) {
+                [$seq, $entry] = $this->read("$bucket/$file");
+                if (($entry->id ?? null) === $id) {
+                    return $seq;
                 }
             }
         }
 
         return null;
+    }
+
+    /**
+     * Every entry, oldest first.
+     *
+     * @return \Generator<int, array{int, string, list<FieldChange>}> seq, Change set ID and changes
+     */
+    public function entries(): \Generator
+    {
+        foreach (array_reverse($this->buckets()) as $bucket) {
+            foreach (array_reverse($this->files($bucket)) as $file) {
+                [$seq, $entry] = $this->read("$bucket/$file");
+                if (!is_string($entry->id ?? null) || !is_array($entry->changes ?? null)) {
+                    throw new ContentError("The log entry $bucket/$file needs id and changes.");
+                }
+                $changes = [];
+                foreach (array_values($entry->changes) as $i => $change) {
+                    $changes[] = FieldChange::fromJson($change, "log/$bucket/$file changes[$i]");
+                }
+                yield [$seq, $entry->id, $changes];
+            }
+        }
     }
 
     /** Writes the entry for $seq unless that seq exists. From here, its Change set is live. */
@@ -62,19 +80,31 @@ final readonly class ChangeLog
         return $this->files->create(sprintf('%s/%08d.json', $bucket, $seq), $entry);
     }
 
+    /** @return array{int, \stdClass} the entry's seq and the entry */
+    private function read(string $file): array
+    {
+        $json = file_get_contents("$this->folder/$file");
+        $entry = $json === false ? null : Json::decode($json);
+        if (!$entry instanceof \stdClass || !is_int($entry->seq ?? null)) {
+            throw new ContentError("The log entry $file cannot be read.");
+        }
+
+        return [$entry->seq, $entry];
+    }
+
     /** @return list<string> bucket names, newest first */
     private function buckets(): array
     {
-        $buckets = array_filter(scandir($this->folder, SCANDIR_SORT_DESCENDING) ?: [], static fn (string $name) => preg_match('/\A\d{4}\z/', $name) === 1);
+        $buckets = array_filter(is_dir($this->folder) ? scandir($this->folder, SCANDIR_SORT_DESCENDING) ?: [] : [], static fn (string $name) => preg_match('/\A\d{4}\z/', $name) === 1);
 
         return array_values($buckets);
     }
 
     /** @return list<string> entry file names in a bucket, newest first */
-    private function entries(string $bucket): array
+    private function files(string $bucket): array
     {
-        $entries = array_filter(scandir("$this->folder/$bucket", SCANDIR_SORT_DESCENDING) ?: [], static fn (string $name) => preg_match('/\A\d{8}\.json\z/', $name) === 1);
+        $files = array_filter(scandir("$this->folder/$bucket", SCANDIR_SORT_DESCENDING) ?: [], static fn (string $name) => preg_match('/\A\d{8}\.json\z/', $name) === 1);
 
-        return array_values($entries);
+        return array_values($files);
     }
 }

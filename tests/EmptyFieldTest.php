@@ -30,7 +30,7 @@ final class EmptyFieldTest extends TestCase
             $this->read(self::FILE),
             'only the value changes; the key keeps its place',
         );
-        self::assertSame(['problems' => []], self::decode($this->leporello(['check'])[1]));
+        self::assertSame([], self::decode($this->leporello(['check'])[1])['content']);
 
         $this->writePending(self::RESTORE, 'kategorie', null, 'kurs', ['reverts' => self::CLEAR]);
         $this->leporello(['publish', self::RESTORE]);
