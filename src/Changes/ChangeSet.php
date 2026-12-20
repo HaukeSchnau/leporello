@@ -208,6 +208,17 @@ final readonly class ChangeSet
         return new self('rv_' . substr($this->id, 3), 'approved', $this->format, 'schedule', $meta, $changes);
     }
 
+    public function createdAt(): ?string
+    {
+        return $this->meta['createdAt'] ?? null;
+    }
+
+    /** What the author wrote for the reviewer. */
+    public function note(): ?string
+    {
+        return $this->meta['note'] ?? null;
+    }
+
     public function publishAt(): ?string
     {
         return $this->meta['publishAt'] ?? null;

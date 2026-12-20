@@ -19,6 +19,11 @@ final class Ids
         return preg_match('/\Aus_' . self::ULID . '\z/', $id) === 1;
     }
 
+    public static function isToken(string $id): bool
+    {
+        return preg_match('/\Atk_' . self::ULID . '\z/', $id) === 1;
+    }
+
     public static function isMedia(string $id): bool
     {
         return preg_match('/\Amd_' . self::ULID . '\z/', $id) === 1;

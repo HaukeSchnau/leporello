@@ -84,6 +84,73 @@ final class Translations
         return [$problems, $stale];
     }
 
+    /**
+     * The state of every Translation the Page needs: each non-empty source value of a translatable Field, in
+     * each translation language, is `current`, `stale` or `missing`. A slug is not counted: it names the Page
+     * rather than saying something.
+     *
+     * @return array<string, array<string, 'current'|'stale'|'missing'>> by language, then path
+     */
+    public static function states(Page $page, Template $template, Site $site): array
+    {
+        $sources = [];
+        foreach ($page->fields() as $name => $value) {
+            $field = $template->field($name);
+            if ($field !== null) {
+                $sources += iterator_to_array(self::sources($field, $name, $value, $site));
+            }
+        }
+        $states = [];
+        foreach ($site->translationLanguages() as $lang) {
+            $states[$lang] = [];
+            foreach ($sources as $path => $value) {
+                $translation = $page->translation($lang, $path);
+                $states[$lang][$path] = match (true) {
+                    !$translation instanceof \stdClass => 'missing',
+                    ($translation->source ?? null) === self::source($value) => 'current',
+                    default => 'stale',
+                };
+            }
+        }
+
+        return $states;
+    }
+
+    /**
+     * The non-empty source values of translatable Fields at and below $path, by Translation path.
+     *
+     * @return \Generator<string, mixed>
+     */
+    private static function sources(Field $field, string $path, mixed $value, Site $site): \Generator
+    {
+        if ($value === null) {
+            return;
+        }
+        if (!$field instanceof Sections && !$field instanceof Items) {
+            if ($field->isTranslatable()) {
+                yield $path => $value;
+            }
+
+            return;
+        }
+        foreach (is_array($value) ? $value : [] as $item) {
+            if (!$item instanceof \stdClass || !is_string($item->id ?? null) || !($item->fields ?? null) instanceof \stdClass) {
+                continue;
+            }
+            try {
+                $owner = $field instanceof Items ? $field : $site->sectionType(is_string($item->type ?? null) ? $item->type : '');
+            } catch (SchemaError) {
+                continue;
+            }
+            foreach (get_object_vars($item->fields) as $name => $inner) {
+                $innerField = $owner->field((string) $name);
+                if ($innerField !== null) {
+                    yield from self::sources($innerField, "$path/$item->id/$name", $inner, $site);
+                }
+            }
+        }
+    }
+
     /** The hash of the source value a Translation path names, or `null` when it names no translatable Field. */
     public static function sourceOf(string $path, Page $page, Template $template, Site $site): ?string
     {

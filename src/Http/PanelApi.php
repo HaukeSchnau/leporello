@@ -15,6 +15,8 @@ use Leporello\Json;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
 use Leporello\Users\Accounts;
+use Leporello\Users\AssistantToken;
+use Leporello\Users\AssistantTokens;
 use Leporello\Users\Session;
 use Leporello\Users\Sessions;
 use Leporello\Users\Throttle;
@@ -56,13 +58,28 @@ final readonly class PanelApi
         if ($page !== null && !Ids::isPage($page)) {
             return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
         }
+        $account = $parts[0] === 'accounts' ? $parts[1] ?? null : null;
+        if ($account !== null && !Ids::isAccount($account)) {
+            return self::json(400, ['error' => 'Das ist keine Konto-ID.']);
+        }
+        $token = $account !== null && ($parts[2] ?? null) === 'tokens' ? $parts[3] ?? null : null;
+        if ($token !== null && !Ids::isToken($token)) {
+            return self::json(400, ['error' => 'Das ist keine Token-ID.']);
+        }
         if ($request->method === 'OPTIONS') {
             // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
             return [204, '', ['Cache-Control' => 'no-store']];
         }
         $read = fn (\Closure $then): array => $this->withSession($request, write: false, then: $then);
         $write = fn (\Closure $then): array => $this->withSession($request, write: true, then: $then);
-        $at = [$request->method, $page === null ? $route : implode('/', ['pages', '{page}', ...array_slice($parts, 2)])];
+        $shape = $parts;
+        if ($page !== null || $account !== null) {
+            $shape[1] = $page === null ? '{account}' : '{page}';
+        }
+        if ($token !== null) {
+            $shape[3] = '{token}';
+        }
+        $at = [$request->method, implode('/', $shape)];
 
         return match ($at) {
             ['POST', 'login'] => $this->logIn($request),
@@ -73,8 +90,78 @@ final readonly class PanelApi
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
+            ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
+            ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
+            ['DELETE', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->revokeToken($caller, (string) $account, (string) $token)),
             default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function tokens(Account $caller, string $accountId): array
+    {
+        $owner = $this->tokenOwner($caller, $accountId);
+        if (!$owner instanceof Account) {
+            return $owner;
+        }
+        $tokens = AssistantTokens::of($this->site);
+
+        return self::json(200, ['tokens' => array_map(static fn (AssistantToken $token): array => $token->toJson($tokens->lastUsedAt($token)), $tokens->ofAccount($owner->id))]);
+    }
+
+    /**
+     * Creates an Assistant token from `{name, publish?}`. The answer is the only place the token ever appears.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createToken(Request $request, Account $caller, string $accountId): array
+    {
+        $owner = $this->tokenOwner($caller, $accountId);
+        if (!$owner instanceof Account) {
+            return $owner;
+        }
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $name = $input->name ?? null;
+        $publish = $input->publish ?? false;
+        if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 80 || !is_bool($publish)) {
+            return self::json(400, ['error' => 'Ein Token braucht einen Namen mit bis zu 80 Zeichen, und publish ist true oder false.']);
+        }
+        [$secret, $token] = AssistantTokens::of($this->site)->create($owner, trim($name), $publish);
+
+        return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function revokeToken(Account $caller, string $accountId, string $id): array
+    {
+        $owner = $this->tokenOwner($caller, $accountId);
+        if (!$owner instanceof Account) {
+            return $owner;
+        }
+        $tokens = AssistantTokens::of($this->site);
+        $token = $tokens->revoke($owner->id, $id);
+
+        return $token === null
+            ? self::json(404, ['error' => 'Dieses Token gibt es nicht.'])
+            : self::json(200, ['token' => $token->toJson($tokens->lastUsedAt($token))]);
+    }
+
+    /**
+     * The account whose tokens the caller manages: an admin manages everyone's, anyone else only their own.
+     *
+     * @return Account|array{int, string, array<string, string>} the account, or the answer that refuses
+     */
+    private function tokenOwner(Account $caller, string $accountId): Account|array
+    {
+        // Before the lookup, so an editor cannot tell which account IDs exist.
+        if ($caller->role !== 'admin' && $caller->id !== $accountId) {
+            return self::json(403, ['error' => 'Du verwaltest nur deine eigenen Tokens.']);
+        }
+
+        return Accounts::of($this->site)->find($accountId) ?? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -261,7 +348,7 @@ final readonly class PanelApi
         return [
             'Access-Control-Allow-Origin' => $origin,
             'Access-Control-Allow-Credentials' => 'true',
-            'Access-Control-Allow-Methods' => 'GET, POST, PUT',
+            'Access-Control-Allow-Methods' => 'GET, POST, PUT, DELETE',
             'Access-Control-Allow-Headers' => 'Content-Type, X-Leporello-Csrf',
             'Vary' => 'Origin',
         ];

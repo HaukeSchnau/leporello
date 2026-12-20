@@ -2,3 +2,4 @@
 /.devenv/
 /.phpunit.cache/
 /result*
+/tests/mcp-clients/node_modules/
