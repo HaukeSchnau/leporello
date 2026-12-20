@@ -63,8 +63,11 @@ final class Front
         if ($path === '/sitemap.xml') {
             return [200, $renderer->sitemap(), ['Content-Type' => 'application/xml; charset=utf-8']];
         }
-        if (!str_ends_with($path, '/') && $renderer->has("$path/")) {
-            return [301, self::statusPage('Moved Permanently'), ['Location' => $withQuery("$path/")]];
+        if (!str_ends_with($path, '/')) {
+            // Straight to where the slash path leads, so an old URL without its slash is one hop too.
+            return $renderer->has("$path/")
+                ? self::redirected([301, "$path/"], $withQuery)
+                : self::redirected($renderer->redirect("$path/"), $withQuery);
         }
 
         if ($cache !== null && self::isAnonymousGet($query)) {
@@ -89,10 +92,25 @@ final class Front
         if ($html !== null) {
             return [200, $html, []];
         }
-        // Found, not Moved Permanently: the Translation may come, and browsers keep a 301 for good.
-        $location = $renderer->redirect($path);
+        return self::redirected($renderer->redirect($path), $withQuery);
+    }
 
-        return $location === null ? [404, self::statusPage('Not Found'), []] : [302, self::statusPage('Found'), ['Location' => $withQuery($location)]];
+    /**
+     * @param array{int, ?string}|null $redirect status and `Location`, or null for none
+     * @param \Closure(string): string $withQuery
+     * @return array{int, string, array<string, string>}
+     */
+    private static function redirected(?array $redirect, \Closure $withQuery): array
+    {
+        [$status, $location] = $redirect ?? [404, null];
+        $reason = match ($status) {
+            301 => 'Moved Permanently',
+            302 => 'Found',
+            410 => 'Gone',
+            default => 'Not Found',
+        };
+
+        return [$status, self::statusPage($reason), $location === null ? [] : ['Location' => $withQuery($location)]];
     }
 
     /** The request's host name in lower case, without its port. */
