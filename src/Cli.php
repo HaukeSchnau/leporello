@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Changes\Adopt;
+use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Schema\SchemaError;
@@ -18,7 +20,9 @@ final class Cli
         Usage: leporello <command>
 
           build          write the Schema dump to build/schema.json
+          check          report problems in the Site, such as hand edits the log does not know
           publish <id>   Publish the pending Change set <id>
+          adopt          record hand edits to page.json as a Change set by sync
           --version      print the version
 
         TXT;
@@ -35,6 +39,8 @@ final class Cli
             [$exitCode, $output] = match (true) {
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site),
+                $arguments === ['check'] => self::check($site),
+                $arguments === ['adopt'] => self::adopt($site),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
                 default => throw new UsageError(),
@@ -64,6 +70,26 @@ final class Cli
         file_put_contents("$site/build/schema.json", $dump);
 
         return [0, ['schema' => 'build/schema.json']];
+    }
+
+    /**
+     * Each kind of problem under its own key. The command fails when any list is non-empty.
+     *
+     * @return array{int, array<string, list<mixed>>}
+     */
+    private static function check(string $site): array
+    {
+        $problems = [
+            'drift' => (new Drift("$site/content", self::schema($site)->sourceLanguage()))->find(),
+        ];
+
+        return [array_filter($problems) === [] ? 0 : 1, $problems];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function adopt(string $site): array
+    {
+        return [0, (new Adopt("$site/content", self::schema($site)->sourceLanguage()))()];
     }
 
     /** @return array{int, array<string, mixed>} */
