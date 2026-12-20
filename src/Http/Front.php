@@ -53,12 +53,21 @@ final class Front
         }
         $cache = HtmlCache::of($site);
         $lock = SiteLock::configured("$site->content/.changes");
+        $zone = $cache?->zoneLearnedFrom(self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME'));
+        if ($cache !== null && $zone !== null) {
+            // Rare: once when the zone is first learned, and when the host's zone changes.
+            $lock->hold(static fn () => $cache->storeApacheZone($zone));
+        }
+        $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
+        $path = is_string($path) && $path !== '' ? $path : '/';
+        if ($cache !== null && $path === Tick::PATH) {
+            // Before the wake-up below, so a refused tick does nothing.
+            return (new Tick($site, $cache))->answer(self::server('REQUEST_METHOD'), self::server('QUERY_STRING'));
+        }
         if ($cache?->wakeUpHasPassed() === true) {
             // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
             Publish::of($site, $site->schema())->due();
         }
-        $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
-        $path = is_string($path) && $path !== '' ? $path : '/';
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path));
         }
