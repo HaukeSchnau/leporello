@@ -23,6 +23,16 @@ nix flake check      # everything CI runs
 nix run .#generate-stemmers   # after a Snowball update: regenerate the stemmers in src/ and js/
 ```
 
+The panel is React and Effect in `panel/`. Vite builds it into `panel/dist/`, which the Site serves at `/panel/`; a host never runs Node.
+
+```sh
+cd panel
+pnpm install
+pnpm run build       # the bundle in panel/dist/
+pnpm run test        # unit tests
+nix build .#checks.$(nix eval --impure --raw --expr builtins.currentSystem).panel-browser   # the panel in Chromium against a fixture Site
+```
+
 ## Licence
 
 [FSL-1.1-ALv2](LICENSE), the Functional Source License with Apache 2.0 as the future licence. You may use, change and redistribute Leporello for any purpose other than a competing product or service. Each release becomes available under the Apache License 2.0 two years after it is published.

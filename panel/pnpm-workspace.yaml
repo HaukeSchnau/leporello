@@ -1,0 +1,2 @@
+# A release installs only once it is a day old.
+minimumReleaseAge: 1440

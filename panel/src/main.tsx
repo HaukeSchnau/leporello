@@ -1,0 +1,22 @@
+import "@fontsource-variable/instrument-sans/index.css"
+import "./styles.css"
+import { RegistryContext, scheduleTask } from "@effect/atom-react"
+import * as AtomRegistry from "effect/reactivity/AtomRegistry"
+import { StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+import { App } from "./App.tsx"
+import { Panel } from "./Panel.ts"
+
+// One registry for the whole panel. The autosave runs outside React and reads and writes it too.
+const registry = AtomRegistry.make({ scheduleTask })
+void Panel.boot(registry)
+
+const root = document.getElementById("root")
+if (root === null) throw new Error("index.html has no #root")
+createRoot(root).render(
+  <StrictMode>
+    <RegistryContext.Provider value={registry}>
+      <App />
+    </RegistryContext.Provider>
+  </StrictMode>,
+)
