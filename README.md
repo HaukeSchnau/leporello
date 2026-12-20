@@ -1,0 +1,27 @@
+# Leporello
+
+Leporello is a flat-file PHP CMS for small-business websites. It keeps the schema in code, serves static HTML from a cache in front of PHP, and treats every edit, from a person, an AI assistant or a schedule, as a change set that can be previewed, published, scheduled and reverted. It runs on plain shared PHP webspace: no Node, no database, and no SSH or cron on the host.
+
+## Status
+
+Pre-alpha. Phase 0 of the [v1 spec](docs/spec.md) is in place: the Composer package `leporello/cms`, its checks and CI. There are no product features yet, and nothing is released on Packagist. The name may still change before the first release.
+
+- [v1 spec](docs/spec.md): what v1 builds, phase by phase, and every decision behind it.
+- [Glossary](docs/GLOSSARY.md): the domain terms the code and docs use.
+
+## Development
+
+Leporello needs PHP 8.3 or newer and Composer. [Nix](https://nixos.org) gives you both:
+
+```sh
+nix develop          # PHP 8.3 and Composer
+composer install
+bin/leporello --version
+vendor/bin/phpunit
+vendor/bin/phpstan analyse
+nix flake check      # everything CI runs
+```
+
+## Licence
+
+[FSL-1.1-ALv2](LICENSE), the Functional Source License with Apache 2.0 as the future licence. You may use, change and redistribute Leporello for any purpose other than a competing product or service. Each release becomes available under the Apache License 2.0 two years after it is published.

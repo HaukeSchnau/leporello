@@ -1,0 +1,929 @@
+# Leporello v1 spec
+
+Leporello is a flat-file PHP CMS for small-business websites. It replaces Kirby on Hauke's client Sites and is built in public under FSL-1.1-ALv2. This spec covers plan phases 0 to 7. Every decision traces to a closed ticket on the wayfinder map "Leporello: wayfinder map to a v1 spec", to `decisions.md`, or to a research doc, prototype or spike under `notes/`. Terms follow `GLOSSARY.md`.
+
+## Problem Statement
+
+Hauke builds and runs websites for small businesses on Kirby. Kirby works, but it does not do the things his clients and his agents now need:
+
+- **Drift.** Blueprints, templates and Content drift apart. The IGS site needed a 193-line checker to catch it.
+- **Editing.** Clients find a form-only panel abstract. They want to change a page where they see it, compose pages from the Site's own Sections, and not break the design.
+- **AI.** Clients already use Claude or ChatGPT. Today their Assistant cannot touch the Site, and Hauke does not want to pay for or own an LLM contract.
+- **Time.** Christmas opening hours, events that expire and English pages that fall behind German ones all need a person to remember them.
+- **Hosting.** Clients rent cheap German PHP webspace: no Node, no database, often no SSH or cron, and 128 MB per script. A CMS that needs more does not reach them.
+- **Being the vendor.** Every client Site depends on Hauke for security fixes and updates for years. That only works if updates, deploys and backups are one command each and cannot corrupt Content.
+
+## Solution
+
+Leporello is static-first PHP with the Schema in code. Five core parts carry everything:
+
+1. **Schema in code.** Each Site declares its Templates, Section types, Variants, Tones, Embeds and Fields with fluent PHP builders. A JSON dump of the Schema feeds the panel, validation, the MCP server and typed template classes. `leporello check` gives agents a fast feedback loop.
+2. **Change sets.** Every edit, from a person, an Assistant, a schedule or a migration, is a Change set of Field changes with `before` and `after` values. Drafts, scheduling, self-reverting changes, Proposals, review, undo, conflict detection and stale Translations all run through it.
+3. **A field-aware renderer.** Plain PHP templates with self-escaping values and tag helpers. Rich text is stored as ProseMirror JSON and rendered from its schema, never from stored HTML.
+4. **Static output.** An HTML cache in front of PHP serves visitors without running PHP. `.htaccess` wakes PHP when a scheduled change is due. Export writes the whole Site for static hosts.
+5. **The Fleet** comes after v1. Until then, Calder CI and the CLI handle releases, deploys and backups.
+
+Clients edit in one panel with three Surfaces: Formular, Auf der Seite and Abschnitte. Their own Assistant connects through the Site's MCP server and creates Proposals that a person reviews in the same panel. Visitors get fast static pages in German and English with search and contact forms.
+
+### Phase map
+
+Each phase ends in a proof. Phases 3 and 4 change how editing feels, so each waits for Hauke's review before later work builds on it.
+
+| Phase | Builds these modules | Proof | Depends on |
+|---|---|---|---|
+| 0 Ground truth | Repository and licence, Composer skeleton, Calder CI, AGENTS.md | CI is green on an empty package. | |
+| 1 Content core | Schema, Content and page.json, Change log and Publish, Translations (data side), CLI (`check`, `schema:diff`, `build` for the dump and classes, `publish`, `adopt`) | Write then read gives byte-identical files. Apply then revert restores identical files. A conflicting edit is rejected. Crash and concurrency tests converge. | 0 |
+| 2 Renderer | Templates and rendering, HTML cache and wake-up, language routing, media storage and the image pipeline (server side), site design build, starter site, Export, doctor check | The starter renders at 1440 and 390 px. A cached page is served without `index.php` (access log). The Export works on a plain static host. The wake-up switches on the deadline second. | 1 |
+| 3 Panel v1 | Users and login, panel JSON API, panel shell with Formular and Abschnitte, uploads with browser downscale, editing Change set and undo, preview links, Publish and Rückgängig, media library | A non-technical person edits and publishes a page on a real shared host while Hauke watches. Waits for Hauke's review. | 1, 2 |
+| 4 Auf der Seite | On-page editing, inserting and moving Sections from the Kit, switching Variants and Tones, the anchored card on phones | The same person repeats the edit on a phone. Waits for Hauke's review. | 3 |
+| 5 Ship | Release tags with the prebuilt panel, pointer-file deploy, preflight and migrate endpoints, content migrations, snapshot endpoint, restic backups, `pull`, `rollback` | One command updates the core on two hosts, and client edits on both survive. | 2 (runs alongside 3 and 4) |
+| 6 v1 features | Translation editing and stale marking in the panel, forms, news and events with Dated Content, scheduling UI, search with PDFs | Each feature is driven in the browser on the starter Site. Christmas hours switch on and revert on their dates under a simulated clock. | 2, 3 |
+| 7 Assistants | MCP server, Assistant tokens, OAuth with CIMD, Proposal review flow | A Claude custom connector and a ChatGPT connector each create an event through OAuth. Each shows up as a Proposal, and the client accepts it. | 1, 3 |
+| After v1 | First client live, then the Fleet and the rest of Out of Scope | The client edits the live Site without asking Hauke. | |
+
+## User Stories
+
+### Clients editing their Site
+
+1. As a client, I want to log in with my password, so that I can edit my Site from any browser.
+2. As a client, I want to add a passkey, so that I can log in without typing a password.
+3. As a client, I want to reset a forgotten password by mail, so that I am never locked out.
+4. As a client, I want to edit a page in a form generated from the Site's Schema, so that I only see the Fields that page has.
+5. As a client, I want to click a text on the page itself and edit it there, so that I change what I see.
+6. As a client, I want an outline of the page's Sections beside it, so that I can jump to any part of a long page.
+7. As a client, I want selecting something on the page to select it in the fields card and the outline, and the other way round, so that the three Surfaces feel like one tool.
+8. As a client, I want to add a Section from the Kit, so that I can build a new part of a page without breaking the design.
+9. As a client, I want to move, remove and duplicate Sections, so that I can rearrange a page.
+10. As a client, I want to switch a Section's Variant and Tone from a fixed list with swatches, so that I can vary the look while staying on brand.
+11. As a client, I want to write rich text with only the headings, lists and marks the Field allows, so that pages stay consistent.
+12. As a client, I want to place an image, notice, button or download inside rich text, so that long articles read like a document.
+13. As a client, I want to see "n Änderungen" before I publish, so that I know what will go live.
+14. As a client, I want one undo history across all Surfaces, so that undo always reverts my last action.
+15. As a client, I want my unpublished edits saved on the server, so that I can close the tab or switch from phone to laptop without losing them.
+16. As a client, I want to publish my edits in one step, so that the live Site changes when I decide.
+17. As a client, I want to undo a published change with "Rückgängig", so that a mistake is quickly fixed.
+18. As a client, I want "Rückgängig" to show a conflict instead of overwriting a colleague's later edit, so that nobody's work is lost.
+19. As a client, I want to resolve a conflict per Field by keeping theirs or keeping mine, so that I decide what wins.
+20. As a client, I want to schedule a change with a start time and an optional end time, so that Christmas hours switch on and back by themselves.
+21. As a client, I want to be told when a scheduled change could not go live because someone changed the same Field, so that I can fix it before the date.
+22. As a client, I want to share a preview link of my unpublished changes, so that my boss can see them before they go live.
+23. As a client, I want to revoke a preview link, so that I control who sees unfinished work.
+24. As a client, I want to edit the page on my phone with the fields card opening under the Section I tapped, so that editing works on a small screen.
+25. As a client, I want to upload a photo straight from my phone, so that I do not have to resize it first.
+26. As a client, I want uploads to be stripped of location data, so that I do not leak where I live.
+27. As a client, I want a media library with every file and where it is used, so that I can reuse images and clean up.
+28. As a client, I want alt text, captions, titles and credits on each file, translatable like any Field, so that images are accessible in both languages.
+29. As a client, I want the panel to stop me deleting a file that a page still uses, and list those pages, so that no page shows a broken image.
+30. As a client, I want deleting a page to offer to delete the files only it used, so that the library stays tidy.
+31. As a client, I want to replace an image and still be able to bring the old one back, so that replacing is safe.
+32. As a client, I want to see which English texts are stale or missing, so that I know what to translate.
+33. As a client, I want an English slug for each page, so that English URLs read naturally.
+34. As a client, I want an old URL to redirect after I change a slug, so that links and search results keep working.
+35. As a client, I want to read form submissions in the panel for 30 days, so that a lost mail is not a lost customer.
+36. As a client, I want to change how long submissions are kept, so that I can match my privacy statement.
+37. As a client, I want to create events and news that leave "upcoming" lists by themselves, so that the Site never shows past events as upcoming.
+38. As a client, I want my Assistant's Proposals in the same review flow as my own edits, with before and after, so that I accept or reject them with confidence.
+39. As a client, I want accepting a Proposal to apply exactly what I reviewed, so that the Assistant cannot change it behind my back.
+40. As a client, I want to reject a Proposal with a reason, so that my Assistant learns what I want.
+41. As a client, I want to see the doctor check's warnings in the panel, such as the largest image my host can process, so that I understand my host's limits.
+
+### Assistants proposing changes
+
+42. As a client, I want to connect Claude or ChatGPT to my Site with a normal login and consent screen, so that I use the assistant I already pay for.
+43. As a client, I want my Assistant to propose and never publish unless I allow it per token, so that nothing goes live without me.
+44. As a client, I want to revoke an Assistant token, so that I can cut off an assistant at once.
+45. As an Assistant, I want to read the Site's pages, Templates, Section types and my open Proposals in one call, so that I know where to start.
+46. As an Assistant, I want each Field's path, label, rules, value and translation state, so that I propose valid changes.
+47. As an Assistant, I want to search the Site's Content in all languages, so that I find what the person means.
+48. As an Assistant, I want to write rich text as Markdown, so that I do not have to produce ProseMirror JSON.
+49. As an Assistant, I want every validation problem in one list with its path, so that I fix them all in one retry.
+50. As an Assistant, I want to create a page, add, move or remove Sections, and set Fields in one Proposal, so that one request is one reviewable unit.
+51. As an Assistant, I want to schedule a Proposal with a start and end time, so that "Weihnachtsöffnungszeiten" work through me too.
+52. As an Assistant, I want a review link and a ready German sentence in the result, so that I can hand the person the next step.
+53. As an Assistant, I want to ask whether my Proposal is live, conflicted or rejected and why, so that I can answer "ist das durch?".
+54. As an Assistant with a publish-enabled token, I want to publish my own Proposal, so that trusted routine edits go live without a click.
+55. As an Assistant, I want the same six tools on every Leporello Site, so that what works on one Site works on the next.
+
+### Agencies and agents building Sites
+
+56. As Hauke, I want to start a client Site from a starter Site with ten Section types, templates, fonts and an AGENTS.md, so that every Site begins from a working reference.
+57. As a coding agent, I want to declare the Schema with fluent PHP builders, so that my editor and PHPStan catch mistakes.
+58. As a coding agent, I want `leporello check` to build the dump, check the Schema's rules, run PHPStan, validate all Content and render every page, with output I can read, so that I know my change is sound in one run.
+59. As a coding agent, I want `leporello schema:diff` to show orphaned Fields, missing required values and Translations that would go stale, so that I see what a Schema change does to Content before I ship it.
+60. As a coding agent, I want typed template classes generated from the Schema, so that a typo in a template fails PHPStan.
+61. As a coding agent, I want the build to fail on a Variant with no styles, a selector outside its Section, a hard-coded colour or a Tone below WCAG AA, with a suggested fix, so that I cannot ship a broken design.
+62. As a coding agent, I want a Kit preview page with every Section type in every Variant and Tone, so that I can screenshot the design at 390 and 1440 px.
+63. As a coding agent, I want to declare a custom Field type as a value shape with validation and a render helper, so that a Site can hold data the core set lacks.
+64. As a coding agent, I want to ship a prebuilt editor module for a custom type, so that the panel edits it well without a rebuild.
+65. As a coding agent, I want to edit `page.json` by hand and record the drift with `leporello adopt`, so that history has no holes.
+66. As Hauke, I want to write a content migration with up, down and path rewriters, so that format changes are reversible.
+67. As Hauke, I want the core as the Composer package `leporello/cms` with the prebuilt panel inside each release, so that a Site never needs Node on the host.
+
+### Visitors
+
+68. As a visitor, I want pages served as static files, so that the Site is fast on cheap hosting.
+69. As a visitor, I want German at the root and English under `/en/`, so that I find my language.
+70. As an English visitor, I want an untranslated page to send me to the German one, and the English menu to list only translated pages, so that I never hit an empty page.
+71. As a visitor, I want responsive images in JPEG and WebP, so that pages load fast on my phone.
+72. As a visitor, I want search that handles German word forms, umlauts and ß, so that "Strasse" finds "Straße".
+73. As a visitor, I want each search hit to show the text around the match, highlighted, so that I pick the right result.
+74. As a visitor, I want PDFs found by their full text, so that I find the menu or the registration form.
+75. As a visitor, I want "no results" when nothing matches, rather than unrelated pages, so that I trust the search.
+76. As a visitor, I want to send a contact form without a captcha, so that contacting the business is easy.
+77. As a visitor, I want scheduled changes visible from the deadline second, so that I never see last week's hours.
+78. As a search engine, I want hreflang links and a sitemap of every live URL, so that both languages get indexed.
+
+### Operating the Site
+
+79. As Hauke, I want a deploy to upload code only and never touch Content, media or the Change log, so that client edits survive every update.
+80. As Hauke, I want a deploy to switch releases atomically, so that no visitor gets a mix of two versions.
+81. As Hauke, I want a preflight that dry-runs pending migrations before the switch, so that a broken migration stops the deploy.
+82. As Hauke, I want to roll back to the previous release with one command, including down-migrations, so that a bad release is cheap.
+83. As Hauke, I want nightly backups of Content into a restic repository, so that I can restore any Site.
+84. As Hauke, I want `leporello pull` to fetch a Site's Content and media, so that I develop against real Content.
+85. As Hauke, I want the doctor check to test the host's capabilities at install and in the panel, so that a missing capability degrades the Site instead of breaking it.
+86. As Hauke, I want Publish to survive a crash at any point and finish forward, so that cheap hosting cannot corrupt Content.
+87. As Hauke, I want concurrent editors and Assistants never to lose an update, so that two people can work at once.
+88. As Hauke, I want a GDPR erasure request handled with a recorded `redact`, so that history can drop personal data.
+89. As Hauke, I want security releases with a clear support window, so that clients and outside users know what to expect.
+90. As an outside developer, I want the source public under FSL-1.1-ALv2, so that I can read and run it, and each release becomes Apache 2.0 after two years.
+
+## Implementation Decisions
+
+### Repository, licence and distribution
+
+- **Repository:** public at `schnau/leporello` on the forge, mirrored to GitHub under HaukeSchnau. CI is Calder on the forge.
+- **Package:** `leporello/cms` on Packagist. The vendor name stays if the repo later moves to an org.
+- **Licence:** FSL-1.1-ALv2, chosen for the Apache 2.0 patent grant when a release converts.
+- **What stays out of the repo:** private infrastructure details such as hostnames, the Tailnet and secrets. Naming the forge is fine.
+- **Hosting target:** plain German PHP webspace, such as all-inkl, Strato and IONOS, and Hauke's own hosting. No Node, no database, and no SSH or cron required on the host. A Site that runs on webspace runs anywhere.
+- **PHP floor:** 8.3. The generated stemmers use typed class constants, and five of six surveyed hosts offer 8.3 or later.
+- **Name:** Leporello is free to rename until the first public Packagist release.
+
+### Layouts on disk
+
+These layouts are decisions. Everything else in this spec avoids file paths.
+
+**A client Site's repository** (starter Site, from fu-bfcbad29):
+
+```
+site/schema.php                 the Schema
+site/theme.css                  type, spacing, shape; no colours
+site/layout.php
+site/templates/                 one per Template
+site/sections/<type>.php        Section template
+site/sections/<type>.css        its styles, scoped to the Section
+site/sections/<type>.sample.json  sample Content for the Kit preview
+site/embeds/
+assets/fonts/                   self-hosted, no Google Fonts request
+content/                        Pages and the Change log
+media/                          the media library
+build/                          generated, not committed
+public/                         the Export, for static hosts only; never deployed to the webspace
+AGENTS.md
+```
+
+**Content** (from fu-0b8bc7b8, fu-cded4993 and the release design):
+
+```
+content/
+	home/page.json                  Pages sit where the URL tree puts them
+	termine/brotbackkurs/page.json
+	.changes/
+		lock                        flock target, never deleted
+		format.json                 the Site's content format
+		pending/                    Change sets that are not live
+			cs_<ULID>.json          editing, proposed, approved, conflicted or rejected
+			rv_<ULID>.json          scheduled revert of cs_<same ULID>
+			mg_<ULID>.json          migration plan before its commit (prefix list in Further Notes)
+		log/                        the Change log, append-only
+			0000/00000001.json      seq 1 to 999
+			0001/00001000.json      1,000 per bucket, named by seq alone
+		tmp/                        temp files for atomic writes; never Content
+media/
+	md_<ULID>/                      one folder per file
+		master or original PDF, derived srcset files, media.json, text.txt for PDFs
+```
+
+**The webspace** (from fu-06e341c6):
+
+```
+<docroot>/
+	index.php        stable shim, uploaded once
+	.htaccess        written by Leporello; default-deny, cache rule, wake-up
+	pointers/        empty files; the highest name is the live release
+	releases/<id>/   vendor/, site/, panel bundle, hashed CSS; the last 3 are kept
+	content/         never written by a deploy
+	media/           never written by a deploy
+	cache/           the live HTML cache: one index.html per path, served by the cache rule
+```
+
+Many cheap tiers cannot point the docroot into a subfolder, so `content/` sits next to the docroot and `.htaccess` denies it.
+
+### Schema
+
+- **Written with fluent builders** (direction A of the schema prototype). The JSON dump is the contract between the Schema, the panel and MCP, so how a Site writes its Schema can change later without touching either.
+- **The build writes typed PHP template classes** from the dump. In the prototype, PHPStan caught 3 of 3 planted template mistakes with A, 2 with attributes and 0 with arrays.
+- **A page body is a stack of Sections** from the Kit. "Block" is not a concept. A text Section's rich text flows like a document and holds Embeds. The IGS site needs 226 Sections instead of 1,127 blocks.
+- **New Section types come on request.** Agents write them as PRs that Hauke reviews. There is no generic page builder.
+- **Embeds** are rich-text nodes declared in the Schema: images, notices, buttons and downloads. They have Fields but no Variant or Tone.
+- **Core Field types:** text (with `maxLength`, `multiline`), richtext (allowed `nodes`, `marks`, `headingLevels`, `maxLength`), image, link, date (`withTime`), time, number (`decimals`, `unit`), select, toggle, tel, email, list (items with their own Fields) and sections (with `allow`). These are the types the prototype dump uses.
+- **Presets:** a configured Field under a name, reused across the Kit, written as a plain closure.
+- **Custom Field types:** a named value shape given as JSON Schema in the dump, plus PHP validation and a render helper. The panel edits it with a form generated from the value shape. A Site may add a prebuilt editor module that the panel loads at runtime without a rebuild. The starter Site ships one real custom type to prove the contract.
+- **Translations:** every text Field is translatable by default. A Field opts out.
+- **Stable IDs:** every Section, Embed and list item gets an ID at creation. Translations and Change-set paths address items by ID, never by position.
+- **Tones live in the Schema** with six colour roles: `bg`, `fg`, `muted`, `accent`, `onAccent` and `line`. Each Section type lists the Tones it accepts.
+- **Empty select:** stores `null`, as the chosen React seat of the bake-off did. PHP and the panel agree on it.
+
+The Schema shape, trimmed from the schema and design-authoring prototypes (Backstube Möwe). The prototype marked Fields with `->translatable()`; under the decision, text Fields are translatable by default, so the snippet leaves that call out.
+
+```php
+return Site::make()
+	->languages('de', 'en')
+	->tones(
+		Tone::make('hell', 'Hell')
+			->tokens(bg: '#fffaf1', fg: '#1e3a4c', muted: '#76665a', accent: '#b46029', onAccent: '#ffffff', line: '#e5d8c4'),
+		Tone::make('dunkel', 'Dunkel')
+			->tokens(bg: '#1e3a4c', fg: '#f4ead9', muted: '#b9c8d2', accent: '#e2a46b', onAccent: '#1e3a4c', line: '#3b566a'),
+	)
+	->kit(
+		SectionType::make('hero', 'Titelbild')->description('Begrüßung mit Bild und Knopf')
+			->variants(geteilt: 'Bild daneben', gross: 'Großes Bild', schlicht: 'Nur Text')
+			->tones('hell', 'dunkel')
+			->fields(
+				Text::make('titel', 'Überschrift')->required()->maxLength(70),
+				Image::make('bild', 'Bild'),
+				Text::make('alt', 'Alternativtext')->required(),
+				Link::make('ziel', 'Knopf führt zu'),
+			),
+		SectionType::make('text', 'Text')
+			->variants(normal: 'Normal', zentriert: 'Zentriert')
+			->tones('hell')
+			->fields(
+				RichText::make('text', 'Text')->required()
+					->marks('bold', 'italic', 'link')->nodes('paragraph', 'heading', 'bulletList')->headingLevels(2, 3),
+			),
+	)
+	->templates(
+		Template::make('termin', 'Termin')->fields(
+			Text::make('title', 'Titel')->required()->maxLength(70),
+			Date::make('start', 'Beginn')->required()->withTime(),
+			Select::make('kategorie', 'Kategorie')->options(kurs: 'Kurs', fest: 'Fest', markt: 'Markt'),
+			Toggle::make('ausgebucht', 'Ausgebucht'),
+			Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'faq'),
+		),
+	);
+```
+
+The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes` and `templates`. Each Field entry carries `name`, `type`, `label` and its rules.
+
+### Content and page.json
+
+- **`page.json` is the truth for current state.** One pretty-printed JSON file per Page, in a fixed key order, so write then read is byte-identical.
+- **Every `page.json` carries `format`.**
+- **Source language fields** live in `fields`. Other languages live in `translations.<lang>`, keyed by the same Field path the Change log uses. Each Translation stores `{ value, source }`, where `source` is a hash of the source-language value it was made from.
+- **A Stale translation** is one whose `source` no longer matches the hash of the current source value. A Site that adds English later needs no migration.
+- **Images and files** are referenced by media ID, never by path.
+
+```json
+{
+	"format": 2,
+	"id": "pg_01JFQ9BROT…",
+	"template": "termin",
+	"status": "published",
+	"fields": {
+		"title": "Brotbackkurs",
+		"start": "2027-02-14T10:00",
+		"teaser": { "type": "doc", "content": [ "…ProseMirror…" ] },
+		"inhalt": [
+			{ "id": "se_01JFQA…", "type": "bild", "variant": "breit", "tone": "hell",
+			  "fields": { "bild": "md_01JFQB…", "alt": "Hände kneten Teig" } }
+		]
+	},
+	"translations": {
+		"en": {
+			"title": { "value": "Bread baking class", "source": "…" },
+			"inhalt/se_01JFQA…/alt": { "value": "Hands kneading dough", "source": "…" }
+		}
+	}
+}
+```
+
+### Change sets and the Change log
+
+From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried into the spec.
+
+**Shape**
+
+- **IDs:** `cs_` plus a ULID. A scheduled revert is `rv_` plus the same ULID, so scheduling it twice writes the same file. A migration is `mg_` plus a ULID. Pages are `pg_` plus a ULID, Sections `se_` plus a ULID, as in the change-log and MCP designs.
+- **seq:** a positive integer assigned under the lock at Publish. It orders the log by go-live time and never restarts.
+- **A Field change** addresses one value by `page`, `field` (a path) and `lang`. With no `lang` or the source language it addresses `fields`. Any other language addresses `translations.<lang>`, and `before` and `after` hold the whole `{ value, source }` object.
+- **One Change set holds at most one Field change per (page, field, lang),** and none with `before` equal to `after`.
+- **Values compare as decoded JSON with strict equality.** Rich text and lists are one value per Field.
+
+**Field paths**
+
+| Path | Addresses |
+|---|---|
+| `title` | a top-level Field |
+| `inhalt/se_…/titel` | a Field inside a Section, by Section ID |
+| `inhalt/se_…/zeiten/<item ID>/tage` | a translatable Field inside a list item, by item ID (Translations only; the list itself is set as one value) |
+| `inhalt/$order` | the order of a sections Field, as a list of Section IDs. Adding or moving a Section then does not conflict with edits inside other Sections. |
+| `inhalt/se_…` | a whole Section. `before: null` adds it, `after: null` removes it. |
+| `inhalt/se_…/$variant`, `inhalt/se_…/$tone` | a Section's Variant or Tone |
+| `$page` | a whole Page. `before: null` creates it. |
+| `$path` | a Page's place in the URL tree, which moves it. Sketched in the change-log design, not spiked. |
+
+**A pending Change set**
+
+```json
+{
+	"id": "cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z",
+	"status": "approved",
+	"format": 2,
+	"author": "mcp:anna-claude",
+	"createdAt": "2027-12-18T09:12:00Z",
+	"approvedBy": "user:anna",
+	"publishAt": "2027-12-20T00:00:00Z",
+	"revertAt": "2028-01-02T00:00:00Z",
+	"note": "Weihnachtsöffnungszeiten",
+	"changes": [
+		{ "page": "pg_01JFQ9HOME…", "field": "hours", "lang": "de",
+		  "before": "Mo–Sa 7–18 Uhr", "after": "20.12.–1.1.: 8–12 Uhr" }
+	]
+}
+```
+
+- `status` is `editing`, `proposed`, `approved`, `conflicted` or `rejected`. A conflicted set also carries `conflicts: [{ page, field, now }]`. An editing set carries a `rev` counter. A rejected set carries who rejected it and an optional reason.
+- `author` is `user:<name>`, `mcp:<token>`, `schedule`, `sync` (from `adopt`) or `system:migrate`.
+
+**A log entry** has the same changes plus `seq` and `appliedAt`, and no `status`. It never changes after it is written. "Reverted" is not stored: a later entry with `reverts: <id>` is what reverted it.
+
+**Lifecycle**
+
+- `editing` → live on Publish, or → `approved` when scheduled.
+- `proposed` → `approved` on accept, or → `rejected` on reject.
+- `approved` → live at `publishAt` when every `before` matches, else → `conflicted`.
+- `conflicted` → `approved` after a person resolves each Field and re-approves.
+- A rejected Proposal keeps its record for 30 days, then pruning deletes it.
+
+**Publish**, one function for the panel button, accepting a Proposal, the scheduler and the wake-up:
+
+1. Take the Site lock.
+2. Recover: if the head log entry's pending file still exists, finish steps 7 to 9 for it.
+3. Read the pending file. If it is gone, answer `already` when its ID is in the log and `missing` otherwise.
+4. Check every `before` against the current `page.json`. On any mismatch, write `conflicted` with the list and stop. Nothing applies.
+5. Write the entry with seq = head + 1 to the temp folder and `fsync` it.
+6. Commit with an exclusive `link()` to the seq file. The link fails if the seq exists. From here the Change set is live.
+7. Apply each Page idempotently: a Field equal to `after` is done, a Field equal to `before` gets `after`. Write by temp file, `fsync` and `rename`.
+8. If the entry has `revertAt`, write the `rv_` set unless it exists or is in the log.
+9. Delete the pending file. This is the "finished" marker.
+10. Release the lock.
+
+**Locking and writes**
+
+- One `flock` per Site. Where the doctor check finds `flock` does not exclude, a `mkdir` lock with a lease that outlasts the slowest Publish.
+- Readers never lock. Creating a fresh pending file needs no lock. Updating an existing pending file, Publish, accept and reject take the lock.
+- Every write goes through a temp file and `rename`, or `link` for the commit, with `fsync` before each. If a host disables `link()`, the fallback is `fopen` with mode `x`, and recovery deletes a head entry that does not parse.
+- Any lock holder deletes temp files older than a day.
+
+**Rules**
+
+- **A Proposal never touches live Content.** Accept sends the hash of the Proposal the person saw, and the server refuses if the Assistant revised it since.
+- **Scheduled Change sets are checked twice:** at approval, so the panel warns at once, and at `publishAt`. A set that partly conflicts is all or nothing, and the editor is told.
+- **`revertAt` becomes a real Change set at Publish:** the inverse, approved, with `publishAt = revertAt`. Cancelling the scheduled revert deletes the `rv_` set.
+- **Hand edits to `page.json` are allowed.** `leporello check` reports drift: for each Field, the newest log entry that touched it must have `after` equal to the current value. `leporello adopt` records drift as a Change set by `sync`.
+- **Retention:** full history on the Site. A recorded `redact` rewrites matching values in old entries for GDPR erasure. It is the only exception to immutability, and it records that it ran.
+- **Pruning** deletes whole buckets from the oldest end and never the head bucket.
+
+**Invariants** (from the design doc; tests assert them):
+
+1. `page.json`, pending files and log entries are replaced only by `rename` or created by `link`.
+2. Every write to `page.json`, the log and an existing pending file happens under the Site lock.
+3. The log is append-only, and seq is contiguous from the oldest kept entry to the head.
+4. A Change set is live exactly when its seq file exists.
+5. After recovery, an ID is in `pending/` or in the log, never both.
+6. At most one Change set is ever half-applied: the head.
+7. Applying a Field change is idempotent.
+8. A Change set goes live only if every `before` matches.
+9. Forward replay from any kept seq reproduces `page.json`. Backward replay with `before` reproduces the state at that seq.
+10. Only Publish writes `page.json`. Anything else shows as a conflict or as drift.
+11. Nothing in the temp folder is Content.
+12. At most one Field change per (page, field, lang), and none with `before` equal to `after`.
+
+### Translations
+
+- **German at the source,** English as Translations, per fu-1a6b7373 and Round 3.
+- **The stale-translation bug from the MCP spike must not ship.** When one Change set changes a source Field and its Translation together, the Translation's `source` is the hash of the source value that Change set publishes, not the old one.
+- **Translatable Fields inside list items** are addressed by item ID.
+- **`schema:diff`** lists the Translations a Schema change would make stale.
+
+### Templates and rendering
+
+- **Plain PHP templates** with self-escaping Field values. Helpers such as `$page->bild->img()` emit whole tags.
+- **Typed template classes** come from the Schema build, and `check` runs PHPStan on templates.
+- **Rich text** renders from ProseMirror JSON through a schema-to-HTML function with fixed node and mark types, escaped text, and link schemes limited to `http`, `https` and `mailto`. Stored HTML is never rendered. Invalid UTF-8 is rejected on input.
+- **Link Fields** check their URL scheme on save.
+- **Content is data.** No template or expression language reads Content, and no function or method name comes from a request or stored data.
+- **Field-aware values** know which Field they came from. Auf der Seite uses this to tag each element with its Field.
+- **Templates read the clock only through Leporello's date helpers,** so every time boundary they depend on is known at render time (Dated Content).
+- **Re-rendering after Publish** is driven by "rendered at seq < head", so it converges after a crash.
+
+### HTML cache and wake-up
+
+- **Visitors get cached HTML** without PHP. PHP runs on a miss, for the panel, for form posts and for the API.
+- **Cache only anonymous, cookie-free GET responses without a query string,** keyed by an allowlisted host and path. Refuse unknown hosts. Never cache a page that carries form input or a preview.
+- **HTML is sent with `Cache-Control: no-cache`,** so a browser revalidation cannot keep a stale page past a deadline.
+- **Leporello owns `.htaccess`** and rewrites it from a template by temp file and `rename`, under the Site lock.
+
+**What applies a due Change set**, in priority order (fu-23137d5b):
+
+1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the `%{TIME}` line is left out.
+2. **A due check on every PHP request** (panel, form post, cache miss). It compares a stored wake-up time with the clock. It is the only trigger on nginx.
+3. **Optional:** a ping at the wake-up time from a host cron URL. Later the Fleet takes this over.
+4. **Static CDN Exports:** CI or the Fleet runs a fresh Export at the wake-up time.
+
+The rule, from the schedule spike:
+
+```apache
+RewriteEngine On
+RewriteBase /
+RewriteCond %{REQUEST_METHOD} =GET
+RewriteCond %{QUERY_STRING} =""
+# wake-up at 2026-12-20 21:00:00 UTC, written in zone Europe/Berlin
+RewriteCond %{TIME} <20261220220000
+RewriteCond %{DOCUMENT_ROOT}/cache%{REQUEST_URI}index.html -f
+RewriteRule ^ cache%{REQUEST_URI}index.html [END]
+RewriteRule ^ index.php [END,E=LEP_TIME:%{TIME}]
+```
+
+- **Compare with `<`, never `-lt`.** mod_rewrite's `-lt` uses `atoi()`, which overflows on 14 digits, so the Site never wakes.
+- **Times are stored in UTC.** Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first.
+- **The `%{TIME}` string is written in Apache's own zone, by name.** Never PHP's `date.timezone`, never a fixed offset. A fixed offset goes live an hour late after the autumn change.
+- **PHP learns Apache's zone** from `LEP_TIME` on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result for Exports and CLI runs. If neither matches, the panel warns.
+- **Late arrivals block on the Site lock** until the render ends, then get the new page.
+
+**How late a change goes live:** on Apache, at the first visit after the deadline. On nginx, at the first PHP request after it. With a ping, within a minute.
+
+### Language routing
+
+From fu-1a6b7373:
+
+- **Paths:** German at the root, English under `/en/`. Example: `/termine/brotbackkurs` and `/en/events/bread-class`.
+- **Slugs:** translated, stored in the translations block like any other Field.
+- **Missing Translation:** `/en/…` redirects to the German page. The English menu lists only translated pages.
+- **Slug changes:** the old URL gets a 301 automatically, built from the Change log.
+- **Search engines:** hreflang only between pages that exist in both languages. The sitemap lists every live URL.
+- **Static Export:** redirects are written as `.htaccess` rules, with a meta-refresh fallback for hosts without `.htaccess`.
+
+### Media library
+
+From fu-cded4993:
+
+- **One library.** Every uploaded file gets `md_` plus a ULID at upload and its own folder holding the master (or the original PDF), the derived srcset files, a `media.json` with metadata, and for PDFs the extracted search text.
+- **Metadata:** alt text, caption, title and credit are Fields of the file, translatable like any other. Required alt text is enforced where the Schema says so. Metadata edits are ordinary Change sets that address the file by its ID.
+- **References:** Content points at a file by its ID. Moving or renaming Pages never breaks an image. The library shows where each file is used, from a rebuildable index.
+- **Deleting:** a referenced file cannot be deleted until every reference is removed, and the panel lists them. Deleting a Page offers to delete the files only it used.
+- **History:** an upload or deletion is a Change set on the file record. Bytes are immutable: replacing a file creates a new version under the same ID, and the old bytes stay until history is pruned. `redact` purges bytes for GDPR erasure.
+- **Security:** the server chooses file names, sniffs the real type and allows only an allowlist of extensions. No SVG in v1. The media folder serves only allowlisted static types, never runs PHP, and sends `X-Content-Type-Options: nosniff`. Non-images go out with `Content-Disposition: attachment`.
+
+### Image pipeline
+
+From fu-305d6f34:
+
+- **Master:** 3200 px on the long edge. The browser shrinks each photo before upload, fixes EXIF orientation and converts to sRGB. The original is not kept.
+- **On the server, in the upload request, one image per request:**
+  1. Read the pixel size from the file header and refuse anything over the host's pixel budget before decoding. PHP's `memory_limit` cannot see GD or ImageMagick memory, so this check is the guard. The budget is `max_MP = (memory_limit_MB − 40) / 4.5`, counting a progressive JPEG at 1.4× its pixels.
+  2. Resize with GD first. Use Imagick when GD is missing or the image is over GD's budget, for example from the CLI or MCP, which skip the browser step. Imagick always gets the `jpeg:size` hint, applies `autoOrient()`, and runs its output through `stripImage()`.
+  3. Write widths 480, 960, 1600 and 2400, never wider than the master, as JPEG q82 and WebP q80. Skip WebP when `imagetypes()` lacks it. Serve them through `<picture>` and `srcset`.
+  4. Otherwise refuse with "image too large for this host, max N MP".
+- **Privacy:** EXIF and GPS are always stripped.
+- **No AVIF in v1.** It costs 4 to 5 times WebP's CPU, and its files were not smaller.
+- **No resizing on visitor requests.** Anonymous on-demand resizing is the Grav DoS class.
+- **Upload size:** at least 10 MB per request. The pixel budget is the real cap.
+
+### Site design
+
+From fu-bfcbad29 (direction C, Schema tokens):
+
+- **`leporello build`** writes the Schema dump, the typed classes and the tokens stylesheet, and bundles the CSS with hashed file names. CSS is built in CI, never on the host.
+- **Plain CSS** in the IGS style: one file next to each Section template, scoped to that Section. Selectors start with the Section type's class. Variants are styled through `[data-variant="…"]` and Tones through `[data-tone="…"]`, which set the six colour roles as custom properties.
+- **The build fails on:**
+  - any Tone colour pair below WCAG AA, with a suggested fix
+  - a Variant without styles, or styles for a Variant the Schema does not declare
+  - a selector that reaches outside its Section
+  - a hard-coded colour literal
+- **The panel reads each Tone's swatches** from the dump.
+- **Self-hosted fonts.** No request to Google Fonts.
+
+### Starter Site
+
+- **Backstube Möwe,** with the layout above and 10 Section types: hero, oeffnungszeiten, aktuelles, karte, kontakt, zitat, bildreihe, text, bild and faq. Templates include home and termin.
+- **A Kit preview page** renders every Section type in every Variant and Tone, for review and for agents' screenshots at 390 and 1440 px.
+- **The hero has a required alt text Field.**
+- **The crust colour is `#b46029`,** because `#b5602a` fails AA at 4.4955:1.
+- **One real custom Field type** proves the custom-type contract.
+- **AGENTS.md** tells agents how to work on the Site with `check` and `build`.
+
+### CLI
+
+- **One `leporello` command** with these subcommands, each with JSON output an agent can read:
+  - `check`: builds the dump and typed classes, checks the Schema's rules (unique names, existing Tones and Variants, valid presets), runs PHPStan on templates, validates every Page against the dump, renders every Page as a smoke test, and reports drift between `page.json` and the log.
+  - `build`: the Schema dump, typed classes, tokens stylesheet and CSS bundle, with the design checks.
+  - `schema:diff`: what a Schema change does to Content: orphaned Fields, missing required values and Translations that would go stale.
+  - `publish`: Publish a pending Change set.
+  - `export`: render every Page to static files, rebuild the search index, and write the next wake-up into the Export's manifest.
+  - `adopt`: record drift as a Change set by `sync`.
+  - `migrate`: run content format steps up or down.
+  - `redact`: rewrite matching values in old entries and purge media bytes for an erasure request.
+  - `preflight`, `rollback` and `pull`: see Releases and deploy.
+- **The first admin** is created from the CLI with a one-time setup secret.
+
+### Users, roles and login
+
+From fu-9b978ae6:
+
+- **Roles:** `admin` (the agency: users, settings, tokens), `editor` (the client: edits Content and publishes) and the Assistant token.
+- **Login:** a password, plus an optional passkey (WebAuthn). Admins must use a second factor: a passkey or TOTP. One 2FA gate, with no privilege before the second factor.
+- **Accounts:** files outside the web root, or in a directory the web root denies. Passwords are hashed with `password_hash`, Argon2id where available and bcrypt otherwise. Password length is capped before hashing. Every failure gets the same response and timing, with a dummy hash for unknown users. Identifiers are normalized before counting. No email or display name is ever used as a file name.
+- **Sessions:** own random-ID session files. The cookie is Secure, HttpOnly and SameSite=Lax. The ID rotates on login. Changing a password, disabling an account and logging out revoke sessions.
+- **CSRF:** a per-session token in a custom header on the JSON API.
+- **Throttling:** counters per account and per IP, kept in files. The client IP comes only from a trusted-proxy list that is empty by default.
+- **Password reset:** a single-use link that expires after 30 minutes, stored hashed. It is built from the configured base URL, never from the `Host` header, and sent over the form-mail SMTP.
+- **Tokens:** shown once, stored hashed, sent only in a header, revocable, with last-used tracking. No wildcard CORS. Every comparison uses `hash_equals`. The API never returns hashes, reset tokens or 2FA secrets.
+
+### Panel JSON API
+
+- **Validates every write against the Schema dump** on the server.
+- **Takes no path from the client.** Resources are identified by IDs and slugs that match one strict pattern. Paths are built from server-held IDs, then the real path is checked to sit under the data root.
+- **Sends CORS only for the panel's own origin.**
+- **Editing Change set:** each editor has one autosaved `editing` Change set on the server, with a `rev` counter. An autosave with an old `rev` is refused, and that tab reloads. It remembers the head seq it started from, so the panel re-checks only its own Fields when the head moves and warns before Publish.
+- **Accept** carries the hash of the Proposal the person reviewed.
+
+### Panel
+
+- **Stack:** React 19 + Effect. An Effect Schema is built at runtime from the Schema dump and decodes, validates and writes the ordered JSON. State lives in Effect atoms, one per Field path. dnd-kit handles drag, with keyboard sorting and screen-reader announcements.
+- **Rich text:** TipTap 3, storing ProseMirror JSON, generated per Field from its allowed nodes and marks. Restrict the Link mark to `href`. Add a paste rule so table cells don't run together. Use a link dialog, not `window.prompt`. Ship one editor.
+- **IDs** for new Sections and items are minted as ULIDs, never from `Math.random`.
+- **Shipped prebuilt** inside each package release. The host never runs Node.
+- **Three Surfaces of one screen:** Formular is the fields card, Auf der Seite is the page canvas, Abschnitte is the outline rail. Clients get all three.
+- **Layout (A + D docking):**
+  - On wide screens the outline rail is pinned, the page sits in the middle, and the fields card docks on the right as the inspector.
+  - Below about 900 px the card opens in the flow under its Section, and the outline shrinks to a minimap rail.
+  - A dock button switches between the two on a wide screen.
+- **Shared across Surfaces:** one selection, jumping both ways between page and fields, one undo history, one "n Änderungen" count, and one identity per Section.
+- **Undo:** before Publish, undo edits the `after` values of the editing Change set. A Field whose `after` returns to `before` drops out, and the count is the number of Field changes. After Publish, "Rückgängig" creates a new Change set with `reverts`.
+- **Conflicts:** resolved per Field, keep theirs or keep mine (rebase `before` to the current value), then re-approve.
+- **Proposals** land in the same review flow: before and after against the current `page.json`, a preview with the Change set applied in memory, accept and reject with an optional reason. The review page lives at a stable URL per Proposal, which the MCP result hands to the Assistant.
+- **Auf der Seite** (phase 4): inline editing in a preview that tags each element with its Field, inserting Sections from the Kit, moving them, and switching Variants and Tones.
+- **Uploads** run the browser downscale before sending.
+- **Doctor results** and the host's pixel budget show in the panel.
+
+### Panel look and feel
+
+Decided by Hauke on 19 Dec (fu-bc84bbf2): direction A, **Passepartout**, in both light and dark, addressing the client as "du". In his words: "the panel shouldn't try to stand out, especially not this brutalist stuff that draws attention away from the content." The prototype is `prototypes/panel-look.html`, direction A.
+
+- **The page is the picture, and the panel is only its mat.** A quiet grey frame, controls drawn in ink only, underlined inputs, soft fade-ins. Nothing decorative competes with the client's content.
+- **Light and dark** both ship and follow the system setting.
+- **German microcopy uses "du"** in A's calm register. It is warm but never chatty, and it stays consistent across the panel, mails and MCP messages to people.
+- **States stay quiet.** Unpublished changes, Proposals, conflicts and scheduled changes each show as a small marker with a text label, never as colour alone. This keeps them readable for colour-blind users and under the BFSG.
+- **Motion respects `prefers-reduced-motion`.**
+- **Not shown in the prototype:** undo after Publish, the dock toggle on wide screens, and adding Sonderzeiten by hand. Phase 3 designs these in the same language.
+
+### Preview links
+
+From fu-df657344:
+
+- **Point at any unpublished Change set:** an editor's editing Change set or an Assistant's Proposal. The editor creates the link in the panel.
+- **Show the whole Site** rendered with that Change set applied.
+- **Protection:** an unguessable 128-bit token in the URL, stored hashed. It expires after 7 days by default. The editor can revoke it, and it dies when the Change set is published or discarded. It is read-only.
+- **Out of search engines and the cache:** always served by PHP, never from the HTML cache, with `X-Robots-Tag: noindex` and `Cache-Control: private, no-store`. Forms and the MCP endpoint are switched off in preview.
+- **Banner:** a fixed banner says "Vorschau, noch nicht veröffentlicht".
+- **No preview token in MCP results.** The Assistant gets the review URL instead.
+
+### Forms
+
+From fu-37198177:
+
+- **Sending:** authenticated SMTP through the client's own mailbox. Credentials are stored server-side, outside the web root. This avoids Strato's relay block and Hostinger's `mail()` cap and keeps SPF and DKIM aligned.
+- **Storage:** the panel keeps submissions as a safety net and deletes them after 30 days. The client can change the period, and the privacy statement names it.
+- **Spam:** a honeypot, a minimum fill time and a per-IP rate limit. No third-party captcha and no AI score.
+- **No confirmation mail to the submitter.** The notification mail carries the submitter's address as Reply-To.
+- **Outgoing cap:** an hourly limit per Site, below the host caps.
+- **No file uploads through forms.**
+
+### News, events and scheduling
+
+- **Events and news** are Pages of their Templates. Lists such as "upcoming events" use Leporello's date helpers, so an event leaves the list at its boundary, and that boundary feeds the next wake-up.
+- **Scheduling** sets `publishAt` and an optional `revertAt` on a Change set, from the panel or from an Assistant.
+- **Every instant is stored in UTC.**
+
+### Search
+
+From fu-cc28fa80 and the search spike:
+
+- **Engine:** a pure-PHP index builder and a small JS client of Leporello's own. No Pagefind binary and no `exec()`.
+- **Stemmers:** German and English, generated from Snowball 3.1.1 (BSD-3) into both PHP and JS from the same `.sbl` files, so index and browser stem identically. ß folds to ss, and ae, oe and ue fold to umlauts.
+- **Index layout per language:** a manifest, term shards keyed by the stem's first two letters, and metadata buckets of 10 pages. Shards are gzip files that the client inflates with `DecompressionStream`.
+- **Query:** stem each word, fetch its shard, expand to indexed terms that start with the stem, and use the raw input as a prefix for the last word while typing. Score with BM25, one IDF per query word, plus a title bonus. All words must match.
+- **Missing words:** no fallback to shorter words. A word that is not there gives "no results" with the query echoed.
+- **Excerpts:** each hit shows the text around the match, highlighted. Every Page and PDF ships its text in its own fragment file, and the client loads fragments only for the hits it shows.
+- **PDFs:** full text is searchable. The text is extracted once at upload and stored with the file. The parser candidate is `smalot/pdfparser` (LGPL-3.0). If extraction fails or runs out of memory, the PDF is still found by its title and caption, and the doctor check says so.
+- **What is indexed:** Fields by type: titles, plain text, rich text, and the text parts of Sections and Embeds. Skip IDs, references, URLs, dates, colours, numbers and hidden Sections. A `search: false` switch on a Field or Template. Only published, listed Pages. Template text is not indexed.
+- **Publishing:** every Publish rebuilds the index for its language into a new version folder, then switches the manifest in one `rename`, under a lock. Versioned shards are immutable. The previous version stays until the next switch.
+- **Known gap:** compound words are not split, so "Buch" does not find "Schulbuch".
+
+### MCP server
+
+From fu-22d1e983 and the MCP design doc.
+
+**Protocol**
+
+- **One endpoint, plain PHP, MCP 2026-07-28** over Streamable HTTP, answering every request with one JSON response. No SSE, no sessions, no `listChanged`.
+- **Dual-era:** the same endpoint also serves the legacy `initialize` handshake for 2025-11-25, 2025-06-18 and 2025-03-26, without a session ID.
+- **Headers:** every modern POST is checked for `MCP-Protocol-Version` (equal to the `_meta` version), `Mcp-Method` and, for `tools/call`, `Mcp-Name`, including its Base64 form. A mismatch gets 400 and `-32020`. An unsupported version gets `-32022`. GET and DELETE get 405 with `Allow: POST`. `subscriptions/listen` gets 404.
+- **Caching hints:** `tools/list` has `ttlMs` 300000 and `cacheScope: "private"`. `server/discover` has one hour and is public.
+- **Origin:** any `Origin` other than the Site's own gets 403. No CORS headers at all.
+- **Rate limiting** per token.
+
+**The tools**
+
+| Tool | Annotations | Returns |
+|---|---|---|
+| `get_site` | read-only | Every Page with ID, path, URL, Template, title and Translation counts per language (current, stale, missing); Templates and Section types with Fields, Variants and Tones; images; the caller's open Proposals. Paged for large Sites. |
+| `get_page` | read-only | Every Field of one Page with its path, label, rules, value (rich text as Markdown), and each Translation with its state; IDs of pending Proposals that touch the Page. |
+| `search_content` | read-only | Hits across Pages and languages with Page, Field path, language and snippet, from the Site's search index. |
+| `get_schema` | read-only | JSON Schema for one Template or Section type, plus its Variants and Tones. |
+| `propose_change` | write, not destructive | Validates and writes one pending Change set; returns the Proposal with `reviewUrl` and a German `message`. |
+| `get_proposal` | read-only | Status (`proposed`, `approved`, `conflicted`, `rejected` or `live`), changes, conflicts, seq, review link, and the rejection reason. Only the caller's own Proposals, matched by person. |
+| `publish_proposal` | destructive, idempotent; **publish-enabled tokens only** | Publishes one of the token's own Proposals through the same Publish as the panel. A second call returns the same live entry. |
+
+- **The tool names are stable across every Site.** Six tools are 7.3 KB of definitions, against 43.6 KB for 30 typed tools on the Backstube Möwe Schema.
+- **The tool list varies only by the token's publish switch.** A propose-only token that calls `publish_proposal` gets `-32602` "Unknown tool".
+- **`propose_change` takes `note`, `changes` (1 to 50), and optional `publishAt` and `revertAt`.** Each change is one of five operations: `set` (page, field, lang, value), `add_section` (page, field, type, variant, tone, fields, after), `remove_section`, `move_section` (section, after) and `create_page` (template, path, fields, translations). Templates and Section types appear as enums.
+- **The server turns operations into Field changes** and stamps `before`, source hashes and IDs. The Assistant never sends them.
+- **A list inside a Section is set as one value,** keeping item IDs.
+- **Every value is validated against the Schema.** Problems come back as one `isError` result listing every problem with its path, and nothing is written. Example:
+
+```
+Nothing was proposed. Fix these and call propose_change again:
+- changes[0].value (Titel): at most 70 characters, got 75
+- changes[1].value (Kurztext): # headings are not allowed here; allowed: paragraphs
+- changes[2].type: "hero" is not allowed in inhalt; allowed: text, bild, faq
+- changes[3]: "start" is not translatable; it is the same in every language
+```
+
+- **Rich text over MCP is Markdown;** on disk it stays ProseMirror JSON. The subset covers paragraphs, `#` headings, `- ` lists, `**bold**`, `*italic*` and `[text](href)`, checked against each Field's allowed nodes, marks, heading levels and link schemes. Embeds need a Markdown form, which the build adds.
+- **Every tool has an `outputSchema`.** Successes return `structuredContent` and the same JSON as text.
+- **No push to the Assistant.** It calls `get_proposal` when the person asks.
+
+**Auth**
+
+- **OAuth with Client ID Metadata Documents is in v1,** so ChatGPT and Claude connect through a login and consent screen. The panel's login is the consent screen. What it adds: Protected Resource Metadata and authorization-server metadata, an authorize page with PKCE in the panel, and a token endpoint with refresh rotation.
+- **OAuth issues the same Assistant token** behind the scenes: hashed, revocable, with the publish switch.
+- **The metadata fetch is limited to an allowlist** of known clients (Claude, ChatGPT), so the no-outbound-fetch rule still holds.
+- **The personal header token stays** for Claude and scripts: `lep_` plus 256 random bits in base64url, shown once, stored as SHA-256, sent as `Authorization: Bearer`. A token in the query string gets 400. An unknown or revoked token gets 401 with `error="invalid_token"`.
+- **`X-Api-Key` is the fallback** where the doctor check finds Apache drops the `Authorization` header.
+- **The log records `approvedBy: "mcp:<token>"`** for an Assistant's own publish.
+
+### Releases and deploy
+
+From fu-06e341c6 and the release design:
+
+- **Strict SemVer.** Patches only fix bugs. Minors may ship content migrations if they are automatic and reversible. Raising the PHP floor or a migration that cannot be reversed waits for a major. Deprecations are announced in a minor with a notice in the panel and in `check`, and removed in the next major.
+- **Support window:** the newest minor of the current major gets every fix. The previous major gets security fixes for 12 months after the next major ships.
+- **Release tags:** after all checks pass on main, Calder builds the panel, commits it only under the tag, and pushes the tag. The forge pushes tags to the GitHub mirror, and Packagist follows. The build commit includes a manifest with the source commit, the lockfile hash and the bundle hashes. Sources, tests and build config are `export-ignore`. An existing tag aborts the run.
+- **Deploy over SFTP, no SSH needed.** Each client Site is its own repository requiring `leporello/cms`. Calder deploys on a push to main:
+  1. Build in CI: `composer install --no-dev --classmap-authoritative`, CSS with hashed names, a smoke render. The release ID is the UTC time plus the short commit.
+  2. Upload to `<id>.part`, then rename it to `<id>`.
+  3. Preflight over HTTPS with a per-Site deploy token (an HMAC over the release ID and a timestamp). The candidate release checks PHP, extensions, writable folders and the lock, and dry-runs every pending migration. Hosts with SSH can run the same check from the CLI.
+  4. Switch by creating a higher-numbered pointer file, then remove older pointers.
+  5. Migrate through the same token endpoint.
+  6. Health check through an `X-Leporello-Release` header, re-export, and keep the last 3 releases.
+- **The shim** reads the highest pointer on every request:
+
+```php
+<?php
+$p = scandir(__DIR__ . '/pointers', SCANDIR_SORT_DESCENDING)[0];
+require __DIR__ . '/releases/' . substr($p, 9) . '/bootstrap.php';
+```
+
+- **Why pointer files:** 0 of 13,005 requests mixed versions, against 4,983 of 13,612 for a directory swap and 7,688 of 9,853 for uploading over live files.
+- **A deploy never touches Content, media or the Change log.**
+
+### Content migrations
+
+- **Format version:** every `page.json`, pending Change set and log entry carries a `format`. The Site's format lives in its own file and is written after all Pages migrate. Each release declares the format it needs.
+- **A migration** provides `up`, `down`, `upPath` and `downPath`:
+
+```php
+return [
+	'from' => 1, 'to' => 2,
+	'up'   => fn (array $page) => $rename($page, 'bildunterschrift', 'unterschrift'),
+	'down' => fn (array $page) => $rename($page, 'unterschrift', 'bildunterschrift'),
+	'upPath'   => fn (string $field) => /* rewrite a pending Change set's path */,
+	'downPath' => fn (string $field) => /* the reverse */,
+];
+```
+
+- **One step is one Change set** by `system:migrate`, through the normal Publish journal. Its plan is derived from current state, so it runs any number of times. Pending Change sets are rewritten to the new paths. Old log entries keep their format and are never rewritten.
+- **Until the format matches,** Publish answers `format-mismatch`, and visitors keep the exported pages. The new release also runs `migrate` itself when a request finds the format behind.
+- **Rollback:** code moves back by writing a pointer to the previous release. Across a format change, the newer release migrates Content down first, then the pointer moves back. A migration that cannot be reversed (majors only) restores the pre-deploy snapshot.
+
+### Backups
+
+- **Snapshot endpoint:** token-protected, it zips Content (Pages, pending, log, format) under the Site lock.
+- **Nightly Calder job per Site** stores it plus an SFTP mirror of media in a restic repository, keeping 30 daily and 12 monthly snapshots.
+- **Before every deploy with a format step,** the deploy takes a snapshot.
+- **`leporello pull`** uses the same endpoint plus the media mirror, also for local development.
+- **Restore:** upload Content, run recovery, then `check`. Both are idempotent.
+- **Secrets** (deploy, backup and SFTP credentials) live in each client Site's CI configuration, never in the public repo.
+
+### Doctor check
+
+Live host facts were never probed (fu-4907a2b7 was dropped). Leporello checks the host itself at install and in the panel, and degrades when a capability is missing:
+
+- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib; intl optional; GD or Imagick).
+- `memory_limit` of at least 128 MB, and the resulting pixel budget. GD's WebP support through `imagetypes()`.
+- `flock` excludes across concurrent requests; otherwise switch to the `mkdir` lock. `link()` works and is exclusive.
+- `.htaccess` deny rules apply, and the host honours `%{TIME}`: a probe path with a past deadline must come from PHP. The check also learns Apache's zone.
+- The `Authorization` header reaches PHP behind Apache with PHP-FPM; otherwise use `X-Api-Key`.
+- Outbound HTTPS works, for the OAuth metadata fetch.
+- PDF text extraction succeeded, or which PDFs fell back to title and caption.
+
+### Security baseline
+
+The v1 checklist from the security research, ordered by impact. Every module above applies its part.
+
+1. **Client input never picks a path, template or destination.** Build paths from server IDs and check the real path after joining.
+2. **Uploads never execute.** Server-chosen names, sniffed types, an allowlist, no SVG.
+3. **The web root is default-deny.** Serve only the cache and public assets. Refuse Content, the Change log, accounts, config, backups, `.git` and tokens through an allowlist. Test with case variants and nested paths.
+4. **Reset links, sessions and 2FA follow one rule set.** Base URL from config, sessions revoked on password change, one 2FA gate, setup behind a one-time secret, forwarded headers ignored unless configured.
+5. **Rich text renders from the schema, and Content is data.**
+6. **Cache isolation.** Only anonymous, cookie-free responses, keyed by an allowlisted host.
+7. **API tokens:** header only, hashed, scoped on the server, revocable, no wildcard CORS, no secrets in responses.
+8. **Login throttling and enumeration** defences as in Users.
+9. **CSRF** token in a custom header plus SameSite cookies.
+10. **No outbound fetch of user-supplied URLs.** The OAuth client allowlist is the one exception, and it is an allowlist.
+11. **Image limits** by pixel budget, and no anonymous resizing.
+12. **No leaks:** no system paths or versions in errors, HTML or JS globals, and `hash_equals` for every token compare.
+
+A security review comes before the first client goes live, with OAuth as its focus, since auth is where the baseline found critical CVEs.
+
+## Testing Decisions
+
+### What makes a good test
+
+- **Tests assert behaviour, never internals.** They drive a public seam and check what a user, an agent or a client would observe: files on disk, JSON output, HTTP responses and what a browser shows.
+- **Fewer seams are better.** v1 has three, confirmed with Hauke. No test reaches into a PHP class or a React component.
+- **Every test runs against a fixture Site** built from the starter Site and the bake-off fixture, and resets it per test.
+- **Spike results are the bar.** Where a spike measured something, the test reproduces that measurement against the real code.
+
+### Seam 1: the `leporello` CLI against a fixture Site
+
+Tests run CLI commands and assert the files on disk and the JSON output. This seam covers phase 1, the build side of phase 2, and phase 5's migrations.
+
+- **`check`:** reports planted Schema mistakes, PHPStan errors in templates, invalid Content, render failures and hand-edited drift, each with its path. Prior art: the schema-shapes prototype's planted typos.
+- **`build`:** writes the dump, typed classes and tokens stylesheet; fails on a forgotten Variant style, a leaking selector, a colour literal and an AA failure, with the suggested fix. Prior art: the design-authoring prototype's add, forget and fix runs.
+- **`publish`:** write then read is byte-identical; apply then revert restores identical files; a conflicting `before` is refused and nothing applies; a scheduled revert is written once; reverted is derived; replay works in both directions.
+- **Concurrency and crash convergence:** many writer processes against one Page lose no update and tear no file; a kill at every crash point converges to the clean run's bytes, and a second recovery changes nothing. Prior art: the change-log spike's concurrency and crash scripts, including the `mkdir` lock and its lease steal.
+- **`migrate`:** runs twice without change; converges after a kill at every crash point and after random outside kills; a throwing migration writes nothing; pending Change sets follow; reverting keeps a later edit. Prior art: the release spike's migrate script and its scale run.
+- **`adopt`:** turns drift into a Change set by `sync`, after which `check` is clean.
+- **`schema:diff`:** lists orphaned Fields, missing required values and Translations that would go stale.
+- **`export`:** writes every Page, the redirects with meta-refresh fallback, the search index and the next wake-up.
+- **Translations:** a Change set that changes German and English together leaves the English current. A list-item Translation is addressed by item ID.
+- **Search index:** hit counts on the spike's 10 queries match the spike's results; "Schuelerzeitung" gives no results; English smoke test finds inflected forms. Prior art: the search spike's bench and English smoke scripts.
+- **Images:** run against capped memory, the pixel budget refuses before decoding; outputs carry no EXIF or GPS and are upright. Prior art: the image spike's ceiling, privacy and orientation scripts.
+
+### Seam 2: a real Site over HTTP
+
+PHP's built-in server runs the Site for most tests. Apache runs in CI for every test that depends on `.htaccess`.
+
+- **Rendering and cache:** a cached page is served without `index.php` (checked in the access log). Uncached, cookie-bearing and query-string requests reach PHP. An unknown `Host` is refused. Content, the Change log, accounts and config are denied, including case variants and nested paths.
+- **Wake-up:** with `<`, the switch happens on the deadline second; `-lt` must never be written. Time zones: Apache in UTC and in Europe/Berlin both wake on time; both daylight-saving changes behave as in the spike. Twenty concurrent visitors after a deadline apply once. Rewriting `.htaccess` under load gives no errors. nginx falls back to the due check. Prior art: the schedule spike's switch, `-lt`, time-zone, boundary, race, swap and nginx scripts, with libfaketime for the clock.
+- **Simulated clock:** the Christmas hours switch on and revert on their dates.
+- **Language routing:** `/en/` paths, the redirect for missing Translations, 301 after a slug change, hreflang and the sitemap.
+- **Panel JSON API:** login, uniform failures, throttling, session rotation and revocation, CSRF refusal, schema validation, the editing Change set's `rev` refusal, accept refusing a revised Proposal.
+- **MCP:** the official MCP TypeScript client connects in modern, auto and legacy modes on PHP 8.3 and 8.5; the MCP Inspector's strict check finds nothing; every HTTP status and error code from the spike's HTTP checks; tool list per token; publish refused without the switch and idempotent with it; rate limit; OAuth with CIMD end to end against the allowlist. Prior art: the MCP spike's client runner, Inspector runs and HTTP checks.
+- **Forms:** delivery through an SMTP test server, honeypot, minimum fill time, rate limit, hourly cap, Reply-To, 30-day deletion.
+- **Preview links:** render the Change set, carry noindex and no-store headers, never come from the cache, expire, can be revoked, and die on Publish.
+- **Doctor check:** reports a broken `flock`, a missing `%{TIME}`, a dropped `Authorization` header and low memory, each simulated on the test server.
+- **Deploy:** pointer switching under load with OPcache on and with timestamp checks off gives no mixed or failed responses; preflight stops a deploy with a throwing migration; rollback across a format change. Prior art: the release spike's switch hammer and SFTP rename probe.
+
+### Seam 3: the prebuilt panel in a real browser
+
+agent-browser drives the built panel at 390 and 1440 px against a Site from seam 2. Prior art: the bake-off seats' drive scripts and the unified-panel prototype's test sequence.
+
+- **Editing flows:** select on the page and see it selected in card and rail; edit in each Surface; one undo history and one count; add, move and remove Sections; switch Variant and Tone; rich text limited to allowed nodes and marks; Publish; Rückgängig; resolve a conflict per Field.
+- **Layout:** card docked on wide screens, in the flow below about 900 px, the dock button on wide screens.
+- **Uploads:** the browser downscale, the media library, the usage list, delete protection.
+- **Proposals:** a Proposal from MCP appears in the review flow with before and after, accept and reject with a reason.
+- **Translations:** stale and missing states, editing English.
+- **Scheduling:** set a start and end time, see a scheduled conflict.
+
+The phase 3 and 4 proofs add a human session on a real shared host and on a phone. The phase 7 proof adds real Claude and ChatGPT connectors against a public HTTPS Site.
+
+## Out of Scope
+
+- **Ruled out:** a plugin marketplace, whole Sites from one prompt, and a generic drag-and-drop builder.
+- **A built-in LLM** ("Sag es einfach"). The client's own Assistant uses MCP instead.
+- **Real-time collaboration.** Field-level Change sets keep it possible later.
+- **An Effect UI panel.** Revisit once Effect UI loses its experimental tag. Lexical stays possible: its converter was lossless.
+- **The Fleet control plane** (plan phase 8): versions, uptime, the wake-up ping and incremental log sync. Until then, CI and the CLI do backups and updates.
+- **After v1, from the plan:** checks before publish, a time travel UI ("restore this version"), privacy statement sync, and the IGS port as a stress test.
+- **A docs site, onboarding for other freelancers, and a business model.**
+- **Images:** AVIF, SVG uploads, full-size originals, focal points, remote images, and resizing on visitor requests.
+- **Forms:** file uploads, confirmation mails, third-party captchas and AI spam scores.
+- **Search:** compound splitting, "did you mean", and a no-JS search form.
+- **MCP:** typed tool shortcuts, media upload through MCP, SSE and `listChanged`, URL elicitation, and revising a pending Proposal in place.
+- **Conflicts finer than one Field,** such as per paragraph in rich text.
+- **Webhooks and any other outbound fetch of user-supplied URLs.**
+- **Guaranteed behaviour on power loss.** `check` after an unclean restart is the safety net.
+
+## Further Notes
+
+### Assumptions that are local-only and untested
+
+No real shared host was probed. Hauke dropped the probe ticket, and every spike ran on Hauke's own machines.
+
+- **Locking:** the change-log spikes ran on local btrfs. Whether `flock` excludes across web nodes and NFS on real hosts is unknown. The doctor check and the `mkdir` fallback cover it.
+- **Deploy:** the pointer-file switch ran on PHP's built-in server with OpenSSH. Real hosts' SFTP servers and OPcache settings are unknown.
+- **Wake-up:** tested on Apache 2.4.71 and nginx. LiteSpeed (Hostinger) is untested, as are multi-node hosts with per-node clocks and the fallback that writes the earliest string over all IANA zones.
+- **Images:** a real host's GD build (bundled or external), Imagick's quantum depth, per-process memory caps, HEIC uploads and the browser downscale itself are untested. The image ticket has phase 3 check the host build, HEIC and the browser downscale.
+- **Search:** no browser run, no real 1,300-page Site, and PDF extraction memory on a 128 MB host is unmeasured.
+- **MCP:** no real Claude or ChatGPT connector, no real host, and OAuth with CIMD is not spiked yet.
+- **Power loss** was never tested.
+
+### Infrastructure Hauke must provide
+
+- **A restic repository** on Hauke's storage for nightly backups.
+- **Calder secrets per client Site:** the deploy token, the backup token and SFTP credentials. These are set up in phase 5.
+- **A public HTTPS Site** for the phase 7 connector proof.
+- **Real shared-host accounts** for the phase 3 and 4 proofs.
+- **An SMTP mailbox** per client for form mail and password resets.
+
+### Open verdict
+
+- None. The panel look was settled on 19 Dec (fu-bc84bbf2). All 19 map tickets are closed.
+
+### Where sources disagree, and what this spec follows
+
+The ticket result wins in every case.
+
+| Source says | This spec follows | Because |
+|---|---|---|
+| Plan and map: MCP auth in v1 is a personal token; OAuth with CIMD comes after v1 | OAuth with CIMD in v1 | fu-22d1e983: Hauke's call, since ChatGPT accepts only OAuth or no auth |
+| Plan phase 7: typed MCP tools from the Schema | Six generic tools | fu-22d1e983 |
+| Plan phase 0: run `phpinfo()` on real all-inkl and Strato accounts | No probe; a doctor check | fu-4907a2b7 dropped by Hauke |
+| Plan data sketch: Change sets filed by month, one file moving through proposed, approved, live and reverted | Immutable log by seq, a separate pending folder, reverted derived | fu-0b8bc7b8 |
+| Change-log and release designs: media named by content hash | `md_` plus a ULID, with versions under one ID | fu-cded4993 |
+| Change-log design: rejected Proposals deleted at once | A rejection record kept 30 days | fu-22d1e983 |
+| Static-search research: Pagefind binary through `exec()` | Pure-PHP index and own JS client | fu-cc28fa80 |
+| Search spike: plain excerpts, PDF titles only | Highlighted excerpts, PDF full text | fu-cc28fa80, Hauke's calls |
+| Host matrix: a 256 MB memory floor | 128 MB with a computed pixel budget | fu-305d6f34 |
+| Host matrix: Strato has no cron for packages ordered since 31 March 2025 | No cron on Strato's new platform | fu-f572999c, corrected at the source |
+| Schema prototype: Fields translatable by opt-in | Translatable by default, with opt-out | fu-80abe001 |
+| Schema prototype: Tones with three tokens | Six colour roles | fu-bfcbad29 |
+| Design prototype: Section templates under templates | Under `site/sections/` | fu-bfcbad29 |
+
+### Gaps the lead settled (19 Dec)
+
+No ticket decided these. The lead settled them under Hauke's handover, so phase agents don't decide them silently. Each one can be undone cheaply until phase 1 writes real Content.
+
+- **ID prefixes.** One prefix per kind:
+
+  | Prefix | Kind |
+  |---|---|
+  | `pg_` | Page |
+  | `se_` | Section |
+  | `em_` | Embed |
+  | `it_` | list item |
+  | `md_` | media file |
+  | `cs_` | Change set |
+  | `rv_` | scheduled revert |
+  | `mg_` | migration plan |
+
+  Each prefix is followed by a ULID. The bake-off's `bl_` is dropped.
+- **An empty optional value is stored as `null`.** The key stays, so the key order stays fixed. A required Field can't be `null` at Publish.
+- **Abandoned editing Change sets.** One untouched for 90 days is discarded. The discard is logged, and the author sees a notice in the panel. The panel shows each draft's age ("Entwurf von vor 12 Tagen").
+- **Forms.**
+  - Declared in the Schema with their own builder: name, Fields, recipient mailbox, retention.
+  - Placed on a Page by a form Section type or a form Embed.
+  - The panel's submission view lists the submissions for each form, can export them as CSV, and deletes them by hand or at the end of the retention period.
+- **Folder names on the webspace.**
+  - The live HTML cache is `cache/`.
+  - The Export writes `public/`, which is only for static hosts.
+  - The Starter Site's tree follows these names.
+- **The cron tick URL takes no secret.** It can only run the due check, which is idempotent and harmless: it applies only what is already due. It's rate-limited, so the security baseline's ban on tokens in query strings stays intact.
+- **Scheduled conflicts before the Fleet exists.** The panel shows a marker and a label on the next login. The Change set's author also gets a mail through the Site's SMTP.
+- **Creating, moving and deleting Pages as Change sets** (`$page`, `$path`). Phase 1 spikes them first, like the Publish journal: crash points during the directory rename must converge.
+- **Embeds over MCP** are fenced blocks in the Markdown, with the language `embed` and a JSON body: `{"type": "hinweis", "id": "em_…", "fields": {…}}`. JSON rather than YAML, for the same reason Content avoids YAML. They round-trip to ProseMirror nodes.
+- **A Translation's `source` hash** is SHA-256 of the source value's canonical JSON, cut to 16 hex characters.
+- **The first-admin command** is `leporello user:create --admin`. It requires the one-time setup secret.
+
+### Follow-ups worth filing (not v1)
+
+- Add `%{TIME}` and the zone probe to the host probe, and run it on Hostinger, all-inkl and Strato.
+- A Fleet "call me at" endpoint, so a Site registers its next wake-up.
+- Dated Content on static CDN Exports: ship both states and switch in the browser at the boundary, with a no-JS fallback.
+- Compound splitting from the Site's own vocabulary, and "did you mean" from the downloaded shard.

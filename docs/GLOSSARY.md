@@ -1,0 +1,109 @@
+# Leporello
+
+Leporello is a flat-file PHP CMS for small-business websites. It renders static pages, keeps its schema in code, and treats every edit as a change set. This glossary is the shared language for the people, agents and code that build it.
+
+## Content
+
+**Site**:
+One client's website: its **Schema**, its templates, its **Content** and its **Change log**.
+_Avoid_: project, installation
+
+**Schema**:
+The code that declares every **Template**, **Section type** and **Field** a **Site** may hold. It is the single source for the panel, validation and assistant tools.
+_Avoid_: blueprint, model
+
+**Page**:
+One addressable document of a **Site**, built from one **Template**.
+_Avoid_: entry, node, document
+
+**Template**:
+A kind of **Page** declared in the **Schema**, with its own **Fields**.
+_Avoid_: page type, blueprint
+
+**Field**:
+A named, typed value on a **Page** or a **Section**.
+_Avoid_: property, attribute
+
+**Content**:
+The **Pages** of a **Site** and the values of their **Fields**.
+_Avoid_: data, entries
+
+**Section**:
+One part of a **Page**'s body. It belongs to one **Section type** and carries a **Variant** and a **Tone**.
+_Avoid_: block, module, component, row
+
+**Section type**:
+One entry of the **Kit**, declared in the **Schema** with its own **Fields** and **Variants**.
+_Avoid_: block type, component
+
+**Embed**:
+An element placed inside the rich text of a **Section**, such as an image, a notice, a button or a download. It is declared in the **Schema** and has **Fields**, but no **Variant** or **Tone**.
+_Avoid_: block, inline block, widget
+
+**Field type**:
+The kind of value a **Field** holds. Sites use a fixed core set, plus custom types that a **Site** declares as a named value shape.
+_Avoid_: input type, control
+
+**Kit**:
+The set of **Section types** a **Site**'s design offers. Clients compose pages only from the kit.
+_Avoid_: library, component set, Baukasten (in code)
+
+**Variant**:
+One of the fixed layouts a **Section type** offers.
+_Avoid_: style, layout option
+
+**Tone**:
+One of the fixed background treatments from the **Site**'s palette that a section may take.
+_Avoid_: color, theme
+
+**Translation**:
+A **Field** value in a language other than the **Site**'s source language. It records which source text it was made from.
+_Avoid_: localization, locale copy
+
+**Stale translation**:
+A **Translation** whose source text has changed since it was made.
+_Avoid_: outdated, out of sync
+
+## Editing
+
+**Change set**:
+A group of **Field** changes, each with its value before and after, that is previewed, published, scheduled and reverted as one unit.
+_Avoid_: draft, revision, commit, diff
+
+**Proposal**:
+A **Change set** that an **Assistant** authored and a person has not yet accepted.
+_Avoid_: suggestion, pending edit
+
+**Assistant token**:
+The credential an **Assistant** uses on behalf of one person. It can read and create **Proposals**, and may **Publish** only when that person allows it.
+_Avoid_: API key, MCP key
+
+**Change log**:
+The ordered record of every **Change set** a **Site** has applied. History and time travel read it.
+_Avoid_: history file, audit log, journal
+
+**Publish**:
+Apply a **Change set** to the live **Site**.
+_Avoid_: save, deploy, go live
+
+**Surface**:
+One way of editing the same **Content** in the panel: Formular (the fields card), Auf der Seite (the page canvas) or Abschnitte (the outline rail).
+_Avoid_: mode, view, editor
+
+**Assistant**:
+A client's own AI chat assistant that edits a **Site** through its MCP server.
+_Avoid_: agent, bot, AI, LLM
+
+## Operations
+
+**Export**:
+Render every **Page** of a **Site** to static files.
+_Avoid_: build, generate
+
+**Deploy**:
+Upload a **Site**'s code to its host. A deploy never touches **Content** or the **Change log**.
+_Avoid_: publish, release
+
+**Fleet**:
+Your control plane over every client **Site**: versions, backups, updates and scheduled triggers.
+_Avoid_: dashboard, manager

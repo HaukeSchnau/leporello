@@ -1,0 +1,9 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+// Composer's bin proxy sets this when the package is installed as a dependency.
+require $GLOBALS['_composer_autoload_path'] ?? dirname(__DIR__) . '/vendor/autoload.php';
+
+exit(Leporello\Cli::run(array_slice($argv, 1), STDOUT, STDERR));

@@ -1,0 +1,37 @@
+{
+    "name": "leporello/cms",
+    "description": "A flat-file PHP CMS for small-business websites: static pages, the schema in code, every edit a change set.",
+    "type": "library",
+    "license": "FSL-1.1-ALv2",
+    "authors": [
+        {
+            "name": "Hauke Schnau"
+        }
+    ],
+    "require": {
+        "php": "^8.3"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "2.4.0",
+        "phpunit/phpunit": "12.5.50"
+    },
+    "autoload": {
+        "psr-4": {
+            "Leporello\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Leporello\\Tests\\": "tests/"
+        }
+    },
+    "bin": [
+        "bin/leporello"
+    ],
+    "config": {
+        "platform": {
+            "php": "8.3.0"
+        },
+        "sort-packages": true
+    }
+}
