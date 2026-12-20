@@ -5,32 +5,74 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 use Leporello\Content\Ids;
+use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Media\Library;
 
-/** Turns stored Field values into what a template prints, and renders the Embeds in rich text. */
+/**
+ * One render of one Page in one language: turns stored Field values into what a template prints,
+ * and renders the Sections and Embeds the Page holds. Stored Content never picks a file or a class:
+ * a Section or Embed whose type the Schema does not declare renders nothing.
+ */
 final readonly class Values
 {
     /**
-     * @param array<array-key, array<string, string>> $embeds each Embed the Schema declares by name (PHP turns a numeric name into an int key), with its Field names and types
-     * @param string $templates the folder of Embed templates, one `<name>.php` per Embed
+     * @param array<mixed> $dump the Schema dump, decoded to arrays
+     * @param string $code the folder that holds `site/`
+     * @param ?string $translation the language rendered when it is not the source language
      */
     public function __construct(
         private Links $links,
-        private array $embeds,
-        private string $templates,
+        private Library $library,
+        private array $dump,
+        private string $code,
+        private Page $page,
+        private ?string $translation,
+        private Dates $dates,
     ) {}
 
-    /** @param string $field the value's Field path */
-    public function of(string $page, string $field, string $type, mixed $value): Text|RichText|Url
+    /** The ID of the Page being rendered. */
+    public function page(): string
     {
+        return $this->page->id;
+    }
+
+    /**
+     * A Field's value in the language being rendered: its Translation's value at $path, or the
+     * stored value when it has none.
+     *
+     * @param string $owner the typed class that reads it, which names its select enums and item classes
+     * @param array<mixed> $field the Field's entry in the dump
+     * @param mixed $stored the value stored in the source language
+     */
+    public function of(string $owner, string $path, array $field, mixed $stored): mixed
+    {
+        $translation = $this->translation === null ? null : $this->page->translation($this->translation, $path);
+        $value = $translation instanceof \stdClass && property_exists($translation, 'value') ? $translation->value : $stored;
+        $type = $field['type'] ?? null;
+        $name = is_string($field['name'] ?? null) ? $field['name'] : '';
+        $id = $this->page->id;
+
         return match (true) {
-            $type === 'text' && ($value === null || is_string($value)) => new Text($page, $field, $value),
-            $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($page, $field, $value, $this),
-            $type === 'link' && ($value === null || is_string($value)) => new Url($page, $field, $this->links->href($value)),
-            $type === 'image' && ($value === null || is_string($value)) => new Url($page, $field, is_string($value) ? $this->links->media($value) : null),
-            !in_array($type, ['text', 'richtext', 'link', 'image'], true) => throw new \LogicException("Rendering $type Fields is not built yet ($field)."),
-            default => throw new ContentError("$page $field: a $type Field cannot hold " . get_debug_type($value) . '.'),
+            in_array($type, ['text', 'tel', 'email', 'time'], true) && ($value === null || is_string($value)) => new Text($id, $path, $value),
+            $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($id, $path, $value, $this),
+            $type === 'link' && ($value === null || is_string($value)) => new Url($id, $path, $this->links->href($value)),
+            $type === 'image' && ($value === null || is_string($value)) => new Image($id, $path, is_string($value) ? $this->library->get($value) : null, $this->translation),
+            $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $value,
+            $type === 'toggle' && ($value === null || is_bool($value)) => $value === true,
+            $type === 'select' && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
+            $type === 'list' && ($value === null || is_array($value)) => $this->items(TemplateClasses::item($owner, $name), $path, $value ?? [], self::fields($field)),
+            $type === 'sections' && ($value === null || is_array($value)) => $this->sections($path, $value ?? [], self::strings($field['allow'] ?? [])),
+            !in_array($type, ['text', 'tel', 'email', 'time', 'richtext', 'link', 'image', 'number', 'toggle', 'select', 'list', 'sections'], true)
+                => throw new \LogicException('Rendering ' . (is_string($type) ? $type : get_debug_type($type)) . " Fields is not built yet ($path)."),
+            default => throw new ContentError("$id $path: a $type Field cannot hold " . get_debug_type($value) . '.'),
         };
+    }
+
+    /** @param class-string<\BackedEnum> $enum */
+    public function option(string $enum, string $value, string $path): \BackedEnum
+    {
+        return $enum::tryFrom($value) ?? throw new ContentError("{$this->page->id} $path: \"$value\" is not one of its options.");
     }
 
     public function href(mixed $target): ?string
@@ -39,26 +81,141 @@ final readonly class Values
     }
 
     /**
+     * A Section's HTML from its Section type's template, inside the `<section>` its CSS selects on.
+     * Whatever fails is a SectionError that names the Section.
+     */
+    public function section(SectionView $section, string $path, string $type, string $variant, string $tone): string
+    {
+        try {
+            $file = "$this->code/site/sections/$type.php";
+            if (!is_file($file)) {
+                throw new ContentError("The Section type $type has no site/sections/$type.php.");
+            }
+            $html = Renderer::include($file, ['section' => $section, 'dates' => $this->dates]);
+        } catch (\Throwable $e) {
+            throw new SectionError($path, $e);
+        }
+
+        return sprintf('<section class="%s" data-variant="%s" data-tone="%s">%s</section>', self::escape($type), self::escape($variant), self::escape($tone), $html);
+    }
+
+    /**
      * An `embed` node's HTML from its Embed's template. A node whose type the Schema does not
-     * declare renders nothing, so stored Content never picks a template file.
+     * declare renders nothing.
      *
      * @param string $field the path of the rich text Field that holds it
      */
-    public function embed(mixed $attrs, string $page, string $field): string
+    public function embed(mixed $attrs, string $field): string
     {
         $type = $attrs instanceof \stdClass ? $attrs->type ?? null : null;
         $id = $attrs instanceof \stdClass ? $attrs->id ?? null : null;
-        if (!is_string($type) || !isset($this->embeds[$type]) || !Ids::is('em', $id)) {
+        $embed = is_string($type) ? $this->entry('embeds', $type) : null;
+        if ($embed === null || !Ids::is('em', $id)) {
             return '';
         }
-        $file = "$this->templates/$type.php";
+        $file = "$this->code/site/embeds/$type.php";
         if (!is_file($file)) {
             throw new ContentError("The Embed $type has no site/embeds/$type.php.");
         }
         $fields = $attrs->fields ?? null;
 
         return Renderer::include($file, [
-            'embed' => new (TemplateClasses::embed($type))($this, $page, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), $this->embeds[$type]),
+            'embed' => new (TemplateClasses::embed((string) $type))($this, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), self::fields($embed)),
         ]);
+    }
+
+    /**
+     * @param class-string<ItemView> $class
+     * @param array<mixed> $stored
+     * @param array<string, array<mixed>> $fields
+     * @return list<ItemView>
+     */
+    private function items(string $class, string $path, array $stored, array $fields): array
+    {
+        $items = [];
+        foreach ($stored as $item) {
+            $id = $item instanceof \stdClass ? $item->id ?? null : null;
+            if ($item instanceof \stdClass && is_string($id) && Ids::is('it', $id)) {
+                $values = $item->fields ?? null;
+                $items[] = new $class($this, "$path/$id", $values instanceof \stdClass ? $values : new \stdClass(), $fields, $id);
+            }
+        }
+
+        return $items;
+    }
+
+    /**
+     * Each Section a visitor sees, in their stored order: not hidden, and of a type the Field allows.
+     *
+     * @param array<mixed> $stored
+     * @param list<string> $allow
+     * @return list<SectionView>
+     */
+    private function sections(string $path, array $stored, array $allow): array
+    {
+        $sections = [];
+        foreach ($stored as $section) {
+            if (!$section instanceof \stdClass || ($section->hidden ?? false) === true) {
+                continue;
+            }
+            [$id, $type, $variant, $tone] = [$section->id ?? null, $section->type ?? null, $section->variant ?? null, $section->tone ?? null];
+            $entry = is_string($type) && in_array($type, $allow, true) ? $this->entry('sectionTypes', $type) : null;
+            if ($entry === null || !is_string($id) || !Ids::is('se', $id) || !is_string($variant) || !is_string($tone)) {
+                continue;
+            }
+            $fields = $section->fields ?? null;
+            $sections[] = new (TemplateClasses::section((string) $type))(
+                $this,
+                "$path/$id",
+                $fields instanceof \stdClass ? $fields : new \stdClass(),
+                self::fields($entry),
+                $id,
+                (string) $type,
+                $variant,
+                $tone,
+            );
+        }
+
+        return $sections;
+    }
+
+    /**
+     * A Section type's or an Embed's entry in the dump.
+     *
+     * @return array<mixed>|null
+     */
+    private function entry(string $kind, string $name): ?array
+    {
+        $entries = $this->dump[$kind] ?? null;
+        $entry = is_array($entries) ? $entries[$name] ?? null : null;
+
+        return is_array($entry) ? $entry : null;
+    }
+
+    /**
+     * @param array<mixed> $owner a dump entry with `fields`
+     * @return array<string, array<mixed>> each Field's entry by name
+     */
+    public static function fields(array $owner): array
+    {
+        $fields = [];
+        foreach (is_array($owner['fields'] ?? null) ? $owner['fields'] : [] as $field) {
+            if (is_array($field) && is_string($field['name'] ?? null)) {
+                $fields[$field['name']] = $field;
+            }
+        }
+
+        return $fields;
+    }
+
+    /** @return list<string> */
+    private static function strings(mixed $values): array
+    {
+        return array_values(array_filter(is_array($values) ? $values : [], is_string(...)));
+    }
+
+    private static function escape(string $text): string
+    {
+        return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
     }
 }

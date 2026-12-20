@@ -41,9 +41,7 @@ final readonly class Library
     /** The URL of the file's current version, or null when no file has the ID. */
     public function url(string $id): ?string
     {
-        $file = $this->get($id)?->file();
-
-        return $file === null ? null : "/media/$id/{$file['name']}";
+        return $this->get($id)?->url();
     }
 
     /**

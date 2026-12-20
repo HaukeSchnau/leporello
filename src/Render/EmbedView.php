@@ -4,28 +4,12 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
-/**
- * `$embed` in an Embed template: each Field its Embed declares, as a value that escapes itself. An
- * Embed is an instance of its typed class, which extends this one (see TemplateClasses).
- */
-abstract readonly class EmbedView
+/** `$embed` in an Embed template. Its path is its rich text Field's path, then its ID. */
+abstract readonly class EmbedView extends View
 {
-    /**
-     * @param string $path the Embed's path: its rich text Field's path, then its ID
-     * @param array<string, string> $fieldTypes the Embed's Field names and their types, from the dump
-     */
-    final public function __construct(
-        private Values $values,
-        private string $page,
-        private string $path,
-        private \stdClass $fields,
-        private array $fieldTypes,
-    ) {}
-
-    public function __get(string $name): Text|RichText|Url
+    /** @param array<string, array<mixed>> $fields */
+    final public function __construct(Values $values, string $path, \stdClass $stored, array $fields)
     {
-        $type = $this->fieldTypes[$name] ?? throw new \LogicException("The Embed at $this->path has no Field $name.");
-
-        return $this->values->of($this->page, "$this->path/$name", $type, $this->fields->{$name} ?? null);
+        parent::__construct($values, $path, $stored, $fields);
     }
 }

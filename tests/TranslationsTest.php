@@ -124,7 +124,7 @@ final class TranslationsTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['check']);
 
         self::assertSame(
-            ['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => [['file' => self::PAGE_FILE, 'page' => self::PAGE, 'lang' => 'en', 'field' => 'title']]],
+            ['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => [['file' => self::PAGE_FILE, 'page' => self::PAGE, 'lang' => 'en', 'field' => 'title']]],
             self::decode($stdout),
         );
         // A Stale translation is work to do, not a broken Site.
@@ -348,6 +348,7 @@ final class TranslationsTest extends TestCase
             use Leporello\Schema\Text;
 
             return Site::make()
+                ->hosts('backstube-moewe.test')
                 ->languages('de', 'en')
                 ->fieldTypes(
                     FieldType::make('frage', 'Frage')->shape([
@@ -369,9 +370,11 @@ final class TranslationsTest extends TestCase
 
             PHP);
         // The fixture's templates type their values with the fixture Schema's classes, which this Schema replaces.
-        foreach (['content/home', 'content/backstube', 'content/kontakt', 'content/termine', 'site/templates', 'site/embeds'] as $gone) {
+        foreach (['content/home', 'content/backstube', 'content/kontakt', 'content/termine', 'site/templates', 'site/sections', 'site/embeds'] as $gone) {
             self::removeTree("$this->site/$gone");
         }
+        mkdir("$this->site/site/templates");
+        file_put_contents("$this->site/site/templates/fragen.php", "<?php /** @var \\Site\\FragenPage \$page */ ?>\n");
         mkdir($this->site . '/content/fragen');
         file_put_contents($this->site . '/content/fragen/page.json', json_encode([
             'format' => 1, 'id' => 'pg_01JFQ9FRAGEN00000000000000', 'template' => 'fragen', 'status' => 'listed',
@@ -386,7 +389,7 @@ final class TranslationsTest extends TestCase
     private function assertCheckIsClean(): void
     {
         [$exitCode, $stdout] = $this->leporello(['check']);
-        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 

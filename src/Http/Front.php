@@ -70,6 +70,7 @@ final class Front
         }
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
+        $notFound = static fn (): string => self::notFound($site, $path);
         $renderer = new Renderer($site);
 
         if ($path === '/sitemap.xml') {
@@ -78,8 +79,8 @@ final class Front
         if (!str_ends_with($path, '/')) {
             // Straight to where the slash path leads, so an old URL without its slash is one hop too.
             return $renderer->has("$path/")
-                ? self::redirected([301, "$path/"], $withQuery)
-                : self::redirected($renderer->redirect("$path/"), $withQuery);
+                ? self::redirected([301, "$path/"], $withQuery, $notFound)
+                : self::redirected($renderer->redirect("$path/"), $withQuery, $notFound);
         }
 
         if ($cache !== null && self::isAnonymousGet($query)) {
@@ -104,25 +105,46 @@ final class Front
         if ($html !== null) {
             return [200, $html, []];
         }
-        return self::redirected($renderer->redirect($path), $withQuery);
+        return self::redirected($renderer->redirect($path), $withQuery, $notFound);
     }
 
     /**
-     * @param array{int, ?string}|null $redirect status and `Location`, or null for none
+     * @param array{301|302, string}|array{410, null}|null $redirect status and `Location`, or null for none
      * @param \Closure(string): string $withQuery
+     * @param \Closure(): string $notFound the 404 page, sent when there is no redirect
      * @return array{int, string, array<string, string>}
      */
-    private static function redirected(?array $redirect, \Closure $withQuery): array
+    private static function redirected(?array $redirect, \Closure $withQuery, \Closure $notFound): array
     {
-        [$status, $location] = $redirect ?? [404, null];
+        if ($redirect === null) {
+            return [404, $notFound(), []];
+        }
+        [$status, $location] = $redirect;
         $reason = match ($status) {
             301 => 'Moved Permanently',
             302 => 'Found',
             410 => 'Gone',
-            default => 'Not Found',
         };
 
         return [$status, self::statusPage($reason), $location === null ? [] : ['Location' => $withQuery($location)]];
+    }
+
+    /**
+     * The 404 page in the language $path is in: the source language at the root, another language
+     * under `/<lang>/`. It names no Page, so it needs no template, and it links to the home Page.
+     */
+    private static function notFound(SiteFiles $site, string $path): string
+    {
+        $schema = $site->schema();
+        $first = explode('/', $path)[1] ?? '';
+        $lang = in_array($first, $schema->translationLanguages(), true) ? $first : $schema->sourceLanguage();
+        [$title, $home] = match ($lang) {
+            'de' => ['Seite nicht gefunden', 'Zur Startseite'],
+            default => ['Page not found', 'To the home page'],
+        };
+        $href = $lang === $schema->sourceLanguage() ? '/' : "/$lang/";
+
+        return "<!doctype html>\n<html lang=\"$lang\">\n<meta charset=\"utf-8\">\n<title>$title</title>\n<h1>$title</h1>\n<p><a href=\"$href\">$home</a></p>\n</html>\n";
     }
 
     /** The request's host name in lower case, without its port. */
