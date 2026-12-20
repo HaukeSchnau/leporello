@@ -23,13 +23,13 @@ final class BuildTest extends TestCase
 
         $dump = self::decode($this->read('build/schema.json'));
         self::assertSame(
-            ['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'templates'],
+            ['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'fieldTypes', 'templates'],
             array_keys($dump),
         );
         self::assertSame(1, $dump['format']);
         self::assertSame('de', $dump['sourceLanguage']);
         self::assertSame(['de', 'en'], $dump['languages']);
-        self::assertSame(['seite', 'termin', 'abschnitte'], array_keys(self::array($dump['templates'])));
+        self::assertSame(['seite', 'termin', 'abschnitte', 'angebot'], array_keys(self::array($dump['templates'])));
     }
 
     public function testBuildWritesATypedClassForEveryTemplateSectionTypeAndEmbed(): void
@@ -40,7 +40,7 @@ final class BuildTest extends TestCase
         preg_match_all('/^final readonly class (\w+) extends/m', $classes, $found);
         self::assertSame([
             'HeroSection', 'OeffnungszeitenSectionZeitenItem', 'OeffnungszeitenSection', 'TextSection', 'ZitatSection',
-            'HinweisEmbed', 'SeitePage', 'TerminPage', 'AbschnittePage',
+            'HinweisEmbed', 'SeitePage', 'TerminPage', 'AbschnittePage', 'AngebotPage',
         ], $found[1]);
     }
 

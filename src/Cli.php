@@ -9,6 +9,7 @@ use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
+use Leporello\Render\HtmlCache;
 use Leporello\Render\TemplateAnalysis;
 use Leporello\Render\TemplateClasses;
 use Leporello\Schema\SchemaError;
@@ -136,7 +137,7 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function publish(SiteFiles $site, string $id): array
     {
-        $answer = (new Publish($site->content, $site->schema()))($id);
+        $answer = (new Publish($site->content, $site->schema(), HtmlCache::of($site)))($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
     }

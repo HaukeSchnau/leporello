@@ -35,12 +35,13 @@ final class SchemaCheckTest extends TestCase
             ["Text::make('raum', 'Raum')" => "Text::make('raum-nr', 'Raum')"],
             [['path' => 'templates/termin/raum-nr', 'message' => 'is not a valid Field name: use letters and digits, starting with a lower-case letter']],
         ];
-        yield 'an invalid preset, used in two Templates' => [
+        yield 'an invalid preset, used in every Template' => [
             ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],
             [
                 ['path' => 'templates/seite/title', 'message' => 'has no options: call options() on it'],
                 ['path' => 'templates/termin/title', 'message' => 'has no options: call options() on it'],
                 ['path' => 'templates/abschnitte/title', 'message' => 'has no options: call options() on it'],
+                ['path' => 'templates/angebot/title', 'message' => 'has no options: call options() on it'],
             ],
         ];
     }

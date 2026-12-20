@@ -23,8 +23,14 @@ final class Site
     private const string NAME = '/\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z/';
     private const string NAME_RULE = 'use lower-case letters and digits, starting with a letter, words joined by single hyphens';
 
+    /** A host name: lower-case labels of letters, digits and inner hyphens, joined by dots. */
+    private const string HOST = '/\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\z/';
+
     /** @var list<string> */
     private array $languages = [];
+
+    /** @var list<string> */
+    private array $hosts = [];
 
     /** @var list<Tone> */
     private array $tones = [];
@@ -34,6 +40,9 @@ final class Site
 
     /** @var list<Embed> */
     private array $embeds = [];
+
+    /** @var list<FieldType> */
+    private array $fieldTypes = [];
 
     /** @var list<Template> */
     private array $templates = [];
@@ -49,6 +58,17 @@ final class Site
     public function languages(string $source, string ...$translations): self
     {
         $this->languages = [$source, ...array_values($translations)];
+
+        return $this;
+    }
+
+    /**
+     * The host names the Site answers on, without a port. The HTML cache serves and stores pages
+     * only for these, and every other host is refused.
+     */
+    public function hosts(string $host, string ...$aliases): self
+    {
+        $this->hosts = [$host, ...array_values($aliases)];
 
         return $this;
     }
@@ -71,6 +91,14 @@ final class Site
     public function embeds(Embed ...$embeds): self
     {
         $this->embeds = array_values($embeds);
+
+        return $this;
+    }
+
+    /** The custom Field types a `Custom` Field may name. */
+    public function fieldTypes(FieldType ...$fieldTypes): self
+    {
+        $this->fieldTypes = array_values($fieldTypes);
 
         return $this;
     }
@@ -112,9 +140,25 @@ final class Site
         return self::named($this->tones, $name) !== null;
     }
 
+    public function fieldType(string $name): FieldType
+    {
+        return self::named($this->fieldTypes, $name) ?? throw new SchemaError("The Site declares no Field type $name.");
+    }
+
+    public function hasFieldType(string $name): bool
+    {
+        return self::named($this->fieldTypes, $name) !== null;
+    }
+
     public function sourceLanguage(): string
     {
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');
+    }
+
+    /** @return list<string> */
+    public function allowedHosts(): array
+    {
+        return $this->hosts !== [] ? $this->hosts : throw new SchemaError('The Schema declares no hosts: call hosts() on the Site.');
     }
 
     /**
@@ -127,14 +171,23 @@ final class Site
     public function problems(): array
     {
         $problems = $this->languages === [] ? [['path' => 'languages', 'message' => 'declares no languages: call languages() on the Site']] : [];
-        foreach ([['tones', 'Tone', $this->tones], ['sectionTypes', 'Section type', $this->kit], ['embeds', 'Embed', $this->embeds], ['templates', 'Template', $this->templates]] as [$kind, $noun, $entries]) {
+        foreach ($this->hosts as $host) {
+            if (preg_match(self::HOST, $host) !== 1) {
+                $problems[] = ['path' => 'hosts', 'message' => "the host $host must be a lower-case host name without a scheme or port"];
+            }
+        }
+        $kinds = [
+            ['tones', 'Tone', $this->tones], ['sectionTypes', 'Section type', $this->kit], ['embeds', 'Embed', $this->embeds],
+            ['fieldTypes', 'Field type', $this->fieldTypes], ['templates', 'Template', $this->templates],
+        ];
+        foreach ($kinds as [$kind, $noun, $entries]) {
             $seen = [];
             foreach ($entries as $entry) {
                 $path = "$kind/$entry->name";
                 array_push($problems, ...match (true) {
                     preg_match(self::NAME, $entry->name) !== 1 => [['path' => $path, 'message' => 'is not a valid name: ' . self::NAME_RULE]],
                     isset($seen[$entry->name]) => [['path' => $path, 'message' => "is declared twice; each $noun needs its own name"]],
-                    $entry instanceof Tone => $entry->schemaProblems($path),
+                    $entry instanceof Tone, $entry instanceof FieldType => $entry->schemaProblems($path),
                     default => $entry->schemaProblems($path, $this),
                 });
                 $seen[$entry->name] = true;
@@ -176,11 +229,12 @@ final class Site
             'tones' => self::byName($this->tones),
             'sectionTypes' => self::byName($this->kit),
             'embeds' => self::byName($this->embeds),
+            'fieldTypes' => self::byName($this->fieldTypes),
             'templates' => self::byName($this->templates),
         ];
     }
 
-    /** @param list<Tone|SectionType|Embed|Template> $entries */
+    /** @param list<Tone|SectionType|Embed|FieldType|Template> $entries */
     private static function byName(array $entries): \stdClass
     {
         $dump = new \stdClass();
@@ -192,11 +246,11 @@ final class Site
     }
 
     /**
-     * @template T of Tone|SectionType|Embed|Template
+     * @template T of Tone|SectionType|Embed|FieldType|Template
      * @param list<T> $entries
      * @return T|null the first entry named $name
      */
-    private static function named(array $entries, string $name): Tone|SectionType|Embed|Template|null
+    private static function named(array $entries, string $name): Tone|SectionType|Embed|FieldType|Template|null
     {
         foreach ($entries as $entry) {
             if ($entry->name === $name) {

@@ -3,6 +3,6 @@ import { Flake } from "@calder-ci/core"
 
 export const flake = Flake.make({
   packages: [],
-  checks: ["composer-validate", "php-lint", "phpstan", "phpunit-php83", "phpunit-php86", "stemmers-generated"],
+  checks: ["composer-validate", "php-lint", "phpstan", "phpunit-apache", "phpunit-php83", "phpunit-php86", "stemmers-generated"],
   devShells: ["default"],
 })

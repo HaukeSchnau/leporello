@@ -10,13 +10,15 @@ use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Render\HtmlCache;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
- * scheduler and the wake-up all go through this one function.
+ * scheduler and the wake-up all go through this one function. On a webspace it also re-renders
+ * the Pages it touched into the HTML cache.
  *
  * @phpstan-import-type Conflict from TreeChanges
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
@@ -32,7 +34,7 @@ final readonly class Publish
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private Site $schema)
+    public function __construct(string $content, private Site $schema, private ?HtmlCache $cache = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -49,7 +51,12 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        return SiteLock::hold($this->changes, fn () => $this->locked($id));
+        return SiteLock::hold($this->changes, function () use ($id): array {
+            $answer = $this->locked($id);
+            $this->cache?->refresh();
+
+            return $answer;
+        });
     }
 
     /** @return Answer */
@@ -228,18 +235,26 @@ final readonly class Publish
 
     /**
      * Pages are created, moved and deleted first, then Fields change in path order. Each step is
-     * idempotent: a value equal to `after` is done, and any other gets `after`.
+     * idempotent: a value equal to `after` is done, and any other gets `after`. A Page's cached HTML
+     * goes before its file changes, and a Page that moves or goes takes the cache below it along.
      *
      * @param list<FieldChange> $changes
      */
     private function apply(array $changes): void
     {
+        foreach ($changes as $change) {
+            $tree = $change->field === '$page' || $change->field === '$path' ? $this->pages->pathOf($change->page) : null;
+            if ($tree !== null) {
+                $this->cache?->forgetTree($tree);
+            }
+        }
         TreeChanges::of($changes)->apply($this->pages);
 
         foreach (self::byPage($changes) as $id => $fieldChanges) {
             $before = $this->pages->get($id);
             [$page] = self::applied($before, $fieldChanges);
             if ($page !== $before) {
+                $this->cache?->forget($this->pages->pathOf($id) ?? throw new \LogicException("$id has no path."));
                 $this->pages->write($page);
             }
         }

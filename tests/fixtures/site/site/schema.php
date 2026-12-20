@@ -2,9 +2,11 @@
 
 declare(strict_types=1);
 
+use Leporello\Schema\Custom;
 use Leporello\Schema\Date;
 use Leporello\Schema\Email;
 use Leporello\Schema\Embed;
+use Leporello\Schema\FieldType;
 use Leporello\Schema\Image;
 use Leporello\Schema\Items;
 use Leporello\Schema\Link;
@@ -26,6 +28,7 @@ $titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70)
 
 return Site::make()
     ->languages('de', 'en')
+    ->hosts('backstube-moewe.test')
     ->tones(
         Tone::make('hell', 'Hell')
             ->tokens(bg: '#fffaf1', fg: '#1e3a4c', muted: '#76665a', accent: '#b46029', onAccent: '#ffffff', line: '#e5d8c4'),
@@ -69,6 +72,20 @@ return Site::make()
             Link::make('ziel', 'Mehr dazu'),
         ),
     )
+    // A custom Field type: the shape says what a value looks like, the closure what a shape cannot say.
+    ->fieldTypes(
+        FieldType::make('zeitraum', 'Zeitraum')
+            ->shape([
+                'type' => 'object',
+                'properties' => [
+                    'von' => ['type' => 'string', 'title' => 'Von', 'pattern' => '^\d{4}-\d{2}-\d{2}$'],
+                    'bis' => ['type' => 'string', 'title' => 'Bis', 'pattern' => '^\d{4}-\d{2}-\d{2}$'],
+                ],
+                'required' => ['von', 'bis'],
+                'additionalProperties' => false,
+            ])
+            ->validate(static fn (\stdClass $zeitraum): array => $zeitraum->bis < $zeitraum->von ? ['ends before it starts'] : []),
+    )
     ->templates(
         Template::make('seite', 'Seite')->fields(
             $titel(),
@@ -95,5 +112,9 @@ return Site::make()
         Template::make('abschnitte', 'Seite mit Abschnitten')->fields(
             $titel(),
             Sections::make('inhalt', 'Inhalt')->required()->allow('hero', 'oeffnungszeiten', 'text'),
+        ),
+        Template::make('angebot', 'Angebot')->fields(
+            $titel(),
+            Custom::make('gilt', 'Gilt')->of('zeitraum')->required(),
         ),
     );

@@ -9,6 +9,7 @@ use PHPUnit\Framework\Assert;
 /**
  * The fixture Site laid out as a webspace and served by PHP's built-in server, one per test.
  * `$this->site` is the docroot, so `leporello()` and `read()` from FixtureSite work on it too.
+ * Requests carry the fixture's allowlisted host, with the test server's port.
  */
 trait Webspace
 {
@@ -19,10 +20,14 @@ trait Webspace
 
     private const string RELEASE = 'test';
 
-    /** @var resource|null */
-    private $server = null;
+    /** The host the fixture's Schema allows. */
+    private const string HOST = 'backstube-moewe.test';
 
-    private string $host;
+    /** @var list<resource> the server processes, stopped in tearDown */
+    private array $servers = [];
+
+    /** Where the test server listens: `127.0.0.1:<port>`. */
+    private string $address;
 
     protected function setUp(): void
     {
@@ -48,9 +53,9 @@ trait Webspace
 
     protected function tearDown(): void
     {
-        if ($this->server !== null) {
-            proc_terminate($this->server);
-            proc_close($this->server);
+        foreach ($this->servers as $server) {
+            proc_terminate($server);
+            proc_close($server);
         }
         @unlink($this->serverLogFile());
         $this->tearDownFixtureSite();
@@ -68,13 +73,14 @@ trait Webspace
      */
     private function request(string $method, string $path, array $headers = [], string $body = ''): array
     {
-        $socket = stream_socket_client("tcp://$this->host", $errorCode, $error, 5);
+        $socket = stream_socket_client("tcp://$this->address", $errorCode, $error, 5);
         Assert::assertIsResource($socket, "Could not connect to the test server: $error");
         stream_set_timeout($socket, 10);
 
         // HTTP/1.0, so the answer is never chunked and the server closes the connection after it.
         $request = "$method $path HTTP/1.0\r\n";
-        foreach (['Host' => $this->host, 'Content-Length' => (string) strlen($body), ...$headers] as $name => $value) {
+        $port = substr($this->address, strrpos($this->address, ':') + 1);
+        foreach (['Host' => self::HOST . ":$port", 'Content-Length' => (string) strlen($body), ...$headers] as $name => $value) {
             $request .= "$name: $value\r\n";
         }
         fwrite($socket, "$request\r\n$body");
@@ -116,30 +122,44 @@ trait Webspace
 
     private function startServer(): void
     {
-        // Ask the kernel for a free port; the server takes it over right after.
+        $this->address = self::freeAddress();
+        $log = $this->serverLogFile();
+        $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $log);
+        $this->awaitServer();
+    }
+
+    /** Asks the kernel for a free port; the server takes it over right after. */
+    private static function freeAddress(): string
+    {
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         Assert::assertIsResource($probe);
-        $this->host = (string) stream_socket_get_name($probe, false);
+        $address = (string) stream_socket_get_name($probe, false);
         fclose($probe);
 
-        $log = $this->serverLogFile();
-        $server = proc_open(
-            [PHP_BINARY, '-S', $this->host, '-t', $this->site, "$this->site/index.php"],
-            [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']],
-            $pipes,
-        );
-        Assert::assertIsResource($server);
-        $this->server = $server;
+        return $address;
+    }
 
+    /** @param list<string> $command */
+    private function spawn(array $command, string $log): void
+    {
+        $server = proc_open($command, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']], $pipes);
+        Assert::assertIsResource($server);
+        $this->servers[] = $server;
+    }
+
+    private function awaitServer(): void
+    {
         $deadline = microtime(true) + 10;
         while (microtime(true) < $deadline) {
-            $socket = @stream_socket_client("tcp://$this->host", $errorCode, $error, 1);
+            $socket = @stream_socket_client("tcp://$this->address", $errorCode, $error, 1);
             if ($socket !== false) {
                 fclose($socket);
 
                 return;
             }
-            Assert::assertTrue(proc_get_status($server)['running'], "The test server exited:\n" . $this->serverLog());
+            foreach ($this->servers as $server) {
+                Assert::assertTrue(proc_get_status($server)['running'], "A test server exited:\n" . $this->serverLog());
+            }
             usleep(20_000);
         }
         Assert::fail("The test server did not start:\n" . $this->serverLog());
