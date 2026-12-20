@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Changes\Adopt;
+use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
@@ -18,8 +20,9 @@ final class Cli
         Usage: leporello <command>
 
           build          write the Schema dump to build/schema.json
-          check          report problems in the Site's code
+          check          report problems in the Site, such as hand edits the log does not know
           publish <id>   Publish the pending Change set <id>
+          adopt          record hand edits to page.json as a Change set by sync
           --version      print the version
 
         TXT;
@@ -37,6 +40,7 @@ final class Cli
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site),
                 $arguments === ['check'] => self::check($site),
+                $arguments === ['adopt'] => self::adopt($site),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
                 default => throw new UsageError(),
@@ -69,12 +73,25 @@ final class Cli
         return [0, ['schema' => 'build/schema.json']];
     }
 
-    /** @return array{int, array{problems: list<array{path: string, line: int, message: string}>}} */
+    /**
+     * Each kind of problem under its own key. The command fails when any list is non-empty.
+     *
+     * @return array{int, array<string, list<mixed>>}
+     */
     private static function check(SiteFiles $site): array
     {
-        $problems = ClockReads::in($site->code);
+        $problems = [
+            'drift' => (new Drift($site->content, $site->schema()->sourceLanguage()))->find(),
+            'clockReads' => ClockReads::in($site->code),
+        ];
 
-        return [$problems === [] ? 0 : 1, ['problems' => $problems]];
+        return [array_filter($problems) === [] ? 0 : 1, $problems];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function adopt(SiteFiles $site): array
+    {
+        return [0, (new Adopt($site->content, $site->schema()->sourceLanguage()))()];
     }
 
     /** @return array{int, array<string, mixed>} */

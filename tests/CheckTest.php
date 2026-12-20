@@ -17,7 +17,7 @@ final class CheckTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
 
         self::assertSame('', $stderr);
-        self::assertSame(['problems' => []], self::decode($stdout));
+        self::assertSame(['drift' => [], 'clockReads' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 
@@ -43,7 +43,9 @@ final class CheckTest extends TestCase
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
-        $problems = self::decode($stdout)['problems'];
+        $output = self::decode($stdout);
+        self::assertSame([], $output['drift']);
+        $problems = $output['clockReads'];
         self::assertIsArray($problems);
         self::assertCount(1, $problems, $stdout);
         self::assertIsArray($problems[0]);
@@ -70,7 +72,7 @@ final class CheckTest extends TestCase
 
         [$exitCode, $stdout] = $this->leporello(['check']);
 
-        self::assertSame(['problems' => []], self::decode($stdout));
+        self::assertSame(['drift' => [], 'clockReads' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 }

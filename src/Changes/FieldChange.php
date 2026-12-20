@@ -9,7 +9,7 @@ use Leporello\ContentError;
 /** One value on one Page, addressed by page, field path and language, with its value before and after. */
 final readonly class FieldChange
 {
-    private function __construct(
+    public function __construct(
         public string $page,
         public string $field,
         public ?string $lang,
