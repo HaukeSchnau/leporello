@@ -267,7 +267,7 @@ final class PageChangeTest extends TestCase
         $this->site = $fixture . "-clean";
         self::copyTree($fixture, $this->site);
         $this->writeChangeSet(self::FIRST, $changes);
-        $this->leporello(['publish', self::FIRST], [$strace, '-qq', '-o', $trace, '-e', 'trace=' . self::syscalls()]);
+        $this->leporello(['publish', self::FIRST], wrapper: [$strace, '-qq', '-o', $trace, '-e', 'trace=' . self::syscalls()]);
         $clean = $this->tree(withChanges: true);
         self::removeTree($this->site);
 
@@ -287,7 +287,7 @@ final class PageChangeTest extends TestCase
                 self::copyTree($fixture, $this->site);
                 $this->writeChangeSet(self::FIRST, $changes);
 
-                [, $stdout] = $this->leporello(['publish', self::FIRST], [$strace, '-qq', '-o', '/dev/null', '-e', "inject=$syscall:signal=KILL:when=$n"]);
+                [, $stdout] = $this->leporello(['publish', self::FIRST], wrapper: [$strace, '-qq', '-o', '/dev/null', '-e', "inject=$syscall:signal=KILL:when=$n"]);
                 self::assertSame('', $stdout, "$syscall #$n: the injected kill did not stop Publish");
                 $killed++;
 

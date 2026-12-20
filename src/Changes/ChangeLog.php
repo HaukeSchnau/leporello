@@ -78,21 +78,39 @@ final readonly class ChangeLog
         }
     }
 
-    /** @return array{int, string, list<FieldChange>} seq, Change set ID and changes of the entry for $seq */
-    public function entry(int $seq): array
+    /**
+     * Seq, Change set ID and changes of the entry for $seq, or null when it is not JSON. Only a
+     * create by `fopen` that died mid-write leaves such a file, and only at the head.
+     *
+     * @return ?array{int, string, list<FieldChange>}
+     */
+    public function entry(int $seq): ?array
     {
-        return $this->changes(sprintf('%04d/%08d.json', intdiv($seq, 1000), $seq));
+        try {
+            return $this->changes(self::file($seq));
+        } catch (\JsonException) {
+            return null;
+        }
+    }
+
+    /** Deletes the head entry that a dead `fopen` create left unreadable. Its Change set never went live. */
+    public function dropUnreadableHead(int $seq): void
+    {
+        if (!unlink("$this->folder/" . self::file($seq))) {
+            throw new \RuntimeException("Could not delete the unreadable log entry $seq.");
+        }
     }
 
     /** Writes the entry for $seq unless that seq exists. From here, its Change set is live. */
     public function commit(int $seq, string $entry): bool
     {
-        $bucket = sprintf('%s/%04d', $this->folder, intdiv($seq, 1000));
+        $path = "$this->folder/" . self::file($seq);
+        $bucket = dirname($path);
         if (!is_dir($bucket) && !mkdir($bucket, 0777, true) && !is_dir($bucket)) {
             throw new \RuntimeException("Could not create the log bucket $bucket.");
         }
 
-        return $this->files->create(sprintf('%s/%08d.json', $bucket, $seq), $entry);
+        return $this->files->create($path, $entry);
     }
 
     /** @return array{int, string, list<FieldChange>} */
@@ -108,6 +126,12 @@ final readonly class ChangeLog
         }
 
         return [$seq, $entry->id, $changes];
+    }
+
+    /** The entry's path inside the log: 1,000 per bucket, named by seq alone. */
+    private static function file(int $seq): string
+    {
+        return sprintf('%04d/%08d.json', intdiv($seq, 1000), $seq);
     }
 
     /** @return array{int, \stdClass} the entry's seq and the entry */

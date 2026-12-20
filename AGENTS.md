@@ -12,7 +12,7 @@ Leporello is a flat-file PHP CMS for small-business websites. It is built in pha
 
 A test drives one of three public seams and asserts what a user, an agent or a client observes there. Tests never reach into a PHP class. The spec's "Testing Decisions" lists what each seam covers.
 
-1. **The `leporello` CLI against a fixture Site:** run a command as a process, then assert the files on disk and the output. `tests/CliTest.php` is the pattern.
+1. **The `leporello` CLI against a fixture Site:** run a command as a process, then assert the files on disk and the output. `tests/CliTest.php` is the pattern. To kill the process at a crash point or fix its clock, set the `LEPORELLO_TEST_*` variables that `src/TestHooks.php` lists. `tests/CrashTest.php` and `tests/LockTest.php` are the patterns.
 2. **A real Site over HTTP:** PHP's built-in server for most tests, Apache for anything that depends on `.htaccess`. Assert responses, headers and the access log.
 3. **The prebuilt panel in a real browser,** at 390 and 1440 px, against a Site from seam 2.
 

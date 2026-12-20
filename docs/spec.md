@@ -191,6 +191,7 @@ content/
 	termine/brotbackkurs/page.json
 	.changes/
 		lock                        flock target, never deleted
+		lock.d/                     the mkdir lock's folder, only on hosts where flock does not exclude
 		format.json                 the Site's content format
 		pending/                    Change sets that are not live
 			cs_<ULID>.json          editing, proposed, approved, conflicted or rejected

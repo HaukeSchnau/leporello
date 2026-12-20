@@ -57,10 +57,10 @@ final class Front
         }
 
         $cache = HtmlCache::of($site);
-        $lock = "$site->content/.changes";
+        $lock = SiteLock::configured("$site->content/.changes");
         if ($cache !== null && self::isAnonymousGet($query)) {
             // Under the lock, so a Publish cannot re-render this Page between our read and our store.
-            $html = SiteLock::hold($lock, static function () use ($cache, $renderer, $path): ?string {
+            $html = $lock->hold(static function () use ($cache, $renderer, $path): ?string {
                 $cache->refresh();
                 $html = $renderer->render($path);
                 if ($html !== null) {
@@ -71,7 +71,7 @@ final class Front
             });
         } else {
             if ($cache?->isStale() === true) {
-                SiteLock::hold($lock, $cache->refresh(...));
+                $lock->hold($cache->refresh(...));
             }
             $html = $renderer->render($path);
         }

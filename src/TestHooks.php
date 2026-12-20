@@ -1,0 +1,35 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello;
+
+/**
+ * Knobs that the seam-1 tests turn through the environment, so a crash or a clock can be set from
+ * outside the `leporello` process. A real Site never sets these variables.
+ *
+ * - `LEPORELLO_TEST_NOW`: the time every write records, such as `appliedAt`.
+ * - `LEPORELLO_TEST_CRASH_AT=<n>`: the process kills itself with SIGKILL at the n-th crash point it passes.
+ * - `LEPORELLO_TEST_TRACE`: print `crash point <n> <name> <monotonic ns>` to stderr at each one.
+ */
+final class TestHooks
+{
+    private static int $passed = 0;
+
+    public static function now(): string
+    {
+        return getenv('LEPORELLO_TEST_NOW') ?: gmdate('Y-m-d\TH:i:s\Z');
+    }
+
+    /** A moment where a crash leaves the files in a state that recovery must handle. */
+    public static function crashPoint(string $name): void
+    {
+        $passed = ++self::$passed;
+        if (getenv('LEPORELLO_TEST_TRACE') !== false) {
+            file_put_contents('php://stderr', sprintf("crash point %d %s %d\n", $passed, $name, hrtime(true)));
+        }
+        if ((int) getenv('LEPORELLO_TEST_CRASH_AT') === $passed) {
+            posix_kill(posix_getpid(), 9);
+        }
+    }
+}
