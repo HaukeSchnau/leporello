@@ -523,6 +523,8 @@ From fu-305d6f34:
   2. Resize with GD first. Use Imagick when GD is missing or the image is over GD's budget, for example from the CLI or MCP, which skip the browser step. Imagick always gets the `jpeg:size` hint, applies `autoOrient()`, and runs its output through `stripImage()`.
   3. Write widths 480, 960, 1600 and 2400, never wider than the master, as JPEG q82 and WebP q80. Skip WebP when `imagetypes()` lacks it. Serve them through `<picture>` and `srcset`.
   4. Otherwise refuse with "image too large for this host, max N MP".
+- **The stored master is re-encoded:** upright, at most 3200 px, stripped, JPEG q90 (a PNG stays PNG to keep transparency), and named by the hash of its own bytes. Derived files are named `<hash>-<width>.<ext>`, and the `.htaccess` media rule allows exactly those names. The width list is capped at the master's width and includes the master's own width.
+- **Templates** render an image value with `$value->img($sizes, $alt)`, which returns a `<picture>` with WebP and fallback `srcset`s and the alt text in the page's language, or nothing when there is no file. An image Field can `->requireAlt()`; `check` and Publish enforce it.
 - **Privacy:** EXIF and GPS are always stripped.
 - **No AVIF in v1.** It costs 4 to 5 times WebP's CPU, and its files were not smaller.
 - **No resizing on visitor requests.** Anonymous on-demand resizing is the Grav DoS class.
@@ -697,6 +699,8 @@ From fu-22d1e983 and the MCP design doc.
 | `get_proposal` | read-only | Status (`proposed`, `approved`, `conflicted`, `rejected` or `live`), changes, conflicts, seq, review link, and the rejection reason. Only the caller's own Proposals, matched by person. |
 | `publish_proposal` | destructive, idempotent; **publish-enabled tokens only** | Publishes one of the token's own Proposals through the same Publish as the panel. A second call returns the same live entry. |
 
+- **Rich text over MCP is a strict Markdown subset** that reads back to the identical ProseMirror document: a backslash escapes any character, a lone `*`, `[` or `]` is an error, an empty paragraph is a line holding only `<br>`, and adjacent lists of one kind alternate markers. Documents are stored in canonical form: adjacent text nodes differ in their marks, `marks` is left out when empty and ordered bold, italic, link, an empty paragraph or heading has no `content`, and an ordered list carries `attrs` only when it starts at a number other than 1. The panel's TipTap writes the same form. `leporello richtext:from-markdown <file>` converts for agents and tests.
+- **`get_page`** answers `{id, path, url, template, status, fields[], sections[], pendingProposals[]}`. `fields` is flat: `{path, label, type, rules, value, translations?}`, where `rules` is one English sentence. `pendingProposals` lists every Assistant's open Proposals on the Page, not people's drafts. **`get_schema`** answers `{kind, name, label, description, variants, tones, schema}`, with rich text as a Markdown string.
 - **The tool names are stable across every Site.** Six tools are 7.3 KB of definitions, against 43.6 KB for 30 typed tools on the Backstube Möwe Schema.
 - **The tool list varies only by the token's publish switch.** A propose-only token that calls `publish_proposal` gets `-32602` "Unknown tool".
 - **`propose_change` takes `note`, `changes` (1 to 50), and optional `publishAt` and `revertAt`.** Each change is one of five operations: `set` (page, field, lang, value), `add_section` (page, field, type, variant, tone, fields, after), `remove_section`, `move_section` (section, after) and `create_page` (template, path, fields, translations). Templates and Section types appear as enums.
@@ -758,15 +762,16 @@ require __DIR__ . '/releases/' . substr($p, 9) . '/bootstrap.php';
 ```php
 return [
 	'from' => 1, 'to' => 2,
-	'up'   => fn (array $page) => $rename($page, 'bildunterschrift', 'unterschrift'),
-	'down' => fn (array $page) => $rename($page, 'unterschrift', 'bildunterschrift'),
-	'upPath'   => fn (string $field) => /* rewrite a pending Change set's path */,
-	'downPath' => fn (string $field) => /* the reverse */,
+	'up'   => fn (\stdClass $page) => $rename($page, 'bildunterschrift', 'unterschrift'),
+	'down' => fn (\stdClass $page) => $rename($page, 'unterschrift', 'bildunterschrift'),
+	'upPath'   => fn (string $field, \stdClass $page) => /* rewrite a pending Change set's path */,
+	'downPath' => fn (string $field, \stdClass $page) => /* the reverse */,
 ];
 ```
 
-- **One step is one Change set** by `system:migrate`, through the normal Publish journal. Its plan is derived from current state, so it runs any number of times. Pending Change sets are rewritten to the new paths. Old log entries keep their format and are never rewritten.
-- **Until the format matches,** Publish answers `format-mismatch`, and visitors keep the exported pages. The new release also runs `migrate` itself when a request finds the format behind.
+- **Where migrations live:** the package's `migrations/NNNN-name.php`. The format a release needs is the highest `to` its migrations reach, 1 when there are none. A Page is a `\stdClass`, not an array, so `{}` and `[]` survive and untouched Pages stay byte-identical. A path rewriter also gets the Page as it was before the step, so a rename limited to one Section type can tell its Field from another type's Field of the same name.
+- **One step is one Change set** by `system:migrate`, through the normal Publish journal. Each Page at the old format gets one whole-Page `$page` change, because a Field change can't remove a key; the entry carries `migration` and `to`. Media changes in pending sets never reach the path rewriters, since `media.json` has no format. Its plan is derived from current state, so it runs any number of times. Pending Change sets are rewritten to the new paths. Old log entries keep their format and are never rewritten.
+- **Until the format matches,** Publish answers `format-mismatch` (`{result, id, needs, site, changeSet}`; the panel API answers 409), and visitors keep the exported pages. The new release also runs `migrate` itself when a request finds the format behind. That request, and the cron tick, takes the Site lock without waiting; while another process holds it, or if the migration throws, visitors get the cached page, or a 503 with `Retry-After: 5` when none is cached. A request reads whether the wake-up has passed, migrates, then runs `due`, so a set that fell due during the release change goes live at the new format instead of being skipped.
 - **Rollback:** code moves back by writing a pointer to the previous release. Across a format change, the newer release migrates Content down first, then the pointer moves back. A migration that cannot be reversed (majors only) restores the pre-deploy snapshot.
 
 ### Backups
