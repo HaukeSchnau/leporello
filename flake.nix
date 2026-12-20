@@ -116,7 +116,7 @@
           phpunit = ''
             ln -s ${mcpClients}/node_modules tests/mcp-clients/node_modules
             export LEPORELLO_TEST_MCP_CLIENTS=required
-            php vendor/phpunit/phpunit/phpunit --exclude-group apache
+            php vendor/phpunit/phpunit/phpunit --exclude-group apache --exclude-group nginx
           '';
 
           check =
@@ -152,12 +152,15 @@
           phpstan = check "phpstan" floor "php vendor/phpstan/phpstan/phpstan analyse --no-progress --memory-limit=512M";
           phpunit-php83 = check "phpunit-php83" pkgs.php83 phpunit;
           phpunit-php86 = check "phpunit-php86" pkgs.php86 phpunit;
-          # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP.
-          # The wake-up tests fake the clock with libfaketime.
+          # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP,
+          # and the tests that show nginx, which ignores .htaccess. The wake-up tests fake the clock with libfaketime.
           phpunit-apache = check "phpunit-apache" floor ''
             export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
+            export LEPORELLO_TEST_NGINX=${pkgs.nginx}/bin/nginx
             export LEPORELLO_TEST_FAKETIME=${pkgs.libfaketime}/lib/libfaketimeMT.so.1
-            php vendor/phpunit/phpunit/phpunit --group apache --fail-on-skipped
+            # The sandbox has no zoneinfo, and without it glibc runs Apache in UTC whatever TZ says.
+            export TZDIR=${pkgs.tzdata}/share/zoneinfo
+            php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped
           '';
           stemmers-generated = stemmers.check src;
           panel-typecheck = panel.step "panel-typecheck" "pnpm run typecheck";
