@@ -18,6 +18,8 @@ final class PageChangeTest extends TestCase
     private const string NEW = 'pg_01JFQ9NEW00000000000000000';
     private const string FIRST = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
     private const string SECOND = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A';
+    private const string THIRD = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B';
+    private const string FOURTH = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y3C';
 
     /** The syscalls that change the disk. The crash sweep kills Publish on entry to each one in turn. */
     private const array WRITES = ['rename', 'renameat', 'renameat2', 'link', 'linkat', 'unlink', 'unlinkat', 'mkdir', 'mkdirat', 'rmdir', 'fsync', 'fdatasync'];
@@ -168,6 +170,48 @@ final class PageChangeTest extends TestCase
         self::assertIsString($error);
         self::assertStringContainsString('$path', $error);
         self::assertSame($original, $this->tree());
+    }
+
+    public function testCheckIsCleanAfterPagesAreCreatedMovedAndDeleted(): void
+    {
+        $this->writeChangeSet(self::FIRST, $this->create());
+        $this->writeChangeSet(self::SECOND, [$this->path(self::TERMINE, 'termine', 'veranstaltungen')]);
+        $this->writeChangeSet(self::THIRD, [['page' => self::KONTAKT, 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Anfahrt']]);
+        foreach ([self::FIRST, self::SECOND, self::THIRD] as $id) {
+            $this->leporello(['publish', $id]);
+        }
+        $this->writeChangeSet(self::FOURTH, $this->delete(self::KONTAKT, 'kontakt'));
+        [$published] = $this->leporello(['publish', self::FOURTH]);
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(0, $published);
+        self::assertSame(['drift' => []], self::decode($stdout));
+        self::assertSame(0, $exitCode);
+    }
+
+    public function testCheckReportsAPageMovedByHand(): void
+    {
+        $this->writeChangeSet(self::FIRST, $this->create());
+        $this->leporello(['publish', self::FIRST]);
+        rename("$this->site/content/termine/oeffnungszeiten", "$this->site/content/oeffnungszeiten");
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode);
+        self::assertSame(
+            [[
+                'path' => 'content/oeffnungszeiten/page.json',
+                'page' => self::NEW,
+                'field' => '$path',
+                'lang' => 'de',
+                'now' => 'oeffnungszeiten',
+                'after' => 'termine/oeffnungszeiten',
+                'seq' => 1,
+                'id' => self::FIRST,
+            ]],
+            self::decode($stdout)['drift'],
+        );
     }
 
     /** @return iterable<string, array{string}> */

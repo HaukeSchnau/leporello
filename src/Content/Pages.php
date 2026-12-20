@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Content;
 
 use Leporello\AtomicFiles;
+use Leporello\Changes\FieldChange;
 use Leporello\ContentError;
 use Leporello\Json;
 
@@ -32,26 +33,33 @@ final class Pages
 
     public function get(string $id): Page
     {
-        return $this->find($id) ?? throw new ContentError("No Page has the ID $id.");
+        $path = $this->pathOf($id) ?? throw new ContentError("No Page has the ID $id.");
+
+        return Page::fromJson($this->read($path), "$path/page.json");
     }
 
-    public function find(string $id): ?Page
+    /**
+     * The value a change addresses now: a Field, the whole Page as its `page.json` decodes (`$page`), or its
+     * path (`$path`). The last two are `null` when no Page has the ID.
+     */
+    public function value(FieldChange $change, string $sourceLanguage): mixed
     {
-        $path = $this->pathOf($id);
-
-        return $path === null ? null : Page::fromJson($this->read($path), "$path/page.json");
-    }
-
-    /** The Page as its `page.json` decodes, which is the value of its `$page`. */
-    public function value(string $id): ?\stdClass
-    {
-        $path = $this->pathOf($id);
-        if ($path === null) {
-            return null;
+        if ($change->field === '$path') {
+            return $this->pathOf($change->page);
         }
-        $page = Json::decode($this->read($path));
+        if ($change->field === '$page') {
+            $path = $this->pathOf($change->page);
 
-        return $page instanceof \stdClass ? $page : throw new ContentError("$path/page.json must hold a JSON object.");
+            return $path === null ? null : Json::decode($this->read($path));
+        }
+        if ($change->lang !== null && $change->lang !== $sourceLanguage) {
+            throw new ContentError("{$change->page} {$change->field}: Translations ({$change->lang}) are not built yet.");
+        }
+        if (str_contains($change->field, '/') || str_starts_with($change->field, '$')) {
+            throw new ContentError("{$change->page} {$change->field}: only top-level Field paths, \$page and \$path are built yet.");
+        }
+
+        return $this->get($change->page)->field($change->field);
     }
 
     public function pathOf(string $id): ?string

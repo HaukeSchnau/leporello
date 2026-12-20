@@ -70,6 +70,16 @@ final readonly class ChangeSet
         return new self($set->id, $set->status, $set->format, $set->author, $meta, $changes, $set->rev ?? null, $set->conflicts ?? null);
     }
 
+    /**
+     * A Change set that records drift. It goes straight to the log, so its status is never written.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public static function bySync(string $id, int $format, array $changes): self
+    {
+        return new self($id, 'approved', $format, 'sync', [], $changes);
+    }
+
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {

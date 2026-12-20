@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
-use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
 use Leporello\Json;
@@ -44,16 +43,7 @@ final readonly class Publish
     /** @return Answer */
     public function __invoke(string $id): array
     {
-        $lock = fopen("$this->changes/lock", 'c');
-        if ($lock === false || !flock($lock, LOCK_EX)) {
-            throw new \RuntimeException('Could not take the Site lock.');
-        }
-        try {
-            return $this->locked($id);
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-        }
+        return SiteLock::hold($this->changes, fn () => $this->locked($id));
     }
 
     /** @return Answer */
@@ -94,17 +84,10 @@ final readonly class Publish
         if ($head === 0) {
             return;
         }
-        $entry = $this->log->entry($head);
-        $pending = is_string($entry->id ?? null) ? "$this->changes/pending/$entry->id.json" : throw new ContentError("The log entry seq $head has no id.");
+        [, $id, $changes] = $this->log->entry($head);
+        $pending = "$this->changes/pending/$id.json";
         if (!is_file($pending)) {
             return;
-        }
-        if (!is_array($entry->changes ?? null)) {
-            throw new ContentError("The log entry seq $head has no changes.");
-        }
-        $changes = [];
-        foreach (array_values($entry->changes) as $i => $change) {
-            $changes[] = FieldChange::fromJson($change, "log seq $head changes[$i]");
         }
         $this->apply($changes);
         unlink($pending);
@@ -121,21 +104,16 @@ final readonly class Publish
         $tree = TreeChanges::of($changes);
         $conflicts = [];
         foreach ($changes as $change) {
-            if ($change->field === '$page') {
-                $now = $this->pages->value($change->page);
-            } elseif ($change->field === '$path') {
-                $now = $this->pages->pathOf($change->page);
-            } else {
+            if ($change->field !== '$page' && $change->field !== '$path') {
                 if ($tree->createsOrDeletes($change->page)) {
                     throw new ContentError("{$change->page} {$change->field}: a Change set that creates or deletes a Page changes no Field of it.");
                 }
-                $page = $this->pages->find($change->page);
-                if ($page === null) {
+                if ($this->pages->pathOf($change->page) === null) {
                     $conflicts[] = ['page' => $change->page, 'field' => $change->field, 'now' => null, 'reason' => 'noPage'];
                     continue;
                 }
-                $now = $this->fieldValue($page, $change);
             }
+            $now = $this->pages->value($change, $this->sourceLanguage);
             if (!Json::equal($now, $change->before)) {
                 $conflicts[] = ['page' => $change->page, 'field' => $change->field, 'now' => $now];
             }
@@ -171,17 +149,5 @@ final readonly class Publish
                 $this->pages->write($page);
             }
         }
-    }
-
-    private function fieldValue(Page $page, FieldChange $change): mixed
-    {
-        if ($change->lang !== null && $change->lang !== $this->sourceLanguage) {
-            throw new ContentError("{$change->page} {$change->field}: publishing Translations ({$change->lang}) is not built yet.");
-        }
-        if (str_contains($change->field, '/') || str_starts_with($change->field, '$')) {
-            throw new ContentError("{$change->page} {$change->field}: only top-level Field paths, \$page and \$path publish yet.");
-        }
-
-        return $page->field($change->field);
     }
 }
