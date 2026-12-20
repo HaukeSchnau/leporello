@@ -441,7 +441,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - **Link Fields** check their URL scheme on save.
 - **Content is data.** No template or expression language reads Content, and no function or method name comes from a request or stored data.
 - **Field-aware values** know which Field they came from. Auf der Seite uses this to tag each element with its Field.
-- **Templates read the clock only through Leporello's date helpers,** so every time boundary they depend on is known at render time (Dated Content).
+- **Templates read the clock only through Leporello's date helpers,** so every time boundary they depend on is known at render time (Dated Content). `$dates->hasPassed('YYYY-MM-DD' | 'YYYY-MM-DDTHH:MM')` reads the time on the Site's wall clock and records each future boundary. The cache keeps each path's next boundary in `cache/.boundaries` and the next wake-up in `cache/.wake`. Both are derived: a clear deletes them and the next refresh writes them again. Reading the current year or date (a "© 2027" footer) records the next year or day start as a boundary too.
 - **Re-rendering after Publish** is driven by "rendered at seq < head", so it converges after a crash.
 
 ### HTML cache and wake-up
@@ -473,7 +473,7 @@ RewriteRule ^ index.php [END,E=LEP_TIME:%{TIME}]
 ```
 
 - **Compare with `<`, never `-lt`.** mod_rewrite's `-lt` uses `atoi()`, which overflows on 14 digits, so the Site never wakes.
-- **Times are stored in UTC.** Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first.
+- **Times are stored in UTC.** `publishAt` and `revertAt` are RFC 3339 with seconds; anything looser is reported by `check` under `pending` and skipped by `due`. Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first. The Site's zone is a setting (`Site::zone()`, UTC if unset), kept next to the allowed hosts.
 - **The `%{TIME}` string is written in Apache's own zone, by name.** Never PHP's `date.timezone`, never a fixed offset. A fixed offset goes live an hour late after the autumn change.
 - **PHP learns Apache's zone** from `LEP_TIME` on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result for Exports and CLI runs. If neither matches, the panel warns.
 - **Late arrivals block on the Site lock** until the render ends, then get the new page.
@@ -491,7 +491,11 @@ From fu-1a6b7373:
 - **Menu:** `$menu` lists listed top-level Pages, home first, in folder order until a ticket adds an order, labelled by their `title` Field. The English menu lists only Pages that exist in English.
 - **Links in English text** lead to the target's English URL, or to its German one when the target has no English.
 - **Reserved paths:** no Page sits at a top-level `content`, `storage`, `media`, `cache`, `pointers`, `releases`, `panel` or a language code, nor under `home/`. Publish refuses a move there, `check` reports a Page there, and no URL serves one. The home Page has only `/`, so `/home/` is a 404.
-- **Slug changes:** the old URL gets a 301 automatically, built from the Change log. Two sibling Pages with the same English slug are refused by Publish and reported by `check` (#21).
+- **Slug changes and moves:** the old URL gets a 301 automatically, straight to the newest URL, built by walking the Change log back from the current `content/`. The table is derived and kept in `cache/.redirects` with the seq it was built at. Children of a moved Page redirect too, in every language. A live Page at an old URL wins.
+  - A deleted Page's old URLs answer 410 Gone, so search engines drop them. A URL that never existed is a 404.
+  - After an English Translation is removed, the old English URL answers 302 to the German page, by the missing-Translation rule.
+  - A Page that is now a draft gets no redirect, so nothing points visitors at a draft.
+  - Two sibling Pages with the same English slug are refused by Publish and reported by `check`.
 - **Search engines:** hreflang only between pages that exist in both languages, printed by `$page->hreflang()` as absolute links. `/sitemap.xml` lists every live URL, listed and unlisted, in every language the Page exists in. The origin for both is `https://` plus the first allowed host, until hosts move into the config file.
 - **Static Export:** redirects are written as `.htaccess` rules, with a meta-refresh fallback for hosts without `.htaccess`.
 

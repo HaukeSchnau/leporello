@@ -13,8 +13,16 @@ use Leporello\AtomicFiles;
  */
 final readonly class Htaccess
 {
-    /** @param list<string> $hosts the host names the Schema allows */
-    public function __construct(private array $hosts) {}
+    /**
+     * @param list<string> $hosts the host names the Schema allows
+     * @param int|null $wakeUp the next wake-up as a Unix time, or null with nothing ahead
+     * @param \DateTimeZone $apacheZone the zone of Apache's local time, which `%{TIME}` gives
+     */
+    public function __construct(
+        private array $hosts,
+        private ?int $wakeUp = null,
+        private \DateTimeZone $apacheZone = new \DateTimeZone('UTC'),
+    ) {}
 
     public function bytes(): string
     {
@@ -74,18 +82,32 @@ final readonly class Htaccess
      */
     private function phpEnvironment(): array
     {
-        // PHP-FPM never sees the Authorization header otherwise, and PHP must know what Apache knew.
-        return ['E=HTTP_AUTHORIZATION:%{HTTP:Authorization}'];
+        // PHP-FPM never sees the Authorization header otherwise, and PHP must know what Apache knew,
+        // including its clock, from which PHP learns Apache's zone.
+        return ['E=HTTP_AUTHORIZATION:%{HTTP:Authorization}', 'E=LEP_TIME:%{TIME}'];
     }
 
     /** @return list<string> the conditions every cache hit must meet */
     private function cacheConditions(): array
     {
-        return [
+        $conditions = [
             'RewriteCond %{REQUEST_METHOD} =GET',
             'RewriteCond %{QUERY_STRING} =""',
             'RewriteCond %{HTTP:Cookie} =""',
             'RewriteCond %{HTTP:Authorization} =""',
+        ];
+        if ($this->wakeUp === null) {
+            return $conditions;
+        }
+        $wakeUp = new \DateTimeImmutable("@$this->wakeUp");
+        $zone = $this->apacheZone->getName();
+
+        // `<` compares as text, which is right because both sides have 14 digits. `-lt` compares
+        // with atoi(), which overflows on 14 digits, so the cache would serve past every deadline.
+        return [
+            ...$conditions,
+            '# wake-up at ' . $wakeUp->format('Y-m-d H:i:s') . " UTC, written in zone $zone",
+            'RewriteCond %{TIME} <' . $wakeUp->setTimezone($this->apacheZone)->format('YmdHis'),
         ];
     }
 }

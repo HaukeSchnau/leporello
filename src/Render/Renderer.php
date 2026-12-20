@@ -6,14 +6,20 @@ namespace Leporello\Render;
 
 use Leporello\ContentError;
 use Leporello\SiteFiles;
+use Leporello\TestHooks;
 
 /** Renders the Page at a URL path, in the language the path is in, through its Template. */
 final readonly class Renderer
 {
     public function __construct(private SiteFiles $site) {}
 
-    /** The Page's HTML, or null when no public Page sits at the canonical $path. */
-    public function render(string $path): ?string
+    /**
+     * The Page's HTML, or null when no public Page sits at the canonical $path.
+     *
+     * @param Dates|null $dates the clock the template reads, from dates(), for a caller that wants
+     *     to know the boundaries it compared with
+     */
+    public function render(string $path, ?Dates $dates = null): ?string
     {
         $tree = UrlTree::of($this->site);
         $found = $tree->page($path);
@@ -45,26 +51,37 @@ final readonly class Renderer
                 $translation,
                 new Hreflang(array_map(static fn (string $url) => $tree->origin . $url, $urls)),
             ),
-            'dates' => new Dates(new \DateTimeImmutable('now', new \DateTimeZone('UTC'))),
+            'dates' => $dates ?? $this->dates(),
             'menu' => $menu,
         ]);
     }
 
-    /**
-     * Where a path under `/<lang>/` sends its visitor when it serves no Page in that language, but its
-     * Page is there in the source language. A Page without a Translation is never an empty page.
-     */
-    public function redirect(string $path): ?string
+    /** Fresh date helpers at the current instant, for one render. */
+    public function dates(): Dates
     {
-        return UrlTree::of($this->site)->redirect($path);
+        return new Dates(new \DateTimeImmutable('@' . TestHooks::time()), $this->site->schema()->timeZone());
     }
 
-    /** Whether the canonical $path serves a Page or a redirect. */
-    public function has(string $path): bool
+    /**
+     * Where a canonical $path that serves no Page sends its visitor, with the status to send. An old URL
+     * of a Page goes where the Page is now (Redirects). A path under `/<lang>/` whose Page is there only
+     * in the source language goes to it with a 302: a Page without a Translation is never an empty page,
+     * and the Translation may come.
+     *
+     * @return array{301|302, string}|array{410, null}|null
+     */
+    public function redirect(string $path): ?array
     {
         $tree = UrlTree::of($this->site);
+        $location = $tree->redirect($path);
 
-        return $tree->page($path) !== null || $tree->redirect($path) !== null;
+        return Redirects::of($this->site, $tree)->at($path) ?? ($location === null ? null : [302, $location]);
+    }
+
+    /** Whether the canonical $path serves a Page. */
+    public function has(string $path): bool
+    {
+        return UrlTree::of($this->site)->page($path) !== null;
     }
 
     /** The sitemap: every URL that serves a Page, in every language. */

@@ -113,7 +113,7 @@ final class ScheduledRevertTest extends TestCase
         [, $stdout] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2028-01-02T00:00:01Z']);
 
         self::assertSame([], $this->pending());
-        self::assertSame(['applied' => [], 'nextPublishAt' => null], self::decode($stdout));
+        self::assertSame(['applied' => [], 'nextWakeUp' => null], self::decode($stdout));
         self::assertSame('Weihnachten: 8–12 Uhr', $this->titleOf('home'));
     }
 
@@ -147,13 +147,13 @@ final class ScheduledRevertTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2028-01-01T23:59:59Z']);
 
         self::assertSame(0, $exitCode);
-        self::assertSame(['applied' => [], 'nextPublishAt' => self::REVERT_AT], self::decode($stdout));
+        self::assertSame(['applied' => [], 'nextWakeUp' => self::REVERT_AT], self::decode($stdout));
         self::assertSame([self::REVERT . '.json'], $this->pending());
 
         [$exitCode, $stdout] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => self::REVERT_AT]);
 
         self::assertSame(0, $exitCode);
-        self::assertSame(['applied' => [['result' => 'live', 'id' => self::REVERT, 'seq' => 2]], 'nextPublishAt' => null], self::decode($stdout));
+        self::assertSame(['applied' => [['result' => 'live', 'id' => self::REVERT, 'seq' => 2]], 'nextWakeUp' => null], self::decode($stdout));
         self::assertSame($original, $this->pages());
     }
 
@@ -175,7 +175,7 @@ final class ScheduledRevertTest extends TestCase
                 ['result' => 'live', 'id' => self::REVERT, 'seq' => 2],
                 ['result' => 'live', 'id' => self::LATER, 'seq' => 3],
             ],
-            'nextPublishAt' => '2027-12-31T18:00:00Z',
+            'nextWakeUp' => '2027-12-31T18:00:00Z',
         ], self::decode($stdout));
         self::assertSame(0, $exitCode);
         self::assertSame('Zwei', $this->titleOf('home'));
@@ -194,7 +194,7 @@ final class ScheduledRevertTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-24T09:00:00Z']);
 
         self::assertSame('', $stderr);
-        self::assertSame(['applied' => [['result' => 'live', 'id' => self::LATER, 'seq' => 1]], 'nextPublishAt' => null], self::decode($stdout));
+        self::assertSame(['applied' => [['result' => 'live', 'id' => self::LATER, 'seq' => 1]], 'nextWakeUp' => null], self::decode($stdout));
         self::assertSame(0, $exitCode);
         self::assertSame(self::HOME_TITLE, $this->titleOf('home'));
         self::assertSame($held, [$this->read("content/.changes/pending/$conflicted.json"), $this->read("content/.changes/pending/$rejected.json")]);
@@ -212,7 +212,7 @@ final class ScheduledRevertTest extends TestCase
                 ['result' => 'conflicted', 'id' => self::CHRISTMAS, 'conflicts' => [['page' => self::HOME, 'field' => 'title', 'now' => self::HOME_TITLE]]],
                 ['result' => 'live', 'id' => self::LATER, 'seq' => 1],
             ],
-            'nextPublishAt' => null,
+            'nextWakeUp' => null,
         ], self::decode($stdout));
         self::assertSame(1, $exitCode);
         self::assertSame('conflicted', self::decode($this->read('content/.changes/pending/' . self::CHRISTMAS . '.json'))['status']);

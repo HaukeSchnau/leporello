@@ -141,8 +141,10 @@
           phpunit-php83 = check "phpunit-php83" pkgs.php83 "php vendor/phpunit/phpunit/phpunit --exclude-group apache";
           phpunit-php86 = check "phpunit-php86" pkgs.php86 "php vendor/phpunit/phpunit/phpunit --exclude-group apache";
           # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP.
+          # The wake-up tests fake the clock with libfaketime.
           phpunit-apache = check "phpunit-apache" floor ''
             export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
+            export LEPORELLO_TEST_FAKETIME=${pkgs.libfaketime}/lib/libfaketimeMT.so.1
             php vendor/phpunit/phpunit/phpunit --group apache --fail-on-skipped
           '';
           stemmers-generated = stemmers.check src;

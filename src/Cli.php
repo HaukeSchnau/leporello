@@ -7,6 +7,7 @@ namespace Leporello;
 use Leporello\Changes\Adopt;
 use Leporello\Changes\Drift;
 use Leporello\Changes\Publish;
+use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
 use Leporello\Render\ClockReads;
 use Leporello\Schema\SchemaError;
@@ -106,6 +107,10 @@ final class Cli
             }
         }
         $problems['clockReads'] = ClockReads::in($site->code);
+        $problems['pending'] = array_map(
+            static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,
+            (new Schedule("$site->content/.changes/pending", $schema->sourceLanguage()))->problems(),
+        );
         $exitCode = array_filter($problems) === [] ? 0 : 1;
 
         // A Stale translation is work to do, not a problem, so it leaves the exit code alone.

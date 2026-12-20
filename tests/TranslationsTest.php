@@ -109,7 +109,7 @@ final class TranslationsTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2028-01-02T00:00:00Z']);
 
         $revert = ['result' => 'live', 'id' => 'rv_' . substr(self::FIRST, 3), 'seq' => 2];
-        self::assertSame(['applied' => [$revert], 'nextPublishAt' => null], self::decode($stdout));
+        self::assertSame(['applied' => [$revert], 'nextWakeUp' => null], self::decode($stdout));
         self::assertSame(0, $exitCode);
         self::assertSame($original, $this->read(self::PAGE_FILE));
     }
@@ -124,7 +124,7 @@ final class TranslationsTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['check']);
 
         self::assertSame(
-            ['content' => [], 'drift' => [], 'clockReads' => [], 'stale' => [['file' => self::PAGE_FILE, 'page' => self::PAGE, 'lang' => 'en', 'field' => 'title']]],
+            ['content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => [['file' => self::PAGE_FILE, 'page' => self::PAGE, 'lang' => 'en', 'field' => 'title']]],
             self::decode($stdout),
         );
         // A Stale translation is work to do, not a broken Site.
@@ -385,7 +385,7 @@ final class TranslationsTest extends TestCase
     private function assertCheckIsClean(): void
     {
         [$exitCode, $stdout] = $this->leporello(['check']);
-        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 

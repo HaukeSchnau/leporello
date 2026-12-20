@@ -19,6 +19,8 @@ final class Site
     /** @var list<string> */
     private array $hosts = [];
 
+    private string $zone = 'UTC';
+
     /** @var array<string, Tone> */
     private array $tones = [];
 
@@ -62,6 +64,20 @@ final class Site
             }
         }
         $this->hosts = $hosts;
+
+        return $this;
+    }
+
+    /**
+     * The Site's time zone by IANA name, such as `Europe/Berlin`. Templates write dates and times
+     * on the wall clock of this zone, and Leporello turns them into UTC instants. UTC if unset.
+     */
+    public function zone(string $name): self
+    {
+        if (!in_array($name, \DateTimeZone::listIdentifiers(), true) && $name !== 'UTC') {
+            throw new SchemaError("The zone $name is not an IANA time zone name such as Europe/Berlin.");
+        }
+        $this->zone = $name;
 
         return $this;
     }
@@ -144,6 +160,11 @@ final class Site
     public function sourceLanguage(): string
     {
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');
+    }
+
+    public function timeZone(): \DateTimeZone
+    {
+        return new \DateTimeZone($this->zone);
     }
 
     /** @return list<string> the languages that hold Translations */

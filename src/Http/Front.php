@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Renderer;
@@ -44,6 +45,12 @@ final class Front
         if (!in_array(self::host(), $site->schema()->allowedHosts(), true)) {
             return [421, self::statusPage('Misdirected Request'), []];
         }
+        $cache = HtmlCache::of($site);
+        $lock = SiteLock::configured("$site->content/.changes");
+        if ($cache?->wakeUpHasPassed() === true) {
+            // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
+            Publish::of($site, $site->schema())->due();
+        }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
         if (str_starts_with($path, PanelApi::PREFIX)) {
@@ -59,19 +66,21 @@ final class Front
         if ($path === '/sitemap.xml') {
             return [200, $renderer->sitemap(), ['Content-Type' => 'application/xml; charset=utf-8']];
         }
-        if (!str_ends_with($path, '/') && $renderer->has("$path/")) {
-            return [301, self::statusPage('Moved Permanently'), ['Location' => $withQuery("$path/")]];
+        if (!str_ends_with($path, '/')) {
+            // Straight to where the slash path leads, so an old URL without its slash is one hop too.
+            return $renderer->has("$path/")
+                ? self::redirected([301, "$path/"], $withQuery)
+                : self::redirected($renderer->redirect("$path/"), $withQuery);
         }
 
-        $cache = HtmlCache::of($site);
-        $lock = SiteLock::configured("$site->content/.changes");
         if ($cache !== null && self::isAnonymousGet($query)) {
             // Under the lock, so a Publish cannot re-render this Page between our read and our store.
             $html = $lock->hold(static function () use ($cache, $renderer, $path): ?string {
                 $cache->refresh();
-                $html = $renderer->render($path);
+                $dates = $renderer->dates();
+                $html = $renderer->render($path, $dates);
                 if ($html !== null) {
-                    $cache->store($path, $html);
+                    $cache->store($path, $html, $dates->nextBoundary());
                 }
 
                 return $html;
@@ -86,10 +95,25 @@ final class Front
         if ($html !== null) {
             return [200, $html, []];
         }
-        // Found, not Moved Permanently: the Translation may come, and browsers keep a 301 for good.
-        $location = $renderer->redirect($path);
+        return self::redirected($renderer->redirect($path), $withQuery);
+    }
 
-        return $location === null ? [404, self::statusPage('Not Found'), []] : [302, self::statusPage('Found'), ['Location' => $withQuery($location)]];
+    /**
+     * @param array{int, ?string}|null $redirect status and `Location`, or null for none
+     * @param \Closure(string): string $withQuery
+     * @return array{int, string, array<string, string>}
+     */
+    private static function redirected(?array $redirect, \Closure $withQuery): array
+    {
+        [$status, $location] = $redirect ?? [404, null];
+        $reason = match ($status) {
+            301 => 'Moved Permanently',
+            302 => 'Found',
+            410 => 'Gone',
+            default => 'Not Found',
+        };
+
+        return [$status, self::statusPage($reason), $location === null ? [] : ['Location' => $withQuery($location)]];
     }
 
     /** The request's host name in lower case, without its port. */

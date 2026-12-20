@@ -34,7 +34,7 @@ final class RenderTest extends TestCase
     {
         self::assertStringContainsString('<h1 data-field="title">Backstube Möwe – Brot &amp; Kuchen</h1>', $this->get('/')['body']);
         $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
-        mkdir("$this->site/content/.changes/pending");
+        @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
