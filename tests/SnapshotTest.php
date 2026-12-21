@@ -40,6 +40,10 @@ final class SnapshotTest extends TestCase
         is_dir("$this->site/content/.changes/tmp") || mkdir("$this->site/content/.changes/tmp");
         file_put_contents("$this->site/content/.changes/tmp/stray.tmp", 'half a write');
         file_put_contents("$this->site/content/notes.txt", 'not a Page');
+        // Files beside the Change sets and log entries whose names are no entry, which pull would refuse.
+        file_put_contents("$this->site/content/.changes/pending/notiz.json", '{}');
+        mkdir("$this->site/content/.changes/log/alt");
+        file_put_contents("$this->site/content/.changes/log/alt/kopie.json", '{}');
 
         $response = $this->snapshot($this->createSnapshotToken());
 
