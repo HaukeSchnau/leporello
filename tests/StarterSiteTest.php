@@ -16,6 +16,10 @@ final class StarterSiteTest extends TestCase
     private const string KURS = 'pg_01MAC74CGM9KQD1MBMR9VNNMZP';
     private const string KURS_BILD = 'se_01MAC74TRF7R5RVMPMSHA6MB0H';
     private const string LAIBE = 'md_01MAC74429WBEPBJ7T7Z6N2BE8';
+    private const string TERMINE = 'pg_01MACDHR2TK6HD5G510KVG53DK';
+    private const string TERMINE_REIHE = 'se_01MACDHR30B3D3EZRP4D433J8S';
+    private const string TERMINE_LAIBE = 'it_01MACDHR30Q9VC03Q8PK9DZXDA';
+    private const string SAMPLE_LAIBE = 'it_01MACD8PK9QWS4QRKKJACBVN22';
 
     protected static function siteFixture(): string
     {
@@ -74,7 +78,9 @@ final class StarterSiteTest extends TestCase
         self::assertSame([
             ['file' => 'content/home/page.json', 'page' => self::HOME, 'field' => 'inhalt/' . self::HERO . '/bild', 'message' => $message],
             ['file' => 'content/termine/brotbackkurs/page.json', 'page' => self::KURS, 'field' => 'inhalt/' . self::KURS_BILD . '/bild', 'message' => $message],
+            ['file' => 'content/termine/page.json', 'page' => self::TERMINE, 'field' => 'inhalt/' . self::TERMINE_REIHE . '/bilder/' . self::TERMINE_LAIBE . '/bild', 'message' => $message],
             ['file' => 'site/sections/hero.sample.json', 'field' => 'bild', 'message' => $message],
+            ['file' => 'site/sections/bildreihe.sample.json', 'field' => 'bilder/' . self::SAMPLE_LAIBE . '/bild', 'message' => $message],
         ], self::decode($stdout)['content']);
     }
 
@@ -103,5 +109,149 @@ final class StarterSiteTest extends TestCase
             ['file' => 'site/sections/bild.sample.json', 'message' => 'is not valid JSON: Syntax error'],
             ['file' => 'site/sections/faq.sample.json', 'message' => 'is missing; it holds the Fields of a faq Section for the Kit preview'],
         ], $content);
+    }
+
+    public function testCheckHoldsAZeitraumToItsShapeAndToTheStartersOwnValidation(): void
+    {
+        $home = self::decode($this->read('content/home/page.json'));
+        $oeffnungszeiten = $this->section($home, 'oeffnungszeiten');
+        $aktuelles = $this->section($home, 'aktuelles');
+        $weihnachten = $this->item($home, $oeffnungszeiten, 'sonderzeiten', 0);
+        $stollen = $this->item($home, $aktuelles, 'eintraege', 0);
+        $kurs = $this->item($home, $aktuelles, 'eintraege', 1);
+        $this->setItemField($home, $oeffnungszeiten, 'sonderzeiten', 0, 'zeitraum', ['von' => '2026-12-26', 'bis' => '2026-12-24']);
+        $this->setItemField($home, $aktuelles, 'eintraege', 0, 'zeitraum', ['von' => '2027-02-30', 'bis' => '2027-03-01']);
+        $this->setItemField($home, $aktuelles, 'eintraege', 1, 'zeitraum', ['von' => '20.2.2027', 'bis' => '2027-02-21']);
+        file_put_contents("$this->site/content/home/page.json", json_encode($home, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        $at = static fn (string $section, string $list, string $item, string $message) => ['file' => 'content/home/page.json', 'page' => self::HOME, 'field' => "inhalt/$section/$list/$item/zeitraum", 'message' => $message];
+        self::assertSame([
+            $at($aktuelles, 'eintraege', $stollen, 'von: 2027-02-30 is not a day of the calendar'),
+            $at($aktuelles, 'eintraege', $kurs, 'von: must match ^\\d{4}-\\d{2}-\\d{2}$, got "20.2.2027"'),
+            $at($oeffnungszeiten, 'sonderzeiten', $weihnachten, 'ends before it starts'),
+        ], self::decode($stdout)['content']);
+    }
+
+    /** The Site's zone is Europe/Berlin: 22:59 UTC on 26 December is 23:59 there, the last minute of Weihnachten. */
+    public function testAZeitraumPrintsThroughItsRenderHelperAndLeavesThePageAfterItsLastDay(): void
+    {
+        $home = self::decode($this->read('content/home/page.json'));
+        $field = 'inhalt/' . $this->section($home, 'oeffnungszeiten') . '/sonderzeiten/' . $this->item($home, $this->section($home, 'oeffnungszeiten'), 'sonderzeiten', 0) . '/zeitraum';
+
+        self::assertSame(0, $this->leporello(['build'])[0]);
+        [$exitCode, $stdout] = $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => '2026-12-26T22:59:00Z']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        $html = $this->read('public/index.html');
+        self::assertStringContainsString("<span data-field=\"$field\">24.–26. Dezember 2026</span>", $html);
+        self::assertStringContainsString('>31. Dezember 2026</span>', $html, 'A single day prints once.');
+        self::assertStringContainsString('>1.–14. Februar 2027</span>', $html);
+        self::assertStringContainsString('>1. Dezember 2026 – 31. Januar 2027</p>', $html, 'A range across years names both.');
+        self::assertSame('2026-12-26T23:00:00Z', self::decode($this->read('public/.export.json'))['wakeUp'], 'The end of Weihnachten is the next wake-up.');
+
+        [$exitCode, $stdout] = $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => '2026-12-26T23:00:00Z']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        $html = $this->read('public/index.html');
+        self::assertStringNotContainsString($field, $html);
+        self::assertStringNotContainsString('Weihnachten', $html);
+        self::assertStringContainsString('>Silvester</strong>', $html);
+    }
+
+    public function testCheckFlagsASampleThatNamesAMediaFileMissingFromTheLibrary(): void
+    {
+        $missing = 'md_01MAC74TRF0000000000000000';
+        $sample = "$this->site/site/sections/bildreihe.sample.json";
+        $bildreihe = json_decode((string) file_get_contents($sample));
+        self::assertInstanceOf(\stdClass::class, $bildreihe);
+        self::assertIsArray($bildreihe->bilder);
+        self::assertInstanceOf(\stdClass::class, $bildreihe->bilder[1]);
+        $item = $bildreihe->bilder[1]->id;
+        self::assertIsString($item);
+        $fields = $bildreihe->bilder[1]->fields;
+        self::assertInstanceOf(\stdClass::class, $fields);
+        $fields->bild = $missing;
+        file_put_contents($sample, json_encode($bildreihe, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame(
+            [['file' => 'site/sections/bildreihe.sample.json', 'field' => "bilder/$item/bild", 'message' => "references $missing, which is not in the media library"]],
+            self::decode($stdout)['content'],
+        );
+    }
+
+    /**
+     * @param array<mixed> $page
+     * @return string the ID of the Page's first Section of $type
+     */
+    private function section(array $page, string $type): string
+    {
+        self::assertIsArray($page['fields']);
+        self::assertIsArray($page['fields']['inhalt']);
+        foreach ($page['fields']['inhalt'] as $section) {
+            self::assertIsArray($section);
+            if ($section['type'] === $type) {
+                self::assertIsString($section['id']);
+
+                return $section['id'];
+            }
+        }
+        self::fail("The Page has no $type Section.");
+    }
+
+    /**
+     * @param array<mixed> $page
+     * @return string the ID of the item at $index in the list $list of the Section $section
+     */
+    private function item(array $page, string $section, string $list, int $index): string
+    {
+        $id = $this->itemValue($page, $section, $list, $index)['id'];
+        self::assertIsString($id);
+
+        return $id;
+    }
+
+    /** @param array<mixed> $page */
+    private function setItemField(array &$page, string $section, string $list, int $index, string $field, mixed $value): void
+    {
+        self::assertIsArray($page['fields']);
+        self::assertIsArray($page['fields']['inhalt']);
+        foreach ($page['fields']['inhalt'] as $i => $entry) {
+            self::assertIsArray($entry);
+            if ($entry['id'] === $section) {
+                self::assertIsArray($entry['fields']);
+                self::assertIsArray($entry['fields'][$list]);
+                self::assertIsArray($entry['fields'][$list][$index]);
+                self::assertIsArray($entry['fields'][$list][$index]['fields']);
+                $entry['fields'][$list][$index]['fields'][$field] = $value;
+                $page['fields']['inhalt'][$i] = $entry;
+            }
+        }
+    }
+
+    /**
+     * @param array<mixed> $page
+     * @return array<mixed>
+     */
+    private function itemValue(array $page, string $section, string $list, int $index): array
+    {
+        self::assertIsArray($page['fields']);
+        self::assertIsArray($page['fields']['inhalt']);
+        foreach ($page['fields']['inhalt'] as $entry) {
+            self::assertIsArray($entry);
+            if ($entry['id'] === $section) {
+                self::assertIsArray($entry['fields']);
+                self::assertIsArray($entry['fields'][$list]);
+                self::assertIsArray($entry['fields'][$list][$index]);
+
+                return $entry['fields'][$list][$index];
+            }
+        }
+        self::fail("The Page has no Section $section.");
     }
 }

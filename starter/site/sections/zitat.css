@@ -1,0 +1,56 @@
+/* Zitat. Variants: gross, seitlich. */
+.zitat {
+	container-type: inline-size;
+}
+
+.zitat .zitat-inner {
+	display: grid;
+	gap: var(--space-4);
+	max-width: var(--text-max);
+	margin: 0 auto;
+	padding: var(--space-section) var(--gutter);
+}
+
+.zitat blockquote {
+	margin: 0;
+	font-family: var(--font-display);
+	line-height: 1.3;
+}
+
+.zitat figcaption {
+	color: var(--muted);
+	font-size: var(--text-sm);
+}
+
+.zitat figcaption::before {
+	content: "— ";
+}
+
+/* gross: a large centred quote under a short bar */
+.zitat[data-variant="gross"] .zitat-inner {
+	text-align: center;
+}
+
+.zitat[data-variant="gross"] blockquote {
+	font-size: var(--text-h2);
+}
+
+.zitat[data-variant="gross"] blockquote::before {
+	content: "";
+	display: block;
+	width: 3rem;
+	height: 4px;
+	margin: 0 auto var(--space-5);
+	background: var(--accent);
+}
+
+/* seitlich: a smaller quote set off by a bar on its left */
+.zitat[data-variant="seitlich"] blockquote {
+	padding-left: var(--space-5);
+	border-left: 4px solid var(--accent);
+	font-size: var(--text-lg);
+}
+
+.zitat[data-variant="seitlich"] figcaption {
+	padding-left: calc(var(--space-5) + 4px);
+}

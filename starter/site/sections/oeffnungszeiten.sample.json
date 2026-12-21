@@ -1,0 +1,62 @@
+{
+    "titel": "Öffnungszeiten",
+    "zeiten": [
+        {
+            "id": "it_01MACD8PJR64KR467RQ62Q0XQ8",
+            "fields": {
+                "tage": "Montag bis Freitag",
+                "zeit": "7–18 Uhr"
+            }
+        },
+        {
+            "id": "it_01MACD8PK9S54RYX5GY1DNHCGH",
+            "fields": {
+                "tage": "Samstag",
+                "zeit": "7–13 Uhr"
+            }
+        },
+        {
+            "id": "it_01MACD8PK9R44GYT2D4RGS1VM8",
+            "fields": {
+                "tage": "Sonntag",
+                "zeit": null
+            }
+        }
+    ],
+    "hinweis": "Vorbestellungen nehmen wir bis 18 Uhr am Vortag an.",
+    "sonderzeiten": [
+        {
+            "id": "it_01MACD8PK9YPD7KWH2FK9B0HW3",
+            "fields": {
+                "anlass": "Weihnachten",
+                "zeitraum": {
+                    "von": "2026-12-24",
+                    "bis": "2026-12-26"
+                },
+                "zeit": null
+            }
+        },
+        {
+            "id": "it_01MACD8PK9Y14JNGMMKQH4JWBS",
+            "fields": {
+                "anlass": "Silvester",
+                "zeitraum": {
+                    "von": "2026-12-31",
+                    "bis": "2026-12-31"
+                },
+                "zeit": "7–12 Uhr"
+            }
+        },
+        {
+            "id": "it_01MACD8PK9STFFNQ4ZMFA1B0F2",
+            "fields": {
+                "anlass": "Betriebsferien",
+                "zeitraum": {
+                    "von": "2027-02-01",
+                    "bis": "2027-02-14"
+                },
+                "zeit": null
+            }
+        }
+    ]
+}

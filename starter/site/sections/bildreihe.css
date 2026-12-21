@@ -1,0 +1,54 @@
+/* Bildreihe. Variants: drei, gross. */
+.bildreihe {
+	container-type: inline-size;
+}
+
+.bildreihe .bildreihe-inner {
+	display: grid;
+	gap: var(--space-5);
+	max-width: var(--content-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter);
+}
+
+.bildreihe .bildreihe-titel {
+	font-size: var(--text-h2);
+}
+
+.bildreihe .bildreihe-bilder {
+	display: grid;
+	gap: var(--space-4);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.bildreihe img {
+	width: 100%;
+	height: 100%;
+	aspect-ratio: 4 / 3;
+	object-fit: cover;
+	border-radius: var(--radius);
+}
+
+/* drei: three photos of the same size, in a row once there is room */
+@container (min-width: 44rem) {
+	.bildreihe[data-variant="drei"] .bildreihe-bilder {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+}
+
+/* gross: the first photo large, the others stacked beside it */
+@container (min-width: 44rem) {
+	.bildreihe[data-variant="gross"] .bildreihe-bilder {
+		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+	}
+
+	.bildreihe[data-variant="gross"] li:first-child {
+		grid-row: span 2;
+	}
+}
+
+.bildreihe[data-variant="gross"] li:not(:first-child) img {
+	aspect-ratio: 3 / 2;
+}

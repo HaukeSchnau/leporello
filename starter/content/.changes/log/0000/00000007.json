@@ -1,0 +1,237 @@
+{
+    "seq": 7,
+    "id": "cs_01MACDHR30XKFEY13RW6TPTECT",
+    "format": 1,
+    "author": "system:cli",
+    "appliedAt": "2026-12-21T13:47:33Z",
+    "changes": [
+        {
+            "page": "pg_01MAC74CGMC8CQ4X2HYD3WR07T",
+            "field": "inhalt/se_01MACDHR1WDQKRBYRBYMA9421W",
+            "before": null,
+            "after": {
+                "id": "se_01MACDHR1WDQKRBYRBYMA9421W",
+                "type": "aktuelles",
+                "variant": "karten",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Aktuelles",
+                    "eintraege": [
+                        {
+                            "id": "it_01MACDHR1WEFN9Z64BJGKJTAA9",
+                            "fields": {
+                                "titel": "Stollen vorbestellen",
+                                "zeitraum": {
+                                    "von": "2026-11-16",
+                                    "bis": "2026-12-23"
+                                },
+                                "text": "Unseren Butterstollen gibt es nur auf Bestellung. Sag uns bis zum 23. Dezember Bescheid.",
+                                "ziel": null
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR1W68WPEN02HFPY1XA3",
+                            "fields": {
+                                "titel": "Brotbackkurs im Februar",
+                                "zeitraum": {
+                                    "von": "2027-02-20",
+                                    "bis": "2027-02-21"
+                                },
+                                "text": "Zwei Tage Sauerteig, Kneten und Steinofen. Noch vier Plätze frei.",
+                                "ziel": "pg_01MAC74CGM9KQD1MBMR9VNNMZP"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR1WGH9P0B0HP1Z5AGP3",
+                            "fields": {
+                                "titel": "Neu: Möwenkruste",
+                                "zeitraum": {
+                                    "von": "2026-12-01",
+                                    "bis": "2027-01-31"
+                                },
+                                "text": "Ein Roggenmischbrot mit Kümmel und einer extra dunklen Kruste.",
+                                "ziel": null
+                            }
+                        }
+                    ],
+                    "leer": "Gerade steht nichts an. Schau bald wieder vorbei."
+                }
+            }
+        },
+        {
+            "page": "pg_01MAC74CGMC8CQ4X2HYD3WR07T",
+            "field": "inhalt/se_01MACDHR2B2WKZ464QNF9FC2TH",
+            "before": null,
+            "after": {
+                "id": "se_01MACDHR2B2WKZ464QNF9FC2TH",
+                "type": "karte",
+                "variant": "liste",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Unser Sortiment",
+                    "sorten": [
+                        {
+                            "id": "it_01MACDHR2BNAG4P7959DW5CJX8",
+                            "fields": {
+                                "name": "Roggenbrot",
+                                "preis": 4.8,
+                                "info": "1 kg, zwei Tage Sauerteig"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2BFQM99JYTCZM4PZHF",
+                            "fields": {
+                                "name": "Dinkelvollkorn",
+                                "preis": 5.2,
+                                "info": "750 g, ohne Weizen"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2B8SJV94R110W6GVRK",
+                            "fields": {
+                                "name": "Franzbrötchen",
+                                "preis": 1.9,
+                                "info": "Nach Hamburger Art"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2BGY9PRESAY5NFHXKE",
+                            "fields": {
+                                "name": "Butterkuchen",
+                                "preis": 2.4,
+                                "info": null
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "page": "pg_01MAC74CGMC8CQ4X2HYD3WR07T",
+            "field": "inhalt/se_01MACDHR2BEAJ1J4GK9621B1AR",
+            "before": null,
+            "after": {
+                "id": "se_01MACDHR2BEAJ1J4GK9621B1AR",
+                "type": "zitat",
+                "variant": "gross",
+                "tone": "dunkel",
+                "fields": {
+                    "text": "Das beste Roggenbrot der Insel. Ich komme jeden Samstag mit dem Fahrrad, auch bei Gegenwind.",
+                    "autor": "Inge, Stammkundin seit 1998"
+                }
+            }
+        },
+        {
+            "page": "pg_01MAC74CGMC8CQ4X2HYD3WR07T",
+            "field": "inhalt/se_01MACDHR2AHT9MT1KG066X7RWW",
+            "before": null,
+            "after": {
+                "id": "se_01MACDHR2AHT9MT1KG066X7RWW",
+                "type": "oeffnungszeiten",
+                "variant": "tabelle",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Öffnungszeiten",
+                    "zeiten": [
+                        {
+                            "id": "it_01MACDHR24B877ZFHKAD7NC5S4",
+                            "fields": {
+                                "tage": "Montag bis Freitag",
+                                "zeit": "7–18 Uhr"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR24F9T7S70D0TZ4MVC6",
+                            "fields": {
+                                "tage": "Samstag",
+                                "zeit": "7–13 Uhr"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2AG68VCVY90YRE3FCQ",
+                            "fields": {
+                                "tage": "Sonntag",
+                                "zeit": null
+                            }
+                        }
+                    ],
+                    "hinweis": "Vorbestellungen nehmen wir bis 18 Uhr am Vortag an.",
+                    "sonderzeiten": [
+                        {
+                            "id": "it_01MACDHR2A0AN53PGG1B0M3QWM",
+                            "fields": {
+                                "anlass": "Weihnachten",
+                                "zeitraum": {
+                                    "von": "2026-12-24",
+                                    "bis": "2026-12-26"
+                                },
+                                "zeit": null
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2AXB9KKN2E5AB5JK2W",
+                            "fields": {
+                                "anlass": "Silvester",
+                                "zeitraum": {
+                                    "von": "2026-12-31",
+                                    "bis": "2026-12-31"
+                                },
+                                "zeit": "7–12 Uhr"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2A8NP8PXQ616K9Q9YC",
+                            "fields": {
+                                "anlass": "Betriebsferien",
+                                "zeitraum": {
+                                    "von": "2027-02-01",
+                                    "bis": "2027-02-14"
+                                },
+                                "zeit": null
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "page": "pg_01MAC74CGMC8CQ4X2HYD3WR07T",
+            "field": "inhalt/se_01MACDHR2T47RA0VJ0VT8G076K",
+            "before": null,
+            "after": {
+                "id": "se_01MACDHR2T47RA0VJ0VT8G076K",
+                "type": "kontakt",
+                "variant": "spalten",
+                "tone": "dunkel",
+                "fields": {
+                    "titel": "So erreichst du uns",
+                    "adresse": "Backstube Möwe\nHafenstraße 12\n25980 Sylt",
+                    "telefon": "04651 000000",
+                    "email": "hallo@backstube-moewe.test",
+                    "hinweis": "Vor dem Laden gibt es zwei Parkplätze, der Bus hält an der Hafenstraße."
+                }
+            }
+        },
+        {
+            "page": "pg_01MAC74CGMC8CQ4X2HYD3WR07T",
+            "field": "inhalt/$order",
+            "before": [
+                "se_01MAC74CGMYGMCGGXXPRSWMTQF",
+                "se_01MAC74CGM9EDGDE6JMH6SS673",
+                "se_01MAC74CGMRYM7XDN5KW6SFB5Y",
+                "se_01MAC74CGM12D95D3B31HDEE17"
+            ],
+            "after": [
+                "se_01MAC74CGMYGMCGGXXPRSWMTQF",
+                "se_01MACDHR1WDQKRBYRBYMA9421W",
+                "se_01MAC74CGM9EDGDE6JMH6SS673",
+                "se_01MAC74CGMRYM7XDN5KW6SFB5Y",
+                "se_01MACDHR2B2WKZ464QNF9FC2TH",
+                "se_01MACDHR2BEAJ1J4GK9621B1AR",
+                "se_01MACDHR2AHT9MT1KG066X7RWW",
+                "se_01MAC74CGM12D95D3B31HDEE17",
+                "se_01MACDHR2T47RA0VJ0VT8G076K"
+            ]
+        }
+    ]
+}

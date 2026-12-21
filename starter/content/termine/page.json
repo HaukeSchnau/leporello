@@ -1,0 +1,111 @@
+{
+    "format": 1,
+    "id": "pg_01MACDHR2TK6HD5G510KVG53DK",
+    "template": "seite",
+    "status": "listed",
+    "fields": {
+        "title": "Termine",
+        "inhalt": [
+            {
+                "id": "se_01MACDHR2T2V82P66X9N20C1KQ",
+                "type": "text",
+                "variant": "normal",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Kurse und Feste in der Backstube",
+                    "text": {
+                        "type": "doc",
+                        "content": [
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Ein paarmal im Jahr öffnen wir die Backstube für Gäste: zum Brotbackkurs, zum Hoffest und auf dem Wochenmarkt."
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "id": "se_01MACDHR2T2QTJ7Z8B2CZBR3KR",
+                "type": "aktuelles",
+                "variant": "liste",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Demnächst",
+                    "leer": "Gerade steht kein Termin an. Schau bald wieder vorbei.",
+                    "eintraege": [
+                        {
+                            "id": "it_01MACDHR2TZNYR44Q1R4Q2YG05",
+                            "fields": {
+                                "titel": "Brotbackkurs für Einsteiger",
+                                "zeitraum": {
+                                    "von": "2027-02-20",
+                                    "bis": "2027-02-21"
+                                },
+                                "text": "Zwei Tage Sauerteig, Kneten und Steinofen. Noch vier Plätze frei.",
+                                "ziel": "pg_01MAC74CGM9KQD1MBMR9VNNMZP"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2TP0MHDP4DWEBX0W7X",
+                            "fields": {
+                                "titel": "Hoffest zum Frühlingsanfang",
+                                "zeitraum": {
+                                    "von": "2027-03-20",
+                                    "bis": "2027-03-20"
+                                },
+                                "text": "Brot aus dem Holzofen, Butterkuchen und Musik im Hof.",
+                                "ziel": null
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2TBWNJ78V44QP14MWJ",
+                            "fields": {
+                                "titel": "Wochenmarkt Westerland",
+                                "zeitraum": {
+                                    "von": "2027-04-03",
+                                    "bis": "2027-10-30"
+                                },
+                                "text": "Jeden Samstag von 8 bis 13 Uhr an unserem Stand.",
+                                "ziel": null
+                            }
+                        }
+                    ]
+                }
+            },
+            {
+                "id": "se_01MACDHR30B3D3EZRP4D433J8S",
+                "type": "bildreihe",
+                "variant": "drei",
+                "tone": "dunkel",
+                "fields": {
+                    "titel": "Frisch aus dem Ofen",
+                    "bilder": [
+                        {
+                            "id": "it_01MACDHR30Q9VC03Q8PK9DZXDA",
+                            "fields": {
+                                "bild": "md_01MAC74429WBEPBJ7T7Z6N2BE8"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR306ST1Z2X77V8PYBZQ",
+                            "fields": {
+                                "bild": "md_01MACD7NPFH6F71BGSNWCWX6F6"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR30T7P0DFEM2GC5VR9D",
+                            "fields": {
+                                "bild": "md_01MACD7RTP5X43GGJZE37JBRTG"
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+}
