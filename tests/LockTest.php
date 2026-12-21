@@ -63,16 +63,18 @@ final class LockTest extends TestCase
         self::removeTree($this->runs);
     }
 
-    /** @return array<string, array{array<string, string>}> */
+    /** @return array<string, array{'flock'|'mkdir'}> */
     public static function locks(): array
     {
-        return ['flock' => [[]], 'mkdir' => [['LEPORELLO_LOCK' => 'mkdir']]];
+        return ['flock' => ['flock'], 'mkdir' => ['mkdir']];
     }
 
-    /** @param array<string, string> $lock */
+    /** @param 'flock'|'mkdir' $mode */
     #[DataProvider('locks')]
-    public function testConcurrentWritersLoseNoUpdateAndTearNoFile(array $lock): void
+    public function testConcurrentWritersLoseNoUpdateAndTearNoFile(string $mode): void
     {
+        $this->chooseLock($mode);
+        $lock = [];
         $saves = self::saves();
         $readers = [$this->start('reader', ['content/home/page.json'], $lock), $this->start('reader', ['content/home/page.json'], $lock)];
         $writers = [];
@@ -116,7 +118,8 @@ final class LockTest extends TestCase
     public function testAnExpiredLeaseIsStolenWithoutTwoHoldersOverlapping(): void
     {
         // A live holder can stall for seconds on a loaded test host, so it gets a full lease.
-        $lock = ['LEPORELLO_LOCK' => 'mkdir', 'LEPORELLO_LOCK_LEASE' => '30'];
+        $this->chooseLock('mkdir');
+        $lock = ['LEPORELLO_LOCK_LEASE' => '30'];
         $dead = 'cs_01JFZ00000000000000000DEAD';
         $this->writePending($dead, 'title', 'Backstube Möwe', 'Tot');
         $ids = [];
@@ -161,10 +164,12 @@ final class LockTest extends TestCase
         self::assertSame(['result' => 'live', 'id' => $dead, 'seq' => 9], self::decode($stdout));
     }
 
-    /** @param array<string, string> $lock */
+    /** @param 'flock'|'mkdir' $mode */
     #[DataProvider('locks')]
-    public function testConcurrentUpdatesToOnePendingFileNeverInterleave(array $lock): void
+    public function testConcurrentUpdatesToOnePendingFileNeverInterleave(string $mode): void
     {
+        $this->chooseLock($mode);
+        $lock = [];
         $stale = 'cs_01JFZ0000000000000000STA1E';
         $this->writePending($stale, 'counter', 'stale', 'never');
         $reader = $this->start('reader', ["content/.changes/pending/$stale.json"], $lock);

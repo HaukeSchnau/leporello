@@ -23,6 +23,9 @@ trait FpmWebspace
     /** @var array<string, string> added to the environment of the web server, PHP-FPM and its workers */
     private array $serverEnvironment = [];
 
+    /** @var array<string, string> PHP settings of the host, such as `memory_limit` */
+    private array $fpmSettings = [];
+
     /** Starts PHP-FPM and returns the loopback address it listens on. */
     private function startFpm(): string
     {
@@ -35,6 +38,7 @@ trait FpmWebspace
         $fastCgi = self::freeAddress();
         // PHP-FPM clears its workers' environment and sets only the variables named here.
         $workerEnvironment = implode("\n", array_map(static fn (string $name, string $value): string => "env[$name] = $value", array_keys($this->serverEnvironment), $this->serverEnvironment));
+        $settings = implode("\n", array_map(static fn (string $name, string $value): string => "php_admin_value[$name] = $value", array_keys($this->fpmSettings), $this->fpmSettings));
         file_put_contents("$run/fpm.conf", <<<CONF
             [global]
             error_log = $run/fpm.log
@@ -48,6 +52,7 @@ trait FpmWebspace
             php_admin_value[error_log] = $run/fpm.log
             php_admin_flag[log_errors] = on
             $workerEnvironment
+            $settings
 
             CONF);
         $this->spawn([$fpm, '--nodaemonize', '--fpm-config', "$run/fpm.conf"], "$run/fpm.out", $this->serverEnvironment);
@@ -61,10 +66,11 @@ trait FpmWebspace
      * Starts the web server in front of PHP-FPM, listening on $this->address, and deploys.
      *
      * @param list<string> $command
+     * @param array<string, string> $environment added for the web server only
      */
-    private function startWebServer(array $command): void
+    private function startWebServer(array $command, array $environment = []): void
     {
-        $this->spawn($command, $this->serverRun() . '/server.out', $this->serverEnvironment);
+        $this->spawn($command, $this->serverRun() . '/server.out', $environment + $this->serverEnvironment);
         $this->awaitServer();
 
         // The webspace starts without `.htaccess`, as after a first upload. Its first PHP request,

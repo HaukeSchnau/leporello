@@ -20,12 +20,13 @@ final class MigrateHttpTest extends TestCase
     private const string HERO = 'inhalt/se_01JFQA0HER0000000000000000';
     private const string LATER = 'cs_01JFZ000000000000000000002';
 
-    /** @return array<string, array{string}> */
+    /** @return array<string, array{'flock'|'mkdir'}> */
     public static function lockModes(): array
     {
         return ['flock' => ['flock'], 'mkdir lock' => ['mkdir']];
     }
 
+    /** @param 'flock'|'mkdir' $lockMode */
     #[DataProvider('lockModes')]
     public function testWhileTheLockIsHeldVisitorsGetCachedPagesAndThenARequestMigrates(string $lockMode): void
     {
@@ -34,7 +35,8 @@ final class MigrateHttpTest extends TestCase
         self::assertFileExists("$this->site/cache/backstube/index.html");
 
         // The Deploy switches to a release that needs format 2.
-        $this->restartServer(['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/rename', 'LEPORELLO_LOCK' => $lockMode]);
+        $this->chooseLock($lockMode);
+        $this->restartServer(['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/rename']);
         // A migration in progress holds the Site lock.
         $release = $this->holdLock($lockMode);
 

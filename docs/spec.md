@@ -453,7 +453,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 
 **What applies a due Change set**, in priority order (fu-23137d5b):
 
-1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the `%{TIME}` line is left out.
+1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the wake-up's `%{TIME}` line is left out. The doctor check's fixed probe line (`%{TIME} <20000101000000` to `cache/.time-probe`) always stays.
 2. **A due check on every PHP request** (panel, form post, cache miss). It compares a stored wake-up time with the clock. It is the only trigger on nginx.
 3. **Optional:** a ping at the wake-up time from a host cron URL, `GET /_leporello/tick`. It runs only the due check and answers `{"published": n}`. It runs at most once per 10 seconds for the whole Site, and other calls get 429. Page slugs can't contain an underscore, so the path needs no reservation. Later the Fleet takes this over.
 4. **Static CDN Exports:** CI or the Fleet runs a fresh Export at the wake-up time.
@@ -794,6 +794,14 @@ Live host facts were never probed (fu-4907a2b7 was dropped). Leporello checks th
 - The `Authorization` header reaches PHP behind Apache with PHP-FPM; otherwise use `X-Api-Key`.
 - Outbound HTTPS works, for the OAuth metadata fetch.
 - PDF text extraction succeeded, or which PDFs fell back to title and caption.
+
+How it runs:
+
+- **Admin-only panel routes,** no CLI command, because the command-line PHP on a shared host often has other limits and extensions than the web's. `POST /panel/api/doctor` runs it (session and CSRF), and `GET /panel/api/doctor` returns the last report, or 404 before the first run.
+- **The report** is `storage/doctor/report.json`: `{checkedAt, lock: "flock"|"mkdir", checks}`. Each check has `ok` (true, false, or null when it can't tell, such as a host where PHP can't reach itself) and a German `message` when it isn't ok.
+- **The lock mode is chosen here and saved in the report.** `SiteLock::of()` reads it for web and CLI alike; until the first run the Site uses `flock`. A switch to `mkdir` is permanent, because a later probe may have landed on the same web node.
+- **Probes** that need a second, concurrent request go to the server's own address under `/_leporello/doctor/{flock,time,authorization}` and answer only to a one-time key that lives at most 60 seconds. They run before anything takes the Site lock.
+- **Outbound HTTPS** is probed against one fixed URL, `https://claude.ai/`, with certificate verification; nothing from a request or Content can change it.
 
 ### Security baseline
 
