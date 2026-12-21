@@ -1,0 +1,19 @@
+{
+    "titel": "Öffnungszeiten",
+    "zeiten": [
+        {
+            "id": "it_01JFQ5AMP1E000000000000000",
+            "fields": {
+                "tage": "Mo–Fr",
+                "zeit": "7–18 Uhr"
+            }
+        },
+        {
+            "id": "it_01JFQ5AMP1E000000000000001",
+            "fields": {
+                "tage": "So",
+                "zeit": null
+            }
+        }
+    ]
+}

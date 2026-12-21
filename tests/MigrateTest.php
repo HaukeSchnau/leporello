@@ -306,7 +306,7 @@ final class MigrateTest extends TestCase
         return ['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . "/fixtures/migrations/$name", 'LEPORELLO_TEST_NOW' => self::NOW];
     }
 
-    /** The new release's Schema, which calls the hero's `titel` `ueberschrift`, and its hero template, which reads it. */
+    /** The new release's Schema, which calls the hero's `titel` `ueberschrift`, its hero template, which reads it, and the hero's sample. */
     private function renameInSchema(): void
     {
         $schema = $this->read('site/schema.php');
@@ -315,6 +315,8 @@ final class MigrateTest extends TestCase
         file_put_contents($this->site . '/site/schema.php', $renamed);
         $hero = $this->site . '/site/sections/hero.php';
         file_put_contents($hero, str_replace('$section->titel', '$section->ueberschrift', (string) file_get_contents($hero)));
+        $sample = $this->site . '/site/sections/hero.sample.json';
+        file_put_contents($sample, str_replace('"titel"', '"ueberschrift"', (string) file_get_contents($sample)));
     }
 
     /** Runs `migrate` and kills it after $microseconds. Reports whether it died between taking the lock and finishing. */

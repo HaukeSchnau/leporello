@@ -98,6 +98,9 @@ final class Front
         if (OAuth::handles($path)) {
             return (new OAuth($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
+        if ($path === '/panel/kit/') {
+            return (new PanelApi($site))->kit(Request::fromGlobals($path, $site->config()->trustedProxies));
+        }
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
             return PanelBundle::packaged()->answer($path);
         }

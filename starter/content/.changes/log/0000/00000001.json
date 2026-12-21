@@ -1,0 +1,32 @@
+{
+    "seq": 1,
+    "id": "cs_01MAC7443MBX3ZSDD9FZM4GJ59",
+    "format": 1,
+    "author": "system:cli",
+    "createdAt": "2026-12-21T11:52:21Z",
+    "appliedAt": "2026-12-21T11:52:21Z",
+    "changes": [
+        {
+            "page": "md_01MAC74429WBEPBJ7T7Z6N2BE8",
+            "field": "$media",
+            "before": null,
+            "after": {
+                "format": 1,
+                "id": "md_01MAC74429WBEPBJ7T7Z6N2BE8",
+                "file": {
+                    "name": "f848620620821e6a.jpg",
+                    "type": "image/jpeg",
+                    "size": 80217,
+                    "width": 1200,
+                    "height": 900
+                },
+                "fields": {
+                    "title": null,
+                    "alt": null,
+                    "caption": null,
+                    "credit": null
+                }
+            }
+        }
+    ]
+}

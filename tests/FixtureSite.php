@@ -20,7 +20,13 @@ trait FixtureSite
     protected function setUp(): void
     {
         $this->site = sys_get_temp_dir() . '/leporello-test-' . bin2hex(random_bytes(6));
-        self::copyTree(__DIR__ . '/fixtures/site', $this->site);
+        self::copyTree(static::siteFixture(), $this->site);
+    }
+
+    /** The Site each test gets a copy of. A test class of the starter Site returns `starter/`. */
+    protected static function siteFixture(): string
+    {
+        return __DIR__ . '/fixtures/site';
     }
 
     protected function tearDown(): void

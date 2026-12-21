@@ -72,6 +72,7 @@
               ./bin
               ./js
               ./src
+              ./starter
               ./tests
               ./webspace
               ./composer.json

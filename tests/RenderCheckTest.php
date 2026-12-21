@@ -25,7 +25,21 @@ final class RenderCheckTest extends TestCase
         self::assertSame(1, $exitCode);
         self::assertSame([
             ['file' => self::FILE, 'page' => self::PAGE, 'field' => 'inhalt/' . self::ZTS, 'message' => 'site/sections/oeffnungszeiten.php:2: Die Zeiten fehlen.'],
+            // Once per Section type, however many of its Variants and Tones throw.
+            ['file' => 'site/sections/oeffnungszeiten.sample.json', 'message' => 'in the Kit preview as Öffnungszeiten · Tabelle · Hell: site/sections/oeffnungszeiten.php:2: Die Zeiten fehlen.'],
         ], self::decode($stdout)['render']);
+    }
+
+    public function testCheckRendersTheKitPreviewFromEachSectionTypesSampleContent(): void
+    {
+        file_put_contents("$this->site/site/sections/zitat.php", "<?php /** @var \\Site\\ZitatSection \$section */ ?>\n<?php if (\$section->tone === \\Site\\Tone::Hell) { throw new RuntimeException('Zu hell.'); } ?>\n");
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([
+            ['file' => 'site/sections/zitat.sample.json', 'message' => 'in the Kit preview as Zitat · Groß · Hell: site/sections/zitat.php:2: Zu hell.'],
+        ], self::decode($stdout)['render'], 'No Page holds a zitat Section, so only the Kit renders one.');
     }
 
     public function testCheckRendersDraftsAndEveryLanguageAPageExistsIn(): void
