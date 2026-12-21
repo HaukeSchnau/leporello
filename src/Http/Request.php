@@ -13,6 +13,9 @@ final readonly class Request
      */
     private const int MAX_BODY_BYTES = 1048576;
 
+    /** An uploaded file may be larger: the panel sends a photo the browser shrank to 3200 px, which stays well under this. */
+    public const int MAX_FILE_BYTES = 16 * 1048576;
+
     /**
      * @param string $path the URL path, still percent-encoded
      * @param string $query the query string, still percent-encoded
@@ -20,6 +23,7 @@ final readonly class Request
      * @param array<string, string> $cookies
      * @param string $address the client's IP address: the peer's, unless the peer is a trusted proxy
      * @param ?string $body null when it is over MAX_BODY_BYTES
+     * @param ?string $file the body as an uploaded file: null when it is over MAX_FILE_BYTES
      * @param string $server where this server answered, as a socket URL such as `tcp://203.0.113.7:80`
      * @param bool $https whether the client used HTTPS: to this server, or to a trusted proxy that says so
      */
@@ -31,6 +35,7 @@ final readonly class Request
         private array $cookies,
         public string $address,
         public ?string $body,
+        public ?string $file,
         public string $server,
         private bool $https,
     ) {}
@@ -55,7 +60,8 @@ final readonly class Request
                 $cookies[(string) $name] = $value;
             }
         }
-        $body = file_get_contents('php://input', length: self::MAX_BODY_BYTES + 1);
+        $input = file_get_contents('php://input', length: self::MAX_FILE_BYTES + 1);
+        $file = is_string($input) && strlen($input) <= self::MAX_FILE_BYTES ? $input : null;
         $peer = is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '';
         $server = self::server();
         // A proxy that ends TLS talks to PHP in plain HTTP, so only a trusted one can say the client used HTTPS.
@@ -68,7 +74,8 @@ final readonly class Request
             headers: $headers,
             cookies: $cookies,
             address: self::client($peer, $headers['x-forwarded-for'] ?? '', $trustedProxies),
-            body: is_string($body) && strlen($body) <= self::MAX_BODY_BYTES ? $body : null,
+            body: $file !== null && strlen($file) <= self::MAX_BODY_BYTES ? $file : null,
+            file: $file,
             server: $server,
             https: str_starts_with($server, 'ssl://') || (in_array($peer, $trustedProxies, true) && $forwardedProto === 'https'),
         );

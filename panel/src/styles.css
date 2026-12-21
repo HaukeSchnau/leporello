@@ -1018,18 +1018,98 @@ p.hint {
   padding: 8px 12px;
   border-left: 2px solid var(--c-ink);
 }
-.pick {
+/* An image Field: what it shows, upload and library below. Each input lies transparent over the
+   control that shows it, so a click anywhere on that control reaches it. */
+fieldset.img {
+  border: 0;
+  padding: 0;
+  margin: 0 0 14px;
+}
+fieldset.img > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+.img-now {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
 }
-.pick-img {
+.img-thumb {
   flex: none;
-  width: 48px;
-  height: 32px;
+  width: 72px;
+  height: 48px;
   object-fit: cover;
   border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+.img-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.img-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.img-up {
+  position: relative;
+  cursor: pointer;
+}
+.img-up input,
+.img-pick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.img-up:focus-within {
+  outline: 2px solid var(--c-ink);
+  outline-offset: 2px;
+}
+.img-up[data-busy] {
+  opacity: 0.4;
+  cursor: default;
+}
+.img-lib {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.img-pick {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--c-mute);
+  cursor: pointer;
+  min-width: 0;
+}
+.img-pick img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+.img-pick span {
+  overflow-wrap: anywhere;
+}
+.img-pick:has(:checked) {
+  color: var(--c-ink);
+}
+.img-pick:has(:checked) img {
+  outline: 2px solid var(--c-ink);
+  outline-offset: 2px;
+}
+.img-pick:has(:focus-visible) img {
+  outline: 2px solid var(--c-ink);
+  outline-offset: 2px;
 }
 .ri-new {
   color: var(--c-mute);
@@ -1422,4 +1502,43 @@ p.hint {
 
 .acc-new .btn-pri {
   justify-self: start;
+}
+
+/* ---------- server ---------- */
+
+.srv-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  margin: 0 0 8px;
+}
+.srv-facts dt {
+  color: var(--c-mute);
+}
+.srv-facts dd {
+  margin: 0;
+}
+.srv-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 14px;
+  display: grid;
+  gap: 10px;
+}
+.srv-item {
+  display: grid;
+  gap: 2px;
+}
+.srv-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+.srv-state[data-state="bad"] .dot {
+  background: var(--c-bad);
+}
+.srv-state[data-state="unknown"] .dot {
+  background: var(--c-mute);
 }
