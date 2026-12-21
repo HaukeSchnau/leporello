@@ -58,14 +58,14 @@ final class ExportTest extends TestCase
         self::assertStringContainsString("/media/$this->photo/$stem-960.webp 960w", $this->read('public/termine/brotbackkurs/index.html'));
     }
 
-    public function testTheExportCopiesTheBuiltCssAndFonts(): void
+    public function testTheExportCopiesTheBuiltCssFontsAndSearchClient(): void
     {
         $this->writeHistory();
 
         $this->export();
 
         $built = self::filesUnder("$this->site/build/assets");
-        self::assertCount(2, $built, 'The CSS bundle and the font it names.');
+        self::assertCount(3, $built, 'The CSS bundle, the font it names and the search client.');
         self::assertSame($built, self::filesUnder("$this->site/public/assets"));
         foreach ($built as $file) {
             self::assertSame($this->read("build/assets/$file"), $this->read("public/assets/$file"));
