@@ -7,6 +7,8 @@ import { type ReactNode, useId, useState } from "react"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { RichText } from "./RichText.ts"
+import { RichTextInput } from "./RichTextInput.tsx"
 
 /** The Formular Surface: one editor per Field of the open Page, in the Template's order. */
 export function Formular(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly title: string | null }) {
@@ -51,10 +53,12 @@ function FieldEditor({ field, path, controller }: EditorProps<Dump.Field>) {
       return <SelectInput field={field} path={path} controller={controller} />
     case "toggle":
       return <ToggleInput field={field} path={path} controller={controller} />
+    case "richtext":
+      return <RichTextField field={field} path={path} controller={controller} />
     case "list":
       return <ListInput field={field} path={path} controller={controller} />
     case "other":
-      return <ReadOnly field={field} path={path} />
+      return <ReadOnly field={field} />
   }
 }
 
@@ -340,24 +344,55 @@ function ItemCard(props: {
   )
 }
 
-/** The text of a rich text value, to show what it says until its editor arrives. */
-const plainText = (node: unknown): string => {
-  if (!Predicate.isObject(node)) return ""
-  if (Predicate.hasProperty(node, "text") && Predicate.isString(node.text)) return node.text
-  // Marks split a paragraph into text nodes that run on; each block ends in a space.
-  return Predicate.hasProperty(node, "content") && Array.isArray(node.content) ? `${node.content.map(plainText).join("")} ` : ""
+function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextField>) {
+  const id = useId()
+  const [value, setValue] = useAtom(Editor.valueAtom(path))
+  const problem = useAtomValue(Editor.problemAtom(path))
+  const embeds = useAtomValue(Editor.embedsAtom)
+  return (
+    <div className="fld">
+      <span className="fld-l" id={`${id}-l`}>
+        {field.label}
+        {field.required === true && <span className="req"> (Pflichtfeld)</span>}
+      </span>
+      <RichTextInput
+        field={field}
+        embeds={embeds}
+        value={value}
+        labelledBy={`${id}-l`}
+        describedBy={`${id}-about`}
+        invalid={problem !== undefined}
+        onChange={(next) => {
+          setValue(next)
+          controller.schedule()
+        }}
+        onSettle={controller.settle}
+        onUndo={controller.undo}
+        embedFields={(embed, definition) =>
+          definition?.fields.map((sub) => <FieldEditor key={sub.name} field={sub} path={FieldPath.join(path, embed, sub.name)} controller={controller} />)
+        }
+      />
+      <About
+        id={id}
+        field={field}
+        path={path}
+        extra={
+          field.maxLength !== undefined && (
+            <span className="count">
+              {RichText.length(value)}/{field.maxLength}
+            </span>
+          )
+        }
+      />
+    </div>
+  )
 }
 
-function ReadOnly({ field, path }: { readonly field: Dump.OtherField; readonly path: string }) {
-  const value = useAtomValue(Editor.valueAtom(path))
-  const text = field.of === "richtext" ? plainText(value).replace(/\s+/g, " ").trim() : ""
+function ReadOnly({ field }: { readonly field: Dump.OtherField }) {
   return (
     <div className="fld">
       <span className="fld-l">{field.label}</span>
-      {text !== "" && <p className="ro">{text.length > 160 ? `${text.slice(0, 159)}…` : text}</p>}
-      <p className="hint">
-        {field.of === "richtext" ? "Formatierten Text bearbeitest du hier bald." : field.of === "image" ? "Bilder wählst du hier bald aus." : "Dieses Feld bearbeitest du hier bald."}
-      </p>
+      <p className="hint">{field.of === "image" ? "Bilder wählst du hier bald aus." : "Dieses Feld bearbeitest du hier bald."}</p>
     </div>
   )
 }

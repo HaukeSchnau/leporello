@@ -256,9 +256,11 @@ final class McpTest extends TestCase
         self::assertSame(200, $response['status'], $response['body']);
         $result = self::at(self::decode($response['body']), 'result');
         self::assertSame([300_000, 'private'], [self::at($result, 'ttlMs'), self::at($result, 'cacheScope')]);
-        self::assertSame(['get_site', 'get_page', 'get_schema'], array_column(self::array(self::at($result, 'tools')), 'name'));
+        self::assertSame(['get_site', 'get_page', 'get_schema', 'propose_change'], array_column(self::array(self::at($result, 'tools')), 'name'));
         foreach (self::array(self::at($result, 'tools')) as $tool) {
-            self::assertSame(['readOnlyHint' => true, 'openWorldHint' => false], self::at($tool, 'annotations'));
+            self::assertSame(self::at($tool, 'name') === 'propose_change'
+                ? ['readOnlyHint' => false, 'destructiveHint' => false, 'idempotentHint' => false, 'openWorldHint' => false]
+                : ['readOnlyHint' => true, 'openWorldHint' => false], self::at($tool, 'annotations'));
             self::assertSame('object', self::at($tool, 'outputSchema', 'type'));
             self::assertSame('object', self::at($tool, 'inputSchema', 'type'));
         }
@@ -301,7 +303,7 @@ final class McpTest extends TestCase
         self::assertArrayNotHasKey('resultType', self::array($result), 'Legacy results carry no 2026 fields.');
         self::assertSame([202, ''], [$initialized['status'], $initialized['body']]);
         self::assertArrayNotHasKey('content-type', $initialized['headers']);
-        self::assertSame(['get_site', 'get_page', 'get_schema'], array_column(self::array(self::at(self::decode($list['body']), 'result', 'tools')), 'name'));
+        self::assertSame(['get_site', 'get_page', 'get_schema', 'propose_change'], array_column(self::array(self::at(self::decode($list['body']), 'result', 'tools')), 'name'));
         self::assertArrayNotHasKey('ttlMs', self::array(self::at(self::decode($list['body']), 'result')));
         self::assertSame([], self::at(self::decode($ping['body']), 'result'));
         self::assertSame('2025-11-25', self::at(self::decode($newer['body']), 'result', 'protocolVersion'), 'A version it does not know gets the newest legacy one.');
