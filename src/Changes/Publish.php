@@ -20,6 +20,7 @@ use Leporello\Render\UrlTree;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
+use Leporello\Search\SearchIndex;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -53,7 +54,7 @@ final readonly class Publish
     private Uses $uses;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -70,10 +71,13 @@ final readonly class Publish
         $this->uses = new Uses($content, $this->files);
     }
 
-    /** The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has an HTML cache. */
+    /**
+     * The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has
+     * an HTML cache, and rebuilds the search index.
+     */
     public static function of(SiteFiles $site, Site $schema): self
     {
-        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site));
+        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site));
     }
 
     /**
@@ -204,8 +208,8 @@ final readonly class Publish
 
     /**
      * Runs $work under the Site lock, once the head is finished and old temp files are gone, and
-     * brings the HTML cache up to the log's head after it. Every writer of `page.json`, the log or an
-     * existing pending file goes through here.
+     * brings the HTML cache and the search index up to the log's head after it. Every writer of
+     * `page.json`, the log or an existing pending file goes through here.
      *
      * @template T
      * @param \Closure(): T $work
@@ -262,7 +266,7 @@ final readonly class Publish
     }
 
     /**
-     * What runs under the lock: finish the head, run $work, then refresh the cache once.
+     * What runs under the lock: finish the head, run $work, then refresh the cache and the search index once.
      *
      * @template T
      * @param \Closure(): T $work
@@ -274,8 +278,10 @@ final readonly class Publish
             $this->files->deleteOldTemps();
             $this->recover();
             $result = $work();
+            $wakeUp = $this->cache?->refresh();
+            $this->search?->refresh($this->log->head());
 
-            return [$result, $this->cache?->refresh()];
+            return [$result, $wakeUp];
         };
     }
 

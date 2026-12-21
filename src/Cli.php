@@ -33,6 +33,8 @@ use Leporello\Render\TemplateAnalysis;
 use Leporello\Render\TemplateClasses;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
+use Leporello\Search\Query;
+use Leporello\Search\SearchIndex;
 use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
 use Leporello\Users\SnapshotTokens;
@@ -55,6 +57,9 @@ final class Cli
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
           export         write the Site for static hosts to public/, with the next wake-up in its manifest
+          search [--lang <lang>] [--prefix] <words>
+                         search the index the last Publish wrote, as the browser does; --prefix reads
+                         the last word as half typed
           adopt          record hand edits to page.json as a Change set by sync
           migrate [<format>]
                          bring Content to the format this release needs, or up or down to <format>
@@ -112,6 +117,7 @@ final class Cli
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
                 $arguments === ['export'] => self::export($site),
+                ($arguments[0] ?? null) === 'search' => self::search($site, array_slice($arguments, 1)),
                 $arguments === ['migrate'] => self::migrate($site, null),
                 count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
                 $arguments === ['smtp:password'] => self::storeSmtpPassword($site),
@@ -485,6 +491,35 @@ final class Cli
         $answer = (new Export($site))();
 
         return [isset($answer['error']) ? 1 : 0, $answer];
+    }
+
+    /**
+     * @param list<string> $arguments the options, then the words
+     * @return array{int, array<string, mixed>}
+     */
+    private static function search(SiteFiles $site, array $arguments): array
+    {
+        $schema = $site->schema();
+        $lang = $schema->sourceLanguage();
+        $typing = false;
+        while (in_array($arguments[0] ?? null, ['--lang', '--prefix'], true)) {
+            $option = array_shift($arguments);
+            if ($option === '--prefix') {
+                $typing = true;
+            } else {
+                $lang = array_shift($arguments) ?? throw new UsageError('--lang needs a language.');
+            }
+        }
+        if (!in_array($lang, [$schema->sourceLanguage(), ...$schema->translationLanguages()], true)) {
+            throw new UsageError("The Site has no language $lang.");
+        }
+        if ($arguments === []) {
+            throw new UsageError('search needs the words to search for.');
+        }
+        $query = implode(' ', $arguments);
+        $folder = dirname($site->content) . '/' . SearchIndex::FOLDER . "/$lang";
+
+        return [0, ['query' => $query, 'lang' => $lang] + (new Query($folder, $lang))($query, $typing)];
     }
 
     /**

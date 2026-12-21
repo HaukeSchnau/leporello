@@ -13,6 +13,7 @@ namespace Leporello\Schema;
 final class Template
 {
     private Fields $fields;
+    private bool $searched = true;
 
     private function __construct(
         public readonly string $name,
@@ -29,6 +30,14 @@ final class Template
     public function fields(Field ...$fields): self
     {
         $this->fields = Fields::of(...$fields);
+
+        return $this;
+    }
+
+    /** Whether the search index holds its Pages, such as not for a listing with no text of its own. */
+    public function search(bool $searched): self
+    {
+        $this->searched = $searched;
 
         return $this;
     }
@@ -66,9 +75,9 @@ final class Template
         return $this->fields->schemaProblems($path, $site, "the Template $this->name");
     }
 
-    /** @return array{label: string, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, search?: false, fields: list<array<string, mixed>>} */
     public function toDump(): array
     {
-        return ['label' => $this->label, 'fields' => $this->fields->toDump()];
+        return ['label' => $this->label] + ($this->searched ? [] : ['search' => false]) + ['fields' => $this->fields->toDump()];
     }
 }

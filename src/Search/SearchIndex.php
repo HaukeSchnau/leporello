@@ -1,0 +1,236 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Search;
+
+use Leporello\AtomicFiles;
+use Leporello\Changes\ChangeLog;
+use Leporello\Render\UrlTree;
+use Leporello\SiteFiles;
+use Leporello\TestHooks;
+
+/**
+ * The Site's search index in `search/`, beside `content/`: on a webspace in the docroot, where
+ * `.htaccess` serves it at `/search/`, and in a Site's repository at its root. Each language has
+ * its own folder:
+ *
+ * - `search/<lang>/manifest.json` names the current version, the one before it, and the seq and
+ *   Schema it was built from
+ * - `search/<lang>/<version>/` holds that version's files (LanguageIndex)
+ *
+ * Every Publish brings it up to the log's head under the Site lock. A version is written in full
+ * into the temp folder and renamed into place, then the manifest switches to it in one `rename`.
+ * A crash before that leaves the old manifest serving the old version, and the next lock holder
+ * sees the index behind the head and builds it again. The version before the current one stays
+ * until the next switch, for visitors whose page loaded the old manifest.
+ *
+ * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept
+ * out of the menus and out of search.
+ */
+final readonly class SearchIndex
+{
+    public const string FOLDER = 'search';
+
+    /** Goes up when the index's layout or its terms change, so every Site builds its index again. */
+    private const int FORMAT = 1;
+
+    private string $folder;
+    /** The Content's temp folder, which sits on the same file system as `search/`. */
+    private string $tmp;
+    private AtomicFiles $files;
+
+    public function __construct(private SiteFiles $site)
+    {
+        $this->folder = dirname($site->content) . '/' . self::FOLDER;
+        $this->tmp = "$site->content/.changes/tmp";
+        $this->files = new AtomicFiles($this->tmp);
+    }
+
+    /**
+     * Builds each language's index again if it is behind $seq or another Schema built it. The
+     * caller holds the Site lock. Safe to repeat and to cut short.
+     */
+    public function refresh(int $seq): void
+    {
+        $dump = self::dump($this->site);
+        $schema = self::hash($dump);
+        $stale = array_filter(self::languages($dump), fn (string $lang) => !$this->isCurrent($lang, $seq, $schema));
+        if ($stale === []) {
+            return;
+        }
+        $indexes = self::indexes($this->site, $dump);
+        foreach ($stale as $lang) {
+            $this->switchTo($lang, $indexes[$lang], $seq, $schema);
+        }
+    }
+
+    /**
+     * @param array<mixed> $dump
+     * @return array<string, LanguageIndex> each language's index of the Site's Content as it is now
+     */
+    private static function indexes(SiteFiles $site, array $dump): array
+    {
+        $languages = self::languages($dump);
+        $text = new PageText($dump);
+        $pages = array_fill_keys($languages, []);
+        foreach (UrlTree::of($site)->pages() as [$page, $urls]) {
+            if ($page->status !== 'listed') {
+                continue;
+            }
+            foreach ($urls as $lang => $url) {
+                $found = $text->of($page, $lang === $languages[0] ? null : $lang);
+                if ($found !== null) {
+                    $pages[$lang][] = ['url' => $url, 'title' => $found[0], 'text' => $found[1]];
+                }
+            }
+        }
+        $indexes = [];
+        foreach ($pages as $lang => $ofLang) {
+            $indexes[$lang] = LanguageIndex::build($ofLang, $lang);
+        }
+
+        return $indexes;
+    }
+
+    /**
+     * What decides what the index holds besides Content: the Schema, and the index's own format.
+     *
+     * @param array<mixed> $dump
+     */
+    private static function hash(array $dump): string
+    {
+        return substr(hash('sha256', self::FORMAT . "\n" . json_encode($dump, JSON_THROW_ON_ERROR)), 0, 16);
+    }
+
+    /**
+     * @param array<mixed> $dump
+     * @return non-empty-list<string> the source language first
+     */
+    private static function languages(array $dump): array
+    {
+        $languages = array_values(array_filter(is_array($dump['languages'] ?? null) ? $dump['languages'] : [], is_string(...)));
+
+        return $languages === [] ? throw new \LogicException('The dump names no language.') : $languages;
+    }
+
+    /**
+     * The index for the Export, under `/search/`: each language's current version and its manifest,
+     * and the version the last Export served, copied from it.
+     *
+     * @param string $public the last Export
+     * @return array{array<string, string>, array<string, string>} bytes by path, and the files to copy by path
+     */
+    public static function exported(SiteFiles $site, string $public): array
+    {
+        $dump = self::dump($site);
+        $schema = self::hash($dump);
+        $indexes = self::indexes($site, $dump);
+        $seq = (new ChangeLog("$site->content/.changes/log", new AtomicFiles("$site->content/.changes/tmp")))->head();
+        $files = [];
+        $copies = [];
+        foreach ($indexes as $lang => $index) {
+            $last = "$public/" . self::FOLDER . "/$lang";
+            $previous = self::previous(self::manifestIn($last), $index->version, $last);
+            $prefix = '/' . self::FOLDER . "/$lang";
+            $files["$prefix/manifest.json"] = $index->manifest($seq, $schema, $previous);
+            foreach ($index->files as $path => $bytes) {
+                $files["$prefix/$index->version/$path"] = $bytes;
+            }
+            $kept = $previous === null ? [] : new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator("$last/$previous", \FilesystemIterator::SKIP_DOTS));
+            foreach ($kept as $file) {
+                if ($file instanceof \SplFileInfo && $file->isFile()) {
+                    $copies[$prefix . substr($file->getPathname(), strlen($last))] = $file->getPathname();
+                }
+            }
+        }
+
+        return [$files, $copies];
+    }
+
+    private function isCurrent(string $lang, int $seq, string $schema): bool
+    {
+        $manifest = self::manifestIn("$this->folder/$lang");
+
+        return $manifest !== null
+            && $manifest['seq'] === $seq
+            && $manifest['schema'] === $schema
+            && is_dir("$this->folder/$lang/{$manifest['version']}");
+    }
+
+    private function switchTo(string $lang, LanguageIndex $index, int $seq, string $schema): void
+    {
+        $dir = "$this->folder/$lang";
+        self::ensureFolder($dir);
+        $previous = self::previous(self::manifestIn($dir), $index->version, $dir);
+        if (!is_dir("$dir/$index->version")) {
+            $temp = "$this->tmp/" . bin2hex(random_bytes(8)) . '.tmp';
+            self::ensureFolder($temp);
+            foreach ($index->files as $path => $bytes) {
+                self::ensureFolder(dirname("$temp/$path"));
+                if (file_put_contents("$temp/$path", $bytes) !== strlen($bytes)) {
+                    throw new \RuntimeException("Could not write $temp/$path.");
+                }
+                if ($path === array_key_first($index->files)) {
+                    TestHooks::crashPoint('indexStarted');
+                }
+            }
+            if (!rename($temp, "$dir/$index->version")) {
+                throw new \RuntimeException("Could not rename a temp folder to $dir/$index->version.");
+            }
+        }
+        TestHooks::crashPoint('indexWritten');
+        $this->files->replace("$dir/manifest.json", $index->manifest($seq, $schema, $previous));
+        TestHooks::crashPoint('indexSwitched');
+        foreach (array_diff(scandir($dir) ?: [], ['.', '..', 'manifest.json', $index->version, (string) $previous]) as $entry) {
+            if (is_dir("$dir/$entry")) {
+                $this->files->removeFolder("$dir/$entry");
+            }
+        }
+    }
+
+    /**
+     * The version a switch to $version keeps: the one $old names, or the one $old kept when it names
+     * $version already, if it is still there.
+     *
+     * @param array{version: string, previous: ?string, seq: int, schema: string}|null $old the manifest in $dir
+     */
+    private static function previous(?array $old, string $version, string $dir): ?string
+    {
+        $previous = match (true) {
+            $old === null => null,
+            $old['version'] === $version => $old['previous'],
+            default => $old['version'],
+        };
+
+        return $previous !== null && is_dir("$dir/$previous") ? $previous : null;
+    }
+
+    /** @return array{version: string, previous: ?string, seq: int, schema: string}|null the manifest of the language folder $dir */
+    private static function manifestIn(string $dir): ?array
+    {
+        $json = @file_get_contents("$dir/manifest.json");
+        $manifest = $json === false ? null : json_decode($json, true);
+        if (!is_array($manifest) || !is_string($manifest['version'] ?? null) || !is_int($manifest['seq'] ?? null) || !is_string($manifest['schema'] ?? null)) {
+            return null;
+        }
+        $previous = $manifest['previous'] ?? null;
+
+        return ['version' => $manifest['version'], 'previous' => is_string($previous) ? $previous : null, 'seq' => $manifest['seq'], 'schema' => $manifest['schema']];
+    }
+
+    /** @return array<mixed> the Schema dump, decoded to arrays */
+    private static function dump(SiteFiles $site): array
+    {
+        $dump = json_decode(json_encode($site->schema()->toDump(), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+
+        return is_array($dump) ? $dump : [];
+    }
+
+    private static function ensureFolder(string $folder): void
+    {
+        if (!is_dir($folder) && !mkdir($folder, 0777, true) && !is_dir($folder)) {
+            throw new \RuntimeException("Could not create $folder.");
+        }
+    }
+}
