@@ -49,6 +49,7 @@ final class Cli
           schema:diff    what changing the Schema since the last build does to Content; writes nothing
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
+          export         write the Site for static hosts to public/, with the next wake-up in its manifest
           adopt          record hand edits to page.json as a Change set by sync
           migrate [<format>]
                          bring Content to the format this release needs, or up or down to <format>
@@ -98,6 +99,7 @@ final class Cli
                 $arguments === ['schema:diff'] => self::schemaDiff($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
+                $arguments === ['export'] => self::export($site),
                 $arguments === ['migrate'] => self::migrate($site, null),
                 count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
                 count($arguments) === 4 && $arguments[0] === 'redact' => self::redact($site, ...array_slice($arguments, 1)),
@@ -373,6 +375,14 @@ final class Cli
         $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
 
         return [$failed === [] ? 0 : 1, $due];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function export(SiteFiles $site): array
+    {
+        $answer = (new Export($site))();
+
+        return [isset($answer['error']) ? 1 : 0, $answer];
     }
 
     /**

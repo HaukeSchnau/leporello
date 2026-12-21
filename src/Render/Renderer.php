@@ -133,6 +133,36 @@ final readonly class Renderer
         return Redirects::of($this->site, $tree)->at($path) ?? ($location === null ? null : [302, $location]);
     }
 
+    /**
+     * The 404 or 410 page in the language $path is in: the source language at the root, another
+     * language under `/<lang>/`. It names no Page, so it needs no template, and it links to the home Page.
+     *
+     * @param bool $gone whether the path had a Page that is gone (410) rather than none (404)
+     */
+    public function missing(string $path, bool $gone): string
+    {
+        $schema = $this->site->schema();
+        $lang = self::language($path, $schema->sourceLanguage(), $schema->translationLanguages());
+        [$title, $home] = $lang === 'de'
+            ? [$gone ? 'Diese Seite gibt es nicht mehr' : 'Seite nicht gefunden', 'Zur Startseite']
+            : [$gone ? 'This page is no longer here' : 'Page not found', 'To the home page'];
+        $href = $lang === $schema->sourceLanguage() ? '/' : "/$lang/";
+
+        return "<!doctype html>\n<html lang=\"$lang\">\n<meta charset=\"utf-8\">\n<title>$title</title>\n<h1>$title</h1>\n<p><a href=\"$href\">$home</a></p>\n</html>\n";
+    }
+
+    /**
+     * The language a URL path is in: a translation language under `/<lang>/`, the source language elsewhere.
+     *
+     * @param list<string> $translations
+     */
+    public static function language(string $path, string $source, array $translations): string
+    {
+        $first = explode('/', $path)[1] ?? '';
+
+        return in_array($first, $translations, true) ? $first : $source;
+    }
+
     /** Whether the canonical $path serves a Page. */
     public function has(string $path): bool
     {
