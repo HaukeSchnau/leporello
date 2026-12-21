@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Backup\NightlyBackup;
 use Leporello\Backup\Pull;
+use Leporello\Backup\Restic;
+use Leporello\Backup\Restore;
 use Leporello\Changes\Adopt;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Drift;
@@ -106,6 +109,16 @@ final class Cli
                          that release <ID> can take over, as a Deploy does before its switch
           pull <url>     replace this repository's Content and media records with the Site's at <url>;
                          reads LEPORELLO_SNAPSHOT_TOKEN
+          backup <sftp-url>
+                         the nightly backup: store the Site's snapshot and a mirror of the webspace's
+                         media/ at sftp://user@host/path as one restic snapshot, then keep 30 daily
+                         and 12 monthly ones; reads the snapshot token from the file
+                         LEPORELLO_SNAPSHOT_TOKEN_FILE names, the SFTP credentials as deploy does, and
+                         the backup repository from RESTIC_REPOSITORY_FILE and RESTIC_PASSWORD_FILE
+          restore [<snapshot>]
+                         bring the latest restic snapshot of the Site, or <snapshot>, back into this
+                         repository, run recovery, then check; reads the backup repository as
+                         backup does
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -143,6 +156,8 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'deploy' => self::deploy($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'rollback' => self::rollback($site, $arguments[1]),
                 $arguments === ['preflight'] => self::preflight($site),
+                count($arguments) === 2 && $arguments[0] === 'backup' => self::backup($site, $arguments[1]),
+                in_array(count($arguments), [1, 2], true) && $arguments[0] === 'restore' => self::restore($site, $arguments[1] ?? 'latest'),
                 count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
@@ -448,6 +463,45 @@ final class Cli
         } finally {
             self::removeTree($scratch);
         }
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function backup(SiteFiles $site, string $url): array
+    {
+        $scratch = sys_get_temp_dir() . '/leporello-backup-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            return [0, NightlyBackup::run($site, $url, $scratch)];
+        } finally {
+            self::removeTree($scratch);
+        }
+    }
+
+    /**
+     * Restores a restic snapshot into the Site's repository, where a first Deploy uploads it to an
+     * empty webspace, then runs recovery and check. Its exit code is check's.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function restore(SiteFiles $site, string $snapshot): array
+    {
+        if ($site->webspace !== null) {
+            throw new ContentError('restore runs in the Site\'s repository, as pull does, not on a webspace.');
+        }
+        $restic = Restic::of($site);
+        $publish = Publish::of($site, $site->schema());
+        $scratch = sys_get_temp_dir() . '/leporello-restore-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            $answer = Restore::fromBackup($site, $publish, $restic, $snapshot, $scratch);
+        } finally {
+            self::removeTree($scratch);
+        }
+        // Recovery: taking the Site lock finishes a head entry the restored log left half-applied.
+        $publish->hold(static fn (): null => null);
+        [$exitCode, $check] = self::check($site);
+
+        return [$exitCode, $answer + ['check' => $check]];
     }
 
     /**

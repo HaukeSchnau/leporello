@@ -96,7 +96,8 @@ final class Snapshot
                 throw new \RuntimeException('Could not write the snapshot zip.');
             }
 
-            return (string) file_get_contents($file);
+            // libzip writes no file for an archive without entries, such as the Content of an empty Site.
+            return $entries === [] ? "PK\x05\x06" . str_repeat("\0", 18) : (string) file_get_contents($file);
         } finally {
             @unlink($file);
         }
