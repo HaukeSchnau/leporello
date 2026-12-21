@@ -31,6 +31,8 @@ abstract readonly class SectionView extends View implements \Stringable
             'id' => $this->sectionId,
             'variant' => $this->values->option(TemplateClasses::enumClass(static::class . 'Variant'), $this->variant, "$this->path/\$variant"),
             'tone' => $this->values->option(TemplateClasses::enumClass(TemplateClasses::TONE), $this->tone, "$this->path/\$tone"),
+            // A Section type that places no form may have a Field of that name.
+            'form' => $this->declares('form') ? parent::__get($name) : $this->values->form('sectionTypes', $this->type, $this->sectionId),
             default => parent::__get($name),
         };
     }

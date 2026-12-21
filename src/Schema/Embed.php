@@ -15,6 +15,7 @@ namespace Leporello\Schema;
 final class Embed
 {
     private Fields $fields;
+    private ?string $form = null;
 
     private function __construct(
         public readonly string $name,
@@ -31,6 +32,14 @@ final class Embed
     public function fields(Field ...$fields): self
     {
         $this->fields = Fields::of(...$fields);
+
+        return $this;
+    }
+
+    /** Places the Site's form $name wherever the Embed sits, where its template prints `$embed->form`. */
+    public function form(string $name): self
+    {
+        $this->form = $name;
 
         return $this;
     }
@@ -54,12 +63,16 @@ final class Embed
     /** @return list<SchemaProblem> */
     public function schemaProblems(string $path, Site $site): array
     {
-        return $this->fields->schemaProblems($path, $site, "the Embed $this->name");
+        $placed = $this->form === null || $site->hasForm($this->form)
+            ? []
+            : [['path' => $path, 'message' => "places the form $this->form, which the Site does not declare"]];
+
+        return [...$placed, ...$this->fields->schemaProblems($path, $site, "the Embed $this->name", $this->form === null ? [] : ['form' => "the Embed's form"])];
     }
 
-    /** @return array{label: string, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, fields: list<array<string, mixed>>, form?: string} */
     public function toDump(): array
     {
-        return ['label' => $this->label, 'fields' => $this->fields->toDump()];
+        return ['label' => $this->label, 'fields' => $this->fields->toDump()] + ($this->form === null ? [] : ['form' => $this->form]);
     }
 }

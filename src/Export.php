@@ -71,7 +71,7 @@ final readonly class Export
         foreach ($tree->live() as $url) {
             $dates = $renderer->dates();
             try {
-                $html = (string) $renderer->render($url, $dates);
+                $html = (string) $renderer->render($url, $dates)?->html;
             } catch (\Throwable $e) {
                 $problems[] = ['page' => $url, 'message' => $e->getMessage()];
                 continue;

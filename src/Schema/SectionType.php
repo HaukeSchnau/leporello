@@ -22,6 +22,7 @@ final class SectionType
     private array $tones = [];
     private Fields $fields;
     private bool $unnamedVariant = false;
+    private ?string $form = null;
 
     private function __construct(
         public readonly string $name,
@@ -67,6 +68,14 @@ final class SectionType
     public function fields(Field ...$fields): self
     {
         $this->fields = Fields::of(...$fields);
+
+        return $this;
+    }
+
+    /** Places the Site's form $name in every Section of this type, where its template prints `$section->form`. */
+    public function form(string $name): self
+    {
+        $this->form = $name;
 
         return $this;
     }
@@ -133,13 +142,16 @@ final class SectionType
                 $messages[] = "accepts the Tone $tone, which the Site does not declare";
             }
         }
+        if ($this->form !== null && !$site->hasForm($this->form)) {
+            $messages[] = "places the form $this->form, which the Site does not declare";
+        }
 
         return [
             ...array_map(static fn (string $message) => ['path' => $path, 'message' => $message], $messages),
             ...Site::nameProblems($path, 'Variant', array_keys($this->variants)),
             ...$this->fields->schemaProblems($path, $site, "the Section type $this->name", [
                 'id' => "the Section's ID", 'variant' => "the Section's Variant", 'tone' => "the Section's Tone",
-            ]),
+            ] + ($this->form === null ? [] : ['form' => "the Section's form"])),
         ];
     }
 
@@ -148,6 +160,7 @@ final class SectionType
     {
         return ['label' => $this->label]
             + ($this->description === null ? [] : ['description' => $this->description])
-            + ['variants' => $this->variants, 'tones' => $this->tones, 'fields' => $this->fields->toDump()];
+            + ['variants' => $this->variants, 'tones' => $this->tones, 'fields' => $this->fields->toDump()]
+            + ($this->form === null ? [] : ['form' => $this->form]);
     }
 }

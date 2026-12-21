@@ -6,6 +6,8 @@ namespace Leporello\Render;
 
 use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Forms\Inbox;
+use Leporello\Forms\Outcome;
 use Leporello\Media\Library;
 use Leporello\Schema\Site;
 use Leporello\SiteFiles;
@@ -21,12 +23,14 @@ final readonly class Renderer
     public function __construct(private SiteFiles $site, private ?UrlTree $tree = null, private ?Library $library = null) {}
 
     /**
-     * The Page's HTML, or null when no public Page sits at the canonical $path.
+     * The Page, or null when no public Page sits at the canonical $path. Its forms take posts only
+     * on a webspace's live Site: in a preview and in an Export they show disabled.
      *
      * @param Dates|null $dates the clock the template reads, from dates(), for a caller that wants
      *     to know the boundaries it compared with
+     * @param ?Outcome $outcome what became of this request's form post
      */
-    public function render(string $path, ?Dates $dates = null): ?string
+    public function render(string $path, ?Dates $dates = null, ?Outcome $outcome = null): ?Rendered
     {
         $tree = $this->tree();
         $found = $tree->page($path);
@@ -36,8 +40,10 @@ final readonly class Renderer
         [$page, $lang, $urls] = $found;
 
         $schema = $this->site->schema();
+        $forms = new Forms($this->tree === null && $this->site->webspace !== null ? Inbox::of($this->site) : null, $outcome);
+        $html = $this->page($tree, $schema, self::dump($schema), $page, $lang, $urls, $dates ?? $this->dates(), forms: $forms);
 
-        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $urls, $dates ?? $this->dates());
+        return new Rendered($html, $forms->takesPosts());
     }
 
     /**
@@ -84,7 +90,7 @@ final readonly class Renderer
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      * @param array<string, string> $urls the Page's URL in each language it exists in
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, bool $tagged = false): string
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, bool $tagged = false, Forms $forms = new Forms()): string
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -93,7 +99,7 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $values = new Values(new Links($tree, $lang, $this->library ?? Library::of($this->site)), $dump, $schema, $this->site->code, $page, $translation, $dates, $tagged);
+        $values = new Values(new Links($tree, $lang, $this->library ?? Library::of($this->site)), $dump, $schema, $this->site->code, $page, $translation, $dates, $tagged, $forms);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);

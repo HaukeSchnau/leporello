@@ -7,15 +7,25 @@ namespace Leporello\Mail;
 /** A plain-text mail to one person. */
 final readonly class Message
 {
-    /** @throws MailError when $to is no address, so nothing can smuggle a header or a second recipient in */
+    /**
+     * @param ?string $replyTo where an answer goes, such as the person who sent a form
+     * @throws MailError when $to or $replyTo is no address, so nothing can smuggle a header or a second recipient in
+     */
     public function __construct(
         public string $to,
         public string $subject,
         public string $text,
+        public ?string $replyTo = null,
     ) {
-        if (filter_var($to, FILTER_VALIDATE_EMAIL) === false || preg_match('/[\r\n]/', $subject) === 1) {
-            throw new MailError('A mail needs one address and a one-line subject.');
+        if (!self::isAddress($to) || ($replyTo !== null && !self::isAddress($replyTo)) || preg_match('/[\r\n]/', $subject) === 1) {
+            throw new MailError('A mail needs one address, at most one address to reply to, and a one-line subject.');
         }
+    }
+
+    /** One address and nothing else: no display name, no list, no line break. */
+    private static function isAddress(string $address): bool
+    {
+        return filter_var($address, FILTER_VALIDATE_EMAIL) !== false && preg_match('/[\s,;<>"]/', $address) !== 1;
     }
 
     /** The mail as DATA sends it, before dot-stuffing: headers, then the text as quoted-printable UTF-8. */
@@ -26,6 +36,7 @@ final readonly class Message
             'Date' => gmdate('D, d M Y H:i:s +0000'),
             'From' => $from,
             'To' => $this->to,
+            ...($this->replyTo === null ? [] : ['Reply-To' => $this->replyTo]),
             'Subject' => '=?UTF-8?B?' . base64_encode($this->subject) . '?=',
             'Message-ID' => '<' . bin2hex(random_bytes(16)) . "@$domain>",
             'MIME-Version' => '1.0',
