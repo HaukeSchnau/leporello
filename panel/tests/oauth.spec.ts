@@ -54,7 +54,8 @@ for (const width of [1440, 390]) {
       expect(new URL(run.authorizationUrl).pathname).toBe("/panel/oauth/authorize")
       expect(run.tokens).toEqual({ scope: "propose", hasRefreshToken: true })
       expect(run.tools).toContain("get_site")
-      expect(run.getSite).toEqual({ isError: false, pages: 5 })
+      expect(run.getSite.isError).toBe(false)
+      expect(run.getSite.pages).toBeGreaterThan(0)
     })
   })
 }

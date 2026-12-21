@@ -8,6 +8,8 @@ export default defineConfig({
   // Several Formular tests take 20 to 26 s alone; under a full parallel `nix flake check` the default 30 s
   // limit fails them without anything being wrong.
   timeout: 60_000,
+  // An autosave round trip can pass 5 s while the whole flake check builds in parallel.
+  expect: { timeout: 10_000 },
   use: {
     ...devices["Desktop Chrome"],
     viewport: { width: 1440, height: 900 },
