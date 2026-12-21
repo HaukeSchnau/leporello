@@ -10,6 +10,7 @@ use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
+use Leporello\Media\Upload;
 use Leporello\Schema\Site;
 
 /**
@@ -169,6 +170,30 @@ final readonly class MediaChanges
                 $this->library->write($after);
             }
         }
+    }
+
+    /**
+     * The versions a change on a media file names: the current version of a record in `$media`, and
+     * each version of `$file`.
+     *
+     * @return list<string> their names, as the library chose them
+     */
+    public static function versions(FieldChange $change): array
+    {
+        $values = match ($change->field) {
+            '$media' => array_map(static fn (mixed $record) => $record instanceof \stdClass ? $record->file ?? null : null, [$change->before, $change->after]),
+            '$file' => [$change->before, $change->after],
+            default => [],
+        };
+        $names = [];
+        foreach ($values as $version) {
+            $name = $version instanceof \stdClass ? $version->name ?? null : null;
+            if (is_string($name) && preg_match(Upload::STORED_NAME, $name) === 1) {
+                $names[] = $name;
+            }
+        }
+
+        return $names;
     }
 
     /**
