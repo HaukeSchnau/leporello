@@ -2,6 +2,8 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
+import { FieldPath } from "./FieldPath.ts"
+import { RichText } from "./RichText.ts"
 
 // The Schema dump from `GET /panel/api/schema`, as far as the panel reads it. Field types the panel
 // cannot edit yet decode as an OtherField, so a new type on the server never breaks the panel.
@@ -43,6 +45,18 @@ const SelectField = Schema.Struct({
 })
 export interface SelectField extends Schema.Schema.Type<typeof SelectField> {}
 
+const RichTextField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("richtext"),
+  marks: Schema.optionalKey(Schema.Array(Schema.Literals(RichText.MARKS))),
+  nodes: Schema.Array(Schema.Literals(RichText.NODES)),
+  headingLevels: Schema.optionalKey(Schema.Array(Schema.Number)),
+  /** The names of the Site's Embeds the Field may hold. */
+  embeds: Schema.optionalKey(Schema.Array(Schema.String)),
+  maxLength: Schema.optionalKey(Schema.Number),
+})
+export interface RichTextField extends Schema.Schema.Type<typeof RichTextField> {}
+
 export interface ListField {
   readonly name: string
   readonly label: string
@@ -59,17 +73,18 @@ export interface OtherField {
   readonly type: "other"
   /** The type as the dump names it. */
   readonly of: string
+  readonly required?: boolean
 }
 
-export type Field = TextField | PlainField | DateField | NumberField | SelectField | ListField | OtherField
+export type Field = TextField | PlainField | DateField | NumberField | SelectField | RichTextField | ListField | OtherField
 export type EditableField = Exclude<Field, OtherField>
 
-const OtherField = Schema.Struct({ name: Schema.String, type: Schema.String, label: Schema.String }).pipe(
+const OtherField = Schema.Struct({ name: Schema.String, type: Schema.String, label: Schema.String, required: Schema.optionalKey(Schema.Boolean) }).pipe(
   Schema.decodeTo(
-    Schema.Struct({ name: Schema.String, type: Schema.Literal("other"), of: Schema.String, label: Schema.String }),
+    Schema.Struct({ name: Schema.String, type: Schema.Literal("other"), of: Schema.String, label: Schema.String, required: Schema.optionalKey(Schema.Boolean) }),
     SchemaTransformation.transform({
-      decode: ({ name, type, label }) => ({ name, type: "other" as const, of: type, label }),
-      encode: ({ name, of, label }) => ({ name, type: of, label }),
+      decode: ({ type, ...rest }) => ({ ...rest, type: "other" as const, of: type }),
+      encode: ({ of, type: _, ...rest }) => ({ ...rest, type: of }),
     }),
   ),
 )
@@ -80,6 +95,7 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
   DateField,
   NumberField,
   SelectField,
+  RichTextField,
   Schema.Struct({ ...common, type: Schema.Literal("list"), fields: Schema.Array(Schema.suspend(() => Field)) }),
   OtherField,
 ])
@@ -87,14 +103,29 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
 const Template = Schema.Struct({ label: Schema.String, fields: Schema.Array(Field) })
 export interface Template extends Schema.Schema.Type<typeof Template> {}
 
+const Embed = Schema.Struct({ label: Schema.String, fields: Schema.Array(Field) })
+/** A rich text node declared in the Schema, such as a notice or a button. */
+export interface Embed extends Schema.Schema.Type<typeof Embed> {}
+
+/** The Site's Embeds by name. */
+export type Embeds = Readonly<Record<string, Embed>>
+
 export const Shape = Schema.Struct({
   sourceLanguage: Schema.String,
   languages: Schema.Array(Schema.String),
+  embeds: Schema.Record(Schema.String, Embed),
   templates: Schema.Record(Schema.String, Template),
 })
 export interface Shape extends Schema.Schema.Type<typeof Shape> {}
 
 export const isEditable = (field: Field): field is EditableField => field.type !== "other"
+
+/** The Embeds a rich text Field may hold, with their names, in the Field's order. */
+export const allowedEmbeds = (field: RichTextField, embeds: Embeds): ReadonlyArray<{ readonly name: string; readonly embed: Embed }> =>
+  (field.embeds ?? []).flatMap((name) => {
+    const embed = embeds[name]
+    return embed === undefined ? [] : [{ name, embed }]
+  })
 
 /** A Field's value schema, with the same rules the server checks on every autosave. */
 export type ValueSchema = Schema.Codec<unknown>
@@ -140,17 +171,43 @@ const numberValue = (field: NumberField) => {
   )
 }
 
-const listValue = (field: ListField) =>
+const listValue = (field: ListField, embeds: Embeds) =>
   Schema.Array(
     Schema.Struct({
       id: string(check((id) => ITEM_ID.test(id), "Ein Eintrag braucht eine ID aus it_ und einer ULID.")),
-      fields: Schema.Struct(Object.fromEntries(field.fields.map((sub) => [sub.name, isEditable(sub) ? valueSchema(sub) : Schema.Unknown]))),
+      fields: Schema.Struct(Object.fromEntries(field.fields.map((sub) => [sub.name, isEditable(sub) ? valueSchema(sub, embeds) : Schema.Unknown]))),
     }),
   ).check(Schema.makeFilter((items: ReadonlyArray<unknown>) => items.length > 0 || "Eine leere Liste wird als null gespeichert."))
 
+// The rich text a Field holds on its own, without its Embeds' Fields, which show in each Embed.
+const richTextOwn = (field: RichTextField) => {
+  const max = field.maxLength
+  return RichText.Doc.check(
+    Schema.makeFilter((doc: RichText.Doc) => {
+      const length = RichText.length(doc)
+      return max === undefined || length <= max || `Höchstens ${max} Zeichen, jetzt ${length}.`
+    }),
+  )
+}
+
+const richTextValue = (field: RichTextField, embeds: Embeds) =>
+  richTextOwn(field).check(
+    Schema.makeFilter((doc: RichText.Doc) => {
+      for (const node of FieldPath.embeds(doc)) {
+        const embed = (field.embeds ?? []).includes(node.attrs.type) ? embeds[node.attrs.type] : undefined
+        if (embed === undefined) return `Ein ${node.attrs.type}-Element ist hier nicht erlaubt.`
+        for (const sub of embed.fields) {
+          const message = isEditable(sub) ? problem(valueSchema(sub, embeds), node.attrs.fields[sub.name] ?? null) : undefined
+          if (message !== undefined) return `${embed.label}, ${sub.label}: ${message}`
+        }
+      }
+      return true
+    }),
+  )
+
 const required = Schema.makeFilter((value: unknown) => value !== null || "Bitte füll dieses Feld aus.")
 
-const valueOf = (field: EditableField): Schema.Codec<unknown> => {
+const valueOf = (field: EditableField, embeds: Embeds): Schema.Codec<unknown> => {
   switch (field.type) {
     case "text":
       return textValue(field)
@@ -171,8 +228,10 @@ const valueOf = (field: EditableField): Schema.Codec<unknown> => {
     case "email":
       // Only the shape: the server's check is the authority, and its problem shows at the Field.
       return string(check((text) => /^[^\s@]+@[^\s@]+$/.test(text), "Bitte gib eine E-Mail-Adresse wie name@beispiel.de an."))
+    case "richtext":
+      return richTextValue(field, embeds)
     case "list":
-      return listValue(field)
+      return listValue(field, embeds)
   }
 }
 
@@ -185,6 +244,8 @@ const mismatch = (field: EditableField) => {
       return "Bitte wähl eine der Möglichkeiten."
     case "toggle":
       return "Bitte wähl an oder aus."
+    case "richtext":
+      return "Das ist kein formatierter Text."
     case "list":
       return "Das ist keine Liste von Einträgen."
     default:
@@ -192,20 +253,51 @@ const mismatch = (field: EditableField) => {
   }
 }
 
-export const valueSchema = (field: EditableField): ValueSchema => {
-  const value: ValueSchema = Schema.NullOr(valueOf(field)).annotate({ message: mismatch(field) })
-  return field.required === true ? value.check(required) : value
+const nullable = (field: EditableField, value: Schema.Codec<unknown>): ValueSchema => {
+  const schema: ValueSchema = Schema.NullOr(value).annotate({ message: mismatch(field) })
+  return field.required === true ? schema.check(required) : schema
+}
+
+/** A Field's value schema, Embeds included; `embeds` are the Site's. */
+export const valueSchema = (field: EditableField, embeds: Embeds = {}): ValueSchema => nullable(field, valueOf(field, embeds))
+
+/**
+ * The schema of what shows as a Field's own problem. A list's and a rich text's leave out the
+ * Fields of their items and Embeds, which show at those Fields.
+ */
+export const ownSchema = (field: EditableField): ValueSchema | undefined => {
+  switch (field.type) {
+    case "list":
+      return undefined
+    case "richtext":
+      return nullable(field, richTextOwn(field))
+    default:
+      return valueSchema(field)
+  }
 }
 
 /**
- * The Field a path names in a Template's Fields: `ablauf` is a Field, and `ablauf/it_…/zeit` a Field
- * of that list's item.
+ * The Field a path names in a Template's Fields: `ablauf` is a Field, `ablauf/it_…/zeit` a Field
+ * of that list's item, and `text/em_…/text` a Field of an Embed in that rich text. An Embed's type
+ * is in the value, so naming one takes the value of the path's first Field and the Site's Embeds.
  */
-export const fieldAt = (fields: ReadonlyArray<Field>, path: string): Field | undefined => {
-  const [name, item, ...rest] = path.split("/")
+export const fieldAt = (fields: ReadonlyArray<Field>, path: string, within: { readonly value: unknown; readonly embeds: Embeds } = { value: null, embeds: {} }): Field | undefined => {
+  const [name, id, ...rest] = path.split("/")
   const field = fields.find((candidate) => candidate.name === name)
-  if (item === undefined) return field
-  return field?.type === "list" ? fieldAt(field.fields, rest.join("/")) : undefined
+  if (id === undefined || field === undefined) return field
+  const inner = rest.join("/")
+  const value = FieldPath.read(within.value, `${name}/${id}/${FieldPath.field(inner)}`)
+  switch (field.type) {
+    case "list":
+      return fieldAt(field.fields, inner, { ...within, value })
+    case "richtext": {
+      const type = FieldPath.embeds(within.value).find((node) => node.attrs.id === id)?.attrs.type
+      const embed = type === undefined || !(field.embeds ?? []).includes(type) ? undefined : within.embeds[type]
+      return embed === undefined ? undefined : fieldAt(embed.fields, inner, { ...within, value })
+    }
+    default:
+      return undefined
+  }
 }
 
 const formatter = SchemaIssue.makeFormatterStandardSchemaV1()

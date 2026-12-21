@@ -81,18 +81,25 @@ final class ImagePipeline
     /** The host's pixel budget in megapixels, `(memory_limit_MB − 40) / 4.5`, or null without a memory limit. */
     public static function budget(): ?float
     {
+        $bytes = self::memoryLimit();
+
+        return $bytes === null ? null : max(0.0, ($bytes / (1 << 20) - 40) / 4.5);
+    }
+
+    /** PHP's `memory_limit` in bytes, or null without one. */
+    public static function memoryLimit(): ?int
+    {
         $limit = trim((string) ini_get('memory_limit'));
         if ((int) $limit < 0) {
             return null;
         }
-        $bytes = (int) $limit * match (strtolower(substr($limit, -1))) {
+
+        return (int) $limit * match (strtolower(substr($limit, -1))) {
             'g' => 1 << 30,
             'm' => 1 << 20,
             'k' => 1 << 10,
             default => 1,
         };
-
-        return max(0.0, ($bytes / (1 << 20) - 40) / 4.5);
     }
 
     /**

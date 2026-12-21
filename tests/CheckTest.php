@@ -17,7 +17,7 @@ final class CheckTest extends TestCase
 
     public function testTheFixtureSiteIsClean(): void
     {
-        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame('', $stderr);
         self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
@@ -39,7 +39,7 @@ final class CheckTest extends TestCase
         file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y3C.json", $set('cs_01JFQ8M3XK7T9V2B5N4R6W8Y3C', '2027-12-24T08:00:00Z'));
 
         [$dueExit, $due] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-01T00:00:00Z']);
-        [$exitCode, $stdout] = $this->leporello(['check']);
+        [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame(0, $dueExit);
         self::assertSame(['applied' => [], 'nextWakeUp' => '2027-12-24T08:00:00Z'], self::decode($due), 'due skips them quietly.');
@@ -82,7 +82,7 @@ final class CheckTest extends TestCase
         $template = $this->read('site/templates/seite.php');
         file_put_contents($this->site . '/site/templates/seite.php', "$template<p>\n$line\n</p>\n");
 
-        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
@@ -114,7 +114,7 @@ final class CheckTest extends TestCase
 
             PHP);
 
-        [$exitCode, $stdout] = $this->leporello(['check']);
+        [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
@@ -152,7 +152,7 @@ final class CheckTest extends TestCase
         // A lone continuation byte: never valid UTF-8.
         file_put_contents($this->site . '/' . self::FILE, str_replace('@BAD_UTF8@', "Sauerteig \x80", $json) . "\n");
 
-        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
@@ -187,7 +187,7 @@ final class CheckTest extends TestCase
         mkdir($this->site . '/content/termine/kaputt');
         file_put_contents($this->site . '/' . self::FILE, '{"format": 1,');
 
-        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);

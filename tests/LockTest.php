@@ -63,16 +63,18 @@ final class LockTest extends TestCase
         self::removeTree($this->runs);
     }
 
-    /** @return array<string, array{array<string, string>}> */
+    /** @return array<string, array{'flock'|'mkdir'}> */
     public static function locks(): array
     {
-        return ['flock' => [[]], 'mkdir' => [['LEPORELLO_LOCK' => 'mkdir']]];
+        return ['flock' => ['flock'], 'mkdir' => ['mkdir']];
     }
 
-    /** @param array<string, string> $lock */
+    /** @param 'flock'|'mkdir' $mode */
     #[DataProvider('locks')]
-    public function testConcurrentWritersLoseNoUpdateAndTearNoFile(array $lock): void
+    public function testConcurrentWritersLoseNoUpdateAndTearNoFile(string $mode): void
     {
+        $this->chooseLock($mode);
+        $lock = [];
         $saves = self::saves();
         $readers = [$this->start('reader', ['content/home/page.json'], $lock), $this->start('reader', ['content/home/page.json'], $lock)];
         $writers = [];
@@ -115,8 +117,9 @@ final class LockTest extends TestCase
 
     public function testAnExpiredLeaseIsStolenWithoutTwoHoldersOverlapping(): void
     {
-        // Long enough that no live holder outlasts it on a loaded test host, short enough to wait out.
-        $lock = ['LEPORELLO_LOCK' => 'mkdir', 'LEPORELLO_LOCK_LEASE' => '3'];
+        // A live holder can stall for seconds on a loaded test host, so it gets a full lease.
+        $this->chooseLock('mkdir');
+        $lock = ['LEPORELLO_LOCK_LEASE' => '30'];
         $dead = 'cs_01JFZ00000000000000000DEAD';
         $this->writePending($dead, 'title', 'Backstube Möwe', 'Tot');
         $ids = [];
@@ -128,7 +131,10 @@ final class LockTest extends TestCase
         [$exitCode] = $this->leporello(['publish', $dead], $lock + ['LEPORELLO_TEST_CRASH_AT' => '1']);
 
         self::assertSame(9, $exitCode);
-        self::assertDirectoryExists($this->site . '/content/.changes/lock.d', 'the dead holder left its lock behind');
+        $claims = glob($this->site . '/content/.changes/lock.d/*') ?: [];
+        self::assertCount(1, $claims, 'the dead holder left its lock behind');
+        // The dead holder took the lock 27 s ago, so its lease runs out 3 to 4 s from now.
+        touch($claims[0], time() - 27);
 
         $started = hrtime(true);
         $holders = [];
@@ -137,7 +143,7 @@ final class LockTest extends TestCase
         }
         $held = [];
         foreach ($holders as [$process, $stdout, $stderr]) {
-            self::assertSame(0, proc_close($process));
+            self::assertSame(0, proc_close($process), file_get_contents($stdout) . file_get_contents($stderr));
             self::assertSame('live', self::decode((string) file_get_contents($stdout))['result']);
             preg_match_all('/^crash point \d+ (locked|unlocking) (\d+)$/m', (string) file_get_contents($stderr), $matches);
             self::assertSame(['locked', 'unlocking'], $matches[1]);
@@ -158,10 +164,12 @@ final class LockTest extends TestCase
         self::assertSame(['result' => 'live', 'id' => $dead, 'seq' => 9], self::decode($stdout));
     }
 
-    /** @param array<string, string> $lock */
+    /** @param 'flock'|'mkdir' $mode */
     #[DataProvider('locks')]
-    public function testConcurrentUpdatesToOnePendingFileNeverInterleave(array $lock): void
+    public function testConcurrentUpdatesToOnePendingFileNeverInterleave(string $mode): void
     {
+        $this->chooseLock($mode);
+        $lock = [];
         $stale = 'cs_01JFZ0000000000000000STA1E';
         $this->writePending($stale, 'counter', 'stale', 'never');
         $reader = $this->start('reader', ["content/.changes/pending/$stale.json"], $lock);

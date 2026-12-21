@@ -22,7 +22,7 @@ final class DriftTest extends TestCase
     {
         $this->publish(self::FIRST, self::OLD_TITLE, self::NEW_TITLE);
 
-        [$exitCode, $stdout] = $this->leporello(['check']);
+        [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame(0, $exitCode, $stdout);
         self::assertSame([], self::decode($stdout)['drift']);

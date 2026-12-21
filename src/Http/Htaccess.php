@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Http;
 
 use Leporello\AtomicFiles;
+use Leporello\Doctor;
 
 /**
  * The webspace's `.htaccess`, which Leporello owns and rewrites from this template. Its rules run
@@ -31,6 +32,8 @@ final readonly class Htaccess
         $hosts = implode('|', array_map(static fn (string $host): string => str_replace('.', '\.', $host), $this->hosts));
         $cacheConditions = implode("\n", $this->cacheConditions());
         $phpFlags = implode(',', ['END', ...$this->phpEnvironment()]);
+        $timeProbe = Doctor::TIME_PROBE_FILE;
+        $timeProbePath = ltrim(Doctor::PROBES, '/') . 'time';
 
         // No <IfModule mod_rewrite.c>: without mod_rewrite, Apache answers 500 instead of serving files.
         return <<<HTACCESS
@@ -53,6 +56,11 @@ final readonly class Htaccess
             RewriteCond %{DOCUMENT_ROOT}/media/$1/media.json -f
             RewriteCond %{REQUEST_FILENAME} -f
             RewriteRule ^media/(md_[0-9A-HJKMNP-TV-Z]{26})/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\\.(?:jpg|png|webp|pdf)$ - [END]
+
+            # The doctor check's %{TIME} probe. Its deadline has long passed, so a host that honours
+            # %{TIME}, as the wake-up needs, hands the probe to PHP.
+            RewriteCond %{TIME} <20000101000000
+            RewriteRule ^$timeProbePath$ $timeProbe [END]
 
             # The HTML cache: anonymous, cookie-free GETs without a query string.
             $cacheConditions

@@ -14,6 +14,8 @@ namespace Leporello;
  * - `LEPORELLO_TEST_PAUSE_AT=<name>:<seconds>`: the process sleeps at the first crash point called <name>, so another
  *   process can act in the middle of a Publish.
  * - `LEPORELLO_TEST_MIGRATIONS=<folder>`: the content format steps the release ships, in place of its own.
+ * - `LEPORELLO_TEST_PHPSTAN=skip`: `leporello check` reports no PHPStan problems without running PHPStan.
+ * - `LEPORELLO_TEST_OUTBOUND_URL`: the URL the doctor check's outbound HTTPS probe connects to, in place of its fixed one.
  */
 final class TestHooks
 {
@@ -36,6 +38,16 @@ final class TestHooks
     public static function time(): int
     {
         return (new \DateTimeImmutable(self::now()))->getTimestamp();
+    }
+
+    public static function outboundUrl(): ?string
+    {
+        return getenv('LEPORELLO_TEST_OUTBOUND_URL') ?: null;
+    }
+
+    public static function skipsPhpstan(): bool
+    {
+        return getenv('LEPORELLO_TEST_PHPSTAN') === 'skip';
     }
 
     /** A moment where a crash leaves the files in a state that recovery must handle. */
