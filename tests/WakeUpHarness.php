@@ -67,6 +67,19 @@ trait WakeUpHarness
         rename($this->clockFile() . '.tmp', $this->clockFile());
     }
 
+    /**
+     * The wake-up's `%{TIME}` conditions in `.htaccess`, without the doctor check's probe, whose
+     * deadline never changes.
+     *
+     * @return list<string>
+     */
+    private function wakeUpConditions(): array
+    {
+        preg_match_all('/^RewriteCond %\{TIME\} .*$/m', $this->read('.htaccess'), $conditions);
+
+        return array_values(array_diff($conditions[0], ['RewriteCond %{TIME} <20000101000000']));
+    }
+
     private function clockFile(): string
     {
         return $this->clockFolder() . '/clock';

@@ -7,6 +7,7 @@ namespace Leporello\Http;
 use Leporello\Changes\Migrate;
 use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
+use Leporello\Doctor;
 use Leporello\Mcp\Server;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Renderer;
@@ -52,15 +53,23 @@ final class Front
         if (!in_array(self::host(), $site->schema()->allowedHosts(), true)) {
             return [421, self::statusPage('Misdirected Request'), []];
         }
+        $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
+        $path = is_string($path) && $path !== '' ? $path : '/';
+        $apacheTime = self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME');
+        if (str_starts_with($path, Doctor::PROBES)) {
+            $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path), $apacheTime !== '');
+
+            return $answer === null
+                ? [404, self::statusPage('Not Found'), []]
+                : [200, json_encode($answer, JSON_THROW_ON_ERROR), ['Content-Type' => 'application/json', 'Cache-Control' => 'no-store']];
+        }
         $cache = HtmlCache::of($site);
-        $lock = SiteLock::configured("$site->content/.changes");
-        $zone = $cache?->zoneLearnedFrom(self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME'));
+        $lock = SiteLock::of($site);
+        $zone = $cache?->zoneLearnedFrom($apacheTime);
         if ($cache !== null && $zone !== null) {
             // Rare: once when the zone is first learned, and when the host's zone changes.
             $lock->hold(static fn () => $cache->storeApacheZone($zone));
         }
-        $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
-        $path = is_string($path) && $path !== '' ? $path : '/';
         if ($cache !== null && $path === Tick::PATH) {
             // Before the wake-up below, so a refused tick does nothing.
             return (new Tick($site, $cache))->answer(self::server('REQUEST_METHOD'), self::server('QUERY_STRING'));

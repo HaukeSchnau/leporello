@@ -65,6 +65,23 @@ final readonly class ClientMetadata
     }
 
     /**
+     * A TLS connection to port 443 of an allowlisted $host, with its certificate verified. The doctor
+     * check opens the same one, so it tests what the fetch needs.
+     *
+     * @return resource|false
+     */
+    public static function connect(string $host): mixed
+    {
+        if (!in_array($host, self::HOSTS, true)) {
+            throw new \LogicException("$host is not on the allowlist.");
+        }
+        $ca = TestHooks::outboundCa();
+        $context = stream_context_create(['ssl' => ['peer_name' => $host, 'verify_peer' => true, 'verify_peer_name' => true, ...($ca === null ? [] : ['cafile' => $ca])]]);
+
+        return @stream_socket_client('ssl://' . (TestHooks::outboundAddress() ?? "$host:443"), $errorCode, $error, self::TIMEOUT_SECONDS, STREAM_CLIENT_CONNECT, $context);
+    }
+
+    /**
      * GETs the document over HTTPS with a verified certificate. No redirect is followed, the whole
      * fetch has five seconds, and a document over 64 KiB is refused.
      *
@@ -75,9 +92,7 @@ final readonly class ClientMetadata
         $host = (string) parse_url($clientId, PHP_URL_HOST);
         $path = (string) parse_url($clientId, PHP_URL_PATH);
         $deadline = microtime(true) + self::TIMEOUT_SECONDS;
-        $ca = TestHooks::outboundCa();
-        $context = stream_context_create(['ssl' => ['peer_name' => $host, 'verify_peer' => true, 'verify_peer_name' => true, ...($ca === null ? [] : ['cafile' => $ca])]]);
-        $socket = @stream_socket_client('ssl://' . (TestHooks::outboundAddress() ?? "$host:443"), $errorCode, $error, self::TIMEOUT_SECONDS, STREAM_CLIENT_CONNECT, $context);
+        $socket = self::connect($host);
         if ($socket === false) {
             return null;
         }
