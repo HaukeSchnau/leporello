@@ -5,6 +5,8 @@ import type { Api } from "./Api.ts"
 // the editor keeps the live value ("theirs") or their own ("mine") for each before anything goes on.
 
 export interface Row {
+  /** The media file the Field is on, when it is not the record the set edits. */
+  readonly page?: string | undefined
   readonly field: string
   readonly lang?: string | undefined
   readonly label: string
@@ -21,7 +23,7 @@ export const shown = (value: unknown): string => {
   return JSON.stringify(value)
 }
 
-const keyOf = (row: { readonly field: string; readonly lang?: string | undefined }) => `${row.lang ?? ""} ${row.field}`
+const keyOf = (row: { readonly page?: string | undefined; readonly field: string; readonly lang?: string | undefined }) => `${row.page ?? ""} ${row.lang ?? ""} ${row.field}`
 
 export function Conflicts(props: {
   readonly heading: string
@@ -43,7 +45,7 @@ export function Conflicts(props: {
     setBusy(true)
     const resolutions = props.rows.flatMap((row) => {
       const keep = choices[keyOf(row)]
-      return keep === undefined ? [] : [{ field: row.field, ...(row.lang === undefined ? {} : { lang: row.lang }), keep }]
+      return keep === undefined ? [] : [{ ...(row.page === undefined ? {} : { page: row.page }), field: row.field, ...(row.lang === undefined ? {} : { lang: row.lang }), keep }]
     })
     void props.onConfirm(resolutions).finally(() => setBusy(false))
   }

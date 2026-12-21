@@ -1542,3 +1542,143 @@ fieldset.img > legend {
 .srv-state[data-state="unknown"] .dot {
   background: var(--c-mute);
 }
+
+/* ---------- media library ---------- */
+
+.lib {
+  max-width: 960px;
+}
+.lib-h {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.lib-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 18px 14px;
+}
+.lib-item {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+.lib-thumb {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+  border-radius: 2px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  background: var(--c-bg);
+}
+.lib-pdf {
+  display: grid;
+  place-items: center;
+  color: var(--c-mute);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+.lib-item:hover .lib-thumb,
+.lib-item:focus-visible .lib-thumb {
+  outline: 2px solid var(--c-ink);
+  outline-offset: 2px;
+}
+.lib-item:focus-visible {
+  outline: none;
+}
+.lib-name {
+  overflow-wrap: anywhere;
+}
+.lib-uses {
+  color: var(--c-mute);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.ws-media .media {
+  grid-area: seite;
+  max-width: none;
+  margin: 0;
+}
+.media-view {
+  margin: 0 0 10px;
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+.media-view img {
+  width: 100%;
+  max-width: 640px;
+  max-height: 60dvh;
+  object-fit: contain;
+  object-position: left top;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--c-line);
+}
+.media-versions {
+  border: 0;
+  padding: 0;
+  margin: 16px 0 0;
+}
+.media-h {
+  font-weight: 400;
+  margin: 18px 0 4px;
+}
+.media-uses {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 14px;
+  display: grid;
+  gap: 4px;
+}
+.media-uses a {
+  color: inherit;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--c-line);
+}
+.lang-set {
+  border: 0;
+  padding: 0;
+  margin: 0 0 8px;
+}
+.lang-set + .lang-set {
+  border-top: 1px solid var(--c-line);
+  padding-top: 14px;
+}
+.lang-set > legend {
+  padding: 0;
+  margin-bottom: 10px;
+}
+.del-files {
+  border: 0;
+  padding: 0;
+  margin: 0 0 12px;
+  display: grid;
+  gap: 6px;
+}
+.del-files > legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.del-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.del-file .img-thumb {
+  width: 48px;
+  height: 32px;
+}
+
+@media (max-width: 899px) {
+  .ws.ws-media {
+    grid-template-areas: "seite" "card";
+  }
+}

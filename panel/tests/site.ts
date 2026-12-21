@@ -257,11 +257,11 @@ const layOut = async (root: string, smtpPort: number, fixture: Fixture) => {
   await leporello(root, ["smtp:password"], { LEPORELLO_SMTP_PASSWORD: MAILBOX_PASSWORD })
 }
 
-// The starter Site shows photos, which Apache serves from media/ on a webspace; the router does that for PHP's server.
-const serve = async (root: string, env: Record<string, string>, fixture: Fixture, ini: Readonly<Record<string, string>>): Promise<{ server: ChildProcess; port: number }> => {
+// A Site shows photos, which Apache serves from media/ on a webspace; the router does that for PHP's server.
+const serve = async (root: string, env: Record<string, string>, ini: Readonly<Record<string, string>>): Promise<{ server: ChildProcess; port: number }> => {
   const port = await freePort()
   const settings = Object.entries(ini).flatMap(([name, value]) => ["-d", `${name}=${value}`])
-  const router = fixture === "starter" ? join(repo, "tests/fixtures/hosts/webspace-router.php") : join(root, "index.php")
+  const router = join(repo, "tests/fixtures/hosts/webspace-router.php")
   const server = spawn(php, [...settings, "-S", `127.0.0.1:${port}`, "-t", root, router], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
@@ -325,7 +325,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
     const smtp = await startMailbox(mailbox)
     await layOut(root, smtp.port, fixture)
     const metadata = outbound ? await metadataHosts(root) : null
-    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env }, fixture, ini)
+    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env }, ini)
     const url = `http://localhost:${port}`
     const next = codes()
     const anna = enrolled ? await enrolAnna(url) : null

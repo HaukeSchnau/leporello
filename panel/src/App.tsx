@@ -14,6 +14,8 @@ import { Login } from "./Login.tsx"
 import { NewPage } from "./NewPage.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Library } from "./Library.ts"
+import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
 import { Route } from "./Route.ts"
 import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
@@ -52,7 +54,9 @@ function Shell(props: {
   readonly route: Route.Route
 }) {
   const registry = useContext(RegistryContext)
-  const page = props.route.kind === "page" ? props.route.id : null
+  // The open record: a Page, or a file of the library, which the Editor opens the same way.
+  const page = props.route.kind === "page" || props.route.kind === "media" ? props.route.id : null
+  const library = props.route.kind === "library"
   // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
   const admin = props.session.account.role === "admin"
   const accounts = admin && props.route.kind === "accounts"
@@ -70,9 +74,13 @@ function Shell(props: {
         expiresAt: props.session.expiresAt,
         dump: props.dump,
         onUnauthorized: () => Panel.signedOut(registry),
-        onPublished: () => void Panel.refreshPages(registry),
-        onGone: (notice) => {
-          window.location.hash = "#/"
+        onPublished: () => {
+          void Panel.refreshPages(registry)
+          // A Publish may change a file's metadata or where files are used.
+          Library.refresh(registry)
+        },
+        onGone: (notice, record) => {
+          window.location.hash = record.startsWith("md_") ? "#/medien" : "#/"
           registry.set(Editor.noticeAtom, notice)
         },
       }),
@@ -116,10 +124,11 @@ function Shell(props: {
     }
   }, [controller])
 
-  const title = props.pages.find((summary) => summary.id === page)?.title ?? null
+  const title = open.kind === "editing" && open.media !== null ? null : (props.pages.find((summary) => summary.id === page)?.title ?? null)
+  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library
 
   return (
-    <div className="panel" data-page={page === null && !accounts && !server && !creating && !password && !security ? "none" : "open"}>
+    <div className="panel" data-page={nothing ? "none" : "open"}>
       <header className="bar">
         <a className="bar-site" href="#/">
           <Mark />
@@ -153,6 +162,14 @@ function Shell(props: {
             <li>
               <a className="ri ri-add" href="#/seiten/neu" aria-current={creating ? "page" : undefined}>
                 + Neue Seite
+              </a>
+            </li>
+          </ul>
+          <h2 className="rail-h">Dateien</h2>
+          <ul>
+            <li>
+              <a className="ri" href="#/medien" aria-current={library || props.route.kind === "media" ? "page" : undefined}>
+                Mediathek
               </a>
             </li>
           </ul>
@@ -191,8 +208,13 @@ function Shell(props: {
           {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
           {password && <ChangePassword session={props.session} />}
           {security && <Security session={props.session} />}
-          {open.kind === "none" && !accounts && !server && !creating && !password && !security && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
-          {open.kind === "loading" && <p className="mat-empty" aria-busy="true">Die Seite wird geladen …</p>}
+          {library && <Mediathek controller={controller} />}
+          {open.kind === "none" && nothing && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
+          {open.kind === "loading" && (
+            <p className="mat-empty" aria-busy="true">
+              {open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
+            </p>
+          )}
           {open.kind === "failed" && (
             <p className="problem" role="alert">
               <span className="problem-mk" aria-hidden="true">!</span> {open.message}
@@ -200,7 +222,12 @@ function Shell(props: {
           )}
           {open.kind === "editing" && <RevertConflict editing={open} controller={controller} />}
           {open.kind === "editing" && <MovedConflict editing={open} controller={controller} />}
-          {open.kind === "editing" && <Workspace key={open.page} editing={open} controller={controller} title={title} pages={props.pages} csrf={props.session.csrf} />}
+          {open.kind === "editing" &&
+            (open.media === null ? (
+              <Workspace key={open.page} editing={open} controller={controller} title={title} pages={props.pages} csrf={props.session.csrf} />
+            ) : (
+              <MediaWorkspace key={open.page} editing={open} controller={controller} />
+            ))}
         </main>
       </div>
     </div>
@@ -258,14 +285,15 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
   const canUndo = useAtomValue(Editor.canUndoAtom)
   const hasProblems = useAtomValue(Editor.hasProblemsAtom)
   const pageChange = useAtomValue(Editor.pageChangeAtom)
+  const media = useAtomValue(Editor.isMediaAtom)
   const [state, label] = ((): readonly [string, string] => {
     if (revert !== null) return ["conf", "Rückgängig wartet auf deine Entscheidung"]
     if (count > 0 && moved.length > 0) return ["conf", `${plural(count)}, inzwischen online geändert`]
     if (pageChange === "create") return ["edit", "Neue Seite, nicht veröffentlicht"]
     if (pageChange === "delete") return ["edit", "Wird beim Veröffentlichen gelöscht"]
     if (count > 0) return ["edit", `${plural(count)}, nicht veröffentlicht`]
-    if (outcome?.kind === "published") return ["pub", "Veröffentlicht. Die Seite ist online."]
-    if (outcome?.kind === "reverted") return ["pub", "Rückgängig gemacht. Die Seite ist wieder wie vorher."]
+    if (outcome?.kind === "published") return ["pub", media ? "Veröffentlicht. Die Datei ist so online." : "Veröffentlicht. Die Seite ist online."]
+    if (outcome?.kind === "reverted") return ["pub", media ? "Rückgängig gemacht. Die Datei ist wieder wie vorher." : "Rückgängig gemacht. Die Seite ist wieder wie vorher."]
     return ["clean", "Alles ist veröffentlicht"]
   })()
   const saved = saving === "saving" ? "Wird gespeichert …" : saving === "failed" ? "Nicht gespeichert, neuer Versuch gleich" : "Gespeichert"
@@ -298,19 +326,20 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
 }
 
 /** A Field's label in the Formular, with its language when it is a Translation. */
-const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $slug: "Adresse" }
-const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined) =>
-  `${pageKeys[field] ?? Dump.fieldAt(editing.fields, field)?.label ?? field}${lang === undefined ? "" : ` (${lang})`}`
+const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $slug: "Adresse", $file: "Fassung", $media: "Datei" }
+const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
+  page !== undefined ? `Datei ${page}` : `${pageKeys[field] ?? Dump.fieldAt(editing.fields, field)?.label ?? field}${lang === undefined ? "" : ` (${lang})`}`
 
 /** The draft's Fields a colleague published since: the editor decides for each before Publish. */
 function MovedConflict({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
   if (editing.moved.length === 0) return null
   const rows: ReadonlyArray<Row> = editing.moved.map((moved) => ({
+    page: moved.page,
     field: moved.field,
     lang: moved.lang,
-    label: labelOf(editing, moved.field, moved.lang),
+    label: labelOf(editing, moved.field, moved.lang, moved.page),
     now: moved.now,
-    mine: Draft.valueAt(editing.draft, moved.field, moved.lang),
+    mine: Draft.valueAt(editing.draft, moved.field, moved.lang, moved.page),
   }))
   return (
     <Conflicts

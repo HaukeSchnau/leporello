@@ -140,14 +140,47 @@ for (const width of [1440, 390]) {
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Montag · 8–18 Uhr")), paragraph(text("Dienstag"))] })
     })
 
+    test("an image Embed picks its image from the library, and the published page shows it", async ({ page, site }) => {
+      const formular = await open(page, site, "Neu in der Backstube")
+      const editor = formular.getByRole("textbox", { name: "Text" })
+      await editor.click()
+      await page.keyboard.press("ControlOrMeta+End")
+      await formular.getByRole("button", { name: "Einfügen" }).click()
+      await formular.getByRole("menuitem", { name: "Bild" }).click()
+
+      const dialog = page.getByRole("dialog", { name: "Bild" })
+      const bild = dialog.getByRole("group", { name: "Bild (Pflichtfeld)" })
+      await bild.getByRole("button", { name: "Aus der Mediathek" }).click()
+      await bild.getByRole("radiogroup", { name: "Mediathek" }).getByRole("radio", { name: "Ein Laib Brot" }).click()
+      await expect(bild).toContainText("Ein Laib Brot")
+      await dialog.getByLabel("Alternativtext (Pflichtfeld)").fill("Ein frischer Laib")
+      await dialog.getByRole("button", { name: "Fertig" }).click()
+      await expect(dialog).toBeHidden()
+      await expect(editor.getByRole("group", { name: "Bild" })).not.toContainText("Bitte ergänzen")
+      await editor.blur()
+      await saved(page)
+
+      await publish(page)
+      const doc = (await live(site, "aktuelles")).text
+      expect(doc).toEqual({
+        type: "doc",
+        content: [
+          paragraph(text("Ab Montag frisch.")),
+          { type: "embed", attrs: { id: expect.stringMatching(EM), type: "bild", fields: { bild: "md_01JFQB00000000000000000000", alt: "Ein frischer Laib" } } },
+        ],
+      })
+      const html = await (await fetch(`${site.url}/aktuelles/`)).text()
+      expect(html).toContain(`<img src="/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg" alt="Ein frischer Laib">`)
+      expect(await site.check()).toEqual([])
+    })
+
     test("an inserted notice Embed is stored as an em_ node with a ULID, and the published page renders it", async ({ page, site }) => {
       const formular = await open(page, site, "Neu in der Backstube")
       const editor = formular.getByRole("textbox", { name: "Text" })
       await editor.click()
       await page.keyboard.press("ControlOrMeta+End")
       await formular.getByRole("button", { name: "Einfügen" }).click()
-      // An image Embed waits for the media picker.
-      await expect(formular.getByRole("menu", { name: "Einfügen" }).getByRole("menuitem")).toHaveText(["Hinweis", "Knopf", "Download"])
+      await expect(formular.getByRole("menu", { name: "Einfügen" }).getByRole("menuitem")).toHaveText(["Hinweis", "Bild", "Knopf", "Download"])
       await formular.getByRole("menuitem", { name: "Hinweis" }).click()
 
       const dialog = page.getByRole("dialog", { name: "Hinweis" })

@@ -7,6 +7,8 @@ import { useMemo, useSyncExternalStore } from "react"
 export type Route =
   | { readonly kind: "home" }
   | { readonly kind: "page"; readonly id: string }
+  | { readonly kind: "library" }
+  | { readonly kind: "media"; readonly id: string }
   | { readonly kind: "new" }
   | { readonly kind: "accounts" }
   | { readonly kind: "server" }
@@ -17,12 +19,15 @@ export type Route =
   | { readonly kind: "security" }
 
 const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
+const media = /^#\/medien\/(md_[0-9A-HJKMNP-TV-Z]{26})$/
 const welcome = /^#\/willkommen\/([A-Za-z0-9_-]{43})$/
 const reset = /^#\/neues-passwort\/([A-Za-z0-9_-]{43})$/
 
 export const parse = (hash: string): Route => {
   const id = page.exec(hash)?.[1]
   if (id !== undefined) return { kind: "page", id }
+  const file = media.exec(hash)?.[1]
+  if (file !== undefined) return { kind: "media", id: file }
   const token = welcome.exec(hash)?.[1]
   if (token !== undefined) return { kind: "welcome", token }
   const resetToken = reset.exec(hash)?.[1]
@@ -32,6 +37,8 @@ export const parse = (hash: string): Route => {
       return { kind: "accounts" }
     case "#/server":
       return { kind: "server" }
+    case "#/medien":
+      return { kind: "library" }
     case "#/seiten/neu":
       return { kind: "new" }
     case "#/passwort-vergessen":

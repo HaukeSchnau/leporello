@@ -13,8 +13,10 @@ import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
 
-// The open Page: its Template's Fields, the draft, and what the server refused. One atom per Field
-// path reads and writes its value, so typing re-renders only that Field, inside a list item too.
+// The open record, a Page or a media file: its Fields, the draft, and what the server refused. One
+// atom per Field path reads and writes its value, so typing re-renders only that Field, inside a list
+// item too. A media file opens the same way, with its metadata Fields, so autosave, Schritt zurück,
+// Publish and Rückgängig treat it as they treat a Page.
 
 /** A value the server refused at a Field path. Its problem shows while the value stays the same. */
 interface Refusal {
@@ -51,6 +53,8 @@ export interface Editing {
   /** A "Rückgängig" that conflicted, which waits for the editor to resolve it. */
   readonly revert: Api.Revert | null
   readonly outcome: Outcome | null
+  /** The open media file as the library shows it, or null for a Page. */
+  readonly media: Api.MediaDetail | null
 }
 
 export type Open =
@@ -126,8 +130,9 @@ const refusalAt = (open: Editing, path: string, value: unknown) => {
   return refusal !== undefined && Draft.equal(refusal.value, value) ? refusal : undefined
 }
 
-// The draft keys for the Page itself rather than one of its Fields: `$path`, `$page` and a slug in another language.
-const isPageKey = (key: string) => key.startsWith("$") || key.includes(":")
+// The draft keys for the record itself rather than one of its Fields: `$path`, `$page`, `$media`, `$file`,
+// a value in another language, and a change on a media file a Page's set holds besides.
+const isPageKey = (key: string) => key.startsWith("$") || key.includes(":") || key.startsWith("md_")
 
 /** What is wrong with a `$path` or a slug before the server sees it. */
 const pageKeyProblem = (key: string, value: unknown) => {
@@ -212,7 +217,10 @@ export const hasProblemsAtom = Atom.make((get) => {
   return open !== undefined && Object.entries(open.draft.values).some(([field, value]) => !isValid(open, field, value))
 })
 
-/** What Publish does with the open Page besides its Field changes: create it, delete it, or neither. */
+/** Whether the open record is a media file rather than a Page. */
+export const isMediaAtom = Atom.make((get) => (editing(get(openAtom))?.media ?? null) !== null)
+
+/** What Publish does with the open record besides its Field changes: create it, delete it, or neither. */
 export const pageChangeAtom = Atom.make((get): "create" | "delete" | null => {
   const open = editing(get(openAtom))
   return open === undefined ? null : open.created ? "create" : Draft.deletes(open.draft) ? "delete" : null
@@ -233,9 +241,10 @@ const listed = (problems: ReadonlyArray<Api.Problem>) => problems.map((problem) 
 const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray<Api.Problem>) =>
   Object.fromEntries(
     problems.flatMap((problem) => {
-      const key = problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
-      const path = problem.lang === undefined ? problem.field : key
-      const sent = request.changes.find((change) => Draft.key(change.field, change.lang) === key)
+      const key =
+        problem.page !== undefined ? Draft.otherKey(problem.page, problem.field) : problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
+      const path = problem.lang === undefined && problem.page === undefined ? problem.field : key
+      const sent = request.changes.find((change) => Draft.keyOf(change) === key)
       // A stack goes out path by path, so the value sent at a path inside it is the draft's there.
       const stack = key in open.draft.stacks
       if ((sent === undefined && !stack) || key === "$page" || !(key in open.draft.before)) return []
@@ -263,8 +272,8 @@ export const make = (options: {
   readonly dump: Dump.Shape
   readonly onUnauthorized: () => void
   readonly onPublished: () => void
-  /** The open Page is gone, deleted or discarded; `notice` says so. */
-  readonly onGone: (notice: string) => void
+  /** The open record is gone, deleted or discarded; `notice` says so. */
+  readonly onGone: (notice: string, record: string) => void
 }) => {
   const { registry, csrf } = options
   const embeds = options.dump.embeds
@@ -321,60 +330,105 @@ export const make = (options: {
     options.onUnauthorized()
   }
 
+  const failedToLoad = (page: string, failure: Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline) => {
+    if (failure._tag === "Api.Unauthorized") return unauthorized()
+    const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen."
+    registry.set(openAtom, { kind: "failed", page, message })
+  }
+
+  /** Shows the record as loaded, with what an earlier session could not save brought back. */
+  const opened = (loaded: Omit<Editing, "draft">, draft: Draft, notice: string | null) => {
+    const lost = Object.fromEntries(Object.entries(readBackup(loaded.page)).filter(([key, value]) => key in draft.before && !Draft.equal(draft.values[key], value)))
+    const restored = Object.keys(lost).length > 0
+    registry.set(openAtom, { ...loaded, draft: restored ? Draft.restored(draft, lost) : draft })
+    registry.set(savingAtom, "saved")
+    registry.set(noticeAtom, restored ? "Was zuletzt nicht gespeichert werden konnte, ist wieder da und wird jetzt gespeichert." : (notice ?? arriving))
+    arriving = null
+    if (restored) schedule()
+  }
+
+  /** A media file opens with its metadata Fields, their Translations, its version and its record as a whole. */
+  const openMedia = async (id: string, notice: string | null) => {
+    const result = await run(Api.mediaFile(id))
+    if (Result.isFailure(result)) return failedToLoad(id, result.failure)
+    const detail = result.success
+    const { record, changeSet } = detail
+    const languages = options.dump.languages.filter((lang) => lang !== options.dump.sourceLanguage)
+    const translated = languages.flatMap((lang) => detail.fields.map((field) => [Draft.key(field.name, lang), record.translations?.[lang]?.[field.name] ?? null] as const))
+    const live = { ...record.fields, ...Object.fromEntries(translated), $file: record.file, $media: record }
+    const keys = [...detail.fields.map((field) => field.name), ...translated.map(([key]) => key), "$file", "$media"]
+    opened(
+      {
+        kind: "editing",
+        page: id,
+        path: "",
+        fields: detail.fields,
+        embeds,
+        kit: options.dump.sectionTypes,
+        tones: options.dump.tones,
+        content: record.fields,
+        created: false,
+        languages,
+        refused: {},
+        moved: changeSet?.moved ?? [],
+        days: changeSet?.days ?? null,
+        revert: detail.revert,
+        outcome: null,
+        media: detail,
+      },
+      Draft.make({ keys, live, changeSet }),
+      notice,
+    )
+  }
+
   const open = async (page: string, notice: string | null = null) => {
     clearTimeout(timer)
-    // Publishing reopens the same Page, which keeps what the person worked on.
+    // Publishing reopens the same record, which keeps what the person worked on.
     if (current()?.page !== page) registry.set(selectionAtom, null)
     registry.set(openAtom, { kind: "loading", page })
+    if (page.startsWith("md_")) return openMedia(page, notice)
     const result = await run(Api.page(page))
-    if (Result.isFailure(result)) {
-      switch (result.failure._tag) {
-        case "Api.Unauthorized":
-          return unauthorized()
-        case "Api.Refused":
-          return registry.set(openAtom, { kind: "failed", page, message: result.failure.message })
-        case "Api.Invalid":
-        case "Api.Stale":
-        case "Api.Conflicted":
-        case "Api.Offline":
-          return registry.set(openAtom, { kind: "failed", page, message: "Die Seite ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen." })
-      }
-    }
+    if (Result.isFailure(result)) return failedToLoad(page, result.failure)
     const { path, page: content, changeSet, revert } = result.success
     const created = result.success.created === true
     const fields = options.dump.templates[content.template]?.fields ?? []
     const languages = options.dump.languages.filter((lang) => lang !== options.dump.sourceLanguage)
     const slugs = Object.fromEntries(languages.map((lang) => [Draft.key("$slug", lang), content.translations?.[lang]?.$slug ?? null]))
     // A new Page is not live: its place and its Fields all change from nothing, and it cannot be deleted, only discarded.
-    const live = { ...content.fields, ...slugs, $path: created ? null : path, ...(created ? {} : { $page: content }) }
-    const keys = [...fields.filter(isDrafted).map((field) => field.name), ...Object.keys(slugs), "$path", ...(created ? [] : ["$page"])]
+    // The files the set deletes with the Page are keys of their own, as the set holds them.
+    const others = (changeSet?.changes ?? []).filter((change) => change.page !== undefined)
+    const live = {
+      ...content.fields,
+      ...slugs,
+      $path: created ? null : path,
+      ...(created ? {} : { $page: content }),
+      ...Object.fromEntries(others.map((change) => [Draft.keyOf(change), change.before])),
+    }
+    const keys = [...fields.filter(isDrafted).map((field) => field.name), ...Object.keys(slugs), "$path", ...(created ? [] : ["$page"]), ...others.map(Draft.keyOf)]
     const stacks = fields.filter((field) => field.type === "sections").map((field) => field.name)
     const translations = Object.entries(content.translations ?? {}).flatMap(([lang, byPath]) => Object.keys(byPath).map((field) => ({ field, lang })))
-    const loaded = Draft.make({ keys, live, changeSet, stacks, translations })
-    const lost = Object.fromEntries(Object.entries(readBackup(page)).filter(([key, value]) => key in loaded.before && !Draft.equal(loaded.values[key], value)))
-    const restored = Object.keys(lost).length > 0
-    registry.set(openAtom, {
-      kind: "editing",
-      page,
-      path,
-      fields,
-      embeds,
-      kit: options.dump.sectionTypes,
-      tones: options.dump.tones,
-      content: content.fields,
-      created,
-      languages,
-      draft: restored ? Draft.restored(loaded, lost) : loaded,
-      refused: {},
-      moved: changeSet?.moved ?? [],
-      days: changeSet?.days ?? null,
-      revert,
-      outcome: null,
-    })
-    registry.set(savingAtom, "saved")
-    registry.set(noticeAtom, restored ? "Was zuletzt nicht gespeichert werden konnte, ist wieder da und wird jetzt gespeichert." : (notice ?? arriving))
-    arriving = null
-    if (restored) schedule()
+    opened(
+      {
+        kind: "editing",
+        page,
+        path,
+        fields,
+        embeds,
+        kit: options.dump.sectionTypes,
+        tones: options.dump.tones,
+        content: content.fields,
+        created,
+        languages,
+        refused: {},
+        moved: changeSet?.moved ?? [],
+        days: changeSet?.days ?? null,
+        revert,
+        outcome: null,
+        media: null,
+      },
+      Draft.make({ keys, live, changeSet, stacks, translations }),
+      notice,
+    )
   }
 
   const reloadAfterStale = (page: string) => {
@@ -511,7 +565,10 @@ export const make = (options: {
     if (Result.isSuccess(result) && Draft.deletes(target.draft)) {
       registry.set(openAtom, { kind: "none" })
       options.onPublished()
-      options.onGone("Die Seite ist gelöscht. Ihre alten Adressen antworten jetzt mit „Gibt es nicht mehr“.")
+      options.onGone(
+        target.media === null ? "Die Seite ist gelöscht. Ihre alten Adressen antworten jetzt mit „Gibt es nicht mehr“." : "Die Datei ist aus der Mediathek gelöscht.",
+        target.page,
+      )
       return registry.set(goneAtom, { page: target.page, id: result.success })
     }
     if (Result.isSuccess(result)) {
@@ -545,8 +602,8 @@ export const make = (options: {
     const result = await run(Api.resolve({ csrf, page: target.page, rev: target.draft.rev, resolutions }))
     if (Result.isSuccess(result)) {
       const rebased = resolutions.flatMap((resolution) => {
-        const key = Draft.key(resolution.field, resolution.lang)
-        const moved = target.moved.find((entry) => entry.field === resolution.field && entry.lang === resolution.lang)
+        const key = Draft.keyOf(resolution)
+        const moved = target.moved.find((entry) => Draft.keyOf(entry) === key)
         // A change the draft has no key for, such as a list item's Translation, comes back from the server as it is.
         return Draft.holds(target.draft, key) && moved !== undefined ? [{ key, keep: resolution.keep, now: moved.now }] : []
       })
@@ -616,9 +673,10 @@ export const make = (options: {
     }
     registry.set(goneAtom, null)
     options.onPublished()
-    // The route opens the Page; the notice waits for it.
-    arriving = "Rückgängig gemacht. Die Seite ist wieder da."
-    window.location.hash = `#/seiten/${gone.page}`
+    // The route opens the record; the notice waits for it.
+    const media = gone.page.startsWith("md_")
+    arriving = media ? "Rückgängig gemacht. Die Datei ist wieder da." : "Rückgängig gemacht. Die Seite ist wieder da."
+    window.location.hash = media ? `#/medien/${gone.page}` : `#/seiten/${gone.page}`
   }
 
   /** Leaves the live Site as it is and drops the revert that conflicted. */
@@ -673,6 +731,31 @@ export const make = (options: {
     void flush()
   }
 
+  /** Deletes a file together with the Page being deleted, or keeps it again, as one undo step. */
+  const deleteWithPage = (file: string, along: boolean) => {
+    const key = Draft.otherKey(file, "$media")
+    registry.update(openAtom, (open) =>
+      updateDraft(open, (draft) => {
+        // The server stamps the file's record as `before`; until then any value but null stands for it.
+        const held = Draft.withKeys(Draft.settle(draft), { [key]: file })
+        return Draft.settle(Draft.edit(held, key, along ? null : held.before[key]))
+      }),
+    )
+    void flush()
+  }
+
+  /** Deletes the open media file at the next Publish, as one undo step. */
+  const deleteMedia = () => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $media: null })))
+    void flush()
+  }
+
+  /** Makes a version of the open file current at the next Publish, as one undo step. */
+  const useVersion = (version: Api.Version) => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $file: version })))
+    void flush()
+  }
+
   /** Takes a delete back, as one undo step. */
   const keepPage = () => {
     registry.update(openAtom, (open) => updateDraft(open, keep))
@@ -692,7 +775,7 @@ export const make = (options: {
     }
     registry.set(openAtom, { kind: "none" })
     options.onPublished()
-    options.onGone("Die neue Seite ist verworfen.")
+    options.onGone("Die neue Seite ist verworfen.", target.page)
   }
 
   /**
@@ -714,21 +797,16 @@ export const make = (options: {
     }
   }
 
-  /** Shrinks a photo in the browser and adds it to the library. The answer is the new file, or what to tell the person. */
-  const upload = async (file: File): Promise<Api.MediaFile | string> => {
-    const result = await run(Downscale.shrink(file).pipe(Effect.flatMap((shrunk) => Api.upload({ csrf, file: shrunk }))))
-    if (Result.isSuccess(result)) {
-      Library.added(registry, result.success)
-      return result.success
-    }
-    switch (result.failure._tag) {
+  /** What the person is told when a file could not be sent. */
+  const unsent = (failure: Downscale.Unreadable | Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline): string => {
+    switch (failure._tag) {
       case "Downscale.Unreadable":
         return "Diese Datei kann dein Browser nicht als Bild öffnen."
       case "Api.Unauthorized":
         unauthorized()
         return "Deine Sitzung ist abgelaufen."
       case "Api.Refused":
-        return result.failure.message
+        return failure.message
       case "Api.Invalid":
       case "Api.Stale":
       case "Api.Conflicted":
@@ -737,9 +815,48 @@ export const make = (options: {
     }
   }
 
+  /** What to tell the person once the record the panel is about to open has loaded. */
+  const arrive = (notice: string | null) => {
+    arriving = notice
+  }
+
+  /** A photo shrunk in the browser; a PDF goes as it is. */
+  const prepared = (file: File) => (file.type === "application/pdf" ? Effect.succeed({ bytes: file, name: file.name }) : Downscale.shrink(file))
+
+  /** Adds a file to the library, live at once. The answer is the new file, or what to tell the person. */
+  const upload = async (file: File): Promise<Api.Uploaded | string> => {
+    const result = await run(prepared(file).pipe(Effect.flatMap((ready) => Api.upload({ csrf, file: ready }))))
+    if (Result.isFailure(result)) return unsent(result.failure)
+    Library.added(registry, result.success.media)
+    return result.success
+  }
+
+  /**
+   * Stores a new version of the open file and makes it current in the draft, as one undo step. The
+   * answer is what to tell the person, if anything.
+   */
+  const replace = async (file: File): Promise<string | null> => {
+    const target = current()
+    if (target === undefined) return null
+    const result = await run(prepared(file).pipe(Effect.flatMap((ready) => Api.newVersion({ csrf, id: target.page, file: ready }))))
+    if (Result.isFailure(result)) return unsent(result.failure)
+    const { version, url, thumbnail } = result.success
+    registry.update(openAtom, (now) =>
+      updateEditing(now, target.page, (editing) => ({
+        ...editing,
+        // The new version shows before it is published, as the kept versions show theirs.
+        media: editing.media === null ? null : { ...editing.media, versions: [{ version, url, thumbnail, current: false }, ...editing.media.versions] },
+      })),
+    )
+    useVersion(version)
+    return result.success.text === false ? PDF_UNREAD : null
+  }
+
   return {
     open,
+    arrive,
     upload,
+    replace,
     schedule,
     flush,
     flushOnExit,
@@ -756,14 +873,32 @@ export const make = (options: {
     redo,
     settle,
     deletePage,
+    deleteWithPage,
+    deleteMedia,
+    useVersion,
     keepPage,
     discard,
     start,
   }
 }
 
-/** The Page's place and whole as before the delete, as one undo step. */
-const keep = (draft: Draft) => Draft.editAll(Draft.settle(draft), { $page: draft.before.$page, $path: draft.before.$path })
+/**
+ * The record as before the delete, as one undo step: a Page's place and whole with the files that
+ * were to go along, or a file's record.
+ */
+const keep = (draft: Draft) =>
+  Draft.editAll(
+    Draft.settle(draft),
+    Object.fromEntries(
+      Object.keys(draft.before)
+        .filter((key) => key === "$page" || key === "$path" || key === "$media" || key.startsWith("md_"))
+        .map((key) => [key, draft.before[key]]),
+    ),
+  )
+
+/** What the person is told about a PDF whose text Leporello could not read. */
+export const PDF_UNREAD = "Den Text dieser PDF konnte Leporello nicht lesen. Die Suche findet sie über ihren Titel und ihre Beschreibung."
+
 
 /** Whether the draft holds a Field's value: the Formular edits it, or picks it, as an image. */
 const isDrafted = (field: Dump.Field) => Dump.isEditable(field) || (field.type === "other" && field.of === "image")

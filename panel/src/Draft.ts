@@ -1,13 +1,15 @@
 import * as Predicate from "effect/Predicate"
 import { Sections } from "./Sections.ts"
 
-// The editor's draft of one Page: the values in the Formular, what each was before, the undo steps,
-// and what the server's editing Change set holds. Every function is pure; the atoms in Editor.ts hold
-// the current Draft.
+// The editor's draft of one record, a Page or a media file: the values in the Formular, what each was
+// before, the undo steps, and what the server's editing Change set holds. Every function is pure; the
+// atoms in Editor.ts hold the current Draft.
 //
 // The draft holds one value per key. A key is a top-level Field, `$path` for the Page's place in the
-// URL tree, `$page` for the whole Page (null deletes it), or `<lang>:<field>` for a value in another
-// language, such as `en:$slug` for the English slug.
+// URL tree, `$page` for the whole Page or `$media` for the whole file (null deletes it), `$file` for a
+// file's version, `<lang>:<field>` for a value in another language, such as `en:$slug` for the
+// English slug, or `<md_ ID>/<field>` for a change on a media file the Page's set changes too, such
+// as `md_…/$media` for deleting a file only that Page used.
 //
 // A sections Field is a stack: the draft holds its Sections as one value, as it holds a list, while
 // the Change set holds it path by path (Sections.ts). The draft composes those paths into the value
@@ -15,6 +17,8 @@ import { Sections } from "./Sections.ts"
 
 /** A Field change as the API sends it: `before` is the live value when the Field entered the set. */
 export interface Change {
+  /** A media file the change is on, when it is not the record the set edits. */
+  readonly page?: string | undefined
   readonly field: string
   readonly lang?: string | undefined
   readonly before: unknown
@@ -62,17 +66,27 @@ export interface Address {
 
 export interface Request {
   readonly rev: number
-  readonly changes: ReadonlyArray<{ readonly field: string; readonly lang?: string | undefined; readonly after: unknown }>
+  readonly changes: ReadonlyArray<Sent>
 }
 
 export const key = (field: string, lang?: string): string => (lang === undefined ? field : `${lang}:${field}`)
 
-const target = (key: string): { readonly field: string; readonly lang?: string } => {
+/** The key of a change on another record: a media file's, which no Field name starts like. */
+export const otherKey = (page: string, field: string): string => `${page}/${field}`
+
+const isOther = (key: string) => key.startsWith("md_")
+
+const target = (key: string): { readonly page?: string; readonly field: string; readonly lang?: string } => {
+  if (isOther(key)) {
+    const slash = key.indexOf("/")
+    return { page: key.slice(0, slash), field: key.slice(slash + 1) }
+  }
   const colon = key.indexOf(":")
   return colon === -1 ? { field: key } : { field: key.slice(colon + 1), lang: key.slice(0, colon) }
 }
 
-const keyOf = (change: Change) => key(change.field, change.lang)
+export const keyOf = (change: { readonly page?: string | undefined; readonly field: string; readonly lang?: string | undefined }) =>
+  change.page === undefined ? key(change.field, change.lang) : otherKey(change.page, change.field)
 
 /** The sections Field a source-language change reaches into, if any. */
 const stackOf = (draft: Draft, change: { readonly field: string; readonly lang?: string | undefined }) =>
@@ -101,8 +115,7 @@ export const make = (options: {
 export const saved = (draft: Draft, changeSet: ChangeSet | null, sent?: Request): Draft => {
   const next = synced(draft, changeSet, false)
   const normalised = Object.entries(next.saved).filter(([key, after]) => {
-    const { field, lang } = target(key)
-    const was = sent?.changes.find((change) => change.field === field && change.lang === lang)
+    const was = sent?.changes.find((change) => keyOf(change) === key)
     return was !== undefined && !equal(was.after, after) && equal(draft.values[key], was.after)
   })
   return normalised.length === 0 ? next : { ...next, values: { ...next.values, ...Object.fromEntries(normalised) } }
@@ -146,6 +159,15 @@ export const edit = (draft: Draft, key: string, value: unknown, path: string = k
   undone: [],
   typing: path,
 })
+
+/**
+ * The draft with keys it did not have yet, each with its live value: changes on media files a
+ * Page's set takes on as the editor makes them.
+ */
+export const withKeys = (draft: Draft, live: Values): Draft => {
+  const added = Object.fromEntries(Object.entries(live).filter(([key]) => !(key in draft.before)))
+  return { ...draft, before: { ...draft.before, ...added }, values: { ...added, ...draft.values } }
+}
 
 /** Sets several keys as one undo step, such as deleting the Page, which nulls `$page` and `$path`. */
 export const editAll = (draft: Draft, values: Values): Draft => ({
@@ -227,12 +249,12 @@ export const resolved = (draft: Draft, resolutions: ReadonlyArray<Resolution>): 
 export const holds = (draft: Draft, key: string): boolean => key in draft.before || Object.keys(draft.stacks).some((stack) => Sections.isInside(stack, key))
 
 /** The draft's value at a key, a path inside a stack, or a change the set holds as it is. */
-export const valueAt = (draft: Draft, field: string, lang?: string): unknown => {
-  const at = key(field, lang)
+export const valueAt = (draft: Draft, field: string, lang?: string, page?: string): unknown => {
+  const at = keyOf({ page, field, lang })
   if (at in draft.before) return draft.values[at]
   const stack = stackOf(draft, { field, lang })
   if (stack !== undefined) return Sections.read(stack, draft.values[stack], field)
-  return draft.kept.find((change) => change.field === field && change.lang === lang)?.after
+  return draft.kept.find((change) => keyOf(change) === at)?.after
 }
 
 /** The values the server doesn't hold yet: each key whose value differs from what it last saved. */
@@ -254,11 +276,13 @@ export const equal = (a: unknown, b: unknown): boolean => {
   return keys.length === Object.keys(b).length && keys.every((key) => key in b && equal(Reflect.get(a, key), Reflect.get(b, key)))
 }
 
-/** Whether the draft deletes the Page. A deleted Page changes no Field, so its edits wait until it is kept again. */
-export const deletes = (draft: Draft): boolean => "$page" in draft.values && draft.values.$page === null && draft.before.$page !== null
+/** Whether the draft deletes its record, a Page or a file. It then changes no Field, so its edits wait until it is kept again. */
+export const deletes = (draft: Draft): boolean =>
+  ["$page", "$media"].some((whole) => whole in draft.values && draft.values[whole] === null && draft.before[whole] !== null)
 
 /** One change as autosave sends it. */
-interface Sent {
+export interface Sent {
+  readonly page?: string | undefined
   readonly field: string
   readonly lang?: string | undefined
   readonly after: unknown
@@ -269,8 +293,11 @@ interface Sent {
  * stack is taken apart path by path, and a Section that goes takes its Translations along.
  */
 const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draft.values[key]): ReadonlyArray<Sent> => {
-  // A deleted Page changes no Field: only its `$page` and `$path` go out.
-  if (deletes(draft)) return Object.keys(draft.before).filter((key) => (key === "$page" || key === "$path") && !equal(value(key), draft.before[key])).map((key) => ({ field: key, after: value(key) }))
+  // A deleted record changes no Field: only its `$page` and `$path`, or `$media`, go out, and the files deleted with a Page.
+  if (deletes(draft))
+    return Object.keys(draft.before)
+      .filter((key) => (key === "$page" || key === "$path" || key === "$media" || isOther(key)) && !equal(value(key), draft.before[key]))
+      .map((key) => ({ ...target(key), after: value(key) }))
   const plain = Object.keys(draft.before)
     .filter((key) => !(key in draft.stacks) && !equal(value(key), draft.before[key]))
     .map((key) => ({ ...target(key), after: value(key) }))
@@ -281,14 +308,14 @@ const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draf
   // The set's removals of Translations inside a Section are the draft's own doing: they follow the Section, whether it goes or stays.
   const isInStack = (change: Change) => change.lang !== undefined && Object.keys(draft.stacks).some((stack) => Sections.isInside(stack, change.field))
   const kept = draft.kept.filter((change) => !isInStack(change) || (!inGone(change.field) && change.after !== null))
-  return [...plain, ...paths, ...orphaned, ...kept.map(({ field, lang, after }) => ({ field, lang, after }))]
+  return [...plain, ...paths, ...orphaned, ...kept.map(({ page, field, lang, after }) => ({ page, field, lang, after }))]
 }
 
 /** The number of Field changes. */
 export const count = (draft: Draft): number => changesOf(draft).length
 
 const sameChanges = (a: ReadonlyArray<Sent>, b: ReadonlyArray<Sent>) =>
-  a.length === b.length && a.every((change) => b.some((other) => other.field === change.field && other.lang === change.lang && equal(other.after, change.after)))
+  a.length === b.length && a.every((change) => b.some((other) => keyOf(other) === keyOf(change) && equal(other.after, change.after)))
 
 /**
  * The autosave for the draft, or null when the server already holds it. A key whose value its

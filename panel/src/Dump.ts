@@ -85,14 +85,29 @@ export interface OtherField {
   /** The type as the dump names it. */
   readonly of: string
   readonly required?: boolean
+  /** An image Field whose file must have alt text. */
+  readonly requireAlt?: boolean
 }
 
 export type Field = TextField | PlainField | DateField | NumberField | SelectField | RichTextField | ListField | SectionsField | OtherField
 export type EditableField = Exclude<Field, OtherField>
 
-const OtherField = Schema.Struct({ name: Schema.String, type: Schema.String, label: Schema.String, required: Schema.optionalKey(Schema.Boolean) }).pipe(
+const OtherField = Schema.Struct({
+  name: Schema.String,
+  type: Schema.String,
+  label: Schema.String,
+  required: Schema.optionalKey(Schema.Boolean),
+  requireAlt: Schema.optionalKey(Schema.Boolean),
+}).pipe(
   Schema.decodeTo(
-    Schema.Struct({ name: Schema.String, type: Schema.Literal("other"), of: Schema.String, label: Schema.String, required: Schema.optionalKey(Schema.Boolean) }),
+    Schema.Struct({
+      name: Schema.String,
+      type: Schema.Literal("other"),
+      of: Schema.String,
+      label: Schema.String,
+      required: Schema.optionalKey(Schema.Boolean),
+      requireAlt: Schema.optionalKey(Schema.Boolean),
+    }),
     SchemaTransformation.transform({
       decode: ({ type, ...rest }) => ({ ...rest, type: "other" as const, of: type }),
       encode: ({ of, type: _, ...rest }) => ({ ...rest, type: of }),
@@ -111,6 +126,9 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
   Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String) }),
   OtherField,
 ])
+
+/** Fields as the dump lists them, such as a media file's metadata. */
+export const Fields = Schema.Array(Field)
 
 const Template = Schema.Struct({ label: Schema.String, fields: Schema.Array(Field) })
 export interface Template extends Schema.Schema.Type<typeof Template> {}
@@ -148,6 +166,9 @@ export const Shape = Schema.Struct({
 export interface Shape extends Schema.Schema.Type<typeof Shape> {}
 
 export const isEditable = (field: Field): field is EditableField => field.type !== "other"
+
+/** An image Field, which the Formular uploads to or picks from the library. */
+export const isImage = (field: Field): boolean => field.type === "other" && field.of === "image"
 
 /** The Embeds a rich text Field may hold, with their names, in the Field's order. */
 export const allowedEmbeds = (field: RichTextField, embeds: Embeds): ReadonlyArray<{ readonly name: string; readonly embed: Embed }> =>

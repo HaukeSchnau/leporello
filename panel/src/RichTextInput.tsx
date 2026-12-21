@@ -39,7 +39,9 @@ function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: 
   const { id, type, fields } = node.attrs
   const embed = props.embeds[type]
   const summary = embed?.fields.map((sub) => fields[sub.name]).find(Predicate.isString)
-  const incomplete = embed?.fields.some((sub) => Dump.isEditable(sub) && Dump.problem(Dump.valueSchema(sub, props.embeds), fields[sub.name] ?? null) !== undefined)
+  const incomplete = embed?.fields.some((sub) =>
+    Dump.isEditable(sub) ? Dump.problem(Dump.valueSchema(sub, props.embeds), fields[sub.name] ?? null) !== undefined : sub.required === true && (fields[sub.name] ?? null) === null,
+  )
   return (
     <NodeViewWrapper className={props.view.selected ? "embed sel" : "embed"} role="group" aria-label={embed?.label ?? type} data-drag-handle="">
       <span className="embed-l">{embed?.label ?? type}</span>
@@ -297,8 +299,8 @@ export function RichTextInput(props: {
   const marks = new Set(field.marks ?? [])
   const nodes = new Set(field.nodes)
   const levels = nodes.has("heading") ? (field.headingLevels ?? []).filter(isLevel) : []
-  // An Embed with a Field the panel can't edit yet, such as an image, waits for that Field's editor.
-  const insertable = Dump.allowedEmbeds(field, props.embeds).filter(({ embed }) => embed.fields.every((sub) => Dump.isEditable(sub) || sub.required !== true))
+  // An Embed with a required Field the panel can't edit yet waits for that Field's editor. An image picks from the library.
+  const insertable = Dump.allowedEmbeds(field, props.embeds).filter(({ embed }) => embed.fields.every((sub) => Dump.isEditable(sub) || Dump.isImage(sub) || sub.required !== true))
   const editingNode = editing === null ? undefined : FieldPath.embeds(props.value).find((node) => node.attrs.id === editing)
 
   // Toolbar buttons keep the editor's selection: they act on mouse down without taking focus.
