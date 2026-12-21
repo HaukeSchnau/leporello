@@ -12,6 +12,10 @@ use Leporello\OAuth\Tokens;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
 use Leporello\Users\Accounts;
+use Leporello\Users\Passkeys;
+use Leporello\Users\SecondFactor;
+use Leporello\Users\Sessions;
+use Leporello\Users\Stage;
 use Leporello\Users\Throttle;
 use Leporello\Users\TooManyFailures;
 
@@ -19,7 +23,9 @@ use Leporello\Users\TooManyFailures;
  * OAuth 2.1 for Assistants, so Claude and ChatGPT connect through a login and consent screen: the
  * metadata documents of RFC 9728 and RFC 8414, the authorize page, and the token endpoint. Clients
  * identify by Client ID Metadata Documents; there is no registration. The authorize page is the
- * consent screen, and logging in on it is the consent.
+ * consent screen, and logging in on it is the consent. Its login passes the panel's second-factor
+ * gate: a password that needs a second factor leads to a second step, which carries the login as a
+ * session at that stage in place of the password.
  */
 final readonly class OAuth
 {
@@ -30,6 +36,8 @@ final readonly class OAuth
 
     /** `propose` is what consent grants. `publish` only ever comes from the token's switch. */
     public const array SCOPES = ['propose', 'publish'];
+
+    private const string TOO_MANY = 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.';
 
     /** The authorization request's parameters, which the consent form carries along. */
     private const array REQUEST = ['response_type', 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'scope', 'resource'];
@@ -86,7 +94,7 @@ final readonly class OAuth
         }
         parse_str($request->method === 'POST' ? (string) $request->body : $request->query, $raw);
         $p = [];
-        foreach ([...self::REQUEST, 'email', 'password', 'decision'] as $key) {
+        foreach ([...self::REQUEST, 'email', 'password', 'decision', 'login', 'code', 'passkey'] as $key) {
             $p[$key] = is_string($raw[$key] ?? null) ? $raw[$key] : '';
         }
         $client = ClientMetadata::allows($p['client_id']) ? ClientMetadata::of($this->site)->client($p['client_id']) : null;
@@ -118,6 +126,10 @@ final readonly class OAuth
             return $back(['error' => 'access_denied']);
         }
 
+        if ($p['login'] !== '') {
+            return $this->secondStep($request, $client, $p, $back);
+        }
+
         $accounts = Accounts::of($this->site);
         try {
             $account = Throttle::of($this->site)->attempt(
@@ -126,15 +138,94 @@ final readonly class OAuth
                 static fn (): ?Account => $accounts->logIn($p['email'], $p['password']),
             );
         } catch (TooManyFailures $e) {
-            [$status, $body, $headers] = $this->consentPage(429, $client, $p, 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.');
-
-            return [$status, $body, $headers + ['Retry-After' => (string) $e->retryAfterSeconds]];
+            return self::retryAfter($this->consentPage(429, $client, $p, self::TOO_MANY), $e);
         }
         if ($account === null) {
             return $this->consentPage(401, $client, $p, 'E-Mail-Adresse oder Passwort stimmt nicht.');
         }
 
+        return match (SecondFactor::of($this->site)->afterPassword($account)) {
+            Stage::Full => $back(['code' => Grants::of($this->site)->issueCode($client, $p['redirect_uri'], $p['code_challenge'], $account)]),
+            Stage::Enrol => $this->consentPage(403, $client, $p, 'Als Admin brauchst du einen zweiten Faktor. Richte ihn bitte zuerst im Panel ein.'),
+            Stage::SecondFactor => $this->factorPage(200, $client, $p, Sessions::of($this->site)->start($account, Stage::SecondFactor)[0], $account),
+        };
+    }
+
+    /**
+     * The consent's second step: the session its first step started, and `code` or `passkey` to finish it.
+     *
+     * @param array<string, string> $p
+     * @param \Closure(array<string, string>): array{int, string, array<string, string>} $back
+     * @return array{int, string, array<string, string>}
+     */
+    private function secondStep(Request $request, Client $client, array $p, \Closure $back): array
+    {
+        $sessions = Sessions::of($this->site);
+        $session = $sessions->find($p['login']);
+        $account = $session?->stage === Stage::SecondFactor ? Accounts::of($this->site)->find($session->accountId) : null;
+        if ($account === null) {
+            return $this->consentPage(401, $client, $p, 'Die Anmeldung ist abgelaufen. Melde dich bitte noch einmal an.');
+        }
+        if ($p['passkey'] !== '') {
+            $right = Passkeys::of($this->site)->logIn(json_decode($p['passkey']))?->id === $account->id;
+        } else {
+            try {
+                $right = SecondFactor::of($this->site)->code($account, $p['code'], $request->address);
+            } catch (TooManyFailures $e) {
+                return self::retryAfter($this->factorPage(429, $client, $p, $p['login'], $account, self::TOO_MANY), $e);
+            }
+        }
+        if (!$right) {
+            return $this->factorPage(401, $client, $p, $p['login'], $account, $p['passkey'] !== '' ? 'Mit diesem Passkey klappt die Anmeldung nicht.' : 'Der Code stimmt nicht.');
+        }
+        $sessions->end($p['login']);
+
         return $back(['code' => Grants::of($this->site)->issueCode($client, $p['redirect_uri'], $p['code_challenge'], $account)]);
+    }
+
+    /**
+     * The step after the password: the code from the authenticator app, or the passkey, whichever the
+     * account has. The login so far rides along as `login`, never the password.
+     *
+     * @param array<string, string> $p
+     * @return array{int, string, array<string, string>}
+     */
+    private function factorPage(int $status, Client $client, array $p, string $login, Account $account, string $error = ''): array
+    {
+        $hidden = '<input type="hidden" name="login" value="' . self::h($login) . '">';
+        foreach (self::REQUEST as $key) {
+            $hidden .= '<input type="hidden" name="' . $key . '" value="' . self::h($p[$key]) . '">';
+        }
+        $methods = SecondFactor::of($this->site)->methods($account);
+        $nonce = rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '=');
+        [$code, $body, $headers] = self::page($status, 'Anmeldung bestätigen', '<p class="lead">Bestätige, dass du es bist, damit <strong>' . self::h($client->host) . '</strong> auf ' . self::h($this->site->config()->hosts[0]) . ' zugreifen darf.</p>'
+            . ($error === '' ? '' : '<p class="error" role="alert">' . self::h($error) . '</p>')
+            . (in_array('totp', $methods, true)
+                ? '<form method="post" action="' . self::AUTHORIZE . '">' . $hidden
+                    . '<label>Code aus der Authenticator-App<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" required autofocus></label>'
+                    . '<div class="actions"><button name="decision" value="allow">Erlauben</button></div></form>'
+                : '')
+            . (in_array('passkey', $methods, true)
+                // The options come from the panel's own login route, whose challenge works once.
+                ? '<form method="post" action="' . self::AUTHORIZE . '" id="passkey-form">' . $hidden
+                    . '<input type="hidden" name="decision" value="allow"><input type="hidden" name="passkey">'
+                    . '<div class="actions"><button type="button" class="quiet" id="passkey">Mit Passkey bestätigen</button></div></form>'
+                    . '<script nonce="' . $nonce . '">document.getElementById("passkey").addEventListener("click",async()=>{const f=document.getElementById("passkey-form");'
+                    . 'const o=await(await fetch("/panel/api/login/passkey/options",{method:"POST"})).json();'
+                    . 'const c=await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(o.publicKey)});'
+                    . 'f.passkey.value=JSON.stringify(c.toJSON());f.submit()})</script>'
+                : ''));
+
+        return [$code, $body, ['Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-$nonce'; connect-src 'self'; frame-ancestors 'none'"] + $headers];
+    }
+
+    /**
+     * @param array{int, string, array<string, string>} $answer
+     * @return array{int, string, array<string, string>}
+     */
+    private static function retryAfter(array $answer, TooManyFailures $e): array
+    {
+        return [$answer[0], $answer[1], $answer[2] + ['Retry-After' => (string) $e->retryAfterSeconds]];
     }
 
     /**

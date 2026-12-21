@@ -9,6 +9,7 @@ const logIn = async (page: Page, site: Site, email: string, password: string) =>
   await page.getByLabel("E-Mail-Adresse").fill(email)
   await page.getByLabel("Passwort").fill(password)
   await page.getByRole("button", { name: "Anmelden" }).click()
+  if (email === EMAIL) await site.secondFactor(page)
 }
 
 /** A second person on their own device: a fresh context, so no cookie is shared with the first. */

@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('apache')]
 final class WakeUpZoneTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use SiteConfig;
     use WakeUpHarness;

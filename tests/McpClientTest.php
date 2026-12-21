@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class McpClientTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use SiteConfig;
     use Webspace {
@@ -38,7 +39,7 @@ final class McpClientTest extends TestCase
         $this->configure(['hosts' => ['backstube-moewe.test', '127.0.0.1']]);
 
         $accountId = $this->createFirstAdmin('anna@backstube-moewe.test', 'Sauerteig seit 1987');
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => 'anna@backstube-moewe.test', 'password' => 'Sauerteig seit 1987']));
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => 'anna@backstube-moewe.test', 'password' => 'Sauerteig seit 1987'])), 'anna@backstube-moewe.test');
         self::assertSame(200, $login['status'], $login['body']);
         $created = $this->request('POST', "/panel/api/accounts/$accountId/tokens", [
             'Cookie' => explode(';', $login['headers']['set-cookie'])[0],

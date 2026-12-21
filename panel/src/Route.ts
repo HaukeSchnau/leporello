@@ -13,6 +13,7 @@ export type Route =
   | { readonly kind: "reset"; readonly token: string }
   | { readonly kind: "forgot" }
   | { readonly kind: "password" }
+  | { readonly kind: "security" }
 
 const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
 const welcome = /^#\/willkommen\/([A-Za-z0-9_-]{43})$/
@@ -34,6 +35,8 @@ export const parse = (hash: string): Route => {
       return { kind: "forgot" }
     case "#/passwort":
       return { kind: "password" }
+    case "#/anmeldung":
+      return { kind: "security" }
     default:
       return { kind: "home" }
   }

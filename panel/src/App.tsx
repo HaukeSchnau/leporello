@@ -15,6 +15,7 @@ import { NewPage } from "./NewPage.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
+import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Welcome } from "./Welcome.tsx"
 
@@ -29,6 +30,10 @@ export function App() {
       return <main className="mat" aria-busy="true" />
     case "out":
       return <Login message={auth.message} />
+    case "secondFactor":
+      return <SecondFactor session={auth.session} />
+    case "enrol":
+      return <Enrol session={auth.session} />
     case "in":
       return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} discarded={auth.discarded} route={route} />
   }
@@ -51,6 +56,7 @@ function Shell(props: {
   const accounts = admin && props.route.kind === "accounts"
   const creating = props.route.kind === "new"
   const password = props.route.kind === "password"
+  const security = props.route.kind === "security"
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
     () =>
@@ -110,7 +116,7 @@ function Shell(props: {
   const title = props.pages.find((summary) => summary.id === page)?.title ?? null
 
   return (
-    <div className="panel" data-page={page === null && !accounts && !creating && !password ? "none" : "open"}>
+    <div className="panel" data-page={page === null && !accounts && !creating && !password && !security ? "none" : "open"}>
       <header className="bar">
         <a className="bar-site" href="#/">
           <Mark />
@@ -159,6 +165,9 @@ function Shell(props: {
               </ul>
             </>
           )}
+          <a className="ri ri-pw" href="#/anmeldung" aria-current={security ? "page" : undefined}>
+            Anmeldung
+          </a>
           <a className="ri ri-pw" href="#/passwort" aria-current={password ? "page" : undefined}>
             Passwort ändern
           </a>
@@ -172,7 +181,8 @@ function Shell(props: {
           {accounts && <Accounts session={props.session} />}
           {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
           {password && <ChangePassword session={props.session} />}
-          {open.kind === "none" && !accounts && !creating && !password && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
+          {security && <Security session={props.session} />}
+          {open.kind === "none" && !accounts && !creating && !password && !security && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && <p className="mat-empty" aria-busy="true">Die Seite wird geladen …</p>}
           {open.kind === "failed" && (
             <p className="problem" role="alert">

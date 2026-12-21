@@ -107,16 +107,17 @@ final readonly class Accounts
     }
 
     /**
-     * A new editor's account, without a password until its person uses the link.
+     * A new account, without a password until its person uses the link.
      *
+     * @param 'admin'|'editor' $role
      * @return array{AccountEntry, PasswordLink}
      * @throws AccountError when the address is no address or already has an account
      */
-    public function createEditor(string $email): array
+    public function invite(string $email, string $role): array
     {
         $email = self::address($email);
 
-        return $this->locked(function () use ($email): array {
+        return $this->locked(function () use ($email, $role): array {
             foreach ($this->all() as $record) {
                 if ($record->email === $email) {
                     throw new AccountTaken('This address already has an account.');
@@ -126,7 +127,7 @@ final readonly class Accounts
             $record = (object) [
                 'id' => Ids::new('us'),
                 'email' => $email,
-                'role' => 'editor',
+                'role' => $role,
                 'passwordHash' => null,
                 'createdAt' => TestHooks::now(),
                 'disabledAt' => null,
@@ -279,6 +280,156 @@ final readonly class Accounts
         $record = $this->record($id);
 
         return $record !== null && self::status($record) === 'active' ? self::account($record) : null;
+    }
+
+    public function secondFactors(string $id): SecondFactors
+    {
+        $record = $this->record($id);
+
+        return $record === null ? new SecondFactors(false, []) : self::factorsOf($record);
+    }
+
+    /**
+     * A new TOTP secret for the account, which counts once a code from it confirms it. A secret not
+     * confirmed yet is replaced; a confirmed one stays until it is removed.
+     *
+     * @return ?string null when there is no such account
+     * @throws AccountError when the account has a confirmed secret
+     */
+    public function startTotp(string $id): ?string
+    {
+        $secret = Totp::mintSecret();
+        $started = $this->change($id, static function (\stdClass $record) use ($secret): \stdClass {
+            if (self::factorsOf($record)->totp) {
+                throw new AccountError('The account has TOTP already.');
+            }
+
+            return (object) [...(array) $record, 'totp' => ['secret' => $secret, 'confirmed' => false, 'lastStep' => null]];
+        });
+
+        return $started === null ? null : $secret;
+    }
+
+    /**
+     * Whether $code is the account's TOTP code at $time, and uses it up: no code of that step or an
+     * earlier one counts again. With $confirm, the code must come from a secret that is not confirmed
+     * yet, and confirms it; without, from a confirmed one.
+     */
+    public function useTotp(string $id, string $code, int $time, bool $confirm): bool
+    {
+        return $this->locked(function () use ($id, $code, $time, $confirm): bool {
+            $record = $this->record($id);
+            $totp = $record->totp ?? null;
+            if ($record === null || !$totp instanceof \stdClass || !is_string($totp->secret ?? null) || ($totp->confirmed ?? null) !== !$confirm) {
+                return false;
+            }
+            $step = Totp::match($totp->secret, $code, $time, is_int($totp->lastStep ?? null) ? $totp->lastStep : null);
+            if ($step === null) {
+                return false;
+            }
+            $this->write((object) [...(array) $record, 'totp' => ['secret' => $totp->secret, 'confirmed' => true, 'lastStep' => $step]]);
+
+            return true;
+        });
+    }
+
+    /**
+     * @return bool whether the account had TOTP
+     * @throws AccountError when it is an admin's last second factor
+     */
+    public function removeTotp(string $id): bool
+    {
+        $had = false;
+        $this->change($id, static function (\stdClass $record) use (&$had): \stdClass {
+            $had = self::factorsOf($record)->totp;
+            $changed = (object) [...(array) $record, 'totp' => null];
+            self::refuseAdminWithoutFactor($record, $changed);
+
+            return $changed;
+        });
+
+        return $had;
+    }
+
+    public function addPasskey(string $id, Passkey $passkey): void
+    {
+        $this->change($id, static fn (\stdClass $record): \stdClass => (object) [
+            ...(array) $record,
+            'passkeys' => [...array_map(static fn (Passkey $kept): array => $kept->stored(), self::factorsOf($record)->passkeys), $passkey->stored()],
+        ]);
+    }
+
+    /** @return ?array{Account, Passkey} the active account that registered the passkey $credentialId, and the passkey */
+    public function passkey(string $credentialId): ?array
+    {
+        foreach ($this->all() as $record) {
+            foreach (self::factorsOf($record)->passkeys as $passkey) {
+                if (hash_equals($passkey->id, $credentialId)) {
+                    return self::status($record) === 'active' ? [self::account($record), $passkey] : null;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** Records a login with the passkey, and the authenticator's new signature counter. */
+    public function passkeyUsed(string $id, string $credentialId, int $signCount): void
+    {
+        $this->change($id, static fn (\stdClass $record): \stdClass => (object) [
+            ...(array) $record,
+            'passkeys' => array_map(
+                static fn (Passkey $passkey): array => $passkey->id === $credentialId
+                    ? [...$passkey->stored(), 'signCount' => $signCount, 'lastUsedAt' => TestHooks::now()]
+                    : $passkey->stored(),
+                self::factorsOf($record)->passkeys,
+            ),
+        ]);
+    }
+
+    /**
+     * @return bool whether the account had the passkey
+     * @throws AccountError when it is an admin's last second factor
+     */
+    public function removePasskey(string $id, string $credentialId): bool
+    {
+        $had = false;
+        $this->change($id, static function (\stdClass $record) use ($credentialId, &$had): \stdClass {
+            $passkeys = self::factorsOf($record)->passkeys;
+            $kept = array_values(array_filter($passkeys, static fn (Passkey $passkey): bool => $passkey->id !== $credentialId));
+            $had = count($kept) < count($passkeys);
+            $changed = (object) [...(array) $record, 'passkeys' => array_map(static fn (Passkey $passkey): array => $passkey->stored(), $kept)];
+            self::refuseAdminWithoutFactor($record, $changed);
+
+            return $changed;
+        });
+
+        return $had;
+    }
+
+    private static function factorsOf(\stdClass $record): SecondFactors
+    {
+        $totp = $record->totp ?? null;
+        $passkeys = is_array($record->passkeys ?? null) ? $record->passkeys : [];
+
+        return new SecondFactors(
+            $totp instanceof \stdClass && ($totp->confirmed ?? null) === true,
+            array_values(array_filter(array_map(Passkey::fromStored(...), $passkeys))),
+        );
+    }
+
+    /**
+     * An admin who had a second factor keeps one; one who never had one is still enrolling.
+     *
+     * @throws AccountError
+     */
+    private static function refuseAdminWithoutFactor(\stdClass $before, \stdClass $after): void
+    {
+        $was = self::factorsOf($before);
+        $is = self::factorsOf($after);
+        if ($before->role === 'admin' && ($was->totp || $was->passkeys !== []) && !$is->totp && $is->passkeys === []) {
+            throw new AccountError('An admin keeps at least one second factor.');
+        }
     }
 
     private function record(string $id): ?\stdClass

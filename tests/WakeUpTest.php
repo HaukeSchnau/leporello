@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('apache')]
 final class WakeUpTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use WakeUpHarness;
     use ApacheWebspace {

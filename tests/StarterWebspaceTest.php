@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 final class StarterWebspaceTest extends TestCase
 {
     use Webspace;
+    use SecondFactorLogin;
     use FirstAdmin;
 
     private const string EMAIL = 'anna@backstube-moewe.test';
@@ -125,8 +126,7 @@ final class StarterWebspaceTest extends TestCase
         if (!is_dir("$this->site/storage/accounts")) {
             $this->createFirstAdmin(self::EMAIL, self::PASSWORD);
         }
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD]));
-        self::assertSame(200, $login['status'], $login['body']);
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD])), self::EMAIL);
         if (preg_match('/\Aleporello_session=[^;]*/', $login['headers']['set-cookie'], $cookie) !== 1) {
             self::fail('The login sets no session cookie.');
         }

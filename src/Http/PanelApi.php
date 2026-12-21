@@ -32,10 +32,14 @@ use Leporello\Users\LinkInvalid;
 use Leporello\Users\PasswordLink;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
+use Leporello\Users\Passkeys;
+use Leporello\Users\SecondFactor;
 use Leporello\Users\Session;
 use Leporello\Users\Sessions;
+use Leporello\Users\Stage;
 use Leporello\Users\SnapshotTokens;
 use Leporello\Users\Throttle;
+use Leporello\Users\Totp;
 use Leporello\Users\TooManyFailures;
 
 /**
@@ -50,6 +54,11 @@ final readonly class PanelApi
 
     /** Every failed login gets this answer, whatever failed. */
     private const string LOGIN_FAILED = 'E-Mail-Adresse oder Passwort stimmt nicht.';
+
+    /** Every wrong second-factor code gets this answer: one that is wrong, used, too old or no code at all. */
+    private const string CODE_FAILED = 'Der Code stimmt nicht.';
+
+    private const string PASSKEY_FAILED = 'Mit diesem Passkey klappt die Anmeldung nicht.';
 
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
 
@@ -102,12 +111,16 @@ final readonly class PanelApi
         if ($snapshotToken !== null && !Ids::isSnapshotToken($snapshotToken)) {
             return self::json(400, ['error' => 'Das ist keine Token-ID.']);
         }
+        $passkey = $parts[0] === 'passkeys' && ($parts[1] ?? 'options') !== 'options' ? $parts[1] : null;
         if ($request->method === 'OPTIONS') {
             // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
             return [204, '', ['Cache-Control' => 'no-store']];
         }
         $read = fn (\Closure $then): array => $this->withSession($request, write: false, then: $then);
         $write = fn (\Closure $then): array => $this->withSession($request, write: true, then: $then);
+        // The routes that finish a login, which a session reaches before it is done.
+        $any = [Stage::Full, Stage::SecondFactor, Stage::Enrol];
+        $enrolling = [Stage::Full, Stage::Enrol];
         $shape = $parts;
         if ($page !== null || $account !== null) {
             $shape[1] = $page === null ? '{account}' : '{page}';
@@ -118,6 +131,9 @@ final readonly class PanelApi
         if ($snapshotToken !== null) {
             $shape[1] = '{token}';
         }
+        if ($passkey !== null) {
+            $shape[1] = '{passkey}';
+        }
 
         $at = [$request->method, implode('/', $shape)];
 
@@ -126,12 +142,29 @@ final readonly class PanelApi
             ['POST', 'password'] => $this->setPassword($request),
             ['POST', 'password/reset'] => $this->requestReset($request),
             ['POST', 'password/change'] => $write(fn (Account $account, Session $session, string $id): array => $this->changePassword($request, $account, $id)),
-            ['GET', 'session'] => $read(static fn (Account $account, Session $session): array => self::json(200, self::describe($account, $session))),
-            ['POST', 'logout'] => $write($this->logOut(...)),
+            ['POST', 'login/totp'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->logInWithCode($request, $account, $id), [Stage::SecondFactor]),
+            ['POST', 'login/passkey/options'] => $this->passkeyOptions(Passkeys::of($this->site)->loginOptions()),
+            ['POST', 'login/passkey'] => $this->logInWithPasskey($request),
+            ['GET', 'session'] => $this->withSession($request, false, fn (Account $account, Session $session): array => self::json(200, $this->describe($account, $session)), $any),
+            ['POST', 'logout'] => $this->withSession($request, true, $this->logOut(...), $any),
+            ['GET', 'security'] => $this->withSession($request, false, fn (Account $account): array => $this->security($account), $enrolling),
+            ['POST', 'totp'] => $this->withSession($request, true, fn (Account $account): array => $this->startTotp($account), $enrolling),
+            ['POST', 'totp/confirm'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->confirmTotp($request, $account, $session, $id), $enrolling),
+            ['DELETE', 'totp'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removeTotp($account->id))),
+            ['POST', 'passkeys/options'] => $this->withSession($request, true, fn (Account $account): array => $this->passkeyOptions(Passkeys::of($this->site)->registration($account)), $enrolling),
+            ['POST', 'passkeys'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->addPasskey($request, $account, $session, $id), $enrolling),
+            ['DELETE', 'passkeys/{passkey}'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removePasskey($account->id, (string) $passkey))),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
             ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
             ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
-            ['POST', 'doctor'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request)))),
+            // The first run comes from the first Deploy, before the first admin has a second factor
+            // to enrol: it only probes the host. Every later run needs a finished login.
+            ['POST', 'doctor'] => $this->withSession(
+                $request,
+                write: true,
+                then: fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request))),
+                stages: Doctor::report($this->site) === null ? $enrolling : [Stage::Full],
+            ),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
             ['GET', 'media'] => $read($this->media(...)),
@@ -179,8 +212,9 @@ final readonly class PanelApi
     }
 
     /**
-     * Creates an editor's account from `{email}`. The answer carries the one-time password link's
-     * token, which the admin hands to the editor; it appears nowhere else.
+     * Creates an account from `{email, role?}`, an editor's unless the role is `admin`. A new admin
+     * enrolls a second factor at their first login. The answer carries the one-time password link's
+     * token, which the admin hands to its person; it appears nowhere else.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -190,12 +224,15 @@ final readonly class PanelApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        $email = $input->email ?? null;
+        [$email, $role] = [$input->email ?? null, $input->role ?? 'editor'];
         if (!is_string($email)) {
             return self::json(400, ['error' => 'Ein neues Konto braucht email.']);
         }
+        if ($role !== 'editor' && $role !== 'admin') {
+            return self::json(400, ['error' => 'Ein Konto ist für die Redaktion (editor) oder ein Admin (admin).']);
+        }
         try {
-            [$entry, $link] = Accounts::of($this->site)->createEditor($email);
+            [$entry, $link] = Accounts::of($this->site)->invite($email, $role);
         } catch (AccountTaken) {
             return self::json(409, ['error' => 'Für diese E-Mail-Adresse gibt es schon ein Konto.']);
         } catch (AccountError) {
@@ -268,24 +305,24 @@ final readonly class PanelApi
         } catch (AccountError) {
             return self::json(400, ['error' => 'Das Passwort braucht 12 bis 72 Zeichen. Umlaute zählen doppelt.']);
         }
-        return $this->passwordChanged($account, $request->cookie(self::COOKIE));
+        // A password link stands in for the password alone, so the second factor still comes after it.
+        return $this->passwordChanged($account, $request->cookie(self::COOKIE), SecondFactor::of($this->site)->afterPassword($account));
     }
 
     /**
      * Ends everything the old password opened, every session and every OAuth connection's refresh
-     * token, and starts a fresh session for this device in place of $sessionId.
+     * token, and starts a fresh session for this device in place of $sessionId, at $stage.
      *
      * @return array{int, string, array<string, string>}
      */
-    private function passwordChanged(Account $account, string $sessionId): array
+    private function passwordChanged(Account $account, string $sessionId, Stage $stage): array
     {
         $sessions = Sessions::of($this->site);
         $sessions->endAllOf($account->id);
         $sessions->end($sessionId);
         Grants::of($this->site)->endAllOf($account->id);
-        [$id, $session] = $sessions->start($account);
 
-        return self::json(200, self::describe($account, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
+        return $this->started($account, $stage);
     }
 
     /**
@@ -385,7 +422,8 @@ final readonly class PanelApi
         if ($changed === null) {
             return self::json(403, ['error' => 'Dein bisheriges Passwort stimmt nicht.']);
         }
-        return $this->passwordChanged($changed, $sessionId);
+        // The session that changed it had finished its login.
+        return $this->passwordChanged($changed, $sessionId, Stage::Full);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -1038,13 +1076,175 @@ final readonly class PanelApi
         if ($account === null) {
             return self::json(401, ['error' => self::LOGIN_FAILED]);
         }
-
-        $sessions = Sessions::of($this->site);
         // The ID changes on every login, so a session ID planted before it is worth nothing after.
-        $sessions->end($request->cookie(self::COOKIE));
-        [$id, $session] = $sessions->start($account);
+        Sessions::of($this->site)->end($request->cookie(self::COOKIE));
 
-        return self::json(200, self::describe($account, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
+        return $this->started($account, SecondFactor::of($this->site)->afterPassword($account));
+    }
+
+    /**
+     * Finishes the login of a session at the second factor with `{code}`, the account's TOTP code.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function logInWithCode(Request $request, Account $account, string $sessionId): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $code = is_string($input->code ?? null) ? $input->code : '';
+        try {
+            $right = SecondFactor::of($this->site)->code($account, $code, $request->address);
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+        if (!$right) {
+            return self::json(401, ['error' => self::CODE_FAILED]);
+        }
+
+        return $this->finished($account, $sessionId);
+    }
+
+    /**
+     * Logs in with `{credential}`, a passkey's answer to the login options. A passkey verifies its
+     * person on the device, so it needs no password and no further factor.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function logInWithPasskey(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $account = Passkeys::of($this->site)->logIn($input->credential ?? null);
+        if ($account === null) {
+            return self::json(401, ['error' => self::PASSKEY_FAILED]);
+        }
+
+        return $this->finished($account, $request->cookie(self::COOKIE));
+    }
+
+    /**
+     * Options for a passkey ceremony, for `navigator.credentials` after `PublicKeyCredential.parse…FromJSON`.
+     *
+     * @param ?array<string, mixed> $options
+     * @return array{int, string, array<string, string>}
+     */
+    private static function passkeyOptions(?array $options): array
+    {
+        return $options === null
+            ? self::json(429, ['error' => 'Gerade melden sich zu viele an. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => '300'])
+            : self::json(200, ['publicKey' => $options]);
+    }
+
+    /** @return array{int, string, array<string, string>} the account's second factors, never the TOTP secret */
+    private function security(Account $account): array
+    {
+        return self::json(200, Accounts::of($this->site)->secondFactors($account->id)->toJson());
+    }
+
+    /**
+     * Starts enrolling TOTP. This answer is the only one that ever carries the secret: the panel shows
+     * it once, as a QR code and as text, and a code from it confirms it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function startTotp(Account $account): array
+    {
+        try {
+            $secret = Accounts::of($this->site)->startTotp($account->id);
+        } catch (AccountError) {
+            return self::json(409, ['error' => 'Du hast schon eine Authenticator-App eingerichtet. Entferne sie, um eine neue einzurichten.']);
+        }
+        if ($secret === null) {
+            return self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);
+        }
+
+        return self::json(201, ['secret' => $secret, 'uri' => Totp::uri($secret, $this->site->config()->hosts[0], $account->email)]);
+    }
+
+    /**
+     * Confirms the TOTP secret being enrolled with `{code}`. An admin who was enrolling has finished
+     * the login with it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function confirmTotp(Request $request, Account $account, Session $session, string $sessionId): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $code = is_string($input->code ?? null) ? $input->code : '';
+        try {
+            $right = SecondFactor::of($this->site)->code($account, $code, $request->address, confirm: true);
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+        if (!$right) {
+            return self::json(400, ['error' => self::CODE_FAILED]);
+        }
+
+        return $session->stage === Stage::Full ? self::json(200, $this->describe($account, $session)) : $this->finished($account, $sessionId);
+    }
+
+    /**
+     * Registers a passkey from `{credential}`, the answer to the registration options. An admin who was
+     * enrolling has finished the login with it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function addPasskey(Request $request, Account $account, Session $session, string $sessionId): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        if (Passkeys::of($this->site)->register($account, $input->credential ?? null) === null) {
+            return self::json(400, ['error' => 'Der Passkey ließ sich nicht hinzufügen. Versuch es bitte noch einmal.']);
+        }
+
+        return $session->stage === Stage::Full ? self::json(200, $this->describe($account, $session)) : $this->finished($account, $sessionId);
+    }
+
+    /**
+     * @param \Closure(Accounts): bool $remove whether there was something to remove
+     * @return array{int, string, array<string, string>}
+     */
+    private function removeFactor(Account $account, \Closure $remove): array
+    {
+        $accounts = Accounts::of($this->site);
+        try {
+            if (!$remove($accounts)) {
+                return self::json(404, ['error' => 'Das gibt es bei deinem Konto nicht.']);
+            }
+        } catch (AccountError) {
+            return self::json(409, ['error' => 'Als Admin brauchst du einen zweiten Faktor. Richte erst einen anderen ein.']);
+        }
+
+        return self::json(200, $accounts->secondFactors($account->id)->toJson());
+    }
+
+    /**
+     * The login is done: a full session replaces the one that got here, so the ID changes once more.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function finished(Account $account, string $sessionId): array
+    {
+        Sessions::of($this->site)->end($sessionId);
+
+        return $this->started($account, Stage::Full);
+    }
+
+    /** @return array{int, string, array<string, string>} a new session at $stage, described, with its cookie */
+    private function started(Account $account, Stage $stage): array
+    {
+        [$id, $session] = Sessions::of($this->site)->start($account, $stage);
+
+        return self::json(200, $this->describe($account, $session), ['Set-Cookie' => self::cookie($id, $stage->lifetimeSeconds())]);
     }
 
     /**
@@ -1079,7 +1279,8 @@ final readonly class PanelApi
     public function kit(Request $request): array
     {
         $private = ['X-Robots-Tag' => 'noindex', 'Cache-Control' => 'private, no-store'];
-        if ($this->session($request) === null) {
+        $session = $this->session($request);
+        if ($session === null || $session[1]->stage !== Stage::Full) {
             return [401, "<!doctype html>\n<html lang=\"de\">\n<meta charset=\"utf-8\">\n<meta name=\"robots\" content=\"noindex\">\n<title>Bitte melde dich an</title>\n<h1>Bitte melde dich an</h1>\n<p>Das Kit siehst du, wenn du im Panel angemeldet bist. <a href=\"/panel/\">Zum Panel</a></p>\n</html>\n", $private];
         }
 
@@ -1087,12 +1288,15 @@ final readonly class PanelApi
     }
 
     /**
-     * Runs $then for the request's session, after checking the CSRF token when $write.
+     * Runs $then for the request's session, after checking the CSRF token when $write. This is the
+     * second-factor gate: a session whose login is not done reaches only the routes that name its
+     * stage, and every other route answers 403 with the stage as `code`.
      *
      * @param \Closure(Account, Session, string): array{int, string, array<string, string>} $then
+     * @param list<Stage> $stages
      * @return array{int, string, array<string, string>}
      */
-    private function withSession(Request $request, bool $write, \Closure $then): array
+    private function withSession(Request $request, bool $write, \Closure $then, array $stages = [Stage::Full]): array
     {
         $found = $this->session($request);
         if ($found === null) {
@@ -1101,6 +1305,11 @@ final readonly class PanelApi
         [$account, $session, $id] = $found;
         if ($write && !$session->allowsWrite($request->header('X-Leporello-Csrf'))) {
             return self::json(403, ['error' => 'Das CSRF-Token fehlt oder stimmt nicht.']);
+        }
+        if (!in_array($session->stage, $stages, true)) {
+            return self::json(403, ['error' => $session->stage === Stage::Enrol
+                ? 'Als Admin brauchst du einen zweiten Faktor. Richte ihn bitte zuerst ein.'
+                : 'Bestätige die Anmeldung erst mit deinem zweiten Faktor.', 'code' => $session->stage->value]);
         }
 
         return $then($account, $session, $id);
@@ -1116,11 +1325,21 @@ final readonly class PanelApi
         return $session === null || $account === null ? null : [$account, $session, $id];
     }
 
-    /** @return array{account: array{id: string, email: string, role: string}, csrf: string, expiresAt: string} */
-    private static function describe(Account $account, Session $session): array
+    /**
+     * The session as the panel sees it. One at the second factor also says how the account can give it.
+     *
+     * @return array<string, mixed>
+     */
+    private function describe(Account $account, Session $session): array
     {
         // The panel keeps unsaved edits through a session that ran out, and drops them when one was ended.
-        return ['account' => $account->toJson(), 'csrf' => $session->csrf, 'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $session->expiresAt)];
+        return [
+            'account' => $account->toJson(),
+            'csrf' => $session->csrf,
+            'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $session->expiresAt),
+            'stage' => $session->stage->value,
+            ...($session->stage === Stage::SecondFactor ? ['methods' => SecondFactor::of($this->site)->methods($account)] : []),
+        ];
     }
 
     private static function cookie(string $id, int $maxAge): string

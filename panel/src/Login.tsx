@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react"
 import { type FormEvent, useContext, useState } from "react"
 import { Panel } from "./Panel.ts"
+import { Passkey } from "./Passkey.ts"
 
 export function Login({ message }: { readonly message: string | null }) {
   const registry = useContext(RegistryContext)
@@ -11,6 +12,12 @@ export function Login({ message }: { readonly message: string | null }) {
     const form = new FormData(event.currentTarget)
     setBusy(true)
     await Panel.logIn(registry, { email: String(form.get("email")), password: String(form.get("password")) })
+    setBusy(false)
+  }
+
+  const passkey = async () => {
+    setBusy(true)
+    await Panel.logInWithPasskey(registry)
     setBusy(false)
   }
 
@@ -34,6 +41,11 @@ export function Login({ message }: { readonly message: string | null }) {
         <button className="btn-pri" type="submit" disabled={busy}>
           Anmelden
         </button>
+        {Passkey.supported() && (
+          <button className="btn-sec" type="button" disabled={busy} onClick={() => void passkey()}>
+            Passkey verwenden
+          </button>
+        )}
         <a className="login-x" href="#/passwort-vergessen">
           Passwort vergessen?
         </a>

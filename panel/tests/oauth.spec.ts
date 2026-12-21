@@ -45,6 +45,10 @@ for (const width of [1440, 390]) {
           await expect(page.getByText("Veröffentlichen darf es nicht.")).toBeVisible()
           await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
           await page.getByLabel("Passwort").fill(PASSWORD)
+          await page.getByRole("button", { name: "Erlauben" }).click()
+          // Anna is an admin: the password alone allows nothing, her code comes after it.
+          await expect(page.getByRole("heading", { name: "Anmeldung bestätigen" })).toBeVisible()
+          await page.getByLabel("Code aus der Authenticator-App").fill(await site.code())
           const callback = page.waitForRequest((request) => request.url().startsWith(`${CLAUDE_CALLBACK}?`))
           await page.getByRole("button", { name: "Erlauben" }).click()
           return new URL((await callback).url())

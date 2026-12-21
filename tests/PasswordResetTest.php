@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class PasswordResetTest extends TestCase
 {
+    use SecondFactorLogin;
     use Editors;
     use FirstAdmin;
     use SiteConfig;
@@ -296,7 +297,7 @@ final class PasswordResetTest extends TestCase
     /** @return array{cookie: string, csrf: string} */
     private function logIn(string $email, string $password): array
     {
-        $login = $this->logInResponse($email, $password);
+        $login = $this->finishLogin($this->logInResponse($email, $password), $email);
         self::assertSame(200, $login['status'], $login['body']);
 
         return self::sessionOf($login);

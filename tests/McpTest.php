@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class McpTest extends TestCase
 {
+    use SecondFactorLogin;
     use Editors;
     use FirstAdmin;
     use Webspace {
@@ -1023,7 +1024,7 @@ final class McpTest extends TestCase
     /** @return array{cookie: string, csrf: string} */
     private function logIn(string $email, string $password, string $from = '127.0.0.1'): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]), $from);
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]), $from), $email, $from);
         self::assertSame(200, $login['status'], $login['body']);
         if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $match) !== 1) {
             self::fail('The login sets no session cookie.');

@@ -29,6 +29,9 @@ trait Webspace
     /** Where the test server listens: `127.0.0.1:<port>`. */
     private string $address;
 
+    /** @var array<string, string> what restartServer() last added to the server's environment */
+    private array $serverEnv = [];
+
     protected function setUp(): void
     {
         $this->setUpFixtureSite();
@@ -184,6 +187,7 @@ trait Webspace
             proc_close($server);
         }
         $this->servers = [];
+        $this->serverEnv = $env;
         $this->address = self::freeAddress();
         $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
         $this->awaitServer();

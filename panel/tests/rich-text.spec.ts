@@ -8,6 +8,7 @@ const open = async (page: Page, site: Site, title: string) => {
   await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
+  await site.secondFactor(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   return page.getByRole("region", { name: "Formular" })
 }

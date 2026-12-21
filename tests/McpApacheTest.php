@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('apache')]
 final class McpApacheTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use ApacheWebspace {
         setUp as private setUpWebspace;
@@ -25,7 +26,7 @@ final class McpApacheTest extends TestCase
     {
         $this->setUpWebspace();
         $accountId = $this->createFirstAdmin('anna@backstube-moewe.test', 'Sauerteig seit 1987');
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], '{"email":"anna@backstube-moewe.test","password":"Sauerteig seit 1987"}');
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], '{"email":"anna@backstube-moewe.test","password":"Sauerteig seit 1987"}'), 'anna@backstube-moewe.test');
         self::assertSame(200, $login['status'], $login['body']);
         $csrf = self::decode($login['body'])['csrf'] ?? null;
         self::assertIsString($csrf);

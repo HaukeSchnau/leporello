@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class SnapshotTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use Webspace {
         setUp as private setUpWebspace;
@@ -260,7 +261,7 @@ final class SnapshotTest extends TestCase
     /** @return array{cookie: string, csrf: string} */
     private function logIn(string $email, string $password): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]));
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password])), $email);
         self::assertSame(200, $login['status'], $login['body']);
         self::assertSame(1, preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $match));
         $csrf = self::decode($login['body'])['csrf'] ?? null;

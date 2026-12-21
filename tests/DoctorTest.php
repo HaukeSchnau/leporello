@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('apache')]
 final class DoctorTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use ApacheWebspace {
         startServer as private startApache;
@@ -144,6 +145,23 @@ final class DoctorTest extends TestCase
         self::assertSame([], glob("$this->site/content/.changes/lock.d") ?: []);
     }
 
+    public function testTheFirstRunNeedsOnlyThePasswordSoADeployCanRunItAndLaterRunsNeedTheSecondFactor(): void
+    {
+        $this->serve();
+        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD], JSON_THROW_ON_ERROR));
+        self::assertSame('enrol', self::decode($login['body'])['stage'] ?? null, $login['body']);
+        $csrf = self::decode($login['body'])['csrf'] ?? null;
+        self::assertIsString($csrf);
+        $enrolling = ['Cookie' => explode(';', $login['headers']['set-cookie'])[0], 'X-Leporello-Csrf' => $csrf];
+
+        $first = $this->request('POST', '/panel/api/doctor', $enrolling);
+        self::assertSame(200, $first['status'], $first['body'] . $this->serverLog());
+        self::assertSame(403, $this->request('POST', '/panel/api/doctor', $enrolling)['status'], 'Once a report exists, running the doctor is an admin privilege like any other.');
+        self::assertSame(403, $this->request('GET', '/panel/api/doctor', $enrolling)['status']);
+
+        self::assertSame(200, $this->request('POST', '/panel/api/doctor', $this->admin())['status']);
+    }
+
     /** Each test starts the host it describes with serve(). */
     private function startServer(): void {}
 
@@ -192,7 +210,7 @@ final class DoctorTest extends TestCase
     /** @return array{Cookie: string, X-Leporello-Csrf: string} an admin session's headers */
     private function admin(): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD], JSON_THROW_ON_ERROR));
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD], JSON_THROW_ON_ERROR)), self::EMAIL);
         self::assertSame(200, $login['status'], $login['body']);
         $csrf = self::decode($login['body'])['csrf'] ?? null;
         self::assertIsString($csrf);

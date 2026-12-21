@@ -4,12 +4,17 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import * as Result from "effect/Result"
 import { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
+import { Passkey } from "./Passkey.ts"
 
 // Who is logged in, and what the panel loaded for them: the dump and the list of Pages.
 
 export type Auth =
   | { readonly kind: "checking" }
   | { readonly kind: "out"; readonly message: string | null }
+  /** The password was right; the code or the passkey is still to come. */
+  | { readonly kind: "secondFactor"; readonly session: Api.Session }
+  /** An admin's password was right, and they have no second factor yet: they set one up first. */
+  | { readonly kind: "enrol"; readonly session: Api.Session }
   | {
       readonly kind: "in"
       readonly session: Api.Session
@@ -21,14 +26,22 @@ export type Auth =
 
 export const authAtom = Atom.make<Auth>({ kind: "checking" }).pipe(Atom.keepAlive)
 
-const enter = (session: Api.Session) =>
-  Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(
-    Effect.map(([dump, { pages, discarded }]) => ({ kind: "in", session, dump, pages, discarded }) as const),
-  )
+const enter = (session: Api.Session): Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline> => {
+  switch (session.stage) {
+    case "secondFactor":
+      return Effect.succeed({ kind: "secondFactor", session })
+    case "enrol":
+      return Effect.succeed({ kind: "enrol", session })
+    case "full":
+      return Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(
+        Effect.map(([dump, { pages, discarded }]) => ({ kind: "in", session, dump, pages, discarded }) as const),
+      )
+  }
+}
 
 const settle = async (
   registry: AtomRegistry.AtomRegistry,
-  effect: Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline>,
+  effect: Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline | Passkey.Cancelled>,
 ) => {
   const result = await Effect.runPromise(Effect.result(effect))
   if (Result.isSuccess(result)) return registry.set(authAtom, result.success)
@@ -36,6 +49,8 @@ const settle = async (
     case "Api.Unauthorized":
     case "Api.Refused":
       return registry.set(authAtom, { kind: "out", message: result.failure.message })
+    case "Passkey.Cancelled":
+      return registry.set(authAtom, { kind: "out", message: "Die Anmeldung mit dem Passkey ist nicht zustande gekommen." })
     case "Api.Invalid":
       return registry.set(authAtom, { kind: "out", message: "Der Server hat die Anmeldung nicht angenommen." })
     case "Api.Stale":
@@ -60,6 +75,10 @@ export const entered = (registry: AtomRegistry.AtomRegistry, session: Api.Sessio
 
 export const logIn = (registry: AtomRegistry.AtomRegistry, credentials: { readonly email: string; readonly password: string }) =>
   settle(registry, Api.logIn(credentials).pipe(Effect.flatMap(enter)))
+
+/** Logs in with a passkey alone: the device verifies its person, so no password and no code follow. */
+export const logInWithPasskey = (registry: AtomRegistry.AtomRegistry) =>
+  settle(registry, Api.passkeyLoginOptions.pipe(Effect.flatMap(Passkey.get), Effect.flatMap(Api.logInWithPasskey), Effect.flatMap(enter)))
 
 export const logOut = async (registry: AtomRegistry.AtomRegistry, csrf: string) => {
   await Effect.runPromise(Effect.result(Api.logOut(csrf)))

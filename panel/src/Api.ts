@@ -33,13 +33,48 @@ export interface ChangeSet extends Schema.Schema.Type<typeof ChangeSet> {}
 const Revert = Schema.Struct({ id: Schema.String, reverts: Schema.String, changes: Schema.Array(Change), conflicts: Schema.Array(Moved) })
 export interface Revert extends Schema.Schema.Type<typeof Revert> {}
 
+const Method = Schema.Literals(["totp", "passkey"])
+
 const Session = Schema.Struct({
   account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String }),
   csrf: Schema.String,
   /** When the session runs out, unless something ends it first. */
   expiresAt: Schema.optionalKey(Schema.String),
+  /** How far the login got. Only a full session reaches anything besides finishing it. */
+  stage: Schema.Literals(["full", "secondFactor", "enrol"]),
+  /** At the second factor: how the account can give it. */
+  methods: Schema.optionalKey(Schema.Array(Method)),
 })
 export interface Session extends Schema.Schema.Type<typeof Session> {}
+
+const PasskeyEntry = Schema.Struct({ id: Schema.String, host: Schema.String, createdAt: Schema.String, lastUsedAt: Schema.NullOr(Schema.String) })
+const Security = Schema.Struct({ totp: Schema.Boolean, passkeys: Schema.Array(PasskeyEntry) })
+/** The second factors of whoever is logged in. The TOTP secret is never among them. */
+export interface Security extends Schema.Schema.Type<typeof Security> {}
+
+/** Only the answer that starts enrolling TOTP carries its secret, and only once. */
+const TotpStart = Schema.Struct({ secret: Schema.String, uri: Schema.String })
+export interface TotpStart extends Schema.Schema.Type<typeof TotpStart> {}
+
+const Credential = Schema.Struct({ type: Schema.Literal("public-key"), id: Schema.String })
+const UserVerification = Schema.Literals(["required", "preferred", "discouraged"])
+
+/** What `navigator.credentials.create()` takes, in WebAuthn's JSON form. */
+const CreationOptions = Schema.Struct({
+  rp: Schema.Struct({ name: Schema.String }),
+  user: Schema.Struct({ id: Schema.String, name: Schema.String, displayName: Schema.String }),
+  challenge: Schema.String,
+  pubKeyCredParams: Schema.Array(Schema.Struct({ type: Schema.Literal("public-key"), alg: Schema.Number })),
+  timeout: Schema.Number,
+  attestation: Schema.Literal("none"),
+  authenticatorSelection: Schema.Struct({ residentKey: Schema.Literal("required"), requireResidentKey: Schema.Boolean, userVerification: UserVerification }),
+  excludeCredentials: Schema.Array(Credential),
+})
+export interface CreationOptions extends Schema.Schema.Type<typeof CreationOptions> {}
+
+/** What `navigator.credentials.get()` takes. */
+const RequestOptions = Schema.Struct({ challenge: Schema.String, timeout: Schema.Number, userVerification: UserVerification })
+export interface RequestOptions extends Schema.Schema.Type<typeof RequestOptions> {}
 
 const AccountEntry = Schema.Struct({
   id: Schema.String,
@@ -148,7 +183,7 @@ interface Answer {
 }
 
 const send = (
-  method: "GET" | "POST" | "PUT",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   route: string,
   options: { readonly csrf?: string; readonly body?: unknown; readonly keepalive?: boolean } = {},
 ) =>
@@ -221,6 +256,41 @@ export const logIn = (credentials: { readonly email: string; readonly password: 
 
 export const logOut = (csrf: string) => send("POST", "logout", { csrf }).pipe(Effect.asVoid)
 
+/** Finishes a login that is at the second factor with the authenticator app's code. */
+export const logInWithCode = (options: { readonly csrf: string; readonly code: string }) =>
+  send("POST", "login/totp", { csrf: options.csrf, body: { code: options.code } }).pipe(Effect.flatMap(decode(Session)))
+
+export const passkeyLoginOptions = send("POST", "login/passkey/options").pipe(
+  Effect.flatMap(decode(Schema.Struct({ publicKey: RequestOptions }))),
+  Effect.map((answer) => answer.publicKey),
+)
+
+/** Logs in with a passkey's answer to the login options: no password, no further factor. */
+export const logInWithPasskey = (credential: unknown) => send("POST", "login/passkey", { body: { credential } }).pipe(Effect.flatMap(decode(Session)))
+
+export const security = send("GET", "security").pipe(Effect.flatMap(decode(Security)))
+
+export const startTotp = (csrf: string) => send("POST", "totp", { csrf }).pipe(Effect.flatMap(decode(TotpStart)))
+
+/** Confirms the secret being enrolled. An admin who was enrolling gets a full session from it. */
+export const confirmTotp = (options: { readonly csrf: string; readonly code: string }) =>
+  send("POST", "totp/confirm", { csrf: options.csrf, body: { code: options.code } }).pipe(Effect.flatMap(decode(Session)))
+
+export const removeTotp = (csrf: string) => send("DELETE", "totp", { csrf }).pipe(Effect.flatMap(decode(Security)))
+
+export const passkeyRegistrationOptions = (csrf: string) =>
+  send("POST", "passkeys/options", { csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ publicKey: CreationOptions }))),
+    Effect.map((answer) => answer.publicKey),
+  )
+
+/** Registers a passkey's answer to the registration options. An admin who was enrolling gets a full session from it. */
+export const addPasskey = (options: { readonly csrf: string; readonly credential: unknown }) =>
+  send("POST", "passkeys", { csrf: options.csrf, body: { credential: options.credential } }).pipe(Effect.flatMap(decode(Session)))
+
+export const removePasskey = (options: { readonly csrf: string; readonly id: string }) =>
+  send("DELETE", `passkeys/${options.id}`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(Security)))
+
 /** Sets the password with a one-time link's token, which also logs its person in. */
 export const setPassword = (body: { readonly token: string; readonly password: string }) =>
   send("POST", "password", { body }).pipe(Effect.flatMap(decode(Session)))
@@ -237,8 +307,8 @@ export const accounts = send("GET", "accounts").pipe(
   Effect.map((answer) => answer.accounts),
 )
 
-export const createAccount = (options: { readonly csrf: string; readonly email: string }) =>
-  send("POST", "accounts", { csrf: options.csrf, body: { email: options.email } }).pipe(Effect.flatMap(decode(AccountWithLink)))
+export const createAccount = (options: { readonly csrf: string; readonly email: string; readonly role: AccountEntry["role"] }) =>
+  send("POST", "accounts", { csrf: options.csrf, body: { email: options.email, role: options.role } }).pipe(Effect.flatMap(decode(AccountWithLink)))
 
 export const newLink = (options: { readonly csrf: string; readonly account: string }) =>
   send("POST", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(AccountWithLink)))

@@ -1,10 +1,11 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process"
+import { createHmac } from "node:crypto"
 import { access, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
-import { test as base } from "@playwright/test"
+import { type Page, test as base } from "@playwright/test"
 import * as Schema from "effect/Schema"
 
 // Seam 3: the fixture Site laid out as a webspace, as tests/Webspace.php does for seam 2, and served
@@ -49,6 +50,70 @@ export interface Site {
   readonly publishAsColleague: (page: string, changes: Readonly<Record<string, readonly [unknown, unknown]>>) => Promise<void>
   /** The rich text document `leporello richtext:from-markdown` makes from `markdown`, as the CLI prints it. */
   readonly fromMarkdown: (markdown: string) => Promise<string>
+  /** The next TOTP code the Site takes from Anna's authenticator app, or from the app that holds `secret`. */
+  readonly code: (secret?: string) => Promise<string>
+  /** Types Anna's code where the login asks for it after her password. */
+  readonly secondFactor: (page: Page) => Promise<void>
+  /** An editor's account, created by Anna and with its password set, as the Konten screen and the link do it. */
+  readonly createEditor: (email: string, password: string) => Promise<void>
+}
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+
+/** RFC 6238 with SHA-1, 30-second steps and six digits, as authenticator apps compute it. */
+export const totp = (secret: string, step: number) => {
+  const bits = [...secret].map((char) => BASE32.indexOf(char).toString(2).padStart(5, "0")).join("")
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map((byte) => Number.parseInt(byte, 2)))
+  const counter = Buffer.alloc(8)
+  counter.writeBigUInt64BE(BigInt(step))
+  const hmac = createHmac("sha1", key).update(counter).digest()
+  const offset = (hmac.at(-1) ?? 0) & 0xf
+  return String((hmac.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0")
+}
+
+/**
+ * Hands out codes the Site takes: each of a step after the one used last, since a code works once,
+ * and within a step of now. A fourth login within one step waits for the next.
+ */
+const codes = () => {
+  const used = new Map<string, number>()
+  return async (secret: string) => {
+    const now = Math.floor(Date.now() / 30_000)
+    const step = Math.max(now - 1, (used.get(secret) ?? -Infinity) + 1)
+    if (step > now + 1) await new Promise((done) => setTimeout(done, (step - 1) * 30_000 - Date.now() + 200))
+    used.set(secret, step)
+    return totp(secret, step)
+  }
+}
+
+const SessionAnswer = Schema.fromJsonString(Schema.Struct({ csrf: Schema.String, stage: Schema.String }))
+const TotpAnswer = Schema.fromJsonString(Schema.Struct({ secret: Schema.String }))
+const LinkAnswer = Schema.fromJsonString(Schema.Struct({ link: Schema.Struct({ token: Schema.String }) }))
+
+/** A panel API client with one session, as the panel's own fetches carry it. */
+const apiClient = (url: string) => {
+  let session = { cookie: "", csrf: "" }
+  const call = async (method: string, route: string, body?: unknown) => {
+    const response = await fetch(`${url}/panel/api/${route}`, {
+      method,
+      headers: { "Content-Type": "application/json", Cookie: session.cookie, "X-Leporello-Csrf": session.csrf },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    })
+    const text = await response.text()
+    if (!response.ok) throw new Error(`${method} ${route} answered ${response.status}: ${text}`)
+    const cookie = response.headers.getSetCookie()[0]?.split(";")[0]
+    if (cookie !== undefined) session = { cookie, csrf: Schema.decodeUnknownSync(SessionAnswer)(text).csrf }
+    return text
+  }
+  return call
+}
+
+/** Anna logs in once through the API and sets up her authenticator app, as she would on her first login. */
+const enrolAnna = async (url: string) => {
+  const api = apiClient(url)
+  await api("POST", "login", { email: EMAIL, password: PASSWORD })
+  const { secret } = Schema.decodeUnknownSync(TotpAnswer)(await api("POST", "totp"))
+  return { api, secret }
 }
 
 const freePort = () =>
@@ -227,10 +292,12 @@ const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: 
   return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: address, LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
 }
 
-export const test = base.extend<{ outbound: boolean; site: Site }>({
+export const test = base.extend<{ outbound: boolean; enrolled: boolean; site: Site }>({
   /** Whether the Site may fetch OAuth client documents, from the stand-in. */
   outbound: [false, { option: true }],
-  site: async ({ outbound }, use) => {
+  /** Whether Anna, the admin, set up her authenticator app before the test. */
+  enrolled: [true, { option: true }],
+  site: async ({ outbound, enrolled }, use) => {
     const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
     const root = join(scratch, "site")
     const mailbox = join(scratch, "mailbox")
@@ -238,9 +305,28 @@ export const test = base.extend<{ outbound: boolean; site: Site }>({
     await layOut(root, smtp.port)
     const metadata = outbound ? await metadataHosts(root) : null
     const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env })
+    const url = `http://localhost:${port}`
+    const next = codes()
+    const anna = enrolled ? await enrolAnna(url) : null
+    if (anna !== null) await anna.api("POST", "totp/confirm", { code: await next(anna.secret) })
+    const code = (secret?: string) => {
+      const from = secret ?? anna?.secret
+      if (from === undefined) throw new Error("Anna has no authenticator app in this test.")
+      return next(from)
+    }
     try {
       await use({
-        url: `http://localhost:${port}`,
+        url,
+        code,
+        secondFactor: async (page) => {
+          await page.getByLabel("Code aus der Authenticator-App").fill(await code())
+          await page.getByRole("button", { name: "Bestätigen" }).click()
+        },
+        createEditor: async (email, password) => {
+          if (anna === null) throw new Error("Only an enrolled admin creates accounts.")
+          const { link } = Schema.decodeUnknownSync(LinkAnswer)(await anna.api("POST", "accounts", { email }))
+          await apiClient(url)("POST", "password", { token: link.token, password })
+        },
         root,
         read: (path) => readFile(join(root, path), "utf8"),
         check: async () => Schema.decodeUnknownSync(CheckOutput)(await leporello(root, ["check"])).content,
