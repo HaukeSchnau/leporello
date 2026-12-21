@@ -150,6 +150,18 @@ final readonly class ChangeSet
     }
 
     /**
+     * A Proposal: an Assistant's Change set, waiting for a person to accept it.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public static function proposed(string $id, int $format, string $author, string $createdAt, string $note, ?string $publishAt, ?string $revertAt, array $changes): self
+    {
+        $meta = array_filter(['createdAt' => $createdAt, 'publishAt' => $publishAt, 'revertAt' => $revertAt, 'note' => $note], is_string(...));
+
+        return new self($id, 'proposed', $format, $author, $meta, $changes);
+    }
+
+    /**
      * The Site's content format, which every new Change set carries.
      *
      * @param string $changes the Site's `content/.changes` folder
