@@ -203,6 +203,20 @@ final class MigrateTest extends TestCase
         self::assertSame([], array_values(array_diff(scandir($this->site . '/content/.changes/tmp') ?: [], ['.', '..'])));
     }
 
+    public function testAMigrationWithoutADownCannotBeReversedAndWritesNothing(): void
+    {
+        // Format 3 goes back to 2, but 2 has no way back to 1.
+        [$exitCode, $stdout] = $this->migrate('one-way-and-more');
+        self::assertSame(0, $exitCode, $stdout);
+        $before = $this->tree();
+
+        [$exitCode, $stdout] = $this->leporello(['migrate', '1'], $this->release('one-way-and-more'));
+
+        self::assertSame(1, $exitCode);
+        self::assertSame(['error' => 'The migration 0002-same-pages-for-good cannot be reversed.'], self::decode($stdout));
+        self::assertSame($before, $this->tree());
+    }
+
     public function testMigratingDownAfterALaterEditKeepsTheEdit(): void
     {
         $initial = $this->tree();
