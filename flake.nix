@@ -135,6 +135,12 @@
               }))
             ]
           );
+          # DeployTest's SFTP server runs as the build user, which has no PAM, so sshd must check a
+          # password itself. Nixpkgs' sshd leaves passwords to PAM, so this one is built without it.
+          sshd = pkgs.openssh.override {
+            withPAM = false;
+            linkOpenssl = false;
+          };
           # DoctorTest preloads this into PHP-FPM, so flock succeeds without excluding, as on a host
           # whose file system does not lock across web nodes.
           noFlock = pkgs.runCommandCC "leporello-noflock" { } ''
@@ -185,12 +191,16 @@
           phpunit-php86 = check "phpunit-php86" pkgs.php86 phpunit;
           # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP,
           # and the tests that show nginx, which ignores .htaccess. The wake-up tests fake the clock with libfaketime,
-          # and the doctor check's tests simulate broken hosts.
+          # the doctor check's tests simulate broken hosts, and the deploy tests upload over a real SFTP server.
           phpunit-apache = check "phpunit-apache" floor ''
             export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
             export LEPORELLO_TEST_NGINX=${pkgs.nginx}/bin/nginx
             export LEPORELLO_TEST_FAKETIME=${pkgs.libfaketime}/lib/libfaketimeMT.so.1
             export LEPORELLO_TEST_NOFLOCK=${noFlock}/lib/libnoflock.so
+            export LEPORELLO_TEST_SSHD=${sshd}/bin/sshd
+            export LEPORELLO_TEST_NSS_WRAPPER=${pkgs.nss_wrapper}/lib/libnss_wrapper.so
+            # A Deploy runs sftp, and names its release by the git commit.
+            export PATH=${sshd}/bin:${pkgs.git}/bin:$PATH
             # The sandbox has no zoneinfo, and without it glibc runs Apache in UTC whatever TZ says.
             export TZDIR=${pkgs.tzdata}/share/zoneinfo
             php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped

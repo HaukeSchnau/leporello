@@ -41,6 +41,8 @@ final class Front
         }
         // A browser revalidates every time, so a stale page never outlives a Publish or a deadline.
         header('Cache-Control: no-cache');
+        // A Deploy's health check reads which release answered.
+        header('X-Leporello-Release: ' . basename($release));
         foreach ($headers as $name => $value) {
             header("$name: $value");
         }

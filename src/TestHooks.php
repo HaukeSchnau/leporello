@@ -17,6 +17,8 @@ namespace Leporello;
  * - `LEPORELLO_TEST_PHPSTAN=skip`: `leporello check` reports no PHPStan problems without running PHPStan.
  * - `LEPORELLO_TEST_OUTBOUND_ADDRESS=<host:port>`: where every outbound HTTPS connection goes, whatever host it is for; TLS still verifies the host.
  * - `LEPORELLO_TEST_OUTBOUND_CA=<file>`: the certificate outbound HTTPS trusts, in place of the system's.
+ * - `LEPORELLO_TEST_SITE_ADDRESS=<host:port>`: where a Deploy reaches the Site, over plain HTTP with the Site's host
+ *   in `Host`, in place of HTTPS to the host.
  */
 final class TestHooks
 {
@@ -49,6 +51,11 @@ final class TestHooks
     public static function outboundCa(): ?string
     {
         return getenv('LEPORELLO_TEST_OUTBOUND_CA') ?: null;
+    }
+
+    public static function siteAddress(): ?string
+    {
+        return getenv('LEPORELLO_TEST_SITE_ADDRESS') ?: null;
     }
 
     public static function skipsPhpstan(): bool

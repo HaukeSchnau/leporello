@@ -16,6 +16,9 @@ use Leporello\Changes\Publish;
 use Leporello\Changes\Redact;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Deploy\Deploy;
+use Leporello\Deploy\DeployError;
+use Leporello\Deploy\Sftp;
 use Leporello\Design\Design;
 use Leporello\Mcp\Markdown;
 use Leporello\Media\ImagePipeline;
@@ -73,6 +76,12 @@ final class Cli
                          every snapshot token, with when it was last used
           snapshot-token:revoke <sn_id>
                          revoke a snapshot token for good
+          deploy <sftp-url>
+                         build, render every Page, upload the release to the webspace at
+                         sftp://user@host/path and switch to it; reads the credentials from the files
+                         LEPORELLO_SFTP_KEY_FILE or LEPORELLO_SFTP_PASSWORD_FILE and
+                         LEPORELLO_SFTP_KNOWN_HOSTS_FILE name, and on the first Deploy
+                         LEPORELLO_ADMIN_EMAIL and LEPORELLO_ADMIN_PASSWORD_FILE
           pull <url>     replace this repository's Content and media records with the Site's at <url>;
                          reads LEPORELLO_SNAPSHOT_TOKEN
           setup:secret   mint the one-time secret that creates the first admin
@@ -105,6 +114,7 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:create' => self::createSnapshotToken($site, $arguments[1]),
                 $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'deploy' => self::deploy($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
@@ -121,7 +131,7 @@ final class Cli
             fwrite($stderr, ($e->getMessage() === '' ? '' : $e->getMessage() . "\n") . self::USAGE);
 
             return 2;
-        } catch (ContentError | SchemaError | AccountError | \JsonException $e) {
+        } catch (ContentError | SchemaError | AccountError | DeployError | \JsonException $e) {
             fwrite($stdout, Json::encode(['error' => $e->getMessage()]));
 
             return 1;
@@ -340,6 +350,75 @@ final class Cli
         }
 
         return [0, ['doc' => Markdown::toDocument($markdown)]];
+    }
+
+    /**
+     * Builds the release from the repository as CI checked it out and installed it, renders every
+     * Page, and deploys it over SFTP. Nothing reaches the webspace unless the build and the render pass.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function deploy(SiteFiles $site, string $url): array
+    {
+        if ($site->webspace !== null) {
+            throw new DeployError('deploy runs in the Site\'s repository, not on a webspace.');
+        }
+        self::requireReleaseVendor($site->code);
+        [$exitCode, $built] = self::build($site);
+        if ($exitCode !== 0) {
+            return [$exitCode, $built];
+        }
+        $render = Check::render($site);
+        if ($render !== []) {
+            return [1, ['error' => count($render) === 1 ? 'A Page does not render.' : count($render) . ' Pages do not render.', 'render' => $render]];
+        }
+        $id = gmdate('Ymd-His') . '-' . self::commit($site->code);
+
+        $scratch = sys_get_temp_dir() . '/leporello-deploy-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            return [0, (new Deploy($site, Sftp::open($url, $scratch), dirname(__DIR__), $scratch))($id)];
+        } finally {
+            self::removeTree($scratch);
+        }
+    }
+
+    /** Refuses a `vendor/` that is not what `composer install --no-dev --classmap-authoritative` leaves. */
+    private static function requireReleaseVendor(string $code): void
+    {
+        $installed = @include "$code/vendor/composer/installed.php";
+        $root = is_array($installed) ? $installed['root'] ?? null : null;
+        $versions = is_array($installed) ? $installed['versions'] ?? null : null;
+        $real = @file_get_contents("$code/vendor/composer/autoload_real.php");
+        if (!is_array($root) || ($root['dev'] ?? true) !== false || !is_array($versions) || !isset($versions['leporello/cms'])
+            || !is_string($real) || !str_contains($real, 'setClassMapAuthoritative(true)')) {
+            throw new DeployError('A release ships vendor/ as composer install --no-dev --classmap-authoritative leaves it, with leporello/cms in it. Run that first.');
+        }
+    }
+
+    /** The short commit the repository has checked out, which names the release with the time. */
+    private static function commit(string $code): string
+    {
+        $process = proc_open(['git', 'rev-parse', '--verify', 'HEAD'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $code);
+        $commit = is_resource($process) ? trim((string) stream_get_contents($pipes[1])) : '';
+        if (!is_resource($process) || proc_close($process) !== 0 || preg_match('/\A[0-9a-f]{40,64}\z/', $commit) !== 1) {
+            throw new DeployError('deploy names the release by the commit, so it runs in the Site\'s git repository with a commit checked out.');
+        }
+
+        return substr($commit, 0, 7);
+    }
+
+    private static function removeTree(string $path): void
+    {
+        if (is_link($path) || !is_dir($path)) {
+            @unlink($path);
+
+            return;
+        }
+        foreach (array_diff(scandir($path) ?: [], ['.', '..']) as $entry) {
+            self::removeTree("$path/$entry");
+        }
+        rmdir($path);
     }
 
     /** @return array{int, array<string, mixed>} */

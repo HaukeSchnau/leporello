@@ -10,6 +10,10 @@ use Leporello\SiteFiles;
  * The Site's CSS bundle and the fonts and images it names, under `/assets/`, from the `build/assets/`
  * that CI built into the live release. Only a name from one strict pattern reaches the disk: a
  * stem, the hash of the bytes and an extension the build writes.
+ *
+ * On a webspace, a name the live release lacks comes from a release a Deploy kept. A page rendered
+ * just before a switch, from the cache or still in a visitor's browser, links the release before's
+ * stylesheet, and the name's hash says the bytes are the same whichever release has them.
  */
 final readonly class SiteAssets
 {
@@ -26,11 +30,17 @@ final readonly class SiteAssets
         'webp' => 'image/webp',
     ];
 
-    private function __construct(private string $folder) {}
+    /** @param list<string> $folders where to look, the live release's first */
+    private function __construct(private array $folders) {}
 
     public static function of(SiteFiles $site): self
     {
-        return new self("$site->code/build/assets");
+        $kept = $site->webspace === null ? [] : glob("$site->webspace/releases/*/build/assets", GLOB_ONLYDIR | GLOB_NOSORT);
+        // A folder whose upload has not finished may hold a file cut short.
+        $kept = array_filter($kept ?: [], static fn (string $folder): bool => !str_contains($folder, '.part/'));
+        rsort($kept, SORT_STRING);
+
+        return new self(array_values(array_unique(["$site->code/build/assets", ...$kept])));
     }
 
     /**
@@ -43,7 +53,12 @@ final readonly class SiteAssets
         if (preg_match("~\\A/assets/([A-Za-z0-9_-]+\\.[0-9a-f]{16}\\.($types))\\z~", $path, $match) !== 1) {
             return self::missing();
         }
-        $bytes = @file_get_contents("$this->folder/$match[1]");
+        $bytes = false;
+        foreach ($this->folders as $folder) {
+            if (($bytes = @file_get_contents("$folder/$match[1]")) !== false) {
+                break;
+            }
+        }
 
         return $bytes === false ? self::missing() : [200, $bytes, [
             'Content-Type' => self::TYPES[$match[2]],
