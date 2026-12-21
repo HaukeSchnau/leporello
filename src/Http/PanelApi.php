@@ -20,6 +20,7 @@ use Leporello\Mail\Message;
 use Leporello\Media\Library;
 use Leporello\OAuth\Grants;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\Kit;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
 use Leporello\Users\AccountEntry;
@@ -1041,6 +1042,22 @@ final readonly class PanelApi
     }
 
     /**
+     * The Kit preview at `/panel/kit/`, for people who are logged in. It shows sample Content, so it
+     * stays out of search engines and every cache.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function kit(Request $request): array
+    {
+        $private = ['X-Robots-Tag' => 'noindex', 'Cache-Control' => 'private, no-store'];
+        if ($this->session($request) === null) {
+            return [401, "<!doctype html>\n<html lang=\"de\">\n<meta charset=\"utf-8\">\n<meta name=\"robots\" content=\"noindex\">\n<title>Bitte melde dich an</title>\n<h1>Bitte melde dich an</h1>\n<p>Das Kit siehst du, wenn du im Panel angemeldet bist. <a href=\"/panel/\">Zum Panel</a></p>\n</html>\n", $private];
+        }
+
+        return [200, (new Kit($this->site))->html(), $private];
+    }
+
+    /**
      * Runs $then for the request's session, after checking the CSRF token when $write.
      *
      * @param \Closure(Account, Session, string): array{int, string, array<string, string>} $then
@@ -1048,17 +1065,26 @@ final readonly class PanelApi
      */
     private function withSession(Request $request, bool $write, \Closure $then): array
     {
-        $id = $request->cookie(self::COOKIE);
-        $session = Sessions::of($this->site)->find($id);
-        $account = $session === null ? null : Accounts::of($this->site)->find($session->accountId);
-        if ($session === null || $account === null) {
+        $found = $this->session($request);
+        if ($found === null) {
             return self::json(401, ['error' => 'Du bist nicht angemeldet.']);
         }
+        [$account, $session, $id] = $found;
         if ($write && !$session->allowsWrite($request->header('X-Leporello-Csrf'))) {
             return self::json(403, ['error' => 'Das CSRF-Token fehlt oder stimmt nicht.']);
         }
 
         return $then($account, $session, $id);
+    }
+
+    /** @return array{Account, Session, string}|null the account and session of the request's cookie, and the session's ID */
+    private function session(Request $request): ?array
+    {
+        $id = $request->cookie(self::COOKIE);
+        $session = Sessions::of($this->site)->find($id);
+        $account = $session === null ? null : Accounts::of($this->site)->find($session->accountId);
+
+        return $session === null || $account === null ? null : [$account, $session, $id];
     }
 
     /** @return array{account: array{id: string, email: string, role: string}, csrf: string, expiresAt: string} */

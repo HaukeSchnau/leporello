@@ -123,6 +123,12 @@ final class Site
         return self::named($this->kit, $name) ?? throw new SchemaError("The Kit has no Section type $name.");
     }
 
+    /** @return list<SectionType> the Kit, in its order */
+    public function sectionTypes(): array
+    {
+        return $this->kit;
+    }
+
     public function hasSectionType(string $name): bool
     {
         return self::named($this->kit, $name) !== null;

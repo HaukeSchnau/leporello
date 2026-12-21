@@ -105,6 +105,16 @@ final class SectionType
     }
 
     /**
+     * What is wrong with the Field values of this type's sample Content, each at its Field's path.
+     *
+     * @return list<Problem>
+     */
+    public function sampleProblems(mixed $fields, Site $site): array
+    {
+        return $this->fields->problems($fields, '', $site, "the Section type $this->name");
+    }
+
+    /**
      * What breaks the Schema's rules in this Section type.
      *
      * @return list<SchemaProblem>

@@ -1,0 +1,98 @@
+{
+    "titel": "Häufige Fragen",
+    "fragen": [
+        {
+            "id": "it_01MAC74TRFBNHCF7ACMZAGQSQ0",
+            "fields": {
+                "frage": "Kann ich Brot vorbestellen?",
+                "antwort": {
+                    "type": "doc",
+                    "content": [
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "Ja. Bestell bis 18 Uhr am Vortag, dann legen wir dein Brot am nächsten Morgen zurück."
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "it_01MAC74TRF8BYV7CA1PVEGC0R4",
+            "fields": {
+                "frage": "Habt ihr Brot ohne Weizen?",
+                "antwort": {
+                    "type": "doc",
+                    "content": [
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "Unser Dinkelvollkorn und das Roggenbrot backen wir ohne Weizen. Frag uns gern, wir sagen dir genau, was drin ist."
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "it_01MAC74TRF0QX3T477QE03639F",
+            "fields": {
+                "frage": "Backt ihr auch für Feiern?",
+                "antwort": {
+                    "type": "doc",
+                    "content": [
+                        {
+                            "type": "paragraph",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "Ja, für Feiern backen wir:"
+                                }
+                            ]
+                        },
+                        {
+                            "type": "bulletList",
+                            "content": [
+                                {
+                                    "type": "listItem",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Butterkuchen vom Blech"
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                },
+                                {
+                                    "type": "listItem",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Brotkränze ab zehn Personen"
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                }
+            }
+        }
+    ]
+}

@@ -1,0 +1,76 @@
+/* Fragen und Antworten. Variants: liste, spalten. */
+.faq {
+	container-type: inline-size;
+}
+
+.faq .faq-inner {
+	display: grid;
+	gap: var(--space-5);
+	max-width: var(--text-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter);
+}
+
+.faq .faq-titel {
+	font-size: var(--text-h2);
+}
+
+.faq .faq-frage {
+	border-bottom: 1px solid var(--line);
+}
+
+.faq summary {
+	display: flex;
+	justify-content: space-between;
+	gap: var(--space-4);
+	padding: var(--space-4) 0;
+	font-weight: 600;
+	cursor: pointer;
+	list-style: none;
+}
+
+.faq summary::-webkit-details-marker {
+	display: none;
+}
+
+.faq summary::after {
+	content: "+";
+	color: var(--accent);
+	font-size: var(--text-lg);
+	line-height: 1;
+}
+
+.faq .faq-frage[open] summary::after {
+	content: "–";
+}
+
+.faq .faq-antwort {
+	padding-bottom: var(--space-4);
+	color: var(--muted);
+}
+
+.faq .faq-antwort > * + * {
+	margin-top: var(--space-3);
+}
+
+.faq .faq-antwort ul {
+	padding-left: 1.25em;
+}
+
+/* liste: one column under the heading */
+.faq[data-variant="liste"] .faq-liste {
+	border-top: 1px solid var(--line);
+}
+
+/* spalten: heading on the left, questions on the right once there is room */
+.faq[data-variant="spalten"] .faq-inner {
+	max-width: var(--content-max);
+}
+
+@container (min-width: 44rem) {
+	.faq[data-variant="spalten"] .faq-inner {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
+		align-items: start;
+		column-gap: var(--space-7);
+	}
+}

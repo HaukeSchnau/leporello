@@ -1,0 +1,242 @@
+{
+    "format": 1,
+    "id": "pg_01MAC74CGMC8CQ4X2HYD3WR07T",
+    "template": "home",
+    "status": "listed",
+    "fields": {
+        "title": "Backstube Möwe",
+        "inhalt": [
+            {
+                "id": "se_01MAC74CGMYGMCGGXXPRSWMTQF",
+                "type": "hero",
+                "variant": "geteilt",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Brot wie früher, frisch vom Hafen",
+                    "text": "Sauerteig, Steinofen und Zeit.\nJeden Morgen ab sieben Uhr.",
+                    "bild": "md_01MAC74429WBEPBJ7T7Z6N2BE8",
+                    "knopf": "Zum Brotbackkurs",
+                    "ziel": "pg_01MAC74CGM9KQD1MBMR9VNNMZP"
+                }
+            },
+            {
+                "id": "se_01MAC74CGM9EDGDE6JMH6SS673",
+                "type": "text",
+                "variant": "normal",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Unsere Backstube",
+                    "text": {
+                        "type": "doc",
+                        "content": [
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Seit drei Generationen backen wir in der Hafenstraße. Jeden Morgen um vier Uhr gehen die ersten Laibe in den Steinofen, und um sieben liegen sie warm in der Auslage."
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "heading",
+                                "attrs": {
+                                    "level": 2
+                                },
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Was uns ausmacht"
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "bulletList",
+                                "content": [
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "marks": [
+                                                            {
+                                                                "type": "bold"
+                                                            }
+                                                        ],
+                                                        "text": "Sauerteig"
+                                                    },
+                                                    {
+                                                        "type": "text",
+                                                        "text": " mit langer Führung, ohne Backmischungen"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "text": "Mehl von der "
+                                                    },
+                                                    {
+                                                        "type": "text",
+                                                        "marks": [
+                                                            {
+                                                                "type": "italic"
+                                                            }
+                                                        ],
+                                                        "text": "Mühle Lüdersen"
+                                                    },
+                                                    {
+                                                        "type": "text",
+                                                        "text": " aus der Nachbarschaft"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "text": "Kuchen nach den Rezepten unserer Großmutter"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "id": "se_01MAC74CGMRYM7XDN5KW6SFB5Y",
+                "type": "bild",
+                "variant": "breit",
+                "tone": "dunkel",
+                "fields": {
+                    "bild": "md_01MAC74487N53Q7VX7D9N8EQAM",
+                    "unterschrift": "Frisch aus dem Steinofen, kurz nach sieben."
+                }
+            },
+            {
+                "id": "se_01MAC74CGM12D95D3B31HDEE17",
+                "type": "faq",
+                "variant": "liste",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Gut zu wissen",
+                    "fragen": [
+                        {
+                            "id": "it_01MAC74TRFBKH7GJRF5V4MXBVW",
+                            "fields": {
+                                "frage": "Kann ich Brot vorbestellen?",
+                                "antwort": {
+                                    "type": "doc",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Ja. Bestell bis 18 Uhr am Vortag, dann legen wir dein Brot am nächsten Morgen zurück."
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                        {
+                            "id": "it_01MAC74TRFHA0DK7JXEQP785TC",
+                            "fields": {
+                                "frage": "Habt ihr Brot ohne Weizen?",
+                                "antwort": {
+                                    "type": "doc",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Unser Dinkelvollkorn und das Roggenbrot backen wir ohne Weizen. Frag uns gern, wir sagen dir genau, was drin ist."
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                        {
+                            "id": "it_01MAC74TRFE63ZHZMQVT6VXCYT",
+                            "fields": {
+                                "frage": "Backt ihr auch für Feiern?",
+                                "antwort": {
+                                    "type": "doc",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Ja, für Feiern backen wir:"
+                                                }
+                                            ]
+                                        },
+                                        {
+                                            "type": "bulletList",
+                                            "content": [
+                                                {
+                                                    "type": "listItem",
+                                                    "content": [
+                                                        {
+                                                            "type": "paragraph",
+                                                            "content": [
+                                                                {
+                                                                    "type": "text",
+                                                                    "text": "Butterkuchen vom Blech"
+                                                                }
+                                                            ]
+                                                        }
+                                                    ]
+                                                },
+                                                {
+                                                    "type": "listItem",
+                                                    "content": [
+                                                        {
+                                                            "type": "paragraph",
+                                                            "content": [
+                                                                {
+                                                                    "type": "text",
+                                                                    "text": "Brotkränze ab zehn Personen"
+                                                                }
+                                                            ]
+                                                        }
+                                                    ]
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+}

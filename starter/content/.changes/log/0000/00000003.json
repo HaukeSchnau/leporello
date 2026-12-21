@@ -1,0 +1,23 @@
+{
+    "seq": 3,
+    "id": "cs_01MAC74CGM0X7X3ARWZR76TDDD",
+    "format": 1,
+    "author": "system:cli",
+    "appliedAt": "2026-12-21T11:52:44Z",
+    "changes": [
+        {
+            "page": "md_01MAC74429WBEPBJ7T7Z6N2BE8",
+            "field": "alt",
+            "lang": "de",
+            "before": null,
+            "after": "Drei runde Brotlaibe auf einem Holzbrett"
+        },
+        {
+            "page": "md_01MAC74487N53Q7VX7D9N8EQAM",
+            "field": "alt",
+            "lang": "de",
+            "before": null,
+            "after": "Zwei lange Brotlaibe auf dem Backtisch"
+        }
+    ]
+}

@@ -94,13 +94,18 @@ final readonly class Renderer
             'menu' => $menu,
         ];
 
-        // `leporello build` writes the <link> to the hashed bundle; a Site without a design build has none.
-        $stylesheet = @file_get_contents("{$this->site->code}/build/stylesheet.html");
-
         return self::include($layout, $variables + [
             'body' => self::include($template, $variables),
-            'stylesheet' => is_string($stylesheet) ? $stylesheet : '',
+            'stylesheet' => self::stylesheet($this->site),
         ]);
+    }
+
+    /** The `<link>` to the hashed bundle that `leporello build` writes; a Site without a design build has none. */
+    public static function stylesheet(SiteFiles $site): string
+    {
+        $stylesheet = @file_get_contents("$site->code/build/stylesheet.html");
+
+        return is_string($stylesheet) ? $stylesheet : '';
     }
 
     /** @return array<mixed> the Schema dump, decoded to arrays as `leporello build` writes it */

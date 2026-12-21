@@ -9,6 +9,7 @@ use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\Media\Library;
 use Leporello\Media\Uses;
+use Leporello\Render\Kit;
 use Leporello\Render\Renderer;
 use Leporello\Render\SectionError;
 use Leporello\Render\UrlState;
@@ -16,9 +17,10 @@ use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
 
 /**
- * The Content part of `leporello check`: every invalid value on every Page, each named by its file
- * and Field path, so an agent can fix them all in one pass, every reference to a media file that is
- * not in the library, every URL two Pages share, and every Stale translation.
+ * The Content part of `leporello check`: every invalid value on every Page and in the Kit's sample
+ * Content, each named by its file and Field path, so an agent can fix them all in one pass, every
+ * reference to a media file that is not in the library, every URL two Pages share, and every Stale
+ * translation.
  *
  * @phpstan-type Problem array{file: string, page?: string, field?: string, lang?: string, message: string}
  * @phpstan-type Stale array{file: string, page: string, lang: string, field: string}
@@ -54,10 +56,34 @@ final readonly class Check
     }
 
     /**
-     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in.
-     * Each one that throws is named with its language when that is not the source language, and
-     * with the Section's path when a Section threw, and the message starts at the Site's file and
-     * line that failed.
+     * Every problem of the Kit preview's sample Content: a Section type without its sample file, and
+     * each value in one that its Field does not accept.
+     *
+     * @return list<Problem>
+     */
+    public static function samples(SiteFiles $site, Site $schema): array
+    {
+        $problems = [];
+        foreach ($schema->sectionTypes() as $type) {
+            $file = "site/sections/$type->name.sample.json";
+            $sample = Kit::sample($site->code, $type->name);
+            if (is_string($sample)) {
+                $problems[] = ['file' => $file, 'message' => $sample];
+                continue;
+            }
+            foreach ($type->sampleProblems($sample, $schema) as $problem) {
+                $problems[] = ['file' => $file] + $problem;
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, and
+     * the Kit preview. Each one that throws is named with its language when that is not the source
+     * language, and with the Section's path when a Section threw, and the message starts at the
+     * Site's file and line that failed.
      *
      * @return list<Problem>
      */
@@ -71,6 +97,10 @@ final readonly class Check
                 + ($e instanceof SectionError ? ['field' => $e->field] : [])
                 + ($lang === $source ? [] : ['lang' => $lang])
                 + ['message' => self::where($thrown, $site->code) . $thrown->getMessage()];
+        }
+        foreach ((new Kit($site))->failures() as [$type, $label, $e]) {
+            $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
+            $problems[] = ['file' => "site/sections/$type.sample.json", 'message' => "in the Kit preview as $label: " . self::where($thrown, $site->code) . $thrown->getMessage()];
         }
 
         return $problems;

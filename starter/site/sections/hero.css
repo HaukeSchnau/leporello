@@ -1,0 +1,120 @@
+/* Titelbild. Variants: geteilt, gross, schlicht. */
+.hero {
+	container-type: inline-size;
+}
+
+.hero .hero-inner {
+	display: grid;
+	gap: var(--space-5);
+	max-width: var(--content-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter);
+}
+
+.hero .hero-titel {
+	font-size: var(--text-display);
+}
+
+.hero .hero-untertitel {
+	max-width: 36ch;
+	margin-top: var(--space-3);
+	color: var(--muted);
+	font-size: var(--text-lg);
+}
+
+.hero .hero-knopf {
+	display: inline-block;
+	margin-top: var(--space-5);
+	padding: 0.7em 1.4em;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 600;
+	text-decoration: none;
+}
+
+.hero .hero-knopf:focus-visible {
+	outline: 3px solid var(--fg);
+}
+
+.hero .hero-bild {
+	margin: 0;
+}
+
+.hero .hero-bild img {
+	width: 100%;
+	aspect-ratio: 4 / 3;
+	object-fit: cover;
+	border-radius: var(--radius);
+}
+
+/* geteilt: text and photo side by side once there is room */
+@container (min-width: 44rem) {
+	.hero[data-variant="geteilt"] .hero-inner {
+		grid-template-columns: 1.05fr 1fr;
+		align-items: center;
+		gap: var(--space-7);
+	}
+}
+
+/* gross: the photo spans the Section; the text sits on a Tone panel, never on the photo */
+.hero[data-variant="gross"] .hero-inner {
+	max-width: none;
+	padding: 0 0 var(--space-section);
+	gap: 0;
+}
+
+.hero[data-variant="gross"] .hero-bild {
+	order: -1;
+}
+
+.hero[data-variant="gross"] .hero-bild img {
+	aspect-ratio: 16 / 9;
+	border-radius: 0;
+}
+
+.hero[data-variant="gross"] .hero-text {
+	position: relative;
+	margin: -3rem var(--gutter) 0;
+	padding: var(--space-5) var(--space-5) 0;
+	border-radius: var(--radius) var(--radius) 0 0;
+	background: var(--bg);
+}
+
+@container (min-width: 44rem) {
+	.hero[data-variant="gross"] .hero-inner {
+		padding: 0;
+	}
+
+	.hero[data-variant="gross"] :is(.hero-bild, .hero-text) {
+		grid-area: 1 / 1;
+	}
+
+	.hero[data-variant="gross"] .hero-bild img {
+		height: 100%;
+		min-height: 26rem;
+		aspect-ratio: 21 / 9;
+	}
+
+	.hero[data-variant="gross"] .hero-text {
+		align-self: end;
+		max-width: 34rem;
+		margin: 0 0 var(--gutter) var(--gutter);
+		padding: var(--space-6);
+		border-radius: var(--radius);
+	}
+}
+
+/* schlicht: centred text, no photo */
+.hero[data-variant="schlicht"] .hero-inner {
+	max-width: 44rem;
+	text-align: center;
+}
+
+.hero[data-variant="schlicht"] .hero-titel {
+	font-size: calc(var(--text-display) * 1.15);
+}
+
+.hero[data-variant="schlicht"] .hero-untertitel {
+	margin-inline: auto;
+}

@@ -1,0 +1,55 @@
+# Agent instructions
+
+This is a Leporello Site: Backstube Möwe, the starter every client Site begins from. Leporello is a flat-file PHP CMS. The Schema lives in code, Content lives in `content/` as one `page.json` per Page, and every edit to Content is a Change set.
+
+## The loop: `check`, then `build`
+
+Run both from this folder after `composer install`.
+
+1. Change the Schema, a template, a stylesheet or a sample.
+2. Run `vendor/bin/leporello check`. It builds the Schema dump and the typed template classes, runs PHPStan on `site/`, validates every Page and every sample against the Schema, renders every Page and the Kit preview, and reports drift. It prints JSON and exits 1 when any list holds a problem.
+3. Fix every problem it lists, then run it again. Each problem names its file, and its Field path or line.
+4. Run `vendor/bin/leporello build`. It writes `build/` and fails on any design problem, each with a `fix`.
+
+Both must pass with every list empty before you hand the work back. `stale` lists English texts that fell behind the German. They are work for the client and don't fail `check`.
+
+## Where things are
+
+| Path | What it holds |
+|---|---|
+| `site/schema.php` | The Schema: languages, Tones, the Kit of Section types, Templates |
+| `site/config.php` | Hosts (the first is the canonical origin), time zone, SMTP |
+| `site/layout.php` | The HTML around every Page. It gets `$page`, `$menu`, `$body` and `$stylesheet` |
+| `site/templates/<template>.php` | One per Template. It sees `$page`, `$dates` and `$menu` |
+| `site/sections/<type>.php` | One per Section type. It sees `$section` and `$dates`. Leporello writes the `<section>` around it |
+| `site/sections/<type>.css` | The Section type's styles |
+| `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview |
+| `site/theme.css` | Type, spacing and shape for the whole Site. No colours |
+| `assets/fonts/` | The self-hosted fonts and their licences |
+| `content/`, `media/` | Pages, the Change log and the media library |
+| `storage/`, `build/`, `public/` | Generated or private. Never commit them |
+
+## Rules
+
+- **Colours come only from the Tones** in `site/schema.php`, through `var(--bg)`, `var(--fg)`, `var(--muted)`, `var(--accent)`, `var(--on-accent)` and `var(--line)`. `build` refuses a colour literal and any Tone below WCAG AA.
+- **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
+- **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
+- **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library.
+- **Read the clock only through `$dates`,** so cached pages change when a date passes.
+- **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add images with `vendor/bin/leporello media:import <file>`.
+
+## Adding a Section type
+
+1. Declare it in `site/schema.php` with `SectionType::make()`, its Variants, its Tones and its Fields, and allow it in a sections Field.
+2. Write `site/sections/<type>.php`, `site/sections/<type>.css` with a rule for each Variant, and `site/sections/<type>.sample.json` with a value for each Field. Missing values are `null`, and list items need an `it_` ID.
+3. Run `check`, then `build`.
+
+## The Kit preview
+
+`/panel/kit/` shows every Section type in every Variant and Tone it accepts, filled from its sample. It needs a panel login and is never indexed. Take screenshots of it at 390 and 1440 px wide to review a design change.
+
+## Starting a client Site from this starter
+
+- Put the client's domain first in `hosts` in `site/config.php`, and their mailbox under `smtp`.
+- In `composer.json`, remove the `repositories` entry, which points at the Leporello checkout this starter lives in. Then require the released `leporello/cms`.
+- Replace the Tones, fonts, Content and media with the client's, and keep `check` and `build` passing.

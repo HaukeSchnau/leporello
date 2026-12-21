@@ -1,0 +1,52 @@
+/* Bild. Variants: breit, schmal. */
+.bild {
+	container-type: inline-size;
+}
+
+.bild .bild-inner {
+	display: grid;
+	gap: var(--space-3);
+	margin: 0 auto;
+	padding-block: var(--space-section);
+}
+
+.bild img {
+	width: 100%;
+	object-fit: cover;
+}
+
+.bild figcaption {
+	padding-inline: var(--gutter);
+	color: var(--muted);
+	font-size: var(--text-sm);
+}
+
+/* breit: edge to edge from the Section's top, the caption under it in the text column */
+.bild[data-variant="breit"] .bild-inner {
+	padding-top: 0;
+}
+
+.bild[data-variant="breit"] img {
+	aspect-ratio: 21 / 9;
+}
+
+.bild[data-variant="breit"] figcaption {
+	width: 100%;
+	max-width: var(--content-max);
+	margin-inline: auto;
+}
+
+/* schmal: as wide as the text, with rounded corners */
+.bild[data-variant="schmal"] .bild-inner {
+	max-width: var(--text-max);
+	padding-inline: var(--gutter);
+}
+
+.bild[data-variant="schmal"] img {
+	aspect-ratio: 3 / 2;
+	border-radius: var(--radius);
+}
+
+.bild[data-variant="schmal"] figcaption {
+	padding-inline: 0;
+}
