@@ -7,6 +7,7 @@ namespace Leporello\Render;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Schema\Site;
 
 /**
  * One render of one Page in one language: turns stored Field values into what a template prints,
@@ -17,12 +18,14 @@ final readonly class Values
 {
     /**
      * @param array<mixed> $dump the Schema dump, decoded to arrays
+     * @param Site $schema the Schema the dump comes from, which holds the custom Field types' render helpers
      * @param string $code the folder that holds `site/`
      * @param ?string $translation the language rendered when it is not the source language
      */
     public function __construct(
         private Links $links,
         private array $dump,
+        private Site $schema,
         private string $code,
         private Page $page,
         private ?string $translation,
@@ -65,10 +68,24 @@ final readonly class Values
             $type === 'select' && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
             $type === 'list' && ($value === null || is_array($value)) => $this->items(TemplateClasses::item($owner, $name), $path, $value ?? [], self::fields($field)),
             $type === 'sections' && ($value === null || is_array($value)) => $this->sections($path, $value ?? [], self::strings($field['allow'] ?? [])),
+            is_string($type) && $this->schema->hasFieldType($type) => $this->custom($type, $path, $value),
             !in_array($type, ['text', 'tel', 'email', 'time', 'richtext', 'link', 'image', 'number', 'toggle', 'select', 'list', 'sections'], true)
                 => throw new \LogicException('Rendering ' . (is_string($type) ? $type : get_debug_type($type)) . " Fields is not built yet ($path)."),
             default => throw new ContentError("$id $path: a $type Field cannot hold " . get_debug_type($value) . '.'),
         };
+    }
+
+    /** A custom Field's value, which prints through its Field type's render helper in the language being rendered. */
+    private function custom(string $type, string $path, mixed $value): Custom
+    {
+        $fieldType = $this->schema->fieldType($type);
+        $problems = $value === null ? [] : $fieldType->problems($value);
+        if ($problems !== []) {
+            throw new ContentError("{$this->page->id} $path: " . implode('; ', $problems) . '.');
+        }
+        $lang = $this->translation ?? $this->schema->sourceLanguage();
+
+        return new (TemplateClasses::custom($type))($this->page->id, $path, $value, static fn (): string => $fieldType->text($value, $lang));
     }
 
     /** @param class-string<\BackedEnum> $enum */

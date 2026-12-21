@@ -103,10 +103,8 @@ final readonly class Uses
     public static function inPage(Page $page): array
     {
         $uses = [];
-        foreach ($page->fields() as $name => $value) {
-            foreach (self::references($value, $name) as [$media, $field]) {
-                $uses[$media][] = ['page' => $page->id, 'field' => $field];
-            }
+        foreach (self::inFields((object) $page->fields()) as [$media, $field]) {
+            $uses[$media][] = ['page' => $page->id, 'field' => $field];
         }
         foreach ($page->translations() as $lang => $byPath) {
             foreach ($byPath instanceof \stdClass ? get_object_vars($byPath) : [] as $path => $translation) {
@@ -156,6 +154,21 @@ final readonly class Uses
         }
 
         return $byPage;
+    }
+
+    /**
+     * The media IDs that Field values reference, as a Page or a Section stores them, each with its Field path.
+     *
+     * @return list<array{string, string}>
+     */
+    public static function inFields(\stdClass $fields): array
+    {
+        $found = [];
+        foreach (get_object_vars($fields) as $name => $value) {
+            array_push($found, ...self::references($value, (string) $name));
+        }
+
+        return $found;
     }
 
     /**

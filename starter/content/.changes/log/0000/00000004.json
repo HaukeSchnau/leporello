@@ -1,0 +1,32 @@
+{
+    "seq": 4,
+    "id": "cs_01MACD7R8ESK8VDYF49ZQJG14P",
+    "format": 1,
+    "author": "system:cli",
+    "createdAt": "2026-12-21T13:39:12Z",
+    "appliedAt": "2026-12-21T13:39:12Z",
+    "changes": [
+        {
+            "page": "md_01MACD7NPFH6F71BGSNWCWX6F6",
+            "field": "$media",
+            "before": null,
+            "after": {
+                "format": 1,
+                "id": "md_01MACD7NPFH6F71BGSNWCWX6F6",
+                "file": {
+                    "name": "d6cadb546a65035b.jpg",
+                    "type": "image/jpeg",
+                    "size": 74075,
+                    "width": 1200,
+                    "height": 800
+                },
+                "fields": {
+                    "title": null,
+                    "alt": null,
+                    "caption": null,
+                    "credit": null
+                }
+            }
+        }
+    ]
+}

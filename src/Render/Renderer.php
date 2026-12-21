@@ -7,6 +7,7 @@ namespace Leporello\Render;
 use Leporello\Content\Page;
 use Leporello\ContentError;
 use Leporello\Media\Library;
+use Leporello\Schema\Site;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -31,7 +32,9 @@ final readonly class Renderer
         }
         [$page, $lang, $urls] = $found;
 
-        return $this->page($tree, $this->dump(), $page, $lang, $urls, $dates ?? $this->dates());
+        $schema = $this->site->schema();
+
+        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $urls, $dates ?? $this->dates());
     }
 
     /**
@@ -41,10 +44,9 @@ final readonly class Renderer
     public function preview(Page $page): string
     {
         $tree = $this->tree();
-        $dump = $this->dump();
-        $source = is_string($dump['sourceLanguage'] ?? null) ? $dump['sourceLanguage'] : '';
+        $schema = $this->site->schema();
 
-        return $this->page($tree, $dump, $page, $source, $tree->byId($page->id)[1] ?? [], $this->dates(), tagged: true);
+        return $this->page($tree, $schema, self::dump($schema), $page, $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), tagged: true);
     }
 
     /**
@@ -56,12 +58,13 @@ final readonly class Renderer
     public function failures(): array
     {
         $tree = $this->tree();
-        $dump = $this->dump();
+        $schema = $this->site->schema();
+        $dump = self::dump($schema);
         $failures = [];
         foreach ($tree->pages() as $at => [$page, $urls]) {
             foreach (array_keys($urls) as $lang) {
                 try {
-                    $this->page($tree, $dump, $page, $lang, $urls, $this->dates());
+                    $this->page($tree, $schema, $dump, $page, $lang, $urls, $this->dates());
                 } catch (\Throwable $e) {
                     $failures[] = [$at, $page, $lang, $e];
                 }
@@ -78,7 +81,7 @@ final readonly class Renderer
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      * @param array<string, string> $urls the Page's URL in each language it exists in
      */
-    private function page(UrlTree $tree, array $dump, Page $page, string $lang, array $urls, Dates $dates, bool $tagged = false): string
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, bool $tagged = false): string
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -87,7 +90,7 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $values = new Values(new Links($tree, $lang, Library::of($this->site)), $dump, $this->site->code, $page, $translation, $dates, $tagged);
+        $values = new Values(new Links($tree, $lang, Library::of($this->site)), $dump, $schema, $this->site->code, $page, $translation, $dates, $tagged);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);
@@ -123,9 +126,9 @@ final readonly class Renderer
     }
 
     /** @return array<mixed> the Schema dump, decoded to arrays as `leporello build` writes it */
-    private function dump(): array
+    public static function dump(Site $schema): array
     {
-        $dump = json_decode(json_encode($this->site->schema()->toDump(), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+        $dump = json_decode(json_encode($schema->toDump(), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
 
         return is_array($dump) ? $dump : [];
     }

@@ -79,13 +79,16 @@ export const totp = (secret: string, step: number) => {
 
 /**
  * Hands out codes the Site takes: each of a step after the one used last, since a code works once,
- * and within a step of now. A fourth login within one step waits for the next.
+ * and within a step of now. The step before counts only with 10 s of the current step left, since
+ * the Site stops taking its code when the current step ends. A login past those waits for the next.
  */
 const codes = () => {
   const used = new Map<string, number>()
   return async (secret: string) => {
-    const now = Math.floor(Date.now() / 30_000)
-    const step = Math.max(now - 1, (used.get(secret) ?? -Infinity) + 1)
+    const at = Date.now() / 30_000
+    const now = Math.floor(at)
+    const oldest = (now + 1 - at) * 30 > 10 ? now - 1 : now
+    const step = Math.max(oldest, (used.get(secret) ?? -Infinity) + 1)
     if (step > now + 1) await new Promise((done) => setTimeout(done, (step - 1) * 30_000 - Date.now() + 200))
     used.set(secret, step)
     return totp(secret, step)
@@ -226,17 +229,23 @@ const withArticle = async (root: string) => {
   await writeFile(join(root, "content/aktuelles/page.json"), `${JSON.stringify(page, null, 4)}\n`)
 }
 
-const layOut = async (root: string, smtpPort: number) => {
-  await cp(join(repo, "tests/fixtures/site"), root, { recursive: true })
+/** The Site a test runs against: the test fixture, or the starter Site every client Site begins from. */
+export type Fixture = "site" | "starter"
+
+const layOut = async (root: string, smtpPort: number, fixture: Fixture) => {
+  await cp(join(repo, fixture === "starter" ? "starter" : "tests/fixtures/site"), root, { recursive: true })
   await configure(root, smtpPort)
-  await withList(root)
-  await withArticle(root)
+  if (fixture === "site") {
+    await withList(root)
+    await withArticle(root)
+  }
   // A Deploy uploads the release with what `leporello build` wrote.
   await leporello(root, ["build"])
   const release = join(root, "releases/test")
   await mkdir(join(release, "vendor"), { recursive: true })
   await rename(join(root, "site"), join(release, "site"))
   await rename(join(root, "build"), join(release, "build"))
+  if (await exists(join(root, "assets"))) await rename(join(root, "assets"), join(release, "assets"))
   await cp(join(repo, "webspace/bootstrap.php"), join(release, "bootstrap.php"))
   await writeFile(join(release, "vendor/autoload.php"), `<?php\n\nreturn require ${JSON.stringify(join(repo, "vendor/autoload.php"))};\n`)
   await cp(join(repo, "webspace/index.php"), join(root, "index.php"))
@@ -248,10 +257,12 @@ const layOut = async (root: string, smtpPort: number) => {
   await leporello(root, ["smtp:password"], { LEPORELLO_SMTP_PASSWORD: MAILBOX_PASSWORD })
 }
 
-const serve = async (root: string, env: Record<string, string>, ini: Readonly<Record<string, string>>): Promise<{ server: ChildProcess; port: number }> => {
+// The starter Site shows photos, which Apache serves from media/ on a webspace; the router does that for PHP's server.
+const serve = async (root: string, env: Record<string, string>, fixture: Fixture, ini: Readonly<Record<string, string>>): Promise<{ server: ChildProcess; port: number }> => {
   const port = await freePort()
   const settings = Object.entries(ini).flatMap(([name, value]) => ["-d", `${name}=${value}`])
-  const server = spawn(php, [...settings, "-S", `127.0.0.1:${port}`, "-t", root, join(root, "index.php")], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
+  const router = fixture === "starter" ? join(repo, "tests/fixtures/hosts/webspace-router.php") : join(root, "index.php")
+  const server = spawn(php, [...settings, "-S", `127.0.0.1:${port}`, "-t", root, router], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
     const answered = await fetch(`http://127.0.0.1:${port}/`).then(
@@ -299,21 +310,22 @@ const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: 
   return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: address, LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
 }
 
-export const test = base.extend<{ outbound: boolean; enrolled: boolean; ini: Readonly<Record<string, string>>; site: Site }>({
+export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; ini: Readonly<Record<string, string>>; site: Site }>({
+  fixture: ["site", { option: true }],
   /** Whether the Site may fetch OAuth client documents, from the stand-in. */
   outbound: [false, { option: true }],
   /** Whether Anna, the admin, set up her authenticator app before the test. */
   enrolled: [true, { option: true }],
   /** PHP settings of the host, such as `memory_limit`. */
   ini: [{}, { option: true }],
-  site: async ({ outbound, enrolled, ini }, use) => {
+  site: async ({ fixture, outbound, enrolled, ini }, use) => {
     const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
     const root = join(scratch, "site")
     const mailbox = join(scratch, "mailbox")
     const smtp = await startMailbox(mailbox)
-    await layOut(root, smtp.port)
+    await layOut(root, smtp.port, fixture)
     const metadata = outbound ? await metadataHosts(root) : null
-    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env }, ini)
+    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env }, fixture, ini)
     const url = `http://localhost:${port}`
     const next = codes()
     const anna = enrolled ? await enrolAnna(url) : null

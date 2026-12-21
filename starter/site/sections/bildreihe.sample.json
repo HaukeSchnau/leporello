@@ -1,0 +1,23 @@
+{
+    "titel": "Frisch aus dem Ofen",
+    "bilder": [
+        {
+            "id": "it_01MACD8PK9QWS4QRKKJACBVN22",
+            "fields": {
+                "bild": "md_01MAC74429WBEPBJ7T7Z6N2BE8"
+            }
+        },
+        {
+            "id": "it_01MACD8PK9QJR47XRCACHVP1VP",
+            "fields": {
+                "bild": "md_01MACD7NPFH6F71BGSNWCWX6F6"
+            }
+        },
+        {
+            "id": "it_01MACD8PK9K0TX2X8TGCH924WS",
+            "fields": {
+                "bild": "md_01MACD7RTP5X43GGJZE37JBRTG"
+            }
+        }
+    ]
+}

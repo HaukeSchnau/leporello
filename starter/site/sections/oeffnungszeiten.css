@@ -1,0 +1,94 @@
+/* Öffnungszeiten. Variants: tabelle, kompakt. */
+.oeffnungszeiten {
+	container-type: inline-size;
+}
+
+.oeffnungszeiten .oeffnungszeiten-inner {
+	display: grid;
+	gap: var(--space-5);
+	max-width: var(--text-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter);
+}
+
+.oeffnungszeiten .oeffnungszeiten-titel {
+	font-size: var(--text-h2);
+}
+
+.oeffnungszeiten .oeffnungszeiten-zeiten {
+	display: grid;
+	margin: 0;
+}
+
+.oeffnungszeiten .oeffnungszeiten-zeile {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: var(--space-2) var(--space-5);
+}
+
+.oeffnungszeiten dd {
+	margin: 0;
+	font-variant-numeric: tabular-nums;
+}
+
+.oeffnungszeiten .oeffnungszeiten-hinweis {
+	color: var(--muted);
+}
+
+.oeffnungszeiten .oeffnungszeiten-sonder {
+	display: grid;
+	gap: var(--space-3);
+	margin: 0;
+	padding: var(--space-4) var(--space-5);
+	border-left: 4px solid var(--accent);
+	list-style: none;
+}
+
+.oeffnungszeiten .oeffnungszeiten-sonder li {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--space-3);
+}
+
+.oeffnungszeiten .oeffnungszeiten-sonder span {
+	color: var(--muted);
+}
+
+/* tabelle: one row per day, ruled like a timetable */
+.oeffnungszeiten[data-variant="tabelle"] .oeffnungszeiten-zeile {
+	padding: var(--space-3) 0;
+	border-bottom: 1px solid var(--line);
+}
+
+.oeffnungszeiten[data-variant="tabelle"] dt {
+	font-weight: 600;
+}
+
+/* kompakt: the times as a short block beside the heading once there is room */
+.oeffnungszeiten[data-variant="kompakt"] .oeffnungszeiten-inner {
+	max-width: var(--content-max);
+}
+
+.oeffnungszeiten[data-variant="kompakt"] .oeffnungszeiten-zeiten {
+	gap: var(--space-2);
+}
+
+.oeffnungszeiten[data-variant="kompakt"] .oeffnungszeiten-zeile {
+	justify-content: start;
+}
+
+.oeffnungszeiten[data-variant="kompakt"] dt::after {
+	content: ":";
+}
+
+@container (min-width: 44rem) {
+	.oeffnungszeiten[data-variant="kompakt"] .oeffnungszeiten-inner {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+		column-gap: var(--space-7);
+	}
+
+	.oeffnungszeiten[data-variant="kompakt"] .oeffnungszeiten-titel {
+		grid-row: span 3;
+	}
+}

@@ -23,6 +23,22 @@ final class TemplateTypesTest extends TestCase
 
         PHP;
 
+    /** A custom Field type's value: its class types the properties its shape declares. */
+    private const string CUSTOM_TYPO = <<<'PHP'
+        <?php /** @var \Site\AngebotPage $page */ ?>
+        <p><?= $page->gilt->bsi ?></p>
+        <p><?= strlen($page->gilt->von) ?></p>
+
+        PHP;
+
+    private const string CUSTOM_CORRECT = <<<'PHP'
+        <?php /** @var \Site\AngebotPage $page */ /** @var \Leporello\Render\Dates $dates */ ?>
+        <?php if ($page->gilt->bis !== null && !$dates->hasPassed("{$page->gilt->bis}T24:00")): ?>
+          <p data-field="<?= $page->gilt->field ?>"><?= $page->gilt ?></p>
+        <?php endif ?>
+
+        PHP;
+
     /** The same reads, written correctly, each in the template of the Page it reads. */
     private const string CORRECT = <<<'PHP'
         <?php /** @var \Site\TerminPage $page */ ?>
@@ -46,6 +62,7 @@ final class TemplateTypesTest extends TestCase
     public function testCheckReportsEachPlantedTemplateMistakeWithFileAndLine(): void
     {
         file_put_contents("$this->site/site/templates/termin.php", self::TYPOS);
+        file_put_contents("$this->site/site/templates/angebot.php", self::CUSTOM_TYPO);
 
         [$exitCode, $stdout, $stderr] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
@@ -62,6 +79,8 @@ final class TemplateTypesTest extends TestCase
         }
         self::assertContains('site/templates/termin.php:2: Access to an undefined property Site\TerminPage::$strat.', $found);
         self::assertContains('site/templates/termin.php:3: Cannot call method label() on Site\TerminPageKategorieOption|null.', $found);
+        self::assertContains('site/templates/angebot.php:2: Access to an undefined property Site\\ZeitraumValue::$bsi.', $found);
+        self::assertContains('site/templates/angebot.php:3: Parameter #1 $string of function strlen expects string, string|null given.', $found);
         self::assertContains('site/templates/termin.php:6: Strict comparison using === between Site\Tone::Hell and Site\Tone::Dunkel will always evaluate to false.', $found);
     }
 
@@ -69,6 +88,7 @@ final class TemplateTypesTest extends TestCase
     {
         file_put_contents("$this->site/site/templates/termin.php", self::CORRECT);
         file_put_contents("$this->site/site/templates/abschnitte.php", self::CORRECT_SECTIONS);
+        file_put_contents("$this->site/site/templates/angebot.php", self::CUSTOM_CORRECT);
 
         [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
