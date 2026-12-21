@@ -328,7 +328,13 @@ export const setDisabled = (options: { readonly csrf: string; readonly account: 
     Effect.map((answer) => answer.account),
   )
 
-export const schema = send("GET", "schema").pipe(Effect.flatMap(decode(Dump.Shape)))
+const Editors = Schema.Struct({ editors: Schema.Record(Schema.String, Schema.String) })
+
+/** The Schema dump, with the Site's editor modules for its custom Field types. */
+export const schema = Effect.all(
+  [send("GET", "schema").pipe(Effect.flatMap(decode(Dump.Shape))), send("GET", "editors").pipe(Effect.flatMap(decode(Editors)))],
+  { concurrency: 2 },
+).pipe(Effect.map(([dump, { editors }]) => Dump.resolve(dump, editors)))
 
 export const pages = send("GET", "pages").pipe(Effect.flatMap(decode(Pages)))
 
