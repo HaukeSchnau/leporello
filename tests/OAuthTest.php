@@ -274,6 +274,39 @@ final class OAuthTest extends TestCase
         self::assertSame(['error' => 'access_denied', 'state' => 'zustand-42', 'iss' => $this->base()], self::query($denied['headers']['location'], self::CLAUDE_CALLBACK));
     }
 
+    public function testAnAdminConsentsOnlyWithTheSecondFactor(): void
+    {
+        $unenrolled = $this->allow($this->authorization() + ['email' => self::EMAIL, 'password' => self::PASSWORD]);
+        self::assertSame(403, $unenrolled['status'], $unenrolled['body']);
+        self::assertArrayNotHasKey('location', $unenrolled['headers']);
+        self::assertStringContainsString('Als Admin brauchst du einen zweiten Faktor.', $unenrolled['body']);
+
+        $this->logInAnna();
+        $password = $this->allow($this->authorization() + ['email' => self::EMAIL, 'password' => self::PASSWORD]);
+        self::assertSame(200, $password['status'], $password['body']);
+        self::assertArrayNotHasKey('location', $password['headers'], 'The password alone sends no code back.');
+        self::assertStringContainsString('Code aus der Authenticator-App', $password['body']);
+        self::assertStringNotContainsString(self::PASSWORD, $password['body'], 'The second step carries the login, never the password.');
+        $login = self::loginOf($password['body']);
+        $panel = $this->request('GET', '/panel/api/pages', ['Cookie' => "leporello_session=$login"]);
+        self::assertSame(403, $panel['status'], 'The half-done login opens nothing in the panel either.');
+
+        foreach (['' => 'no code', self::totp($this->totpSecrets[self::EMAIL], intdiv(time(), 30) + 5) => 'a wrong code'] as $code => $what) {
+            $refused = $this->allow($this->authorization() + ['login' => $login, 'code' => (string) $code]);
+            self::assertSame(401, $refused['status'], "$what: {$refused['body']}");
+            self::assertArrayNotHasKey('location', $refused['headers'], $what);
+            self::assertStringContainsString('Der Code stimmt nicht.', $refused['body'], $what);
+        }
+        $forged = $this->allow($this->authorization() + ['login' => str_repeat('A', 43), 'code' => self::totp($this->totpSecrets[self::EMAIL], intdiv(time(), 30))]);
+        self::assertSame(401, $forged['status'], 'A login no first step started is no login.');
+
+        $allowed = $this->allow($this->authorization() + ['login' => $login, 'code' => $this->nextCode(self::EMAIL)]);
+        self::assertSame(302, $allowed['status'], $allowed['body']);
+        self::assertArrayHasKey('code', self::query($allowed['headers']['location'], self::CLAUDE_CALLBACK));
+        $again = $this->allow($this->authorization() + ['login' => $login, 'code' => self::totp($this->totpSecrets[self::EMAIL], intdiv(time(), 30) + 1)]);
+        self::assertSame(401, $again['status'], 'The second step works once.');
+    }
+
     /** @return iterable<string, array{array<string, string>, string}> */
     public static function badAuthorizations(): iterable
     {
@@ -316,13 +349,17 @@ final class OAuthTest extends TestCase
 
     public function testACodeWorksOnceAndOnlyWithItsVerifierClientAndRedirect(): void
     {
+        // An editor consents with the password alone, so five consents need no five TOTP codes.
+        $this->tokens();
+        $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $consent = fn (): string => $this->consent(email: 'ben@backstube-moewe.test', password: 'Roggen und Dinkel 42');
         foreach ([['code_verifier' => 'ein-anderer-verifier-der-auch-lang-genug-ist-012'], ['client_id' => self::CHATGPT], ['redirect_uri' => self::CHATGPT_CALLBACK], ['code' => 'erfunden']] as $change) {
-            $refused = $this->exchange($this->consent(), $change);
+            $refused = $this->exchange($consent(), $change);
             self::assertSame(400, $refused['status'], (string) json_encode($change));
             self::assertSame('invalid_grant', self::at(self::decode($refused['body']), 'error'));
         }
 
-        $code = $this->consent();
+        $code = $consent();
         $once = $this->exchange($code);
         $again = $this->exchange($code);
         self::assertSame([200, 400], [$once['status'], $again['status']]);
@@ -394,12 +431,41 @@ final class OAuthTest extends TestCase
     private function consent(array $change = [], string $email = self::EMAIL, string $password = self::PASSWORD): string
     {
         $request = $this->authorization($change);
-        $allowed = $this->request('POST', '/panel/oauth/authorize', ['Content-Type' => self::FORM], http_build_query($request + ['email' => $email, 'password' => $password, 'decision' => 'allow']));
+        $allowed = $this->allow($request + ['email' => $email, 'password' => $password]);
+        if ($allowed['status'] === 403 && $email === self::EMAIL && !isset($this->totpSecrets[$email])) {
+            // An admin enrolls a second factor in the panel before consenting to anything.
+            $this->logInAnna();
+            $allowed = $this->allow($request + ['email' => $email, 'password' => $password]);
+        }
+        if ($allowed['status'] === 200) {
+            $allowed = $this->allow($request + ['login' => self::loginOf($allowed['body']), 'code' => $this->nextCode($email)]);
+        }
         self::assertSame(302, $allowed['status'], $allowed['body']);
         $back = self::query($allowed['headers']['location'], $request['redirect_uri']);
         self::assertSame(['zustand-42', $this->base()], [$back['state'], $back['iss']]);
 
         return self::string($back['code']);
+    }
+
+    /**
+     * The consent form sent with "Erlauben".
+     *
+     * @param array<string, string> $fields
+     * @return array{status: int, headers: array<string, string>, body: string}
+     */
+    private function allow(array $fields): array
+    {
+        return $this->request('POST', '/panel/oauth/authorize', ['Content-Type' => self::FORM], http_build_query($fields + ['decision' => 'allow']));
+    }
+
+    /** The login the consent's second step carries in place of the password. */
+    private static function loginOf(string $page): string
+    {
+        if (preg_match('/name="login" value="([A-Za-z0-9_-]{43})"/', $page, $match) !== 1) {
+            self::fail("The page carries no login:\n$page");
+        }
+
+        return $match[1];
     }
 
     /**
@@ -458,9 +524,10 @@ final class OAuthTest extends TestCase
     /** @return list<array<mixed>> Anna's Assistant tokens as the panel lists them */
     private function tokens(): array
     {
-        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD])), self::EMAIL);
-        self::assertSame(200, $login['status'], $login['body']);
-        $this->anna = ['cookie' => explode(';', $login['headers']['set-cookie'])[0], 'csrf' => self::string(self::at(self::decode($login['body']), 'csrf'))];
+        // One login per test: each one spends a TOTP code, and only three fit in one 30-second step.
+        if (!isset($this->anna)) {
+            $this->logInAnna();
+        }
         $response = $this->panel('GET', "accounts/$this->accountId/tokens");
         self::assertSame(200, $response['status'], $response['body']);
         $tokens = [];
@@ -474,6 +541,12 @@ final class OAuthTest extends TestCase
 
     /** @var array{cookie: string, csrf: string} */
     private array $anna;
+
+    private function logInAnna(): void
+    {
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD])), self::EMAIL);
+        $this->anna = ['cookie' => explode(';', $login['headers']['set-cookie'])[0], 'csrf' => self::string(self::at(self::decode($login['body']), 'csrf'))];
+    }
 
     /**
      * @param array<string, string> $headers
