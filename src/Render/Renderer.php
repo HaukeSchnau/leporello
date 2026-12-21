@@ -59,7 +59,7 @@ final readonly class Renderer
 
     /**
      * The Page in $lang through its Template, then through `site/layout.php`, which gets the
-     * Template's HTML as `$body`.
+     * Template's HTML as `$body` and the design build's `<link>` as `$stylesheet`.
      *
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      * @param array<string, string> $urls the Page's URL in each language it exists in
@@ -94,7 +94,13 @@ final readonly class Renderer
             'menu' => $menu,
         ];
 
-        return self::include($layout, $variables + ['body' => self::include($template, $variables)]);
+        // `leporello build` writes the <link> to the hashed bundle; a Site without a design build has none.
+        $stylesheet = @file_get_contents("{$this->site->code}/build/stylesheet.html");
+
+        return self::include($layout, $variables + [
+            'body' => self::include($template, $variables),
+            'stylesheet' => is_string($stylesheet) ? $stylesheet : '',
+        ]);
     }
 
     /** @return array<mixed> the Schema dump, decoded to arrays as `leporello build` writes it */

@@ -1,0 +1,5 @@
+.oeffnungszeiten[data-variant="tabelle"] dl {
+	display: grid;
+	grid-template-columns: auto 1fr;
+	border-top: 1px solid var(--line);
+}

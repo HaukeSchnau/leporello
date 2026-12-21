@@ -1,0 +1,61 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Http;
+
+use Leporello\SiteFiles;
+
+/**
+ * The Site's CSS bundle and the fonts and images it names, under `/assets/`, from the `build/assets/`
+ * that CI built into the live release. Only a name from one strict pattern reaches the disk: a
+ * stem, the hash of the bytes and an extension the build writes.
+ */
+final readonly class SiteAssets
+{
+    public const string PREFIX = '/assets/';
+
+    /** Each file type the build writes into `build/assets/`, with the type it is served as. */
+    public const array TYPES = [
+        'css' => 'text/css; charset=utf-8',
+        'woff2' => 'font/woff2',
+        'woff' => 'font/woff',
+        'svg' => 'image/svg+xml',
+        'png' => 'image/png',
+        'jpg' => 'image/jpeg',
+        'webp' => 'image/webp',
+    ];
+
+    private function __construct(private string $folder) {}
+
+    public static function of(SiteFiles $site): self
+    {
+        return new self("$site->code/build/assets");
+    }
+
+    /**
+     * @param string $path the URL path, below `/assets/`
+     * @return array{int, string, array<string, string>} status, body and headers
+     */
+    public function answer(string $path): array
+    {
+        $types = implode('|', array_keys(self::TYPES));
+        if (preg_match("~\\A/assets/([A-Za-z0-9_-]+\\.[0-9a-f]{16}\\.($types))\\z~", $path, $match) !== 1) {
+            return self::missing();
+        }
+        $bytes = @file_get_contents("$this->folder/$match[1]");
+
+        return $bytes === false ? self::missing() : [200, $bytes, [
+            'Content-Type' => self::TYPES[$match[2]],
+            // The name holds a hash of the bytes, so a name never changes what it serves.
+            'Cache-Control' => 'public, max-age=31536000, immutable',
+            'X-Content-Type-Options' => 'nosniff',
+        ]];
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private static function missing(): array
+    {
+        return [404, "<!doctype html>\n<meta charset=\"utf-8\">\n<title>Not Found</title>\n<h1>Not Found</h1>\n", []];
+    }
+}
