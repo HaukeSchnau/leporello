@@ -19,6 +19,7 @@ export const EMAIL = "anna@backstube-moewe.test"
 export const PASSWORD = "Sauerteig seit 1987"
 export const KURS = "pg_01JFQ9BR0T0000000000000000"
 export const ABLAUF = ["it_01JFQ9AB1A0000000000000001", "it_01JFQ9AB1A0000000000000002"] as const
+export const ARTIKEL = "pg_01JFQ9NEWS0000000000000000"
 
 const MAILBOX_USER = "website@backstube-moewe.test"
 const MAILBOX_PASSWORD = "Postfach-Passwort 1"
@@ -38,6 +39,8 @@ export interface Site {
   readonly check: () => Promise<unknown>
   /** The mailbox's mails, oldest first, once there are `count` of them. */
   readonly mails: (count: number) => Promise<ReadonlyArray<Mail>>
+  /** The rich text document `leporello richtext:from-markdown` makes from `markdown`, as the CLI prints it. */
+  readonly fromMarkdown: (markdown: string) => Promise<string>
 }
 
 const freePort = () =>
@@ -109,6 +112,7 @@ const configure = async (root: string, smtpPort: number) => {
       .replace("'host' => 'smtp.backstube-moewe.test',\n        'port' => 587,", `'host' => '127.0.0.1',\n        'port' => ${smtpPort},`),
   )
 }
+const FromMarkdown = Schema.fromJsonString(Schema.Struct({ doc: Schema.Unknown }))
 
 // The fixture's Termin Template holds no list, so the panel's Site gives it one, and the Kurs Page two items.
 const withList = async (root: string) => {
@@ -130,10 +134,24 @@ const withList = async (root: string) => {
   await writeFile(kurs, `${JSON.stringify(page, null, 4)}\n`)
 }
 
+// An article whose rich text allows every node, mark and Embed of the fixture Schema.
+const withArticle = async (root: string) => {
+  await mkdir(join(root, "content/aktuelles"))
+  const page = {
+    format: 1,
+    id: ARTIKEL,
+    template: "artikel",
+    status: "listed",
+    fields: { title: "Neu in der Backstube", text: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Ab Montag frisch." }] }] } },
+  }
+  await writeFile(join(root, "content/aktuelles/page.json"), `${JSON.stringify(page, null, 4)}\n`)
+}
+
 const layOut = async (root: string, smtpPort: number) => {
   await cp(join(repo, "tests/fixtures/site"), root, { recursive: true })
   await configure(root, smtpPort)
   await withList(root)
+  await withArticle(root)
   // A Deploy uploads the release with what `leporello build` wrote.
   await leporello(root, ["build"])
   const release = join(root, "releases/test")
@@ -182,6 +200,11 @@ export const test = base.extend<{ site: Site }>({
         read: (path) => readFile(join(root, path), "utf8"),
         check: async () => Schema.decodeUnknownSync(CheckOutput)(await leporello(root, ["check"])).content,
         mails: (count) => readMails(mailbox, count),
+        fromMarkdown: async (markdown) => {
+          const file = join(root, "richtext.md")
+          await writeFile(file, markdown)
+          return JSON.stringify(Schema.decodeUnknownSync(FromMarkdown)(await leporello(root, ["richtext:from-markdown", file])).doc)
+        },
       })
     } finally {
       server.kill()
