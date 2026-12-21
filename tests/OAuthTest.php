@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class OAuthTest extends TestCase
 {
+    use Editors;
     use FirstAdmin;
     use ClientMetadataHosts {
         setUp as private setUpWebspace;
@@ -230,6 +231,35 @@ final class OAuthTest extends TestCase
         self::assertIsString($this->tokens()[0]['revokedAt']);
     }
 
+    public function testAPasswordChangeEndsTheConnectionsRefresh(): void
+    {
+        $tokens = $this->connect();
+        $this->tokens();
+
+        $changed = $this->panel('POST', 'password/change', ['Content-Type' => 'application/json'], (string) json_encode(['current' => self::PASSWORD, 'password' => 'Dinkelbrot am Morgen']));
+        self::assertSame(200, $changed['status'], $changed['body']);
+
+        $refresh = $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token'], 'client_id' => self::CLAUDE]);
+        self::assertSame(400, $refresh['status'], 'The connection was granted with the old password.');
+        self::assertSame('invalid_grant', self::at(self::decode($refresh['body']), 'error'));
+    }
+
+    public function testADisabledAccountsConnectionRefreshesOnlyOnceItIsEnabledAgain(): void
+    {
+        $this->tokens();
+        $ben = $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $tokens = $this->connect(email: 'ben@backstube-moewe.test', password: 'Roggen und Dinkel 42');
+        $refresh = ['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token'], 'client_id' => self::CLAUDE];
+
+        self::assertSame(200, $this->panel('POST', "accounts/$ben/disable")['status']);
+        $refused = $this->token($refresh);
+        self::assertSame(400, $refused['status'], $refused['body']);
+        self::assertSame('invalid_grant', self::at(self::decode($refused['body']), 'error'));
+
+        self::assertSame(200, $this->panel('POST', "accounts/$ben/enable")['status']);
+        self::assertSame(200, $this->token($refresh)['status'], 'Disabling blocks the connection; it does not spend the refresh token.');
+    }
+
     public function testAWrongPasswordOrADenialIssuesNoCode(): void
     {
         $wrong = $this->request('POST', '/panel/oauth/authorize', ['Content-Type' => self::FORM], http_build_query($this->authorization() + ['email' => self::EMAIL, 'password' => 'falsch', 'decision' => 'allow']));
@@ -340,11 +370,11 @@ final class OAuthTest extends TestCase
      * @param array<string, string> $change to the authorization request
      * @return array{access_token: string, refresh_token: string, token_type: string, expires_in: int, scope: string}
      */
-    private function connect(array $change = []): array
+    private function connect(array $change = [], string $email = self::EMAIL, string $password = self::PASSWORD): array
     {
         $request = $this->authorization($change);
         $response = $this->token([
-            'grant_type' => 'authorization_code', 'code' => $this->consent($change), 'client_id' => $request['client_id'],
+            'grant_type' => 'authorization_code', 'code' => $this->consent($change, $email, $password), 'client_id' => $request['client_id'],
             'redirect_uri' => $request['redirect_uri'], 'code_verifier' => self::VERIFIER, 'resource' => $this->base() . '/mcp',
         ]);
         self::assertSame(200, $response['status'], $response['body']);
@@ -360,10 +390,10 @@ final class OAuthTest extends TestCase
      * @param array<string, string> $change to the authorization request
      * @return string the code the authorize page sent back
      */
-    private function consent(array $change = []): string
+    private function consent(array $change = [], string $email = self::EMAIL, string $password = self::PASSWORD): string
     {
         $request = $this->authorization($change);
-        $allowed = $this->request('POST', '/panel/oauth/authorize', ['Content-Type' => self::FORM], http_build_query($request + ['email' => self::EMAIL, 'password' => self::PASSWORD, 'decision' => 'allow']));
+        $allowed = $this->request('POST', '/panel/oauth/authorize', ['Content-Type' => self::FORM], http_build_query($request + ['email' => $email, 'password' => $password, 'decision' => 'allow']));
         self::assertSame(302, $allowed['status'], $allowed['body']);
         $back = self::query($allowed['headers']['location'], $request['redirect_uri']);
         self::assertSame(['zustand-42', $this->base()], [$back['state'], $back['iss']]);
@@ -448,11 +478,11 @@ final class OAuthTest extends TestCase
      * @param array<string, string> $headers
      * @return array{status: int, headers: array<string, string>, body: string}
      */
-    private function panel(string $method, string $path, array $headers = []): array
+    private function panel(string $method, string $path, array $headers = [], string $body = ''): array
     {
         $headers = ['Cookie' => $this->anna['cookie'], ...($method === 'GET' ? [] : ['X-Leporello-Csrf' => $this->anna['csrf']]), ...$headers];
 
-        return $this->request($method, "/panel/api/$path", $headers);
+        return $this->request($method, "/panel/api/$path", $headers, $body);
     }
 
     /** Where the test server answers, as the Site names itself in its metadata. */

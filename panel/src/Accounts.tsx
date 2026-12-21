@@ -24,7 +24,7 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
   const { csrf } = session
 
   const run = useCallback(
-    async <A,>(effect: Effect.Effect<A, Api.Unauthorized | Api.Stale | Api.Invalid | Api.Refused | Api.Offline>, then: (value: A) => void) => {
+    async <A,>(effect: Effect.Effect<A, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline>, then: (value: A) => void) => {
       setBusy(true)
       const result = await Effect.runPromise(Effect.result(effect))
       setBusy(false)
@@ -39,6 +39,7 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
           return setProblem(result.failure.message)
         case "Api.Invalid":
         case "Api.Stale":
+        case "Api.Conflicted":
         case "Api.Offline":
           return setProblem("Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal.")
       }

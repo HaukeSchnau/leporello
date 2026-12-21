@@ -10,14 +10,26 @@ import type { Dump } from "./Dump.ts"
 export type Auth =
   | { readonly kind: "checking" }
   | { readonly kind: "out"; readonly message: string | null }
-  | { readonly kind: "in"; readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary> }
+  | {
+      readonly kind: "in"
+      readonly session: Api.Session
+      readonly dump: Dump.Shape
+      readonly pages: ReadonlyArray<Api.PageSummary>
+      /** The editor's drafts the server discarded lately, which the panel tells them about. */
+      readonly discarded: ReadonlyArray<Api.Discarded>
+    }
 
 export const authAtom = Atom.make<Auth>({ kind: "checking" }).pipe(Atom.keepAlive)
 
 const enter = (session: Api.Session) =>
-  Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(Effect.map(([dump, pages]) => ({ kind: "in", session, dump, pages }) as const))
+  Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(
+    Effect.map(([dump, { pages, discarded }]) => ({ kind: "in", session, dump, pages, discarded }) as const),
+  )
 
-const settle = async (registry: AtomRegistry.AtomRegistry, effect: Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Invalid | Api.Refused | Api.Offline>) => {
+const settle = async (
+  registry: AtomRegistry.AtomRegistry,
+  effect: Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline>,
+) => {
   const result = await Effect.runPromise(Effect.result(effect))
   if (Result.isSuccess(result)) return registry.set(authAtom, result.success)
   switch (result.failure._tag) {
@@ -27,6 +39,7 @@ const settle = async (registry: AtomRegistry.AtomRegistry, effect: Effect.Effect
     case "Api.Invalid":
       return registry.set(authAtom, { kind: "out", message: "Der Server hat die Anmeldung nicht angenommen." })
     case "Api.Stale":
+    case "Api.Conflicted":
     case "Api.Offline":
       return registry.set(authAtom, { kind: "out", message: "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal." })
   }
@@ -53,10 +66,10 @@ export const logOut = async (registry: AtomRegistry.AtomRegistry, csrf: string) 
   registry.set(authAtom, { kind: "out", message: null })
 }
 
-/** Reads the list of Pages again, whose titles a Publish may have changed. */
+/** Reads the list of Pages again, whose titles a Publish may have changed, with the editor's drafts. */
 export const refreshPages = async (registry: AtomRegistry.AtomRegistry) => {
   const result = await Effect.runPromise(Effect.result(Api.pages))
-  if (Result.isSuccess(result)) registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, pages: result.success } : auth))
+  if (Result.isSuccess(result)) registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, ...result.success } : auth))
 }
 
 export const signedOut = (registry: AtomRegistry.AtomRegistry) =>

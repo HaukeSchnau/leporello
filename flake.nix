@@ -153,6 +153,8 @@
             export LEPORELLO_TEST_PHP_IMAGICK=${phpImagick}/bin/php
             export LEPORELLO_TEST_PHP_GD_NO_WEBP=${phpGdNoWebp}/bin/php
             export LEPORELLO_TEST_IMAGE_PHPS=required
+            # StaticHostTest serves the Export from Python's file server, which runs no PHP.
+            export LEPORELLO_TEST_PYTHON=${pkgs.python3}/bin/python3
             php vendor/phpunit/phpunit/phpunit --exclude-group apache --exclude-group nginx
           '';
 

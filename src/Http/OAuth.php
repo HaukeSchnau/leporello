@@ -68,7 +68,7 @@ final readonly class OAuth
                     'authorization_servers' => [$origin],
                     'scopes_supported' => self::SCOPES,
                     'bearer_methods_supported' => ['header'],
-                    'resource_name' => $this->site->schema()->allowedHosts()[0],
+                    'resource_name' => $this->site->config()->hosts[0],
                 ]),
         };
     }
@@ -150,7 +150,7 @@ final readonly class OAuth
             $hidden .= '<input type="hidden" name="' . $key . '" value="' . self::h($p[$key]) . '">';
         }
 
-        return self::page($status, 'Zugriff erlauben', '<p class="lead"><strong>' . self::h($client->host) . '</strong> möchte auf ' . self::h($this->site->schema()->allowedHosts()[0]) . ' zugreifen.</p>'
+        return self::page($status, 'Zugriff erlauben', '<p class="lead"><strong>' . self::h($client->host) . '</strong> möchte auf ' . self::h($this->site->config()->hosts[0]) . ' zugreifen.</p>'
             . ($client->name === null ? '' : '<p>Es nennt sich „' . self::h($client->name) . '“.</p>')
             . '<p>Es darf Seiten lesen und Änderungen vorschlagen. Jede Änderung gibst du im Panel frei.</p>'
             . '<p>Veröffentlichen darf es nicht.</p>'

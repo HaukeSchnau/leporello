@@ -136,7 +136,7 @@ final class MediaTest extends TestCase
         self::assertSame([[
             'page' => $id,
             'field' => '$media',
-            'message' => 'is still used in 2 places; remove every reference first',
+            'message' => 'is still used in 2 places; remove every reference first', 'code' => 'stillUsed',
             'uses' => [['page' => self::BACKSTUBE, 'field' => self::HERO_BILD], ['page' => self::KURS, 'field' => 'bild']],
         ]], $answer['problems']);
         self::assertSame($record, $this->read("media/$id/media.json"));
@@ -269,7 +269,7 @@ final class MediaTest extends TestCase
 
         self::assertSame(1, $exitCode, $stdout);
         self::assertSame(['result' => 'invalid', 'id' => self::FIRST, 'problems' => [
-            ['page' => $id, 'field' => '$file', 'message' => 'replaces an image with a PDF; import it as a new file instead'],
+            ['page' => $id, 'field' => '$file', 'message' => 'replaces an image with a PDF; import it as a new file instead', 'code' => 'invalidValue'],
         ]], self::decode($stdout));
     }
 
@@ -411,7 +411,7 @@ final class MediaTest extends TestCase
         [$exitCode, $stdout] = $this->publishAnswer(self::FIRST, [['page' => self::KURS, 'field' => 'bild', 'lang' => 'de', 'before' => self::OLD_IMAGE, 'after' => $id]]);
 
         self::assertSame(1, $exitCode, $stdout);
-        self::assertSame([['page' => self::KURS, 'field' => 'bild', 'message' => "$id has no alt text, which this Field requires"]], self::decode($stdout)['problems']);
+        self::assertSame([['page' => self::KURS, 'field' => 'bild', 'message' => "$id has no alt text, which this Field requires", 'code' => 'invalidValue']], self::decode($stdout)['problems']);
 
         $this->publish(self::SECOND, [['page' => $id, 'field' => 'alt', 'lang' => 'de', 'before' => null, 'after' => 'Hände kneten Teig']]);
         [$exitCode, $stdout] = $this->leporello(['publish', self::FIRST]);
@@ -525,7 +525,7 @@ final class MediaTest extends TestCase
     private function assertCheckIsClean(): void
     {
         [$exitCode, $stdout] = $this->leporello(['check']);
-        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 

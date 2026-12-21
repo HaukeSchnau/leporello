@@ -34,6 +34,8 @@ export interface Draft {
   readonly before: Values
   readonly values: Values
   readonly steps: ReadonlyArray<Step>
+  /** The steps undo took back, newest last, which redo applies again until the next edit. */
+  readonly undone: ReadonlyArray<Step>
   /** The Field path whose step is still open: typing on in it adds to that step. */
   readonly typing: string | null
   readonly rev: number
@@ -64,7 +66,7 @@ export const make = (options: {
   readonly changeSet: ChangeSet | null
 }): Draft => {
   const before = Object.fromEntries(options.keys.map((key) => [key, options.live[key] ?? null]))
-  return synced({ before, values: before, steps: [], typing: null, rev: 0, saved: {}, kept: [] }, options.changeSet, true)
+  return synced({ before, values: before, steps: [], undone: [], typing: null, rev: 0, saved: {}, kept: [] }, options.changeSet, true)
 }
 
 /**
@@ -104,6 +106,7 @@ export const edit = (draft: Draft, key: string, value: unknown, path: string = k
   ...draft,
   values: { ...draft.values, [key]: value },
   steps: draft.typing === path ? draft.steps : [...draft.steps, { values: { [key]: draft.values[key] } }],
+  undone: [],
   typing: path,
 })
 
@@ -112,18 +115,76 @@ export const editAll = (draft: Draft, values: Values): Draft => ({
   ...draft,
   values: { ...draft.values, ...values },
   steps: [...draft.steps, { values: Object.fromEntries(Object.keys(values).map((key) => [key, draft.values[key]])) }],
+  undone: [],
   typing: null,
 })
 
 /** Closes the open step, so the next edit starts a new one. */
 export const settle = (draft: Draft): Draft => (draft.typing === null ? draft : { ...draft, typing: null })
 
+/** The step that takes `step` back: each of its keys with the value it has now. */
+const inverse = (draft: Draft, step: Step): Step => ({ values: Object.fromEntries(Object.keys(step.values).map((key) => [key, draft.values[key]])) })
+
 export const undo = (draft: Draft): Draft => {
   const step = draft.steps.at(-1)
-  return step === undefined ? draft : { ...draft, values: { ...draft.values, ...step.values }, steps: draft.steps.slice(0, -1), typing: null }
+  return step === undefined
+    ? draft
+    : { ...draft, values: { ...draft.values, ...step.values }, steps: draft.steps.slice(0, -1), undone: [...draft.undone, inverse(draft, step)], typing: null }
+}
+
+/** Applies the step undo took back last again. */
+export const redo = (draft: Draft): Draft => {
+  const step = draft.undone.at(-1)
+  return step === undefined
+    ? draft
+    : { ...draft, values: { ...draft.values, ...step.values }, steps: [...draft.steps, inverse(draft, step)], undone: draft.undone.slice(0, -1), typing: null }
 }
 
 export const canUndo = (draft: Draft): boolean => draft.steps.length > 0
+
+export const canRedo = (draft: Draft): boolean => draft.undone.length > 0
+
+/** How the editor resolves a key that moved on the live Site: keep the live value, or keep their own. */
+export interface Resolution {
+  readonly key: string
+  readonly keep: "theirs" | "mine"
+  /** The live value now. */
+  readonly now: unknown
+}
+
+/** `steps` without the keys in `keys`, and without the steps that leaves empty. */
+const without = (steps: ReadonlyArray<Step>, keys: ReadonlySet<string>): ReadonlyArray<Step> =>
+  steps.flatMap((step) => {
+    const values = Object.fromEntries(Object.entries(step.values).filter(([key]) => !keys.has(key)))
+    return Object.keys(values).length === 0 ? [] : [{ values }]
+  })
+
+/**
+ * The draft once each resolved key takes its live value `now` as its new `before`. Keeping theirs
+ * also takes it as the value. Undo forgets the key's steps, which led up to the old `before`.
+ */
+export const resolved = (draft: Draft, resolutions: ReadonlyArray<Resolution>): Draft => {
+  const keys = new Set(resolutions.map((resolution) => resolution.key))
+  const theirs = resolutions.filter((resolution) => resolution.keep === "theirs")
+  return {
+    ...draft,
+    before: { ...draft.before, ...Object.fromEntries(resolutions.map((resolution) => [resolution.key, resolution.now])) },
+    values: { ...draft.values, ...Object.fromEntries(theirs.map((resolution) => [resolution.key, resolution.now])) },
+    steps: without(draft.steps, keys),
+    undone: without(draft.undone, keys),
+    typing: null,
+  }
+}
+
+/** The values the server doesn't hold yet: each key whose value differs from what it last saved. */
+export const unsaved = (draft: Draft): Values =>
+  Object.fromEntries(Object.entries(draft.values).filter(([key, value]) => !equal(value, key in draft.saved ? draft.saved[key] : draft.before[key])))
+
+/** The draft with values an earlier session could not save, as one undo step. */
+export const restored = (draft: Draft, values: Values): Draft => {
+  const known = Object.fromEntries(Object.entries(values).filter(([key]) => key in draft.before))
+  return Object.keys(known).length === 0 ? draft : editAll(settle(draft), known)
+}
 
 /** Values compare as decoded JSON, as the server compares them, so a list edited back drops out too. */
 export const equal = (a: unknown, b: unknown): boolean => {

@@ -26,7 +26,7 @@ final readonly class ProposeChange implements Tool
     public const int MAX_OPERATIONS = 50;
 
     /** The panel page where a person reviews a Proposal (#75). */
-    private const string REVIEW_PATH = '/panel/vorschlaege/';
+    public const string REVIEW_PATH = '/panel/vorschlaege/';
 
     private const array ARGUMENTS = ['note', 'changes', 'publishAt', 'revertAt'];
     private const int NOTE_LENGTH = 200;
@@ -221,7 +221,7 @@ final readonly class ProposeChange implements Tool
     /** When a scheduled Proposal goes live and is undone, in the Site's time zone. */
     private function when(?string $publishAt, ?string $revertAt): string
     {
-        $zone = $this->site->schema()->timeZone();
+        $zone = $this->site->config()->zone;
         $local = static fn (string $time): string => (new \DateTimeImmutable($time))->setTimezone($zone)->format('d.m.Y \u\m H:i \U\h\r');
 
         return match (true) {

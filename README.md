@@ -42,7 +42,7 @@ composer install --no-dev --classmap-authoritative --no-interaction
 vendor/bin/leporello deploy sftp://user@host/~/html
 ```
 
-`leporello deploy` refuses a `vendor/` with dev packages, builds the Site, renders every Page, and uploads over SFTP into `releases/<UTC time>-<commit>.part`, then renames it. It switches by writing a higher pointer file, checks that the Site answers from the new release (`X-Leporello-Release`), points back to the release before if it doesn't, and keeps the newest 3 releases. It never writes `content/`, `media/` or `storage/` on a Site that is already installed. The first deploy into an empty docroot installs the Site: the shim, the repository's Content and media, and the first admin, then runs the doctor check as that admin.
+`leporello deploy` refuses a `vendor/` with dev packages, builds the Site, renders every Page, and uploads over SFTP into `releases/<UTC time>-<commit>.part`, then renames it. It switches by writing a higher pointer file, checks that the Site answers from the new release (`X-Leporello-Release`), points back to the release before if it doesn't, and keeps the newest 3 releases. It never writes `content/`, `media/` or `storage/` on a Site that is already installed. The first deploy into an empty docroot installs the Site: the shim, the repository's Content and media, the first admin and the SMTP password, then runs the doctor check as that admin.
 
 The host needs an SFTP account and nothing else. CI needs PHP, Composer, git and OpenSSH's `sftp`, and hands every credential over as a file, as Calder's `Secret.file` does. Nothing secret goes on the command line, and nothing is printed.
 
@@ -53,6 +53,7 @@ The host needs an SFTP account and nothing else. CI needs PHP, Composer, git and
 | `LEPORELLO_SFTP_PASSWORD_FILE` | the SFTP password |
 | `LEPORELLO_ADMIN_EMAIL` | the first admin's address, for the first deploy |
 | `LEPORELLO_ADMIN_PASSWORD_FILE` | the first admin's password, for the first deploy |
+| `LEPORELLO_SMTP_PASSWORD_FILE` | the password of the mailbox `site/config.php` names, for the first deploy |
 
 ## Licence
 

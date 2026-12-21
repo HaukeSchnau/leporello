@@ -32,7 +32,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
 
   const problemAt = (place: Place) => {
     const found = problems.filter((problem) => placeOf(problem) === place)
-    return found.length === 0 ? undefined : found.map((problem) => (problem.code === undefined ? `${problem.field}: ${problem.message}` : problem.message)).join(" ")
+    return found.length === 0 ? undefined : found.map(Api.problemText).join(" ")
   }
 
   const submit = async (event: FormEvent) => {
@@ -60,6 +60,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
       case "Api.Refused":
         return setProblems([{ field: "form", code: "refused", message: result.failure.message }])
       case "Api.Stale":
+      case "Api.Conflicted":
       case "Api.Offline":
         return setProblems([{ field: "form", code: "offline", message: "Das Anlegen hat nicht geklappt. Versuch es gleich noch einmal." }])
     }

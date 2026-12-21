@@ -20,7 +20,7 @@ final class CheckTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame('', $stderr);
-        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
         self::assertFileExists($this->site . '/build/schema.json');
     }
@@ -62,6 +62,31 @@ final class CheckTest extends TestCase
             'publishAt morgen früh is not a time such as 2027-12-20T00:00:00Z',
             'publishAt 2027-02-30T08:00:00Z is not a time such as 2027-12-20T00:00:00Z',
         ], array_slice($messages, 1));
+    }
+
+    public function testCheckReportsApprovedSetsThatDueCannotPublish(): void
+    {
+        $pending = $this->site . '/content/.changes/pending';
+        @mkdir($pending, 0777, true);
+        $set = static fn (string $id, string $after): string => json_encode([
+            'id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'publishAt' => '2027-12-24T07:00:00Z',
+            'changes' => [['page' => 'pg_01JFQ9K0NTAKT0000000000000', 'field' => 'title', 'before' => 'Kontakt', 'after' => $after]],
+        ], JSON_THROW_ON_ERROR);
+        file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D.json", $set('cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D', str_repeat('x', 71)));
+
+        [$dueExit] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-24T08:00:00Z']);
+        [$exitCode, $stdout] = $this->leporello(['check'], ['LEPORELLO_TEST_NOW' => '2027-12-24T08:00:00Z', 'LEPORELLO_TEST_PHPSTAN' => 'skip']);
+
+        self::assertSame([1, 1], [$dueExit, $exitCode], $stdout);
+        self::assertSame([[
+            'file' => 'content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D.json',
+            'code' => 'overdue',
+            'message' => 'was due at 2027-12-24T07:00:00Z, but due cannot publish it: title at most 70 characters, got 71',
+        ]], self::decode($stdout)['pending']);
+
+        file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D.json", $set('cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D', 'Schreib uns'));
+        [$exitCode, $stdout] = $this->leporello(['check'], ['LEPORELLO_TEST_NOW' => '2027-12-24T08:00:00Z', 'LEPORELLO_TEST_PHPSTAN' => 'skip']);
+        self::assertSame([0, []], [$exitCode, self::decode($stdout)['pending']], 'A set due can still publish is no problem, though no one ran due yet.');
     }
 
     /** @return iterable<string, array{string, string}> the template line, and the clock read `check` names */
@@ -116,7 +141,7 @@ final class CheckTest extends TestCase
 
         [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
-        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 
@@ -192,7 +217,7 @@ final class CheckTest extends TestCase
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
         $output = self::decode($stdout);
-        self::assertSame(['schema', 'phpstan', 'content', 'render', 'clockReads', 'pending', 'stale'], array_keys($output), 'drift needs every Page to parse, so it is left out until the Content is fixed');
+        self::assertSame(['config', 'schema', 'phpstan', 'content', 'render', 'clockReads', 'pending', 'stale'], array_keys($output), 'drift needs every Page to parse, so it is left out until the Content is fixed');
         self::assertIsArray($output['content']);
         self::assertCount(1, $output['content']);
         $problem = $output['content'][0];

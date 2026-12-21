@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Deploy;
 
+use Leporello\Mail\Mailer;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\Accounts;
@@ -28,6 +29,8 @@ use Leporello\Users\Accounts;
  * Deploy to an empty docroot installs the Site. It uploads the shim, the repository's Content and
  * media, and the first admin's account, made here with a one-time setup secret that never leaves
  * this process. Its health check writes `.htaccess`, and it then runs the doctor check as that admin.
+ * Any Deploy also brings the first admin when the webspace has no account, and the SMTP password
+ * when the config names a mailbox and the webspace stores no password for it.
  */
 final readonly class Deploy
 {
@@ -48,21 +51,20 @@ final readonly class Deploy
     ) {}
 
     /**
-     * @return array{release: string, pointer: string, installed: bool, firstAdmin: ?string, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>}
+     * @return array{release: string, pointer: string, installed: bool, firstAdmin: ?string, smtpPassword: ?string, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>}
      */
     public function __invoke(string $id): array
     {
-        $remote = $this->sftp->list(['.', 'pointers', 'releases', 'storage/accounts']);
+        $remote = $this->sftp->list(['.', 'pointers', 'releases', 'storage', 'storage/accounts']);
         $root = $remote['.'] ?? throw new DeployError('The docroot does not exist on the SFTP server.');
         $installs = !in_array('index.php', $root, true);
         $admin = preg_grep('/\Aus_\w+\.json\z/', $remote['storage/accounts'] ?? []) === [] ? $this->firstAdmin() : null;
+        $smtp = $this->site->config()->smtp !== null && !in_array('smtp.json', $remote['storage'] ?? [], true) ? $this->smtpPassword() : null;
         $pointers = self::pointers($remote['pointers'] ?? []);
         $live = $pointers === [] ? null : substr(end($pointers), 9);
 
         $this->upload($id);
-        if ($installs || $admin !== null) {
-            $this->install($root, $installs, $admin);
-        }
+        $smtpPassword = $installs || $admin !== null || $smtp !== null ? $this->install($root, $installs, $admin, $smtp) : null;
         $pointer = sprintf('%08d', ($pointers === [] ? 0 : (int) substr(end($pointers), 0, 8)) + 1) . "-$id";
         $this->switch($pointer, $pointers, $installs);
 
@@ -87,6 +89,7 @@ final readonly class Deploy
             'pointer' => $pointer,
             'installed' => $installs,
             'firstAdmin' => $admin[0] ?? null,
+            'smtpPassword' => $smtpPassword,
             'health' => ['status' => $status],
             'doctor' => $doctor,
             'kept' => $kept,
@@ -115,12 +118,14 @@ final readonly class Deploy
 
     /**
      * What only the first Deploy brings: Content and media from the repository where the webspace
-     * has none, and the first admin's account where it has no account.
+     * has none, the first admin's account where it has no account, and the SMTP password where it
+     * stores none.
      *
      * @param list<string> $root what the docroot holds
      * @param array{string, string}|null $admin the first admin's address and password
+     * @return ?string where the SMTP password went, if this Deploy brought it
      */
-    private function install(array $root, bool $installs, ?array $admin): void
+    private function install(array $root, bool $installs, ?array $admin, ?string $smtp): ?string
     {
         $code = $this->site->code;
         $commands = [];
@@ -132,8 +137,8 @@ final readonly class Deploy
             }
             $commands[] = '-mkdir pointers';
         }
+        $staged = SiteFiles::release("$this->scratch/webspace", $code);
         if ($admin !== null) {
-            $staged = SiteFiles::release("$this->scratch/webspace", $code);
             $accounts = Accounts::of($staged);
             $accounts->createFirstAdmin($accounts->mintSetupSecret(), ...$admin);
             $storage = "$this->scratch/webspace/storage";
@@ -142,7 +147,14 @@ final readonly class Deploy
                 $commands[] = str_ends_with($path, '/') ? '' : 'put ' . Sftp::quote("$storage/$path") . ' ' . Sftp::quote("storage/$path");
             }
         }
-        $this->sftp->run(array_values(array_filter($commands)));
+        $stored = $smtp === null ? null : Mailer::storePassword($staged, $smtp);
+        if ($stored !== null) {
+            // OpenSSH creates the file with the local mode, 0600; the chmod covers servers that ignore it.
+            $commands = [...$commands, '-mkdir storage', 'put ' . Sftp::quote("$this->scratch/webspace/$stored") . ' ' . Sftp::quote($stored), 'chmod 600 ' . Sftp::quote($stored)];
+        }
+        $this->sftp->run(array_values(array_unique(array_filter($commands))));
+
+        return $stored;
     }
 
     /**
@@ -264,15 +276,31 @@ final readonly class Deploy
         return [$email, rtrim($password, "\r\n")];
     }
 
+    /** The SMTP password from the file the CI environment names, since the config never holds it. */
+    private function smtpPassword(): string
+    {
+        $file = getenv('LEPORELLO_SMTP_PASSWORD_FILE');
+        if ($file === false || $file === '') {
+            throw new DeployError('The config names a mailbox and the webspace stores no password for it. Set LEPORELLO_SMTP_PASSWORD_FILE to a file with the password.');
+        }
+        $password = @file_get_contents($file);
+        if ($password === false || rtrim($password, "\r\n") === '') {
+            throw new DeployError('LEPORELLO_SMTP_PASSWORD_FILE names a file that cannot be read or is empty.');
+        }
+
+        return rtrim($password, "\r\n");
+    }
+
     /**
-     * A request to the Site at its first allowed host over HTTPS.
+     * A request to the Site at its origin, the canonical host over HTTPS.
      *
      * @param list<string> $headers
      * @return array{int, array<string, string>, string} status, headers by lower-case name, body
      */
     private function request(string $method, string $path, array $headers = [], string $body = ''): array
     {
-        $host = $this->site->schema()->allowedHosts()[0] ?? throw new DeployError('The Site allows no host, so it cannot be checked.');
+        $config = $this->site->config();
+        $host = $config->hosts[0];
         $address = TestHooks::siteAddress();
         $context = stream_context_create(['http' => [
             'method' => $method,
@@ -282,7 +310,7 @@ final readonly class Deploy
             'follow_location' => 0,
             'timeout' => 30,
         ]]);
-        $stream = @fopen($address === null ? "https://$host$path" : "http://$address$path", 'r', false, $context);
+        $stream = @fopen($address === null ? $config->origin() . $path : "http://$address$path", 'r', false, $context);
         if ($stream === false) {
             return [0, [], ''];
         }

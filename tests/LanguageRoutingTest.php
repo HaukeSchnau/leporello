@@ -53,7 +53,7 @@ final class LanguageRoutingTest extends TestCase
         self::assertSame(1, $exitCode);
         self::assertSame(['result' => 'invalid', 'id' => self::FIRST, 'problems' => [[
             'page' => self::TERMINE, 'field' => '$slug', 'lang' => 'en',
-            'message' => 'a slug is lower-case letters and digits joined by single hyphens, got "Our Events"',
+            'message' => 'a slug is lower-case letters and digits joined by single hyphens, got "Our Events"', 'code' => 'invalidValue',
         ]]], self::decode($stdout));
     }
 
@@ -162,7 +162,7 @@ final class LanguageRoutingTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function reservedPaths(): iterable
     {
-        foreach (['content', 'storage', 'media', 'cache', 'pointers', 'releases', 'panel', 'en'] as $slug) {
+        foreach (['content', 'storage', 'media', 'cache', 'pointers', 'releases', 'panel', 'mcp', 'assets', 'en'] as $slug) {
             yield $slug => [$slug];
         }
         yield 'a Page under the home Page' => ['home/neu'];
@@ -179,7 +179,7 @@ final class LanguageRoutingTest extends TestCase
         self::assertSame(1, $exitCode, $stdout);
         $result = self::decode($stdout);
         self::assertSame('invalid', $result['result']);
-        self::assertSame([['page' => self::KONTAKT, 'field' => '$path', 'message' => self::reservedMessage($path)]], $result['problems']);
+        self::assertSame([['page' => self::KONTAKT, 'field' => '$path', 'message' => self::reservedMessage($path), 'code' => 'reservedPath']], $result['problems']);
         self::assertSame($original, $this->read('content/kontakt/page.json'));
     }
 
@@ -260,7 +260,7 @@ final class LanguageRoutingTest extends TestCase
     private function assertCheckIsClean(): void
     {
         [$exitCode, $stdout] = $this->leporello(['check']);
-        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 

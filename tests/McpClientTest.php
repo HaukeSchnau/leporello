@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 final class McpClientTest extends TestCase
 {
     use FirstAdmin;
+    use SiteConfig;
     use Webspace {
         setUp as private setUpWebspace;
     }
@@ -34,8 +35,7 @@ final class McpClientTest extends TestCase
         $this->nodeModules = $nodeModules;
         $this->setUpWebspace();
         // The clients call the test server by its address, so the Site answers on it too.
-        $schema = $this->release() . '/site/schema.php';
-        file_put_contents($schema, str_replace("->hosts('backstube-moewe.test')", "->hosts('backstube-moewe.test', '127.0.0.1')", (string) file_get_contents($schema)));
+        $this->configure(['hosts' => ['backstube-moewe.test', '127.0.0.1']]);
 
         $accountId = $this->createFirstAdmin('anna@backstube-moewe.test', 'Sauerteig seit 1987');
         $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => 'anna@backstube-moewe.test', 'password' => 'Sauerteig seit 1987']));
@@ -66,7 +66,7 @@ final class McpClientTest extends TestCase
         $run = self::decode($stdout);
         self::assertSame([$era, $version], [self::at($run, 'era'), self::at($run, 'protocolVersion')]);
         self::assertSame(['name' => 'leporello', 'version' => '1.0.0'], self::at($run, 'server'));
-        self::assertSame(['get_site', 'get_page', 'get_schema', 'propose_change'], self::at($run, 'tools'));
+        self::assertSame(['get_site', 'get_page', 'get_schema', 'propose_change', 'get_proposal'], self::at($run, 'tools'));
         self::assertFalse(self::at($run, 'getSite', 'isError'));
         self::assertCount(5, self::array(self::at($run, 'getSite', 'structuredContent', 'pages')), 'The client checked it against the outputSchema.');
         $page = ['id', 'path', 'url', 'template', 'status', 'fields', 'sections', 'pendingProposals'];
@@ -119,7 +119,7 @@ final class McpClientTest extends TestCase
         self::assertSame(0, $exitCode, $stderr . $stdout);
         $envelope = self::decode($stdout);
         self::assertArrayNotHasKey('schemaFindings', $envelope, 'Not even a warning.');
-        self::assertSame(['get_site', 'get_page', 'get_schema', 'propose_change'], array_column(self::array(self::at($envelope, 'result', 'tools')), 'name'));
+        self::assertSame(['get_site', 'get_page', 'get_schema', 'propose_change', 'get_proposal'], array_column(self::array(self::at($envelope, 'result', 'tools')), 'name'));
         self::assertStringNotContainsString('Schema portability', $stderr);
     }
 

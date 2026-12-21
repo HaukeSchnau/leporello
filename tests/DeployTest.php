@@ -26,6 +26,9 @@ final class DeployTest extends TestCase
     private const string ADMIN = 'inhaberin@backstube-moewe.test';
     private const string ADMIN_PASSWORD = 'Brötchen-um-sechs-Uhr';
 
+    /** The password of the mailbox `site/config.php` names. */
+    private const string MAILBOX_PASSWORD = 'Postfach-der-Backstube-7';
+
     /** The client Site's repository, where CI runs `leporello deploy`. `$this->site` is the docroot. */
     private string $repo;
 
@@ -44,6 +47,7 @@ final class DeployTest extends TestCase
         $this->secrets = "$this->site.secrets";
         mkdir($this->secrets);
         file_put_contents("$this->secrets/admin-password", self::ADMIN_PASSWORD . "\n");
+        file_put_contents("$this->secrets/smtp-password", self::MAILBOX_PASSWORD . "\n");
 
         $this->installSite();
         $this->startSftp();
@@ -95,6 +99,11 @@ final class DeployTest extends TestCase
         self::assertSame(200, $login['status'], $login['body']);
         self::assertFileDoesNotExist("$this->site/storage/setup.json");
         self::assertSame(self::ADMIN, $result['firstAdmin']);
+
+        // The mailbox's password came from its file into storage/, where only the Site's user reads it.
+        self::assertSame('storage/smtp.json', $result['smtpPassword']);
+        self::assertSame(0600, fileperms("$this->site/storage/smtp.json") & 0777);
+        self::assertSame(['password' => self::MAILBOX_PASSWORD], json_decode((string) file_get_contents("$this->site/storage/smtp.json"), true));
 
         // The install ran the doctor check as that admin, so the Site knows its lock.
         self::assertFileExists("$this->site/storage/doctor/report.json");
@@ -178,6 +187,24 @@ final class DeployTest extends TestCase
         $this->assertNoSecretIn($stdout . $stderr . $this->serverLog() . $this->sftpLog());
     }
 
+    public function testTheMailboxPasswordIsNeededOnlyUntilTheWebspaceStoresIt(): void
+    {
+        [$exitCode, $stdout] = $this->deploy(['LEPORELLO_SMTP_PASSWORD_FILE' => null]);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('LEPORELLO_SMTP_PASSWORD_FILE', self::error($stdout));
+        self::assertSame([], self::names($this->site));
+
+        self::assertSame(0, $this->deploy()[0]);
+        $stored = (string) file_get_contents("$this->site/storage/smtp.json");
+        $this->nextEdition();
+        [$exitCode, $stdout, $stderr] = $this->deploy(['LEPORELLO_SMTP_PASSWORD_FILE' => null]);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        self::assertNull(self::deployed($stdout)['smtpPassword']);
+        self::assertSame($stored, (string) file_get_contents("$this->site/storage/smtp.json"));
+    }
+
     public function testAnUnknownHostKeyStopsTheDeployBeforeAnyUpload(): void
     {
         $other = explode(' ', trim((string) file_get_contents("$this->sftpRun/other_key.pub")));
@@ -197,7 +224,7 @@ final class DeployTest extends TestCase
         $before = self::names("$this->site/releases")[0];
         // A Site that renders fine in CI but that the host refuses: the new host is not served yet.
         $this->nextEdition();
-        $this->edit('site/schema.php', "->hosts('backstube-moewe.test')", "->hosts('neu.backstube-moewe.test')");
+        $this->edit('site/config.php', "'hosts' => ['backstube-moewe.test']", "'hosts' => ['neu.backstube-moewe.test']");
 
         [$exitCode, $stdout] = $this->deploy();
 
@@ -302,6 +329,7 @@ final class DeployTest extends TestCase
             'LEPORELLO_SFTP_KNOWN_HOSTS_FILE' => "$this->sftpRun/known_hosts",
             'LEPORELLO_ADMIN_EMAIL' => self::ADMIN,
             'LEPORELLO_ADMIN_PASSWORD_FILE' => "$this->secrets/admin-password",
+            'LEPORELLO_SMTP_PASSWORD_FILE' => "$this->secrets/smtp-password",
             'LEPORELLO_TEST_SITE_ADDRESS' => $this->address,
         ] + getenv(), static fn (?string $value): bool => $value !== null);
         $process = proc_open([PHP_BINARY, "$this->repo/vendor/bin/leporello", 'deploy', $this->sftpTarget()], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->repo, $environment);
@@ -378,7 +406,7 @@ final class DeployTest extends TestCase
 
     private function assertNoSecretIn(string $text): void
     {
-        foreach ([self::ADMIN_PASSWORD, self::SFTP_PASSWORD, trim((string) file_get_contents("$this->sftpRun/client_key"))] as $secret) {
+        foreach ([self::ADMIN_PASSWORD, self::MAILBOX_PASSWORD, self::SFTP_PASSWORD, trim((string) file_get_contents("$this->sftpRun/client_key"))] as $secret) {
             self::assertStringNotContainsString($secret, $text);
         }
         foreach (explode("\n", (string) file_get_contents("$this->sftpRun/client_key")) as $line) {
@@ -391,7 +419,7 @@ final class DeployTest extends TestCase
     /**
      * The JSON a Deploy printed.
      *
-     * @return array{release: string, pointer: string, installed: bool, firstAdmin: ?string, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>}
+     * @return array{release: string, pointer: string, installed: bool, firstAdmin: ?string, smtpPassword: ?string, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>}
      */
     private static function deployed(string $stdout): array
     {
@@ -402,7 +430,7 @@ final class DeployTest extends TestCase
         self::assertIsArray($result['health'] ?? null);
         self::assertIsInt($result['health']['status'] ?? null);
 
-        /** @var array{release: string, pointer: string, installed: bool, firstAdmin: ?string, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>} $result checked above as far as the tests read it */
+        /** @var array{release: string, pointer: string, installed: bool, firstAdmin: ?string, smtpPassword: ?string, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>} $result checked above as far as the tests read it */
         return $result;
     }
 

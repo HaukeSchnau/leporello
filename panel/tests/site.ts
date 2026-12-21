@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process"
-import { access, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { access, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema"
 
 // Seam 3: the fixture Site laid out as a webspace, as tests/Webspace.php does for seam 2, and served
 // by PHP's built-in server. The release's panel bundle is the one `vite build` wrote to panel/dist.
+// Its mailbox is tests/fixtures/hosts/smtp-server.php on a loopback port, as tests/SmtpSink.php sets it up.
 
 const repo = resolve(import.meta.dirname, "../..")
 const php = process.env.PHP ?? "php"
@@ -17,12 +18,22 @@ const run = promisify(execFile)
 export const EMAIL = "anna@backstube-moewe.test"
 export const PASSWORD = "Sauerteig seit 1987"
 export const KURS = "pg_01JFQ9BR0T0000000000000000"
+export const KONTAKT = "pg_01JFQ9K0NTAKT0000000000000"
 export const ABLAUF = ["it_01JFQ9AB1A0000000000000001", "it_01JFQ9AB1A0000000000000002"] as const
 export const ARTIKEL = "pg_01JFQ9NEWS0000000000000000"
+
+const MAILBOX_USER = "website@backstube-moewe.test"
+const MAILBOX_PASSWORD = "Postfach-Passwort 1"
 
 /** Claude's Client ID Metadata Document, as the #68 spike measured it. */
 export const CLAUDE = "https://claude.ai/oauth/mcp-oauth-client-metadata"
 export const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+
+export interface Mail {
+  readonly to: ReadonlyArray<string>
+  /** The text, decoded from quoted-printable. */
+  readonly text: string
+}
 
 export interface Site {
   /** The Site's origin. Chromium treats localhost as secure, so it keeps the Secure session cookie over plain HTTP. */
@@ -31,6 +42,11 @@ export interface Site {
   readonly read: (path: string) => Promise<string>
   /** What `leporello check` reports about the Content, as the CLI prints it. */
   readonly check: () => Promise<unknown>
+  /** The mailbox's mails, oldest first, once there are `count` of them. */
+  readonly mails: (count: number) => Promise<ReadonlyArray<Mail>>
+  readonly write: (path: string, content: string) => Promise<void>
+  /** A colleague's Change set on a Page, published from the CLI: each Field with its value before and after. */
+  readonly publishAsColleague: (page: string, changes: Readonly<Record<string, readonly [unknown, unknown]>>) => Promise<void>
   /** The rich text document `leporello richtext:from-markdown` makes from `markdown`, as the CLI prints it. */
   readonly fromMarkdown: (markdown: string) => Promise<string>
 }
@@ -50,6 +66,60 @@ const leporello = async (root: string, args: ReadonlyArray<string>, env: Record<
 
 const SetupSecret = Schema.fromJsonString(Schema.Struct({ setupSecret: Schema.String }))
 const CheckOutput = Schema.fromJsonString(Schema.Struct({ content: Schema.Unknown }))
+const Envelope = Schema.fromJsonString(Schema.Struct({ to: Schema.Array(Schema.String), data: Schema.String }))
+
+const quotedPrintable = (text: string) =>
+  Buffer.from(
+    text.replace(/=\r\n/g, "").replace(/=([0-9A-F]{2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
+    "latin1",
+  ).toString("utf8")
+
+const exists = (path: string) =>
+  access(path).then(
+    () => true,
+    () => false,
+  )
+
+const until = async (done: () => Promise<boolean>, what: string) => {
+  const deadline = Date.now() + 10_000
+  while (!(await done())) {
+    if (Date.now() > deadline) throw new Error(`Gave up waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+}
+
+const startMailbox = async (folder: string) => {
+  await mkdir(folder)
+  const port = await freePort()
+  const server = spawn(php, [join(repo, "tests/fixtures/hosts/smtp-server.php"), `127.0.0.1:${port}`, "starttls", folder, MAILBOX_USER, MAILBOX_PASSWORD], {
+    stdio: ["ignore", "ignore", "inherit"],
+  })
+  await until(() => exists(join(folder, "ca.pem")), "the mailbox")
+  return { server, port }
+}
+
+const readMails = async (folder: string, count: number): Promise<ReadonlyArray<Mail>> => {
+  const sent = async () => (await readdir(folder)).filter((name) => /^\d+\.json$/.test(name))
+  await until(async () => (await sent()).length >= count, `${count} mails`)
+  const names = (await sent()).toSorted((a, b) => Number.parseInt(a, 10) - Number.parseInt(b, 10))
+  return Promise.all(
+    names.map(async (name) => {
+      const { to, data } = Schema.decodeUnknownSync(Envelope)(await readFile(join(folder, name), "utf8"))
+      return { to, text: quotedPrintable(data.slice(data.indexOf("\r\n\r\n") + 4)) }
+    }),
+  )
+}
+
+// The browser calls the Site on localhost, and the Site sends mail to the mailbox on `smtpPort`.
+const configure = async (root: string, smtpPort: number) => {
+  const config = join(root, "site/config.php")
+  await writeFile(
+    config,
+    (await readFile(config, "utf8"))
+      .replace("'hosts' => ['backstube-moewe.test'],", "'hosts' => ['backstube-moewe.test', 'localhost'],")
+      .replace("'host' => 'smtp.backstube-moewe.test',\n        'port' => 587,", `'host' => '127.0.0.1',\n        'port' => ${smtpPort},`),
+  )
+}
 const FromMarkdown = Schema.fromJsonString(Schema.Struct({ doc: Schema.Unknown }))
 
 // The fixture's Termin Template holds no list, so the panel's Site gives it one, and the Kurs Page two items.
@@ -58,7 +128,6 @@ const withList = async (root: string) => {
   await writeFile(
     schema,
     (await readFile(schema, "utf8"))
-      .replace("->hosts('backstube-moewe.test')", "->hosts('backstube-moewe.test', 'localhost')")
       .replace(
         "Email::make('email', 'E-Mail'),",
         "Email::make('email', 'E-Mail'),\n            Items::make('ablauf', 'Ablauf')->fields(Time::make('zeit', 'Uhrzeit')->required(), Text::make('schritt', 'Schritt')->required()),",
@@ -86,9 +155,9 @@ const withArticle = async (root: string) => {
   await writeFile(join(root, "content/aktuelles/page.json"), `${JSON.stringify(page, null, 4)}\n`)
 }
 
-const layOut = async () => {
-  const root = await mkdtemp(join(tmpdir(), "leporello-panel-"))
+const layOut = async (root: string, smtpPort: number) => {
   await cp(join(repo, "tests/fixtures/site"), root, { recursive: true })
+  await configure(root, smtpPort)
   await withList(root)
   await withArticle(root)
   // A Deploy uploads the release with what `leporello build` wrote.
@@ -105,7 +174,7 @@ const layOut = async () => {
 
   const { setupSecret } = Schema.decodeUnknownSync(SetupSecret)(await leporello(root, ["setup:secret"]))
   await leporello(root, ["user:create", "--admin", EMAIL], { LEPORELLO_SETUP_SECRET: setupSecret, LEPORELLO_PASSWORD: PASSWORD })
-  return root
+  await leporello(root, ["smtp:password"], { LEPORELLO_SMTP_PASSWORD: MAILBOX_PASSWORD })
 }
 
 const serve = async (root: string, env: Record<string, string>): Promise<{ server: ChildProcess; port: number }> => {
@@ -123,6 +192,8 @@ const serve = async (root: string, env: Record<string, string>): Promise<{ serve
   server.kill()
   throw new Error("The PHP server did not start")
 }
+
+let colleagueSets = 0
 
 /**
  * A stand-in for the hosts of OAuth client documents, since tests have no network, as seam 2's
@@ -160,15 +231,33 @@ export const test = base.extend<{ outbound: boolean; site: Site }>({
   /** Whether the Site may fetch OAuth client documents, from the stand-in. */
   outbound: [false, { option: true }],
   site: async ({ outbound }, use) => {
-    const root = await layOut()
+    const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
+    const root = join(scratch, "site")
+    const mailbox = join(scratch, "mailbox")
+    const smtp = await startMailbox(mailbox)
+    await layOut(root, smtp.port)
     const metadata = outbound ? await metadataHosts(root) : null
-    const { server, port } = await serve(root, metadata?.env ?? {})
+    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env })
     try {
       await use({
         url: `http://localhost:${port}`,
         root,
         read: (path) => readFile(join(root, path), "utf8"),
         check: async () => Schema.decodeUnknownSync(CheckOutput)(await leporello(root, ["check"])).content,
+        mails: (count) => readMails(mailbox, count),
+        write: (path, content) => writeFile(join(root, path), content),
+        publishAsColleague: async (page, changes) => {
+          const id = `cs_01JFQC011EGE${String(++colleagueSets).padStart(14, "0")}`
+          const set = {
+            id,
+            status: "approved",
+            format: 1,
+            author: "user:ben",
+            changes: Object.entries(changes).map(([field, [before, after]]) => ({ page, field, before, after })),
+          }
+          await writeFile(join(root, `content/.changes/pending/${id}.json`), JSON.stringify(set))
+          await leporello(root, ["publish", id])
+        },
         fromMarkdown: async (markdown) => {
           const file = join(root, "richtext.md")
           await writeFile(file, markdown)
@@ -177,9 +266,9 @@ export const test = base.extend<{ outbound: boolean; site: Site }>({
       })
     } finally {
       server.kill()
+      smtp.server.kill()
       metadata?.hosts.kill()
-      await rm(root, { recursive: true, force: true })
-      await rm(`${root}.metadata-hosts`, { recursive: true, force: true })
+      await rm(scratch, { recursive: true, force: true })
     }
   },
 })

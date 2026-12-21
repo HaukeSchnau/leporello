@@ -20,6 +20,8 @@ use Leporello\Deploy\Deploy;
 use Leporello\Deploy\DeployError;
 use Leporello\Deploy\Sftp;
 use Leporello\Design\Design;
+use Leporello\Mail\MailError;
+use Leporello\Mail\Mailer;
 use Leporello\Mcp\Markdown;
 use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
@@ -52,6 +54,7 @@ final class Cli
           schema:diff    what changing the Schema since the last build does to Content; writes nothing
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
+          export         write the Site for static hosts to public/, with the next wake-up in its manifest
           adopt          record hand edits to page.json as a Change set by sync
           migrate [<format>]
                          bring Content to the format this release needs, or up or down to <format>
@@ -87,6 +90,7 @@ final class Cli
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
+          smtp:password  store the password of the mailbox the config names; reads LEPORELLO_SMTP_PASSWORD
           --version      print the version
 
         TXT;
@@ -107,8 +111,10 @@ final class Cli
                 $arguments === ['schema:diff'] => self::schemaDiff($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
+                $arguments === ['export'] => self::export($site),
                 $arguments === ['migrate'] => self::migrate($site, null),
                 count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
+                $arguments === ['smtp:password'] => self::storeSmtpPassword($site),
                 count($arguments) === 4 && $arguments[0] === 'redact' => self::redact($site, ...array_slice($arguments, 1)),
                 count($arguments) === 2 && $arguments[0] === 'prune' && ctype_digit($arguments[1]) => [0, (new Prune($site, Publish::of($site, $site->schema())))((int) $arguments[1])],
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:create' => self::createSnapshotToken($site, $arguments[1]),
@@ -131,7 +137,7 @@ final class Cli
             fwrite($stderr, ($e->getMessage() === '' ? '' : $e->getMessage() . "\n") . self::USAGE);
 
             return 2;
-        } catch (ContentError | SchemaError | AccountError | DeployError | \JsonException $e) {
+        } catch (ContentError | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
             fwrite($stdout, Json::encode(['error' => $e->getMessage()]));
 
             return 1;
@@ -222,15 +228,15 @@ final class Cli
     /**
      * Builds the dump, then lists each kind of problem under its own key, and the Stale translations
      * last. The command fails when any list of problems is non-empty, and a kind that could not be
-     * checked is left out: every other check needs a Schema without problems.
+     * checked is left out: every other check needs a config and a Schema without problems.
      *
      * @return array{int, array<string, list<mixed>>}
      */
     private static function check(SiteFiles $site): array
     {
         $schema = $site->schema();
-        $problems = ['schema' => $schema->problems()];
-        if ($problems['schema'] !== []) {
+        $problems = ['config' => $site->configProblems(), 'schema' => $schema->problems()];
+        if ($problems['config'] !== [] || $problems['schema'] !== []) {
             return [1, $problems];
         }
         // The templates' classes even when the design has problems, which only `build` reports.
@@ -258,6 +264,10 @@ final class Cli
             static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,
             (new Schedule("$site->content/.changes/pending", $schema->sourceLanguage()))->problems(),
         );
+        // Publish makes the folders it works in, which a check must not.
+        foreach (is_dir("$site->content/.changes/pending") ? Publish::of($site, $schema)->overdue() : [] as $set) {
+            $problems['pending'][] = ['file' => "content/.changes/{$set['file']}", 'code' => 'overdue', 'message' => $set['message']];
+        }
         $exitCode = array_filter($problems) === [] ? 0 : 1;
 
         // A Stale translation is work to do, not a problem, so it leaves the exit code alone.
@@ -313,6 +323,21 @@ final class Cli
         $account = Accounts::of($site)->createFirstAdmin((string) getenv('LEPORELLO_SETUP_SECRET'), $email, $password);
 
         return [0, ['account' => $account->toJson()]];
+    }
+
+    /**
+     * From the environment, like the admin's password, and kept in `storage/`, never in the Site's repository.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function storeSmtpPassword(SiteFiles $site): array
+    {
+        $password = getenv('LEPORELLO_SMTP_PASSWORD');
+        if ($password === false || $password === '') {
+            throw new MailError('Set LEPORELLO_SMTP_PASSWORD to the mailbox\'s password.');
+        }
+
+        return [0, ['stored' => Mailer::storePassword($site, $password)]];
     }
 
     /**
@@ -452,6 +477,14 @@ final class Cli
         $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
 
         return [$failed === [] ? 0 : 1, $due];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function export(SiteFiles $site): array
+    {
+        $answer = (new Export($site))();
+
+        return [isset($answer['error']) ? 1 : 0, $answer];
     }
 
     /**

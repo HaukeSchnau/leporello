@@ -52,14 +52,14 @@ final class Front
     /** @return array{int, string, array<string, string>} status, body and extra headers */
     private static function answer(SiteFiles $site): array
     {
-        if (!in_array(self::host(), $site->schema()->allowedHosts(), true)) {
+        if (!in_array(self::host(), $site->config()->hosts, true)) {
             return [421, self::statusPage('Misdirected Request'), []];
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
         $apacheTime = self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME');
         if (str_starts_with($path, Doctor::PROBES)) {
-            $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path), $apacheTime !== '');
+            $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path, $site->config()->trustedProxies), $apacheTime !== '');
 
             return $answer === null
                 ? [404, self::statusPage('Not Found'), []]
@@ -82,7 +82,7 @@ final class Front
         }
         if ($path === SnapshotEndpoint::PATH) {
             // Before migrating too: a backup must work while the Content is behind the release.
-            return (new SnapshotEndpoint($site))->answer(Request::fromGlobals($path));
+            return (new SnapshotEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (!Migrate::caughtUp($site)) {
@@ -93,21 +93,21 @@ final class Front
             Publish::of($site, $site->schema())->due();
         }
         if (str_starts_with($path, PanelApi::PREFIX)) {
-            return (new PanelApi($site))->answer(Request::fromGlobals($path));
+            return (new PanelApi($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         if (OAuth::handles($path)) {
-            return (new OAuth($site))->answer(Request::fromGlobals($path));
+            return (new OAuth($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
             return PanelBundle::packaged()->answer($path);
         }
         if ($path === Server::PATH) {
-            return (new Server($site))->answer(Request::fromGlobals($path));
+            return (new Server($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
-        $missing = static fn (bool $gone): string => self::missing($site, $path, $gone);
         $renderer = new Renderer($site);
+        $missing = static fn (bool $gone): string => $renderer->missing($path, $gone);
 
         if ($path === '/sitemap.xml') {
             return [200, $renderer->sitemap(), ['Content-Type' => 'application/xml; charset=utf-8']];
@@ -160,25 +160,6 @@ final class Front
         };
 
         return [$status, $body, $location === null ? [] : ['Location' => $withQuery($location)]];
-    }
-
-    /**
-     * The 404 or 410 page in the language $path is in: the source language at the root, another
-     * language under `/<lang>/`. It names no Page, so it needs no template, and it links to the home Page.
-     *
-     * @param bool $gone whether the path had a Page that is gone (410) rather than none (404)
-     */
-    private static function missing(SiteFiles $site, string $path, bool $gone): string
-    {
-        $schema = $site->schema();
-        $first = explode('/', $path)[1] ?? '';
-        $lang = in_array($first, $schema->translationLanguages(), true) ? $first : $schema->sourceLanguage();
-        [$title, $home] = $lang === 'de'
-            ? [$gone ? 'Diese Seite gibt es nicht mehr' : 'Seite nicht gefunden', 'Zur Startseite']
-            : [$gone ? 'This page is no longer here' : 'Page not found', 'To the home page'];
-        $href = $lang === $schema->sourceLanguage() ? '/' : "/$lang/";
-
-        return "<!doctype html>\n<html lang=\"$lang\">\n<meta charset=\"utf-8\">\n<title>$title</title>\n<h1>$title</h1>\n<p><a href=\"$href\">$home</a></p>\n</html>\n";
     }
 
     /**

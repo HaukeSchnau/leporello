@@ -9,18 +9,29 @@ use Leporello\SiteFiles;
 /**
  * Failed logins, counted per account and per client address in `storage/throttle/`, one file per
  * counter named by the SHA-256 of what it counts. Five failures within 15 minutes on either counter
- * refuse further logins until the oldest of them is 15 minutes old.
+ * refuse further logins until the oldest of them is 15 minutes old. Requests for a reset link count
+ * the same way on counters of their own, so asking for links never locks anyone out of logging in.
  */
 final readonly class Throttle
 {
     public const int FAILURES = 5;
     public const int WINDOW_SECONDS = 15 * 60;
 
-    private function __construct(private string $folder) {}
+    /** @param string $kind '' for logins, whose counters predate the others */
+    private function __construct(
+        private string $folder,
+        private string $kind,
+    ) {}
 
     public static function of(SiteFiles $site): self
     {
-        return new self($site->storage('throttle'));
+        return new self($site->storage('throttle'), '');
+    }
+
+    /** Every request for a reset link counts, as a failure does, whether or not an account has the address. */
+    public static function resets(SiteFiles $site): self
+    {
+        return new self($site->storage('throttle'), 'reset-');
     }
 
     /**
@@ -38,8 +49,8 @@ final readonly class Throttle
     public function attempt(string $account, string $address, \Closure $attempt): ?object
     {
         $counters = [
-            'account' => "$this->folder/" . hash('sha256', "account:$account") . '.json',
-            'address' => "$this->folder/" . hash('sha256', 'address:' . self::addressKey($address)) . '.json',
+            'account' => "$this->folder/" . hash('sha256', "{$this->kind}account:$account") . '.json',
+            'address' => "$this->folder/" . hash('sha256', "{$this->kind}address:" . self::addressKey($address)) . '.json',
         ];
         // A fixed lock order, so two attempts never wait on each other.
         ksort($counters);

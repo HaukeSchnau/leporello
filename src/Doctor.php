@@ -273,7 +273,7 @@ final readonly class Doctor
         if (!$throughHtaccess || $zone === null) {
             return self::unknown('Vor PHP läuft keine .htaccess, deshalb gibt es keine Zeitzone von Apache zu prüfen.');
         }
-        $warning = $zone->warning($this->site->schema()->timeZone());
+        $warning = $zone->warning($this->site->config()->zone);
         if ($warning === null) {
             return ['ok' => true, 'zone' => $zone->zone->getName()];
         }

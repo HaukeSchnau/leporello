@@ -35,8 +35,12 @@ use Leporello\TestHooks;
  * Every autosave carries the `rev` it builds on: 0 when it starts a set, and the set's `rev` after
  * that. Any other is stale, so a second tab never overwrites what the first saved since.
  *
+ * A set no one saved for 90 days is discarded: it stays in `pending/` as a rejected set for 30 more
+ * days, which tells its author, and pruning deletes it after that.
+ *
  * @phpstan-type Edit array{field: string, lang: ?string, after: mixed}
- * @phpstan-type Problem array{field?: string, lang?: string, code?: string, message: string}
+ * @phpstan-type Resolution array{field: string, lang: ?string, keep: 'theirs'|'mine'}
+ * @phpstan-type Problem array{field?: string, lang?: string, code: string, message: string}
  * @phpstan-type Saved array{result: 'saved', changeSet: ?ChangeSet}
  *     |array{result: 'stale', changeSet: ?ChangeSet}
  *     |array{result: 'invalid', problems: list<Problem>}
@@ -45,6 +49,8 @@ final readonly class EditingChangeSets
 {
     /** The status a new Page gets: live and in menus once published, as the Template's other Pages. */
     private const string NEW_PAGE_STATUS = 'listed';
+    private const int DISCARD_AFTER_DAYS = 90;
+    private const int RECORD_DAYS = 30;
 
     private string $changes;
     private AtomicFiles $files;
@@ -59,13 +65,35 @@ final readonly class EditingChangeSets
     /** $author's editing Change set for the Page $page, if there is one. */
     public function of(string $author, string $page): ?ChangeSet
     {
-        foreach ($this->sets() as $set) {
+        foreach ($this->pending() as $set) {
             if ($set->isEditingOf($author, $page)) {
                 return $set;
             }
         }
 
         return null;
+    }
+
+    /**
+     * Every pending Change set that reads. A file that does not is left out, so one broken set never
+     * keeps the panel from every Page; `check` reports it.
+     *
+     * @return \Generator<ChangeSet>
+     */
+    public function pending(): \Generator
+    {
+        foreach (glob("$this->changes/pending/cs_*.json") ?: [] as $file) {
+            $json = @file_get_contents($file);
+            // Gone since the listing: published or emptied.
+            if ($json === false) {
+                continue;
+            }
+            try {
+                yield ChangeSet::fromJson($json, 'pending/' . basename($file), $this->schema->sourceLanguage());
+            } catch (ContentError) {
+                continue;
+            }
+        }
     }
 
     /**
@@ -76,7 +104,7 @@ final readonly class EditingChangeSets
     public function created(string $author): array
     {
         $created = [];
-        foreach ($this->sets() as $set) {
+        foreach ($this->pending() as $set) {
             foreach ($set->changes as $change) {
                 $new = self::newPage($set, $change->page);
                 if ($new !== null && $set->isEditingOf($author, $change->page)) {
@@ -115,15 +143,21 @@ final readonly class EditingChangeSets
     /**
      * Replaces the changes of $author's editing Change set for $page with $edits, under the Site lock.
      *
+     * A tab that closes while its autosave is still on the way sends its last edits at once, without
+     * waiting for that autosave's `rev`. It names the edits of the autosave in flight as $inFlight,
+     * and the server takes it on top of that autosave too, whichever of the two arrives first: the
+     * autosave that arrives second is then stale.
+     *
      * @param int $rev the `rev` the autosave builds on, 0 for none
      * @param list<Edit> $edits every Field change the editor holds for the Page
+     * @param ?list<Edit> $inFlight the edits of the autosave at $rev still on its way, if any
      * @return Saved
      */
-    public function save(string $author, string $page, int $rev, array $edits): array
+    public function save(string $author, string $page, int $rev, array $edits, ?array $inFlight = null): array
     {
-        return $this->publish->hold(function () use ($author, $page, $rev, $edits): array {
+        return $this->publish->hold(function () use ($author, $page, $rev, $edits, $inFlight): array {
             $set = $this->of($author, $page);
-            if (($set->rev ?? 0) !== $rev) {
+            if (($set->rev ?? 0) !== $rev && ($inFlight === null || !$this->holds($page, $set, $inFlight))) {
                 return ['result' => 'stale', 'changeSet' => $set];
             }
 
@@ -185,6 +219,167 @@ final readonly class EditingChangeSets
         return $moved;
     }
 
+    /**
+     * Resolves each Field of $author's editing set for $page that moved on the live Site, under the
+     * Site lock: keeping theirs drops the Field from the set, keeping mine takes the live value as its
+     * new `before`. Like an autosave, it moves `rev` on and makes a conflicted set editing again.
+     *
+     * @param list<Resolution> $resolutions
+     * @return array{result: 'saved'|'stale', changeSet: ?ChangeSet}
+     */
+    public function resolve(string $author, string $page, int $rev, array $resolutions): array
+    {
+        return $this->publish->hold(function () use ($author, $page, $rev, $resolutions): array {
+            $set = $this->of($author, $page);
+            if ($set === null || $set->rev !== $rev) {
+                return ['result' => 'stale', 'changeSet' => $set];
+            }
+            [$resolved] = $set->resolved($this->moved($set), $resolutions, $this->schema->sourceLanguage());
+            if ($resolved->changes === []) {
+                $this->delete($set);
+
+                return ['result' => 'saved', 'changeSet' => null];
+            }
+            $next = $set->edited($resolved->changes, TestHooks::now());
+            $this->files->replace("$this->changes/pending/$next->id.json", $next->toJson());
+
+            return ['result' => 'saved', 'changeSet' => $next];
+        });
+    }
+
+    /**
+     * $author's drafts: their editing sets, and those a Publish found conflicted, by Page.
+     *
+     * @return array<string, ChangeSet>
+     */
+    public function drafts(string $author): array
+    {
+        $drafts = [];
+        foreach ($this->pending() as $set) {
+            $page = $set->changes[0]->page ?? null;
+            if ($page !== null && $set->isEditingOf($author, $page)) {
+                $drafts[$page] = $set;
+            }
+        }
+
+        return $drafts;
+    }
+
+    /**
+     * The records of $author's drafts that were discarded in the last 30 days.
+     *
+     * @return list<ChangeSet>
+     */
+    public function discarded(string $author): array
+    {
+        $records = [];
+        foreach ($this->pending() as $set) {
+            if ($set->author === $author && $set->status === 'rejected' && $set->rejectedBy() === ChangeSet::DISCARD) {
+                $records[] = $set;
+            }
+        }
+        usort($records, static fn (ChangeSet $a, ChangeSet $b) => [$b->rejectedAt(), $b->id] <=> [$a->rejectedAt(), $a->id]);
+
+        return $records;
+    }
+
+    /**
+     * Discards every draft no one saved for 90 days, and deletes the records of discards older than
+     * 30 days. It takes the Site lock only when there is something to do.
+     */
+    public function discardOld(): void
+    {
+        $now = TestHooks::time();
+        if (array_filter(iterator_to_array($this->pending(), false), fn (ChangeSet $set) => $this->isOld($set, $now) || $this->isExpiredRecord($set, $now)) === []) {
+            return;
+        }
+        $this->publish->hold(function () use ($now): void {
+            foreach ($this->pending() as $set) {
+                if ($this->isOld($set, $now)) {
+                    $this->files->replace("$this->changes/pending/$set->id.json", $set->discarded(TestHooks::now())->toJson());
+                } elseif ($this->isExpiredRecord($set, $now)) {
+                    $this->delete($set);
+                }
+            }
+        });
+    }
+
+    /** Whether $set is a draft no one saved for 90 days. */
+    private function isOld(ChangeSet $set, int $now): bool
+    {
+        $at = self::time($set->updatedAt());
+
+        return $set->isDraft() && $at !== null && $now - $at >= self::DISCARD_AFTER_DAYS * 86400;
+    }
+
+    private function isExpiredRecord(ChangeSet $set, int $now): bool
+    {
+        $at = self::time($set->rejectedAt());
+
+        return $set->status === 'rejected' && $set->rejectedBy() === ChangeSet::DISCARD && $at !== null && $now - $at >= self::RECORD_DAYS * 86400;
+    }
+
+    /** Whole days from $time until now, for a draft's age. */
+    public static function days(?string $time): ?int
+    {
+        $at = self::time($time);
+
+        return $at === null ? null : intdiv(max(0, TestHooks::time() - $at), 86400);
+    }
+
+    private static function time(?string $time): ?int
+    {
+        if ($time === null) {
+            return null;
+        }
+        try {
+            return (new \DateTimeImmutable($time))->getTimestamp();
+        } catch (\Exception) {
+            return null;
+        }
+    }
+
+    private function delete(ChangeSet $set): void
+    {
+        if (!unlink("$this->changes/pending/$set->id.json")) {
+            throw new \RuntimeException("Could not delete pending/$set->id.json.");
+        }
+    }
+
+    /**
+     * Whether $set is what saving $inFlight on top of it leaves, so the autosave in flight already
+     * arrived: every Field it sends is held with that value, and the set holds no other. A set it
+     * emptied is gone.
+     *
+     * @param list<Edit> $inFlight
+     */
+    private function holds(string $page, ?ChangeSet $set, array $inFlight): bool
+    {
+        $held = $set->changes ?? [];
+        $new = self::newPageIn($held, $page);
+        [$changes, $problems] = $new === null ? $this->stamped($page, $held, $inFlight) : $this->folded($page, $new, $inFlight);
+        if ($set === null || $problems !== []) {
+            return $set === null && $changes === [];
+        }
+
+        return Json::equal($this->byAddress($changes), $this->byAddress($set->changes));
+    }
+
+    /**
+     * @param list<FieldChange> $changes
+     * @return array<string, array<string, mixed>> each change by its language and field
+     */
+    private function byAddress(array $changes): array
+    {
+        $byAddress = [];
+        foreach ($changes as $change) {
+            $byAddress[self::key($change->field, $change->lang, $this->schema->sourceLanguage())] = $change->toJson();
+        }
+        ksort($byAddress);
+
+        return $byAddress;
+    }
+
     /** The newest seq in the Change log. */
     public function head(): int
     {
@@ -220,13 +415,13 @@ final readonly class EditingChangeSets
         }
 
         if ($changes === []) {
-            if ($set !== null && !unlink("$this->changes/pending/$set->id.json")) {
-                throw new \RuntimeException("Could not delete pending/$set->id.json.");
+            if ($set !== null) {
+                $this->delete($set);
             }
 
             return ['result' => 'saved', 'changeSet' => null];
         }
-        $next = $set?->edited($changes) ?? ChangeSet::editing(
+        $next = $set?->edited($changes, TestHooks::now()) ?? ChangeSet::editing(
             Ids::newChangeSet(),
             ChangeSet::siteFormat($this->changes),
             $author,
@@ -260,14 +455,14 @@ final readonly class EditingChangeSets
         foreach ($problems === [] ? $edits : [] as ['field' => $field, 'lang' => $lang, 'after' => $after]) {
             $at = ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]);
             $refusal = match (true) {
-                $field === '$page' && $after !== null => 'is set to null to delete the Page; a new Page is created with POST pages',
-                $field === UrlTree::SLUG && ($lang === null || $lang === $source) => "is a slug in another language; the $source slug is the last segment of \$path",
-                str_starts_with($field, '$') && !in_array($field, ['$page', '$path', UrlTree::SLUG], true) => 'is not a Field path',
-                $deletes && !in_array($field, ['$page', '$path'], true) => 'changes on a Page that this Change set deletes',
+                $field === '$page' && $after !== null => ['notAField', 'is set to null to delete the Page; a new Page is created with POST pages'],
+                $field === UrlTree::SLUG && ($lang === null || $lang === $source) => ['slug', "is a slug in another language; the $source slug is the last segment of \$path"],
+                str_starts_with($field, '$') && !in_array($field, ['$page', '$path', UrlTree::SLUG], true) => ['notAField', 'is not a Field path'],
+                $deletes && !in_array($field, ['$page', '$path'], true) => ['deletedPage', 'changes on a Page that this Change set deletes'],
                 default => null,
             };
             if ($refusal !== null) {
-                $problems[] = $at + ['message' => $refusal];
+                $problems[] = $at + ['code' => $refusal[0], 'message' => $refusal[1]];
                 continue;
             }
             $key = self::key($field, $lang, $source);
@@ -276,11 +471,11 @@ final readonly class EditingChangeSets
                 try {
                     [$there, $before] = $pages->value(new FieldChange($page, $field, $lang, null, $after), $source);
                 } catch (ContentError $e) {
-                    $problems[] = $at + ['message' => $e->getMessage()];
+                    $problems[] = $at + ['code' => 'unknownField', 'message' => $e->getMessage()];
                     continue;
                 }
                 if (!$there) {
-                    $problems[] = $at + ['message' => 'is not on the Page'];
+                    $problems[] = $at + ['code' => 'unknownField', 'message' => 'is not on the Page'];
                     continue;
                 }
             }
@@ -327,7 +522,7 @@ final readonly class EditingChangeSets
                 continue;
             }
             if (str_starts_with($field, '$')) {
-                $problems[] = $at + ['message' => 'is not a Field path on a new Page, which its $page change holds whole'];
+                $problems[] = $at + ['code' => 'notAField', 'message' => 'is not a Field path on a new Page, which its $page change holds whole'];
                 continue;
             }
             try {
@@ -337,11 +532,11 @@ final readonly class EditingChangeSets
                 }
                 $fields->{$parsed->field} = $parsed->write($fields->{$parsed->field}, $after);
             } catch (ContentError $e) {
-                $problems[] = ['field' => $field, 'message' => $e->getMessage()];
+                $problems[] = ['field' => $field, 'code' => 'unknownField', 'message' => $e->getMessage()];
             }
         }
         if ($path === null && $problems === []) {
-            $problems[] = ['field' => '$path', 'message' => 'places the new Page; an autosave of a new Page always sends it'];
+            $problems[] = ['field' => '$path', 'code' => 'missingPath', 'message' => 'places the new Page; an autosave of a new Page always sends it'];
         }
         $slug = is_string($path) ? self::lastSegment($path) : null;
         foreach ($translated as [$lang, $field, $after, $at]) {
@@ -397,7 +592,7 @@ final readonly class EditingChangeSets
         try {
             $tree = TreeChanges::of($changes);
         } catch (ContentError $e) {
-            return [['field' => '$page', 'message' => $e->getMessage()]];
+            return [['field' => '$page', 'code' => 'invalidValue', 'message' => $e->getMessage()]];
         }
         foreach ($tree->conflicts($this->pages()) as $conflict) {
             $reason = $conflict['reason'] ?? 'taken';
@@ -462,7 +657,7 @@ final readonly class EditingChangeSets
         foreach ($edits as ['field' => $field, 'lang' => $lang]) {
             $key = self::key($field, $lang, $source);
             if (isset($seen[$key])) {
-                $problems[] = ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]) + ['message' => 'is changed twice; a Change set holds one change per Field'];
+                $problems[] = ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]) + ['code' => 'changedTwice', 'message' => 'is changed twice; a Change set holds one change per Field'];
             }
             $seen[$key] = true;
         }
@@ -502,17 +697,6 @@ final readonly class EditingChangeSets
         return null;
     }
 
-    /** @return \Generator<ChangeSet> every pending Change set, as it reads now */
-    private function sets(): \Generator
-    {
-        foreach (glob("$this->changes/pending/cs_*.json") ?: [] as $file) {
-            $json = @file_get_contents($file);
-            // Gone since the listing: published or emptied.
-            if ($json !== false) {
-                yield ChangeSet::fromJson($json, 'pending/' . basename($file), $this->schema->sourceLanguage());
-            }
-        }
-    }
 
     /** One Field change per (field, lang), where the source language and no language are the same. */
     private static function key(string $field, ?string $lang, string $source): string

@@ -25,7 +25,7 @@ final readonly class UrlTree
     public const string SEGMENT = '/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/';
 
     /** The webspace's own folders, the panel's prefix and the MCP endpoint. A Page there would be shadowed or denied. */
-    private const array RESERVED = ['content', 'storage', 'media', 'cache', 'pointers', 'releases', 'panel', 'mcp'];
+    private const array RESERVED = ['content', 'storage', 'media', 'cache', 'pointers', 'releases', 'panel', 'mcp', 'assets'];
 
     /**
      * @param array<string, array{Page, array<string, string>}> $pages by path in `content/`, in path order: the Page and its URL by language
@@ -56,7 +56,7 @@ final readonly class UrlTree
             }
         }
 
-        return new self($withUrls, $routes, $languages, 'https://' . $schema->allowedHosts()[0]);
+        return new self($withUrls, $routes, $languages, $site->config()->origin());
     }
 
     /**

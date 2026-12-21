@@ -136,7 +136,7 @@ final class DesignBuildTest extends TestCase
             'error' => 'The design has 1 problem.',
             'problems' => [[
                 'file' => 'site/schema.php',
-                'line' => 35,
+                'line' => 33,
                 'message' => 'the Tone hell fails WCAG AA for text on the accent: onAccent #ffffff on accent #b5602a is 4.49:1, below the 4.5:1 WCAG AA needs',
                 'fix' => 'set accent to #b46029, the nearest colour of the same hue that passes',
             ]],

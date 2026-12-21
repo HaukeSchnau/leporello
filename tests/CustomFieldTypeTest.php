@@ -67,7 +67,7 @@ final class CustomFieldTypeTest extends TestCase
     public function testPublishRefusesAValueThatFailsTheSitesValidation(): void
     {
         $this->writePage('winter', self::WINTER, 'angebot', ['title' => 'Stollen', 'gilt' => ['von' => '2027-12-01', 'bis' => '2027-12-24']]);
-        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($this->leporello(['check'])[1]));
+        self::assertSame(['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($this->leporello(['check'])[1]));
         $original = $this->read('content/winter/page.json');
         $this->writeChange(self::WINTER, 'gilt', ['von' => '2027-12-01', 'bis' => '2027-12-24'], ['von' => '2027-12-24', 'bis' => '2027-12-01']);
 
@@ -77,7 +77,7 @@ final class CustomFieldTypeTest extends TestCase
         self::assertSame([
             'result' => 'invalid',
             'id' => self::CHANGE,
-            'problems' => [['page' => self::WINTER, 'field' => 'gilt', 'message' => 'ends before it starts']],
+            'problems' => [['page' => self::WINTER, 'field' => 'gilt', 'message' => 'ends before it starts', 'code' => 'invalidValue']],
         ], self::decode($stdout));
         self::assertSame($original, $this->read('content/winter/page.json'));
     }
@@ -211,7 +211,6 @@ final class CustomFieldTypeTest extends TestCase
             use Leporello\\Schema\\Template;
 
             return Site::make()
-                ->hosts('backstube-moewe.test')
                 ->languages('de')
                 ->fieldTypes($fieldType)
                 ->templates(Template::make('probe', 'Probe')->fields($field));

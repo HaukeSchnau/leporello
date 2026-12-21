@@ -17,7 +17,7 @@ use Leporello\Doctor;
 final readonly class Htaccess
 {
     /**
-     * @param list<string> $hosts the host names the Schema allows
+     * @param list<string> $hosts the host names the config allows
      * @param int|null $wakeUp the next wake-up as a Unix time, or null with nothing ahead
      * @param \DateTimeZone $apacheZone the zone of Apache's local time, which `%{TIME}` gives
      */

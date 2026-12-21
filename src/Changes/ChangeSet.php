@@ -19,7 +19,12 @@ final readonly class ChangeSet
     /** Optional keys a Change set carries through to its log entry, in file order around `appliedAt`. */
     private const array BEFORE_APPLIED = ['createdAt', 'approvedBy'];
     private const array AFTER_APPLIED = ['publishAt', 'revertAt', 'reverts', 'note'];
+    /** Keys only a pending file carries, which never reach the log: when an editing set was last saved, and who rejected a set, when and why. */
+    private const array PENDING_ONLY = ['updatedAt', 'rejectedBy', 'rejectedAt', 'reason'];
     private const array STATUSES = ['editing', 'proposed', 'approved', 'conflicted', 'rejected'];
+
+    /** Who discards an editing set left untouched for too long. */
+    public const string DISCARD = 'system:discard';
 
     /**
      * @param array<string, string> $meta the optional keys above that are set
@@ -28,6 +33,7 @@ final readonly class ChangeSet
      * @param ?int $baseSeq the head seq an editing set started from
      * @param mixed $conflicts a conflicted set's conflicts, kept as they are
      * @param ?array{string, int} $migration a content format step's migration and the format it goes to
+     * @param array<string, string> $pending the PENDING_ONLY keys that are set
      * @param ?\stdClass $redaction what a `redact` did, on the log entry that records it
      */
     private function __construct(
@@ -41,6 +47,7 @@ final readonly class ChangeSet
         public ?int $baseSeq = null,
         private mixed $conflicts = null,
         private ?array $migration = null,
+        private array $pending = [],
         private ?\stdClass $redaction = null,
     ) {}
 
@@ -48,7 +55,7 @@ final readonly class ChangeSet
     public static function fromJson(string $json, string $path, string $sourceLanguage): self
     {
         try {
-            $set = self::decoded($json, $path, ['status', 'rev', 'baseSeq', 'conflicts']);
+            $set = self::decoded($json, $path, ['status', 'rev', 'baseSeq', 'conflicts', ...self::PENDING_ONLY]);
         } catch (\JsonException $e) {
             throw new ContentError("$path is not valid JSON: {$e->getMessage()}");
         }
@@ -62,7 +69,13 @@ final readonly class ChangeSet
         if (!($rev === null || is_int($rev)) || !($baseSeq === null || is_int($baseSeq))) {
             throw new ContentError("$path: rev and baseSeq must be whole numbers.");
         }
-        $changeSet = self::of($set, $set->status, $path, $rev, $baseSeq, $set->conflicts ?? null);
+        $pending = [];
+        foreach (self::PENDING_ONLY as $key) {
+            if (isset($set->{$key})) {
+                $pending[$key] = is_string($set->{$key}) ? $set->{$key} : throw new ContentError("$path: $key must be a string.");
+            }
+        }
+        $changeSet = self::of($set, $set->status, $path, $rev, $baseSeq, $set->conflicts ?? null, $pending);
         $seen = [];
         foreach ($changeSet->changes as $i => $change) {
             $address = "$change->page $change->field (" . ($change->lang ?? $sourceLanguage) . ')';
@@ -119,7 +132,8 @@ final readonly class ChangeSet
         return $set;
     }
 
-    private static function of(\stdClass $set, string $status, string $path, ?int $rev = null, ?int $baseSeq = null, mixed $conflicts = null): self
+    /** @param array<string, string> $pending */
+    private static function of(\stdClass $set, string $status, string $path, ?int $rev = null, ?int $baseSeq = null, mixed $conflicts = null, array $pending = []): self
     {
         if (!is_string($set->id ?? null) || !is_int($set->format ?? null) || !is_string($set->author ?? null) || !is_array($set->changes ?? null)) {
             throw new ContentError("$path needs id, format, author and changes.");
@@ -142,7 +156,7 @@ final readonly class ChangeSet
             $changes[] = FieldChange::fromJson($change, "$path changes[$i]");
         }
 
-        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $rev, $baseSeq, $conflicts, $migration);
+        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $rev, $baseSeq, $conflicts, $migration, $pending);
     }
 
     /**
@@ -221,7 +235,7 @@ final readonly class ChangeSet
     {
         $rev = $this->rev === null ? null : $this->rev + 1;
 
-        return new self($this->id, $this->status, $format, $this->author, $this->meta, $changes, $rev, $this->baseSeq, $this->conflicts);
+        return new self($this->id, $this->status, $format, $this->author, $this->meta, $changes, $rev, $this->baseSeq, $this->conflicts, pending: $this->pending);
     }
 
     /**
@@ -258,7 +272,7 @@ final readonly class ChangeSet
     /** @param list<FieldChange> $changes */
     public function withChanges(array $changes): self
     {
-        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration);
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $this->pending);
     }
 
     /**
@@ -298,10 +312,33 @@ final readonly class ChangeSet
         return $this->meta['reverts'] ?? null;
     }
 
+    public function revertAt(): ?string
+    {
+        return $this->meta['revertAt'] ?? null;
+    }
+
+    /** Who approved this set to go live. */
+    public function approvedBy(): ?string
+    {
+        return $this->meta['approvedBy'] ?? null;
+    }
+
+    /** Why a person rejected this Proposal, if they said. */
+    public function reason(): ?string
+    {
+        return $this->pending['reason'] ?? null;
+    }
+
+    /** A conflicted set's conflicts, as Publish wrote them. */
+    public function conflicts(): mixed
+    {
+        return $this->conflicts;
+    }
+
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
-        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $conflicts);
+        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $conflicts, pending: $this->pending);
     }
 
     /**
@@ -310,21 +347,125 @@ final readonly class ChangeSet
      *
      * @param list<FieldChange> $changes
      */
-    public function edited(array $changes): self
+    public function edited(array $changes, string $now): self
     {
-        return new self($this->id, 'editing', $this->format, $this->author, $this->meta, $changes, ($this->rev ?? 0) + 1, $this->baseSeq);
+        return new self($this->id, 'editing', $this->format, $this->author, $this->meta, $changes, ($this->rev ?? 0) + 1, $this->baseSeq, pending: ['updatedAt' => $now]);
+    }
+
+    /**
+     * The Change set that undoes $live, a set in the log, by $author: its changes inverted, approved
+     * by $author, who asked for it. Like a scheduled revert, it puts back the bytes it undoes.
+     */
+    public static function revertOf(self $live, string $id, int $format, string $author, string $now): self
+    {
+        $meta = ['createdAt' => $now, 'approvedBy' => $author, 'reverts' => $live->id];
+
+        return new self($id, 'approved', $format, $author, $meta, array_map(static fn (FieldChange $change) => $change->inverse(), $live->changes));
+    }
+
+    /** This set approved by $by, who the log then names: a Proposal an Assistant publishes, or a set a person resolved. */
+    public function approved(string $by): self
+    {
+        return new self($this->id, 'approved', $this->format, $this->author, ['approvedBy' => $by] + $this->meta, $this->changes, migration: $this->migration);
+    }
+
+    /**
+     * This editing set discarded, because no one saved it for too long. It stays in `pending/` as a
+     * rejected set, the record its author is told about, until pruning deletes it.
+     */
+    public function discarded(string $now): self
+    {
+        $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => self::DISCARD, 'rejectedAt' => $now, 'reason' => 'no one saved it for 90 days'];
+
+        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, pending: $pending);
+    }
+
+    /**
+     * $resolutions applied to the changes of this set whose live value moved since their `before`:
+     * keeping theirs drops the change, keeping mine takes the live value as its new `before`. A change
+     * whose `before` then equals its `after` drops out too.
+     *
+     * @param list<array{field: string, lang?: string, now: mixed}> $moved
+     * @param list<array{field: string, lang: ?string, keep: 'theirs'|'mine'}> $resolutions
+     * @return array{self, list<array{field: string, lang?: string, now: mixed}>} the set, and the moved changes no resolution names
+     */
+    public function resolved(array $moved, array $resolutions, string $sourceLanguage): array
+    {
+        $key = static fn (string $field, ?string $lang): string => ($lang ?? $sourceLanguage) . " $field";
+        $keep = [];
+        foreach ($resolutions as $resolution) {
+            $keep[$key($resolution['field'], $resolution['lang'])] = $resolution['keep'];
+        }
+        $now = [];
+        $unresolved = [];
+        foreach ($moved as $change) {
+            $at = $key($change['field'], $change['lang'] ?? null);
+            if (isset($keep[$at])) {
+                $now[$at] = $change['now'];
+            } else {
+                $unresolved[] = $change;
+            }
+        }
+        $changes = [];
+        foreach ($this->changes as $change) {
+            $at = $key($change->field, $change->lang);
+            if (!array_key_exists($at, $now)) {
+                $changes[] = $change;
+            } elseif ($keep[$at] === 'mine' && !Json::equal($now[$at], $change->after)) {
+                $changes[] = new FieldChange($change->page, $change->field, $change->lang, $now[$at], $change->after);
+            }
+        }
+
+        return [$this->withChanges($changes), $unresolved];
     }
 
     /**
      * Whether this is $author's editing Change set for the Page $page: one being edited, or one a
-     * Publish from the panel found conflicted. A scheduled set that turned conflicted is not.
+     * Publish from the panel found conflicted. A scheduled set that turned conflicted is not, and
+     * neither is a revert.
      */
     public function isEditingOf(string $author, string $page): bool
     {
-        return $this->author === $author
-            && ($this->status === 'editing' || ($this->status === 'conflicted' && !isset($this->meta['publishAt'])))
-            && $this->changes !== []
-            && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $page) === [];
+        return $this->author === $author && $this->isDraft() && !isset($this->meta['reverts']) && $this->touchesOnly($page);
+    }
+
+    /** Whether this is $author's revert of the Change set $reverts that is still pending: one that conflicted. */
+    public function isRevertBy(string $author, string $reverts): bool
+    {
+        return $this->author === $author && ($this->meta['reverts'] ?? null) === $reverts && $this->status !== 'rejected';
+    }
+
+    /**
+     * Whether a person works on this set in the panel and has yet to publish it: an editing set, or
+     * one their Publish or revert found conflicted. The 90-day rule discards these when left untouched.
+     */
+    public function isDraft(): bool
+    {
+        return str_starts_with($this->author, 'user:')
+            && ($this->status === 'editing' || ($this->status === 'conflicted' && !isset($this->meta['publishAt'])));
+    }
+
+    /** Whether every change of this set is on the Page $page. */
+    public function touchesOnly(string $page): bool
+    {
+        return $this->changes !== [] && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $page) === [];
+    }
+
+    /** When an editing set was last saved, or created when it never was since. */
+    public function updatedAt(): ?string
+    {
+        return $this->pending['updatedAt'] ?? $this->meta['createdAt'] ?? null;
+    }
+
+    /** When this set was rejected, if it was. */
+    public function rejectedAt(): ?string
+    {
+        return $this->pending['rejectedAt'] ?? null;
+    }
+
+    public function rejectedBy(): ?string
+    {
+        return $this->pending['rejectedBy'] ?? null;
     }
 
     /** The pending file. */
@@ -336,6 +477,7 @@ final readonly class ChangeSet
             + ($this->baseSeq === null ? [] : ['baseSeq' => $this->baseSeq])
             + ['format' => $this->format, 'author' => $this->author]
             + $this->meta(self::BEFORE_APPLIED)
+            + $this->pending
             + $this->meta(self::AFTER_APPLIED)
             + ($this->conflicts === null ? [] : ['conflicts' => $this->conflicts])
             + $this->migrationJson()
@@ -369,7 +511,7 @@ final readonly class ChangeSet
      */
     private function meta(array $keys): array
     {
-        return array_intersect_key($this->meta, array_flip($keys));
+        return array_filter(array_merge(array_fill_keys($keys, null), array_intersect_key($this->meta, array_flip($keys))), is_string(...));
     }
 
     /** @return list<array<string, mixed>> */

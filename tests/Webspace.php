@@ -20,7 +20,7 @@ trait Webspace
 
     private const string RELEASE = 'test';
 
-    /** The host the fixture's Schema allows. */
+    /** The host the fixture's config allows. */
     private const string HOST = 'backstube-moewe.test';
 
     /** @var list<resource> the server processes, stopped in tearDown */

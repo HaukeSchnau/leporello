@@ -80,6 +80,48 @@ describe("Draft", () => {
     })
   })
 
+  it("redoes what undo took back, until the next edit", () => {
+    let draft = Draft.settle(Draft.edit(fresh(), "title", "Brotbackkurs am Hafen"))
+    draft = Draft.settle(Draft.edit(draft, "raum", "Hafenspeicher"))
+    draft = Draft.undo(Draft.undo(draft))
+    expect(draft.values).toEqual({ title: "Brotbackkurs", raum: null })
+
+    draft = Draft.redo(draft)
+    expect(draft.values).toEqual({ title: "Brotbackkurs am Hafen", raum: null })
+    expect(Draft.canRedo(draft)).toBe(true)
+    draft = Draft.redo(draft)
+    expect(draft.values.raum).toBe("Hafenspeicher")
+    expect(Draft.canRedo(draft)).toBe(false)
+
+    const edited = Draft.edit(Draft.undo(draft), "raum", "Keller")
+    expect(Draft.canRedo(edited)).toBe(false)
+  })
+
+  it("rebases a resolved Field onto the live value, and keeping theirs drops it out", () => {
+    const draft = Draft.settle(Draft.edit(Draft.settle(Draft.edit(fresh(), "title", "Brotbackkurs am Hafen")), "raum", "Hafenspeicher"))
+
+    const mine = Draft.resolved(draft, [{ key: "title", keep: "mine", now: "Brotbackkurs (ausgebucht)" }])
+    expect(mine.before.title).toBe("Brotbackkurs (ausgebucht)")
+    expect(mine.values.title).toBe("Brotbackkurs am Hafen")
+    expect(mine.steps.map((step) => Object.keys(step.values))).toEqual([["raum"]])
+
+    const theirs = Draft.resolved(draft, [{ key: "title", keep: "theirs", now: "Brotbackkurs (ausgebucht)" }])
+    expect(theirs.values.title).toBe("Brotbackkurs (ausgebucht)")
+    expect(Draft.count(theirs)).toBe(1)
+  })
+
+  it("keeps what the server doesn't hold yet, and restores it as one undo step", () => {
+    let draft = Draft.edit(fresh(), "title", "Brotbackkurs am Hafen")
+    draft = Draft.saved(draft, { rev: 1, changes: [{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }] })
+    expect(Draft.unsaved(draft)).toEqual({})
+    draft = Draft.edit(draft, "raum", "Hafenspeicher")
+    expect(Draft.unsaved(draft)).toEqual({ raum: "Hafenspeicher" })
+
+    const reopened = Draft.restored(Draft.make({ keys: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null }), { raum: "Hafenspeicher", gone: 1 })
+    expect(reopened.values).toEqual({ title: "Brotbackkurs", raum: "Hafenspeicher" })
+    expect(Draft.undo(reopened).values.raum).toBeNull()
+  })
+
   it("deletes the Page as one step that sends $page and $path alone, and undo brings the edits back", () => {
     const page = { id: "pg_01JFQ9K0NTAKT0000000000000", fields: { title: "Kontakt" } }
     let draft = Draft.make({ keys: ["title", "$path", "$page"], live: { title: "Kontakt", $path: "kontakt", $page: page }, changeSet: null })
@@ -105,5 +147,21 @@ describe("Draft", () => {
     draft = Draft.saved(draft, { rev: 1, changes: [{ field: "$slug", lang: "en", before: null, after: { value: "contact", source: "0123456789abcdef" } }] }, sent ?? undefined)
     expect(draft.values["en:$slug"]).toEqual({ value: "contact", source: "0123456789abcdef" })
     expect(Draft.request(draft, valid)).toBeNull()
+  })
+
+  it("undoes and redoes a deletion as one step over $page and $path, and resolves a moved $path like any key", () => {
+    const page = { id: "pg_01JFQ9K0NTAKT0000000000000", fields: { title: "Kontakt" } }
+    let draft = Draft.make({ keys: ["title", "$path", "$page"], live: { title: "Kontakt", $path: "kontakt", $page: page }, changeSet: null })
+    draft = Draft.editAll(draft, { $page: null, $path: null })
+    draft = Draft.undo(draft)
+    expect([draft.values.$page, draft.values.$path]).toEqual([page, "kontakt"])
+    draft = Draft.redo(draft)
+    expect([draft.values.$page, draft.values.$path, Draft.deletes(draft)]).toEqual([null, null, true])
+
+    let moving = Draft.settle(Draft.edit(Draft.make({ keys: ["$path"], live: { $path: "termine/brotbackkurs" }, changeSet: null }), "$path", "kontakt/brotbackkurs"))
+    moving = Draft.resolved(moving, [{ key: "$path", keep: "mine", now: "termine/backkurs" }])
+    expect(Draft.request(moving, valid)?.changes).toEqual([{ field: "$path", after: "kontakt/brotbackkurs" }])
+    expect(moving.before.$path).toBe("termine/backkurs")
+    expect(Draft.canUndo(moving)).toBe(false)
   })
 })

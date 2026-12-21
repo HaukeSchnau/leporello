@@ -105,7 +105,7 @@ final class MigrateTest extends TestCase
         // Every key of check is clean. The Translation followed its Field and is stale, since the
         // later Change set changed the German it was made from.
         self::assertSame([
-            'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [],
+            'config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [],
             'stale' => [['file' => 'content/backstube/page.json', 'page' => self::BACKSTUBE, 'lang' => 'en', 'field' => self::HERO . '/ueberschrift']],
         ], self::decode($stdout), $stdout);
         self::assertSame(0, $exitCode);

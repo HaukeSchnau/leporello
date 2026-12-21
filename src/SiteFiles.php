@@ -60,6 +60,45 @@ final readonly class SiteFiles
     }
 
     /**
+     * The Site's host-facing settings from `site/config.php`.
+     *
+     * @throws ConfigError when the file is missing or has problems; `leporello check` lists them all
+     */
+    public function config(): Config
+    {
+        $config = $this->parseConfig();
+        if ($config instanceof Config) {
+            return $config;
+        }
+        $problem = $config[0] ?? ['path' => '', 'message' => 'has a problem'];
+
+        throw new ConfigError(($problem['path'] === '' ? $problem['message'] : "site/config.php, at {$problem['path']}, {$problem['message']}") . '. leporello check lists every problem.');
+    }
+
+    /**
+     * The problems of `site/config.php`, each at its path in the config.
+     *
+     * @return list<array{path: string, message: string}>
+     */
+    public function configProblems(): array
+    {
+        $config = $this->parseConfig();
+
+        return $config instanceof Config ? [] : $config;
+    }
+
+    /** @return Config|list<array{path: string, message: string}> */
+    private function parseConfig(): Config|array
+    {
+        $file = "$this->code/site/config.php";
+        if (!is_file($file)) {
+            return [['path' => '', 'message' => 'site/config.php is missing: it returns the Site\'s hosts and its other host-facing settings']];
+        }
+
+        return Config::parse((static fn () => require $file)());
+    }
+
+    /**
      * The folder $name in `storage/`, created on first use. `storage/` sits beside `content/` and
      * holds everything that is not Content, such as accounts, sessions and throttle counters. The
      * web root denies it like every other folder it does not serve.

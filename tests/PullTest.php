@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('apache')]
 final class PullTest extends TestCase
 {
+    use SiteConfig;
     use ApacheWebspace {
         setUp as private setUpWebspace;
         tearDown as private tearDownWebspace;
@@ -31,8 +32,7 @@ final class PullTest extends TestCase
     {
         $this->setUpWebspace();
         // The test reaches the Site as localhost, since the Site's own host name resolves nowhere here.
-        $schema = $this->release() . '/site/schema.php';
-        file_put_contents($schema, str_replace("->hosts('backstube-moewe.test')", "->hosts('backstube-moewe.test', 'localhost')", (string) file_get_contents($schema)));
+        $this->configure(['hosts' => ['backstube-moewe.test', 'localhost']]);
         // One request on the Site's host rewrites .htaccess with the new host list.
         self::assertSame(200, $this->get('/')['status'], $this->serverLog());
 
