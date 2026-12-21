@@ -134,6 +134,36 @@ final readonly class Library
     }
 
     /**
+     * Deletes the bytes of one version: its master and every file derived from it, then the file's
+     * folder once nothing is left in it. Only pruning and `redact` delete bytes.
+     *
+     * @return list<string> the deleted files, as paths in the Site, sorted
+     */
+    public function purge(string $id, string $name): array
+    {
+        if (!Ids::isMedia($id) || preg_match(Upload::STORED_NAME, $name) !== 1) {
+            throw new \LogicException("$id/$name is not a version the library stored.");
+        }
+        $stem = pathinfo($name, PATHINFO_FILENAME);
+        $folder = "$this->folder/$id";
+        $deleted = [];
+        foreach (is_dir($folder) ? scandir($folder) ?: [] : [] as $file) {
+            if (preg_match("/\\A$stem(?:-\\d+)?\\.(?:jpg|png|webp|pdf)\\z/", $file) === 1) {
+                if (!unlink("$folder/$file")) {
+                    throw new \RuntimeException("Could not delete media/$id/$file.");
+                }
+                $deleted[] = "media/$id/$file";
+            }
+        }
+        if (is_dir($folder) && array_diff(scandir($folder) ?: [], ['.', '..']) === []) {
+            rmdir($folder);
+        }
+        sort($deleted);
+
+        return $deleted;
+    }
+
+    /**
      * The library's part of `leporello check`: every invalid record, value and Translation, and every
      * Stale translation.
      *
