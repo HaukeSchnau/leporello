@@ -13,7 +13,8 @@ use Leporello\TestHooks;
 /** Renders the Page at a URL path, in the language the path is in, through its Template. */
 final readonly class Renderer
 {
-    public function __construct(private SiteFiles $site) {}
+    /** @param ?UrlTree $tree the Pages to render in place of the live ones, for a preview link */
+    public function __construct(private SiteFiles $site, private ?UrlTree $tree = null) {}
 
     /**
      * The Page's HTML, or null when no public Page sits at the canonical $path.
@@ -23,7 +24,7 @@ final readonly class Renderer
      */
     public function render(string $path, ?Dates $dates = null): ?string
     {
-        $tree = UrlTree::of($this->site);
+        $tree = $this->tree();
         $found = $tree->page($path);
         if ($found === null) {
             return null;
@@ -39,7 +40,7 @@ final readonly class Renderer
      */
     public function preview(Page $page): string
     {
-        $tree = UrlTree::of($this->site);
+        $tree = $this->tree();
         $dump = $this->dump();
         $source = is_string($dump['sourceLanguage'] ?? null) ? $dump['sourceLanguage'] : '';
 
@@ -54,7 +55,7 @@ final readonly class Renderer
      */
     public function failures(): array
     {
-        $tree = UrlTree::of($this->site);
+        $tree = $this->tree();
         $dump = $this->dump();
         $failures = [];
         foreach ($tree->pages() as $at => [$page, $urls]) {
@@ -129,6 +130,11 @@ final readonly class Renderer
         return is_array($dump) ? $dump : [];
     }
 
+    private function tree(): UrlTree
+    {
+        return $this->tree ?? UrlTree::of($this->site);
+    }
+
     /** Fresh date helpers at the current instant, for one render. */
     public function dates(): Dates
     {
@@ -145,7 +151,7 @@ final readonly class Renderer
      */
     public function redirect(string $path): ?array
     {
-        $tree = UrlTree::of($this->site);
+        $tree = $this->tree();
         $location = $tree->redirect($path);
 
         return Redirects::of($this->site, $tree)->at($path) ?? ($location === null ? null : [302, $location]);
@@ -184,13 +190,13 @@ final readonly class Renderer
     /** Whether the canonical $path serves a Page. */
     public function has(string $path): bool
     {
-        return UrlTree::of($this->site)->page($path) !== null;
+        return $this->tree()->page($path) !== null;
     }
 
     /** The sitemap: every URL that serves a Page, in every language. */
     public function sitemap(): string
     {
-        $tree = UrlTree::of($this->site);
+        $tree = $this->tree();
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
         foreach ($tree->live() as $url) {
             $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";

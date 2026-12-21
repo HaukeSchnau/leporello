@@ -22,6 +22,8 @@ export function Seite(props: {
   readonly controller: Editor.Controller
   /** The card to open in the flow under the selected Section, on a narrow screen. */
   readonly anchored?: ReactNode
+  /** What sits above the page, such as sharing it. */
+  readonly header?: ReactNode
 }) {
   const saves = useAtomValue(Editor.savesAtom)
   const selected = useAtomValue(Editor.selectedAtom)
@@ -98,8 +100,8 @@ export function Seite(props: {
     }
     const place = () => {
       element.style.marginBottom = `${card.current?.getBoundingClientRect().height ?? 0}px`
-      // The frame is as tall as its page and never scrolls, so its viewport is the page.
-      setAnchor(element.getBoundingClientRect().bottom)
+      // The frame is as tall as its page and never scrolls, so its viewport is the page; the header sits above it.
+      setAnchor(element.getBoundingClientRect().bottom + (frame.current?.offsetTop ?? 0))
     }
     place()
     const observer = new ResizeObserver(place)
@@ -112,6 +114,7 @@ export function Seite(props: {
 
   return (
     <div className="seite">
+      {props.header}
       <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox="allow-same-origin" />
       {anchored && (
         <div ref={card} className="seite-card" style={{ top: anchor ?? 0, visibility: anchor === null ? "hidden" : undefined }}>

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Backup;
 
 use Leporello\Changes\Publish;
+use Leporello\ContentError;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
 use Leporello\SiteFiles;
@@ -34,12 +35,54 @@ final class Snapshot
     }
 
     /**
+     * The entries of a snapshot zip, each one checked against the allowlist, so a zip that names
+     * anything else is refused whole.
+     *
+     * @return array<string, string> the bytes of each entry by name
+     * @throws ContentError when the zip is not a snapshot
+     */
+    public static function entries(string $file): array
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($file, \ZipArchive::RDONLY) !== true) {
+            throw new ContentError('The snapshot is not a zip.');
+        }
+        try {
+            $entries = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = (string) $zip->getNameIndex($i);
+                if (!self::isEntry($name) || isset($entries[$name])) {
+                    throw new ContentError(json_encode($name, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . ' is not a snapshot entry, so the snapshot is refused.');
+                }
+                $bytes = $zip->getFromIndex($i);
+                $entries[$name] = $bytes === false ? throw new ContentError("The snapshot's $name cannot be read.") : $bytes;
+            }
+        } finally {
+            $zip->close();
+        }
+        if (!isset($entries['content/.changes/format.json'])) {
+            throw new ContentError('The snapshot has no content format, so it is not a snapshot.');
+        }
+
+        return $entries;
+    }
+
+    /**
      * The zip's bytes. Publish's hold() first finishes a half-applied head, so the log never runs ahead
      * of the Pages. The files are read under the lock and zipped after it is released.
      */
     public static function take(SiteFiles $site, Publish $publish): string
     {
-        $entries = $publish->hold(static fn (): array => self::read($site));
+        return self::zip($site, $publish->hold(static fn (): array => self::read($site)));
+    }
+
+    /**
+     * A zip of $entries.
+     *
+     * @param array<string, string> $entries
+     */
+    public static function zip(SiteFiles $site, array $entries): string
+    {
         $file = $site->storage('tmp') . '/snapshot-' . bin2hex(random_bytes(8)) . '.zip';
         try {
             $zip = new \ZipArchive();
@@ -59,8 +102,12 @@ final class Snapshot
         }
     }
 
-    /** @return array<string, string> each entry's bytes by name, sorted by name */
-    private static function read(SiteFiles $site): array
+    /**
+     * The files a snapshot holds as the Site has them now. The caller holds the Site lock.
+     *
+     * @return array<string, string> each entry's bytes by name, sorted by name
+     */
+    public static function read(SiteFiles $site): array
     {
         $root = dirname($site->content);
         $files = [

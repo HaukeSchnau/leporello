@@ -24,9 +24,12 @@ use Leporello\TestHooks;
  * Change set, given its Page as it was before the step, or null. A pending change to a media file
  * never reaches them: a step migrates Pages, and media files keep their Fields.
  *
+ * A step that cannot be reversed, which only a major ships, has null for both `down` and `downPath`.
+ * Content goes back past it only by restoring the snapshot a Deploy took before it.
+ *
  * The format a release needs is the highest one its steps reach, 1 when it ships none.
  *
- * @phpstan-type Definition array{name: string, up: \Closure, down: \Closure, upPath: \Closure, downPath: \Closure}
+ * @phpstan-type Definition array{name: string, up: \Closure, down: ?\Closure, upPath: \Closure, downPath: ?\Closure}
  */
 final readonly class Migrations
 {
@@ -49,17 +52,17 @@ final readonly class Migrations
         foreach (glob("$folder/*.php") ?: [] as $file) {
             $name = basename($file, '.php');
             $step = (static fn () => require $file)();
-            $closures = ['up', 'down', 'upPath', 'downPath'];
+            $closures = ['up', 'upPath', ...(is_array($step) && ($step['down'] ?? null) === null && ($step['downPath'] ?? null) === null ? [] : ['down', 'downPath'])];
             if (
                 !is_array($step) || !is_int($step['from'] ?? null) || ($step['to'] ?? null) !== $step['from'] + 1
                 || array_filter($closures, static fn (string $key) => !($step[$key] ?? null) instanceof \Closure) !== []
             ) {
-                throw new \UnexpectedValueException("The migration $name must return from, to = from + 1, up, down, upPath and downPath.");
+                throw new \UnexpectedValueException("The migration $name must return from, to = from + 1, up, down, upPath and downPath, with down and downPath both null when it cannot be reversed.");
             }
             if (isset($steps[$step['to']])) {
                 throw new \UnexpectedValueException("The migrations {$steps[$step['to']]['name']} and $name both go to format {$step['to']}.");
             }
-            /** @var array{to: int, up: \Closure, down: \Closure, upPath: \Closure, downPath: \Closure} $step */
+            /** @var array{to: int, up: \Closure, down: ?\Closure, upPath: \Closure, downPath: ?\Closure} $step */
             $steps[$step['to']] = ['name' => $name, 'up' => $step['up'], 'down' => $step['down'], 'upPath' => $step['upPath'], 'downPath' => $step['downPath']];
         }
         ksort($steps);
@@ -83,7 +86,12 @@ final readonly class Migrations
             throw new ContentError("This release has no migration from format $from to $to.");
         }
         $up = $to > $from;
+        $page = $up ? $definition['up'] : $definition['down'];
+        $path = $up ? $definition['upPath'] : $definition['downPath'];
+        if ($page === null || $path === null) {
+            throw new ContentError("The migration {$definition['name']} cannot be reversed.");
+        }
 
-        return new Migration($definition['name'], $from, $to, $up ? $definition['up'] : $definition['down'], $up ? $definition['upPath'] : $definition['downPath']);
+        return new Migration($definition['name'], $from, $to, $page, $path);
     }
 }

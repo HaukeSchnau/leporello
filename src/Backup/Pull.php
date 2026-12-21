@@ -97,29 +97,11 @@ final readonly class Pull
         }
         $file = $this->site->storage('tmp') . '/pull-' . bin2hex(random_bytes(8)) . '.zip';
         file_put_contents($file, $body);
-        $zip = new \ZipArchive();
         try {
-            if ($zip->open($file, \ZipArchive::RDONLY) !== true) {
-                throw new ContentError('The Site\'s answer is not a zip.');
-            }
-            $entries = [];
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-                $name = (string) $zip->getNameIndex($i);
-                if (!Snapshot::isEntry($name) || isset($entries[$name])) {
-                    throw new ContentError(json_encode($name, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . ' is not a snapshot entry, so the snapshot is refused.');
-                }
-                $bytes = $zip->getFromIndex($i);
-                $entries[$name] = $bytes === false ? throw new ContentError("The snapshot's $name cannot be read.") : $bytes;
-            }
-            $zip->close();
+            return Snapshot::entries($file);
         } finally {
             unlink($file);
         }
-        if (!isset($entries['content/.changes/format.json'])) {
-            throw new ContentError('The snapshot has no content format, so it is not a snapshot.');
-        }
-
-        return $entries;
     }
 
     /**

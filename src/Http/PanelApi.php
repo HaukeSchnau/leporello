@@ -8,6 +8,8 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
+use Leporello\Changes\PreviewLink;
+use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Reverts;
 use Leporello\Content\Ids;
@@ -112,6 +114,10 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Das ist keine Token-ID.']);
         }
         $passkey = $parts[0] === 'passkeys' && ($parts[1] ?? 'options') !== 'options' ? $parts[1] : null;
+        $previewLink = $page !== null && ($parts[2] ?? null) === 'preview-links' ? $parts[3] ?? null : null;
+        if ($previewLink !== null && !Ids::is('pv', $previewLink)) {
+            return self::json(400, ['error' => 'Das ist keine Link-ID.']);
+        }
         if ($request->method === 'OPTIONS') {
             // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
             return [204, '', ['Cache-Control' => 'no-store']];
@@ -133,6 +139,9 @@ final readonly class PanelApi
         }
         if ($passkey !== null) {
             $shape[1] = '{passkey}';
+        }
+        if ($previewLink !== null) {
+            $shape[3] = '{link}';
         }
 
         $at = [$request->method, implode('/', $shape)];
@@ -170,6 +179,9 @@ final readonly class PanelApi
             ['GET', 'media'] => $read($this->media(...)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
             ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($account, (string) $page)),
+            ['GET', 'pages/{page}/preview-links'] => $read(fn (Account $account): array => $this->previewLinks($account, (string) $page)),
+            ['POST', 'pages/{page}/preview-links'] => $write(fn (Account $account): array => $this->createPreviewLink($account, (string) $page)),
+            ['DELETE', 'pages/{page}/preview-links/{link}'] => $write(fn (Account $account): array => $this->revokePreviewLink($account, (string) $page, (string) $previewLink)),
             ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
@@ -623,6 +635,45 @@ final readonly class PanelApi
             // A draft can hold what a template cannot render yet; the panel keeps showing the last preview.
             return [422, '<!doctype html><meta charset="utf-8"><p>Die Vorschau lässt sich gerade nicht zeigen: ' . htmlspecialchars($e->getMessage()) . '</p>', $headers];
         }
+    }
+
+    /**
+     * The living preview links to the editor's draft of the Page. None without a draft.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function previewLinks(Account $account, string $page): array
+    {
+        $set = $this->editingSets()->of(self::author($account), $page);
+
+        return self::json(200, ['links' => $set === null ? [] : array_map(static fn (PreviewLink $link): array => $link->toJson(), PreviewLinks::of($this->site)->to($set->id))]);
+    }
+
+    /**
+     * A new preview link to the editor's draft of the Page. The token is in this answer and nowhere else.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createPreviewLink(Account $account, string $page): array
+    {
+        $set = $this->editingSets()->of(self::author($account), $page);
+        if ($set === null) {
+            return self::json(409, ['error' => 'Hier gibt es noch nichts Unveröffentlichtes zu zeigen.', 'code' => 'noDraft']);
+        }
+        [$token, $link] = PreviewLinks::of($this->site)->create($set, self::author($account));
+
+        return self::json(201, ['link' => $link->toJson() + ['url' => $this->site->config()->origin() . Preview::PREFIX . $token]]);
+    }
+
+    /** @return array{int, string, array<string, string>} the links that remain */
+    private function revokePreviewLink(Account $account, string $page, string $id): array
+    {
+        $set = $this->editingSets()->of(self::author($account), $page);
+        if ($set === null || !PreviewLinks::of($this->site)->revoke($set->id, $id)) {
+            return self::json(404, ['error' => 'Diesen Vorschau-Link gibt es nicht.']);
+        }
+
+        return $this->previewLinks($account, $page);
     }
 
     /** The title of the Page a discarded draft was for: the live one, or the one the draft created. */
