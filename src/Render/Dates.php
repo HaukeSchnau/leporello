@@ -31,7 +31,8 @@ final class Dates
 
     /**
      * Whether $moment has come: a date as `YYYY-MM-DD`, which starts at midnight, or a date and
-     * time as `YYYY-MM-DDTHH:MM`, both on the Site's wall clock.
+     * time as `YYYY-MM-DDTHH:MM`, both on the Site's wall clock. `YYYY-MM-DDT24:00` is the end of
+     * that day, as in ISO 8601, so a date range ends with its last day: `"{$bis}T24:00"`.
      */
     public function hasPassed(string $moment): bool
     {
@@ -52,6 +53,11 @@ final class Dates
 
     private function instant(string $moment): int
     {
+        if (str_ends_with($moment, 'T24:00')) {
+            $start = (new \DateTimeImmutable('@' . $this->instant(substr($moment, 0, -6))))->setTimezone($this->zone);
+
+            return $start->modify('+1 day')->getTimestamp();
+        }
         foreach (['!Y-m-d', '!Y-m-d\TH:i'] as $format) {
             // Checked in UTC, which has no gap: 02:30 on the spring change day exists as a moment,
             // and in the Site's zone it becomes 03:30.

@@ -6,8 +6,8 @@ namespace Leporello\Schema;
 
 /**
  * A custom Field type, which a Site declares for data the core types lack: a named value shape,
- * given as JSON Schema in the dump, plus PHP validation for what a shape cannot say. A `Custom`
- * Field holds a value of it.
+ * given as JSON Schema in the dump, plus PHP validation for what a shape cannot say and a render
+ * helper that prints a value. A `Custom` Field holds a value of it.
  *
  * @phpstan-import-type SchemaProblem from Site
  */
@@ -18,6 +18,7 @@ final class FieldType
 
     private ?ValueShape $shape = null;
     private ?\Closure $validate = null;
+    private ?\Closure $render = null;
     /** @var list<string> */
     private array $mistakes = [];
 
@@ -70,6 +71,27 @@ final class FieldType
         $this->validate = $validate;
 
         return $this;
+    }
+
+    /**
+     * How a value prints on a Page. The closure gets a value that fits the shape and passes
+     * validate(), decoded as in `page.json`, and the language of the Page, and returns plain text,
+     * which Leporello escapes.
+     */
+    public function render(\Closure $render): self
+    {
+        $this->render = $render;
+
+        return $this;
+    }
+
+    /** What the render helper makes of a valid $value on a Page in $lang. */
+    public function text(mixed $value, string $lang): string
+    {
+        $render = $this->render ?? throw new SchemaError("The Field type $this->name has no render helper: call render() on it to print its values.");
+        $text = $render($value, $lang);
+
+        return is_string($text) ? $text : throw new SchemaError("The render helper of the Field type $this->name must return a string.");
     }
 
     /** @return list<string> what is wrong with a value that is not `null` */

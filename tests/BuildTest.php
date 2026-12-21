@@ -43,7 +43,7 @@ final class BuildTest extends TestCase
 
         preg_match_all('/^final readonly class (\w+) extends/m', $classes, $found);
         self::assertSame([
-            'HeroSection', 'OeffnungszeitenSectionZeitenItem', 'OeffnungszeitenSection', 'TextSection', 'ZitatSection',
+            'ZeitraumValue', 'HeroSection', 'OeffnungszeitenSectionZeitenItem', 'OeffnungszeitenSection', 'TextSection', 'ZitatSection',
             'HinweisEmbed', 'BildEmbed', 'KnopfEmbed', 'DownloadEmbed', 'SeitePage', 'TerminPage', 'AbschnittePage', 'AngebotPage', 'ArtikelPage',
         ], $found[1]);
     }
