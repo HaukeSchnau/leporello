@@ -342,6 +342,33 @@ export const media = send("GET", "media").pipe(
 
 export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatMap(decode(Page)))
 
+const PreviewLink = Schema.Struct({ id: Schema.String, createdAt: Schema.String, expiresAt: Schema.String })
+/** A living link that shows the whole Site with the editor's draft applied. Its token is never listed. */
+export interface PreviewLink extends Schema.Schema.Type<typeof PreviewLink> {}
+const PreviewLinks = Schema.Struct({ links: Schema.Array(PreviewLink) })
+const NewPreviewLink = Schema.Struct({ link: Schema.Struct({ ...PreviewLink.fields, url: Schema.String }) })
+/** A new preview link: its URL appears in this answer and nowhere else. */
+export interface NewPreviewLink extends Schema.Schema.Type<typeof NewPreviewLink.fields.link> {}
+
+export const previewLinks = (page: string) =>
+  send("GET", `pages/${page}/preview-links`).pipe(
+    Effect.flatMap(decode(PreviewLinks)),
+    Effect.map((answer) => answer.links),
+  )
+
+export const createPreviewLink = (options: { readonly csrf: string; readonly page: string }) =>
+  send("POST", `pages/${options.page}/preview-links`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(NewPreviewLink)),
+    Effect.map((answer) => answer.link),
+  )
+
+/** The answer lists the links that remain. */
+export const revokePreviewLink = (options: { readonly csrf: string; readonly page: string; readonly id: string }) =>
+  send("DELETE", `pages/${options.page}/preview-links/${options.id}`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(PreviewLinks)),
+    Effect.map((answer) => answer.links),
+  )
+
 const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet) })
 
 /** The editor's editing Change set alone, to see which of its Fields moved on the live Site. */
