@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Backup\Pull;
 use Leporello\Changes\Adopt;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Drift;
@@ -62,6 +63,8 @@ final class Cli
                          every snapshot token, with when it was last used
           snapshot-token:revoke <sn_id>
                          revoke a snapshot token for good
+          pull <url>     replace this repository's Content and media records with the Site's at <url>;
+                         reads LEPORELLO_SNAPSHOT_TOKEN
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -89,6 +92,7 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:create' => self::createSnapshotToken($site, $arguments[1]),
                 $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),

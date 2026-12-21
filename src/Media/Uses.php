@@ -38,6 +38,14 @@ final readonly class Uses
         $this->log = new ChangeLog("$content/.changes/log", $files);
     }
 
+    /** Drops the stored index, so the next refresh() rebuilds it: for when `content/` was replaced as a whole. */
+    public function forget(): void
+    {
+        if (is_file($this->file) && !unlink($this->file)) {
+            throw new \RuntimeException('Could not delete storage/state/media-uses.json.');
+        }
+    }
+
     /**
      * The index at the log's head. The caller holds the Site lock.
      *
