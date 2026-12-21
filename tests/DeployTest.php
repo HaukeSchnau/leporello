@@ -58,7 +58,7 @@ final class DeployTest extends TestCase
     protected function tearDown(): void
     {
         $this->stopSftp();
-        foreach ([$this->repo ?? null, $this->secrets ?? null, isset($this->site) ? "$this->site.package" : null] as $folder) {
+        foreach ([$this->repo ?? null, $this->secrets ?? null, ...isset($this->site) ? ["$this->site.package", "$this->site.dependencies"] : []] as $folder) {
             if ($folder !== null && is_dir($folder)) {
                 self::removeTree($folder);
             }
@@ -277,13 +277,46 @@ final class DeployTest extends TestCase
         file_put_contents("$this->repo/composer.json", json_encode([
             'name' => 'backstube-moewe/website',
             'require' => ['leporello/cms' => '^1.0'],
-            'repositories' => [['packagist.org' => false], ['type' => 'path', 'url' => $package, 'options' => ['symlink' => false]]],
+            'repositories' => [['packagist.org' => false], ['type' => 'path', 'url' => $package, 'options' => ['symlink' => false]], ...$this->dependencies()],
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         file_put_contents("$this->repo/.gitignore", "/vendor/\n/build/\n/storage/\n");
         $this->composer(['install', '--no-dev', '--classmap-authoritative']);
 
         $this->git(['init', '-q', '-b', 'main']);
         $this->nextEdition();
+    }
+
+    /**
+     * The package's runtime dependencies as path repositories, copied from this checkout's `vendor/`,
+     * since the client Site installs without Packagist. Each copy names its version, as a path
+     * repository without VCS must.
+     *
+     * @return list<array{type: string, url: string, options: array{symlink: false}}>
+     */
+    private function dependencies(): array
+    {
+        $composer = dirname(__DIR__) . '/vendor/composer';
+        $installed = json_decode((string) file_get_contents("$composer/installed.json"), true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($installed);
+        self::assertIsArray($installed['packages']);
+        self::assertIsArray($installed['dev-package-names']);
+        $repositories = [];
+        foreach ($installed['packages'] as $definition) {
+            self::assertIsArray($definition);
+            self::assertIsString($definition['name']);
+            self::assertIsString($definition['install-path']);
+            if (in_array($definition['name'], $installed['dev-package-names'], true)) {
+                continue;
+            }
+            $copy = "$this->site.dependencies/{$definition['name']}";
+            self::copyTree("$composer/{$definition['install-path']}", $copy);
+            file_put_contents("$copy/composer.json", json_encode(
+                array_diff_key($definition, array_flip(['source', 'dist', 'install-path', 'installation-source', 'notification-url', 'published-time'])),
+                JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+            ));
+            $repositories[] = ['type' => 'path', 'url' => $copy, 'options' => ['symlink' => false]];
+        }
+        return $repositories;
     }
 
     /** Changes the Site so its next release says it is the next one: in its layout and in its CSS. */
