@@ -502,7 +502,7 @@ From fu-1a6b7373:
   - A Page that is now a draft gets no redirect, so nothing points visitors at a draft.
   - Two sibling Pages with the same English slug are refused by Publish and reported by `check`.
 - **Search engines:** hreflang only between pages that exist in both languages, printed by `$page->hreflang()` as absolute links. `/sitemap.xml` lists every live URL, listed and unlisted, in every language the Page exists in. The origin for both is `https://` plus the first host in `site/config.php`.
-- **Static Export:** redirects are written as `.htaccess` rules, with a meta-refresh fallback for hosts without `.htaccess`.
+- **Static Export:** redirects are written as `.htaccess` rules (`^old/?$`, so the slashless URL is one hop too), with a meta-refresh fallback page (`noindex`, canonical link) for hosts without `.htaccess`. The `/en/` form of every German-only Page is exported the way the webspace answers it. Gone URLs get no file, so a host without `.htaccess` answers 404.
 
 ### Media library
 
@@ -570,7 +570,7 @@ From fu-bfcbad29 (direction C, Schema tokens):
   - `schema:diff`: what a Schema change does to Content: orphaned Fields, missing required values and Translations that would go stale.
   - `publish`: Publish a pending Change set.
   - `due`: publish every approved Change set whose `publishAt` has passed, scheduled reverts included, earliest first, and report the next wake-up time. The wake-up, the cron tick and the Fleet ping all call this.
-  - `export`: render every Page to static files, rebuild the search index, and write the next wake-up into the Export's manifest.
+  - `export`: render every Page to static files, rebuild the search index, and write the next wake-up into the Export's manifest. It builds `public.part/` and swaps it in for `public/`: every live Page in each of its languages as `<url>index.html`, `sitemap.xml`, the current version and listed widths of each image the HTML names, `build/assets/` as `public/assets/`, `404.html` and `410.html` per language (chosen by `ErrorDocument` on `^/en/`), and the webspace's headers in `.htaccess`. The manifest `public/.export.json` is `{wakeUp, zone, pages, redirects}`, the wake-up in RFC 3339 on Apache's wall clock (`cache/.zone`, else UTC); an overdue `publishAt` stays the wake-up so CI exports now. A Page linking to a PHP-only path (`/panel`, `/_leporello/`, `/mcp`, OAuth) fails the Export and keeps the last one. `assets` is a reserved slug.
   - `adopt`: record drift as a Change set by `sync`.
   - `migrate`: run content format steps up or down.
   - `redact`: rewrite matching values in old entries and purge media bytes for an erasure request.
@@ -622,7 +622,7 @@ From fu-9b978ae6:
   - Below about 900 px the card opens in the flow under its Section, and the outline shrinks to a minimap rail.
   - A dock button switches between the two on a wide screen.
 - **Shared across Surfaces:** one selection, jumping both ways between page and fields, one undo history, one "n Änderungen" count, and one identity per Section.
-- **Undo:** before Publish, undo edits the `after` values of the editing Change set. A Field whose `after` returns to `before` drops out, and the count is the number of Field changes. After Publish, "Rückgängig" creates a new Change set with `reverts`.
+- **Undo:** before Publish, undo edits the `after` values of the editing Change set. A Field whose `after` returns to `before` drops out, and the count is the number of Field changes. After Publish, "Rückgängig" creates a new Change set with `reverts`, approved by the person who asked; it also brings back a created, moved or deleted Page. When a colleague changed a Field since, it becomes a conflict that overwrites nothing until the person keeps theirs or keeps mine per Field (`POST pages/<id>/revert {id, resolutions?}`, `…/revert/cancel`). The same per-Field resolution settles an editing set the head moved under (`POST pages/<id>/change-set/resolve {rev, resolutions}`), and the panel warns before Publish. Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on one panel-wide history, in which a typing session in rich text is one step. Unsaved edits survive an expired session in the browser and come back after the next login; a session ended on purpose (disabled account, new password, logout) drops them. Every problem carries a stable `code`; the panel words the codes it knows in German.
 - **Conflicts:** resolved per Field, keep theirs or keep mine (rebase `before` to the current value), then re-approve.
 - **Proposals** land in the same review flow: before and after against the current `page.json`, a preview with the Change set applied in memory, accept and reject with an optional reason. The review page lives at a stable URL per Proposal, which the MCP result hands to the Assistant.
 - **Auf der Seite** (phase 4): inline editing in a preview that tags each element with its Field, inserting Sections from the Kit, moving them, and switching Variants and Tones.
@@ -706,7 +706,7 @@ From fu-22d1e983 and the MCP design doc.
 | `get_schema` | read-only | JSON Schema for one Template or Section type, plus its Variants and Tones. |
 | `propose_change` | write, not destructive | Validates and writes one pending Change set; returns the Proposal with `reviewUrl` and a German `message`. |
 | `get_proposal` | read-only | Status (`proposed`, `approved`, `conflicted`, `rejected` or `live`), changes, conflicts, seq, review link, and the rejection reason. Only the caller's own Proposals, matched by person. |
-| `publish_proposal` | destructive, idempotent; **publish-enabled tokens only** | Publishes one of the token's own Proposals through the same Publish as the panel. A second call returns the same live entry. |
+| `publish_proposal` | destructive, idempotent; **publish-enabled tokens only** | Publishes one of the token's own Proposals through the same Publish as the panel. A second call returns the same live entry. It first approves the set as `mcp:<tk_>`, so the log names the token; a set with a later `publishAt` stays approved and goes live through `due`, and one that can't go live is written back as it was. |
 
 - **Rich text over MCP is a strict Markdown subset** that reads back to the identical ProseMirror document: a backslash escapes any character, a lone `*`, `[` or `]` is an error, an empty paragraph is a line holding only `<br>`, and adjacent lists of one kind alternate markers. Documents are stored in canonical form: adjacent text nodes differ in their marks, `marks` is left out when empty and ordered bold, italic, link, an empty paragraph or heading has no `content`, and an ordered list carries `attrs` only when it starts at a number other than 1. The panel's TipTap writes the same form. `leporello richtext:from-markdown <file>` converts for agents and tests.
 - **`get_page`** answers `{id, path, url, template, status, fields[], sections[], pendingProposals[]}`. `fields` is flat: `{path, label, type, rules, value, translations?}`, where `rules` is one English sentence. `pendingProposals` lists every Assistant's open Proposals on the Page, not people's drafts. **`get_schema`** answers `{kind, name, label, description, variants, tones, schema}`, with rich text as a Markdown string.
@@ -971,7 +971,7 @@ No ticket decided these. The lead settled them under Hauke's handover, so phase 
 
   Each prefix is followed by a ULID. The bake-off's `bl_` is dropped.
 - **An empty optional value is stored as `null`.** The key stays, so the key order stays fixed. A required Field can't be `null` at Publish.
-- **Abandoned editing Change sets.** One untouched for 90 days is discarded. The discard is logged, and the author sees a notice in the panel. The panel shows each draft's age ("Entwurf von vor 12 Tagen").
+- **Abandoned editing Change sets.** One untouched for 90 days is discarded: it becomes a rejected set by `system:discard`, kept 30 days as the record (the Change log holds only sets that went live), and the author sees a notice naming the Page. The sweep runs when someone opens the panel. A pending file's `updatedAt`, `rejectedBy`, `rejectedAt` and `reason` never reach the log. The panel shows each draft's age ("Entwurf von vor 12 Tagen").
 - **Forms.**
   - Declared in the Schema with their own builder: name, Fields, recipient mailbox, retention.
   - Placed on a Page by a form Section type or a form Embed.
