@@ -30,6 +30,33 @@ final readonly class PageText
      */
     public function of(Page $page, ?string $translation): ?array
     {
+        $read = $this->read($page, $translation);
+
+        return $read === null ? null : [$read[0], implode("\n", array_column($read[1], 1))];
+    }
+
+    /**
+     * The same text by the Field that holds it, as `get_page` lists Fields: a Section's Field at its
+     * own path, an Embed's text in its rich text, and a list item's text in the list unless it is
+     * translatable, which gives it a path of its own.
+     *
+     * @return array<string, string> each Field's text by path, one paragraph or value per line, in
+     *     the Template's order; empty for a Page of a Template that is not searched
+     */
+    public function fields(Page $page, ?string $translation): array
+    {
+        [$title, $lines] = $this->read($page, $translation) ?? ['', []];
+        $fields = $title === '' ? [] : ['title' => $title];
+        foreach ($lines as [$path, $line]) {
+            $fields[$path] = isset($fields[$path]) ? "$fields[$path]\n$line" : $line;
+        }
+
+        return $fields;
+    }
+
+    /** @return array{string, list<array{string, string}>}|null the title, and each line with the path of the Field that holds it */
+    private function read(Page $page, ?string $translation): ?array
+    {
         $template = $this->entry('templates', $page->template);
         if ($template === null || ($template['search'] ?? true) === false) {
             return null;
@@ -41,26 +68,27 @@ final readonly class PageText
             if ($name === 'title' && ($field['search'] ?? true) !== false) {
                 $title = is_string($value) ? $value : '';
             } else {
-                $this->collect($field, $name, $value, $page, $translation, $lines);
+                $this->collect($field, $name, $name, $value, $page, $translation, $lines);
             }
         }
 
-        return [$title, implode("\n", $lines)];
+        return [$title, $lines];
     }
 
     /**
      * @param array<mixed> $field the Field's entry in the dump
-     * @param list<string> $lines
+     * @param string $owner the path of the Field that holds the text, as `get_page` lists it
+     * @param list<array{string, string}> $lines
      */
-    private function collect(array $field, string $path, mixed $value, Page $page, ?string $translation, array &$lines): void
+    private function collect(array $field, string $path, string $owner, mixed $value, Page $page, ?string $translation, array &$lines): void
     {
         if (($field['search'] ?? true) === false) {
             return;
         }
         match ($field['type'] ?? null) {
-            'text' => is_string($value) ? $lines[] = $value : null,
-            'richtext' => $value instanceof \stdClass && is_array($value->content ?? null) ? $this->richText($value->content, $path, $page, $translation, $lines) : null,
-            'list' => is_array($value) ? $this->inside($value, 'it', Values::fields($field), $path, $page, $translation, $lines) : null,
+            'text' => is_string($value) ? $lines[] = [$owner, $value] : null,
+            'richtext' => $value instanceof \stdClass && is_array($value->content ?? null) ? $this->richText($value->content, $path, $owner, $page, $translation, $lines) : null,
+            'list' => is_array($value) ? $this->inside($value, 'it', Values::fields($field), $path, $owner, $page, $translation, $lines) : null,
             'sections' => is_array($value) ? $this->sections($value, $field, $path, $page, $translation, $lines) : null,
             default => null,
         };
@@ -69,7 +97,7 @@ final readonly class PageText
     /**
      * @param array<mixed> $sections
      * @param array<mixed> $field
-     * @param list<string> $lines
+     * @param list<array{string, string}> $lines
      */
     private function sections(array $sections, array $field, string $path, Page $page, ?string $translation, array &$lines): void
     {
@@ -78,19 +106,20 @@ final readonly class PageText
             $type = $section instanceof \stdClass ? $section->type ?? null : null;
             $entry = is_string($type) && in_array($type, $allow, true) ? $this->entry('sectionTypes', $type) : null;
             if ($entry !== null && ($section->hidden ?? false) !== true) {
-                $this->inside([$section], 'se', Values::fields($entry), $path, $page, $translation, $lines);
+                $this->inside([$section], 'se', Values::fields($entry), $path, $path, $page, $translation, $lines);
             }
         }
     }
 
     /**
-     * The Fields of each Section or list item, at its ID's path.
+     * The Fields of each Section, list item or Embed, at its ID's path.
      *
      * @param array<mixed> $objects
      * @param array<string, array<mixed>> $fields
-     * @param list<string> $lines
+     * @param string $owner the path of the Field that holds the objects, as `get_page` lists it
+     * @param list<array{string, string}> $lines
      */
-    private function inside(array $objects, string $prefix, array $fields, string $path, Page $page, ?string $translation, array &$lines): void
+    private function inside(array $objects, string $prefix, array $fields, string $path, string $owner, Page $page, ?string $translation, array &$lines): void
     {
         foreach ($objects as $object) {
             $id = $object instanceof \stdClass ? $object->id ?? null : null;
@@ -100,7 +129,8 @@ final readonly class PageText
             }
             foreach ($fields as $name => $field) {
                 $at = "$path/$id/$name";
-                $this->collect($field, $at, self::value($page, $translation, $at, $values->{$name} ?? null), $page, $translation, $lines);
+                $own = $prefix === 'se' || ($prefix === 'it' && ($field['translatable'] ?? false) === true) ? $at : $owner;
+                $this->collect($field, $at, $own, self::value($page, $translation, $at, $values->{$name} ?? null), $page, $translation, $lines);
             }
         }
     }
@@ -110,14 +140,14 @@ final readonly class PageText
      * together, as a mark may split a word. An Embed's Fields sit at the rich text's path and the Embed's ID.
      *
      * @param array<mixed> $nodes
-     * @param list<string> $lines
+     * @param list<array{string, string}> $lines
      */
-    private function richText(array $nodes, string $path, Page $page, ?string $translation, array &$lines): void
+    private function richText(array $nodes, string $path, string $owner, Page $page, ?string $translation, array &$lines): void
     {
         $line = '';
-        $flush = static function () use (&$line, &$lines): void {
+        $flush = static function () use (&$line, &$lines, $owner): void {
             if (trim($line) !== '') {
-                $lines[] = $line;
+                $lines[] = [$owner, $line];
             }
             $line = '';
         };
@@ -133,9 +163,9 @@ final readonly class PageText
             $attrs = $node->attrs ?? null;
             $embed = ($node->type ?? null) === 'embed' && $attrs instanceof \stdClass && is_string($attrs->type ?? null) ? $this->entry('embeds', $attrs->type) : null;
             if ($embed !== null) {
-                $this->inside([$attrs], 'em', Values::fields($embed), $path, $page, $translation, $lines);
+                $this->inside([$attrs], 'em', Values::fields($embed), $path, $owner, $page, $translation, $lines);
             } elseif (is_array($node->content ?? null)) {
-                $this->richText($node->content, $path, $page, $translation, $lines);
+                $this->richText($node->content, $path, $owner, $page, $translation, $lines);
             }
         }
         $flush();
