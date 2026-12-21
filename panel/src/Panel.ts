@@ -42,6 +42,9 @@ export const boot = (registry: AtomRegistry.AtomRegistry) =>
     ),
   )
 
+/** Opens the panel for a session the server just started, such as after setting a password. */
+export const entered = (registry: AtomRegistry.AtomRegistry, session: Api.Session) => settle(registry, enter(session))
+
 export const logIn = (registry: AtomRegistry.AtomRegistry, credentials: { readonly email: string; readonly password: string }) =>
   settle(registry, Api.logIn(credentials).pipe(Effect.flatMap(enter)))
 
