@@ -1049,6 +1049,223 @@ p.hint {
   text-decoration: none;
 }
 
+/* ---------- workspace: outline rail, page preview, fields card ---------- */
+
+.ws {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-areas: "seite card";
+}
+
+.ws[data-outline] {
+  grid-template-columns: 196px minmax(0, 1fr) 340px;
+  grid-template-areas: "outline seite card";
+}
+
+/* The rail and the card stay in reach while the page scrolls between them. */
+.outline,
+.ws-card {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+
+.outline {
+  grid-area: outline;
+  padding-bottom: 12px;
+}
+
+.ws-card {
+  grid-area: card;
+  /* Room for the card's shadow inside the scroll box. */
+  padding: 4px 14px 30px;
+  margin: -4px -14px 0;
+}
+
+.ws .card {
+  max-width: none;
+}
+
+.ol-page,
+.ol-pick {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  color: var(--c-mute);
+  box-shadow: inset 2px 0 0 transparent;
+}
+
+.ol-page:hover,
+.ol-pick:hover,
+.ol-page[aria-current="true"],
+.ol-pick[aria-current="true"] {
+  color: var(--c-ink);
+}
+
+.ol-page[aria-current="true"],
+.ol-pick[aria-current="true"] {
+  box-shadow: inset 2px 0 0 var(--c-ink);
+}
+
+.ol-h {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--c-mute);
+  margin: 12px 0 2px;
+}
+
+.ol-list {
+  list-style: none;
+  margin: 6px 0 10px;
+  padding: 0;
+}
+
+.ol-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  position: relative;
+  background: var(--c-bg);
+}
+
+.ol-row .handle {
+  margin-left: 0;
+  flex: none;
+}
+
+.ol-row.dragging {
+  z-index: 1;
+  background: var(--c-surf);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+}
+
+.ol-pick {
+  flex: 1;
+  padding-left: 4px;
+}
+
+.ol-n {
+  font-size: 12px;
+  min-width: 1.2em;
+}
+
+.ol-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ol-t small {
+  display: block;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+
+.ol-acts {
+  display: flex;
+  flex: none;
+}
+
+.ol-act {
+  width: 24px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--c-mute);
+}
+
+.ol-act svg {
+  width: 14px;
+  height: 14px;
+}
+
+.ol-act:hover {
+  color: var(--c-ink);
+}
+
+.ol-menu {
+  display: grid;
+  margin-top: 6px;
+  background: var(--c-surf);
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 10px 30px rgb(0 0 0 / 0.1);
+  animation: fade-in var(--fade);
+}
+
+.ol-type {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--c-line);
+}
+
+.ol-type:last-child {
+  border-bottom: 0;
+}
+
+.ol-type:hover,
+.ol-type:focus-visible {
+  background: var(--c-bg);
+}
+
+.ol-type small {
+  display: block;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+
+/* The page is the picture: the preview sits on the mat like the card, as wide as its column. */
+.seite {
+  grid-area: seite;
+  position: relative;
+  min-width: 0;
+}
+
+.seite-frame {
+  display: block;
+  width: 100%;
+  height: 480px;
+  border: 0;
+  background: #ffffff;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 10px 30px rgb(0 0 0 / 0.1);
+}
+
+.seite-card {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  z-index: 1;
+}
+
+@media (max-width: 899px) {
+  .ws,
+  .ws[data-outline] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "outline" "card" "seite";
+  }
+
+  .outline,
+  .ws-card {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .ws-card {
+    padding: 0;
+    margin: 0;
+  }
+}
+
 @media (max-width: 899px) {
   .body {
     grid-template-columns: minmax(0, 1fr);

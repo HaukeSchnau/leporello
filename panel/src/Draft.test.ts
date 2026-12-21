@@ -164,4 +164,64 @@ describe("Draft", () => {
     expect(moving.before.$path).toBe("termine/backkurs")
     expect(Draft.canUndo(moving)).toBe(false)
   })
+
+  describe("a sections Field", () => {
+    const hero = { id: "se_01JFQA0HER0000000000000000", type: "hero", variant: "geteilt", tone: "dunkel", fields: { titel: "Brot vom Hafen", bild: null } }
+    const zeiten = { id: "se_01JFQA0ZTS0000000000000000", type: "oeffnungszeiten", variant: "tabelle", tone: "hell", fields: { titel: "Öffnungszeiten", zeiten: null } }
+    const neu = { id: "se_01JFQZNEW00000000000000000", type: "text", variant: "normal", tone: "hell", fields: { text: null } }
+    const translations = [{ field: `inhalt/${zeiten.id}/titel`, lang: "en" }]
+    const stack = (changeSet: Draft.ChangeSet | null = null) =>
+      Draft.make({ keys: ["title", "inhalt"], live: { title: "Über die Backstube", inhalt: [hero, zeiten] }, changeSet, stacks: ["inhalt"], translations })
+    const sent = (draft: Draft) => Draft.request(draft, valid)?.changes
+
+    it("adds a Section last as the whole Section alone, as propose_change does, and anywhere else with the order", () => {
+      expect(sent(Draft.edit(stack(), "inhalt", [hero, zeiten, neu]))).toEqual([{ field: `inhalt/${neu.id}`, after: neu }])
+      expect(sent(Draft.edit(stack(), "inhalt", [neu, hero, zeiten]))).toEqual([
+        { field: `inhalt/${neu.id}`, after: neu },
+        { field: "inhalt/$order", after: [neu.id, hero.id, zeiten.id] },
+      ])
+    })
+
+    it("changes a Field inside a Section by its path, and a move by the order alone", () => {
+      const draft = Draft.edit(stack(), "inhalt", [{ ...zeiten, fields: { ...zeiten.fields, titel: "Zeiten" } }, hero])
+      expect(sent(draft)).toEqual([
+        { field: `inhalt/${zeiten.id}/titel`, after: "Zeiten" },
+        { field: "inhalt/$order", after: [zeiten.id, hero.id] },
+      ])
+      expect(Draft.count(draft)).toBe(2)
+    })
+
+    it("takes the Translations inside a Section along when it goes, and leaves them when it comes back", () => {
+      const removed = Draft.settle(Draft.edit(stack(), "inhalt", [hero]))
+      expect(sent(removed)).toEqual([
+        { field: `inhalt/${zeiten.id}`, after: null },
+        { field: `inhalt/${zeiten.id}/titel`, lang: "en", after: null },
+      ])
+      const answered = Draft.saved(removed, {
+        rev: 1,
+        changes: [
+          { field: `inhalt/${zeiten.id}`, before: zeiten, after: null },
+          { field: `inhalt/${zeiten.id}/titel`, lang: "en", before: { value: "Opening hours", source: "x" }, after: null },
+        ],
+      })
+      expect(Draft.request(answered, valid)).toBeNull()
+      expect(sent(Draft.undo(answered))).toEqual([])
+    })
+
+    it("composes the set's paths into the stack when the Page opens again", () => {
+      const draft = stack({
+        rev: 3,
+        changes: [
+          { field: "inhalt/$order", before: [hero.id, zeiten.id], after: [neu.id, zeiten.id, hero.id] },
+          { field: `inhalt/${neu.id}`, before: null, after: neu },
+          { field: `inhalt/${hero.id}/titel`, before: "Brot vom Hafen", after: "Brot vom Deich" },
+        ],
+      })
+      expect(draft.values.inhalt).toEqual([neu, zeiten, { ...hero, fields: { ...hero.fields, titel: "Brot vom Deich" } }])
+      expect(draft.before.inhalt).toEqual([hero, zeiten])
+      expect(Draft.count(draft)).toBe(3)
+      expect(Draft.request(draft, valid)).toBeNull()
+    })
+  })
 })
+

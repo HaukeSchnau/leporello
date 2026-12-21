@@ -9,6 +9,7 @@ import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { PageTree } from "./PageTree.ts"
+import { Sections } from "./Sections.ts"
 
 // The open Page: its Template's Fields, the draft, and what the server refused. One atom per Field
 // path reads and writes its value, so typing re-renders only that Field, inside a list item too.
@@ -29,6 +30,10 @@ export interface Editing {
   readonly fields: ReadonlyArray<Dump.Field>
   /** The Site's Embeds, which rich text Fields hold. */
   readonly embeds: Dump.Embeds
+  /** The Site's Section types, which sections Fields hold. */
+  readonly kit: Dump.Kit
+  /** The Site's Tones by name. */
+  readonly tones: Dump.Shape["tones"]
   /** The Page's Fields as loaded, for those the Formular shows but does not edit. */
   readonly content: Readonly<Record<string, unknown>>
   /** The editor's set creates the Page, which is not live yet. */
@@ -58,6 +63,13 @@ export const openAtom = Atom.make<Open>({ kind: "none" }).pipe(Atom.keepAlive)
 export const savingAtom = Atom.make<Saving>("saved").pipe(Atom.keepAlive)
 /** A sentence for the person about what just happened, such as a reload after another tab saved. */
 export const noticeAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/**
+ * What the person works on: a Section by its path, such as `inhalt/se_…`, or the Page itself (null).
+ * The page preview, the outline rail and the fields card share it.
+ */
+export const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** Counts the autosaves the server took, so the page preview renders the set again after each. */
+export const savesAtom = Atom.make(0).pipe(Atom.keepAlive)
 
 const editing = (open: Open): Editing | undefined => (open.kind === "editing" ? open : undefined)
 
@@ -92,19 +104,19 @@ export const valueAtom = Atom.family((path: string) =>
   ),
 )
 
-// A Field and the Embeds beside it come from one dump, so the Field alone keys its schema.
-const memo = <A extends object>(make: (field: Dump.EditableField, embeds: Dump.Embeds) => A) => {
+// A Field and the Embeds and Kit beside it come from one dump, so the Field alone keys its schema.
+const memo = <A extends object>(make: (field: Dump.EditableField, open: Editing) => A) => {
   const known = new WeakMap<Dump.EditableField, A>()
   return (open: Editing, field: Dump.EditableField): A => {
     const hit = known.get(field)
     if (hit !== undefined) return hit
-    const made = make(field, open.embeds)
+    const made = make(field, open)
     known.set(field, made)
     return made
   }
 }
 
-const schemaOf = memo(Dump.valueSchema)
+const schemaOf = memo((field, open) => Dump.valueSchema(field, open.embeds, open.kit))
 const ownSchemaOf = memo((field) => ({ schema: Dump.ownSchema(field) }))
 
 const refusalAt = (open: Editing, path: string, value: unknown) => {
@@ -138,7 +150,7 @@ const problemOf = (open: Editing, path: string, value: unknown) => {
   // The server words these refusals for the person.
   if (isPageKey(path)) return pageKeyProblem(path, value) ?? refusalAt(open, path, value)?.message
   const name = FieldPath.field(path)
-  const field = Dump.fieldAt(open.fields, path, { value: valueAt(open, name), embeds: open.embeds })
+  const field = Dump.fieldAt(open.fields, path, { value: valueAt(open, name), embeds: open.embeds, kit: open.kit })
   if (field === undefined) return undefined
   const refusal = refusalAt(open, path, value)
   const refused = refusal?.message
@@ -157,6 +169,15 @@ export const problemAtom = Atom.family((path: string) =>
 )
 
 export const embedsAtom = Atom.make((get) => editing(get(openAtom))?.embeds ?? {})
+
+/** The selected Section's path while the draft still holds that Section, else null for the Page. */
+export const selectedAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  const path = get(selectionAtom)
+  if (open === undefined || path === null) return null
+  const field = FieldPath.field(path)
+  return Sections.read(field, open.draft.values[field], path) === null ? null : path
+})
 
 export const countAtom = Atom.make((get) => {
   const open = editing(get(openAtom))
@@ -210,7 +231,10 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
       const key = problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
       const path = problem.lang === undefined ? problem.field : key
       const sent = request.changes.find((change) => Draft.key(change.field, change.lang) === key)
-      return sent === undefined || key === "$page" || !(key in open.draft.before) ? [] : [[path, { value: FieldPath.read(sent.after, path), message: Api.problemText(problem) }]]
+      // A stack goes out path by path, so the value sent at a path inside it is the draft's there.
+      const stack = key in open.draft.stacks
+      if ((sent === undefined && !stack) || key === "$page" || !(key in open.draft.before)) return []
+      return [[path, { value: FieldPath.read(stack ? open.draft.values[key] : sent?.after, path), message: Api.problemText(problem) }]]
     }),
   )
 
@@ -294,6 +318,8 @@ export const make = (options: {
 
   const open = async (page: string, notice: string | null = null) => {
     clearTimeout(timer)
+    // Publishing reopens the same Page, which keeps what the person worked on.
+    if (current()?.page !== page) registry.set(selectionAtom, null)
     registry.set(openAtom, { kind: "loading", page })
     const result = await run(Api.page(page))
     if (Result.isFailure(result)) {
@@ -317,7 +343,9 @@ export const make = (options: {
     // A new Page is not live: its place and its Fields all change from nothing, and it cannot be deleted, only discarded.
     const live = { ...content.fields, ...slugs, $path: created ? null : path, ...(created ? {} : { $page: content }) }
     const keys = [...fields.filter(isDrafted).map((field) => field.name), ...Object.keys(slugs), "$path", ...(created ? [] : ["$page"])]
-    const loaded = Draft.make({ keys, live, changeSet })
+    const stacks = fields.filter((field) => field.type === "sections").map((field) => field.name)
+    const translations = Object.entries(content.translations ?? {}).flatMap(([lang, byPath]) => Object.keys(byPath).map((field) => ({ field, lang })))
+    const loaded = Draft.make({ keys, live, changeSet, stacks, translations })
     const lost = Object.fromEntries(Object.entries(readBackup(page)).filter(([key, value]) => key in loaded.before && !Draft.equal(loaded.values[key], value)))
     const restored = Object.keys(lost).length > 0
     registry.set(openAtom, {
@@ -326,6 +354,8 @@ export const make = (options: {
       path,
       fields,
       embeds,
+      kit: options.dump.sectionTypes,
+      tones: options.dump.tones,
       content: content.fields,
       created,
       languages,
@@ -352,6 +382,7 @@ export const make = (options: {
   const apply = (page: string, number: number, changeSet: Api.ChangeSet | null, sent?: Draft.Request) => {
     if (number < applied) return
     applied = number
+    registry.update(savesAtom, (saves) => saves + 1)
     registry.update(openAtom, (now) =>
       updateEditing(now, page, (editing) => ({
         ...editing,
@@ -512,7 +543,7 @@ export const make = (options: {
         const key = Draft.key(resolution.field, resolution.lang)
         const moved = target.moved.find((entry) => entry.field === resolution.field && entry.lang === resolution.lang)
         // A change the draft has no key for, such as a list item's Translation, comes back from the server as it is.
-        return key in target.draft.before && moved !== undefined ? [{ key, keep: resolution.keep, now: moved.now }] : []
+        return Draft.holds(target.draft, key) && moved !== undefined ? [{ key, keep: resolution.keep, now: moved.now }] : []
       })
       applied = ++sent
       return registry.update(openAtom, (now) =>
@@ -608,6 +639,14 @@ export const make = (options: {
     void flush()
   }
 
+  /** Adds, moves, duplicates or removes Sections of the sections Field `field`, as one undo step. */
+  const changeSections = (field: string, change: (sections: ReadonlyArray<Sections.Section>) => ReadonlyArray<Sections.Section>) => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), field, Sections.change(draft.values[field], change)))))
+    void flush()
+  }
+
+  const select = (path: string | null) => registry.set(selectionAtom, path)
+
   const undo = () => {
     registry.update(openAtom, (open) => updateDraft(open, Draft.undo))
     schedule()
@@ -682,6 +721,8 @@ export const make = (options: {
     revertGone,
     cancelRevert,
     changeItems,
+    changeSections,
+    select,
     undo,
     redo,
     settle,
