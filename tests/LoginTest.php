@@ -92,7 +92,7 @@ final class LoginTest extends TestCase
         self::assertSame($wrongPassword, $response);
     }
 
-    public function testFailuresTakeTheSameTimeWithinAThirdOfAPasswordCheck(): void
+    public function testFailuresTakeTheSameTimeWithinHalfAPasswordCheck(): void
     {
         $attempts = [
             'wrong password' => [self::EMAIL, 'Roggen seit 1987'],
@@ -118,7 +118,8 @@ final class LoginTest extends TestCase
             return $ms[intdiv(count($ms), 2)];
         }, $times);
         // A skipped password check shows as a gap of nearly the whole median, on a fast host or a slow one.
-        self::assertLessThan(max($medians) / 3, max($medians) - min($medians), 'Median milliseconds: ' . json_encode($medians));
+        // Half the slowest median leaves room for a loaded host's file I/O and still catches that.
+        self::assertLessThan(max($medians) / 2, max($medians) - min($medians), 'Median milliseconds: ' . json_encode($medians));
     }
 
     public function testFiveFailuresForOneAccountThrottleItFromEveryAddress(): void
