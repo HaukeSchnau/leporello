@@ -73,13 +73,16 @@ export const totp = (secret: string, step: number) => {
 
 /**
  * Hands out codes the Site takes: each of a step after the one used last, since a code works once,
- * and within a step of now. A fourth login within one step waits for the next.
+ * and within a step of now. The step before counts only with 10 s of the current step left, since
+ * the Site stops taking its code when the current step ends. A login past those waits for the next.
  */
 const codes = () => {
   const used = new Map<string, number>()
   return async (secret: string) => {
-    const now = Math.floor(Date.now() / 30_000)
-    const step = Math.max(now - 1, (used.get(secret) ?? -Infinity) + 1)
+    const at = Date.now() / 30_000
+    const now = Math.floor(at)
+    const oldest = (now + 1 - at) * 30 > 10 ? now - 1 : now
+    const step = Math.max(oldest, (used.get(secret) ?? -Infinity) + 1)
     if (step > now + 1) await new Promise((done) => setTimeout(done, (step - 1) * 30_000 - Date.now() + 200))
     used.set(secret, step)
     return totp(secret, step)
