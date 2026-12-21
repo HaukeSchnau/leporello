@@ -1,0 +1,37 @@
+{
+    "titel": "Unser Sortiment",
+    "sorten": [
+        {
+            "id": "it_01MACD8PK9ARK8F3CRH1DAY4NK",
+            "fields": {
+                "name": "Roggenbrot",
+                "preis": 4.8,
+                "info": "1 kg, zwei Tage Sauerteig"
+            }
+        },
+        {
+            "id": "it_01MACD8PK98S0NTBXDC8QQPZY7",
+            "fields": {
+                "name": "Dinkelvollkorn",
+                "preis": 5.2,
+                "info": "750 g, ohne Weizen"
+            }
+        },
+        {
+            "id": "it_01MACD8PK9GEKNWPJQT51H72Q3",
+            "fields": {
+                "name": "Franzbrötchen",
+                "preis": 1.9,
+                "info": "Nach Hamburger Art"
+            }
+        },
+        {
+            "id": "it_01MACD8PK966Q6X14JGCGGX5FV",
+            "fields": {
+                "name": "Butterkuchen",
+                "preis": 2.4,
+                "info": null
+            }
+        }
+    ]
+}

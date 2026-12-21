@@ -223,17 +223,23 @@ const withArticle = async (root: string) => {
   await writeFile(join(root, "content/aktuelles/page.json"), `${JSON.stringify(page, null, 4)}\n`)
 }
 
-const layOut = async (root: string, smtpPort: number) => {
-  await cp(join(repo, "tests/fixtures/site"), root, { recursive: true })
+/** The Site a test runs against: the test fixture, or the starter Site every client Site begins from. */
+export type Fixture = "site" | "starter"
+
+const layOut = async (root: string, smtpPort: number, fixture: Fixture) => {
+  await cp(join(repo, fixture === "starter" ? "starter" : "tests/fixtures/site"), root, { recursive: true })
   await configure(root, smtpPort)
-  await withList(root)
-  await withArticle(root)
+  if (fixture === "site") {
+    await withList(root)
+    await withArticle(root)
+  }
   // A Deploy uploads the release with what `leporello build` wrote.
   await leporello(root, ["build"])
   const release = join(root, "releases/test")
   await mkdir(join(release, "vendor"), { recursive: true })
   await rename(join(root, "site"), join(release, "site"))
   await rename(join(root, "build"), join(release, "build"))
+  if (await exists(join(root, "assets"))) await rename(join(root, "assets"), join(release, "assets"))
   await cp(join(repo, "webspace/bootstrap.php"), join(release, "bootstrap.php"))
   await writeFile(join(release, "vendor/autoload.php"), `<?php\n\nreturn require ${JSON.stringify(join(repo, "vendor/autoload.php"))};\n`)
   await cp(join(repo, "webspace/index.php"), join(root, "index.php"))
@@ -245,9 +251,11 @@ const layOut = async (root: string, smtpPort: number) => {
   await leporello(root, ["smtp:password"], { LEPORELLO_SMTP_PASSWORD: MAILBOX_PASSWORD })
 }
 
-const serve = async (root: string, env: Record<string, string>): Promise<{ server: ChildProcess; port: number }> => {
+// The starter Site shows photos, which Apache serves from media/ on a webspace; the router does that for PHP's server.
+const serve = async (root: string, env: Record<string, string>, fixture: Fixture): Promise<{ server: ChildProcess; port: number }> => {
   const port = await freePort()
-  const server = spawn(php, ["-S", `127.0.0.1:${port}`, "-t", root, join(root, "index.php")], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
+  const router = fixture === "starter" ? join(repo, "tests/fixtures/hosts/webspace-router.php") : join(root, "index.php")
+  const server = spawn(php, ["-S", `127.0.0.1:${port}`, "-t", root, router], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
     const answered = await fetch(`http://127.0.0.1:${port}/`).then(
@@ -295,19 +303,20 @@ const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: 
   return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: address, LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
 }
 
-export const test = base.extend<{ outbound: boolean; enrolled: boolean; site: Site }>({
+export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; site: Site }>({
+  fixture: ["site", { option: true }],
   /** Whether the Site may fetch OAuth client documents, from the stand-in. */
   outbound: [false, { option: true }],
   /** Whether Anna, the admin, set up her authenticator app before the test. */
   enrolled: [true, { option: true }],
-  site: async ({ outbound, enrolled }, use) => {
+  site: async ({ fixture, outbound, enrolled }, use) => {
     const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
     const root = join(scratch, "site")
     const mailbox = join(scratch, "mailbox")
     const smtp = await startMailbox(mailbox)
-    await layOut(root, smtp.port)
+    await layOut(root, smtp.port, fixture)
     const metadata = outbound ? await metadataHosts(root) : null
-    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env })
+    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env }, fixture)
     const url = `http://localhost:${port}`
     const next = codes()
     const anna = enrolled ? await enrolAnna(url) : null

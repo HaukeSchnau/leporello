@@ -82,14 +82,13 @@ final readonly class Kit
     /** @return list<array{string, SectionView, string}> each Section's label, the Section and its type */
     private function sections(): array
     {
-        $dump = json_decode(Json::encode($this->site->schema()->toDump()), true, flags: JSON_THROW_ON_ERROR);
-        $dump = is_array($dump) ? $dump : [];
-        $source = is_string($dump['sourceLanguage'] ?? null) ? $dump['sourceLanguage'] : '';
+        $schema = $this->site->schema();
+        $dump = Renderer::dump($schema);
         $tones = is_array($dump['tones'] ?? null) ? $dump['tones'] : [];
         $label = static fn (mixed $entry, string $name): string => is_array($entry) && is_string($entry['label'] ?? null) ? $entry['label'] : $name;
 
         $page = Page::fromDecoded((object) ['format' => 1, 'id' => self::PAGE, 'template' => '', 'status' => 'draft', 'fields' => new \stdClass()], 'the Kit preview');
-        $values = new Values(new Links(UrlTree::of($this->site), $source, Library::of($this->site)), $dump, $this->site->code, $page, null, (new Renderer($this->site))->dates());
+        $values = new Values(new Links(UrlTree::of($this->site), $schema->sourceLanguage(), Library::of($this->site)), $dump, $schema, $this->site->code, $page, null, (new Renderer($this->site))->dates());
         TemplateClasses::load($this->site->code);
 
         $kit = [];

@@ -35,8 +35,10 @@ final class StarterWebspaceTest extends TestCase
         self::assertStringNotContainsString('<section', $kit['body']);
     }
 
+    /** The clock is fixed before the samples' dates pass, so every dated sample entry shows. */
     public function testTheKitPreviewShowsEverySectionTypeInEveryVariantAndToneFromItsSampleContent(): void
     {
+        $this->restartServer(['LEPORELLO_TEST_NOW' => '2026-12-21T10:00:00Z']);
         $kit = $this->get('/panel/kit/', ['Cookie' => $this->logIn()]);
 
         self::assertSame(200, $kit['status'], $kit['body']);
@@ -46,27 +48,46 @@ final class StarterWebspaceTest extends TestCase
         self::assertStringContainsString($this->read('releases/test/build/stylesheet.html'), $kit['body']);
 
         $sections = $this->sections($kit['body']);
-        self::assertSame([
-            'hero geteilt hell', 'hero geteilt dunkel', 'hero gross hell', 'hero gross dunkel', 'hero schlicht hell', 'hero schlicht dunkel',
-            'text normal hell', 'text normal dunkel', 'text zentriert hell', 'text zentriert dunkel',
-            'bild breit hell', 'bild breit dunkel', 'bild schmal hell', 'bild schmal dunkel',
-            'faq liste hell', 'faq liste dunkel', 'faq spalten hell', 'faq spalten dunkel',
-        ], array_keys($sections));
-
-        $hero = self::decode($this->read('releases/test/site/sections/hero.sample.json'))['titel'];
-        $text = self::decode($this->read('releases/test/site/sections/text.sample.json'))['titel'];
-        $fragen = self::decode($this->read('releases/test/site/sections/faq.sample.json'))['fragen'];
-        self::assertIsString($hero);
-        self::assertIsString($text);
-        self::assertIsArray($fragen);
-        foreach ($sections as $key => $html) {
-            match (explode(' ', $key)[0]) {
-                'hero' => self::assertStringContainsString(htmlspecialchars($hero), $html, $key),
-                'text' => self::assertStringContainsString(htmlspecialchars($text), $html, $key),
-                'bild' => self::assertStringContainsString('<picture>', $html, $key),
-                default => self::assertSame(count($fragen), substr_count($html, '<details class="faq-frage">'), $key),
-            };
+        $expected = [];
+        foreach ([
+            'hero' => ['geteilt', 'gross', 'schlicht'], 'oeffnungszeiten' => ['tabelle', 'kompakt'], 'aktuelles' => ['karten', 'liste'],
+            'karte' => ['liste', 'kacheln'], 'kontakt' => ['spalten', 'schlicht'], 'zitat' => ['gross', 'seitlich'], 'bildreihe' => ['drei', 'gross'],
+            'text' => ['normal', 'zentriert'], 'bild' => ['breit', 'schmal'], 'faq' => ['liste', 'spalten'],
+        ] as $type => $variants) {
+            foreach ($variants as $variant) {
+                array_push($expected, "$type $variant hell", "$type $variant dunkel");
+            }
         }
+        self::assertSame($expected, array_keys($sections));
+
+        $sample = fn (string $type): array => self::decode($this->read("releases/test/site/sections/$type.sample.json"));
+        $first = static fn (array $sample, string $list, string $field): string => is_array($sample[$list]) && is_array($sample[$list][0]) && is_array($sample[$list][0]['fields']) && is_string($sample[$list][0]['fields'][$field])
+            ? $sample[$list][0]['fields'][$field] : self::fail("The sample has no $list with a $field.");
+        $text = static fn (array $sample, string $field): string => is_string($sample[$field]) ? $sample[$field] : self::fail("The sample has no $field.");
+        $fragen = $sample('faq')['fragen'];
+        $bilder = $sample('bildreihe')['bilder'];
+        self::assertIsArray($fragen);
+        self::assertIsArray($bilder);
+        $shows = [
+            'hero' => [htmlspecialchars($text($sample('hero'), 'titel'))],
+            'oeffnungszeiten' => [htmlspecialchars($first($sample('oeffnungszeiten'), 'zeiten', 'tage')), '>24.–26. Dezember 2026</span>'],
+            'aktuelles' => [htmlspecialchars($first($sample('aktuelles'), 'eintraege', 'titel')), '>16. November – 23. Dezember 2026</p>'],
+            'karte' => [htmlspecialchars($first($sample('karte'), 'sorten', 'name')), '4,80 €'],
+            'kontakt' => [htmlspecialchars($text($sample('kontakt'), 'adresse'))],
+            'zitat' => [htmlspecialchars($text($sample('zitat'), 'text'))],
+            'bildreihe' => ['<picture>'],
+            'text' => [htmlspecialchars($text($sample('text'), 'titel'))],
+            'bild' => ['<picture>'],
+            'faq' => ['<details class="faq-frage">'],
+        ];
+        foreach ($sections as $key => $html) {
+            $type = explode(' ', $key)[0];
+            foreach ($shows[$type] as $shown) {
+                self::assertStringContainsString($shown, $html, $key);
+            }
+        }
+        self::assertSame(count($fragen), substr_count($sections['faq liste hell'], '<details class="faq-frage">'));
+        self::assertSame(count($bilder), substr_count($sections['bildreihe drei hell'], '<picture>'));
         self::assertStringContainsString('<picture>', $sections['hero geteilt hell'], 'The hero shows its photo beside the text.');
         self::assertStringNotContainsString('<picture>', $sections['hero schlicht hell'], 'Nur Text shows no photo.');
     }
@@ -82,6 +103,8 @@ final class StarterWebspaceTest extends TestCase
         self::assertSame(200, $kit['status'], $kit['body']);
         self::assertStringContainsString('<section class="hero" data-variant="', $home['body']);
         self::assertStringContainsString('<h1 data-field="title">Brotbackkurs für Einsteiger</h1>', $termin['body']);
+        self::assertMatchesRegularExpression('~<nav><a href="/">[^<]+</a><a href="/termine/">Termine</a></nav>~', $home['body'], 'The menu lists the top-level Pages.');
+        self::assertSame(200, $this->get('/termine/')['status']);
 
         $loaded = [];
         foreach (['/' => $home['body'], '/termine/brotbackkurs/' => $termin['body'], '/panel/kit/' => $kit['body']] as $path => $html) {

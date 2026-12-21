@@ -13,8 +13,9 @@ use Leporello\ContentError;
  *
  * The classes live in the namespace `Site`, named after the Schema: the Template `termin` is
  * `TerminPage`, the Section type `hero` is `HeroSection` with the enum `HeroSectionVariant`, the
- * select `kategorie` on it is `HeroSectionKategorieOption`, and the list `zeiten` is `…ZeitenItem`.
- * The Schema's name rules keep these names valid and distinct.
+ * select `kategorie` on it is `HeroSectionKategorieOption`, the list `zeiten` is `…ZeitenItem`, and
+ * a value of the custom Field type `zeitraum` is `ZeitraumValue`. The Schema's name rules keep these
+ * names valid and distinct.
  */
 final class TemplateClasses
 {
@@ -31,11 +32,24 @@ final class TemplateClasses
         'toggle' => 'bool',
     ];
 
+    /** The PHPDoc type of a property of a custom Field type's object value, by its type in the shape. */
+    private const array SHAPE_TYPES = [
+        'string' => '?string',
+        'integer' => '?int',
+        'number' => 'int|float|null',
+        'boolean' => '?bool',
+        'object' => '?\\stdClass',
+        'array' => 'list<mixed>|null',
+    ];
+
     /** The enum of the Site's Tones. */
     public const string TONE = 'Site\\Tone';
 
     /** @var array<string, string> class or enum name => its code */
     private array $code = [];
+
+    /** @var list<string> the names of the Site's custom Field types */
+    private array $customTypes = [];
 
     /**
      * The PHP file that declares every class. The same dump always gives the same bytes.
@@ -46,6 +60,9 @@ final class TemplateClasses
     {
         $classes = new self();
         $classes->enum('Tone', array_map(static fn (mixed $tone): string => self::string(self::map($tone)['label']), self::map($dump['tones'])));
+        foreach (self::map($dump['fieldTypes']) as $name => $fieldType) {
+            $classes->customType($name, self::map(self::map($fieldType)['shape']));
+        }
         foreach (self::map($dump['sectionTypes']) as $name => $type) {
             $classes->sectionType($name, self::map($type));
         }
@@ -90,6 +107,12 @@ final class TemplateClasses
         return self::built('Site\\' . self::studly($name) . 'Section', SectionView::class, "the Section type $name");
     }
 
+    /** @return class-string<Custom> the class of a value of the custom Field type $name */
+    public static function custom(string $name): string
+    {
+        return self::built('Site\\' . self::studly($name) . 'Value', Custom::class, "the Field type $name");
+    }
+
     /**
      * @param string $owner the class of the Page, Section, list item or Embed that holds the list
      * @return class-string<ItemView> the class of an item of its list Field $field
@@ -124,6 +147,25 @@ final class TemplateClasses
         return is_a($class, $base, true) ? $class : throw new ContentError("build/classes.php has no class for $what: run leporello build.");
     }
 
+    /**
+     * A custom Field type's class. An object shape's properties are typed from the shape, each
+     * nullable, since an empty value has none; a name PHP cannot spell stays readable through raw().
+     *
+     * @param array<string, mixed> $shape
+     */
+    private function customType(string $name, array $shape): void
+    {
+        $this->customTypes[] = $name;
+        $properties = [];
+        foreach ($shape['type'] === 'object' && is_array($shape['properties'] ?? null) ? $shape['properties'] : [] as $property => $inner) {
+            $type = is_array($inner) && is_string($inner['type'] ?? null) ? self::SHAPE_TYPES[$inner['type']] ?? 'mixed' : 'mixed';
+            if (preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', (string) $property) === 1) {
+                $properties[] = "$type \$$property";
+            }
+        }
+        $this->record(self::studly($name) . 'Value', Custom::class, $properties);
+    }
+
     /** @param array<mixed> $type */
     private function sectionType(string $name, array $type): void
     {
@@ -150,7 +192,7 @@ final class TemplateClasses
                 'select' => "?{$nested}Option",
                 'list' => "list<{$nested}Item>",
                 'sections' => 'list<' . implode('|', array_map(static fn (mixed $type): string => self::studly(self::string($type)) . 'Section', self::list($field['allow']))) . '>',
-                default => self::TYPES[$fieldType] ?? 'mixed',
+                default => self::TYPES[$fieldType] ?? (in_array($fieldType, $this->customTypes, true) ? self::studly($fieldType) . 'Value' : 'mixed'),
             };
             if ($fieldType === 'select') {
                 $options = [];

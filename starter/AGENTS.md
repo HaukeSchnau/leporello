@@ -35,7 +35,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
 - **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library.
-- **Read the clock only through `$dates`,** so cached pages change when a date passes.
+- **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended.
 - **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add images with `vendor/bin/leporello media:import <file>`.
 
 ## Adding a Section type
@@ -43,6 +43,16 @@ Both must pass with every list empty before you hand the work back. `stale` list
 1. Declare it in `site/schema.php` with `SectionType::make()`, its Variants, its Tones and its Fields, and allow it in a sections Field.
 2. Write `site/sections/<type>.php`, `site/sections/<type>.css` with a rule for each Variant, and `site/sections/<type>.sample.json` with a value for each Field. Missing values are `null`, and list items need an `it_` ID.
 3. Run `check`, then `build`.
+
+## A custom Field type
+
+`zeitraum` in `site/schema.php` is a range of whole days, such as a holiday closure. A custom Field type has three parts:
+
+- `shape()`: what a value looks like, as JSON Schema. The panel builds its form from it.
+- `validate()`: what the shape can't say, such as an end before the start. It returns a list of messages.
+- `render()`: the plain text a value prints as, in the Page's language. Leporello escapes it.
+
+A template prints the value with `<?= $eintrag->zeitraum ?>` and reads its parts as `$eintrag->zeitraum->von`, typed from the shape. Declare a new type with `FieldType::make()` in `fieldTypes()`, and use it with `Custom::make()->of('<type>')`.
 
 ## The Kit preview
 

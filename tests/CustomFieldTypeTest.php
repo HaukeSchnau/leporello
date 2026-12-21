@@ -95,6 +95,33 @@ final class CustomFieldTypeTest extends TestCase
         self::assertSame([['file' => 'content/probe/page.json', 'page' => self::PROBE, 'field' => "liste/$item/wert", 'message' => 'must be a whole number, got "drei"']], $problems);
     }
 
+    public function testAValuePrintsThroughItsTypesRenderHelperEscaped(): void
+    {
+        $this->withRenderHelper('static fn (\stdClass $zeitraum, string $lang): string => "<b>$lang $zeitraum->von bis $zeitraum->bis</b>"');
+        $this->writePage('winter', self::WINTER, 'angebot', ['title' => 'Stollen', 'gilt' => ['von' => '2027-12-01', 'bis' => '2027-12-24']]);
+
+        self::assertSame(0, $this->leporello(['build'])[0]);
+        [$exitCode, $stdout] = $this->leporello(['export']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertStringContainsString('<p data-field="gilt">&lt;b&gt;de 2027-12-01 bis 2027-12-24&lt;/b&gt;</p>', $this->read('public/winter/index.html'));
+    }
+
+    public function testPrintingAValueOfATypeWithoutARenderHelperFailsTheRenderCheckAndNamesTheFix(): void
+    {
+        $this->withRenderHelper(null);
+        $this->writePage('winter', self::WINTER, 'angebot', ['title' => 'Stollen', 'gilt' => ['von' => '2027-12-01', 'bis' => '2027-12-24']]);
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([[
+            'file' => 'content/winter/page.json',
+            'page' => self::WINTER,
+            'message' => 'site/templates/angebot.php:2: The Field type zeitraum has no render helper: call render() on it to print its values.',
+        ]], self::decode($stdout)['render']);
+    }
+
     /** @return iterable<string, array{array<string, mixed>, string, list<string>}> the shape, the value as JSON, and the problems `check` names */
     public static function values(): iterable
     {
@@ -194,6 +221,23 @@ final class CustomFieldTypeTest extends TestCase
         self::assertIsString($error);
         self::assertStringContainsString('probe', $error);
         self::assertStringContainsString('list of messages', $error);
+    }
+
+    /** The fixture's `angebot` template prints its `gilt`, and the `zeitraum` type gets $render as its render helper, or none. */
+    private function withRenderHelper(?string $render): void
+    {
+        if ($render !== null) {
+            $schema = "$this->site/site/schema.php";
+            $code = (string) file_get_contents($schema);
+            $validate = "->validate(static fn (\\stdClass \$zeitraum): array => \$zeitraum->bis < \$zeitraum->von ? ['ends before it starts'] : []),";
+            self::assertStringContainsString($validate, $code);
+            file_put_contents($schema, str_replace($validate, substr($validate, 0, -1) . "\n            ->render($render),", $code));
+        }
+        file_put_contents("$this->site/site/templates/angebot.php", <<<'PHP'
+            <?php /** @var \Site\AngebotPage $page */ ?>
+            <p data-field="<?= $page->gilt->field ?>"><?= $page->gilt ?></p>
+
+            PHP);
     }
 
     /** Replaces the fixture's Schema with one Template, `probe`, and its Content with nothing. */
