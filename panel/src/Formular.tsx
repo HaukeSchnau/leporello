@@ -37,7 +37,7 @@ export function Formular(props: {
         <span className="card-sub">{editing.created ? "Neue Seite, noch nicht online" : `/${editing.path}/`}</span>
       </header>
       {pageChange === "delete" ? (
-        <Deleting controller={controller} />
+        <Deleting editing={editing} controller={controller} />
       ) : (
         <>
           <PageSettings editing={editing} controller={controller} pages={props.pages} />
@@ -86,7 +86,7 @@ interface EditorProps<F extends Dump.Field> {
   readonly controller: Editor.Controller
 }
 
-function FieldEditor({ field, path, controller }: EditorProps<Dump.Field>) {
+export function FieldEditor({ field, path, controller }: EditorProps<Dump.Field>) {
   switch (field.type) {
     case "text":
       return <TextInput field={field} path={path} controller={controller} />
@@ -465,10 +465,12 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
     setSending({ kind: "sending" })
     const answer = await controller.upload(file)
     if (typeof answer === "string") return setSending({ kind: "failed", message: answer })
-    choose(answer.id)
+    choose(answer.media.id)
   }
   const shown = chosen === undefined ? null : nameOf(chosen)
-  const message = sending.kind === "failed" ? sending.message : problem
+  // The server refuses a file without alt text here; the library is where it gets one.
+  const needsAlt = field.requireAlt === true && chosen !== undefined && chosen.alt === null ? chosen.id : null
+  const message = sending.kind === "failed" ? sending.message : needsAlt === null ? problem : undefined
 
   return (
     <fieldset className="fld img" aria-describedby={`${id}-about`}>
@@ -526,6 +528,10 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
         ) : message !== undefined ? (
           <span className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {message}
+          </span>
+        ) : needsAlt !== null ? (
+          <span className="problem" role="alert">
+            <span className="problem-mk" aria-hidden="true">!</span> Dieses Bild braucht hier einen Alternativtext. <a href={`#/medien/${needsAlt}`}>In der Mediathek ergänzen</a>
           </span>
         ) : (
           library.kind === "failed" && <span className="hint">Die Mediathek ließ sich gerade nicht laden.</span>

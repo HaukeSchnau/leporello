@@ -8,6 +8,8 @@ import { Dump } from "./Dump.ts"
 // every write carries the session's CSRF token in a header.
 
 const Change = Schema.Struct({
+  /** A media file the change is on, when it is not the record the set edits. */
+  page: Schema.optionalKey(Schema.String),
   field: Schema.String,
   lang: Schema.optionalKey(Schema.String),
   before: Schema.Unknown,
@@ -15,7 +17,7 @@ const Change = Schema.Struct({
 })
 
 /** A Field whose live value is no longer the `before` a Change set holds: a colleague changed it since. */
-const Moved = Schema.Struct({ field: Schema.String, lang: Schema.optionalKey(Schema.String), now: Schema.Unknown })
+const Moved = Schema.Struct({ page: Schema.optionalKey(Schema.String), field: Schema.String, lang: Schema.optionalKey(Schema.String), now: Schema.Unknown })
 export interface Moved extends Schema.Schema.Type<typeof Moved> {}
 
 const ChangeSet = Schema.Struct({
@@ -148,6 +150,8 @@ export class Refused extends Data.TaggedError("Api.Refused")<{ readonly status: 
 
 /** One rule the server found broken, at its Field path, with its stable code. Its message is German for the codes the server words for the person (PanelApi::GERMAN), and English otherwise. */
 export interface Problem {
+  /** The media file the problem is on, when it is not the record the set edits. */
+  readonly page?: string | undefined
   readonly field: string
   readonly lang?: string | undefined
   readonly code?: string | undefined
@@ -155,7 +159,7 @@ export interface Problem {
 }
 
 // The server words these codes in German itself (PanelApi::GERMAN), so their message is the person's.
-const worded = new Set(["slug", "reservedPath", "underHome", "taken", "insideItself", "noParent", "hasChildren", "displaced", "urlClash", "template"])
+const worded = new Set(["slug", "reservedPath", "underHome", "taken", "insideItself", "noParent", "hasChildren", "displaced", "urlClash", "template", "altRequired", "stillUsed", "missingMedia"])
 
 // Codes whose English message says nothing more to a person than the panel's own words.
 const problemTexts: Readonly<Record<string, string>> = {
@@ -219,12 +223,19 @@ const ConflictedBody = Schema.Struct({
 })
 const InvalidBody = Schema.Struct({
   problems: Schema.Array(
-    Schema.Struct({ field: Schema.String, lang: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String), message: Schema.String }),
+    Schema.Struct({
+      page: Schema.optionalKey(Schema.String),
+      field: Schema.String,
+      lang: Schema.optionalKey(Schema.String),
+      code: Schema.optionalKey(Schema.String),
+      message: Schema.String,
+    }),
   ),
 })
 // What the server's codes mean, in the panel's words, for refusals whose own message would say less.
 const refusalTexts: Readonly<Record<string, string>> = {
   formatMismatch: "Leporello wurde inzwischen aktualisiert. Lade das Panel neu und versuch es dann noch einmal.",
+  kind: "Eine Datei ersetzt du nur durch eine Datei derselben Art: ein Bild durch ein Bild, eine PDF durch eine PDF.",
   alreadyReverted: "Diese Änderung ist schon rückgängig gemacht.",
 }
 const CodeBody = Schema.Struct({ code: Schema.String })
@@ -345,16 +356,24 @@ export const createPage = (options: { readonly csrf: string; readonly template: 
     Effect.map((answer) => answer.id),
   )
 
+const UsedOn = Schema.Struct({ page: Schema.String, path: Schema.String, title: Schema.NullOr(Schema.String) })
+/** A Page that uses a media file. */
+export interface UsedOn extends Schema.Schema.Type<typeof UsedOn> {}
+
 const MediaFile = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
   url: Schema.NullOr(Schema.String),
-  /** The narrowest width written beside an image; null for a PDF. */
+  /** The narrowest width written beside an image; the file itself for a PDF. */
   thumbnail: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
   alt: Schema.NullOr(Schema.String),
+  /** The Pages that use it, which the library lists; an upload's answer leaves them out, since none do yet. */
+  uses: Schema.optionalKey(Schema.Array(UsedOn)),
+  /** The editor's draft of it, if there is one. */
+  draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
 })
-/** A file in the media library, as an image Field offers it. */
+/** A file in the media library, as the library lists it and an image Field offers it. */
 export interface MediaFile extends Schema.Schema.Type<typeof MediaFile> {}
 
 export const media = send("GET", "media").pipe(
@@ -362,11 +381,60 @@ export const media = send("GET", "media").pipe(
   Effect.map((answer) => answer.media),
 )
 
+const Uploaded = Schema.Struct({
+  media: MediaFile,
+  /** For a PDF: whether its text was read, so search finds what it says. */
+  text: Schema.optionalKey(Schema.Boolean),
+})
+/** A file just added to the library. */
+export interface Uploaded extends Schema.Schema.Type<typeof Uploaded> {}
+
 /** Adds a file to the library, live at once. Its title is its name without the extension. */
 export const upload = (options: { readonly csrf: string; readonly file: { readonly bytes: Blob; readonly name: string } }) =>
-  send("PUT", "media", { csrf: options.csrf, file: options.file }).pipe(
-    Effect.flatMap(decode(Schema.Struct({ media: MediaFile }))),
-    Effect.map((answer) => answer.media),
+  send("PUT", "media", { csrf: options.csrf, file: options.file }).pipe(Effect.flatMap(decode(Uploaded)))
+
+const Version = Schema.Struct({
+  name: Schema.String,
+  type: Schema.String,
+  size: Schema.Number,
+  width: Schema.optionalKey(Schema.Number),
+  height: Schema.optionalKey(Schema.Number),
+})
+/** A version of a file's bytes, as its record's `file` names it. */
+export interface Version extends Schema.Schema.Type<typeof Version> {}
+
+const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
+/** A version whose bytes the library keeps, with where to see it. */
+export interface StoredVersion extends Schema.Schema.Type<typeof StoredVersion> {}
+
+const MediaRecord = Schema.Struct({
+  id: Schema.String,
+  file: Version,
+  fields: Schema.Record(Schema.String, Schema.Unknown),
+  translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
+})
+
+const MediaDetail = Schema.Struct({
+  media: MediaFile,
+  /** The file's `media.json` as it is live. */
+  record: MediaRecord,
+  /** Its metadata Fields, alt text required when a Page shows the file where the Schema requires it. */
+  fields: Dump.Fields,
+  uses: Schema.Array(UsedOn),
+  /** Every version whose bytes are kept, newest first. */
+  versions: Schema.Array(Schema.Struct({ ...StoredVersion.fields, current: Schema.Boolean })),
+  changeSet: Schema.NullOr(ChangeSet),
+  revert: Schema.NullOr(Revert),
+})
+/** One file as the library edits it. */
+export interface MediaDetail extends Schema.Schema.Type<typeof MediaDetail> {}
+
+export const mediaFile = (id: string) => send("GET", `media/${id}`).pipe(Effect.flatMap(decode(MediaDetail)))
+
+/** Stores a new version of a file, which its editing set then makes current. Nothing goes live. */
+export const newVersion = (options: { readonly csrf: string; readonly id: string; readonly file: { readonly bytes: Blob; readonly name: string } }) =>
+  send("PUT", `media/${options.id}/file`, { csrf: options.csrf, file: options.file }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ ...StoredVersion.fields, text: Schema.optionalKey(Schema.Boolean) }))),
   )
 
 const Check = Schema.Struct({
@@ -425,9 +493,12 @@ export const revokePreviewLink = (options: { readonly csrf: string; readonly pag
 
 const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet) })
 
+/** Where a record's editing set lives: a Page's under pages/, a media file's under media/. */
+const at = (record: string) => (record.startsWith("md_") ? `media/${record}` : `pages/${record}`)
+
 /** The editor's editing Change set alone, to see which of its Fields moved on the live Site. */
 export const changeSet = (page: string) =>
-  send("GET", `pages/${page}/change-set`).pipe(
+  send("GET", `${at(page)}/change-set`).pipe(
     Effect.flatMap(decode(ChangeSetBody)),
     Effect.map((answer) => answer.changeSet),
   )
@@ -443,7 +514,7 @@ export const save = (options: {
   readonly inFlight?: Draft.Request["changes"]
   readonly keepalive?: boolean
 }) =>
-  send("PUT", `pages/${options.page}/change-set`, {
+  send("PUT", `${at(options.page)}/change-set`, {
     csrf: options.csrf,
     body: options.inFlight === undefined ? options.request : { ...options.request, inFlight: options.inFlight },
     keepalive: options.keepalive ?? false,
@@ -456,12 +527,14 @@ const Published = Schema.Struct({ result: Schema.Literals(["live", "already"]), 
 
 /** Publishes the editing Change set, and answers the ID it went live with. */
 export const publish = (options: { readonly csrf: string; readonly page: string; readonly rev: number }) =>
-  send("POST", `pages/${options.page}/change-set/publish`, { csrf: options.csrf, body: { rev: options.rev } }).pipe(
+  send("POST", `${at(options.page)}/change-set/publish`, { csrf: options.csrf, body: { rev: options.rev } }).pipe(
     Effect.flatMap(decode(Published)),
     Effect.map((answer) => answer.id),
   )
 
 export interface Resolution {
+  /** The media file the Field is on, when it is not the record the set edits. */
+  readonly page?: string | undefined
   readonly field: string
   readonly lang?: string | undefined
   readonly keep: "theirs" | "mine"
@@ -469,7 +542,7 @@ export interface Resolution {
 
 /** Resolves each Field of the editing set that moved on the live Site. */
 export const resolve = (options: { readonly csrf: string; readonly page: string; readonly rev: number; readonly resolutions: ReadonlyArray<Resolution> }) =>
-  send("POST", `pages/${options.page}/change-set/resolve`, { csrf: options.csrf, body: { rev: options.rev, resolutions: options.resolutions } }).pipe(
+  send("POST", `${at(options.page)}/change-set/resolve`, { csrf: options.csrf, body: { rev: options.rev, resolutions: options.resolutions } }).pipe(
     Effect.flatMap(decode(ChangeSetBody)),
     Effect.map((answer) => answer.changeSet),
   )
@@ -479,7 +552,7 @@ export const resolve = (options: { readonly csrf: string; readonly page: string;
  * that conflicted. It fails with Conflicted while a Field still conflicts.
  */
 export const revert = (options: { readonly csrf: string; readonly page: string; readonly id: string; readonly resolutions?: ReadonlyArray<Resolution> }) =>
-  send("POST", `pages/${options.page}/revert`, {
+  send("POST", `${at(options.page)}/revert`, {
     csrf: options.csrf,
     body: options.resolutions === undefined ? { id: options.id } : { id: options.id, resolutions: options.resolutions },
   }).pipe(
@@ -489,7 +562,7 @@ export const revert = (options: { readonly csrf: string; readonly page: string; 
 
 /** Drops the revert of `id` that conflicted. The live Site stays as it is. */
 export const cancelRevert = (options: { readonly csrf: string; readonly page: string; readonly id: string }) =>
-  send("POST", `pages/${options.page}/revert/cancel`, { csrf: options.csrf, body: { id: options.id } }).pipe(
+  send("POST", `${at(options.page)}/revert/cancel`, { csrf: options.csrf, body: { id: options.id } }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("cancelled") }))),
     Effect.asVoid,
   )

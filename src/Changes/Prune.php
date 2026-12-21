@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\ContentError;
 use Leporello\Media\Library;
 use Leporello\Render\Redirects;
 use Leporello\SiteFiles;
@@ -16,7 +17,8 @@ use Leporello\SiteFiles;
  *
  * Two things outlive the pruned entries. The old URLs only they know of are kept, so their redirects
  * stay. The media bytes of a version that only they name are deleted, because nothing kept can show
- * that version again; a version that a kept entry, or a file's record, names stays.
+ * that version again; a version that a kept entry, a pending Change set or a file's record names
+ * stays, so a draft that brings an old version back can still go live.
  *
  * Each step can be repeated, in this order: the URLs, the bytes, then the buckets, oldest first. So a
  * Prune cut short finishes when it runs again.
@@ -60,6 +62,19 @@ final readonly class Prune
                     } else {
                         $kept[$change->page][$name] = true;
                     }
+                }
+            }
+        }
+        foreach (glob("{$this->site->content}/.changes/pending/*.json") ?: [] as $file) {
+            try {
+                $set = ChangeSet::fromJson((string) file_get_contents($file), 'pending/' . basename($file), $this->site->schema()->sourceLanguage());
+            } catch (ContentError) {
+                // `check` reports a pending set that does not read, and pruning keeps no bytes for it.
+                continue;
+            }
+            foreach (array_filter($set->changes, MediaChanges::addresses(...)) as $change) {
+                foreach (MediaChanges::versions($change) as $name) {
+                    $kept[$change->page][$name] = true;
                 }
             }
         }

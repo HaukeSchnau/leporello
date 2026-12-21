@@ -87,12 +87,23 @@ final readonly class Uses
      */
     public function rebuild(): array
     {
+        return $this->write($this->log->head(), $this->now());
+    }
+
+    /**
+     * Each live Page's references, read from every Page and written nowhere, for a caller that does
+     * not hold the Site lock.
+     *
+     * @return array<string, array<string, list<Use>>> by Page, then by media ID
+     */
+    public function now(): array
+    {
         $byPage = [];
         foreach (array_keys($this->pages->paths()) as $id) {
             $byPage[$id] = self::inPage($this->pages->get($id));
         }
 
-        return $this->write($this->log->head(), $byPage);
+        return $byPage;
     }
 
     /**

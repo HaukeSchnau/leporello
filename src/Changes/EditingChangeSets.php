@@ -32,15 +32,22 @@ use Leporello\TestHooks;
  * a Page holds it as one `$page` change, as the spec requires, so the editor's Field changes on a new
  * Page fold into that change's `after`: from outside, every Field of a new Page changes from nothing.
  *
+ * A media file has editing sets too, by its `md_` ID: its metadata Fields and their Translations,
+ * a new version (`$file`), or its deletion (`$media` to null). A Page's set may also change media
+ * files, which its edits name in `page`, such as deleting the files only that Page used together
+ * with it. The record a set edits is that of its first change, so its own changes come first, and a
+ * Page's set never holds media changes alone.
+ *
  * Every autosave carries the `rev` it builds on: 0 when it starts a set, and the set's `rev` after
  * that. Any other is stale, so a second tab never overwrites what the first saved since.
  *
  * A set no one saved for 90 days is discarded: it stays in `pending/` as a rejected set for 30 more
  * days, which tells its author, and pruning deletes it after that.
  *
- * @phpstan-type Edit array{field: string, lang: ?string, after: mixed}
- * @phpstan-type Resolution array{field: string, lang: ?string, keep: 'theirs'|'mine'}
- * @phpstan-type Problem array{field?: string, lang?: string, code: string, message: string}
+ * @phpstan-type Edit array{page?: ?string, field: string, lang: ?string, after: mixed}
+ * @phpstan-type Resolution array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine'}
+ * @phpstan-import-type Use from \Leporello\Media\Uses
+ * @phpstan-type Problem array{page?: string, field?: string, lang?: string, code: string, message: string, uses?: list<Use>}
  * @phpstan-type Saved array{result: 'saved', changeSet: ?ChangeSet}
  *     |array{result: 'stale', changeSet: ?ChangeSet}
  *     |array{result: 'invalid', problems: list<Problem>}
@@ -62,7 +69,7 @@ final readonly class EditingChangeSets
         $this->files = new AtomicFiles("$this->changes/tmp");
     }
 
-    /** $author's editing Change set for the Page $page, if there is one. */
+    /** $author's editing Change set for the record $page, a Page or a media file, if there is one. */
     public function of(string $author, string $page): ?ChangeSet
     {
         foreach ($this->pending() as $set) {
@@ -220,24 +227,35 @@ final readonly class EditingChangeSets
      * The Field changes of $set whose live value is no longer their `before`: the ones a Publish
      * would find conflicted, because the live Site moved under the set or someone edited it by hand.
      *
-     * @return list<array{field: string, lang?: string, now: mixed}>
+     * @return list<array{page?: string, field: string, lang?: string, now: mixed}> each names its `page` when it is not the set's own record
      */
     public function moved(ChangeSet $set): array
     {
         $pages = $this->pages();
+        $record = $set->changes[0]->page ?? null;
         $moved = [];
         foreach ($set->changes as $change) {
             try {
-                [$there, $now] = $pages->value($change, $this->schema->sourceLanguage());
+                [$there, $now] = $this->now($pages, $change);
             } catch (ContentError) {
                 [$there, $now] = [false, null];
             }
             if (!$there || !Json::equal($now, $change->before)) {
-                $moved[] = ['field' => $change->field] + ($change->lang === null ? [] : ['lang' => $change->lang]) + ['now' => $now];
+                $moved[] = ($change->page === $record ? [] : ['page' => $change->page]) + ['field' => $change->field] + ($change->lang === null ? [] : ['lang' => $change->lang]) + ['now' => $now];
             }
         }
 
         return $moved;
+    }
+
+    /**
+     * The live value a change addresses, on its Page or in the media library, and whether it is there.
+     *
+     * @return array{bool, mixed}
+     */
+    private function now(Pages $pages, FieldChange $change): array
+    {
+        return MediaChanges::addresses($change) ? $this->publish->media()->now($change) : $pages->value($change, $this->schema->sourceLanguage());
     }
 
     /**
@@ -394,7 +412,7 @@ final readonly class EditingChangeSets
     {
         $byAddress = [];
         foreach ($changes as $change) {
-            $byAddress[self::key($change->field, $change->lang, $this->schema->sourceLanguage())] = $change->toJson();
+            $byAddress[self::key($change->page, $change->field, $change->lang, $this->schema->sourceLanguage())] = $change->toJson();
         }
         ksort($byAddress);
 
@@ -419,6 +437,11 @@ final readonly class EditingChangeSets
     {
         $new = self::newPageIn($held, $page);
         [$changes, $problems] = $new === null ? $this->stamped($page, $held, $edits) : $this->folded($page, $new, $edits);
+        // The set's own record comes first: it names the record the set edits.
+        usort($changes, static fn (FieldChange $a, FieldChange $b): int => ($a->page !== $page) <=> ($b->page !== $page));
+        if ($problems === [] && $changes !== [] && $changes[0]->page !== $page) {
+            $problems[] = ['code' => 'mediaAlone', 'message' => 'changes media files without changing the Page; a file is edited in its own Change set'];
+        }
         if ($problems === []) {
             $problems = $this->treeProblems($changes);
         }
@@ -426,7 +449,9 @@ final readonly class EditingChangeSets
             foreach ($this->publish->problemsOf($changes) as $problem) {
                 // A new Page fills up over many autosaves. Publish still refuses it while a required Field is empty.
                 if ($new === null || $problem['message'] !== Field::REQUIRED) {
-                    unset($problem['page']);
+                    if ($problem['page'] === $page) {
+                        unset($problem['page']);
+                    }
                     $problems[] = $problem;
                 }
             }
@@ -456,26 +481,33 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * $edits as Field changes on a live Page: a Field the set already holds keeps its `before`, and a
-     * new one takes the live value. A change whose value is its `before` is no change.
+     * $edits as Field changes on the live record $record, a Page or a media file, and on the media
+     * files an edit names in `page`: a Field the set already holds keeps its `before`, and a new one
+     * takes the live value. A change whose value is its `before` is no change.
      *
      * @param list<FieldChange> $held
      * @param list<Edit> $edits
      * @return array{list<FieldChange>, list<Problem>}
      */
-    private function stamped(string $page, array $held, array $edits): array
+    private function stamped(string $record, array $held, array $edits): array
     {
         $source = $this->schema->sourceLanguage();
+        $media = Ids::isMedia($record);
         $byKey = [];
         foreach ($held as $change) {
-            $byKey[self::key($change->field, $change->lang, $source)] = $change;
+            $byKey[self::key($change->page, $change->field, $change->lang, $source)] = $change;
         }
-        $deletes = array_filter($edits, static fn (array $edit) => $edit['field'] === '$page' && $edit['after'] === null) !== [];
+        $whole = $media ? '$media' : '$page';
+        $deletes = array_filter($edits, static fn (array $edit) => ($edit['page'] ?? $record) === $record && $edit['field'] === $whole && $edit['after'] === null) !== [];
         $pages = $this->pages();
-        [$changes, $problems] = [[], self::twice($edits, $source)];
-        foreach ($problems === [] ? $edits : [] as ['field' => $field, 'lang' => $lang, 'after' => $after]) {
-            $at = ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]);
+        [$changes, $problems] = [[], self::twice($record, $edits, $source)];
+        foreach ($problems === [] ? $edits : [] as $edit) {
+            ['field' => $field, 'lang' => $lang, 'after' => $after] = $edit;
+            $on = $edit['page'] ?? $record;
+            $at = ($on === $record ? [] : ['page' => $on]) + ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]);
             $refusal = match (true) {
+                $on !== $record && ($media || !Ids::isMedia($on)) => ['otherRecord', 'is on another record; a Change set edits one Page or file, and a Page\'s set the media files it uses'],
+                Ids::isMedia($on) => $this->mediaRefusal($on === $record ? $deletes : false, $field, $after),
                 $field === '$page' && $after !== null => ['notAField', 'is set to null to delete the Page; a new Page is created with POST pages'],
                 $field === UrlTree::SLUG && ($lang === null || $lang === $source) => ['slug', "is a slug in another language; the $source slug is the last segment of \$path"],
                 str_starts_with($field, '$') && !in_array($field, ['$page', '$path', UrlTree::SLUG], true) => ['notAField', 'is not a Field path'],
@@ -486,29 +518,65 @@ final readonly class EditingChangeSets
                 $problems[] = $at + ['code' => $refusal[0], 'message' => $refusal[1]];
                 continue;
             }
-            $key = self::key($field, $lang, $source);
+            $key = self::key($on, $field, $lang, $source);
             $before = $byKey[$key]->before ?? null;
             if (!isset($byKey[$key])) {
                 try {
-                    [$there, $before] = $pages->value(new FieldChange($page, $field, $lang, null, $after), $source);
+                    [$there, $before] = $this->now($pages, new FieldChange($on, $field, $lang, null, $after));
                 } catch (ContentError $e) {
                     $problems[] = $at + ['code' => 'unknownField', 'message' => $e->getMessage()];
                     continue;
                 }
                 if (!$there) {
-                    $problems[] = $at + ['code' => 'unknownField', 'message' => 'is not on the Page'];
+                    $problems[] = $at + ['code' => 'unknownField', 'message' => Ids::isMedia($on) ? 'is not in the media library' : 'is not on the Page'];
                     continue;
                 }
             }
             if ($field === UrlTree::SLUG) {
-                $after = self::withSource($after, $before, $this->slugOf($page, $edits));
+                $after = self::withSource($after, $before, $this->slugOf($record, $edits));
+            } elseif (Ids::isMedia($on) && $lang !== null && $lang !== $source) {
+                $after = self::withSource($after, $before, $this->sourceOf($record, $on, $field, $edits));
             }
             if (!Json::equal($before, $after)) {
-                $changes[] = new FieldChange($page, $field, $lang, $before, $after);
+                $changes[] = new FieldChange($on, $field, $lang, $before, $after);
             }
         }
 
         return [$changes, $problems];
+    }
+
+    /**
+     * Why an edit of a media file is refused, or null: a set deletes the file whole, or changes its
+     * metadata Fields and its version.
+     *
+     * @return ?array{string, string}
+     */
+    private function mediaRefusal(bool $deletes, string $field, mixed $after): ?array
+    {
+        return match (true) {
+            $field === '$media' && $after !== null => ['notAField', 'is set to null to delete the file; a new file is uploaded with PUT media'],
+            str_starts_with($field, '$') && !in_array($field, ['$media', '$file'], true) => ['notAField', 'is not a Field of a media file'],
+            $deletes && $field !== '$media' => ['deletedMedia', 'changes a file that this Change set deletes'],
+            default => null,
+        };
+    }
+
+    /**
+     * The source-language value of a media file's Field once $edits apply, which a Translation of it
+     * is made from.
+     *
+     * @param list<Edit> $edits
+     */
+    private function sourceOf(string $record, string $media, string $field, array $edits): mixed
+    {
+        $source = $this->schema->sourceLanguage();
+        foreach ($edits as $edit) {
+            if (($edit['page'] ?? $record) === $media && $edit['field'] === $field && ($edit['lang'] ?? $source) === $source) {
+                return $edit['after'];
+            }
+        }
+
+        return $this->publish->media()->now(new FieldChange($media, $field, null, null, null))[1];
     }
 
     /**
@@ -530,10 +598,16 @@ final readonly class EditingChangeSets
             $fields->{$field['name']} = null;
         }
         $translations = new \stdClass();
-        [$path, $problems] = [null, self::twice($edits, $source)];
+        [$path, $problems] = [null, self::twice($page, $edits, $source)];
         $translated = [];
-        foreach ($problems === [] ? $edits : [] as ['field' => $field, 'lang' => $lang, 'after' => $after]) {
+        foreach ($problems === [] ? $edits : [] as $edit) {
+            ['field' => $field, 'lang' => $lang, 'after' => $after] = $edit;
             $at = ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]);
+            $on = $edit['page'] ?? $page;
+            if ($on !== $page) {
+                $problems[] = ['page' => $on] + $at + ['code' => 'otherRecord', 'message' => 'is on another record; a new Page changes no media file until it is live'];
+                continue;
+            }
             if ($field === '$path' && $lang === null) {
                 $path = $after;
                 continue;
@@ -631,15 +705,16 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * A slug Translation with a `source`: the one it is sent with, else the one it had, else the hash
-     * of the source-language slug. A slug names a Page, so its source is never compared.
+     * A Translation with a `source`: the one it is sent with, else the one it had, else the hash of
+     * the source-language value. A slug names a Page, so its source is never compared; a media file's
+     * Translation sent without one is made from the source value it is saved with.
      */
-    private static function withSource(mixed $after, mixed $before, ?string $slug): mixed
+    private static function withSource(mixed $after, mixed $before, mixed $value): mixed
     {
         if (!$after instanceof \stdClass || property_exists($after, 'source')) {
             return $after;
         }
-        $source = $before instanceof \stdClass && is_string($before->source ?? null) ? $before->source : Translations::source($slug);
+        $source = $before instanceof \stdClass && is_string($before->source ?? null) ? $before->source : Translations::source($value);
 
         return (object) ['value' => $after->value ?? null, 'source' => $source];
     }
@@ -672,11 +747,12 @@ final readonly class EditingChangeSets
      * @param list<Edit> $edits
      * @return list<Problem>
      */
-    private static function twice(array $edits, string $source): array
+    private static function twice(string $record, array $edits, string $source): array
     {
         [$seen, $problems] = [[], []];
-        foreach ($edits as ['field' => $field, 'lang' => $lang]) {
-            $key = self::key($field, $lang, $source);
+        foreach ($edits as $edit) {
+            ['field' => $field, 'lang' => $lang] = $edit;
+            $key = self::key($edit['page'] ?? $record, $field, $lang, $source);
             if (isset($seen[$key])) {
                 $problems[] = ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]) + ['code' => 'changedTwice', 'message' => 'is changed twice; a Change set holds one change per Field'];
             }
@@ -719,10 +795,10 @@ final readonly class EditingChangeSets
     }
 
 
-    /** One Field change per (field, lang), where the source language and no language are the same. */
-    private static function key(string $field, ?string $lang, string $source): string
+    /** One Field change per (record, field, lang), where the source language and no language are the same. */
+    private static function key(string $record, string $field, ?string $lang, string $source): string
     {
-        return ($lang ?? $source) . " $field";
+        return "$record " . ($lang ?? $source) . " $field";
     }
 
     private function pages(): Pages

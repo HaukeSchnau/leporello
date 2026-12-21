@@ -17,6 +17,7 @@ use Leporello\Media\Uses;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
+use Leporello\Schema\Image;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
@@ -69,6 +70,12 @@ final readonly class Publish
         $this->schedule = new Schedule("$this->changes/pending", $schema->sourceLanguage());
         $this->media = new MediaChanges(new Library(dirname($content) . '/media', $this->files), $schema);
         $this->uses = new Uses($content, $this->files);
+    }
+
+    /** The media changes of a Change set, against the library this Publish writes. */
+    public function media(): MediaChanges
+    {
+        return $this->media;
     }
 
     /**
@@ -296,14 +303,23 @@ final readonly class Publish
     public function problemsOf(array $changes): array
     {
         $source = $this->schema->sourceLanguage();
-        $problems = $this->problems($changes, TreeChanges::of($changes));
-        $sound = array_filter($changes, static fn (FieldChange $change) => !in_array(
+        $mediaChanges = array_values(array_filter($changes, MediaChanges::addresses(...)));
+        $pageChanges = array_values(array_filter($changes, static fn (FieldChange $change) => !MediaChanges::addresses($change)));
+        $problems = $this->problems($pageChanges, TreeChanges::of($pageChanges));
+        $sound = array_filter($pageChanges, static fn (FieldChange $change) => !in_array(
             [$change->page, $change->field, $change->translates($source) ? $change->lang : null],
             array_map(static fn (array $problem) => [$problem['page'], $problem['field'] ?? null, $problem['lang'] ?? null], $problems),
             true,
         ));
+        $mediaProblems = $this->media->problems($mediaChanges);
 
-        return [...$problems, ...$this->valueProblems(array_values($sound))];
+        return [
+            ...$problems,
+            ...$mediaProblems,
+            ...$this->valueProblems(array_values($sound)),
+            ...($mediaProblems === [] ? [...$this->media->valueProblems($mediaChanges), ...$this->altRequired($changes, fn (): array => Uses::merged($this->uses->now()))] : []),
+            ...$this->missingMedia($changes),
+        ];
     }
 
     /**
@@ -389,10 +405,13 @@ final readonly class Publish
         if ($changeSet->reverts() === null) {
             $changeSet = $changeSet->withChanges($this->media->stamped($this->stamped($changeSet->changes)));
         }
+        $uses = $this->uses->refresh()['uses'];
         $problems = [
             ...$this->valueProblems($changeSet->changes),
             ...$this->media->valueProblems($mediaChanges),
-            ...$this->stillUsed($changeSet->changes),
+            ...$this->missingMedia($changeSet->changes),
+            ...$this->altRequired($changeSet->changes, static fn (): array => $uses),
+            ...$this->stillUsed($changeSet->changes, $uses),
             ...$this->clashesAfter($changeSet->changes),
         ];
         if ($problems !== []) {
@@ -619,24 +638,16 @@ final readonly class Publish
      * the references away itself, as when a Page goes together with the files only it used.
      *
      * @param list<FieldChange> $changes
+     * @param array<string, list<Use>> $live where each file is used on the live Site
      * @return list<Problem>
      */
-    private function stillUsed(array $changes): array
+    private function stillUsed(array $changes, array $live): array
     {
         $deleted = MediaChanges::deletes($changes);
         if ($deleted === []) {
             return [];
         }
-        $byPage = Uses::byPage($this->uses->refresh()['uses']);
-        foreach ($changes as $change) {
-            if ($change->field === '$page') {
-                $byPage[$change->page] = $change->after === null ? [] : Uses::inPage(Page::fromDecoded($change->after, "$change->page \$page"));
-            }
-        }
-        foreach ($this->byPage($changes) as $id => [$fieldChanges, $translationChanges]) {
-            $byPage[$id] = Uses::inPage(self::applied($this->pages->get($id), $fieldChanges, $translationChanges)[0]);
-        }
-        $uses = Uses::merged($byPage);
+        $uses = $this->usesAfter($changes, $live);
 
         $problems = [];
         foreach ($deleted as $media) {
@@ -644,6 +655,123 @@ final readonly class Publish
             if ($count > 0) {
                 $places = $count === 1 ? 'one place' : "$count places";
                 $problems[] = ['page' => $media, 'field' => '$media', 'message' => "is still used in $places; remove every reference first", 'code' => 'stillUsed', 'uses' => $uses[$media]];
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Where each file is used once the changes apply, from where it is used on the live Site.
+     *
+     * @param list<FieldChange> $changes
+     * @param array<string, list<Use>> $live
+     * @return array<string, list<Use>>
+     */
+    private function usesAfter(array $changes, array $live): array
+    {
+        $byPage = Uses::byPage($live);
+        foreach ($this->pagesAfter($changes) as $id => [, $after]) {
+            $byPage[$id] = $after === null ? [] : Uses::inPage($after);
+        }
+
+        return Uses::merged($byPage);
+    }
+
+    /**
+     * Each Page the changes create, delete or change, as it is live and as they leave it, null where
+     * there is none. A Field change on a Page that is not live is a conflict, so it is left out.
+     *
+     * @param list<FieldChange> $changes
+     * @return array<string, array{?Page, ?Page}>
+     */
+    private function pagesAfter(array $changes): array
+    {
+        $pages = [];
+        foreach ($changes as $change) {
+            if ($change->field === '$page' && !MediaChanges::addresses($change)) {
+                $live = $this->pages->pathOf($change->page) === null ? null : $this->pages->get($change->page);
+                try {
+                    $pages[$change->page] = [$live, $change->after === null ? null : Page::fromDecoded($change->after, "$change->page \$page")];
+                } catch (ContentError) {
+                    // problems() reports a Page that does not read.
+                    continue;
+                }
+            }
+        }
+        foreach ($this->byPage($changes) as $id => [$fieldChanges, $translationChanges]) {
+            if (!isset($pages[$id]) && $this->pages->pathOf($id) !== null) {
+                $live = $this->pages->get($id);
+                $pages[$id] = [$live, self::applied($live, $fieldChanges, $translationChanges)[0]];
+            }
+        }
+
+        return $pages;
+    }
+
+    /**
+     * A reference the changes bring onto a Page to a media file the library will not hold once they
+     * apply. A reference the Page already had is `check`'s to report.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<Problem>
+     */
+    private function missingMedia(array $changes): array
+    {
+        $library = $this->media->library($changes);
+        $problems = [];
+        foreach ($this->pagesAfter($changes) as $id => [$live, $after]) {
+            $had = $live === null ? [] : Uses::inPage($live);
+            foreach ($after === null ? [] : Uses::inPage($after) as $media => $uses) {
+                foreach ($library->holds($media) ? [] : $uses as $use) {
+                    if (!in_array($use, $had[$media] ?? [], true)) {
+                        $problems[] = $use + ['message' => "references $media, which is not in the media library", 'code' => 'missingMedia'];
+                    }
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * A file whose alt text the changes empty while an image Field that requires alt text shows it,
+     * once they apply. The problem sits at the file's `alt` and names the places that require it.
+     *
+     * @param list<FieldChange> $changes
+     * @param \Closure(): array<string, list<Use>> $live where each file is used on the live Site, read only when an alt text goes
+     * @return list<Problem>
+     */
+    private function altRequired(array $changes, \Closure $live): array
+    {
+        $source = $this->schema->sourceLanguage();
+        $emptied = [];
+        foreach ($changes as $change) {
+            if (MediaChanges::addresses($change) && $change->field === 'alt' && !$change->translates($source) && $change->after === null) {
+                $emptied[] = $change->page;
+            }
+        }
+        if ($emptied === []) {
+            return [];
+        }
+        $schema = (clone $this->schema)->withLibrary($this->media->library($changes));
+        $after = $this->pagesAfter($changes);
+        $problems = [];
+        foreach ($this->usesAfter($changes, $live()) as $media => $uses) {
+            $requiring = [];
+            foreach (in_array($media, $emptied, true) ? $uses : [] as $use) {
+                $page = array_key_exists($use['page'], $after) ? $after[$use['page']][1] : $this->pages->get($use['page']);
+                $template = $page === null || isset($use['lang']) ? null : $schema->template($page->template);
+                $field = explode('/', $use['field'])[0];
+                foreach ($template?->problems($field, $page?->field($field), $schema) ?? [] as $problem) {
+                    if (str_contains($problem['message'], "$media " . Image::NO_ALT)) {
+                        $requiring[] = $use;
+                        break;
+                    }
+                }
+            }
+            if ($requiring !== []) {
+                $problems[] = ['page' => $media, 'field' => 'alt', 'message' => 'is required where ' . (count($requiring) === 1 ? 'a Page shows' : count($requiring) . ' places show') . ' this file', 'code' => 'altRequired', 'uses' => $requiring];
             }
         }
 

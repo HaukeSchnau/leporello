@@ -70,6 +70,42 @@ final class RetentionTest extends TestCase
         $this->assertKeptLogReplays($beforeOldestKept);
     }
 
+    public function testPruningKeepsTheBytesOfAVersionThatAPendingSetRestores(): void
+    {
+        $this->plantHistory(1996);
+        $id = $this->importMedia(self::MEDIA . '/foto.jpg');                       // seq 1997
+        $first = $this->currentVersion($id);
+        $record = self::decode($this->read("media/$id/media.json"))['file'];
+        $this->replaceMedia($id, self::MEDIA . '/foto-neu.jpg');                   // seq 1998
+        $now = self::decode($this->read("media/$id/media.json"))['file'];
+        $this->publishChanges('cs_01JFQ8000000000000000000A1', [                     // seq 1999
+            ['page' => self::KURS, 'field' => 'untertitel', 'before' => "Sauerteig von Grund auf\nmit Anna aus der Backstube", 'after' => 'Sauerteig von Grund auf'],
+        ]);
+        $this->publishChanges('cs_01JFQ8000000000000000000A2', [                     // seq 2000
+            ['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Anfahrt'],
+        ]);
+        // An editor's draft in the panel brings the first version back. Only pruned entries name it.
+        $restore = 'cs_01JFQ8000000000000000000A3';
+        file_put_contents("$this->site/content/.changes/pending/$restore.json", json_encode(
+            ['id' => $restore, 'status' => 'editing', 'format' => 1, 'author' => 'user:us_01JFQ9ANNA000000000000000', 'createdAt' => '2026-12-20T10:00:00Z', 'rev' => 1, 'baseSeq' => 2000,
+                'changes' => [['page' => $id, 'field' => '$file', 'before' => $now, 'after' => $record]]],
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+        ));
+        $firstFiles = $this->versionFiles($id, $first);
+
+        [$exitCode, $stdout] = $this->leporello(['prune', '2000']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(['0000', '0001'], self::decode($stdout)['pruned']);
+        self::assertSame([], self::decode($stdout)['purged'], 'the draft still names the first version');
+        foreach ($firstFiles as $file) {
+            self::assertFileExists("$this->site/$file");
+        }
+        [$exitCode, $stdout] = $this->leporello(['publish', $restore]);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame($first, $this->currentVersion($id));
+    }
+
     public function testPruningNeverDeletesTheHeadBucketNorABucketWithAnEntryAfterTheSeq(): void
     {
         $this->plantHistory(1998);

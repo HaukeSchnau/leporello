@@ -73,7 +73,7 @@ final class MediaUploadTest extends TestCase
 
         $listed = self::decode($this->api('GET', 'media')['body'])['media'];
         self::assertIsArray($listed);
-        self::assertContains($media, $listed, 'An image Field offers it at once.');
+        self::assertContains($media + ['uses' => []], $listed, 'An image Field offers it at once.');
     }
 
     public function testAnImageOverThePixelBudgetIsRefusedWithTheMaxMpMessage(): void

@@ -1,9 +1,10 @@
-import { useAtom, useAtomValue } from "@effect/atom-react"
+import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { useId } from "react"
+import { useContext, useEffect, useId } from "react"
 import type { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
+import { Library } from "./Library.ts"
 import { ParentSelect } from "./NewPage.tsx"
 import { PageTree } from "./PageTree.ts"
 
@@ -49,13 +50,37 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
   )
 }
 
-/** What the Formular shows instead of the Fields while the Page is to be deleted. */
-export function Deleting(props: { readonly controller: Editor.Controller }) {
+/**
+ * What the Formular shows instead of the Fields while the Page is to be deleted, with the files only
+ * this Page uses, which can go along in the same Change set.
+ */
+export function Deleting(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
+  const registry = useContext(RegistryContext)
+  const library = useAtomValue(Library.libraryAtom)
+  useEffect(() => Library.load(registry), [registry])
+  const page = props.editing.page
+  const only = library.kind === "loaded" ? library.files.filter((file) => file.uses?.length === 1 && file.uses[0]?.page === page) : []
   return (
     <section className="page-set" aria-label="Seite">
       <p className="deleting" role="status">
         Diese Seite wird gelöscht, sobald du veröffentlichst. Ihre Adressen antworten danach mit „Gibt es nicht mehr“.
       </p>
+      {only.length > 0 && (
+        <fieldset className="del-files">
+          <legend className="fld-l">Diese Dateien verwendet nur diese Seite. Sollen sie mit gelöscht werden?</legend>
+          {only.map((file) => (
+            <label className="del-file" key={file.id}>
+              <input
+                type="checkbox"
+                checked={Draft.valueAt(props.editing.draft, "$media", undefined, file.id) === null}
+                onChange={(event) => props.controller.deleteWithPage(file.id, event.currentTarget.checked)}
+              />
+              {file.thumbnail !== null && file.type.startsWith("image/") && <img className="img-thumb" src={file.thumbnail} alt="" />}
+              <span>{file.title ?? file.alt ?? "Datei ohne Titel"}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
       <button className="btn-sm" type="button" onClick={props.controller.keepPage}>
         Seite behalten
       </button>

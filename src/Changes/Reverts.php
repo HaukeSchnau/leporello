@@ -33,8 +33,9 @@ final readonly class Reverts
     }
 
     /**
-     * Reverts the Change set $id on the Page $page for $author, or resolves and publishes again the
-     * revert of it that conflicted. A revert of a set that touches other Pages, or a migration, `cannot` be.
+     * Reverts the Change set $id on the record $page, a Page or a media file, for $author, or resolves
+     * and publishes again the revert of it that conflicted. A revert of a set that edits another
+     * record, or a migration, `cannot` be.
      *
      * @param ?list<Resolution> $resolutions how $author resolves each Field that conflicts, if they did
      * @return Answer|Refused
@@ -98,7 +99,7 @@ final readonly class Reverts
     {
         $reverts = [];
         foreach ($this->sets->pending() as $set) {
-            if ($set->reverts() !== null && $set->isRevertBy($author, $set->reverts()) && $set->touchesOnly($page)) {
+            if ($set->reverts() !== null && $set->isRevertBy($author, $set->reverts()) && $set->edits($page)) {
                 $reverts[] = $set;
             }
         }
@@ -115,9 +116,9 @@ final readonly class Reverts
         if ($seq === null || $live === null) {
             return ['result' => 'unknown', 'id' => $id];
         }
-        // A set that created, moved or deleted the Page reverts like any other: its inverse puts the Page back.
-        $pageOnly = array_filter($live->changes, static fn (FieldChange $change) => $change->page !== $page) === [];
-        if ($live->migratesTo() !== null || !$pageOnly || $live->changes === []) {
+        // A set that created, moved or deleted the Page reverts like any other: its inverse puts the Page
+        // back, with the files the set deleted along with it.
+        if ($live->migratesTo() !== null || !$live->edits($page)) {
             return ['result' => 'cannot', 'id' => $id];
         }
         for ($later = $log->head(); $later > $seq; $later--) {

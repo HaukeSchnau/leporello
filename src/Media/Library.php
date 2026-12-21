@@ -24,16 +24,34 @@ use Leporello\SiteFiles;
  */
 final readonly class Library
 {
-    /** @param string $folder the Site's `media/` folder */
-    public function __construct(private string $folder, private AtomicFiles $files) {}
+    /**
+     * @param string $folder the Site's `media/` folder
+     * @param array<string, ?MediaFile> $records records as a Change set would leave them, read in place of
+     *     those on disk, null for a file it deletes: what a preview or a check before Publish sees
+     */
+    public function __construct(private string $folder, private AtomicFiles $files, private array $records = []) {}
 
     public static function of(SiteFiles $site): self
     {
         return new self(dirname($site->content) . '/media', new AtomicFiles("$site->content/.changes/tmp"));
     }
 
+    /**
+     * The library with these records in place of those on disk, null for a file that is gone.
+     * Nothing is written.
+     *
+     * @param array<string, ?MediaFile> $records
+     */
+    public function with(array $records): self
+    {
+        return new self($this->folder, $this->files, $records + $this->records);
+    }
+
     public function get(string $id): ?MediaFile
     {
+        if (array_key_exists($id, $this->records)) {
+            return $this->records[$id];
+        }
         $json = Ids::isMedia($id) ? @file_get_contents($this->record($id)) : false;
 
         return $json === false ? null : MediaFile::fromJson($json, "media/$id/media.json");
@@ -51,6 +69,10 @@ final readonly class Library
     /** Whether a file with the ID is in the library: its record exists, whatever it holds. */
     public function holds(string $id): bool
     {
+        if (array_key_exists($id, $this->records)) {
+            return $this->records[$id] !== null;
+        }
+
         return Ids::isMedia($id) && is_file($this->record($id));
     }
 
@@ -73,20 +95,50 @@ final readonly class Library
         if ($file === null || !isset($version['width'], $version['height'])) {
             return null;
         }
+        $sources = $this->sources($id, $version);
+        $translation = $file->translation($lang, 'alt');
+        $alt = $translation instanceof \stdClass ? $translation->value ?? null : $file->field('alt');
+
+        return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
+    }
+
+    /**
+     * The URL of a version of the file and of its narrowest derived width, which the panel shows as
+     * a thumbnail: the version's own URL for a PDF.
+     *
+     * @param Version $version
+     * @return array{url: string, thumbnail: string}
+     */
+    public function urls(string $id, array $version): array
+    {
+        $url = "/media/$id/{$version['name']}";
+        if (!isset($version['width'])) {
+            return ['url' => $url, 'thumbnail' => $url];
+        }
+
+        return ['url' => $url, 'thumbnail' => $this->sources($id, $version)[ImagePipeline::fallbackExtension($version['type'])][0][0] ?? $url];
+    }
+
+    /**
+     * The derived widths of an image version whose files are in the folder, by extension.
+     *
+     * @param Version $version
+     * @return array<string, list<array{string, int}>>
+     */
+    private function sources(string $id, array $version): array
+    {
         $sources = [];
         foreach (['webp', ImagePipeline::fallbackExtension($version['type'])] as $extension) {
             $sources[$extension] = [];
-            foreach (ImagePipeline::widths(max(1, $version['width'])) as $width) {
+            foreach (ImagePipeline::widths(max(1, $version['width'] ?? 1)) as $width) {
                 $name = ImagePipeline::derivedName($version['name'], $width, $extension);
                 if (is_file("$this->folder/$id/$name")) {
                     $sources[$extension][] = ["/media/$id/$name", $width];
                 }
             }
         }
-        $translation = $file->translation($lang, 'alt');
-        $alt = $translation instanceof \stdClass ? $translation->value ?? null : $file->field('alt');
 
-        return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
+        return $sources;
     }
 
     /** The text read from the file's current version, or null when it is not a PDF or its text could not be read. */
@@ -339,6 +391,9 @@ final readonly class Library
     /** The decoded record a `$media` change compares against, or null when no file has the ID. */
     public function decoded(string $id): ?\stdClass
     {
+        if (array_key_exists($id, $this->records)) {
+            return $this->records[$id]?->decoded();
+        }
         $json = Ids::isMedia($id) ? @file_get_contents($this->record($id)) : false;
         if ($json === false) {
             return null;

@@ -4,7 +4,9 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import * as Result from "effect/Result"
 import { Api } from "./Api.ts"
 
-// The media library's files, as image Fields pick from them. Read once per panel load; an upload adds its file.
+// The media library's files, as the library lists them and image Fields pick from them. Read once per
+// panel load; an upload adds its file, and a Publish reads them again, since it may change their
+// metadata or where they are used.
 
 export type Library =
   | { readonly kind: "loading" }
@@ -24,8 +26,16 @@ export const load = (registry: AtomRegistry.AtomRegistry) => {
   })
 }
 
+/** Reads the library again, keeping what it shows until the new list arrives. */
+export const refresh = (registry: AtomRegistry.AtomRegistry) => {
+  reading = Effect.runPromise(Effect.result(Api.media)).then((result) => {
+    reading = undefined
+    if (Result.isSuccess(result)) registry.set(libraryAtom, { kind: "loaded", files: result.success })
+  })
+}
+
 /** A file just uploaded. A library still being read will list it anyway. */
 export const added = (registry: AtomRegistry.AtomRegistry, file: Api.MediaFile) =>
-  registry.update(libraryAtom, (library): Library => (library.kind === "loaded" ? { kind: "loaded", files: [...library.files, file] } : library))
+  registry.update(libraryAtom, (library): Library => (library.kind === "loaded" ? { kind: "loaded", files: [...library.files, { uses: [], ...file }] } : library))
 
 export * as Library from "./Library.ts"

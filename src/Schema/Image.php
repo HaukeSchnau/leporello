@@ -10,6 +10,9 @@ use Leporello\ContentError;
 /** A file from the media library, referenced by its media ID and never by a path. */
 final class Image extends Field
 {
+    /** What a file used here without alt text is told, after its ID. */
+    public const string NO_ALT = 'has no alt text, which this Field requires';
+
     private bool $requireAlt = false;
 
     /** The file must have alt text in the source language, since the image carries meaning a reader needs. */
@@ -43,7 +46,7 @@ final class Image extends Field
             return [];
         }
 
-        return $file !== null && $file->field('alt') === null ? self::at($path, ["$value has no alt text, which this Field requires"]) : [];
+        return $file !== null && $file->field('alt') === null ? self::at($path, ["$value " . self::NO_ALT]) : [];
     }
 
     protected function valueProblems(mixed $value): array
