@@ -16,6 +16,7 @@ use PHPUnit\Framework\TestCase;
 final class McpClientTest extends TestCase
 {
     use FirstAdmin;
+    use SiteConfig;
     use Webspace {
         setUp as private setUpWebspace;
     }
@@ -34,8 +35,7 @@ final class McpClientTest extends TestCase
         $this->nodeModules = $nodeModules;
         $this->setUpWebspace();
         // The clients call the test server by its address, so the Site answers on it too.
-        $schema = $this->release() . '/site/schema.php';
-        file_put_contents($schema, str_replace("->hosts('backstube-moewe.test')", "->hosts('backstube-moewe.test', '127.0.0.1')", (string) file_get_contents($schema)));
+        $this->configure(['hosts' => ['backstube-moewe.test', '127.0.0.1']]);
 
         $accountId = $this->createFirstAdmin('anna@backstube-moewe.test', 'Sauerteig seit 1987');
         $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => 'anna@backstube-moewe.test', 'password' => 'Sauerteig seit 1987']));

@@ -17,6 +17,7 @@ use PHPUnit\Framework\TestCase;
 final class WakeUpZoneTest extends TestCase
 {
     use FirstAdmin;
+    use SiteConfig;
     use WakeUpHarness;
     use ApacheWebspace {
         startServer as private startApache;
@@ -156,7 +157,6 @@ final class WakeUpZoneTest extends TestCase
 
     private function siteZone(string $zone): void
     {
-        $schema = $this->release() . '/site/schema.php';
-        file_put_contents($schema, str_replace("->zone('Europe/Berlin')", "->zone('$zone')", (string) file_get_contents($schema)));
+        $this->configure(['zone' => $zone]);
     }
 }

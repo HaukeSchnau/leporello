@@ -50,14 +50,14 @@ final class Front
     /** @return array{int, string, array<string, string>} status, body and extra headers */
     private static function answer(SiteFiles $site): array
     {
-        if (!in_array(self::host(), $site->schema()->allowedHosts(), true)) {
+        if (!in_array(self::host(), $site->config()->hosts, true)) {
             return [421, self::statusPage('Misdirected Request'), []];
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
         $apacheTime = self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME');
         if (str_starts_with($path, Doctor::PROBES)) {
-            $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path), $apacheTime !== '');
+            $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path, $site->config()->trustedProxies), $apacheTime !== '');
 
             return $answer === null
                 ? [404, self::statusPage('Not Found'), []]
@@ -83,13 +83,13 @@ final class Front
             Publish::of($site, $site->schema())->due();
         }
         if (str_starts_with($path, PanelApi::PREFIX)) {
-            return (new PanelApi($site))->answer(Request::fromGlobals($path));
+            return (new PanelApi($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
             return PanelBundle::packaged()->answer($path);
         }
         if ($path === Server::PATH) {
-            return (new Server($site))->answer(Request::fromGlobals($path));
+            return (new Server($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");

@@ -177,7 +177,7 @@ final readonly class Server
         $schema = $this->site->schema();
         $translations = $schema->translationLanguages();
 
-        return 'Website at https://' . $schema->allowedHosts()[0] . '. Start with get_site: it lists the pages, the page templates and the section types. '
+        return 'Website at ' . $this->site->config()->origin() . '. Start with get_site: it lists the pages, the page templates and the section types. '
             . 'The source language is ' . $schema->sourceLanguage()
             . ($translations === [] ? '.' : '; ' . implode(', ', $translations) . ' are translations of it.');
     }
@@ -185,7 +185,7 @@ final readonly class Server
     /** @return list<string> the Site's own origins: each allowed host over HTTPS, with no port */
     private function ownOrigins(): array
     {
-        return array_map(static fn (string $host): string => "https://$host", $this->site->schema()->allowedHosts());
+        return array_map(static fn (string $host): string => "https://$host", $this->site->config()->hosts);
     }
 
     /** @return array{bool, string} whether the request presented any credential, and the token it presented */

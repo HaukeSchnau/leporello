@@ -124,6 +124,7 @@ final class CacheTest extends TestCase
         'backups/2026-12-20.tar.gz',
         'deploy-token.txt',
         'releases/test/site/secret.php',
+        'storage/smtp.json',
         'media/md_01JFQ9MED1A000000000000000/media.json',
     ];
 
@@ -162,6 +163,8 @@ final class CacheTest extends TestCase
         yield 'the release pointer' => ['/pointers/00000001-test'];
         yield 'the release bootstrap' => ['/releases/test/bootstrap.php'];
         yield 'the Schema' => ['/releases/test/site/schema.php'];
+        yield 'the Site\'s config' => ['/releases/test/site/config.php'];
+        yield 'the SMTP password' => ['/storage/smtp.json'];
         yield 'PHP in a release' => ['/releases/test/site/secret.php'];
         yield 'a template' => ['/releases/test/site/templates/seite.php'];
         yield 'vendor' => ['/releases/test/vendor/autoload.php'];

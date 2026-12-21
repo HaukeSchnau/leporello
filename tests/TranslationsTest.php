@@ -124,7 +124,7 @@ final class TranslationsTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['check']);
 
         self::assertSame(
-            ['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => [['file' => self::PAGE_FILE, 'page' => self::PAGE, 'lang' => 'en', 'field' => 'title']]],
+            ['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => [['file' => self::PAGE_FILE, 'page' => self::PAGE, 'lang' => 'en', 'field' => 'title']]],
             self::decode($stdout),
         );
         // A Stale translation is work to do, not a broken Site.
@@ -387,7 +387,7 @@ final class TranslationsTest extends TestCase
     private function assertCheckIsClean(array $env = []): void
     {
         [$exitCode, $stdout] = $this->leporello(['check'], $env);
-        self::assertSame(['schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
+        self::assertSame(['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($stdout));
         self::assertSame(0, $exitCode);
     }
 

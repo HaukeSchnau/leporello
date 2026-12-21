@@ -13,6 +13,8 @@ use Leporello\Changes\Migrations;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Mail\MailError;
+use Leporello\Mail\Mailer;
 use Leporello\Mcp\Markdown;
 use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
@@ -59,6 +61,7 @@ final class Cli
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
+          smtp:password  store the password of the mailbox the config names; reads LEPORELLO_SMTP_PASSWORD
           --version      print the version
 
         TXT;
@@ -81,6 +84,7 @@ final class Cli
                 $arguments === ['due'] => self::due($site),
                 $arguments === ['migrate'] => self::migrate($site, null),
                 count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
+                $arguments === ['smtp:password'] => self::storeSmtpPassword($site),
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -96,7 +100,7 @@ final class Cli
             fwrite($stderr, ($e->getMessage() === '' ? '' : $e->getMessage() . "\n") . self::USAGE);
 
             return 2;
-        } catch (ContentError | SchemaError | AccountError | \JsonException $e) {
+        } catch (ContentError | SchemaError | ConfigError | AccountError | MailError | \JsonException $e) {
             fwrite($stdout, Json::encode(['error' => $e->getMessage()]));
 
             return 1;
@@ -141,15 +145,15 @@ final class Cli
     /**
      * Builds the dump, then lists each kind of problem under its own key, and the Stale translations
      * last. The command fails when any list of problems is non-empty, and a kind that could not be
-     * checked is left out: every other check needs a Schema without problems.
+     * checked is left out: every other check needs a config and a Schema without problems.
      *
      * @return array{int, array<string, list<mixed>>}
      */
     private static function check(SiteFiles $site): array
     {
         $schema = $site->schema();
-        $problems = ['schema' => $schema->problems()];
-        if ($problems['schema'] !== []) {
+        $problems = ['config' => $site->configProblems(), 'schema' => $schema->problems()];
+        if ($problems['config'] !== [] || $problems['schema'] !== []) {
             return [1, $problems];
         }
         self::build($site);
@@ -229,6 +233,21 @@ final class Cli
         $account = Accounts::of($site)->createFirstAdmin((string) getenv('LEPORELLO_SETUP_SECRET'), $email, $password);
 
         return [0, ['account' => $account->toJson()]];
+    }
+
+    /**
+     * From the environment, like the admin's password, and kept in `storage/`, never in the Site's repository.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function storeSmtpPassword(SiteFiles $site): array
+    {
+        $password = getenv('LEPORELLO_SMTP_PASSWORD');
+        if ($password === false || $password === '') {
+            throw new MailError('Set LEPORELLO_SMTP_PASSWORD to the mailbox\'s password.');
+        }
+
+        return [0, ['stored' => Mailer::storePassword($site, $password)]];
     }
 
     /** @return array{int, array<string, mixed>} */

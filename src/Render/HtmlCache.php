@@ -153,7 +153,7 @@ final readonly class HtmlCache
     public function zoneLearnedFrom(string $apacheTime): ?ApacheZone
     {
         $stored = $this->apacheZone();
-        $learned = $stored->learn($apacheTime, TestHooks::time(), $this->site->schema()->timeZone());
+        $learned = $stored->learn($apacheTime, TestHooks::time(), $this->site->config()->zone);
 
         return $learned === null || $learned->toFile() === $stored->toFile() ? null : $learned;
     }
@@ -352,7 +352,7 @@ final readonly class HtmlCache
 
     private function htaccess(?int $wakeUp): Htaccess
     {
-        return new Htaccess($this->site->schema()->allowedHosts(), $wakeUp, $this->apacheZone()->zone);
+        return new Htaccess($this->site->config()->hosts, $wakeUp, $this->apacheZone()->zone);
     }
 
     private static function ensureFolder(string $folder): void

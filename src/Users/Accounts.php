@@ -29,6 +29,9 @@ final readonly class Accounts
     /** The admin hands the link over by hand, so it outlasts a weekend, but not by much. */
     public const int LINK_SECONDS = 72 * 3600;
 
+    /** A reset link waits in a mailbox that someone else may read later, so it lasts only for the reset. */
+    public const int RESET_SECONDS = 30 * 60;
+
     /**
      * Hashes of random passwords, made with the same algorithm and cost as real ones. An unknown
      * address is checked against one, so it takes as long as a wrong password.
@@ -119,7 +122,7 @@ final readonly class Accounts
                     throw new AccountTaken('This address already has an account.');
                 }
             }
-            $link = PasswordLink::mint();
+            $link = PasswordLink::mint(self::LINK_SECONDS);
             $record = (object) [
                 'id' => Ids::new('us'),
                 'email' => $email,
@@ -169,7 +172,7 @@ final readonly class Accounts
      */
     public function newLink(string $id): ?array
     {
-        $link = PasswordLink::mint();
+        $link = PasswordLink::mint(self::LINK_SECONDS);
         $entry = $this->change($id, static function (\stdClass $record) use ($link): \stdClass {
             if (is_string($record->disabledAt ?? null)) {
                 throw new AccountError('A disabled account gets no password link. Enable it first.');
@@ -179,6 +182,52 @@ final readonly class Accounts
         });
 
         return $entry === null ? null : [$entry, $link];
+    }
+
+    /**
+     * A reset link for the account with the address $email, which voids its open link. A disabled
+     * account and an unknown address get none, and the caller answers the same either way.
+     *
+     * @return ?array{Account, PasswordLink}
+     */
+    public function resetLink(string $email): ?array
+    {
+        $email = self::normalize($email);
+
+        return $this->locked(function () use ($email): ?array {
+            foreach ($this->all() as $record) {
+                if ($record->email === $email && self::status($record) !== 'disabled') {
+                    $link = PasswordLink::mint(self::RESET_SECONDS);
+                    $this->write((object) [...(array) $record, 'passwordLink' => $link->stored()]);
+
+                    return [self::account($record), $link];
+                }
+            }
+
+            return null;
+        });
+    }
+
+    /**
+     * Sets the active account's password to $password when $current is its password, and voids its
+     * open link. Its sessions are the caller's to end.
+     *
+     * @return ?Account null when $current is not the password
+     * @throws AccountError for a new password outside the rules
+     */
+    public function changePassword(string $id, string $current, string $password): ?Account
+    {
+        self::refuseBadPassword($password);
+
+        return $this->locked(function () use ($id, $current, $password): ?Account {
+            $record = $this->record($id);
+            if ($record === null || self::status($record) !== 'active' || !is_string($record->passwordHash) || strlen($current) > self::MAX_PASSWORD_BYTES || !password_verify($current, $record->passwordHash)) {
+                return null;
+            }
+            $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null]);
+
+            return self::account($record);
+        });
     }
 
     /**

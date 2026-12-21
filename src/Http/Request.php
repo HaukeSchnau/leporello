@@ -18,7 +18,7 @@ final readonly class Request
      * @param string $query the query string, still percent-encoded
      * @param array<string, string> $headers by lower-case name
      * @param array<string, string> $cookies
-     * @param string $address the peer's IP address: no forwarded header counts while no proxy is trusted
+     * @param string $address the client's IP address: the peer's, unless the peer is a trusted proxy
      * @param ?string $body null when it is over MAX_BODY_BYTES
      * @param string $server where this server answered, as a socket URL such as `tcp://203.0.113.7:80`
      */
@@ -33,7 +33,8 @@ final readonly class Request
         public string $server,
     ) {}
 
-    public static function fromGlobals(string $path): self
+    /** @param list<string> $trustedProxies the peers whose `X-Forwarded-For` names the client */
+    public static function fromGlobals(string $path, array $trustedProxies): self
     {
         $headers = [];
         foreach ($_SERVER as $name => $value) {
@@ -60,10 +61,31 @@ final readonly class Request
             query: is_string($_SERVER['QUERY_STRING'] ?? null) ? $_SERVER['QUERY_STRING'] : '',
             headers: $headers,
             cookies: $cookies,
-            address: is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '',
+            address: self::client(is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '', $headers['x-forwarded-for'] ?? '', $trustedProxies),
             body: is_string($body) && strlen($body) <= self::MAX_BODY_BYTES ? $body : null,
             server: self::server(),
         );
+    }
+
+    /**
+     * The client behind the trusted proxies: walking `X-Forwarded-For` from its end, each trusted
+     * proxy names the hop before it, and the first address no trusted proxy is the client. Anything
+     * further left is the client's own to forge.
+     *
+     * @param list<string> $trustedProxies
+     */
+    private static function client(string $peer, string $forwardedFor, array $trustedProxies): string
+    {
+        $client = $peer;
+        $hops = array_reverse(array_map(trim(...), explode(',', $forwardedFor)));
+        foreach ($hops as $hop) {
+            if (!in_array($client, $trustedProxies, true) || filter_var($hop, FILTER_VALIDATE_IP) === false) {
+                break;
+            }
+            $client = $hop;
+        }
+
+        return $client;
     }
 
     private static function server(): string

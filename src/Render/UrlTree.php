@@ -56,7 +56,7 @@ final readonly class UrlTree
             }
         }
 
-        return new self($withUrls, $routes, $languages, 'https://' . $schema->allowedHosts()[0]);
+        return new self($withUrls, $routes, $languages, $site->config()->origin());
     }
 
     /**

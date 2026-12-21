@@ -7,8 +7,9 @@ namespace Leporello\Users;
 use Leporello\TestHooks;
 
 /**
- * A one-time link that sets an account's password. The person gets the token once, inside the
- * link's URL fragment; the account's file keeps only its SHA-256 and when it expires.
+ * A one-time link that sets an account's password: the one an admin hands a new person, or the one
+ * a reset mails. The person gets the token once, inside the link's URL fragment; the account's file
+ * keeps only its SHA-256 and when it expires.
  */
 final readonly class PasswordLink
 {
@@ -17,11 +18,11 @@ final readonly class PasswordLink
         public string $expiresAt,
     ) {}
 
-    public static function mint(): self
+    public static function mint(int $seconds): self
     {
         return new self(
             rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '='),
-            gmdate('Y-m-d\TH:i:s\Z', TestHooks::time() + Accounts::LINK_SECONDS),
+            gmdate('Y-m-d\TH:i:s\Z', TestHooks::time() + $seconds),
         );
     }
 

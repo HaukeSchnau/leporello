@@ -35,10 +35,6 @@ final class SchemaCheckTest extends TestCase
             ["Text::make('raum', 'Raum')" => "Text::make('raum-nr', 'Raum')"],
             [['path' => 'templates/termin/raum-nr', 'message' => 'is not a valid Field name: use letters and digits, starting with a lower-case letter']],
         ];
-        yield 'a time zone that is no IANA name' => [
-            ["->zone('Europe/Berlin')" => "->zone('Europe/Hamburg')"],
-            [['path' => 'zone', 'message' => 'the zone Europe/Hamburg is not an IANA time zone name such as Europe/Berlin']],
-        ];
         yield 'an invalid preset, used in every Template' => [
             ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],
             [
@@ -64,7 +60,7 @@ final class SchemaCheckTest extends TestCase
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
-        self::assertSame(['schema' => $problems], self::decode($stdout), 'the other checks need a sound Schema, so they are left out');
+        self::assertSame(['config' => [], 'schema' => $problems], self::decode($stdout), 'the other checks need a sound Schema, so they are left out');
     }
 
     public function testCheckListsEveryMistakeInOneRun(): void

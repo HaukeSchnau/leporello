@@ -62,7 +62,7 @@ final readonly class Renderer
     /** Fresh date helpers at the current instant, for one render. */
     public function dates(): Dates
     {
-        return new Dates(new \DateTimeImmutable('@' . TestHooks::time()), $this->site->schema()->timeZone());
+        return new Dates(new \DateTimeImmutable('@' . TestHooks::time()), $this->site->config()->zone);
     }
 
     /**

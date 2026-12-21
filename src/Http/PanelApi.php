@@ -13,6 +13,8 @@ use Leporello\Content\Ids;
 use Leporello\Content\Pages;
 use Leporello\Doctor;
 use Leporello\Json;
+use Leporello\Mail\Mailer;
+use Leporello\Mail\Message;
 use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
@@ -21,6 +23,7 @@ use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
 use Leporello\Users\AccountTaken;
 use Leporello\Users\LinkInvalid;
+use Leporello\Users\PasswordLink;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
 use Leporello\Users\Session;
@@ -90,6 +93,8 @@ final readonly class PanelApi
         return match ($at) {
             ['POST', 'login'] => $this->logIn($request),
             ['POST', 'password'] => $this->setPassword($request),
+            ['POST', 'password/reset'] => $this->requestReset($request),
+            ['POST', 'password/change'] => $write(fn (Account $account, Session $session, string $id): array => $this->changePassword($request, $account, $id)),
             ['GET', 'session'] => $read(static fn (Account $account, Session $session): array => self::json(200, self::describe($account, $session))),
             ['POST', 'logout'] => $write($this->logOut(...)),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
@@ -119,7 +124,7 @@ final readonly class PanelApi
      */
     private function warnings(): array
     {
-        $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->schema()->timeZone());
+        $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->config()->zone);
 
         return $warning === null ? [] : [$warning];
     }
@@ -220,6 +225,111 @@ final readonly class PanelApi
         [$id, $session] = $sessions->start($account);
 
         return self::json(200, self::describe($account, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
+    }
+
+    /**
+     * Mails a reset link for `{email}` when an active or invited account has that address. The answer
+     * is the same whether one does or not, and the mail goes out after it, so the time it takes
+     * tells nothing either.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function requestReset(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $email = $input->email ?? null;
+        if (!is_string($email)) {
+            return self::json(400, ['error' => 'Das Zurücksetzen braucht email.']);
+        }
+        try {
+            Throttle::resets($this->site)->attempt(Accounts::normalize($email), $request->address, function () use ($email): ?\stdClass {
+                $made = Accounts::of($this->site)->resetLink($email);
+                if ($made !== null) {
+                    $this->mailAfterTheAnswer($this->resetMail(...$made));
+                }
+
+                return null;
+            });
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Anfragen. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+
+        return [202, '', ['Cache-Control' => 'no-store']];
+    }
+
+    private function resetMail(Account $account, PasswordLink $link): Message
+    {
+        $config = $this->site->config();
+        // From the config alone, never from the request: a forged Host must not reach the mail.
+        $url = $config->origin() . '/panel/#/neues-passwort/' . $link->token;
+
+        return new Message($account->email, 'Passwort zurücksetzen', <<<TEXT
+            Hallo,
+
+            für dein Konto bei {$config->hosts[0]} wurde ein neues Passwort angefordert. Mit diesem Link legst du es fest:
+
+            $url
+
+            Der Link gilt 30 Minuten und nur einmal. Wenn du kein neues Passwort angefordert hast, kannst du diese E-Mail ignorieren. Dein bisheriges Passwort gilt dann weiter.
+            TEXT);
+    }
+
+    /**
+     * Sends $message once the answer is out where PHP-FPM allows it, and at the end of the request
+     * elsewhere. A failure reaches the error log, never the answer.
+     */
+    private function mailAfterTheAnswer(Message $message): void
+    {
+        $mailer = Mailer::of($this->site);
+        register_shutdown_function(static function () use ($mailer, $message): void {
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+            try {
+                $mailer->send($message);
+            } catch (\Throwable $e) {
+                error_log("Leporello: a mail did not go out: {$e->getMessage()}");
+            }
+        });
+    }
+
+    /**
+     * Changes the session's password from `{current, password}`, ends every session of the account,
+     * and starts a fresh one for this device.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function changePassword(Request $request, Account $account, string $sessionId): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$current, $password] = [$input->current ?? null, $input->password ?? null];
+        if (!is_string($current) || !is_string($password)) {
+            return self::json(400, ['error' => 'Das Ändern braucht current und password.']);
+        }
+        $accounts = Accounts::of($this->site);
+        try {
+            // On the login's counters: guessing the current password is guessing a login.
+            $changed = Throttle::of($this->site)->attempt($account->email, $request->address, static fn (): ?Account => $accounts->changePassword($account->id, $current, $password));
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        } catch (AccountError) {
+            return self::json(400, ['error' => 'Das neue Passwort braucht 12 bis 72 Zeichen. Umlaute zählen doppelt.']);
+        }
+        if ($changed === null) {
+            return self::json(403, ['error' => 'Dein bisheriges Passwort stimmt nicht.']);
+        }
+        $sessions = Sessions::of($this->site);
+        $sessions->endAllOf($account->id);
+        $sessions->end($sessionId);
+        [$id, $session] = $sessions->start($changed);
+
+        return self::json(200, self::describe($changed, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -483,7 +593,7 @@ final readonly class PanelApi
     private function cors(Request $request): array
     {
         $origin = $request->header('Origin');
-        $own = array_map(static fn (string $host): string => "https://$host", $this->site->schema()->allowedHosts());
+        $own = array_map(static fn (string $host): string => "https://$host", $this->site->config()->hosts);
         if (!in_array($origin, $own, true)) {
             return [];
         }
