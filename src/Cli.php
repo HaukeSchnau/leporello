@@ -39,6 +39,7 @@ use Leporello\Render\TemplateClasses;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 use Leporello\Search\Query;
+use Leporello\Search\SearchClient;
 use Leporello\Search\SearchIndex;
 use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
@@ -215,11 +216,13 @@ final class Cli
             'tokens' => 'build/tokens.css',
             'css' => "build/$design->bundle",
             'stylesheet' => 'build/stylesheet.html',
+            'search' => 'build/search.html',
         ]];
     }
 
     /**
-     * What `build` writes from a Schema without problems: the files built from the dump, and the design.
+     * What `build` writes from a Schema without problems: the files built from the dump, the search
+     * client, and the design.
      *
      * @return array{array<string, string>, Design}
      */
@@ -233,7 +236,7 @@ final class Cli
                 'schema.json' => $dump,
                 'classes.php' => TemplateClasses::php($decoded),
                 'phpstan.neon' => TemplateAnalysis::CONFIG,
-            ],
+            ] + SearchClient::files(),
             Design::of($site->code, $schema, $decoded),
         ];
     }

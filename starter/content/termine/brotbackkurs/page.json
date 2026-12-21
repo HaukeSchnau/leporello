@@ -81,6 +81,31 @@
                                         "text": "Dein Brot nimmst du am Ende warm mit nach Hause."
                                     }
                                 ]
+                            },
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Wir treffen uns in der Backstube in der Hafenstraße. Parken kannst du in der Straße hinter dem Laden. Wie der Tag abläuft, steht im "
+                                    },
+                                    {
+                                        "type": "text",
+                                        "marks": [
+                                            {
+                                                "type": "link",
+                                                "attrs": {
+                                                    "href": "md_01MACY8B3RT4RDZWKFSQXH2CGM"
+                                                }
+                                            }
+                                        ],
+                                        "text": "Kursprogramm"
+                                    },
+                                    {
+                                        "type": "text",
+                                        "text": "."
+                                    }
+                                ]
                             }
                         ]
                     }

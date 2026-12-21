@@ -19,7 +19,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 |---|---|
 | `site/schema.php` | The Schema: languages, Tones, the Kit of Section types, Templates |
 | `site/config.php` | Hosts (the first is the canonical origin), time zone, SMTP |
-| `site/layout.php` | The HTML around every Page. It gets `$page`, `$menu`, `$body` and `$stylesheet` |
+| `site/layout.php` | The HTML around every Page. It gets `$page`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
 | `site/templates/<template>.php` | One per Template. It sees `$page`, `$dates` and `$menu` |
 | `site/sections/<type>.php` | One per Section type. It sees `$section` and `$dates`. Leporello writes the `<section>` around it |
 | `site/sections/<type>.css` | The Section type's styles |

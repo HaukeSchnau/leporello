@@ -33,6 +33,7 @@
       ];
       forSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       stemmersFor = pkgs: import ./nix/snowball.nix { inherit pkgs snowball; };
+      searchClientFor = pkgs: import ./nix/search-client.nix { inherit pkgs snowball; };
       panelFor =
         pkgs:
         import ./nix/panel.nix {
@@ -51,6 +52,11 @@
           type = "app";
           program = "${(stemmersFor pkgs).generate}/bin/generate-stemmers";
           meta.description = "Regenerate the Snowball stemmers in src/ and js/";
+        };
+        generate-search-client = {
+          type = "app";
+          program = "${(searchClientFor pkgs).generate}/bin/generate-search-client";
+          meta.description = "Rebuild js/search.min.js from js/search/";
         };
       });
 
@@ -177,7 +183,7 @@
                 nativeBuildInputs = [
                   php
                   composer
-                  # StemmerTest runs the JS stemmer.
+                  # StemmerTest runs the JS stemmer, and SearchClientTest the search client.
                   pkgs.nodejs
                 ]
                 # PageChangeTest's crash sweep kills Publish at each write syscall through strace.
@@ -220,6 +226,7 @@
             php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped
           '';
           stemmers-generated = stemmers.check src;
+          search-client-built = (searchClientFor pkgs).check src;
           panel-typecheck = panel.step "panel-typecheck" "bun run typecheck";
           panel-test = panel.step "panel-test" "bun run test";
           # Seam 3: the built bundle in Chromium, against the fixture Site on PHP's built-in server.
