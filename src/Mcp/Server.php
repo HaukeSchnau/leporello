@@ -169,7 +169,7 @@ final readonly class Server
     private function tools(AssistantToken $token): array
     {
         $proposals = new GetProposal($this->site);
-        $tools = [new GetSite($this->site), new GetPage($this->site), new GetSchema($this->site), new ProposeChange($this->site), $proposals];
+        $tools = [new GetSite($this->site), new GetPage($this->site), new SearchContent($this->site), new GetSchema($this->site), new ProposeChange($this->site), $proposals];
         if ($token->publish) {
             $tools[] = new PublishProposal($this->site, $proposals);
         }
