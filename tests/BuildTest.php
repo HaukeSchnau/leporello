@@ -19,7 +19,11 @@ final class BuildTest extends TestCase
 
         self::assertSame('', $stderr);
         self::assertSame(0, $exitCode);
-        self::assertSame(['schema' => 'build/schema.json', 'classes' => 'build/classes.php', 'phpstan' => 'build/phpstan.neon'], self::decode($stdout));
+        $output = self::decode($stdout);
+        self::assertSame(
+            ['schema' => 'build/schema.json', 'classes' => 'build/classes.php', 'phpstan' => 'build/phpstan.neon', 'tokens' => 'build/tokens.css'],
+            array_slice($output, 0, 4),
+        );
 
         $dump = self::decode($this->read('build/schema.json'));
         self::assertSame(

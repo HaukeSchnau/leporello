@@ -115,7 +115,8 @@ final readonly class Reverts
         if ($seq === null || $live === null) {
             return ['result' => 'unknown', 'id' => $id];
         }
-        $pageOnly = array_filter($live->changes, static fn (FieldChange $change) => $change->page !== $page || str_starts_with($change->field, '$')) === [];
+        // A set that created, moved or deleted the Page reverts like any other: its inverse puts the Page back.
+        $pageOnly = array_filter($live->changes, static fn (FieldChange $change) => $change->page !== $page) === [];
         if ($live->migratesTo() !== null || !$pageOnly || $live->changes === []) {
             return ['result' => 'cannot', 'id' => $id];
         }

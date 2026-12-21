@@ -1,0 +1,11 @@
+.text {
+	padding: var(--space-section) 1rem;
+}
+
+.text[data-variant="normal"] {
+	max-width: 40rem;
+}
+
+.text[data-variant="zentriert"] {
+	text-align: center;
+}

@@ -105,7 +105,7 @@ final class MigrateTest extends TestCase
         // Every key of check is clean. The Translation followed its Field and is stale, since the
         // later Change set changed the German it was made from.
         self::assertSame([
-            'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [],
+            'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [],
             'stale' => [['file' => 'content/backstube/page.json', 'page' => self::BACKSTUBE, 'lang' => 'en', 'field' => self::HERO . '/ueberschrift']],
         ], self::decode($stdout), $stdout);
         self::assertSame(0, $exitCode);
@@ -306,13 +306,15 @@ final class MigrateTest extends TestCase
         return ['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . "/fixtures/migrations/$name", 'LEPORELLO_TEST_NOW' => self::NOW];
     }
 
-    /** The new release's Schema, which calls the hero's `titel` `ueberschrift`. */
+    /** The new release's Schema, which calls the hero's `titel` `ueberschrift`, and its hero template, which reads it. */
     private function renameInSchema(): void
     {
         $schema = $this->read('site/schema.php');
         $renamed = str_replace("Text::make('titel', 'Überschrift')->required()", "Text::make('ueberschrift', 'Überschrift')->required()", $schema);
         self::assertNotSame($schema, $renamed);
         file_put_contents($this->site . '/site/schema.php', $renamed);
+        $hero = $this->site . '/site/sections/hero.php';
+        file_put_contents($hero, str_replace('$section->titel', '$section->ueberschrift', (string) file_get_contents($hero)));
     }
 
     /** Runs `migrate` and kills it after $microseconds. Reports whether it died between taking the lock and finishing. */

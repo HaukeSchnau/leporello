@@ -12,6 +12,8 @@ use PHPUnit\Framework\TestCase;
  */
 final class RevertTest extends TestCase
 {
+    private const string KONTAKT = 'pg_01JFQ9K0NTAKT0000000000000';
+
     use FirstAdmin;
     use PanelClient;
     use Webspace {
@@ -223,6 +225,41 @@ final class RevertTest extends TestCase
         self::assertSame([409, 'stale'], [$other['status'], self::body($other)['code']]);
     }
 
+    public function testRueckgaengigBringsADeletedPageBack(): void
+    {
+        $before = $this->read('content/kontakt/page.json');
+        $deleting = $this->api('PUT', 'pages/' . self::KONTAKT . '/change-set', ['rev' => 0, 'changes' => [['field' => '$page', 'after' => null], ['field' => '$path', 'after' => null]]]);
+        self::assertSame(200, $deleting['status'], $deleting['body']);
+        $published = $this->api('POST', 'pages/' . self::KONTAKT . '/change-set/publish', ['rev' => 1]);
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertSame(410, $this->get('/kontakt/')['status']);
+
+        $revert = $this->api('POST', 'pages/' . self::KONTAKT . '/revert', ['id' => self::body($published)['id']]);
+
+        self::assertSame(200, $revert['status'], $revert['body']);
+        self::assertSame($before, $this->read('content/kontakt/page.json'), 'The Page comes back byte for byte.');
+        self::assertSame(200, $this->get('/kontakt/')['status']);
+        self::assertSame(200, $this->api('GET', 'pages/' . self::KONTAKT)['status']);
+    }
+
+    public function testAMoveUnderADraftThatMovesThePageTooIsResolvedLikeAnyField(): void
+    {
+        self::assertSame(200, $this->autosave(0, ['$path' => 'kontakt/brotbackkurs', 'title' => 'Brotbackkurs am Hafen'])['status']);
+        $this->publishAsColleague(['$path' => ['termine/brotbackkurs', 'termine/backkurs']]);
+
+        $moved = self::body($this->api('GET', 'pages/' . self::KURS . '/change-set'))['changeSet'];
+        self::assertIsArray($moved);
+        self::assertSame([['field' => '$path', 'now' => 'termine/backkurs']], $moved['moved'], 'Only the move moved; the title is as it was.');
+
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => '$path', 'keep' => 'mine']]]);
+        self::assertSame(200, $resolved['status'], $resolved['body']);
+        $published = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2]);
+
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertFileExists("$this->site/content/kontakt/brotbackkurs/page.json");
+        self::assertFileDoesNotExist("$this->site/content/termine/backkurs/page.json");
+    }
+
     public function testRefusalsNameAStableCode(): void
     {
         $invalid = $this->autosave(0, ['title' => str_repeat('x', 71)]);
@@ -232,6 +269,22 @@ final class RevertTest extends TestCase
 
         $stale = $this->autosave(3, ['title' => 'Brotbackkurs am Hafen']);
         self::assertSame([409, 'stale'], [$stale['status'], self::body($stale)['code']]);
+
+        // Every problem has a code: those the server words in German for page operations, and the others in English.
+        $refusals = [
+            [['$path' => 'media'], 'reservedPath', 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.'],
+            [['$page' => ['id' => self::KURS]], 'notAField', 'is set to null to delete the Page; a new Page is created with POST pages'],
+            [['$farbe' => 'rot'], 'notAField', 'is not a Field path'],
+            [['farbe' => 'rot'], 'unknownField', null],
+        ];
+        foreach ($refusals as [$after, $code, $message]) {
+            $refused = $this->autosave(0, $after);
+            $problem = self::array(self::array(self::body($refused)['problems'])[0]);
+            self::assertSame([422, $code], [$refused['status'], $problem['code']], $refused['body']);
+            if ($message !== null) {
+                self::assertSame($message, $problem['message']);
+            }
+        }
     }
 
     private static function string(mixed $value): string

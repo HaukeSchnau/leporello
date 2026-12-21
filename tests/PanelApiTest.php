@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 /** Seam 2: the panel's JSON API reads Pages and the dump and keeps each editor's editing Change set. */
 final class PanelApiTest extends TestCase
 {
+    use Editors;
     use FirstAdmin;
     use Webspace {
         setUp as private setUpWebspace;
@@ -117,6 +118,33 @@ final class PanelApiTest extends TestCase
 
         self::assertNotSame($kurs['id'], $home['id']);
         self::assertSame(1, $home['rev']);
+    }
+
+    public function testTwoEditorsOnOnePageGetSeparateEditingSets(): void
+    {
+        $benId = $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $carlaId = $this->createEditor($this->anna, 'carla@backstube-moewe.test', 'Hefezopf am Sonntag');
+        $ben = $this->logIn('127.0.0.2', 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $carla = $this->logIn('127.0.0.3', 'carla@backstube-moewe.test', 'Hefezopf am Sonntag');
+
+        $bens = self::changeSet($this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen'], as: $ben));
+        $carlas = self::changeSet($this->autosave(self::KURS, 0, ['raum' => 'Keller'], as: $carla));
+
+        self::assertNotSame($bens['id'], $carlas['id']);
+        self::assertSame(1, $carlas['rev'], "Ben's autosave did not move Carla's rev.");
+        self::assertSame([['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen']], self::changeSet($this->api('GET', 'pages/' . self::KURS, as: $ben))['changes']);
+        self::assertSame([['field' => 'raum', 'before' => 'Backstube', 'after' => 'Keller']], self::changeSet($this->api('GET', 'pages/' . self::KURS, as: $carla))['changes']);
+        self::assertNull(self::decode($this->api('GET', 'pages/' . self::KURS)['body'])['changeSet'], 'Anna sees neither.');
+        $authors = array_map(static fn (string $file): mixed => self::decode((string) file_get_contents($file))['author'], glob("$this->site/content/.changes/pending/cs_*.json") ?: []);
+        $expected = ["user:$benId", "user:$carlaId"];
+        sort($authors);
+        sort($expected);
+        self::assertSame($expected, $authors, 'One set per editor, each named by its account.');
+
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1], as: $ben)['status']);
+        $after = self::changeSet($this->api('GET', 'pages/' . self::KURS, as: $carla));
+        self::assertSame($carlas['id'], $after['id'], "Ben's Publish left Carla's set hers.");
+        self::assertSame([['field' => 'raum', 'before' => 'Backstube', 'after' => 'Keller']], $after['changes']);
     }
 
     public function testAnAutosaveWithAnOlderRevIsRefused(): void
@@ -525,9 +553,9 @@ final class PanelApiTest extends TestCase
     }
 
     /** @return array{cookie: string, csrf: string} */
-    private function logIn(string $from = '127.0.0.1'): array
+    private function logIn(string $from = '127.0.0.1', string $email = self::EMAIL, string $password = self::PASSWORD): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD]), $from);
+        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]), $from);
         self::assertSame(200, $login['status'], $login['body']);
         if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $match) !== 1) {
             self::fail('The login sets no session cookie.');

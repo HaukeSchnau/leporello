@@ -36,8 +36,25 @@ export interface Revert extends Schema.Schema.Type<typeof Revert> {}
 const Session = Schema.Struct({
   account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String }),
   csrf: Schema.String,
+  /** When the session runs out, unless something ends it first. */
+  expiresAt: Schema.optionalKey(Schema.String),
 })
 export interface Session extends Schema.Schema.Type<typeof Session> {}
+
+const AccountEntry = Schema.Struct({
+  id: Schema.String,
+  email: Schema.String,
+  role: Schema.Literals(["admin", "editor"]),
+  status: Schema.Literals(["invited", "active", "disabled"]),
+  createdAt: Schema.NullOr(Schema.String),
+})
+/** An account as the admin's Konten screen shows it. */
+export interface AccountEntry extends Schema.Schema.Type<typeof AccountEntry> {}
+
+const Link = Schema.Struct({ token: Schema.String, expiresAt: Schema.String })
+const AccountWithLink = Schema.Struct({ account: AccountEntry, link: Link })
+/** A new account or a new link: the link's token appears in this answer and nowhere else. */
+export interface AccountWithLink extends Schema.Schema.Type<typeof AccountWithLink> {}
 
 const PageSummary = Schema.Struct({
   id: Schema.String,
@@ -47,6 +64,8 @@ const PageSummary = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   /** The editor's draft of the Page, if there is one. */
   draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
+  /** A Page the editor creates, which is not live yet. */
+  created: Schema.optionalKey(Schema.Boolean),
 })
 export interface PageSummary extends Schema.Schema.Type<typeof PageSummary> {}
 
@@ -54,6 +73,7 @@ export interface PageSummary extends Schema.Schema.Type<typeof PageSummary> {}
 const Discarded = Schema.Struct({
   id: Schema.String,
   page: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
   changes: Schema.Number,
   updatedAt: Schema.NullOr(Schema.String),
   discardedAt: Schema.NullOr(Schema.String),
@@ -65,9 +85,17 @@ export interface Pages extends Schema.Schema.Type<typeof Pages> {}
 
 const Page = Schema.Struct({
   path: Schema.String,
-  page: Schema.Struct({ id: Schema.String, template: Schema.String, fields: Schema.Record(Schema.String, Schema.Unknown) }),
+  page: Schema.Struct({
+    id: Schema.String,
+    template: Schema.String,
+    status: Schema.String,
+    fields: Schema.Record(Schema.String, Schema.Unknown),
+    translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
+  }),
   changeSet: Schema.NullOr(ChangeSet),
   revert: Schema.NullOr(Revert),
+  /** The editor's set creates the Page, and `page` is how it would go live. */
+  created: Schema.optionalKey(Schema.Boolean),
 })
 export interface Page extends Schema.Schema.Type<typeof Page> {}
 
@@ -83,7 +111,7 @@ export class Conflicted extends Data.TaggedError("Api.Conflicted")<{ readonly ch
 /** The server refused, with its own message for the person. */
 export class Refused extends Data.TaggedError("Api.Refused")<{ readonly status: number; readonly message: string }> {}
 
-/** One rule the server found broken, at its Field path. Its message is English; its code is stable. */
+/** One rule the server found broken, at its Field path, with its stable code. Its message is German for the codes the server words for the person (PanelApi::GERMAN), and English otherwise. */
 export interface Problem {
   readonly field: string
   readonly lang?: string | undefined
@@ -91,17 +119,22 @@ export interface Problem {
   readonly message: string
 }
 
-// The server words its problems in English for the CLI and Assistants, and names each by a code. An
-// invalid value keeps the server's detail, which says what is wrong with it.
+// The server words these codes in German itself (PanelApi::GERMAN), so their message is the person's.
+const worded = new Set(["slug", "reservedPath", "underHome", "taken", "insideItself", "noParent", "hasChildren", "displaced", "urlClash", "template"])
+
+// Codes whose English message says nothing more to a person than the panel's own words.
 const problemTexts: Readonly<Record<string, string>> = {
-  reservedPath: "Diese Adresse ist für Leporello reserviert.",
-  urlClash: "Diese Adresse hat schon eine andere Seite.",
   unknownField: "Dieses Feld gibt es auf der Seite nicht mehr.",
 }
 
-/** A problem in German: its own text for a code the panel knows, otherwise a general line with the server's English detail. */
+/**
+ * A problem in German: the server's own message for a code it words, the panel's text for a code it
+ * knows, and otherwise a general line with the server's English detail, which says what is wrong.
+ */
 export const problemText = (problem: Problem): string =>
-  (problem.code === undefined ? undefined : problemTexts[problem.code]) ?? `Der Server nimmt das nicht an: ${problem.message}`
+  problem.code !== undefined && worded.has(problem.code)
+    ? problem.message
+    : ((problem.code === undefined ? undefined : problemTexts[problem.code]) ?? `Der Server nimmt das nicht an: ${problem.message}`)
 
 /** The server refused values that break the Schema, each at its Field path. */
 export class Invalid extends Data.TaggedError("Api.Invalid")<{ readonly problems: ReadonlyArray<Problem> }> {}
@@ -188,9 +221,47 @@ export const logIn = (credentials: { readonly email: string; readonly password: 
 
 export const logOut = (csrf: string) => send("POST", "logout", { csrf }).pipe(Effect.asVoid)
 
+/** Sets the password with a one-time link's token, which also logs its person in. */
+export const setPassword = (body: { readonly token: string; readonly password: string }) =>
+  send("POST", "password", { body }).pipe(Effect.flatMap(decode(Session)))
+
+export const accounts = send("GET", "accounts").pipe(
+  Effect.flatMap(decode(Schema.Struct({ accounts: Schema.Array(AccountEntry) }))),
+  Effect.map((answer) => answer.accounts),
+)
+
+export const createAccount = (options: { readonly csrf: string; readonly email: string }) =>
+  send("POST", "accounts", { csrf: options.csrf, body: { email: options.email } }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+export const newLink = (options: { readonly csrf: string; readonly account: string }) =>
+  send("POST", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+/** Disabling also ends every session of the account on the server. */
+export const setDisabled = (options: { readonly csrf: string; readonly account: string; readonly disabled: boolean }) =>
+  send("POST", `accounts/${options.account}/${options.disabled ? "disable" : "enable"}`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ account: AccountEntry }))),
+    Effect.map((answer) => answer.account),
+  )
+
 export const schema = send("GET", "schema").pipe(Effect.flatMap(decode(Dump.Shape)))
 
 export const pages = send("GET", "pages").pipe(Effect.flatMap(decode(Pages)))
+
+/** Starts the editor's editing Change set that creates a Page; the server mints its ID. */
+export const createPage = (options: { readonly csrf: string; readonly template: string; readonly path: string; readonly fields: Readonly<Record<string, unknown>> }) =>
+  send("POST", "pages", { csrf: options.csrf, body: { template: options.template, path: options.path, fields: options.fields } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ id: Schema.String }))),
+    Effect.map((answer) => answer.id),
+  )
+
+const MediaFile = Schema.Struct({ id: Schema.String, type: Schema.String, url: Schema.NullOr(Schema.String), title: Schema.NullOr(Schema.String), alt: Schema.NullOr(Schema.String) })
+/** A file in the media library, as an image Field offers it. */
+export interface MediaFile extends Schema.Schema.Type<typeof MediaFile> {}
+
+export const media = send("GET", "media").pipe(
+  Effect.flatMap(decode(Schema.Struct({ media: Schema.Array(MediaFile) }))),
+  Effect.map((answer) => answer.media),
+)
 
 export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatMap(decode(Page)))
 

@@ -11,17 +11,24 @@ use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Reverts;
 use Leporello\Content\Ids;
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Doctor;
 use Leporello\Json;
+use Leporello\Media\Library;
 use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
+use Leporello\Users\AccountEntry;
+use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
+use Leporello\Users\AccountTaken;
+use Leporello\Users\LinkInvalid;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
 use Leporello\Users\Session;
 use Leporello\Users\Sessions;
+use Leporello\Users\SnapshotTokens;
 use Leporello\Users\Throttle;
 use Leporello\Users\TooManyFailures;
 
@@ -39,6 +46,20 @@ final readonly class PanelApi
     private const string LOGIN_FAILED = 'E-Mail-Adresse oder Passwort stimmt nicht.';
 
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
+
+    /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
+    private const array GERMAN = [
+        'slug' => 'Eine Adresse besteht aus Kleinbuchstaben, Ziffern und einzelnen Bindestrichen.',
+        'reservedPath' => 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.',
+        'underHome' => 'Unter der Startseite liegen keine Seiten.',
+        'taken' => 'Unter dieser Adresse liegt schon eine Seite.',
+        'insideItself' => 'Eine Seite kann nicht unter eine ihrer eigenen Unterseiten wandern.',
+        'noParent' => 'Die Seite darüber gibt es nicht.',
+        'hasChildren' => 'Diese Seite hat Unterseiten. Verschieb oder lösch sie bitte zuerst.',
+        'displaced' => 'Diese Seite wandert mit einer anderen gleich weiter. Veröffentliche die Schritte bitte einzeln.',
+        'urlClash' => 'Diese Adresse hat schon eine andere Seite.',
+        'template' => 'Diese Vorlage gibt es nicht.',
+    ];
 
     public function __construct(private SiteFiles $site) {}
 
@@ -71,6 +92,10 @@ final readonly class PanelApi
         if ($token !== null && !Ids::isToken($token)) {
             return self::json(400, ['error' => 'Das ist keine Token-ID.']);
         }
+        $snapshotToken = $parts[0] === 'snapshot-tokens' ? $parts[1] ?? null : null;
+        if ($snapshotToken !== null && !Ids::isSnapshotToken($snapshotToken)) {
+            return self::json(400, ['error' => 'Das ist keine Token-ID.']);
+        }
         if ($request->method === 'OPTIONS') {
             // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
             return [204, '', ['Cache-Control' => 'no-store']];
@@ -84,10 +109,15 @@ final readonly class PanelApi
         if ($token !== null) {
             $shape[3] = '{token}';
         }
+        if ($snapshotToken !== null) {
+            $shape[1] = '{token}';
+        }
+
         $at = [$request->method, implode('/', $shape)];
 
         return match ($at) {
             ['POST', 'login'] => $this->logIn($request),
+            ['POST', 'password'] => $this->setPassword($request),
             ['GET', 'session'] => $read(static fn (Account $account, Session $session): array => self::json(200, self::describe($account, $session))),
             ['POST', 'logout'] => $write($this->logOut(...)),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
@@ -95,6 +125,8 @@ final readonly class PanelApi
             ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
             ['POST', 'doctor'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request)))),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
+            ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
+            ['GET', 'media'] => $read($this->media(...)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
             ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
@@ -102,9 +134,17 @@ final readonly class PanelApi
             ['POST', 'pages/{page}/change-set/resolve'] => $write(fn (Account $account): array => $this->resolve($request, $account, (string) $page)),
             ['POST', 'pages/{page}/revert'] => $write(fn (Account $account): array => $this->revert($request, $account, (string) $page)),
             ['POST', 'pages/{page}/revert/cancel'] => $write(fn (Account $account): array => $this->cancelRevert($request, $account, (string) $page)),
+            ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map(static fn (AccountEntry $entry): array => $entry->toJson(), Accounts::of($this->site)->list())]))),
+            ['POST', 'accounts'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createAccount($request))),
+            ['POST', 'accounts/{account}/disable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->disable($caller, (string) $account))),
+            ['POST', 'accounts/{account}/enable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::entry(Accounts::of($this->site)->enable((string) $account)))),
+            ['POST', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->newLink((string) $account))),
             ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
             ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
             ['DELETE', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->revokeToken($caller, (string) $account, (string) $token)),
+            ['GET', 'snapshot-tokens'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['tokens' => SnapshotTokens::of($this->site)->list()]))),
+            ['POST', 'snapshot-tokens'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createSnapshotToken($request))),
+            ['DELETE', 'snapshot-tokens/{token}'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->revokeSnapshotToken((string) $snapshotToken))),
             default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
     }
@@ -127,6 +167,104 @@ final readonly class PanelApi
         ], Publish::of($this->site, $schema)->overdue());
 
         return [...($warning === null ? [] : [$warning]), ...$overdue];
+    }
+
+    /**
+     * Creates an editor's account from `{email}`. The answer carries the one-time password link's
+     * token, which the admin hands to the editor; it appears nowhere else.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createAccount(Request $request): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $email = $input->email ?? null;
+        if (!is_string($email)) {
+            return self::json(400, ['error' => 'Ein neues Konto braucht email.']);
+        }
+        try {
+            [$entry, $link] = Accounts::of($this->site)->createEditor($email);
+        } catch (AccountTaken) {
+            return self::json(409, ['error' => 'Für diese E-Mail-Adresse gibt es schon ein Konto.']);
+        } catch (AccountError) {
+            return self::json(400, ['error' => 'Das ist keine E-Mail-Adresse.']);
+        }
+
+        return self::json(201, ['account' => $entry->toJson(), 'link' => $link->toJson()]);
+    }
+
+    /**
+     * Disables the account and ends every session it has, so its next request finds itself logged out.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function disable(Account $caller, string $id): array
+    {
+        if ($caller->id === $id) {
+            return self::json(409, ['error' => 'Dein eigenes Konto kannst du nicht sperren.']);
+        }
+        $entry = Accounts::of($this->site)->disable($id);
+        if ($entry !== null) {
+            Sessions::of($this->site)->endAllOf($id);
+        }
+
+        return self::entry($entry);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function newLink(string $id): array
+    {
+        try {
+            $made = Accounts::of($this->site)->newLink($id);
+        } catch (AccountError) {
+            return self::json(409, ['error' => 'Ein gesperrtes Konto bekommt keinen Link. Schalte es erst wieder frei.']);
+        }
+        if ($made === null) {
+            return self::entry(null);
+        }
+        [$entry, $link] = $made;
+
+        return self::json(200, ['account' => $entry->toJson(), 'link' => $link->toJson()]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private static function entry(?AccountEntry $entry): array
+    {
+        return $entry === null ? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']) : self::json(200, ['account' => $entry->toJson()]);
+    }
+
+    /**
+     * Sets a password from `{token, password}`, where the token comes from a password link, and logs
+     * its person in. The account's other sessions end, as with every password change.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function setPassword(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$token, $password] = [$input->token ?? null, $input->password ?? null];
+        if (!is_string($token) || !is_string($password)) {
+            return self::json(400, ['error' => 'Das Passwort braucht token und password.']);
+        }
+        try {
+            $account = Accounts::of($this->site)->setPassword($token, $password);
+        } catch (LinkInvalid) {
+            return self::json(404, ['error' => 'Dieser Link gilt nicht mehr. Bitte frag nach einem neuen.']);
+        } catch (AccountError) {
+            return self::json(400, ['error' => 'Das Passwort braucht 12 bis 72 Zeichen. Umlaute zählen doppelt.']);
+        }
+        $sessions = Sessions::of($this->site);
+        $sessions->endAllOf($account->id);
+        $sessions->end($request->cookie(self::COOKIE));
+        [$id, $session] = $sessions->start($account);
+
+        return self::json(200, self::describe($account, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -183,6 +321,34 @@ final readonly class PanelApi
         return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
     }
 
+    /**
+     * Creates a snapshot token from `{name}`. The answer is the only place the token ever appears.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createSnapshotToken(Request $request): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $name = $input->name ?? null;
+        if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 80) {
+            return self::json(400, ['error' => 'Ein Token braucht einen Namen mit bis zu 80 Zeichen.']);
+        }
+        [$secret, $token] = SnapshotTokens::of($this->site)->create(trim($name));
+
+        return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function revokeSnapshotToken(string $id): array
+    {
+        $token = SnapshotTokens::of($this->site)->revoke($id);
+
+        return $token === null ? self::json(404, ['error' => 'Dieses Token gibt es nicht.']) : self::json(200, ['token' => $token]);
+    }
+
     /** @return array{int, string, array<string, string>} */
     private function revokeToken(Account $caller, string $accountId, string $id): array
     {
@@ -214,8 +380,9 @@ final readonly class PanelApi
     }
 
     /**
-     * The Pages, each with the editor's draft of it if there is one, and the editor's drafts that were
-     * discarded lately, which the panel tells them about.
+     * The live Pages in path order, and after them the Pages the editor creates, which are not live
+     * yet. Each carries the editor's draft of it if there is one. The editor's drafts that were
+     * discarded lately come along, so the panel tells them.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -225,18 +392,23 @@ final readonly class PanelApi
         $sets->discardOld();
         $drafts = $sets->drafts(self::author($account));
         $pages = $this->livePages();
+        $summary = static function (string $id, string $path, Page $page): array {
+            $title = $page->field('title');
+
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null];
+        };
         $list = [];
         foreach ($pages->paths() as $id => $path) {
-            $page = $pages->get($id);
-            $title = $page->field('title');
-            $draft = $drafts[$id] ?? null;
-            $list[] = ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null]
-                + ($draft === null ? [] : ['draft' => ['changes' => count($draft->changes), 'days' => EditingChangeSets::days($draft->updatedAt())]]);
+            $list[] = $summary($id, $path, $pages->get($id)) + $this->draft($sets, $drafts[$id] ?? null);
         }
-        $discarded = array_map(static fn (ChangeSet $set): array => [
+        foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
+            $list[] = $summary($id, $path, $page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
+        }
+        $discarded = array_map(fn (ChangeSet $set): array => [
             'id' => $set->id,
             'page' => $set->changes[0]->page ?? null,
-            'changes' => count($set->changes),
+            'title' => $this->titleOf($set),
+            'changes' => count($sets->shown($set)),
             'updatedAt' => $set->updatedAt(),
             'discardedAt' => $set->rejectedAt(),
         ], $sets->discarded(self::author($account)));
@@ -248,20 +420,120 @@ final readonly class PanelApi
     private function page(Account $account, string $id): array
     {
         $pages = $this->livePages();
-        $path = $pages->pathOf($id);
-        if ($path === null) {
-            return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
-        }
         $sets = $this->editingSets();
         $sets->discardOld();
         $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
-
-        return self::json(200, [
-            'path' => $path,
-            'page' => Json::decode($pages->get($id)->toJson()),
+        $editing = [
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
-        ]);
+        ];
+        $path = $pages->pathOf($id);
+        if ($path !== null) {
+            return self::json(200, ['path' => $path, 'page' => Json::decode($pages->get($id)->toJson())] + $editing);
+        }
+        $created = $sets->created(self::author($account))[$id] ?? null;
+        if ($created === null) {
+            return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
+        }
+
+        return self::json(200, ['path' => $created[0], 'page' => Json::decode($created[1]->toJson())] + $editing + ['created' => true]);
+    }
+
+    /** The title of the Page a discarded draft was for: the live one, or the one the draft created. */
+    private function titleOf(ChangeSet $set): ?string
+    {
+        $pages = $this->livePages();
+        foreach ($set->changes as $change) {
+            $page = match (true) {
+                $change->field === '$page' && $change->before === null && $change->after !== null => Page::fromDecoded($change->after, "$change->page \$page"),
+                $pages->pathOf($change->page) !== null => $pages->get($change->page),
+                default => null,
+            };
+            $title = $page?->field('title');
+            if (is_string($title)) {
+                return $title;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The editor's draft of a Page as the list of Pages shows it: how many changes the editor sees in
+     * it, and how many whole days since it was last saved.
+     *
+     * @return array{draft?: array{changes: int, days: ?int}}
+     */
+    private function draft(EditingChangeSets $sets, ?ChangeSet $set): array
+    {
+        return $set === null ? [] : ['draft' => ['changes' => count($sets->shown($set)), 'days' => EditingChangeSets::days($set->updatedAt())]];
+    }
+
+    /**
+     * Starts the editor's editing Change set that creates a Page from `{template, path, fields}`, with
+     * each Field empty but those `fields` sets. The new Page's ID is the server's.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function create(Request $request, Account $account): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$template, $path, $fields] = [$input->template ?? null, $input->path ?? null, $input->fields ?? new \stdClass()];
+        if (!is_string($template) || !is_string($path) || !$fields instanceof \stdClass) {
+            return self::json(400, ['error' => 'Eine neue Seite braucht template, path und fields.']);
+        }
+        $edits = [];
+        foreach (get_object_vars($fields) as $field => $after) {
+            $edits[] = ['field' => (string) $field, 'lang' => null, 'after' => $after];
+        }
+        $sets = $this->editingSets();
+        $saved = $sets->create(self::author($account), $template, $path, $edits);
+        if ($saved['result'] !== 'saved' || $saved['changeSet'] === null) {
+            return self::invalid($saved['problems'] ?? []);
+        }
+        $set = $saved['changeSet'];
+
+        return self::json(201, ['id' => $set->changes[0]->page, 'changeSet' => $this->changeSet($sets, $set)]);
+    }
+
+    /**
+     * The library's files, for an image Field to pick from.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function media(): array
+    {
+        $library = Library::of($this->site);
+        $media = [];
+        foreach ($library->ids() as $id) {
+            $file = $library->get($id);
+            if ($file !== null) {
+                $media[] = ['id' => $id, 'type' => $file->file()['type'], 'url' => $library->url($id), 'title' => $file->field('title'), 'alt' => $file->field('alt')];
+            }
+        }
+
+        return self::json(200, ['media' => $media]);
+    }
+
+    /**
+     * 422 with every problem. Those whose `code` the server words for the person carry a German
+     * message; any other keeps its English one, and the panel words it by its code.
+     *
+     * @param list<array{field?: string, lang?: string, code: string, message: string}> $problems
+     * @return array{int, string, array<string, string>}
+     */
+    private static function invalid(array $problems): array
+    {
+        $worded = array_map(static function (array $problem): array {
+            $german = self::GERMAN[$problem['code']] ?? null;
+
+            return $german === null ? $problem : array_intersect_key($problem, ['field' => true, 'lang' => true]) + ['code' => $problem['code'], 'message' => $german];
+        }, $problems);
+
+        return self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'code' => 'invalid', 'problems' => $worded]);
     }
 
     /**
@@ -298,18 +570,17 @@ final readonly class PanelApi
         if (is_string($edits) || is_string($inFlight)) {
             return self::json(400, ['error' => is_string($edits) ? $edits : $inFlight]);
         }
-        if ($this->livePages()->pathOf($page) === null) {
+        $sets = $this->editingSets();
+        if ($this->livePages()->pathOf($page) === null && !isset($sets->created(self::author($account))[$page])) {
             return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
         }
-
-        $sets = $this->editingSets();
         $saved = $sets->save(self::author($account), $page, $rev, $edits, $inFlight);
 
         return match ($saved['result']) {
             'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
             // The tab reloads from what the other tab saved.
             'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
-            'invalid' => self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'code' => 'invalid', 'problems' => $saved['problems']]),
+            'invalid' => self::invalid($saved['problems']),
         };
     }
 
@@ -451,14 +722,14 @@ final readonly class PanelApi
     /**
      * What a Publish answered, as the API answers it. Each refusal names a `code` the panel knows.
      *
-     * @param array{result: string} $answer
+     * @param array{result: string, problems?: list<array{field?: string, lang?: string, code: string, message: string}>} $answer
      * @return array{int, string, array<string, string>}
      */
     private static function published(array $answer): array
     {
         return match ($answer['result']) {
             'live', 'already' => self::json(200, $answer),
-            'invalid' => self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'code' => 'invalid'] + $answer),
+            'invalid' => self::invalid($answer['problems'] ?? []),
             'format-mismatch' => self::json(409, ['error' => 'Leporello wurde inzwischen aktualisiert. Bitte lade die Seite neu.', 'code' => 'formatMismatch'] + $answer),
             'missing' => self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.', 'code' => 'missing']),
             default => throw new \LogicException("Publish answered {$answer['result']}, which the caller handles."),
@@ -523,7 +794,7 @@ final readonly class PanelApi
             'baseSeq' => $set->baseSeq,
             'head' => $sets->head(),
             'days' => EditingChangeSets::days($set->updatedAt()),
-            'changes' => array_map(static fn (FieldChange $change): array => array_diff_key($change->toJson(), ['page' => true]), $set->changes),
+            'changes' => array_map(static fn (FieldChange $change): array => array_diff_key($change->toJson(), ['page' => true]), $sets->shown($set)),
             'moved' => $sets->moved($set),
         ];
     }
@@ -597,18 +868,14 @@ final readonly class PanelApi
     /** @return array{int, string, array<string, string>} */
     private function logIn(Request $request): array
     {
-        // A form or a no-CORS fetch from another site cannot send this type, so no one logs a visitor in unasked.
-        if (preg_match('~\Aapplication/json\s*(?:;|\z)~i', $request->header('Content-Type')) !== 1) {
-            return self::json(415, ['error' => 'Die Anmeldung erwartet JSON.']);
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
         }
-        if ($request->body === null) {
-            return self::json(413, ['error' => 'Die Anfrage ist zu groß.']);
-        }
-        $input = json_decode($request->body, true);
-        if (!is_array($input) || !is_string($input['email'] ?? null) || !is_string($input['password'] ?? null)) {
+        [$email, $password] = [$input->email ?? null, $input->password ?? null];
+        if (!is_string($email) || !is_string($password)) {
             return self::json(400, ['error' => 'Die Anmeldung braucht email und password.']);
         }
-        [$email, $password] = [$input['email'], $input['password']];
 
         $accounts = Accounts::of($this->site);
         try {
@@ -630,6 +897,21 @@ final readonly class PanelApi
         [$id, $session] = $sessions->start($account);
 
         return self::json(200, self::describe($account, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
+    }
+
+    /**
+     * The JSON object a request without a session sends, such as a login, or the answer that refuses it.
+     *
+     * @return \stdClass|array{int, string, array<string, string>}
+     */
+    private static function loginInput(Request $request): \stdClass|array
+    {
+        // A form or a no-CORS fetch from another site cannot send this type, so no one logs a visitor in unasked.
+        if (preg_match('~\Aapplication/json\s*(?:;|\z)~i', $request->header('Content-Type')) !== 1) {
+            return self::json(415, ['error' => 'Die Anmeldung erwartet JSON.']);
+        }
+
+        return self::input($request);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -661,10 +943,11 @@ final readonly class PanelApi
         return $then($account, $session, $id);
     }
 
-    /** @return array{account: array{id: string, email: string, role: string}, csrf: string} */
+    /** @return array{account: array{id: string, email: string, role: string}, csrf: string, expiresAt: string} */
     private static function describe(Account $account, Session $session): array
     {
-        return ['account' => $account->toJson(), 'csrf' => $session->csrf];
+        // The panel keeps unsaved edits through a session that ran out, and drops them when one was ended.
+        return ['account' => $account->toJson(), 'csrf' => $session->csrf, 'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $session->expiresAt)];
     }
 
     private static function cookie(string $id, int $maxAge): string

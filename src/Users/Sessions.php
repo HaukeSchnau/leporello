@@ -63,6 +63,17 @@ final readonly class Sessions
         }
     }
 
+    /** Ends every session of the account, as disabling it or changing its password does. */
+    public function endAllOf(string $accountId): void
+    {
+        foreach (glob("$this->folder/*.json") ?: [] as $file) {
+            $record = json_decode((string) @file_get_contents($file));
+            if ($record instanceof \stdClass && ($record->account ?? null) === $accountId) {
+                @unlink($file);
+            }
+        }
+    }
+
     /** Deletes expired sessions, so sessions whose cookie was lost do not pile up. */
     private function sweep(): void
     {

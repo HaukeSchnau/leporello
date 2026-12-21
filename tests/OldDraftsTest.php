@@ -52,6 +52,7 @@ final class OldDraftsTest extends TestCase
         self::assertSame([[
             'id' => substr($kurs, 0, -5),
             'page' => self::KURS,
+            'title' => 'Brotbackkurs',
             'changes' => 1,
             'updatedAt' => self::SAVED,
             'discardedAt' => '2027-04-01T10:00:00Z',
@@ -72,6 +73,42 @@ final class OldDraftsTest extends TestCase
         self::assertSame([], $pages['discarded'], 'After 30 days the record is pruned.');
         self::assertNotContains($kurs, $this->pendingFiles());
         self::assertSame(['changes' => 1, 'days' => 30], $this->draftOf($pages, self::KURS));
+    }
+
+    public function testADraftThatCreatesAPageIsDiscardedLikeAnyOther(): void
+    {
+        $this->at(self::SAVED);
+        $created = $this->api('POST', 'pages', ['template' => 'termin', 'path' => 'termine/osterbacken', 'fields' => ['title' => 'Osterbacken']]);
+        self::assertSame(201, $created['status'], $created['body']);
+        $id = self::body($created)['id'];
+        self::assertIsString($id);
+        $listed = array_values(array_filter(self::pageList(self::body($this->api('GET', 'pages'))), static fn (array $page) => $page['id'] === $id));
+        self::assertSame([true, ['changes' => 2, 'days' => 0]], [$listed[0]['created'] ?? null, $listed[0]['draft'] ?? null]);
+
+        $this->at('2027-04-01T10:00:00Z');
+        $pages = self::body($this->api('GET', 'pages'));
+
+        self::assertNotContains($id, array_column(self::pageList($pages), 'id'), 'The Page it would create is gone with it.');
+        self::assertSame([[$id, 'Osterbacken', 2]], array_map(static fn (mixed $record): array => is_array($record) ? [$record['page'], $record['title'], $record['changes']] : [], self::list($pages['discarded'])));
+        self::assertSame(404, $this->api('GET', "pages/$id")['status']);
+        self::assertFileDoesNotExist("$this->site/content/termine/osterbacken/page.json");
+    }
+
+    /**
+     * @param array<mixed> $answer the answer of GET pages
+     * @return list<array<mixed>>
+     */
+    private static function pageList(array $answer): array
+    {
+        return array_values(array_filter(self::list($answer['pages']), is_array(...)));
+    }
+
+    /** @return list<mixed> */
+    private static function list(mixed $value): array
+    {
+        self::assertIsArray($value);
+
+        return array_values($value);
     }
 
     public function testEverySaveRestartsTheClock(): void

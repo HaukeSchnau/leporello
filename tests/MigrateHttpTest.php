@@ -152,7 +152,7 @@ final class MigrateHttpTest extends TestCase
         ) . "\n");
     }
 
-    /** The new release's Schema, which calls the hero's `titel` `ueberschrift`. */
+    /** The new release's Schema, which calls the hero's `titel` `ueberschrift`, and its hero template, which reads it. */
     private function renameInSchema(): void
     {
         $file = $this->release() . '/site/schema.php';
@@ -160,6 +160,8 @@ final class MigrateHttpTest extends TestCase
         $renamed = str_replace("Text::make('titel', 'Überschrift')->required()", "Text::make('ueberschrift', 'Überschrift')->required()", $schema);
         self::assertNotSame($schema, $renamed);
         file_put_contents($file, $renamed);
+        $hero = $this->release() . '/site/sections/hero.php';
+        file_put_contents($hero, str_replace('$section->titel', '$section->ueberschrift', (string) file_get_contents($hero)));
     }
 
     /** @return array<mixed> */

@@ -358,7 +358,7 @@ final class Proposal
         }
         $id = Ids::new('pg');
         $page = (object) ['format' => $this->format, 'id' => $id, 'template' => $template->name, 'status' => self::NEW_PAGE_STATUS, 'fields' => $fields];
-        $translations = $this->newTranslations($i, $op->translations ?? null, Page::fromDecoded($page, "changes[$i]"), $template);
+        $translations = $this->newTranslations($i, $op->translations ?? null, Page::fromDecoded($page, "changes[$i]"), $template, basename($path));
         if ($translations === null) {
             return;
         }
@@ -378,7 +378,7 @@ final class Proposal
      *
      * @return ?\stdClass by language, then path; null when one cannot be
      */
-    private function newTranslations(int $i, mixed $translations, Page $page, Template $template): ?\stdClass
+    private function newTranslations(int $i, mixed $translations, Page $page, Template $template, string $slug): ?\stdClass
     {
         $translations = $translations === [] || $translations === null ? new \stdClass() : $translations;
         if (!$translations instanceof \stdClass) {
@@ -398,6 +398,16 @@ final class Proposal
             $stored->{$lang} = new \stdClass();
             foreach ($values instanceof \stdClass ? get_object_vars($values) : [] as $path => $value) {
                 $path = (string) $path;
+                if ($path === UrlTree::SLUG) {
+                    // A slug names the Page rather than saying something, so its source is the German slug it stands for.
+                    if (is_string($value) && preg_match(UrlTree::SEGMENT, $value) === 1) {
+                        $stored->{$lang}->{$path} = (object) ['value' => $value, 'source' => Translations::source($slug)];
+                    } else {
+                        $this->problem("changes[$i].translations.$lang.$path", 'a slug is lower-case letters and digits joined by single hyphens, such as easter-baking');
+                        $sound = false;
+                    }
+                    continue;
+                }
                 [$field, $problem] = $this->translatable($page, $template, $path);
                 try {
                     $value = $problem === null ? self::stored($field, $value) : null;

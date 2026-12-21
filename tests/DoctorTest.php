@@ -10,7 +10,7 @@ use PHPUnit\Framework\TestCase;
 /**
  * Seam 2 on Apache with PHP-FPM: an admin runs the doctor check through the panel's API. Each test
  * starts the host it describes, healthy or with one simulated fault. The outbound HTTPS probe goes
- * to a local TLS server whose certificate the host's PHP trusts, since the sandbox has no network.
+ * to the local stand-in for the OAuth client hosts, since the sandbox has no network.
  */
 #[Group('apache')]
 final class DoctorTest extends TestCase
@@ -158,8 +158,8 @@ final class DoctorTest extends TestCase
     private function serve(array $environment = [], array $php = [], array $httpd = [], string $directives = ''): void
     {
         // Apache in UTC, whatever zone the test machine has, so the zone it learns is UTC.
-        $this->serverEnvironment = $environment + ['LEPORELLO_TEST_OUTBOUND_URL' => $this->startHttps(), 'TZ' => 'UTC'];
-        $this->fpmSettings = $php + ['memory_limit' => '128M', 'openssl.cafile' => "$this->site.https/cert.pem"];
+        $this->serverEnvironment = $environment + $this->startHttps() + ['TZ' => 'UTC'];
+        $this->fpmSettings = $php + ['memory_limit' => '128M'];
         $this->httpdEnvironment = $httpd;
         $this->httpdDirectives = $directives;
         $this->startApache();
@@ -217,45 +217,25 @@ final class DoctorTest extends TestCase
     }
 
     /**
-     * Starts an HTTPS server on loopback with a fresh self-signed certificate for 127.0.0.1, which
-     * the host's PHP trusts through `openssl.cafile`.
+     * Starts the stand-in for the OAuth client hosts (`tests/fixtures/hosts/client-metadata-server.php`).
      *
-     * @return string its URL
+     * @return array<string, string> the environment that sends the host's outbound HTTPS to it
      */
-    private function startHttps(): string
+    private function startHttps(): array
     {
         $folder = "$this->site.https";
         mkdir($folder);
-        $config = "$folder/openssl.cnf";
-        file_put_contents($config, "[req]\ndistinguished_name = dn\n[dn]\n[ext]\nsubjectAltName = IP:127.0.0.1\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,digitalSignature,keyCertSign\nextendedKeyUsage = serverAuth\n");
-        $options = ['config' => $config, 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048, 'digest_alg' => 'sha256', 'x509_extensions' => 'ext'];
-        $key = openssl_pkey_new($options);
-        self::assertNotFalse($key);
-        // openssl_csr_new() takes the key by reference.
-        $csrKey = $key;
-        $request = openssl_csr_new(['commonName' => '127.0.0.1'], $csrKey, $options);
-        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $request);
-        $certificate = openssl_csr_sign($request, null, $key, 1, $options, random_int(1, PHP_INT_MAX));
-        self::assertNotFalse($certificate);
-        self::assertTrue(openssl_x509_export($certificate, $pem));
-        self::assertTrue(openssl_pkey_export($key, $privateKey, null, $options));
-        self::assertIsString($pem);
-        self::assertIsString($privateKey);
-        file_put_contents("$folder/cert.pem", $pem);
-        file_put_contents("$folder/server.pem", $pem . $privateKey);
-
         $address = self::freeAddress();
-        $https = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/https-server.php', $address, "$folder/server.pem"], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
+        $https = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/client-metadata-server.php', $address, $folder], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
         self::assertIsResource($https);
         $this->https = $https;
         $deadline = microtime(true) + 10;
-        while (($socket = @stream_socket_client("tcp://$address", $errorCode, $error, 1)) === false) {
-            self::assertLessThan($deadline, microtime(true), 'The HTTPS server did not start: ' . file_get_contents("$folder/out"));
+        while (!is_file("$folder/cert.pem")) {
+            self::assertLessThan($deadline, microtime(true), 'The HTTPS server did not start: ' . @file_get_contents("$folder/out"));
             usleep(20_000);
         }
-        fclose($socket);
 
-        return "https://$address/";
+        return ['LEPORELLO_TEST_OUTBOUND_ADDRESS' => $address, 'LEPORELLO_TEST_OUTBOUND_CA' => "$folder/cert.pem"];
     }
 
     protected function tearDown(): void

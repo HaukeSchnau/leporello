@@ -1,32 +1,33 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useContext, useEffect, useMemo, useState } from "react"
+import { Accounts } from "./Accounts.tsx"
 import type { Api } from "./Api.ts"
 import { Conflicts, type Row } from "./Conflicts.tsx"
+import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Formular } from "./Formular.tsx"
 import { Login } from "./Login.tsx"
+import { NewPage } from "./NewPage.tsx"
+import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Route } from "./Route.ts"
+import { Welcome } from "./Welcome.tsx"
 
 export function App() {
+  const route = Route.useRoute()
   const auth = useAtomValue(Panel.authAtom)
+  // A password link works whoever is logged in on this device.
+  if (route.kind === "welcome") return <Welcome token={route.token} />
   switch (auth.kind) {
     case "checking":
       return <main className="mat" aria-busy="true" />
     case "out":
       return <Login message={auth.message} />
     case "in":
-      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} discarded={auth.discarded} />
+      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} discarded={auth.discarded} route={route} />
   }
 }
-
-// The open Page lives in the URL's hash, so a reload reopens it and the Site serves one index.html.
-const pageHash = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
-const subscribeHash = (onChange: () => void) => {
-  window.addEventListener("hashchange", onChange)
-  return () => window.removeEventListener("hashchange", onChange)
-}
-const usePageId = () => useSyncExternalStore(subscribeHash, () => pageHash.exec(window.location.hash)?.[1] ?? null)
 
 /** A draft's age as the panel says it. */
 const draftAge = (days: number | null) => (days === null || days === 0 ? "Entwurf von heute" : days === 1 ? "Entwurf von gestern" : `Entwurf von vor ${days} Tagen`)
@@ -36,9 +37,14 @@ function Shell(props: {
   readonly dump: Dump.Shape
   readonly pages: ReadonlyArray<Api.PageSummary>
   readonly discarded: ReadonlyArray<Api.Discarded>
+  readonly route: Route.Route
 }) {
   const registry = useContext(RegistryContext)
-  const page = usePageId()
+  const page = props.route.kind === "page" ? props.route.id : null
+  // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
+  const admin = props.session.account.role === "admin"
+  const accounts = admin && props.route.kind === "accounts"
+  const creating = props.route.kind === "new"
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
     () =>
@@ -46,14 +52,27 @@ function Shell(props: {
         registry,
         csrf: props.session.csrf,
         account: props.session.account.id,
+        expiresAt: props.session.expiresAt,
         dump: props.dump,
         onUnauthorized: () => Panel.signedOut(registry),
         onPublished: () => void Panel.refreshPages(registry),
+        onGone: (notice) => {
+          window.location.hash = "#/"
+          registry.set(Editor.noticeAtom, notice)
+        },
       }),
-    [registry, props.session.csrf, props.session.account.id, props.dump],
+    [registry, props.session.csrf, props.session.account.id, props.session.expiresAt, props.dump],
   )
 
   useEffect(() => controller.start(), [controller])
+
+  useEffect(() => {
+    if (page === null) registry.set(Editor.openAtom, { kind: "none" })
+    else void controller.open(page)
+    // The list shows each draft's age. Refreshing it on the way between Pages, never while one is
+    // edited, keeps a drag in the Formular from being re-rendered away.
+    void Panel.refreshPages(registry)
+  }, [registry, controller, page])
 
   useEffect(() => {
     // One undo history for the whole panel: Ctrl+Z inside an input steps back through the draft too,
@@ -70,13 +89,6 @@ function Shell(props: {
     return () => window.removeEventListener("keydown", onKey, { capture: true })
   }, [registry, controller])
 
-  useEffect(() => {
-    if (page === null) registry.set(Editor.openAtom, { kind: "none" })
-    else void controller.open(page)
-    // The list shows each draft's age. Refreshing it on the way between Pages, never while one is
-    // edited, keeps a drag in the Formular from being re-rendered away.
-    void Panel.refreshPages(registry)
-  }, [registry, controller, page])
 
   useEffect(() => {
     // Closing or hiding the tab sends what typing has not saved yet, so nothing is lost.
@@ -92,7 +104,7 @@ function Shell(props: {
   const title = props.pages.find((summary) => summary.id === page)?.title ?? null
 
   return (
-    <div className="panel" data-page={page === null ? "none" : "open"}>
+    <div className="panel" data-page={page === null && !accounts && !creating ? "none" : "open"}>
       <header className="bar">
         <a className="bar-site" href="#/">
           <Mark />
@@ -105,10 +117,16 @@ function Shell(props: {
         <nav className="rail" aria-label="Seiten">
           <h2 className="rail-h">Seiten</h2>
           <ul>
-            {props.pages.map((summary) => (
+            {PageTree.entries(props.pages).map(({ page: summary, depth }) => (
               <li key={summary.id}>
-                <a className="ri" href={`#/seiten/${summary.id}`} aria-current={summary.id === page ? "page" : undefined}>
+                <a
+                  className="ri"
+                  href={`#/seiten/${summary.id}`}
+                  aria-current={summary.id === page ? "page" : undefined}
+                  style={depth === 0 ? undefined : { paddingInlineStart: `${16 + depth * 14}px` }}
+                >
                   {summary.title ?? summary.path}
+                  {summary.created === true && <span className="ri-new"> · neu</span>}
                   {summary.draft !== undefined && (
                     <small className="ri-draft">
                       <i className="mk-draft" aria-hidden="true" /> {draftAge(summary.draft.days)}
@@ -117,15 +135,34 @@ function Shell(props: {
                 </a>
               </li>
             ))}
+            <li>
+              <a className="ri ri-add" href="#/seiten/neu" aria-current={creating ? "page" : undefined}>
+                + Neue Seite
+              </a>
+            </li>
           </ul>
+          {admin && (
+            <>
+              <h2 className="rail-h">Verwaltung</h2>
+              <ul>
+                <li>
+                  <a className="ri" href="#/konten" aria-current={accounts ? "page" : undefined}>
+                    Konten
+                  </a>
+                </li>
+              </ul>
+            </>
+          )}
           <button className="ri ri-out" type="button" onClick={() => void Panel.logOut(registry, props.session.csrf)}>
             Abmelden
           </button>
         </nav>
         <main className="mat">
-          <Discarded account={props.session.account.id} discarded={props.discarded} pages={props.pages} />
-          <Notice />
-          {open.kind === "none" && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
+          <Discarded account={props.session.account.id} discarded={props.discarded} />
+          <Notice controller={controller} />
+          {accounts && <Accounts session={props.session} />}
+          {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
+          {open.kind === "none" && !accounts && !creating && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && <p className="mat-empty" aria-busy="true">Die Seite wird geladen …</p>}
           {open.kind === "failed" && (
             <p className="problem" role="alert">
@@ -134,7 +171,7 @@ function Shell(props: {
           )}
           {open.kind === "editing" && <RevertConflict editing={open} controller={controller} />}
           {open.kind === "editing" && <MovedConflict editing={open} controller={controller} />}
-          {open.kind === "editing" && <Formular key={open.page} editing={open} controller={controller} title={title} />}
+          {open.kind === "editing" && <Formular key={open.page} editing={open} controller={controller} title={title} pages={props.pages} />}
         </main>
       </div>
     </div>
@@ -152,9 +189,12 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
   const saving = useAtomValue(Editor.savingAtom)
   const canUndo = useAtomValue(Editor.canUndoAtom)
   const hasProblems = useAtomValue(Editor.hasProblemsAtom)
+  const pageChange = useAtomValue(Editor.pageChangeAtom)
   const [state, label] = ((): readonly [string, string] => {
     if (revert !== null) return ["conf", "Rückgängig wartet auf deine Entscheidung"]
     if (count > 0 && moved.length > 0) return ["conf", `${plural(count)}, inzwischen online geändert`]
+    if (pageChange === "create") return ["edit", "Neue Seite, nicht veröffentlicht"]
+    if (pageChange === "delete") return ["edit", "Wird beim Veröffentlichen gelöscht"]
     if (count > 0) return ["edit", `${plural(count)}, nicht veröffentlicht`]
     if (outcome?.kind === "published") return ["pub", "Veröffentlicht. Die Seite ist online."]
     if (outcome?.kind === "reverted") return ["pub", "Rückgängig gemacht. Die Seite ist wieder wie vorher."]
@@ -190,8 +230,9 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
 }
 
 /** A Field's label in the Formular, with its language when it is a Translation. */
+const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $slug: "Adresse" }
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined) =>
-  `${Dump.fieldAt(editing.fields, field)?.label ?? field}${lang === undefined ? "" : ` (${lang})`}`
+  `${pageKeys[field] ?? Dump.fieldAt(editing.fields, field)?.label ?? field}${lang === undefined ? "" : ` (${lang})`}`
 
 /** The draft's Fields a colleague published since: the editor decides for each before Publish. */
 function MovedConflict({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
@@ -202,8 +243,8 @@ function MovedConflict({ editing, controller }: { readonly editing: Editor.Editi
     label: labelOf(editing, moved.field, moved.lang),
     now: moved.now,
     mine:
-      moved.lang === undefined
-        ? editing.draft.values[moved.field]
+      Draft.key(moved.field, moved.lang) in editing.draft.before
+        ? editing.draft.values[Draft.key(moved.field, moved.lang)]
         : editing.draft.kept.find((change) => change.field === moved.field && change.lang === moved.lang)?.after,
   }))
   return (
@@ -261,7 +302,7 @@ const readDismissed = (account: string): ReadonlyArray<string> => {
 }
 
 /** The editor's drafts the server discarded after 90 untouched days, until they hide the notice. */
-function Discarded(props: { readonly account: string; readonly discarded: ReadonlyArray<Api.Discarded>; readonly pages: ReadonlyArray<Api.PageSummary> }) {
+function Discarded(props: { readonly account: string; readonly discarded: ReadonlyArray<Api.Discarded> }) {
   const [dismissed, setDismissed] = useState(() => readDismissed(props.account))
   const shownNow = props.discarded.filter((record) => !dismissed.includes(record.id))
   const dismiss = (id: string) => {
@@ -274,8 +315,7 @@ function Discarded(props: { readonly account: string; readonly discarded: Readon
     }
   }
   return shownNow.map((record) => {
-    const page = props.pages.find((summary) => summary.id === record.page)
-    const name = page === undefined ? "eine Seite" : `„${page.title ?? page.path}“`
+    const name = record.title === null ? "eine Seite" : `„${record.title}“`
     return (
       <p className="notice notice-gone" role="status" key={record.id}>
         <span className="notice-tag">
@@ -290,11 +330,21 @@ function Discarded(props: { readonly account: string; readonly discarded: Readon
   })
 }
 
-function Notice() {
+/** What just happened, and after a Page was deleted, the way to take that back. */
+function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const notice = useAtomValue(Editor.noticeAtom)
+  const gone = useAtomValue(Editor.goneAtom)
   return notice === null ? null : (
     <p className="notice" role="status">
       {notice}
+      {gone !== null && (
+        <>
+          {" "}
+          <button className="chipbtn" type="button" onClick={() => void controller.revertGone()}>
+            Rückgängig
+          </button>
+        </>
+      )}
     </p>
   )
 }

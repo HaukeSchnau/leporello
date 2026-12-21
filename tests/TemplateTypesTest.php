@@ -23,12 +23,17 @@ final class TemplateTypesTest extends TestCase
 
         PHP;
 
-    /** The same reads, written correctly. */
+    /** The same reads, written correctly, each in the template of the Page it reads. */
     private const string CORRECT = <<<'PHP'
-        <?php /** @var \Site\TerminPage $page */ /** @var \Site\AbschnittePage $other */ ?>
+        <?php /** @var \Site\TerminPage $page */ ?>
         <h1 data-field="<?= $page->title->field ?>"><?= $page->title ?></h1>
         <p><?= $page->kategorie?->label() ?><?= $page->ausgebucht ? ' · Ausgebucht' : '' ?></p>
-        <?php foreach ($other->inhalt as $section): ?>
+
+        PHP;
+
+    private const string CORRECT_SECTIONS = <<<'PHP'
+        <?php /** @var \Site\AbschnittePage $page */ ?>
+        <?php foreach ($page->inhalt as $section): ?>
           <?php if ($section instanceof \Site\HeroSection && $section->tone === \Site\Tone::Dunkel): ?>
             <h2 class="v-<?= $section->variant->value ?>"><?= $section->titel ?></h2>
           <?php elseif ($section instanceof \Site\OeffnungszeitenSection): ?>
@@ -63,6 +68,7 @@ final class TemplateTypesTest extends TestCase
     public function testTheSameReadsWrittenCorrectlyPass(): void
     {
         file_put_contents("$this->site/site/templates/termin.php", self::CORRECT);
+        file_put_contents("$this->site/site/templates/abschnitte.php", self::CORRECT_SECTIONS);
 
         [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
 

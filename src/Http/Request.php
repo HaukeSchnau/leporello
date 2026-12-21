@@ -80,8 +80,33 @@ final readonly class Request
         return $this->headers[strtolower($name)] ?? '';
     }
 
+    /**
+     * The Site's own origin as this request reached it, such as `https://backstube-moewe.de`. The
+     * front controller refuses a Host the Site does not allow before anything reads this.
+     */
+    public function origin(): string
+    {
+        return (str_starts_with($this->server, 'ssl://') ? 'https' : 'http') . '://' . strtolower($this->header('Host'));
+    }
+
     public function cookie(string $name): string
     {
         return $this->cookies[$name] ?? '';
+    }
+
+    /**
+     * The token in `Authorization: Bearer`, or in `X-Api-Key` where a host drops that header.
+     *
+     * @return array{bool, string} whether the request presented any credential, and the token it presented
+     */
+    public function credential(): array
+    {
+        $authorization = $this->header('Authorization');
+        if ($authorization !== '') {
+            return [true, preg_match('/\ABearer +(\S+)\z/i', $authorization, $match) === 1 ? $match[1] : ''];
+        }
+        $key = $this->header('X-Api-Key');
+
+        return [$key !== '', $key];
     }
 }

@@ -74,6 +74,14 @@ final class Front
             // Before the wake-up below, so a refused tick does nothing.
             return (new Tick($site, $cache))->answer(self::server('REQUEST_METHOD'), self::server('QUERY_STRING'));
         }
+        if (str_starts_with($path, SiteAssets::PREFIX)) {
+            // Before migrating and the wake-up: the bundle belongs to the release, not to Content.
+            return SiteAssets::of($site)->answer($path);
+        }
+        if ($path === SnapshotEndpoint::PATH) {
+            // Before migrating too: a backup must work while the Content is behind the release.
+            return (new SnapshotEndpoint($site))->answer(Request::fromGlobals($path));
+        }
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (!Migrate::caughtUp($site)) {
             return self::whileMigrating($site, $path);
@@ -85,6 +93,9 @@ final class Front
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path));
         }
+        if (OAuth::handles($path)) {
+            return (new OAuth($site))->answer(Request::fromGlobals($path));
+        }
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
             return PanelBundle::packaged()->answer($path);
         }
@@ -93,6 +104,7 @@ final class Front
         }
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
+        $missing = static fn (bool $gone): string => self::missing($site, $path, $gone);
         $renderer = new Renderer($site);
 
         if ($path === '/sitemap.xml') {
@@ -101,8 +113,8 @@ final class Front
         if (!str_ends_with($path, '/')) {
             // Straight to where the slash path leads, so an old URL without its slash is one hop too.
             return $renderer->has("$path/")
-                ? self::redirected([301, "$path/"], $withQuery)
-                : self::redirected($renderer->redirect("$path/"), $withQuery);
+                ? self::redirected([301, "$path/"], $withQuery, $missing)
+                : self::redirected($renderer->redirect("$path/"), $withQuery, $missing);
         }
 
         if ($cache !== null && self::isAnonymousGet($query)) {
@@ -127,25 +139,44 @@ final class Front
         if ($html !== null) {
             return [200, $html, []];
         }
-        return self::redirected($renderer->redirect($path), $withQuery);
+        return self::redirected($renderer->redirect($path), $withQuery, $missing);
     }
 
     /**
-     * @param array{int, ?string}|null $redirect status and `Location`, or null for none
+     * @param array{301|302, string}|array{410, null}|null $redirect status and `Location`, or null for none
      * @param \Closure(string): string $withQuery
+     * @param \Closure(bool): string $missing the page for a path with no Page, 410 Gone when given true; a 404 when there is no redirect
      * @return array{int, string, array<string, string>}
      */
-    private static function redirected(?array $redirect, \Closure $withQuery): array
+    private static function redirected(?array $redirect, \Closure $withQuery, \Closure $missing): array
     {
         [$status, $location] = $redirect ?? [404, null];
-        $reason = match ($status) {
-            301 => 'Moved Permanently',
-            302 => 'Found',
-            410 => 'Gone',
-            default => 'Not Found',
+        $body = match ($status) {
+            301 => self::statusPage('Moved Permanently'),
+            302 => self::statusPage('Found'),
+            404, 410 => $missing($status === 410),
         };
 
-        return [$status, self::statusPage($reason), $location === null ? [] : ['Location' => $withQuery($location)]];
+        return [$status, $body, $location === null ? [] : ['Location' => $withQuery($location)]];
+    }
+
+    /**
+     * The 404 or 410 page in the language $path is in: the source language at the root, another
+     * language under `/<lang>/`. It names no Page, so it needs no template, and it links to the home Page.
+     *
+     * @param bool $gone whether the path had a Page that is gone (410) rather than none (404)
+     */
+    private static function missing(SiteFiles $site, string $path, bool $gone): string
+    {
+        $schema = $site->schema();
+        $first = explode('/', $path)[1] ?? '';
+        $lang = in_array($first, $schema->translationLanguages(), true) ? $first : $schema->sourceLanguage();
+        [$title, $home] = $lang === 'de'
+            ? [$gone ? 'Diese Seite gibt es nicht mehr' : 'Seite nicht gefunden', 'Zur Startseite']
+            : [$gone ? 'This page is no longer here' : 'Page not found', 'To the home page'];
+        $href = $lang === $schema->sourceLanguage() ? '/' : "/$lang/";
+
+        return "<!doctype html>\n<html lang=\"$lang\">\n<meta charset=\"utf-8\">\n<title>$title</title>\n<h1>$title</h1>\n<p><a href=\"$href\">$home</a></p>\n</html>\n";
     }
 
     /**

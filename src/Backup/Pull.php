@@ -1,0 +1,256 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Backup;
+
+use Leporello\AtomicFiles;
+use Leporello\ContentError;
+use Leporello\Http\SnapshotEndpoint;
+use Leporello\Media\ImagePipeline;
+use Leporello\Media\MediaFile;
+use Leporello\Media\Uses;
+use Leporello\SiteFiles;
+
+/**
+ * `leporello pull <url>`: makes a Site's repository hold the live Site's Content, for development.
+ * It fetches the Snapshot, mirrors the media bytes from the Site's public media URLs, and then
+ * replaces the Pages, pending Change sets, log, format and media records with the Site's.
+ *
+ * Every name in the zip and in each media record is untrusted. The whole Snapshot is checked, and
+ * every byte fetched, before the Content changes, so a refused pull leaves the Content as it was.
+ * Media bytes are only ever added, as in the library itself.
+ *
+ * Only each file's current version comes home, with its widths: `check` and rendering need nothing
+ * else, and the backup's media mirror keeps every older version. Reverting a replaced file locally
+ * would need the old bytes, which a developer copies from the backup when it comes up.
+ */
+final readonly class Pull
+{
+    private string $media;
+
+    private AtomicFiles $files;
+
+    private function __construct(private SiteFiles $site, private string $url, private string $token)
+    {
+        $this->media = dirname($site->content) . '/media';
+        $this->files = new AtomicFiles($site->storage('tmp'));
+    }
+
+    /** @param string $url the Site's address, such as `https://backstube-moewe.de` */
+    public static function of(SiteFiles $site, string $url, string $token): self
+    {
+        if ($site->webspace !== null) {
+            throw new ContentError('pull writes into a Site\'s repository, not into a webspace.');
+        }
+        if ($token === '') {
+            throw new ContentError('Set LEPORELLO_SNAPSHOT_TOKEN to a snapshot token of the Site. leporello snapshot-token:create mints one there.');
+        }
+        $parts = parse_url($url);
+        if (!is_array($parts) || !isset($parts['scheme'], $parts['host']) || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])) {
+            throw new ContentError("$url is not a Site's address, such as https://example.de.");
+        }
+        $loopback = in_array(strtolower($parts['host']), ['localhost', '127.0.0.1', '[::1]'], true);
+        if (strtolower($parts['scheme']) !== 'https' && !($loopback && strtolower($parts['scheme']) === 'http')) {
+            throw new ContentError('pull needs https, so the snapshot token never travels in the clear. Plain http works only for localhost.');
+        }
+
+        return new self($site, rtrim($url, '/'), $token);
+    }
+
+    /** @return array{pages: int, pending: int, log: int, media: int, fetched: int} how many of each came home, and how many media files were fetched */
+    public function __invoke(): array
+    {
+        $entries = $this->entries();
+        $records = [];
+        foreach ($entries as $name => $bytes) {
+            if (str_starts_with($name, 'media/')) {
+                $records[basename(dirname($name))] = MediaFile::fromJson($bytes, $name)->file();
+            }
+        }
+        $fetched = 0;
+        foreach ($records as $id => $version) {
+            $fetched += $this->mirror($id, $version);
+        }
+        $this->replaceContent($entries);
+        $this->replaceRecords(array_keys($records), $entries);
+        // The where-used index counts seqs of the log it was built from, which is not the pulled one.
+        (new Uses($this->site->content, $this->files))->forget();
+
+        $count = static fn (string $pattern): int => count(preg_grep($pattern, array_keys($entries)) ?: []);
+
+        return [
+            'pages' => $count('~/page\.json\z~'),
+            'pending' => $count('~\Acontent/\.changes/pending/~'),
+            'log' => $count('~\Acontent/\.changes/log/~'),
+            'media' => count($records),
+            'fetched' => $fetched,
+        ];
+    }
+
+    /** @return array<string, string> the Snapshot's entries by name, each one checked against the allowlist */
+    private function entries(): array
+    {
+        [$status, $body] = self::request('POST', $this->url . SnapshotEndpoint::PATH, ["Authorization: Bearer $this->token"]);
+        if ($status !== 200) {
+            throw new ContentError("The Site answered $status to the snapshot request" . ($status === 401 ? ': the snapshot token is unknown or revoked.' : '.'));
+        }
+        $file = $this->site->storage('tmp') . '/pull-' . bin2hex(random_bytes(8)) . '.zip';
+        file_put_contents($file, $body);
+        $zip = new \ZipArchive();
+        try {
+            if ($zip->open($file, \ZipArchive::RDONLY) !== true) {
+                throw new ContentError('The Site\'s answer is not a zip.');
+            }
+            $entries = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+                $name = (string) $zip->getNameIndex($i);
+                if (!Snapshot::isEntry($name) || isset($entries[$name])) {
+                    throw new ContentError(json_encode($name, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . ' is not a snapshot entry, so the snapshot is refused.');
+                }
+                $bytes = $zip->getFromIndex($i);
+                $entries[$name] = $bytes === false ? throw new ContentError("The snapshot's $name cannot be read.") : $bytes;
+            }
+            $zip->close();
+        } finally {
+            unlink($file);
+        }
+        if (!isset($entries['content/.changes/format.json'])) {
+            throw new ContentError('The snapshot has no content format, so it is not a snapshot.');
+        }
+
+        return $entries;
+    }
+
+    /**
+     * Fetches the bytes of the version and its widths that are not at home yet. The version's bytes
+     * must hash to its name. A width the Site never wrote is skipped, as a page skips it.
+     *
+     * @param array{name: string, type: string, size: int, width?: int, height?: int} $version its name checked by MediaFile
+     * @return int how many files were fetched
+     */
+    private function mirror(string $id, array $version): int
+    {
+        $names = [$version['name'] => true];
+        if (isset($version['width'])) {
+            foreach (['webp', ImagePipeline::fallbackExtension($version['type'])] as $extension) {
+                foreach (ImagePipeline::widths(max(1, $version['width'])) as $width) {
+                    $names[ImagePipeline::derivedName($version['name'], $width, $extension)] = false;
+                }
+            }
+        }
+        $fetched = 0;
+        foreach ($names as $name => $isVersion) {
+            $path = "$this->media/$id/$name";
+            if (is_file($path)) {
+                continue;
+            }
+            [$status, $bytes] = self::request('GET', $this->url . "/media/$id/$name", []);
+            if ($status === 404 && !$isVersion) {
+                continue;
+            }
+            if ($status !== 200) {
+                throw new ContentError("The Site answered $status for media/$id/$name.");
+            }
+            if ($isVersion && substr(hash('sha256', $bytes), 0, 16) !== pathinfo($name, PATHINFO_FILENAME)) {
+                throw new ContentError("The bytes the Site sent for media/$id/$name are not the version that name stands for.");
+            }
+            self::folder("$this->media/$id");
+            $this->files->create($path, $bytes);
+            $fetched++;
+        }
+
+        return $fetched;
+    }
+
+    /**
+     * Writes the Snapshot's Content beside `content/`, then swaps it in by two renames.
+     *
+     * @param array<string, string> $entries
+     */
+    private function replaceContent(array $entries): void
+    {
+        $stage = $this->site->storage('tmp') . '/pull-' . bin2hex(random_bytes(8));
+        foreach ($entries as $name => $bytes) {
+            if (str_starts_with($name, 'content/')) {
+                self::folder(dirname("$stage/$name"));
+                file_put_contents("$stage/$name", $bytes);
+            }
+        }
+        touch("$stage/content/.changes/lock");
+        if (is_dir($this->site->content) && !rename($this->site->content, "$stage/old")) {
+            throw new \RuntimeException('Could not move the old content/ aside.');
+        }
+        if (!rename("$stage/content", $this->site->content)) {
+            throw new \RuntimeException('Could not move the pulled content/ into place.');
+        }
+        self::removeTree($stage);
+    }
+
+    /**
+     * Makes the library's records the Snapshot's: a file the Site no longer has leaves the library, and
+     * its bytes stay.
+     *
+     * @param list<string> $ids
+     * @param array<string, string> $entries
+     */
+    private function replaceRecords(array $ids, array $entries): void
+    {
+        foreach (glob("$this->media/md_*/media.json") ?: [] as $record) {
+            if (!in_array(basename(dirname($record)), $ids, true)) {
+                unlink($record);
+            }
+        }
+        foreach ($ids as $id) {
+            self::folder("$this->media/$id");
+            $this->files->replace("$this->media/$id/media.json", $entries["media/$id/media.json"]);
+        }
+    }
+
+    /**
+     * One request that follows no redirect, so the token goes nowhere but the Site's address.
+     *
+     * @param list<string> $headers
+     * @return array{int, string} the status and the body
+     */
+    private static function request(string $method, string $url, array $headers): array
+    {
+        $context = stream_context_create(['http' => [
+            'method' => $method,
+            'header' => $headers,
+            'ignore_errors' => true,
+            'follow_location' => 0,
+            'timeout' => 60,
+        ]]);
+        $stream = @fopen($url, 'r', false, $context);
+        if ($stream === false) {
+            throw new ContentError("Could not reach $url.");
+        }
+        $head = stream_get_meta_data($stream)['wrapper_data'] ?? [];
+        $body = (string) stream_get_contents($stream);
+        fclose($stream);
+        $status = is_array($head) && is_string($head[0] ?? null) && preg_match('~\AHTTP/\S+ (\d{3})~', $head[0], $match) === 1 ? (int) $match[1] : 0;
+
+        return [$status, $body];
+    }
+
+    private static function folder(string $path): void
+    {
+        if (!is_dir($path) && !mkdir($path, 0777, true) && !is_dir($path)) {
+            throw new \RuntimeException("Could not create $path.");
+        }
+    }
+
+    private static function removeTree(string $path): void
+    {
+        if (is_link($path) || !is_dir($path)) {
+            unlink($path);
+
+            return;
+        }
+        foreach (array_diff(scandir($path) ?: [], ['.', '..']) as $entry) {
+            self::removeTree("$path/$entry");
+        }
+        rmdir($path);
+    }
+}

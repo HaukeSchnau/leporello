@@ -2,26 +2,43 @@ import { closestCenter, DndContext, type DragEndEvent, KeyboardSensor, PointerSe
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { useAtom, useAtomValue } from "@effect/atom-react"
+import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
-import { type ReactNode, useId, useState } from "react"
+import * as Result from "effect/Result"
+import { type ReactNode, useEffect, useId, useState } from "react"
+import { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 
 /** The Formular Surface: one editor per Field of the open Page, in the Template's order. */
-export function Formular(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly title: string | null }) {
+export function Formular(props: {
+  readonly editing: Editor.Editing
+  readonly controller: Editor.Controller
+  readonly title: string | null
+  readonly pages: ReadonlyArray<Api.PageSummary>
+}) {
   const { editing, controller } = props
+  const pageChange = useAtomValue(Editor.pageChangeAtom)
   return (
     <section className="card formular" aria-label="Formular">
       <header className="card-h">
         <h1 className="card-t">{props.title ?? editing.path}</h1>
-        <span className="card-sub">/{editing.path}/</span>
+        <span className="card-sub">{editing.created ? "Neue Seite, noch nicht online" : `/${editing.path}/`}</span>
       </header>
-      {editing.fields.map((field) => (
-        <FieldEditor key={field.name} field={field} path={field.name} controller={controller} />
-      ))}
+      {pageChange === "delete" ? (
+        <Deleting controller={controller} />
+      ) : (
+        <>
+          <PageSettings editing={editing} controller={controller} pages={props.pages} />
+          {editing.fields.map((field) => (
+            <FieldEditor key={field.name} field={field} path={field.name} controller={controller} />
+          ))}
+        </>
+      )}
     </section>
   )
 }
@@ -58,7 +75,7 @@ function FieldEditor({ field, path, controller }: EditorProps<Dump.Field>) {
     case "list":
       return <ListInput field={field} path={path} controller={controller} />
     case "other":
-      return <ReadOnly field={field} />
+      return field.of === "image" ? <ImageInput field={field} path={path} controller={controller} /> : <ReadOnly field={field} />
   }
 }
 
@@ -383,6 +400,74 @@ function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextFie
           )
         }
       />
+    </div>
+  )
+}
+
+type Media = { readonly kind: "loading" } | { readonly kind: "failed" } | { readonly kind: "loaded"; readonly files: ReadonlyArray<Api.MediaFile> }
+
+let library: Promise<Media> | undefined
+
+/** The media library's files, read once per panel load. */
+const useMedia = (): Media => {
+  const [media, setMedia] = useState<Media>({ kind: "loading" })
+  useEffect(() => {
+    library ??= Effect.runPromise(Effect.result(Api.media)).then((result) => {
+      if (Result.isSuccess(result)) return { kind: "loaded", files: result.success }
+      library = undefined
+      return { kind: "failed" }
+    })
+    let current = true
+    void library.then((loaded) => current && setMedia(loaded))
+    return () => {
+      current = false
+    }
+  }, [])
+  return media
+}
+
+/** An image Field picks one of the library's images by its media ID. */
+function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
+  const { value, setValue, props } = useInput(path, controller)
+  const media = useMedia()
+  const images = media.kind === "loaded" ? media.files.filter((file) => file.type.startsWith("image/")) : []
+  const chosen = images.find((file) => file.id === value)
+  const problem = useAtomValue(Editor.problemAtom(path))
+  return (
+    <div className="fld">
+      <label className="fld-l" htmlFor={props.id}>
+        {field.label}
+        {field.required === true && <span className="req"> (Pflichtfeld)</span>}
+      </label>
+      <span className="pick">
+        {chosen?.url !== undefined && chosen.url !== null && <img className="pick-img" src={chosen.url} alt="" />}
+        <select
+          {...props}
+          value={Predicate.isString(value) ? value : ""}
+          onChange={(event) => {
+            setValue(event.currentTarget.value === "" ? null : event.currentTarget.value)
+            controller.settle()
+          }}
+        >
+          <option value="">Kein Bild</option>
+          {/* A file that is no longer in the library still shows as chosen. */}
+          {Predicate.isString(value) && chosen === undefined && <option value={value}>{value}</option>}
+          {images.map((file) => (
+            <option key={file.id} value={file.id}>
+              {file.title ?? file.alt ?? file.id}
+            </option>
+          ))}
+        </select>
+      </span>
+      <div className="fld-about" id={`${props.id}-about`}>
+        {problem !== undefined ? (
+          <span className="problem" role="alert">
+            <span className="problem-mk" aria-hidden="true">!</span> {problem}
+          </span>
+        ) : (
+          <span className="hint">{media.kind === "failed" ? "Die Bilder ließen sich gerade nicht laden." : "Neue Bilder lädst du bald hier hoch."}</span>
+        )}
+      </div>
     </div>
   )
 }

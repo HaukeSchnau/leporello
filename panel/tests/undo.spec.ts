@@ -1,3 +1,5 @@
+import { readdir, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import type { Page } from "@playwright/test"
 import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
 
@@ -90,6 +92,29 @@ for (const width of [1440, 390]) {
       expect(revert.changes).toEqual([{ page: KURS, field: "title", before: "Brotbackkurs (ausgebucht)", after: "Brotbackkurs" }])
     })
 
+    test("Rückgängig after deleting a Page brings the Page back and opens it", async ({ page, site }) => {
+      await logIn(page, site)
+      const rail = page.getByRole("navigation", { name: "Seiten" })
+      await rail.getByRole("link", { name: "Kontakt" }).click()
+      await page.getByRole("button", { name: "Seite löschen" }).click()
+      await expect(status(page)).toContainText("Wird beim Veröffentlichen gelöscht")
+      const before = await site.read("content/kontakt/page.json")
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      const notice = page.getByRole("status").filter({ hasText: "Die Seite ist gelöscht." })
+      await expect(notice).toBeVisible()
+      expect((await fetch(`${site.url}/kontakt/`)).status).toBe(410)
+
+      await notice.getByRole("button", { name: "Rückgängig" }).click()
+
+      await expect(page.getByText("Rückgängig gemacht. Die Seite ist wieder da.")).toBeVisible()
+      await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
+      // The bar names the Page from the list of Pages, which has it again.
+      await expect(page.getByRole("banner")).toContainText("Kontakt")
+      expect(await site.read("content/kontakt/page.json")).toBe(before)
+      expect((await fetch(`${site.url}/kontakt/`)).status).toBe(200)
+      expect((await logEntry(site, 2)).reverts).toBe((await logEntry(site, 1)).id)
+    })
+
     test("when the head moves under an open draft, the panel re-checks only the draft's Fields and warns before Publish", async ({ page, site }) => {
       await openKurs(page, site)
       await titel(page).fill("Brotbackkurs am Hafen")
@@ -150,11 +175,30 @@ for (const width of [1440, 390]) {
         )
       await draft("cs_01JFQC0A1T0000000000000001", KURS, "title", "Brotbackkurs", "Brotbackkurs im Winter", 91)
       await draft("cs_01JFQC0A1T0000000000000002", KONTAKT, "title", "Kontakt", "Schreib uns", 12)
+      const created = "pg_01JFQC0NEW0000000000000000"
+      await site.write(
+        "content/.changes/pending/cs_01JFQC0A1T0000000000000003.json",
+        JSON.stringify({
+          id: "cs_01JFQC0A1T0000000000000003",
+          status: "editing",
+          rev: 1,
+          baseSeq: 0,
+          format: 1,
+          author: `user:${account}`,
+          createdAt: daysAgo(95),
+          changes: [
+            { page: created, field: "$page", before: null, after: { format: 1, id: created, template: "seite", status: "listed", fields: { title: "Osterbacken", inhalt: [] } } },
+            { page: created, field: "$path", before: null, after: "osterbacken" },
+          ],
+        }),
+      )
 
       await page.reload()
 
       const notice = page.getByRole("status").filter({ hasText: "Verworfen" })
-      await expect(notice).toContainText("Dein Entwurf für „Brotbackkurs“ lag 90 Tage unberührt.")
+      await expect(notice.filter({ hasText: "Brotbackkurs" })).toContainText("Dein Entwurf für „Brotbackkurs“ lag 90 Tage unberührt.")
+      await expect(notice.filter({ hasText: "Osterbacken" })).toContainText("Dein Entwurf für „Osterbacken“ lag 90 Tage unberührt.")
+      await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Osterbacken" })).toHaveCount(0)
       const rail = page.getByRole("navigation", { name: "Seiten" })
       await expect(rail.getByRole("link", { name: "Kontakt" })).toContainText("Entwurf von vor 12 Tagen")
       await expect(rail.getByRole("link", { name: "Brotbackkurs" })).not.toContainText("Entwurf")
@@ -162,7 +206,9 @@ for (const width of [1440, 390]) {
       await rail.getByRole("link", { name: "Brotbackkurs" }).click()
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       await expect(status(page)).toContainText("Alles ist veröffentlicht")
-      await notice.getByRole("button", { name: "Ausblenden" }).click()
+      await notice.first().getByRole("button", { name: "Ausblenden" }).click()
+      await expect(notice).toHaveCount(1)
+      await notice.first().getByRole("button", { name: "Ausblenden" }).click()
       await expect(notice).toHaveCount(0)
       await page.reload()
       await expect(titel(page)).toBeVisible()
@@ -199,17 +245,25 @@ test("Ctrl+Z walks the panel's one undo history, a whole typing session at a tim
   await expect(status(page)).toContainText("3 Änderungen")
 })
 
-test("edits made after the session expired come back after the next login", async ({ context, page, site }) => {
+test("edits made after the session ran out come back after the next login", async ({ page, site }) => {
   await openKurs(page, site)
   await titel(page).fill("Brotbackkurs am Hafen")
   await titel(page).blur()
   await saved(page)
 
-  await context.clearCookies()
+  // Eight days on, past the session's 7: on the server and in the browser.
+  const sessions = join(site.root, "storage/sessions")
+  for (const file of await readdir(sessions)) {
+    const record = JSON.parse(await readFile(join(sessions, file), "utf8"))
+    await writeFile(join(sessions, file), JSON.stringify({ ...record, expiresAt: Math.floor(Date.now() / 1000) - 60 }))
+  }
+  await page.clock.setFixedTime(Date.now() + 8 * 86_400_000)
   await raum(page).fill("Hafenspeicher")
   await raum(page).blur()
   await expect(page.getByText("Deine Sitzung ist abgelaufen.")).toBeVisible()
 
+  // The new session runs out 7 days from the server's now, which is the browser's now again.
+  await page.clock.setFixedTime(Date.now())
   await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
