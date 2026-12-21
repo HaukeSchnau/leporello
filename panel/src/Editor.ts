@@ -202,6 +202,9 @@ export const outcomeAtom = Atom.make((get) => editing(get(openAtom))?.outcome ??
 
 export const daysAtom = Atom.make((get) => editing(get(openAtom))?.days ?? null)
 
+/** Whether the server holds the editor's set for the open Page: an autosave took it, and it is not published or emptied since. */
+export const heldAtom = Atom.make((get) => (editing(get(openAtom))?.draft.rev ?? 0) > 0)
+
 export const hasProblemsAtom = Atom.make((get) => {
   const open = editing(get(openAtom))
   return open !== undefined && Object.entries(open.draft.values).some(([field, value]) => !isValid(open, field, value))

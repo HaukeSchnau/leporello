@@ -754,6 +754,24 @@ final readonly class Publish
     }
 
     /**
+     * Every Page as $changes would leave it, applied in memory the way Publish applies them: Pages
+     * created, moved and deleted first, then each Page's Field changes and Translations.
+     *
+     * @param array<string, Page> $pages by path in `content/`
+     * @param list<FieldChange> $changes
+     * @return array<string, Page> by path in `content/`
+     */
+    public function previewAll(array $pages, array $changes): array
+    {
+        $byPage = $this->byPage($changes);
+
+        return array_map(
+            static fn (Page $page): Page => isset($byPage[$page->id]) ? self::applied($page, ...$byPage[$page->id])[0] : $page,
+            TreeChanges::of($changes)->after($pages),
+        );
+    }
+
+    /**
      * A Page with Field changes and Translation changes applied in memory, and the problem of each
      * change that cannot apply.
      *

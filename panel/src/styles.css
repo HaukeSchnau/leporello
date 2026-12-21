@@ -1228,6 +1228,45 @@ p.hint {
   min-width: 0;
 }
 
+/* Sharing the page sits above it, quiet like the card's own controls. */
+.teilen {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+.teilen-row,
+.teilen-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.teilen-hint,
+.teilen-list {
+  color: var(--c-mute);
+}
+
+.teilen-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.teilen-new {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+
+.teilen-new .fld {
+  width: 100%;
+}
+
 .seite-frame {
   display: block;
   width: 100%;
