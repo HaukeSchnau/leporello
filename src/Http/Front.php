@@ -57,6 +57,10 @@ final class Front
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
+        if (str_starts_with($path, DeployEndpoint::PREFIX)) {
+            // First: before the switch, this release is a candidate, which must not touch what the live one serves.
+            return (new DeployEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
+        }
         $apacheTime = self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME');
         if (str_starts_with($path, Doctor::PROBES)) {
             $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path, $site->config()->trustedProxies), $apacheTime !== '');

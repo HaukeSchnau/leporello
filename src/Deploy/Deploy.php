@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Deploy;
 
+use Leporello\Http\DeployEndpoint;
 use Leporello\Mail\Mailer;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
@@ -16,21 +17,30 @@ use Leporello\Users\Accounts;
  *    is ever visible half uploaded. The release is `site/`, `build/`, `assets/`, `vendor/` and the
  *    package's `bootstrap.php`, plus `.files`, the list of what it holds, which prune reads to
  *    delete it: SFTP has no recursive delete.
- * 2. Switch by creating a pointer file one higher than the highest, then remove the older ones. The
+ * 2. Preflight: name the release in `candidates/`, so the webspace's index.php hands it the
+ *    requests under `/_leporello/deploy/`, and ask it over HTTPS whether it can take over, with a
+ *    token keyed by the deploy secret, which every Deploy uploads to `storage/deploy.json`. When it
+ *    cannot, the Deploy stops here and the live release keeps serving. A release with a content
+ *    format step first keeps a snapshot of the Content in `storage/snapshots/<id>.zip`. The first
+ *    Deploy has no release to keep serving and no `.htaccess` that routes the request, so it skips this.
+ * 3. Switch by creating a pointer file one higher than the highest, then remove the older ones. The
  *    shim reads the highest on every request, and each release has its own paths, so no request
- *    mixes two releases, whatever OPcache keeps.
- * 3. Health check: a request with a query string, so it reaches PHP past the HTML cache, must come
+ *    mixes two releases, whatever OPcache keeps. Then the release migrates the Content through the
+ *    same endpoint, if the preflight found a step.
+ * 4. Health check: a request with a query string, so it reaches PHP past the HTML cache, must come
  *    from the new release by its `X-Leporello-Release`. It is the release's first PHP request,
  *    which clears the cache the release before rendered. When it fails, a still higher pointer
- *    names the release before again.
- * 4. Keep the newest 3 releases, and the live one.
+ *    names the release before again, unless the Content was migrated, which that release cannot read.
+ * 5. Keep the newest 3 releases, and the live one, and the snapshots of those.
  *
  * A Deploy never writes `content/`, `media/`, `storage/` or `cache/`, with one exception: the first
  * Deploy to an empty docroot installs the Site. It uploads the shim, the repository's Content and
  * media, and the first admin's account, made here with a one-time setup secret that never leaves
  * this process. Its health check writes `.htaccess`, and it then runs the doctor check as that admin.
  * Any Deploy also brings the first admin when the webspace has no account, and the SMTP password
- * when the config names a mailbox and the webspace stores no password for it.
+ * when the config names a mailbox and the webspace stores no password for it. Every Deploy brings
+ * the deploy secret to `storage/deploy.json`, and the release it deploys writes its snapshot and
+ * migrates the Content, both through the deploy endpoints.
  */
 final readonly class Deploy
 {
@@ -51,10 +61,11 @@ final readonly class Deploy
     ) {}
 
     /**
-     * @return array{release: string, pointer: string, installed: bool, firstAdmin: ?string, smtpPassword: ?string, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>}
+     * @return array{release: string, pointer: string, installed: bool, firstAdmin: ?string, smtpPassword: ?string, preflight: ?array<mixed>, snapshot: ?string, migration: ?array<mixed>, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>}
      */
     public function __invoke(string $id): array
     {
+        $secret = $this->deploySecret();
         $remote = $this->sftp->list(['.', 'pointers', 'releases', 'storage', 'storage/accounts']);
         $root = $remote['.'] ?? throw new DeployError('The docroot does not exist on the SFTP server.');
         $installs = !in_array('index.php', $root, true);
@@ -65,15 +76,23 @@ final readonly class Deploy
 
         $this->upload($id);
         $smtpPassword = $installs || $admin !== null || $smtp !== null ? $this->install($root, $installs, $admin, $smtp) : null;
+        $this->sendSecret($secret);
+        [$preflight, $migrates] = $live === null ? [null, false] : $this->preflight($id, $live, $secret);
+        $snapshot = $migrates && $live !== null ? $this->snapshot($id, $live, $secret) : null;
         $pointer = sprintf('%08d', ($pointers === [] ? 0 : (int) substr(end($pointers), 0, 8)) + 1) . "-$id";
-        $this->switch($pointer, $pointers, $installs);
+        $this->switch($pointer, $pointers, $installs, $live === null ? null : $id);
+        $migration = $migrates ? $this->migrate($id, $secret) : null;
 
         $status = $this->healthCheck($id);
         if ($status !== 200) {
-            if ($live !== null) {
-                $this->switch(sprintf('%08d', (int) substr($pointer, 0, 8) + 1) . "-$live", [$pointer], false);
+            if ($live !== null && $migration === null) {
+                $this->switch(sprintf('%08d', (int) substr($pointer, 0, 8) + 1) . "-$live", [$pointer], false, null);
             }
-            throw new DeployError("The health check got $status instead of a page from release $id. " . ($live === null ? 'No release was live before, so none is now.' : "The Site is back on release $live."));
+            throw new DeployError("The health check got $status instead of a page from release $id. " . match (true) {
+                $live === null => 'No release was live before, so none is now.',
+                $migration !== null => "Release $id stays live, because release $live cannot read the Content it migrated.",
+                default => "The Site is back on release $live.",
+            });
         }
         $doctor = null;
         if ($installs) {
@@ -90,6 +109,9 @@ final readonly class Deploy
             'installed' => $installs,
             'firstAdmin' => $admin[0] ?? null,
             'smtpPassword' => $smtpPassword,
+            'preflight' => $preflight,
+            'snapshot' => $snapshot,
+            'migration' => $migration,
             'health' => ['status' => $status],
             'doctor' => $doctor,
             'kept' => $kept,
@@ -157,13 +179,85 @@ final readonly class Deploy
         return $stored;
     }
 
+    /** Uploads the deploy secret, readable by the Site's user alone. */
+    private function sendSecret(string $secret): void
+    {
+        $file = "$this->scratch/deploy.json";
+        touch($file);
+        chmod($file, 0600);
+        file_put_contents($file, json_encode(['secret' => $secret], JSON_THROW_ON_ERROR));
+        $this->sftp->run(['-mkdir storage', 'put ' . Sftp::quote($file) . ' ' . Sftp::quote('storage/' . DeployToken::SECRET_FILE), 'chmod 600 ' . Sftp::quote('storage/' . DeployToken::SECRET_FILE)]);
+    }
+
     /**
-     * Makes $pointer the highest pointer, then removes $old. The shim goes up only after the first
-     * pointer, so it never runs without one.
+     * Asks release $id whether it can take over, while $live keeps serving.
+     *
+     * @return array{array<mixed>, bool} the preflight's report, which passed, and whether it found a content format step to migrate
+     */
+    private function preflight(string $id, string $live, string $secret): array
+    {
+        $empty = "$this->scratch/empty";
+        touch($empty);
+        $this->sftp->run(['-mkdir candidates', 'put ' . Sftp::quote($empty) . ' ' . Sftp::quote("candidates/$id")]);
+        [$status, , $body] = $this->deployStep($id, 'preflight', $secret);
+        $report = json_decode($body, true);
+        if ($status === 200 && is_array($report) && ($report['ok'] ?? null) === true) {
+            $migrations = is_array($report['checks'] ?? null) && is_array($report['checks']['migrations'] ?? null) ? $report['checks']['migrations'] : [];
+
+            return [$report, ($migrations['steps'] ?? []) !== []];
+        }
+        $this->sftp->run(['-rm ' . Sftp::quote("candidates/$id")]);
+        if (!is_array($report) || !is_array($report['checks'] ?? null)) {
+            throw new DeployError("The preflight of release $id got $status instead of its report. Release $live keeps serving.");
+        }
+        $failed = array_keys(array_filter($report['checks'], static fn (mixed $check): bool => !is_array($check) || ($check['ok'] ?? null) !== true));
+
+        throw new DeployError("The preflight of release $id failed: " . implode(', ', array_map(strval(...), $failed)) . ". Release $live keeps serving.", ['preflight' => $report]);
+    }
+
+    /** @return string where release $id kept the Content before its format step, from the docroot */
+    private function snapshot(string $id, string $live, string $secret): string
+    {
+        [$status, , $body] = $this->deployStep($id, 'snapshot', $secret);
+        $answer = json_decode($body, true);
+        if ($status !== 200 || !is_array($answer) || !is_string($answer['snapshot'] ?? null)) {
+            $this->sftp->run(['-rm ' . Sftp::quote("candidates/$id")]);
+            throw new DeployError("Release $id took no snapshot before its format step: it answered $status. Release $live keeps serving.");
+        }
+
+        return $answer['snapshot'];
+    }
+
+    /**
+     * Has the live release $id bring the Content to its format.
+     *
+     * @return array<mixed> what it did
+     */
+    private function migrate(string $id, string $secret): array
+    {
+        [$status, , $body] = $this->deployStep($id, 'migrate', $secret);
+        $answer = json_decode($body, true);
+        if ($status !== 200 || !is_array($answer)) {
+            $error = is_array($answer) && is_string($answer['error'] ?? null) ? $answer['error'] : "it answered $status";
+            throw new DeployError("Release $id is live, but migrating the Content failed: $error. Visitors get the cached pages until the Content is at the release's format, and the panel cannot publish.", ['migration' => $answer]);
+        }
+
+        return $answer;
+    }
+
+    /** @return array{int, array<string, string>, string} */
+    private function deployStep(string $id, string $step, string $secret): array
+    {
+        return $this->request('POST', DeployEndpoint::PREFIX . $step, [DeployToken::HEADER . ': ' . DeployToken::mint($secret, $id, time())]);
+    }
+
+    /**
+     * Makes $pointer the highest pointer, then removes $old and the candidate. The shim goes up only
+     * after the first pointer, so it never runs without one.
      *
      * @param list<string> $old
      */
-    private function switch(string $pointer, array $old, bool $installs): void
+    private function switch(string $pointer, array $old, bool $installs, ?string $candidate): void
     {
         $empty = "$this->scratch/empty";
         touch($empty);
@@ -171,6 +265,7 @@ final readonly class Deploy
             'put ' . Sftp::quote($empty) . ' ' . Sftp::quote("pointers/$pointer"),
             ...($installs ? ['put ' . Sftp::quote("$this->package/webspace/index.php") . ' index.php'] : []),
             ...array_map(static fn (string $name): string => 'rm ' . Sftp::quote("pointers/$name"), $old),
+            ...($candidate === null ? [] : ['-rm ' . Sftp::quote("candidates/$candidate")]),
         ]);
     }
 
@@ -237,6 +332,7 @@ final readonly class Deploy
         $this->sftp->run(array_map(fn (string $name): string => '-get ' . Sftp::quote("releases/$name/.files") . ' ' . Sftp::quote("$this->scratch/$name.files"), $doomed));
         $commands = [];
         foreach ($doomed as $name) {
+            $commands[] = '-rm ' . Sftp::quote("storage/snapshots/$name.zip");
             $listed = @file($this->scratch . "/$name.files", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
             if ($listed === false) {
                 // Not a release a Deploy uploaded, or one whose list never arrived: left alone.
@@ -252,9 +348,7 @@ final readonly class Deploy
                 '-rmdir ' . Sftp::quote("releases/$name"),
             ];
         }
-        if ($commands !== []) {
-            $this->sftp->run($commands);
-        }
+        $this->sftp->run($commands);
         $left = $this->sftp->list(['releases'])['releases'] ?? [];
 
         return [$kept, array_values(array_diff($doomed, $left))];
@@ -274,6 +368,21 @@ final readonly class Deploy
         }
 
         return [$email, rtrim($password, "\r\n")];
+    }
+
+    /** The deploy secret from the file the CI environment names. */
+    private function deploySecret(): string
+    {
+        $file = getenv('LEPORELLO_DEPLOY_SECRET_FILE');
+        if ($file === false || $file === '') {
+            throw new DeployError('Set LEPORELLO_DEPLOY_SECRET_FILE to a file with the Site\'s deploy secret, at least 32 random characters. Every Deploy checks its release with a token keyed by it.');
+        }
+        $secret = @file_get_contents($file);
+        if ($secret === false || strlen(rtrim($secret, "\r\n")) < 32) {
+            throw new DeployError('LEPORELLO_DEPLOY_SECRET_FILE names a file that cannot be read or holds fewer than 32 characters.');
+        }
+
+        return rtrim($secret, "\r\n");
     }
 
     /** The SMTP password from the file the CI environment names, since the config never holds it. */
