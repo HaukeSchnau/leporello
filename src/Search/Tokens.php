@@ -52,6 +52,27 @@ final class Tokens
     }
 
     /**
+     * Where the first word with one of $terms is in $text, counted in characters.
+     *
+     * @param list<string> $terms
+     * @return array{int, int}|null its offset and length
+     */
+    public static function find(string $text, string $lang, array $terms): ?array
+    {
+        $terms = array_flip($terms);
+        preg_match_all(self::WORD, $text, $matches, PREG_OFFSET_CAPTURE);
+        foreach ($matches[0] as [$word, $offset]) {
+            foreach (self::of($word, $lang) as $term) {
+                if (isset($terms[$term])) {
+                    return [mb_strlen(substr($text, 0, $offset), 'UTF-8'), mb_strlen($word, 'UTF-8')];
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * A half-typed German word as its stem would spell it: ß as ss, ae, oe and ue as their vowel, and
      * no accents. The German stemmer folds a whole word this way.
      */

@@ -139,8 +139,8 @@ final class ProposalToolsTest extends TestCase
         [$this->token] = $this->createToken(publish: true);
         $publishEnabled = $this->toolNames();
 
-        self::assertSame(['get_site', 'get_page', 'get_schema', 'propose_change', 'get_proposal'], $proposeOnly);
-        self::assertSame(['get_site', 'get_page', 'get_schema', 'propose_change', 'get_proposal', 'publish_proposal'], $publishEnabled);
+        self::assertSame(['get_site', 'get_page', 'search_content', 'get_schema', 'propose_change', 'get_proposal'], $proposeOnly);
+        self::assertSame(['get_site', 'get_page', 'search_content', 'get_schema', 'propose_change', 'get_proposal', 'publish_proposal'], $publishEnabled);
         self::assertSame(['code' => -32602, 'message' => 'Unknown tool: publish_proposal'], $call['error'] ?? null);
         self::assertSame($live, $this->livePage());
         self::assertSame('proposed', $this->pendingSet($proposed['id'])['status']);

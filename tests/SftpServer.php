@@ -30,7 +30,8 @@ trait SftpServer
     /** @var resource|null */
     private $sftpServer = null;
 
-    private function startSftp(): void
+    /** @param bool $shell whether the account also runs commands, as on a host with SSH, rather than SFTP alone */
+    private function startSftp(bool $shell = false): void
     {
         $sshd = getenv('LEPORELLO_TEST_SSHD');
         $nssWrapper = getenv('LEPORELLO_TEST_NSS_WRAPPER');
@@ -65,9 +66,8 @@ trait SftpServer
             PerSourcePenalties no
             LogLevel VERBOSE
             Subsystem sftp internal-sftp
-            ForceCommand internal-sftp
 
-            CONF);
+            CONF . ($shell ? '' : "ForceCommand internal-sftp\n"));
         $hostKey = explode(' ', trim((string) file_get_contents("$run/host_key.pub")));
         file_put_contents("$run/known_hosts", "[$host]:$port $hostKey[0] $hostKey[1]\n");
         file_put_contents("$run/password", self::SFTP_PASSWORD . "\n");
@@ -107,6 +107,31 @@ trait SftpServer
         $user = (string) (posix_getpwuid(posix_geteuid())['name'] ?? 'nixbld');
 
         return "sftp://$user@$this->sftpAddress$this->site";
+    }
+
+    /**
+     * Runs $command in the account's shell over SSH, as an agent does on a host with SSH.
+     *
+     * @return array{int, string, string} exit code, stdout and stderr
+     */
+    private function ssh(string $command): array
+    {
+        [$host, $port] = explode(':', $this->sftpAddress);
+        $user = (string) (posix_getpwuid(posix_geteuid())['name'] ?? 'nixbld');
+        $env = getenv();
+        unset($env['SSH_AUTH_SOCK']);
+        $process = proc_open(
+            ['ssh', '-F', '/dev/null', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'GlobalKnownHostsFile=/dev/null', '-o', "UserKnownHostsFile=$this->sftpRun/known_hosts", '-o', 'IdentitiesOnly=yes', '-i', "$this->sftpRun/client_key", '-p', $port, "$user@$host", $command],
+            [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes,
+            null,
+            $env,
+        );
+        Assert::assertIsResource($process);
+        $stdout = (string) stream_get_contents($pipes[1]);
+        $stderr = (string) stream_get_contents($pipes[2]);
+
+        return [proc_close($process), $stdout, $stderr];
     }
 
     private function sftpLog(): string

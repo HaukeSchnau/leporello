@@ -35,7 +35,8 @@ final readonly class Query
 
     /**
      * @param bool $typing whether the last word may still be half typed
-     * @return array{total: int, hits: list<Hit>} every hit, the best first
+     * @return array{total: int, hits: list<Hit>, terms: list<string>} every hit, the best first, and
+     *     the indexed terms the words matched, which an excerpt marks
      */
     public function __invoke(string $query, bool $typing = false): array
     {
@@ -44,6 +45,7 @@ final readonly class Query
         $shards = array_flip($manifest['shards']);
         $words = Tokens::query($query, $this->lang);
         $scores = null;
+        $matched = [];
         foreach ($words as $i => [$typed, $stem]) {
             $key = mb_substr($stem, 0, 2, 'UTF-8');
             $terms = isset($shards[$key]) ? self::shard("$version/t/" . bin2hex($key) . '.gz') : [];
@@ -56,6 +58,7 @@ final readonly class Query
             usort($longer, static fn (string $a, string $b) => count($terms[$b]) <=> count($terms[$a]));
             $matches = [...(isset($terms[$stem]) ? [[$stem, 1.0]] : []), ...array_map(static fn (string $term) => [$term, self::PREFIX_WEIGHT], array_slice($longer, 0, self::MAX_EXPANSIONS))];
 
+            array_push($matched, ...array_column($matches, 0));
             $wordScores = self::scores($matches, $terms, $manifest);
             if ($scores === null) {
                 $scores = $wordScores;
@@ -81,7 +84,7 @@ final readonly class Query
             $hits[] = ['url' => $url, 'title' => $title, 'score' => round($score, 3)];
         }
 
-        return ['total' => count($hits), 'hits' => $hits];
+        return ['total' => count($hits), 'hits' => $hits, 'terms' => array_values(array_unique($matched))];
     }
 
     /**

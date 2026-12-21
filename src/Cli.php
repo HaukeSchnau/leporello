@@ -18,6 +18,7 @@ use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
 use Leporello\Deploy\Deploy;
 use Leporello\Deploy\DeployError;
+use Leporello\Deploy\Preflight;
 use Leporello\Deploy\Sftp;
 use Leporello\Design\Design;
 use Leporello\Mail\MailError;
@@ -88,8 +89,11 @@ final class Cli
                          build, render every Page, upload the release to the webspace at
                          sftp://user@host/path and switch to it; reads the credentials from the files
                          LEPORELLO_SFTP_KEY_FILE or LEPORELLO_SFTP_PASSWORD_FILE and
-                         LEPORELLO_SFTP_KNOWN_HOSTS_FILE name, and on the first Deploy
+                         LEPORELLO_SFTP_KNOWN_HOSTS_FILE name, the deploy secret from
+                         LEPORELLO_DEPLOY_SECRET_FILE, and on the first Deploy
                          LEPORELLO_ADMIN_EMAIL and LEPORELLO_ADMIN_PASSWORD_FILE
+          preflight      on a webspace, as php releases/<ID>/vendor/bin/leporello preflight: check
+                         that release <ID> can take over, as a Deploy does before its switch
           pull <url>     replace this repository's Content and media records with the Site's at <url>;
                          reads LEPORELLO_SNAPSHOT_TOKEN
           setup:secret   mint the one-time secret that creates the first admin
@@ -127,6 +131,7 @@ final class Cli
                 $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'deploy' => self::deploy($site, $arguments[1]),
+                $arguments === ['preflight'] => self::preflight($site),
                 count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
@@ -144,7 +149,7 @@ final class Cli
 
             return 2;
         } catch (ContentError | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
-            fwrite($stdout, Json::encode(['error' => $e->getMessage()]));
+            fwrite($stdout, Json::encode(['error' => $e->getMessage()] + ($e instanceof DeployError ? $e->details : [])));
 
             return 1;
         }
@@ -412,6 +417,25 @@ final class Cli
         } finally {
             self::removeTree($scratch);
         }
+    }
+
+    /**
+     * The preflight of the release this command belongs to, run on the webspace from its docroot as
+     * `php releases/<ID>/vendor/bin/leporello preflight`. The command line's PHP may differ from the
+     * web's, which is why a Deploy runs the same checks over HTTPS.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function preflight(SiteFiles $site): array
+    {
+        // This package sits in <release>/vendor/leporello/cms/.
+        $release = dirname(__DIR__, 4);
+        if ($site->webspace === null || dirname($release) !== realpath("$site->webspace/releases")) {
+            throw new DeployError('preflight runs on the webspace, from its docroot, as php releases/<ID>/vendor/bin/leporello preflight for the release it checks.');
+        }
+        $report = Preflight::run(SiteFiles::release($site->webspace, $release));
+
+        return [$report['ok'] ? 0 : 1, $report];
     }
 
     /** Refuses a `vendor/` that is not what `composer install --no-dev --classmap-authoritative` leaves. */
