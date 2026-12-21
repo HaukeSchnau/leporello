@@ -58,7 +58,7 @@ final class DeployTest extends TestCase
     protected function tearDown(): void
     {
         $this->stopSftp();
-        foreach ([$this->repo ?? null, $this->secrets ?? null, isset($this->site) ? "$this->site.package" : null] as $folder) {
+        foreach ([$this->repo ?? null, $this->secrets ?? null, isset($this->site) ? "$this->site.package" : null, isset($this->site) ? "$this->site.package.deps" : null] as $folder) {
             if ($folder !== null && is_dir($folder)) {
                 self::removeTree($folder);
             }
@@ -274,10 +274,25 @@ final class DeployTest extends TestCase
         self::assertIsArray($manifest);
         unset($manifest['require-dev'], $manifest['autoload-dev']);
         file_put_contents("$package/composer.json", json_encode(['version' => '1.0.0'] + $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $repositories = [['packagist.org' => false], ['type' => 'path', 'url' => $package, 'options' => ['symlink' => false]]];
+        // The tests run offline, so the package's own dependencies come from this checkout's vendor/, at their locked versions.
+        $lock = json_decode((string) file_get_contents(dirname(__DIR__) . '/composer.lock'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($lock);
+        foreach (is_array($lock['packages'] ?? null) ? $lock['packages'] : [] as $dependency) {
+            self::assertIsArray($dependency);
+            self::assertIsString($dependency['name'] ?? null);
+            self::assertIsString($dependency['version'] ?? null);
+            $copy = "$package.deps/{$dependency['name']}";
+            self::copyTree(dirname(__DIR__) . "/vendor/{$dependency['name']}", $copy);
+            $own = json_decode((string) file_get_contents("$copy/composer.json"), true, flags: JSON_THROW_ON_ERROR);
+            self::assertIsArray($own);
+            file_put_contents("$copy/composer.json", json_encode(['version' => $dependency['version']] + $own, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            $repositories[] = ['type' => 'path', 'url' => $copy, 'options' => ['symlink' => false]];
+        }
         file_put_contents("$this->repo/composer.json", json_encode([
             'name' => 'backstube-moewe/website',
             'require' => ['leporello/cms' => '^1.0'],
-            'repositories' => [['packagist.org' => false], ['type' => 'path', 'url' => $package, 'options' => ['symlink' => false]]],
+            'repositories' => $repositories,
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         file_put_contents("$this->repo/.gitignore", "/vendor/\n/build/\n/storage/\n");
         $this->composer(['install', '--no-dev', '--classmap-authoritative']);
