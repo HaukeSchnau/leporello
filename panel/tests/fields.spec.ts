@@ -47,10 +47,8 @@ for (const width of [1440, 390]) {
       const formular = await openKurs(page, site)
       const field = (label: string) => formular.getByLabel(label, { exact: true })
 
-      // Rich text and images get their editors in later tickets.
-      await expect(formular.getByText("Formatierten Text bearbeitest du hier bald.")).toBeVisible()
+      // Images get their editor in a later ticket; rich text has its own tests.
       await expect(formular.getByText("Bilder wählst du hier bald aus.")).toBeVisible()
-      await expect(formular.getByText("Brot wie früher Drei Stunden Sauerteig, dann Rezepte Schürze mitbringen", { exact: true })).toBeVisible()
 
       await field("Titel (Pflichtfeld)").fill("Brotbackkurs am Abend")
       await field("Untertitel").fill("Sauerteig\nfür Einsteiger")
