@@ -26,6 +26,7 @@ use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
+use Leporello\Users\SnapshotTokens;
 
 /** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
 final class Cli
@@ -55,6 +56,12 @@ final class Cli
                          where each media file is used, read again from every Page with --rebuild
           richtext:from-markdown <file>
                          the rich text document a Markdown file holds, as get_page writes it
+          snapshot-token:create <name>
+                         mint a token for the snapshot endpoint, shown once
+          snapshot-token:list
+                         every snapshot token, with when it was last used
+          snapshot-token:revoke <sn_id>
+                         revoke a snapshot token for good
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -79,6 +86,9 @@ final class Cli
                 $arguments === ['due'] => self::due($site),
                 $arguments === ['migrate'] => self::migrate($site, null),
                 count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'snapshot-token:create' => self::createSnapshotToken($site, $arguments[1]),
+                $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
+                count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -201,6 +211,32 @@ final class Cli
         $account = Accounts::of($site)->createFirstAdmin((string) getenv('LEPORELLO_SETUP_SECRET'), $email, $password);
 
         return [0, ['account' => $account->toJson()]];
+    }
+
+    /**
+     * Whoever runs the CLI on a Site's files is its agency, so the CLI mints snapshot tokens without an account.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function createSnapshotToken(SiteFiles $site, string $name): array
+    {
+        if (trim($name) === '' || mb_strlen($name) > 80) {
+            throw new UsageError('A snapshot token needs a name of up to 80 characters.');
+        }
+        [$secret, $token] = SnapshotTokens::of($site)->create(trim($name));
+
+        return [0, ['token' => $token->toJson(null), 'secret' => $secret]];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function revokeSnapshotToken(SiteFiles $site, string $id): array
+    {
+        if (!Ids::isSnapshotToken($id)) {
+            throw new UsageError("$id is not a snapshot token ID.");
+        }
+        $token = SnapshotTokens::of($site)->revoke($id);
+
+        return $token === null ? [1, ['error' => "No snapshot token has the ID $id."]] : [0, ['token' => $token]];
     }
 
     /** @return array{int, array<string, mixed>} */

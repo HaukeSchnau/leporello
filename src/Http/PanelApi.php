@@ -20,6 +20,7 @@ use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
 use Leporello\Users\Session;
 use Leporello\Users\Sessions;
+use Leporello\Users\SnapshotTokens;
 use Leporello\Users\Throttle;
 use Leporello\Users\TooManyFailures;
 
@@ -67,6 +68,10 @@ final readonly class PanelApi
         if ($token !== null && !Ids::isToken($token)) {
             return self::json(400, ['error' => 'Das ist keine Token-ID.']);
         }
+        $snapshotToken = $parts[0] === 'snapshot-tokens' ? $parts[1] ?? null : null;
+        if ($snapshotToken !== null && !Ids::isSnapshotToken($snapshotToken)) {
+            return self::json(400, ['error' => 'Das ist keine Token-ID.']);
+        }
         if ($request->method === 'OPTIONS') {
             // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
             return [204, '', ['Cache-Control' => 'no-store']];
@@ -80,6 +85,10 @@ final readonly class PanelApi
         if ($token !== null) {
             $shape[3] = '{token}';
         }
+        if ($snapshotToken !== null) {
+            $shape[1] = '{token}';
+        }
+
         $at = [$request->method, implode('/', $shape)];
 
         return match ($at) {
@@ -95,6 +104,9 @@ final readonly class PanelApi
             ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
             ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
             ['DELETE', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->revokeToken($caller, (string) $account, (string) $token)),
+            ['GET', 'snapshot-tokens'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['tokens' => SnapshotTokens::of($this->site)->list()]))),
+            ['POST', 'snapshot-tokens'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createSnapshotToken($request))),
+            ['DELETE', 'snapshot-tokens/{token}'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->revokeSnapshotToken((string) $snapshotToken))),
             default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
     }
@@ -146,6 +158,45 @@ final readonly class PanelApi
         [$secret, $token] = AssistantTokens::of($this->site)->create($owner, trim($name), $publish);
 
         return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
+    }
+
+    /**
+     * Only the agency manages snapshot tokens: a snapshot holds every Page and Change set, drafts included.
+     *
+     * @param \Closure(): array{int, string, array<string, string>} $then
+     * @return array{int, string, array<string, string>}
+     */
+    private static function asAdmin(Account $caller, \Closure $then): array
+    {
+        return $caller->role === 'admin' ? $then() : self::json(403, ['error' => 'Nur Admins verwalten Snapshot-Tokens.']);
+    }
+
+    /**
+     * Creates a snapshot token from `{name}`. The answer is the only place the token ever appears.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createSnapshotToken(Request $request): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $name = $input->name ?? null;
+        if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 80) {
+            return self::json(400, ['error' => 'Ein Token braucht einen Namen mit bis zu 80 Zeichen.']);
+        }
+        [$secret, $token] = SnapshotTokens::of($this->site)->create(trim($name));
+
+        return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function revokeSnapshotToken(string $id): array
+    {
+        $token = SnapshotTokens::of($this->site)->revoke($id);
+
+        return $token === null ? self::json(404, ['error' => 'Dieses Token gibt es nicht.']) : self::json(200, ['token' => $token]);
     }
 
     /** @return array{int, string, array<string, string>} */

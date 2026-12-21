@@ -65,6 +65,10 @@ final class Front
             // Before the wake-up below, so a refused tick does nothing.
             return (new Tick($site, $cache))->answer(self::server('REQUEST_METHOD'), self::server('QUERY_STRING'));
         }
+        if ($path === SnapshotEndpoint::PATH) {
+            // Before migrating too: a backup must work while the Content is behind the release.
+            return (new SnapshotEndpoint($site))->answer(Request::fromGlobals($path));
+        }
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (!Migrate::caughtUp($site)) {
             return self::whileMigrating($site, $path);

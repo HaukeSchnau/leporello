@@ -7,7 +7,7 @@ namespace Leporello\Content;
 /** IDs are a kind prefix plus a ULID in Crockford base32. */
 final class Ids
 {
-    private const string ULID = '[0-9A-HJKMNP-TV-Z]{26}';
+    public const string ULID = '[0-9A-HJKMNP-TV-Z]{26}';
 
     public static function isPage(string $id): bool
     {
@@ -22,6 +22,11 @@ final class Ids
     public static function isToken(string $id): bool
     {
         return preg_match('/\Atk_' . self::ULID . '\z/', $id) === 1;
+    }
+
+    public static function isSnapshotToken(string $id): bool
+    {
+        return preg_match('/\Asn_' . self::ULID . '\z/', $id) === 1;
     }
 
     public static function isMedia(string $id): bool

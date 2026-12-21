@@ -72,4 +72,20 @@ final readonly class Request
     {
         return $this->cookies[$name] ?? '';
     }
+
+    /**
+     * The token in `Authorization: Bearer`, or in `X-Api-Key` where a host drops that header.
+     *
+     * @return array{bool, string} whether the request presented any credential, and the token it presented
+     */
+    public function credential(): array
+    {
+        $authorization = $this->header('Authorization');
+        if ($authorization !== '') {
+            return [true, preg_match('/\ABearer +(\S+)\z/i', $authorization, $match) === 1 ? $match[1] : ''];
+        }
+        $key = $this->header('X-Api-Key');
+
+        return [$key !== '', $key];
+    }
 }
