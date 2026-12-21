@@ -271,6 +271,8 @@ final class AccountsTest extends TestCase
     /** @return iterable<string, array{string, string}> every route only an admin may call, with `{other}` for another account */
     public static function adminRoutes(): iterable
     {
+        yield 'read the doctor report' => ['GET', 'doctor'];
+        yield 'run the doctor check' => ['POST', 'doctor'];
         yield 'list accounts' => ['GET', 'accounts'];
         yield 'create an account' => ['POST', 'accounts'];
         yield 'disable an account' => ['POST', 'accounts/{other}/disable'];

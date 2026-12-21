@@ -1,0 +1,393 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello;
+
+use Leporello\Changes\SiteLock;
+use Leporello\Http\Request;
+use Leporello\Media\ImagePipeline;
+use Leporello\Render\HtmlCache;
+
+/**
+ * The doctor check: what the host can do, tested from inside a web request, because the web's PHP
+ * is the one whose limits and extensions count, and many shared hosts have no shell. Where a
+ * capability is missing, the Site degrades instead of breaking, and the report says how.
+ *
+ * The probes that need a second request go to this server's own address under PROBES. They answer
+ * only to the one-time key a run keeps in `storage/doctor/probe` while it lasts. The report is kept
+ * in `storage/doctor/report.json`, and its `lock` is the mode of the Site lock.
+ *
+ * @phpstan-type HostCheck array<string, mixed>
+ * @phpstan-type DoctorReport array{checkedAt: string, lock: 'flock'|'mkdir', checks: array<string, HostCheck>}
+ */
+final readonly class Doctor
+{
+    public const string PROBES = '/_leporello/doctor/';
+
+    /** The file `.htaccess` serves for the `%{TIME}` probe while the host ignores its long-past deadline. */
+    public const string TIME_PROBE_FILE = 'cache/.time-probe';
+
+    /** Where the OAuth metadata fetch goes. A fixed URL: the check never fetches one it was given. */
+    private const string OUTBOUND = 'https://claude.ai/';
+
+    private const array EXTENSIONS = ['mbstring', 'json', 'zlib', 'ctype', 'tokenizer'];
+    private const int MEMORY_FLOOR_MB = 128;
+    private const int TIMEOUT = 5;
+
+    /** A probe key older than this opens nothing, even if a run died before deleting it. */
+    private const int KEY_LIFETIME = 60;
+
+    private const string UNREACHABLE = 'Der Server hat sich unter seiner eigenen Adresse nicht erreicht, deshalb ist das unbekannt.';
+
+    /**
+     * @param string $server where this server answered, as a socket URL
+     * @param string $host the Host header this server answered to
+     */
+    private function __construct(
+        private SiteFiles $site,
+        private string $key,
+        private string $server,
+        private string $host,
+    ) {}
+
+    /**
+     * Checks the host from within $request, keeps the report and returns it. The lock switches to
+     * `mkdir` when `flock` does not exclude, and never back, since a later probe may just have
+     * landed on the same web node.
+     *
+     * @return DoctorReport
+     */
+    public static function run(SiteFiles $site, Request $request): array
+    {
+        $files = new AtomicFiles($site->storage('tmp'));
+        $keyFile = $site->storage('doctor') . '/probe';
+        $doctor = new self($site, bin2hex(random_bytes(16)), $request->server, $request->header('Host'));
+        $files->replace($keyFile, $doctor->key);
+        try {
+            $checks = $doctor->checks();
+        } finally {
+            @unlink($keyFile);
+        }
+        $report = [
+            'checkedAt' => TestHooks::now(),
+            'lock' => self::lockMode($site) === 'mkdir' || $checks['flock']['ok'] === false ? 'mkdir' : 'flock',
+            'checks' => $checks,
+        ];
+        $files->replace(self::reportFile($site), json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR) . "\n");
+
+        return $report;
+    }
+
+    /** @return array<string, mixed>|null the last run's report */
+    public static function report(SiteFiles $site): ?array
+    {
+        $json = @file_get_contents(self::reportFile($site));
+        $report = is_string($json) ? json_decode($json, true) : null;
+        if (!is_array($report)) {
+            return null;
+        }
+
+        /** @var array<string, mixed> $report the file only ever holds what run() wrote */
+        return $report;
+    }
+
+    /** @return 'flock'|'mkdir' the Site lock's mode the doctor check chose, `flock` until it ran */
+    public static function lockMode(SiteFiles $site): string
+    {
+        return (self::report($site)['lock'] ?? null) === 'mkdir' ? 'mkdir' : 'flock';
+    }
+
+    /**
+     * What a probe answers, or null for a request without the running check's key. Answered before
+     * anything takes the Site lock, which the check holds while it waits for the `flock` probe.
+     *
+     * @param bool $throughHtaccess whether `.htaccess` handed the request to PHP
+     * @return array<string, bool>|null
+     */
+    public static function answerProbe(SiteFiles $site, string $path, Request $request, bool $throughHtaccess): ?array
+    {
+        $keyFile = $site->storagePath('doctor/probe');
+        $key = @file_get_contents($keyFile);
+        $age = time() - (int) @filemtime($keyFile);
+        if (!is_string($key) || $key === '' || $age > self::KEY_LIFETIME || !hash_equals($key, $request->header('X-Leporello-Probe'))) {
+            return null;
+        }
+
+        return match (substr($path, strlen(self::PROBES))) {
+            'flock' => ['excluded' => SiteLock::flock("$site->content/.changes")->holdIfFree(static fn (): bool => true) === null],
+            'time' => ['apacheTime' => $throughHtaccess],
+            'authorization' => ['authorization' => hash_equals("Bearer $key", $request->header('Authorization'))],
+            default => null,
+        };
+    }
+
+    /** @return array<string, HostCheck> */
+    private function checks(): array
+    {
+        $time = $this->time();
+
+        return [
+            'php' => self::php(),
+            'extensions' => self::extensions(),
+            'memory' => self::memory(),
+            'webp' => self::webp(),
+            'flock' => $this->flock(),
+            'link' => $this->link(),
+            'htaccessDeny' => $this->htaccessDeny(),
+            'time' => $time,
+            // A time probe that came back, from PHP or from the cache, went through `.htaccess`.
+            'apacheZone' => $this->apacheZone($time['ok'] !== null),
+            'authorization' => $this->authorization(),
+            'outboundHttps' => self::outboundHttps(),
+        ];
+    }
+
+    /**
+     * Leporello's code does not even load on PHP before 8.3, so a run proves the floor.
+     *
+     * @return HostCheck
+     */
+    private static function php(): array
+    {
+        return ['ok' => true, 'version' => PHP_VERSION];
+    }
+
+    /** @return HostCheck */
+    private static function extensions(): array
+    {
+        $missing = array_values(array_filter(self::EXTENSIONS, static fn (string $name): bool => !extension_loaded($name)));
+        $images = array_values(array_filter(['gd', 'imagick'], extension_loaded(...)));
+        $problems = [];
+        if ($missing !== []) {
+            $problems[] = 'Es fehlen die PHP-Erweiterungen ' . implode(', ', $missing) . '.';
+        }
+        if ($images === []) {
+            $problems[] = 'Weder GD noch Imagick ist installiert, deshalb lassen sich keine Bilder hochladen.';
+        }
+
+        return self::check($problems === [], ['missing' => $missing, 'images' => $images, 'intl' => extension_loaded('intl')], implode(' ', $problems));
+    }
+
+    /** @return HostCheck */
+    private static function memory(): array
+    {
+        $limit = ImagePipeline::memoryLimit();
+        $budget = ImagePipeline::budget();
+        $megabytes = $limit === null ? null : intdiv($limit, 1 << 20);
+        $pixels = $budget === null ? null : round($budget, 1);
+
+        return self::check(
+            $megabytes === null || $megabytes >= self::MEMORY_FLOOR_MB,
+            ['memoryLimitMb' => $megabytes, 'pixelBudgetMp' => $pixels],
+            sprintf('memory_limit ist %d MB, weniger als %d MB. Bilder dürfen deshalb höchstens %s Megapixel haben.', $megabytes, self::MEMORY_FLOOR_MB, number_format((float) $pixels, 1, ',', '.')),
+        );
+    }
+
+    /** @return HostCheck */
+    private static function webp(): array
+    {
+        return self::check(extension_loaded('gd') && (imagetypes() & IMG_WEBP) !== 0, [], 'GD kann kein WebP schreiben. Bilder werden nur als JPEG oder PNG ausgeliefert.');
+    }
+
+    /**
+     * Whether a second request is refused the `flock` this one holds on the Site lock's file.
+     *
+     * @return HostCheck
+     */
+    private function flock(): array
+    {
+        $answer = SiteLock::flock("{$this->site->content}/.changes")->hold(fn (): ?array => $this->probe('flock'));
+        $excluded = $answer['excluded'] ?? null;
+
+        return !is_bool($excluded)
+            ? self::unknown(self::UNREACHABLE)
+            : self::check($excluded, [], 'flock sperrt auf diesem Host nicht über Anfragen hinweg. Leporello sperrt die Website deshalb mit mkdir.');
+    }
+
+    /**
+     * Whether `link()` works where the Change log commits, and refuses a name that exists.
+     *
+     * @return HostCheck
+     */
+    private function link(): array
+    {
+        if (!function_exists('link')) {
+            return self::check(false, [], 'link() ist abgeschaltet. Leporello legt Einträge im Änderungsprotokoll deshalb mit fopen im Modus x an.');
+        }
+        $tmp = "{$this->site->content}/.changes/tmp";
+        if (!is_dir($tmp)) {
+            @mkdir($tmp);
+        }
+        $name = "$tmp/doctor-" . bin2hex(random_bytes(8));
+        touch("$name.source");
+        $exclusive = @link("$name.source", "$name.link") && !@link("$name.source", "$name.link");
+        @unlink("$name.link");
+        @unlink("$name.source");
+
+        return self::check($exclusive, [], 'link() legt im Ordner content/ keine exklusiven Namen an. Veröffentlichen ist auf diesem Host nicht sicher.');
+    }
+
+    /**
+     * Whether the web server refuses the probe key's own file in `storage/`.
+     *
+     * @return HostCheck
+     */
+    private function htaccessDeny(): array
+    {
+        $response = $this->get('/storage/doctor/probe');
+
+        return $response === null
+            ? self::unknown(self::UNREACHABLE)
+            : self::check($response[0] !== 200 || !str_contains($response[1], $this->key), [], 'Der Webserver liefert Dateien aus storage/ aus. Konten, Sitzungen und Tokens sind nicht geschützt.');
+    }
+
+    /**
+     * Whether a cache rule whose deadline has passed hands the request to PHP, as the wake-up needs.
+     *
+     * @return HostCheck
+     */
+    private function time(): array
+    {
+        if ($this->site->webspace !== null) {
+            file_put_contents("{$this->site->webspace}/" . self::TIME_PROBE_FILE, "cache\n");
+        }
+        $response = $this->get(self::PROBES . 'time', ['X-Leporello-Probe' => $this->key]);
+        if ($response === null) {
+            return self::unknown(self::UNREACHABLE);
+        }
+        $answer = self::answer($response);
+        if ($answer !== null && ($answer['apacheTime'] ?? null) === false) {
+            return self::unknown('Vor PHP läuft keine .htaccess, etwa bei nginx. Geplante Änderungen gehen beim nächsten Aufruf über PHP live.');
+        }
+
+        return self::check($answer !== null, [], 'Der Webserver beachtet %{TIME} nicht und liefert Seiten nach ihrer Frist weiter aus dem Cache. Geplante Änderungen gehen erst beim nächsten Aufruf über PHP live, etwa durch einen Cron-Aufruf von /_leporello/tick.');
+    }
+
+    /**
+     * The zone PHP learned from Apache's `%{TIME}`, and whether it is the Site's zone or UTC.
+     *
+     * @return HostCheck
+     */
+    private function apacheZone(bool $throughHtaccess): array
+    {
+        $zone = HtmlCache::of($this->site)?->apacheZone();
+        if (!$throughHtaccess || $zone === null) {
+            return self::unknown('Vor PHP läuft keine .htaccess, deshalb gibt es keine Zeitzone von Apache zu prüfen.');
+        }
+        $warning = $zone->warning($this->site->schema()->timeZone());
+        if ($warning === null) {
+            return ['ok' => true, 'zone' => $zone->zone->getName()];
+        }
+
+        return ['ok' => false, 'zone' => $zone->zone->getName(), 'offset' => $warning['offset'], 'siteZone' => $warning['siteZone'], 'message' => $warning['message']];
+    }
+
+    /** @return HostCheck */
+    private function authorization(): array
+    {
+        $arrived = $this->probe('authorization', ['Authorization' => "Bearer $this->key"])['authorization'] ?? null;
+        if (!is_bool($arrived)) {
+            return self::unknown(self::UNREACHABLE);
+        }
+
+        return $arrived
+            ? ['ok' => true]
+            : ['ok' => false, 'fallback' => 'X-Api-Key', 'message' => 'Apache gibt den Authorization-Header nicht an PHP weiter. Assistenten senden ihr Token deshalb im Header X-Api-Key.'];
+    }
+
+    /**
+     * Whether a TLS connection to OUTBOUND verifies and gets an HTTP answer, whatever its status.
+     *
+     * @return HostCheck
+     */
+    private static function outboundHttps(): array
+    {
+        $url = (parse_url(TestHooks::outboundUrl() ?? self::OUTBOUND) ?: []) + ['host' => '', 'port' => 443, 'path' => '/'];
+        $socket = @stream_socket_client("ssl://{$url['host']}:{$url['port']}", $errorCode, $error, self::TIMEOUT, STREAM_CLIENT_CONNECT, stream_context_create(['ssl' => ['peer_name' => $url['host']]]));
+        $answered = false;
+        if ($socket !== false) {
+            stream_set_timeout($socket, self::TIMEOUT);
+            fwrite($socket, "HEAD {$url['path']} HTTP/1.0\r\nHost: {$url['host']}\r\nUser-Agent: Leporello\r\n\r\n");
+            $answered = preg_match('~\AHTTP/1\.[01] \d{3}\b~', (string) fgets($socket)) === 1;
+            fclose($socket);
+        }
+
+        return self::check($answered, [], 'Ausgehende HTTPS-Verbindungen schlagen fehl. Claude und ChatGPT können sich nicht per OAuth anmelden; persönliche Tokens funktionieren weiter.');
+    }
+
+    /**
+     * @param array<string, string> $headers
+     * @return array<string, mixed>|null what PHP answered the probe, or null when PHP did not answer it
+     */
+    private function probe(string $name, array $headers = []): ?array
+    {
+        $response = $this->get(self::PROBES . $name, ['X-Leporello-Probe' => $this->key] + $headers);
+
+        return $response === null ? null : self::answer($response);
+    }
+
+    /**
+     * @param array{int, string} $response
+     * @return array<string, mixed>|null
+     */
+    private static function answer(array $response): ?array
+    {
+        $answer = $response[0] === 200 ? json_decode($response[1], true) : null;
+        if (!is_array($answer)) {
+            return null;
+        }
+
+        /** @var array<string, mixed> $answer answerProbe() answers with a JSON object */
+        return $answer;
+    }
+
+    /**
+     * A GET to this server's own address. Over TLS the certificate is not checked: the address
+     * came from the server, and the request carries nothing but this run's key.
+     *
+     * @param array<string, string> $headers
+     * @return array{int, string}|null the status and body, or null without an answer
+     */
+    private function get(string $path, array $headers = []): ?array
+    {
+        $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+        $socket = @stream_socket_client($this->server, $errorCode, $error, self::TIMEOUT, STREAM_CLIENT_CONNECT, $context);
+        if ($socket === false) {
+            return null;
+        }
+        stream_set_timeout($socket, self::TIMEOUT);
+        $request = "GET $path HTTP/1.0\r\nHost: $this->host\r\n";
+        foreach ($headers as $name => $value) {
+            $request .= "$name: $value\r\n";
+        }
+        fwrite($socket, "$request\r\n");
+        $response = stream_get_contents($socket);
+        fclose($socket);
+        if (!is_string($response) || preg_match('~\AHTTP/1\.[01] (\d{3})[^\r\n]*\r\n.*?\r\n\r\n(.*)\z~s', $response, $match) !== 1) {
+            return null;
+        }
+
+        return [(int) $match[1], $match[2]];
+    }
+
+    /**
+     * @param array<string, mixed> $facts
+     * @return HostCheck
+     */
+    private static function check(bool $ok, array $facts, string $message): array
+    {
+        return ['ok' => $ok, ...$facts, ...($ok ? [] : ['message' => $message])];
+    }
+
+    /** @return HostCheck */
+    private static function unknown(string $message): array
+    {
+        return ['ok' => null, 'message' => $message];
+    }
+
+    private static function reportFile(SiteFiles $site): string
+    {
+        return $site->storagePath('doctor/report.json');
+    }
+}

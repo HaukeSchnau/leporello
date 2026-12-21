@@ -13,6 +13,7 @@ namespace Leporello;
  * - `LEPORELLO_TEST_TRACE`: print `crash point <n> <name> <monotonic ns>` to stderr at each one.
  * - `LEPORELLO_TEST_MIGRATIONS=<folder>`: the content format steps the release ships, in place of its own.
  * - `LEPORELLO_TEST_PHPSTAN=skip`: `leporello check` reports no PHPStan problems without running PHPStan.
+ * - `LEPORELLO_TEST_OUTBOUND_URL`: the URL the doctor check's outbound HTTPS probe connects to, in place of its fixed one.
  */
 final class TestHooks
 {
@@ -33,6 +34,11 @@ final class TestHooks
     public static function time(): int
     {
         return (new \DateTimeImmutable(self::now()))->getTimestamp();
+    }
+
+    public static function outboundUrl(): ?string
+    {
+        return getenv('LEPORELLO_TEST_OUTBOUND_URL') ?: null;
     }
 
     public static function skipsPhpstan(): bool

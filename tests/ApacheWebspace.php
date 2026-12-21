@@ -18,6 +18,12 @@ trait ApacheWebspace
 {
     use FpmWebspace;
 
+    /** Directives added to the end of Apache's server config, such as a host's own quirks. */
+    private string $httpdDirectives = '';
+
+    /** @var array<string, string> added to Apache's environment only, after `$serverEnvironment` */
+    private array $httpdEnvironment = [];
+
     private function startServer(): void
     {
         $httpd = getenv('LEPORELLO_TEST_HTTPD');
@@ -28,7 +34,7 @@ trait ApacheWebspace
         $this->address = self::freeAddress();
         $run = $this->serverRun();
         file_put_contents("$run/httpd.conf", $this->httpdConf(dirname($httpd, 2), $run, $fastCgi));
-        $this->startWebServer([$httpd, '-f', "$run/httpd.conf", '-DFOREGROUND']);
+        $this->startWebServer([$httpd, '-f', "$run/httpd.conf", '-DFOREGROUND'], $this->httpdEnvironment);
     }
 
     private function httpdConf(string $root, string $run, string $fastCgi): string
@@ -66,6 +72,7 @@ trait ApacheWebspace
             <FilesMatch "\\.php\$">
                 SetHandler "proxy:fcgi://$fastCgi"
             </FilesMatch>
+            $this->httpdDirectives
 
             CONF;
     }

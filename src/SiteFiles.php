@@ -66,11 +66,17 @@ final readonly class SiteFiles
      */
     public function storage(string $name): string
     {
-        $folder = dirname($this->content) . "/storage/$name";
+        $folder = $this->storagePath($name);
         if (!is_dir($folder) && !@mkdir($folder, 0777, true) && !is_dir($folder)) {
             throw new \RuntimeException("Could not create storage/$name/.");
         }
 
         return $folder;
+    }
+
+    /** Where $name sits in `storage/`, whether it exists or not. */
+    public function storagePath(string $name): string
+    {
+        return dirname($this->content) . "/storage/$name";
     }
 }
