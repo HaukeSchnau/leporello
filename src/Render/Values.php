@@ -7,7 +7,6 @@ namespace Leporello\Render;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\ContentError;
-use Leporello\Media\Library;
 
 /**
  * One render of one Page in one language: turns stored Field values into what a template prints,
@@ -23,7 +22,6 @@ final readonly class Values
      */
     public function __construct(
         private Links $links,
-        private Library $library,
         private array $dump,
         private string $code,
         private Page $page,
@@ -57,7 +55,9 @@ final readonly class Values
             in_array($type, ['text', 'tel', 'email', 'time'], true) && ($value === null || is_string($value)) => new Text($id, $path, $value),
             $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($id, $path, $value, $this),
             $type === 'link' && ($value === null || is_string($value)) => new Url($id, $path, $this->links->href($value)),
-            $type === 'image' && ($value === null || is_string($value)) => new Image($id, $path, is_string($value) ? $this->library->get($value) : null, $this->translation),
+            $type === 'image' && ($value === null || is_string($value)) => is_string($value)
+                ? new Image($id, $path, $value, $this->links->media($value), $this->links->picture($value))
+                : new Image($id, $path, null, null, null),
             $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $value,
             $type === 'toggle' && ($value === null || is_bool($value)) => $value === true,
             $type === 'select' && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),

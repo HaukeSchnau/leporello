@@ -52,7 +52,7 @@ final class RenderCheckTest extends TestCase
             "<?php /** @var \\Site\\HeroSection \$section */ ?>\n<h2><?= \$section->titel ?></h2>\n<p><?= \$section->untertitel->raw() ?></p>\n",
         );
 
-        [$exitCode, $stdout] = $this->leporello(['check']);
+        [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame(1, $exitCode);
         $phpstan = self::decode($stdout)['phpstan'];

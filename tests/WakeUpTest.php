@@ -56,24 +56,49 @@ final class WakeUpTest extends TestCase
         self::assertSame($at['body'], $after['body']);
     }
 
+    public function testACliPublishAfterAnUnappliedDeadlineKeepsTheWakeUpSoTheNextVisitAppliesIt(): void
+    {
+        $this->schedule(self::CHRISTMAS, self::DEADLINE, self::HOME_TITLE, 'Weihnachten: 8–12 Uhr');
+        $this->clockAt('2027-12-19T23:59:00Z');
+        $this->leporello(['due'], $this->serverEnvironment);
+        $this->get('/');
+
+        // Nobody visits at the deadline, and then another Change set goes live from the CLI.
+        $this->clockAt('2027-12-20T00:05:00Z');
+        [$exitCode, $stdout] = $this->publishByCli('cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B', [
+            ['page' => self::TERMINE, 'field' => 'title', 'before' => 'Termine', 'after' => 'Termine im Advent'],
+        ]);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertStringContainsString("RewriteCond %{TIME} <20271220000000\n", $this->read('.htaccess'));
+        $visit = $this->get('/');
+
+        self::assertSame('index.php', $this->lastServed());
+        self::assertStringContainsString('<h1 data-field="title">Weihnachten: 8–12 Uhr</h1>', $visit['body']);
+        self::assertSame([1, 2], $this->logged());
+        $this->clockAt('2027-12-20T00:05:01Z');
+        $this->get('/');
+        self::assertSame('cache/index.html', $this->lastServed(), 'Once applied, the deadline no longer holds the wake-up.');
+    }
+
     public function testTheRuleComparesAsTextAndHasNoTimeLineWithNothingPending(): void
     {
         $this->clockAt('2027-12-19T12:00:00Z');
         $this->get('/');
-        self::assertStringNotContainsString('RewriteCond %{TIME}', $this->read('.htaccess'));
+        self::assertSame([], $this->wakeUpConditions());
 
         $this->schedule(self::CHRISTMAS, self::DEADLINE, self::HOME_TITLE, 'Weihnachten: 8–12 Uhr');
         $this->leporello(['due'], $this->serverEnvironment);
         $scheduled = $this->read('.htaccess');
 
-        self::assertSame(1, substr_count($scheduled, '%{TIME} <'), $scheduled);
+        self::assertCount(1, $this->wakeUpConditions(), $scheduled);
         self::assertStringNotContainsString('-lt', $scheduled);
 
         $this->clockAt('2027-12-20T08:00:00Z');
         $this->get('/');
 
         self::assertSame([1], $this->logged());
-        self::assertStringNotContainsString('RewriteCond %{TIME}', $this->read('.htaccess'));
+        self::assertSame([], $this->wakeUpConditions());
         self::assertStringNotContainsString('-lt', $this->read('.htaccess'));
     }
 
@@ -115,7 +140,7 @@ final class WakeUpTest extends TestCase
         $pending = self::decode($this->read('content/.changes/pending/' . self::CHRISTMAS . '.json'));
         self::assertSame('conflicted', $pending['status']);
         self::assertSame([['page' => self::HOME, 'field' => 'title', 'now' => self::HOME_TITLE]], $pending['conflicts']);
-        self::assertStringNotContainsString('RewriteCond %{TIME}', $this->read('.htaccess'));
+        self::assertSame([], $this->wakeUpConditions());
         $this->get('/');
         self::assertSame('cache/index.html', $this->lastServed());
     }
@@ -233,7 +258,7 @@ final class WakeUpTest extends TestCase
         self::assertSame('index.php', $this->lastServed());
         self::assertStringContainsString('<h1 data-field="title">Events</h1>', $at['body']);
         self::assertStringNotContainsString('Angebot', $at['body']);
-        self::assertStringNotContainsString('RewriteCond %{TIME}', $this->read('.htaccess'));
+        self::assertSame([], $this->wakeUpConditions());
         $this->clockAt('2027-12-19T23:00:01Z');
         self::assertSame($at['body'], $this->get('/en/events/')['body']);
         self::assertSame('cache/en/events/index.html', $this->lastServed());
@@ -273,7 +298,7 @@ final class WakeUpTest extends TestCase
         $this->createFirstAdmin('anna@backstube-moewe.test', 'Sauerteig seit 1987');
         $anna = $this->logIn('anna@backstube-moewe.test', 'Sauerteig seit 1987');
         $this->get('/termine/');
-        self::assertStringNotContainsString('RewriteCond %{TIME}', $this->read('.htaccess'));
+        self::assertSame([], $this->wakeUpConditions());
 
         $autosave = $this->request('PUT', '/panel/api/pages/' . self::TERMINE . '/change-set', $anna, (string) json_encode(['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Termine im Advent']]]));
         self::assertSame(200, $autosave['status'], $autosave['body']);

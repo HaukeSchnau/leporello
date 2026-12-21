@@ -44,7 +44,7 @@ trait Webspace
         file_put_contents("$release/vendor/autoload.php", sprintf("<?php\n\nreturn require %s;\n", var_export(dirname(__DIR__) . '/vendor/autoload.php', true)));
         copy(dirname(__DIR__) . '/webspace/index.php', "$this->site/index.php");
         foreach (['pointers', 'cache', 'media'] as $folder) {
-            mkdir("$this->site/$folder");
+            is_dir("$this->site/$folder") || mkdir("$this->site/$folder");
         }
         touch("$this->site/pointers/00000001-" . self::RELEASE);
 
@@ -53,6 +53,10 @@ trait Webspace
 
     protected function tearDown(): void
     {
+        if (!isset($this->site)) {
+            // The test skipped in its setUp before it made a Site.
+            return;
+        }
         foreach ($this->servers as $server) {
             proc_terminate($server);
             proc_close($server);
@@ -85,14 +89,28 @@ trait Webspace
         foreach (['Host' => self::HOST . ":$port", 'Content-Length' => (string) strlen($body), ...$headers] as $name => $value) {
             $request .= "$name: $value\r\n";
         }
+        $sent = hrtime(true);
         fwrite($socket, "$request\r\n$body");
         $response = stream_get_contents($socket);
+        $timedOut = stream_get_meta_data($socket)['timed_out'];
         fclose($socket);
         Assert::assertIsString($response);
 
         [$head, $responseBody] = explode("\r\n\r\n", $response, 2) + [1 => ''];
         $lines = explode("\r\n", $head);
-        Assert::assertMatchesRegularExpression('/\AHTTP\/1\.[01] \d{3}\b/', $lines[0]);
+        if (preg_match('/\AHTTP\/1\.[01] \d{3}\b/', $lines[0]) !== 1) {
+            Assert::fail(sprintf(
+                "%s %s got %d bytes after %.1f s%s: %s\n%s\n%s",
+                $method,
+                $path,
+                strlen($response),
+                (hrtime(true) - $sent) / 1e9,
+                $timedOut ? ', and the read timed out' : '',
+                var_export(substr($lines[0], 0, 200), true),
+                $this->serverStates(),
+                $this->serverLog(),
+            ));
+        }
         $responseHeaders = [];
         foreach (array_slice($lines, 1) as $line) {
             [$name, $value] = explode(':', $line, 2) + [1 => ''];
@@ -117,6 +135,28 @@ trait Webspace
         return (string) file_get_contents($this->serverLogFile());
     }
 
+    /**
+     * Whether each server process still runs, or how it ended. A dying process closes its sockets
+     * before it can be reaped, so this gives each one up to a second to finish dying.
+     */
+    private function serverStates(): string
+    {
+        $states = [];
+        foreach ($this->servers as $server) {
+            $deadline = microtime(true) + 1;
+            while (($status = proc_get_status($server))['running'] && microtime(true) < $deadline) {
+                usleep(10_000);
+            }
+            $states[] = sprintf('%s (pid %d) %s', basename(explode(' ', $status['command'])[0]), $status['pid'], match (true) {
+                $status['running'] => 'is running',
+                $status['signaled'] => "was killed by signal {$status['termsig']}",
+                default => "exited with {$status['exitcode']}",
+            });
+        }
+
+        return implode("\n", $states);
+    }
+
     private function serverLogFile(): string
     {
         return "$this->site.server.log";
@@ -127,6 +167,24 @@ trait Webspace
         $this->address = self::freeAddress();
         $log = $this->serverLogFile();
         $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $log);
+        $this->awaitServer();
+    }
+
+    /**
+     * Stops the server and serves the Site from a fresh one, with $env added to its environment, as a
+     * Deploy's switch to another release does.
+     *
+     * @param array<string, string> $env
+     */
+    private function restartServer(array $env): void
+    {
+        foreach ($this->servers as $server) {
+            proc_terminate($server);
+            proc_close($server);
+        }
+        $this->servers = [];
+        $this->address = self::freeAddress();
+        $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
         $this->awaitServer();
     }
 

@@ -47,7 +47,7 @@ final class TemplateTypesTest extends TestCase
     {
         file_put_contents("$this->site/site/templates/termin.php", self::TYPOS);
 
-        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
@@ -70,7 +70,7 @@ final class TemplateTypesTest extends TestCase
         file_put_contents("$this->site/site/templates/termin.php", self::CORRECT);
         file_put_contents("$this->site/site/templates/abschnitte.php", self::CORRECT_SECTIONS);
 
-        [$exitCode, $stdout] = $this->leporello(['check']);
+        [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
 
         self::assertSame([], self::decode($stdout)['phpstan'], $stdout);
         self::assertSame(0, $exitCode);

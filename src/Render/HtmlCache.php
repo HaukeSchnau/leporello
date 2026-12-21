@@ -33,8 +33,10 @@ use Leporello\TestHooks;
  * - `cache/.release` names the release that rendered it. A Deploy brings new templates and a new
  *   layout, so the first PHP request on another release clears the whole cache.
  *
- * It also keeps the next wake-up: the earliest `publishAt` still ahead, or the earliest date
- * boundary a cached Page compared with (see Dates), whichever comes first. `.htaccess` serves the
+ * It also keeps the next wake-up: the earliest `publishAt` still pending, or the earliest date
+ * boundary ahead that a cached Page compared with (see Dates), whichever comes first. A `publishAt`
+ * that has passed stays the wake-up until `due` applies its set, so a writer other than `due`
+ * never moves the wake-up past it. `.htaccess` serves the
  * cache only until then, and `cache/.wake` holds it for PHP. `cache/.boundaries` maps each cached
  * path to its next boundary; it lives and dies with the cache, so re-rendering rebuilds it.
  * `.htaccess` writes the wake-up on Apache's wall clock, in the zone `cache/.zone` holds: what PHP
@@ -45,6 +47,9 @@ use Leporello\TestHooks;
  */
 final readonly class HtmlCache
 {
+    /** A canonical path, the only kind the cache holds. */
+    private const string CANONICAL = '~\A/(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*\z~';
+
     private string $folder;
     private AtomicFiles $files;
     private ChangeLog $log;
@@ -129,6 +134,14 @@ final readonly class HtmlCache
         $this->rerenderPassedBoundaries($now);
 
         return $this->writeWakeUp($now);
+    }
+
+    /** The HTML cached for a path, or null when there is none. */
+    public function cached(string $path): ?string
+    {
+        $html = preg_match(self::CANONICAL, $path) === 1 ? @file_get_contents("$this->folder{$path}index.html") : false;
+
+        return $html === false ? null : $html;
     }
 
     /** The zone of Apache's wall clock, as last learned. */
@@ -249,7 +262,7 @@ final readonly class HtmlCache
 
     private function storeHtml(string $path, string $html, ?int $boundary): void
     {
-        if (preg_match('~\A/(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*\z~', $path) !== 1) {
+        if (preg_match(self::CANONICAL, $path) !== 1) {
             throw new \LogicException("$path is not a canonical path.");
         }
         self::ensureFolder($this->folder . $path);
@@ -271,7 +284,7 @@ final readonly class HtmlCache
      */
     private function writeWakeUp(int $now): ?int
     {
-        $wakeUp = $this->schedule->nextAfter($now);
+        $wakeUp = $this->schedule->next();
         foreach ($this->boundaries() as $at) {
             if ($at > $now) {
                 $wakeUp = min($wakeUp ?? $at, $at);

@@ -6,6 +6,7 @@ namespace Leporello\Render;
 
 use Leporello\Content\Ids;
 use Leporello\Media\Library;
+use Leporello\Media\Picture;
 use Leporello\Schema\Link;
 
 /** Turns a stored link target into the URL a visitor follows, as it is at render time. */
@@ -43,5 +44,11 @@ final readonly class Links
     public function media(string $id): ?string
     {
         return $this->library->url($id);
+    }
+
+    /** The image as a page in the text's language shows it, or null when no image in the library has the ID. */
+    public function picture(string $id): ?Picture
+    {
+        return $this->library->picture($id, $this->lang);
     }
 }

@@ -73,8 +73,7 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $library = Library::of($this->site);
-        $values = new Values(new Links($tree, $lang, $library), $library, $dump, $this->site->code, $page, $translation, $dates);
+        $values = new Values(new Links($tree, $lang, Library::of($this->site)), $dump, $this->site->code, $page, $translation, $dates);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);

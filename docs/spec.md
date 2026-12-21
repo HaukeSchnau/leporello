@@ -423,7 +423,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - **German at the source,** English as Translations, per fu-1a6b7373 and Round 3.
 - **The stale-translation bug from the MCP spike must not ship.** When one Change set changes a source Field and its Translation together, the Translation's `source` is the hash of the source value that Change set publishes, not the old one.
 - **Translatable Fields inside list items** are addressed by item ID.
-- **`schema:diff`** lists the Translations a Schema change would make stale.
+- **`schema:diff`** compares the last build's `build/schema.json` with the current Schema, writes nothing, and exits 0 with `{orphaned, missing, stale, orphanedTranslations}`, each grouped by Schema path with the Pages it touches. A Translation goes stale when its Field's type changes, and is orphaned when its Field is removed, stops being translatable, or its language leaves `languages`. A rename shows as orphaned plus new; only a migration carries a renamed Field's Translations along. Values the new Schema merely invalidates are `check`'s job.
 - **Rules settled by ticket #11:**
   - A Translation's path names Sections and list items by ID. Rich text is translated as one whole value, so a path never reaches into an Embed.
   - A Field change in another language holds the whole `{value, source}` in `before` and `after`; `null` means no Translation. A Translation is never `{value: null}`: it is removed instead.
@@ -453,7 +453,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 
 **What applies a due Change set**, in priority order (fu-23137d5b):
 
-1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the `%{TIME}` line is left out.
+1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the wake-up's `%{TIME}` line is left out. The doctor check's fixed probe line (`%{TIME} <20000101000000` to `cache/.time-probe`) always stays.
 2. **A due check on every PHP request** (panel, form post, cache miss). It compares a stored wake-up time with the clock. It is the only trigger on nginx.
 3. **Optional:** a ping at the wake-up time from a host cron URL, `GET /_leporello/tick`. It runs only the due check and answers `{"published": n}`. It runs at most once per 10 seconds for the whole Site, and other calls get 429. Page slugs can't contain an underscore, so the path needs no reservation. Later the Fleet takes this over.
 4. **Static CDN Exports:** CI or the Fleet runs a fresh Export at the wake-up time.
@@ -523,6 +523,8 @@ From fu-305d6f34:
   2. Resize with GD first. Use Imagick when GD is missing or the image is over GD's budget, for example from the CLI or MCP, which skip the browser step. Imagick always gets the `jpeg:size` hint, applies `autoOrient()`, and runs its output through `stripImage()`.
   3. Write widths 480, 960, 1600 and 2400, never wider than the master, as JPEG q82 and WebP q80. Skip WebP when `imagetypes()` lacks it. Serve them through `<picture>` and `srcset`.
   4. Otherwise refuse with "image too large for this host, max N MP".
+- **The stored master is re-encoded:** upright, at most 3200 px, stripped, JPEG q90 (a PNG stays PNG to keep transparency), and named by the hash of its own bytes. Derived files are named `<hash>-<width>.<ext>`, and the `.htaccess` media rule allows exactly those names. The width list is capped at the master's width and includes the master's own width.
+- **Templates** render an image value with `$value->img($sizes, $alt)`, which returns a `<picture>` with WebP and fallback `srcset`s and the alt text in the page's language, or nothing when there is no file. An image Field can `->requireAlt()`; `check` and Publish enforce it.
 - **Privacy:** EXIF and GPS are always stripped.
 - **No AVIF in v1.** It costs 4 to 5 times WebP's CPU, and its files were not smaller.
 - **No resizing on visitor requests.** Anonymous on-demand resizing is the Grav DoS class.
@@ -697,9 +699,13 @@ From fu-22d1e983 and the MCP design doc.
 | `get_proposal` | read-only | Status (`proposed`, `approved`, `conflicted`, `rejected` or `live`), changes, conflicts, seq, review link, and the rejection reason. Only the caller's own Proposals, matched by person. |
 | `publish_proposal` | destructive, idempotent; **publish-enabled tokens only** | Publishes one of the token's own Proposals through the same Publish as the panel. A second call returns the same live entry. |
 
+- **Rich text over MCP is a strict Markdown subset** that reads back to the identical ProseMirror document: a backslash escapes any character, a lone `*`, `[` or `]` is an error, an empty paragraph is a line holding only `<br>`, and adjacent lists of one kind alternate markers. Documents are stored in canonical form: adjacent text nodes differ in their marks, `marks` is left out when empty and ordered bold, italic, link, an empty paragraph or heading has no `content`, and an ordered list carries `attrs` only when it starts at a number other than 1. The panel's TipTap writes the same form. `leporello richtext:from-markdown <file>` converts for agents and tests.
+- **`get_page`** answers `{id, path, url, template, status, fields[], sections[], pendingProposals[]}`. `fields` is flat: `{path, label, type, rules, value, translations?}`, where `rules` is one English sentence. `pendingProposals` lists every Assistant's open Proposals on the Page, not people's drafts. **`get_schema`** answers `{kind, name, label, description, variants, tones, schema}`, with rich text as a Markdown string.
 - **The tool names are stable across every Site.** Six tools are 7.3 KB of definitions, against 43.6 KB for 30 typed tools on the Backstube Möwe Schema.
 - **The tool list varies only by the token's publish switch.** A propose-only token that calls `publish_proposal` gets `-32602` "Unknown tool".
 - **`propose_change` takes `note`, `changes` (1 to 50), and optional `publishAt` and `revertAt`.** Each change is one of five operations: `set` (page, field, lang, value), `add_section` (page, field, type, variant, tone, fields, after), `remove_section`, `move_section` (section, after) and `create_page` (template, path, fields, translations). Templates and Section types appear as enums.
+- **How operations read:** `after` takes a Section ID, `$start` or `$end` (`add_section` defaults to `$end`; `move_section` requires it). `field` may be left out when the Page has one sections Field. A Page made by `create_page` is `listed`. A `set` whose value is already live is dropped, and a call left with nothing is an error. Removing a Section or a list item removes its Translations in the same set. Translation hashes are stamped against the German the Proposal publishes, so German and English set together leave the English current.
+- **A Proposal is a pending Change set** `{id, status: "proposed", format, author: "mcp:tk_…", createdAt, publishAt?, revertAt?, note, changes}`, checked by the same rules Publish runs. The result shows each change with its label and rich text as Markdown.
 - **The server turns operations into Field changes** and stamps `before`, source hashes and IDs. The Assistant never sends them.
 - **A list inside a Section is set as one value,** keeping item IDs.
 - **Every value is validated against the Schema.** Problems come back as one `isError` result listing every problem with its path, and nothing is written. Example:
@@ -758,15 +764,16 @@ require __DIR__ . '/releases/' . substr($p, 9) . '/bootstrap.php';
 ```php
 return [
 	'from' => 1, 'to' => 2,
-	'up'   => fn (array $page) => $rename($page, 'bildunterschrift', 'unterschrift'),
-	'down' => fn (array $page) => $rename($page, 'unterschrift', 'bildunterschrift'),
-	'upPath'   => fn (string $field) => /* rewrite a pending Change set's path */,
-	'downPath' => fn (string $field) => /* the reverse */,
+	'up'   => fn (\stdClass $page) => $rename($page, 'bildunterschrift', 'unterschrift'),
+	'down' => fn (\stdClass $page) => $rename($page, 'unterschrift', 'bildunterschrift'),
+	'upPath'   => fn (string $field, \stdClass $page) => /* rewrite a pending Change set's path */,
+	'downPath' => fn (string $field, \stdClass $page) => /* the reverse */,
 ];
 ```
 
-- **One step is one Change set** by `system:migrate`, through the normal Publish journal. Its plan is derived from current state, so it runs any number of times. Pending Change sets are rewritten to the new paths. Old log entries keep their format and are never rewritten.
-- **Until the format matches,** Publish answers `format-mismatch`, and visitors keep the exported pages. The new release also runs `migrate` itself when a request finds the format behind.
+- **Where migrations live:** the package's `migrations/NNNN-name.php`. The format a release needs is the highest `to` its migrations reach, 1 when there are none. A Page is a `\stdClass`, not an array, so `{}` and `[]` survive and untouched Pages stay byte-identical. A path rewriter also gets the Page as it was before the step, so a rename limited to one Section type can tell its Field from another type's Field of the same name.
+- **One step is one Change set** by `system:migrate`, through the normal Publish journal. Each Page at the old format gets one whole-Page `$page` change, because a Field change can't remove a key; the entry carries `migration` and `to`. Media changes in pending sets never reach the path rewriters, since `media.json` has no format. Its plan is derived from current state, so it runs any number of times. Pending Change sets are rewritten to the new paths. Old log entries keep their format and are never rewritten.
+- **Until the format matches,** Publish answers `format-mismatch` (`{result, id, needs, site, changeSet}`; the panel API answers 409), and visitors keep the exported pages. The new release also runs `migrate` itself when a request finds the format behind. That request, and the cron tick, takes the Site lock without waiting; while another process holds it, or if the migration throws, visitors get the cached page, or a 503 with `Retry-After: 5` when none is cached. A request reads whether the wake-up has passed, migrates, then runs `due`, so a set that fell due during the release change goes live at the new format instead of being skipped.
 - **Rollback:** code moves back by writing a pointer to the previous release. Across a format change, the newer release migrates Content down first, then the pointer moves back. A migration that cannot be reversed (majors only) restores the pre-deploy snapshot.
 
 ### Backups
@@ -782,13 +789,21 @@ return [
 
 Live host facts were never probed (fu-4907a2b7 was dropped). Leporello checks the host itself at install and in the panel, and degrades when a capability is missing:
 
-- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib; intl optional; GD or Imagick).
+- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib, ctype, tokenizer; intl optional; GD or Imagick).
 - `memory_limit` of at least 128 MB, and the resulting pixel budget. GD's WebP support through `imagetypes()`.
 - `flock` excludes across concurrent requests; otherwise switch to the `mkdir` lock. `link()` works and is exclusive.
 - `.htaccess` deny rules apply, and the host honours `%{TIME}`: a probe path with a past deadline must come from PHP. The check also learns Apache's zone.
 - The `Authorization` header reaches PHP behind Apache with PHP-FPM; otherwise use `X-Api-Key`.
 - Outbound HTTPS works, for the OAuth metadata fetch.
 - PDF text extraction succeeded, or which PDFs fell back to title and caption.
+
+How it runs:
+
+- **Admin-only panel routes,** no CLI command, because the command-line PHP on a shared host often has other limits and extensions than the web's. `POST /panel/api/doctor` runs it (session and CSRF), and `GET /panel/api/doctor` returns the last report, or 404 before the first run.
+- **The report** is `storage/doctor/report.json`: `{checkedAt, lock: "flock"|"mkdir", checks}`. Each check has `ok` (true, false, or null when it can't tell, such as a host where PHP can't reach itself) and a German `message` when it isn't ok.
+- **The lock mode is chosen here and saved in the report.** `SiteLock::of()` reads it for web and CLI alike; until the first run the Site uses `flock`. A switch to `mkdir` is permanent, because a later probe may have landed on the same web node.
+- **Probes** that need a second, concurrent request go to the server's own address under `/_leporello/doctor/{flock,time,authorization}` and answer only to a one-time key that lives at most 60 seconds. They run before anything takes the Site lock.
+- **Outbound HTTPS** is probed against one fixed URL, `https://claude.ai/`, with certificate verification; nothing from a request or Content can change it.
 
 ### Security baseline
 

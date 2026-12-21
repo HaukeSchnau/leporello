@@ -8,9 +8,13 @@ use Leporello\Changes\Adopt;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Drift;
 use Leporello\Changes\FieldChange;
+use Leporello\Changes\Migrate;
+use Leporello\Changes\Migrations;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Mcp\Markdown;
+use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Upload;
@@ -36,9 +40,12 @@ final class Cli
 
           build          write the Schema dump, the typed template classes and the PHPStan config to build/
           check          build, then report every problem in the Site and render every Page
+          schema:diff    what changing the Schema since the last build does to Content; writes nothing
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
           adopt          record hand edits to page.json as a Change set by sync
+          migrate [<format>]
+                         bring Content to the format this release needs, or up or down to <format>
           media:import <file>
                          add a file to the media library
           media:replace <md_id> <file>
@@ -47,6 +54,8 @@ final class Cli
                          take a file out of the media library, once nothing uses it
           media:uses [--rebuild]
                          where each media file is used, read again from every Page with --rebuild
+          richtext:from-markdown <file>
+                         the rich text document a Markdown file holds, as get_page writes it
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -67,8 +76,11 @@ final class Cli
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site),
                 $arguments === ['check'] => self::check($site),
+                $arguments === ['schema:diff'] => self::schemaDiff($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
+                $arguments === ['migrate'] => self::migrate($site, null),
+                count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -76,6 +88,7 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'media:import' => self::importMedia($site, $arguments[1]),
                 count($arguments) === 3 && $arguments[0] === 'media:replace' => self::replaceMedia($site, self::mediaId($arguments[1]), $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'media:delete' => self::deleteMedia($site, self::mediaId($arguments[1])),
+                count($arguments) === 2 && $arguments[0] === 'richtext:from-markdown' => self::fromMarkdown($arguments[1]),
                 in_array($arguments, [['media:uses'], ['media:uses', '--rebuild']], true) => self::mediaUses($site, $arguments === ['media:uses', '--rebuild']),
                 default => throw new UsageError(),
             };
@@ -140,10 +153,10 @@ final class Cli
             return [1, $problems];
         }
         self::build($site);
-        [$content, $stale] = (new Check($site->content, $schema))();
+        [$content, $stale] = (new Check($site->content, $schema, Library::of($site)))();
         [$media, $mediaStale] = Library::of($site)->check($schema);
         $problems += [
-            'phpstan' => TemplateAnalysis::run($site->code),
+            'phpstan' => TestHooks::skipsPhpstan() ? [] : TemplateAnalysis::run($site->code),
             'content' => [...$content, ...$media],
         ];
         $stale = [...$stale, ...$mediaStale];
@@ -166,6 +179,32 @@ final class Cli
 
         // A Stale translation is work to do, not a problem, so it leaves the exit code alone.
         return [$exitCode, $problems + ['stale' => $stale]];
+    }
+
+    /**
+     * Compares the Schema with the dump of the last build, which is the Schema Content was written
+     * against, and reads Content without writing anything, the build included.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function schemaDiff(SiteFiles $site): array
+    {
+        $schema = $site->schema();
+        $problems = $schema->problems();
+        if ($problems !== []) {
+            return [1, ['schema' => $problems]];
+        }
+        $built = @file_get_contents("$site->code/build/schema.json");
+        if ($built === false) {
+            throw new SchemaError('build/schema.json is missing. schema:diff compares the Schema with the one of the last leporello build: build before you change the Schema.');
+        }
+        $old = json_decode($built, true, flags: JSON_THROW_ON_ERROR);
+        $new = json_decode(Json::encode($schema->toDump()), true, flags: JSON_THROW_ON_ERROR);
+        if (!is_array($old) || !is_array($new)) {
+            throw new SchemaError('build/schema.json is not a Schema dump. Build it again from the Schema Content was written against.');
+        }
+
+        return [0, SchemaDiff::of($old, $new, $site->content, dirname($site->content) . '/media')];
     }
 
     /** @return array{int, array<string, mixed>} */
@@ -194,11 +233,30 @@ final class Cli
     }
 
     /** @return array{int, array<string, mixed>} */
+    private static function fromMarkdown(string $file): array
+    {
+        $markdown = is_file($file) ? file_get_contents($file) : false;
+        if ($markdown === false) {
+            throw new UsageError("Could not read $file.");
+        }
+
+        return [0, ['doc' => Markdown::toDocument($markdown)]];
+    }
+
+    /** @return array{int, array<string, mixed>} */
     private static function publish(SiteFiles $site, string $id): array
     {
         $answer = Publish::of($site, $site->schema())($id);
 
         return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function migrate(SiteFiles $site, ?int $target): array
+    {
+        $schema = $site->schema();
+
+        return [0, (new Migrate($site->content, Publish::of($site, $schema), Migrations::shipped()))($target)];
     }
 
     /** @return array{int, array<string, mixed>} */
@@ -219,10 +277,10 @@ final class Cli
     private static function importMedia(SiteFiles $site, string $file): array
     {
         $bytes = self::upload($file);
-        $version = Upload::check($bytes, basename($file));
+        [$version, $files] = ImagePipeline::files($bytes, Upload::check($bytes, basename($file)), basename($file));
         $publish = Publish::of($site, $site->schema());
         $id = Ids::new('md');
-        Library::of($site)->store($id, $version, $bytes);
+        Library::of($site)->store($id, $files);
         $record = MediaFile::new(ChangeSet::siteFormat("$site->content/.changes"), $id, $version)->decoded();
 
         return self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id);
@@ -232,18 +290,19 @@ final class Cli
     private static function replaceMedia(SiteFiles $site, string $id, string $file): array
     {
         $bytes = self::upload($file);
-        $version = Upload::check($bytes, basename($file));
+        $upload = Upload::check($bytes, basename($file));
         $library = Library::of($site);
         $current = $library->get($id)?->file() ?? throw new ContentError("No media file has the ID $id.");
-        if ($current['name'] === $version['name']) {
-            throw new ContentError(basename($file) . " is already the current version of $id.");
-        }
-        // Refused before its bytes are stored, as Publish would refuse the change.
-        $problem = MediaFile::replacementProblem($current, $version);
+        // Refused before anything is decoded or stored, as Publish would refuse the change.
+        $problem = MediaFile::replacementProblem($current, $upload);
         if ($problem !== null) {
             throw new ContentError(basename($file) . " $problem.");
         }
-        $library->store($id, $version, $bytes);
+        [$version, $files] = ImagePipeline::files($bytes, $upload, basename($file));
+        if ($current['name'] === $version['name']) {
+            throw new ContentError(basename($file) . " is already the current version of $id.");
+        }
+        $library->store($id, $files);
         $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
 
         return self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id);

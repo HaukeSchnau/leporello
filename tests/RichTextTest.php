@@ -179,7 +179,7 @@ final class RichTextTest extends TestCase
     {
         $bytes = (string) file_get_contents(__DIR__ . "/fixtures/media/$fixture");
         $name = substr(hash('sha256', $bytes), 0, 16) . '.' . pathinfo($fixture, PATHINFO_EXTENSION);
-        mkdir("$this->site/media/$id");
+        is_dir("$this->site/media/$id") || mkdir("$this->site/media/$id");
         file_put_contents("$this->site/media/$id/$name", $bytes);
         $file = ['name' => $name, 'type' => $file['type'], 'size' => strlen($bytes)] + $file;
         $record = ['format' => 1, 'id' => $id, 'file' => $file, 'fields' => ['title' => null, 'alt' => null, 'caption' => null, 'credit' => null]];

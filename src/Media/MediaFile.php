@@ -125,12 +125,6 @@ final readonly class MediaFile
         return $this->file;
     }
 
-    /** The URL of the current version. */
-    public function url(): string
-    {
-        return "/media/$this->id/{$this->file['name']}";
-    }
-
     /** @param Version $file */
     public function withFile(array $file): self
     {

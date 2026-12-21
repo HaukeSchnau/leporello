@@ -34,10 +34,12 @@ final class MediaTest extends TestCase
         self::assertMatchesRegularExpression('/\Amd_[0-9A-HJKMNP-TV-Z]{26}\z/', $id);
         self::assertSame([$id], $this->folders('media'));
 
-        $bytes = (string) file_get_contents(self::FIXTURES . '/foto.jpg');
+        // The master is the upload made upright and stripped of metadata (ImageTest), named by its bytes.
+        $master = $this->files("media/$id")[2] ?? '';
+        $bytes = $this->read("media/$id/$master");
         $name = substr(hash('sha256', $bytes), 0, 16) . '.jpg';
-        self::assertSame([$name, 'media.json'], $this->files("media/$id"));
-        self::assertSame($bytes, $this->read("media/$id/$name"), 'The bytes are stored as they came.');
+        $stem = substr($name, 0, 16);
+        self::assertSame(["$stem-12.jpg", "$stem-12.webp", $name, 'media.json'], $this->files("media/$id"));
         $record = [
             'format' => 1,
             'id' => $id,
@@ -153,8 +155,8 @@ final class MediaTest extends TestCase
         self::assertFileDoesNotExist("$this->site/media/$id/media.json");
         $entry = self::decode($this->read('content/.changes/log/0000/00000004.json'));
         self::assertSame([['page' => $id, 'field' => '$media', 'before' => json_decode($record, true), 'after' => null]], $entry['changes']);
-        $name = substr(hash('sha256', $this->fixture('foto.jpg')), 0, 16) . '.jpg';
-        self::assertSame($this->fixture('foto.jpg'), $this->read("media/$id/$name"), 'The bytes stay until history is pruned.');
+        $name = self::string(self::at(json_decode($record, true), 'file', 'name'));
+        self::assertFileExists("$this->site/media/$id/$name", 'The bytes stay until history is pruned.');
     }
 
     public function testAReferenceInRichTextOrATranslationAlsoBlocksTheDelete(): void
@@ -195,22 +197,22 @@ final class MediaTest extends TestCase
     public function testReplacingAFileKeepsItsIdAndTheOldBytes(): void
     {
         $id = $this->import('foto.jpg');
-        $old = substr(hash('sha256', $this->fixture('foto.jpg')), 0, 16) . '.jpg';
-        $new = substr(hash('sha256', $this->fixture('foto-neu.jpg')), 0, 16) . '.jpg';
         $before = self::decode($this->read("media/$id/media.json"));
+        $old = self::string(self::at($before, 'file', 'name'));
+        $oldFiles = $this->files("media/$id");
+        $oldBytes = $this->read("media/$id/$old");
 
         [$exitCode, $stdout] = $this->leporello(['media:replace', $id, self::FIXTURES . '/foto-neu.jpg']);
 
         self::assertSame(0, $exitCode, $stdout);
         self::assertSame(['live', 2, $id], [self::decode($stdout)['result'], self::decode($stdout)['seq'], self::decode($stdout)['media']]);
         self::assertSame([$id], $this->folders('media'));
-        $names = [$new, $old];
-        sort($names);
-        self::assertSame([...$names, 'media.json'], $this->files("media/$id"));
-        self::assertSame($this->fixture('foto.jpg'), $this->read("media/$id/$old"));
-        self::assertSame($this->fixture('foto-neu.jpg'), $this->read("media/$id/$new"));
         $after = self::decode($this->read("media/$id/media.json"));
-        self::assertSame($new, self::at($after, 'file', 'name'));
+        $new = self::string(self::at($after, 'file', 'name'));
+        self::assertNotSame($old, $new);
+        self::assertSame([], array_values(array_diff($oldFiles, $this->files("media/$id"))), 'The old version keeps its files.');
+        self::assertSame($oldBytes, $this->read("media/$id/$old"));
+        self::assertSame(substr(hash('sha256', $this->read("media/$id/$new")), 0, 16) . '.jpg', $new);
         self::assertSame(self::at($before, 'fields'), self::at($after, 'fields'));
         $entry = self::decode($this->read('content/.changes/log/0000/00000002.json'));
         self::assertSame([['page' => $id, 'field' => '$file', 'before' => $before['file'], 'after' => $after['file']]], $entry['changes']);
@@ -324,6 +326,105 @@ final class MediaTest extends TestCase
         self::assertSame($current, self::at(self::decode($this->read("media/$id/media.json")), 'translations', 'en', 'alt'));
     }
 
+    public function testCheckFlagsEveryReferenceToAMediaIdWithNoFile(): void
+    {
+        $gone = 'md_01JFQB0000000000000000G0NE';
+        $kurs = $this->read('content/termine/brotbackkurs/page.json');
+        $doc = ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [
+            ['type' => 'text', 'text' => 'Preisliste', 'marks' => [['type' => 'link', 'attrs' => ['href' => "$gone#page=2"]]]],
+        ]]]];
+        $edited = self::decode($kurs);
+        self::assertIsArray($edited['fields']);
+        $edited['fields']['bild'] = $gone;
+        $edited['fields']['teaser'] = $doc;
+        file_put_contents("$this->site/content/termine/brotbackkurs/page.json", json_encode($edited, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        $message = "references $gone, which is not in the media library";
+        self::assertSame([
+            ['file' => 'content/termine/brotbackkurs/page.json', 'page' => self::KURS, 'field' => 'teaser', 'message' => $message],
+            ['file' => 'content/termine/brotbackkurs/page.json', 'page' => self::KURS, 'field' => 'bild', 'message' => $message],
+        ], self::decode($stdout)['content']);
+    }
+
+    public function testCheckReportsAHandEditToMediaJsonAsDriftAndAdoptRecordsIt(): void
+    {
+        $id = $this->import('foto.jpg');
+        $this->publish(self::FIRST, [['page' => $id, 'field' => 'alt', 'lang' => 'de', 'before' => null, 'after' => 'Hände kneten Teig']]);
+        $logged = self::decode($this->read("media/$id/media.json"));
+        $edited = $logged;
+        self::assertIsArray($edited['fields']);
+        $edited['fields']['alt'] = 'Von Hand geändert';
+        $edited['fields']['credit'] = 'Anna';
+        file_put_contents("$this->site/media/$id/media.json", json_encode($edited, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        $at = ['path' => "media/$id/media.json", 'page' => $id];
+        self::assertSame([
+            $at + ['field' => 'alt', 'lang' => 'de', 'now' => 'Von Hand geändert', 'after' => 'Hände kneten Teig', 'seq' => 2, 'id' => self::FIRST],
+            $at + ['field' => 'credit', 'lang' => 'de', 'now' => 'Anna', 'after' => null, 'seq' => 1, 'id' => self::at(self::decode($this->read('content/.changes/log/0000/00000001.json')), 'id')],
+        ], self::decode($stdout)['drift']);
+
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(['live', 3], [self::decode($stdout)['result'], self::decode($stdout)['seq']]);
+        $entry = self::decode($this->read('content/.changes/log/0000/00000003.json'));
+        self::assertSame([
+            ['page' => $id, 'field' => 'alt', 'lang' => 'de', 'before' => 'Hände kneten Teig', 'after' => 'Von Hand geändert'],
+            ['page' => $id, 'field' => 'credit', 'lang' => 'de', 'before' => null, 'after' => 'Anna'],
+        ], $entry['changes']);
+        $this->assertCheckIsClean();
+    }
+
+    public function testAHandDeletedOrRestoredRecordIsDriftOfTheWholeFile(): void
+    {
+        $id = $this->import('foto.jpg');
+        $record = self::decode($this->read("media/$id/media.json"));
+        $import = self::string(self::at(self::decode($this->read('content/.changes/log/0000/00000001.json')), 'id'));
+        unlink("$this->site/media/$id/media.json");
+
+        [, $stdout] = $this->leporello(['check']);
+
+        self::assertSame([['path' => "media/$id/media.json", 'page' => $id, 'field' => '$media', 'lang' => null, 'now' => null, 'after' => $record, 'seq' => 1, 'id' => $import]], self::decode($stdout)['drift']);
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+        self::assertSame(0, $exitCode, $stdout);
+        $this->assertCheckIsClean();
+
+        file_put_contents("$this->site/media/$id/media.json", json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        [, $stdout] = $this->leporello(['check']);
+        self::assertSame('$media', self::at(self::decode($stdout), 'drift', 0, 'field'));
+        self::assertSame([null, $record], [self::at(self::decode($stdout), 'drift', 0, 'after'), self::at(self::decode($stdout), 'drift', 0, 'now')]);
+    }
+
+    public function testAnImageFieldThatRequiresAltTextRefusesAFileWithoutIt(): void
+    {
+        $schema = "$this->site/site/schema.php";
+        file_put_contents($schema, str_replace("Image::make('bild', 'Bild')->required(),", "Image::make('bild', 'Bild')->required()->requireAlt(),", (string) file_get_contents($schema)));
+        $this->assertCheckIsClean();
+        $id = $this->import('foto.jpg');
+
+        [$exitCode, $stdout] = $this->publishAnswer(self::FIRST, [['page' => self::KURS, 'field' => 'bild', 'lang' => 'de', 'before' => self::OLD_IMAGE, 'after' => $id]]);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([['page' => self::KURS, 'field' => 'bild', 'message' => "$id has no alt text, which this Field requires"]], self::decode($stdout)['problems']);
+
+        $this->publish(self::SECOND, [['page' => $id, 'field' => 'alt', 'lang' => 'de', 'before' => null, 'after' => 'Hände kneten Teig']]);
+        [$exitCode, $stdout] = $this->leporello(['publish', self::FIRST]);
+        self::assertSame(0, $exitCode, $stdout);
+        $this->assertCheckIsClean();
+
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B', [['page' => $id, 'field' => 'alt', 'lang' => 'de', 'before' => 'Hände kneten Teig', 'after' => null]]);
+        [$exitCode, $stdout] = $this->leporello(['check']);
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([['file' => 'content/termine/brotbackkurs/page.json', 'page' => self::KURS, 'field' => 'bild', 'message' => "$id has no alt text, which this Field requires"]], self::decode($stdout)['content']);
+        self::assertTrue(self::at(self::decode($this->read('build/schema.json')), 'templates', 'termin', 'fields', 4, 'requireAlt'));
+    }
+
     /** @return iterable<string, array{string, ?string, mixed, string}> */
     public static function invalidMetadataChanges(): iterable
     {
@@ -399,6 +500,17 @@ final class MediaTest extends TestCase
 
     /**
      * @param list<array<string, mixed>> $changes
+     * @return array{int, string, string}
+     */
+    private function publishAnswer(string $id, array $changes): array
+    {
+        $this->writePending($id, $changes);
+
+        return $this->leporello(['publish', $id]);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $changes
      * @param array<string, string> $extra
      */
     private function writePending(string $id, array $changes, array $extra = []): void
@@ -433,10 +545,12 @@ final class MediaTest extends TestCase
         return substr(hash('sha256', json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), 0, 16);
     }
 
-    /** @return list<string> the folders in $folder under the Site, sorted; none when it is missing */
+    /** @return list<string> the folders in $folder under the Site that the fixture does not have, sorted; none when it is missing */
     private function folders(string $folder): array
     {
-        return array_values(array_filter($this->files($folder), fn (string $entry) => is_dir("$this->site/$folder/$entry")));
+        $fixture = @scandir(__DIR__ . "/fixtures/site/$folder") ?: [];
+
+        return array_values(array_filter(array_diff($this->files($folder), $fixture), fn (string $entry) => is_dir("$this->site/$folder/$entry")));
     }
 
     /** @return list<string> */

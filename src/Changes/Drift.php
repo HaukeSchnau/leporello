@@ -8,16 +8,23 @@ use Leporello\AtomicFiles;
 use Leporello\Content\FieldPath;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Media\Library;
+use Leporello\Media\MediaFile;
 
 /**
- * Hand edits to `page.json`: every Field path whose current value differs from what the log says it
- * holds. That is the `after` of the newest log entry that touched the path, carried forward through
- * later changes inside it, and a whole Page from `$page` carries every later Field change and
- * Translation. A later change that replaces a path, such as removing its Section, ends what the log
+ * Hand edits to `page.json` and `media.json`: every Field path whose current value differs from what
+ * the log says it holds. That is the `after` of the newest log entry that touched the path, carried
+ * forward through later changes inside it, and a whole Page from `$page` carries every later Field
+ * change and Translation. A later change that replaces a path, such as removing its Section, ends what the log
  * says about it. A path no log entry touched has nothing to differ from.
  *
- * @phpstan-type Finding array{path: ?string, page: string, field: string, lang: string, now: mixed, after: mixed, seq: int, id: string}
+ * A media file's record is replayed whole from the `$media` change that added it, so each of its
+ * Fields, Translations and its `$file` is known from then on. A record deleted or restored by hand
+ * differs as a whole, under `$media`. `$media` and `$file` carry no language, as their changes do.
+ *
+ * @phpstan-type Finding array{path: ?string, page: string, field: string, lang: ?string, now: mixed, after: mixed, seq: int, id: string}
  * What the log says about one path: seq, Change set ID, lang, the change, its Field path (none for
  * `$page` and `$path`), and the value the path holds.
  * @phpstan-type Expected array{int, string, string, FieldChange, ?FieldPath, mixed}
@@ -26,6 +33,7 @@ final readonly class Drift
 {
     private Pages $pages;
     private ChangeLog $log;
+    private Library $library;
 
     /** @param string $content the Site's `content/` folder */
     public function __construct(private string $content, private string $sourceLanguage)
@@ -33,6 +41,7 @@ final readonly class Drift
         $files = new AtomicFiles("$content/.changes/tmp");
         $this->pages = new Pages($content, $files);
         $this->log = new ChangeLog("$content/.changes/log", $files);
+        $this->library = new Library(dirname($content) . '/media', $files);
     }
 
     /** @return list<Finding> in the order the log first touched each Field path, since it last replaced it */
@@ -41,6 +50,7 @@ final readonly class Drift
         /** @var array<string, Expected> $expected */
         $expected = [];
         foreach ($this->log->entries() as [$seq, $id, $changes]) {
+            $changes = array_values(array_filter($changes, static fn (FieldChange $change): bool => !MediaChanges::addresses($change)));
             foreach ($changes as $change) {
                 if ($change->lang !== null && $change->translates($this->sourceLanguage)) {
                     // A Translation is one value under its path, apart from the source Fields around it.
@@ -49,6 +59,14 @@ final readonly class Drift
                 }
                 if ($change->field !== '$page' && $change->field !== '$path') {
                     continue;
+                }
+                if ($change->field === '$page') {
+                    // A whole Page replaces everything the log said about its Fields and Translations.
+                    foreach (array_keys($expected) as $key) {
+                        if (str_starts_with($key, "$change->page\0") && !str_ends_with($key, "\0\$path")) {
+                            unset($expected[$key]);
+                        }
+                    }
                 }
                 if ($change->field === '$path' && is_string($change->before) && is_string($change->after)) {
                     $expected = self::carryChildren($expected, $change->before, $change->after, $seq, $id);
@@ -105,7 +123,84 @@ final readonly class Drift
             }
         }
 
+        return [...$drift, ...$this->media()];
+    }
+
+    /** @return list<Finding> by file in the order the log added them, then `$file`, each Field and each Translation */
+    private function media(): array
+    {
+        /** @var array<string, array{?MediaFile, array<string, array{int, string}>}> $files each file's record as the log leaves it, and the seq and Change set that last set each part */
+        $files = [];
+        foreach ($this->log->entries() as [$seq, $id, $changes]) {
+            foreach (array_filter($changes, MediaChanges::addresses(...)) as $change) {
+                if ($change->field === '$media') {
+                    $files[$change->page] = [$change->after === null ? null : MediaFile::fromDecoded($change->after, "$change->page \$media"), ['$media' => [$seq, $id]]];
+                    continue;
+                }
+                [$record, $set] = $files[$change->page] ?? [null, []];
+                if ($record === null) {
+                    continue;
+                }
+                $lang = $change->translates($this->sourceLanguage) ? $change->lang : null;
+                $record = match (true) {
+                    $change->field === '$file' => $record->withFile(MediaFile::version($change->after, "$change->page \$file")),
+                    $lang !== null => $record->withTranslation($lang, $change->field, $change->after),
+                    default => $record->withField($change->field, $change->after),
+                };
+                $set[self::part($change->field, $lang)] = [$seq, $id];
+                $files[$change->page] = [$record, $set];
+            }
+        }
+
+        $drift = [];
+        foreach ($files as $media => [$expected, $set]) {
+            try {
+                $now = $this->library->get($media);
+            } catch (ContentError) {
+                // `check` lists the broken record among the Content problems.
+                continue;
+            }
+            // Every part the log has not set since the file was added was set by its `$media` change.
+            $finding = static function (string $field, ?string $lang, string $part, mixed $now, mixed $after) use ($media, $set): array {
+                [$seq, $id] = $set[$part] ?? $set['$media'];
+
+                return ['path' => "media/$media/media.json", 'page' => $media, 'field' => $field, 'lang' => $lang, 'now' => $now, 'after' => $after, 'seq' => $seq, 'id' => $id];
+            };
+            if ($expected === null || $now === null) {
+                if ($expected !== $now) {
+                    $drift[] = $finding('$media', null, '$media', $now?->decoded(), $expected?->decoded());
+                }
+                continue;
+            }
+            if (!Json::equal((object) $now->file(), (object) $expected->file())) {
+                $drift[] = $finding('$file', null, '$file', (object) $now->file(), (object) $expected->file());
+            }
+            foreach (array_unique([...array_keys(MediaFile::fields()), ...array_keys($now->storedFields())]) as $field) {
+                if (!Json::equal($now->field($field), $expected->field($field))) {
+                    $drift[] = $finding($field, $this->sourceLanguage, $field, $now->field($field), $expected->field($field));
+                }
+            }
+            foreach (array_unique([...array_keys($now->translations()), ...array_keys($expected->translations())]) as $lang) {
+                $fields = [];
+                foreach ([$now, $expected] as $record) {
+                    $byField = $record->translations()[$lang] ?? null;
+                    array_push($fields, ...array_map('strval', array_keys($byField instanceof \stdClass ? get_object_vars($byField) : [])));
+                }
+                foreach (array_unique($fields) as $field) {
+                    if (!Json::equal($now->translation($lang, $field), $expected->translation($lang, $field))) {
+                        $drift[] = $finding($field, $lang, self::part($field, $lang), $now->translation($lang, $field), $expected->translation($lang, $field));
+                    }
+                }
+            }
+        }
+
         return $drift;
+    }
+
+    /** Which part of a media file's record a change sets: `$file`, a Field, or a Field's Translation. */
+    private static function part(string $field, ?string $lang): string
+    {
+        return $lang === null ? $field : "$lang\0$field";
     }
 
     /** The whole Page a `$page` change left, as a later Field change leaves it. */

@@ -11,6 +11,9 @@ namespace Leporello;
  * - `LEPORELLO_TEST_NOW`: the time every write records, such as `appliedAt`.
  * - `LEPORELLO_TEST_CRASH_AT=<n>`: the process kills itself with SIGKILL at the n-th crash point it passes.
  * - `LEPORELLO_TEST_TRACE`: print `crash point <n> <name> <monotonic ns>` to stderr at each one.
+ * - `LEPORELLO_TEST_MIGRATIONS=<folder>`: the content format steps the release ships, in place of its own.
+ * - `LEPORELLO_TEST_PHPSTAN=skip`: `leporello check` reports no PHPStan problems without running PHPStan.
+ * - `LEPORELLO_TEST_OUTBOUND_URL`: the URL the doctor check's outbound HTTPS probe connects to, in place of its fixed one.
  */
 final class TestHooks
 {
@@ -21,10 +24,26 @@ final class TestHooks
         return getenv('LEPORELLO_TEST_NOW') ?: gmdate('Y-m-d\TH:i:s\Z');
     }
 
+    /** The folder of content format steps a test release ships, if a test set one. */
+    public static function migrations(): ?string
+    {
+        return getenv('LEPORELLO_TEST_MIGRATIONS') ?: null;
+    }
+
     /** now() as a Unix time. */
     public static function time(): int
     {
         return (new \DateTimeImmutable(self::now()))->getTimestamp();
+    }
+
+    public static function outboundUrl(): ?string
+    {
+        return getenv('LEPORELLO_TEST_OUTBOUND_URL') ?: null;
+    }
+
+    public static function skipsPhpstan(): bool
+    {
+        return getenv('LEPORELLO_TEST_PHPSTAN') === 'skip';
     }
 
     /** A moment where a crash leaves the files in a state that recovery must handle. */

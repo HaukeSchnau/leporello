@@ -19,7 +19,9 @@ final class SectionRenderTest extends TestCase
     private const string HER = 'se_01JFQA0HER0000000000000000';
     private const string ZTS = 'se_01JFQA0ZTS0000000000000000';
     private const string TXT = 'se_01JFQA0TXT0000000000000000';
+    /** The hero's image, in the fixture's media library with the alt text "Ein Laib Brot". */
     private const string IMAGE = 'md_01JFQB00000000000000000000';
+    private const string MASTER = '/media/' . self::IMAGE . '/06d0819da0373ed5.jpg';
     private const string FIRST = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
 
     public function testAPageWithThreeSectionsRendersThemInTheirOrderEachMarkedWithTypeVariantAndTone(): void
@@ -86,13 +88,31 @@ final class SectionRenderTest extends TestCase
         self::assertStringContainsString('<h2 data-field="inhalt/' . self::HER . '/titel">Brot vom Hafen</h2>', $this->get('/backstube/')['body']);
     }
 
-    public function testAnImageShowsItsUrlItsAltTextInThePagesLanguageAndItsSize(): void
+    public function testASectionsImageRendersAsAPictureWithItsAltTextInThePagesLanguage(): void
     {
-        $url = $this->plantImage('Brot im Ofen', 'Bread in the oven');
-        $this->publish([[self::PAGE, '$slug', 'en', null, self::translation('bakery', 'backstube')]]);
+        $this->publish([
+            [self::PAGE, '$slug', 'en', null, self::translation('bakery', 'backstube')],
+            [self::IMAGE, 'alt', 'en', null, self::translation('A loaf of bread', 'Ein Laib Brot')],
+        ]);
+        $picture = static fn (string $alt): string => '<picture><img src="' . self::MASTER . "\" width=\"12\" height=\"8\" alt=\"$alt\"></picture>";
 
-        self::assertStringContainsString("<img src=\"$url\" alt=\"Brot im Ofen\" width=\"12\" height=\"8\">", $this->get('/backstube/')['body']);
-        self::assertStringContainsString("<img src=\"$url\" alt=\"Bread in the oven\" width=\"12\" height=\"8\">", $this->get('/en/bakery/')['body']);
+        self::assertStringContainsString($picture('Ein Laib Brot'), $this->get('/backstube/')['body']);
+        self::assertStringContainsString($picture('A loaf of bread'), $this->get('/en/bakery/')['body']);
+    }
+
+    public function testATemplateMayWriteItsOwnImageMarkupFromTheUrlAltTextAndSize(): void
+    {
+        file_put_contents($this->release() . '/site/sections/hero.php', <<<'PHP'
+            <?php /** @var \Site\HeroSection $section */ ?>
+            <img src="<?= $section->bild ?>" alt="<?= $section->bild->alt() ?>" width="<?= $section->bild->width() ?>" height="<?= $section->bild->height() ?>">
+            PHP);
+        $this->publish([
+            [self::PAGE, '$slug', 'en', null, self::translation('bakery', 'backstube')],
+            [self::IMAGE, 'alt', 'en', null, self::translation('A loaf of bread', 'Ein Laib Brot')],
+        ]);
+
+        self::assertStringContainsString('<img src="' . self::MASTER . '" alt="Ein Laib Brot" width="12" height="8">', $this->get('/backstube/')['body']);
+        self::assertStringContainsString('<img src="' . self::MASTER . '" alt="A loaf of bread" width="12" height="8">', $this->get('/en/bakery/')['body']);
     }
 
     public function testFieldsOfEveryCoreTypeRenderAsTheirValues(): void
@@ -127,28 +147,6 @@ final class SectionRenderTest extends TestCase
         preg_match_all('~<section[^>]*>~', $html, $tags);
 
         return $tags[0];
-    }
-
-    /**
-     * The hero's image in the media library, as an import and two alt text edits leave it.
-     *
-     * @return string the URL of the file
-     */
-    private function plantImage(string $alt, string $english): string
-    {
-        $bytes = (string) file_get_contents(__DIR__ . '/fixtures/media/foto.jpg');
-        $name = substr(hash('sha256', $bytes), 0, 16) . '.jpg';
-        mkdir("$this->site/media/" . self::IMAGE);
-        file_put_contents("$this->site/media/" . self::IMAGE . "/$name", $bytes);
-        file_put_contents("$this->site/media/" . self::IMAGE . '/media.json', json_encode([
-            'format' => 1,
-            'id' => self::IMAGE,
-            'file' => ['name' => $name, 'type' => 'image/jpeg', 'size' => strlen($bytes), 'width' => 12, 'height' => 8],
-            'fields' => ['title' => null, 'alt' => $alt, 'caption' => null, 'credit' => null],
-            'translations' => ['en' => ['alt' => self::translation($english, $alt)]],
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
-
-        return '/media/' . self::IMAGE . "/$name";
     }
 
     /** @return array{value: mixed, source: string} */

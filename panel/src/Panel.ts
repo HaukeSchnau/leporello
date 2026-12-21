@@ -17,13 +17,15 @@ export const authAtom = Atom.make<Auth>({ kind: "checking" }).pipe(Atom.keepAliv
 const enter = (session: Api.Session) =>
   Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(Effect.map(([dump, pages]) => ({ kind: "in", session, dump, pages }) as const))
 
-const settle = async (registry: AtomRegistry.AtomRegistry, effect: Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Refused | Api.Offline>) => {
+const settle = async (registry: AtomRegistry.AtomRegistry, effect: Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Invalid | Api.Refused | Api.Offline>) => {
   const result = await Effect.runPromise(Effect.result(effect))
   if (Result.isSuccess(result)) return registry.set(authAtom, result.success)
   switch (result.failure._tag) {
     case "Api.Unauthorized":
     case "Api.Refused":
       return registry.set(authAtom, { kind: "out", message: result.failure.message })
+    case "Api.Invalid":
+      return registry.set(authAtom, { kind: "out", message: "Der Server hat die Anmeldung nicht angenommen." })
     case "Api.Stale":
     case "Api.Offline":
       return registry.set(authAtom, { kind: "out", message: "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal." })

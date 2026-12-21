@@ -11,6 +11,7 @@ use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
+use Leporello\Doctor;
 use Leporello\Json;
 use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
@@ -88,6 +89,8 @@ final readonly class PanelApi
             ['POST', 'logout'] => $write($this->logOut(...)),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
             ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
+            ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
+            ['POST', 'doctor'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request)))),
             ['GET', 'pages'] => $read($this->pages(...)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
@@ -109,6 +112,23 @@ final readonly class PanelApi
         $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->schema()->timeZone());
 
         return $warning === null ? [] : [$warning];
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function doctorReport(): array
+    {
+        $report = Doctor::report($this->site);
+
+        return $report === null ? self::json(404, ['error' => 'Der Doctor-Check ist noch nicht gelaufen.']) : self::json(200, $report);
+    }
+
+    /**
+     * @param \Closure(): array{int, string, array<string, string>} $then
+     * @return array{int, string, array<string, string>}
+     */
+    private static function asAdmin(Account $account, \Closure $then): array
+    {
+        return $account->role === 'admin' ? $then() : self::json(403, ['error' => 'Das dürfen nur Admins.']);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -282,6 +302,7 @@ final readonly class PanelApi
             'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
             'conflicted' => self::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert.'] + $answer),
             'invalid' => self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.'] + $answer),
+            'format-mismatch' => self::json(409, ['error' => 'Leporello wurde inzwischen aktualisiert. Bitte lade die Seite neu.'] + $answer),
             'missing' => self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']),
         };
     }

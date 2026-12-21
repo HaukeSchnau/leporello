@@ -39,6 +39,7 @@ use Leporello\TestHooks;
  *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
  *     |array{result: 'stale', id: string, rev: ?int}
+ *     |array{result: 'format-mismatch', id: string, needs: int, site: int, changeSet: int}
  * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string, uses?: list<Use>}
  */
 final readonly class Publish
@@ -72,7 +73,7 @@ final readonly class Publish
     /** The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has an HTML cache. */
     public static function of(SiteFiles $site, Site $schema): self
     {
-        return new self($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
+        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site));
     }
 
     /**
@@ -114,12 +115,13 @@ final readonly class Publish
      * The wake-up, the cron tick and `leporello due` call this.
      *
      * @return array{applied: list<Answer>, nextWakeUp: ?string} what each Publish answered, and the
-     *     next wake-up in UTC: the earliest `publishAt` still ahead, or on a webspace the earliest
-     *     date boundary of a cached Page if that comes first
+     *     next wake-up in UTC: the earliest `publishAt` still pending, which has passed when a set
+     *     could not go live, or on a webspace the earliest date boundary of a cached Page if that
+     *     comes first
      */
     public function due(): array
     {
-        [[$applied, $now], $wakeUp] = $this->held(function (): array {
+        [$applied, $wakeUp] = $this->held(function (): array {
             $now = TestHooks::time();
             $applied = [];
             $tried = [];
@@ -132,9 +134,9 @@ final readonly class Publish
                 }
             } while ($next !== false);
 
-            return [$applied, $now];
+            return $applied;
         });
-        $wakeUp = $this->cache === null ? $this->schedule->nextAfter($now) : $wakeUp;
+        $wakeUp = $this->cache === null ? $this->schedule->next() : $wakeUp;
 
         return ['applied' => $applied, 'nextWakeUp' => $wakeUp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $wakeUp)];
     }
@@ -154,6 +156,39 @@ final readonly class Publish
     }
 
     /**
+     * The same as hold(), unless another process holds the Site lock: then it runs nothing.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return ?array{T} what $work returned, or null when the lock was taken
+     */
+    public function holdIfFree(\Closure $work): ?array
+    {
+        $held = $this->lock->holdIfFree($this->underLock($work));
+
+        return $held === null ? null : [$held[0][0]];
+    }
+
+    /**
+     * Writes a Change set that needs no checks to the log and applies it: a content format step,
+     * which Migrate plans under the lock it holds through hold().
+     *
+     * @return int its seq
+     */
+    public function goLive(ChangeSet $changeSet): int
+    {
+        $this->files->replace("$this->changes/pending/$changeSet->id.json", $changeSet->toJson());
+        TestHooks::crashPoint('planned');
+        $seq = $this->log->head() + 1;
+        if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, TestHooks::now()))) {
+            throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
+        }
+        $this->finish($changeSet);
+
+        return $seq;
+    }
+
+    /**
      * hold(), which also gives the next wake-up that the cache refresh wrote, or null without a cache.
      *
      * @template T
@@ -162,13 +197,25 @@ final readonly class Publish
      */
     private function held(\Closure $work): array
     {
-        return $this->lock->hold(function () use ($work): array {
+        return $this->lock->hold($this->underLock($work));
+    }
+
+    /**
+     * What runs under the lock: finish the head, run $work, then refresh the cache once.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return \Closure(): array{T, ?int}
+     */
+    private function underLock(\Closure $work): \Closure
+    {
+        return function () use ($work): array {
             $this->files->deleteOldTemps();
             $this->recover();
             $result = $work();
 
             return [$result, $this->cache?->refresh()];
-        });
+        };
     }
 
     /**
@@ -208,6 +255,12 @@ final readonly class Publish
         }
         if ($rev !== null && $changeSet->rev !== $rev) {
             return ['result' => 'stale', 'id' => $id, 'rev' => $changeSet->rev];
+        }
+        // Paths written at another format may point at Fields that no longer exist, or not yet.
+        $needs = Migrations::shipped()->format();
+        $site = ChangeSet::siteFormat($this->changes);
+        if ($site !== $needs || $changeSet->format !== $needs) {
+            return ['result' => 'format-mismatch', 'id' => $id, 'needs' => $needs, 'site' => $site, 'changeSet' => $changeSet->format];
         }
 
         $mediaChanges = array_values(array_filter($changeSet->changes, MediaChanges::addresses(...)));
@@ -273,7 +326,12 @@ final readonly class Publish
     /** Steps 7 to 9 for a Change set that is live. Safe to repeat. */
     private function finish(ChangeSet $live): void
     {
-        $this->apply($live->changes);
+        $to = $live->migratesTo();
+        if ($to === null) {
+            $this->apply($live->changes);
+        } else {
+            Migrations::shipped()->step($live->format, $to)->finish($live, $this->pages, $this->files, $this->changes);
+        }
         TestHooks::crashPoint('applied');
         $revert = $live->scheduledRevert(TestHooks::now());
         if ($revert !== null && !is_file("$this->changes/pending/$revert->id.json") && $this->log->seqOf($revert->id) === null) {

@@ -17,12 +17,18 @@ const run = promisify(execFile)
 export const EMAIL = "anna@backstube-moewe.test"
 export const PASSWORD = "Sauerteig seit 1987"
 export const KURS = "pg_01JFQ9BR0T0000000000000000"
+export const ABLAUF = ["it_01JFQ9AB1A0000000000000001", "it_01JFQ9AB1A0000000000000002"] as const
+export const ARTIKEL = "pg_01JFQ9NEWS0000000000000000"
 
 export interface Site {
   /** The Site's origin. Chromium treats localhost as secure, so it keeps the Secure session cookie over plain HTTP. */
   readonly url: string
   readonly root: string
   readonly read: (path: string) => Promise<string>
+  /** What `leporello check` reports about the Content, as the CLI prints it. */
+  readonly check: () => Promise<unknown>
+  /** The rich text document `leporello richtext:from-markdown` makes from `markdown`, as the CLI prints it. */
+  readonly fromMarkdown: (markdown: string) => Promise<string>
 }
 
 const freePort = () =>
@@ -39,12 +45,48 @@ const leporello = async (root: string, args: ReadonlyArray<string>, env: Record<
   (await run(php, [join(repo, "bin/leporello"), ...args], { cwd: root, env: { ...process.env, ...env } })).stdout
 
 const SetupSecret = Schema.fromJsonString(Schema.Struct({ setupSecret: Schema.String }))
+const CheckOutput = Schema.fromJsonString(Schema.Struct({ content: Schema.Unknown }))
+const FromMarkdown = Schema.fromJsonString(Schema.Struct({ doc: Schema.Unknown }))
+
+// The fixture's Termin Template holds no list, so the panel's Site gives it one, and the Kurs Page two items.
+const withList = async (root: string) => {
+  const schema = join(root, "site/schema.php")
+  await writeFile(
+    schema,
+    (await readFile(schema, "utf8"))
+      .replace("->hosts('backstube-moewe.test')", "->hosts('backstube-moewe.test', 'localhost')")
+      .replace(
+        "Email::make('email', 'E-Mail'),",
+        "Email::make('email', 'E-Mail'),\n            Items::make('ablauf', 'Ablauf')->fields(Time::make('zeit', 'Uhrzeit')->required(), Text::make('schritt', 'Schritt')->required()),",
+      ),
+  )
+  const kurs = join(root, "content/termine/brotbackkurs/page.json")
+  const page = JSON.parse(await readFile(kurs, "utf8"))
+  page.fields.ablauf = [
+    { id: ABLAUF[0], fields: { zeit: "10:00", schritt: "Sauerteig ansetzen" } },
+    { id: ABLAUF[1], fields: { zeit: "12:00", schritt: "Brote formen" } },
+  ]
+  await writeFile(kurs, `${JSON.stringify(page, null, 4)}\n`)
+}
+
+// An article whose rich text allows every node, mark and Embed of the fixture Schema.
+const withArticle = async (root: string) => {
+  await mkdir(join(root, "content/aktuelles"))
+  const page = {
+    format: 1,
+    id: ARTIKEL,
+    template: "artikel",
+    status: "listed",
+    fields: { title: "Neu in der Backstube", text: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Ab Montag frisch." }] }] } },
+  }
+  await writeFile(join(root, "content/aktuelles/page.json"), `${JSON.stringify(page, null, 4)}\n`)
+}
 
 const layOut = async () => {
   const root = await mkdtemp(join(tmpdir(), "leporello-panel-"))
   await cp(join(repo, "tests/fixtures/site"), root, { recursive: true })
-  const schema = join(root, "site/schema.php")
-  await writeFile(schema, (await readFile(schema, "utf8")).replace("->hosts('backstube-moewe.test')", "->hosts('backstube-moewe.test', 'localhost')"))
+  await withList(root)
+  await withArticle(root)
   // A Deploy uploads the release with what `leporello build` wrote.
   await leporello(root, ["build"])
   const release = join(root, "releases/test")
@@ -54,7 +96,7 @@ const layOut = async () => {
   await cp(join(repo, "webspace/bootstrap.php"), join(release, "bootstrap.php"))
   await writeFile(join(release, "vendor/autoload.php"), `<?php\n\nreturn require ${JSON.stringify(join(repo, "vendor/autoload.php"))};\n`)
   await cp(join(repo, "webspace/index.php"), join(root, "index.php"))
-  for (const folder of ["pointers", "cache", "media"]) await mkdir(join(root, folder))
+  for (const folder of ["pointers", "cache", "media"]) await mkdir(join(root, folder), { recursive: true })
   await writeFile(join(root, "pointers/00000001-test"), "")
 
   const { setupSecret } = Schema.decodeUnknownSync(SetupSecret)(await leporello(root, ["setup:secret"]))
@@ -83,7 +125,17 @@ export const test = base.extend<{ site: Site }>({
     const root = await layOut()
     const { server, port } = await serve(root)
     try {
-      await use({ url: `http://localhost:${port}`, root, read: (path) => readFile(join(root, path), "utf8") })
+      await use({
+        url: `http://localhost:${port}`,
+        root,
+        read: (path) => readFile(join(root, path), "utf8"),
+        check: async () => Schema.decodeUnknownSync(CheckOutput)(await leporello(root, ["check"])).content,
+        fromMarkdown: async (markdown) => {
+          const file = join(root, "richtext.md")
+          await writeFile(file, markdown)
+          return JSON.stringify(Schema.decodeUnknownSync(FromMarkdown)(await leporello(root, ["richtext:from-markdown", file])).doc)
+        },
+      })
     } finally {
       server.kill()
       await rm(root, { recursive: true, force: true })

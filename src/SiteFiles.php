@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Media\Library;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 
@@ -55,7 +56,7 @@ final readonly class SiteFiles
             throw new SchemaError('site/schema.php must return a Leporello\Schema\Site.');
         }
 
-        return $schema;
+        return $schema->withLibrary(Library::of($this));
     }
 
     /**
@@ -65,11 +66,17 @@ final readonly class SiteFiles
      */
     public function storage(string $name): string
     {
-        $folder = dirname($this->content) . "/storage/$name";
+        $folder = $this->storagePath($name);
         if (!is_dir($folder) && !@mkdir($folder, 0777, true) && !is_dir($folder)) {
             throw new \RuntimeException("Could not create storage/$name/.");
         }
 
         return $folder;
+    }
+
+    /** Where $name sits in `storage/`, whether it exists or not. */
+    public function storagePath(string $name): string
+    {
+        return dirname($this->content) . "/storage/$name";
     }
 }

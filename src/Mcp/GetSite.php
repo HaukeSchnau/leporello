@@ -9,6 +9,8 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
+use Leporello\Media\Library;
+use Leporello\Media\Uses;
 use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
 use Leporello\Users\AssistantToken;
@@ -32,33 +34,33 @@ final readonly class GetSite implements Tool
         $string = ['type' => 'string'];
         $nullableString = ['anyOf' => [$string, ['type' => 'null']]];
         $count = ['type' => 'integer', 'minimum' => 0];
-        $named = self::object(['name' => $string, 'label' => $string]);
-        $fields = ['type' => 'array', 'items' => self::object(['name' => $string, 'label' => $string, 'type' => $string, 'required' => ['type' => 'boolean'], 'translatable' => ['type' => 'boolean']])];
+        $named = JsonSchema::object(['name' => $string, 'label' => $string]);
+        $fields = ['type' => 'array', 'items' => JsonSchema::object(['name' => $string, 'label' => $string, 'type' => $string, 'required' => ['type' => 'boolean'], 'translatable' => ['type' => 'boolean']])];
 
         return [
             'name' => 'get_site',
             'title' => 'Website overview',
             'description' => 'Start here. Lists every page with its id, path, URL, template, title and how many of its translations are current, stale (the source text changed since) or missing; '
-                . 'the page templates and section types with their fields, variants and tones; the images; and your open proposals. '
+                . 'the page templates and section types with their fields, variants and tones; every image in the media library with its id (an image field takes it as its value), alt text and the pages that use it; and your open proposals. '
                 . 'Large sites come in parts: while the result has nextCursor, call again with it as cursor.',
             'inputSchema' => [
                 'type' => 'object',
                 'properties' => ['cursor' => ['type' => 'string', 'description' => 'nextCursor from the previous get_site']],
                 'additionalProperties' => false,
             ],
-            'outputSchema' => self::object([
-                'site' => self::object(['url' => $string, 'sourceLanguage' => $string, 'languages' => ['type' => 'array', 'items' => $string]]),
-                'pages' => ['type' => 'array', 'items' => self::object([
+            'outputSchema' => JsonSchema::object([
+                'site' => JsonSchema::object(['url' => $string, 'sourceLanguage' => $string, 'languages' => ['type' => 'array', 'items' => $string]]),
+                'pages' => ['type' => 'array', 'items' => JsonSchema::object([
                     'id' => $string,
                     'path' => $string,
                     'url' => $nullableString,
                     'template' => $string,
                     'status' => $string,
                     'title' => $nullableString,
-                    'translations' => ['type' => 'object', 'additionalProperties' => self::object(['current' => $count, 'stale' => $count, 'missing' => $count])],
+                    'translations' => ['type' => 'object', 'additionalProperties' => JsonSchema::object(['current' => $count, 'stale' => $count, 'missing' => $count])],
                 ])],
-                'templates' => ['type' => 'array', 'items' => self::object(['name' => $string, 'label' => $string, 'fields' => $fields])],
-                'sectionTypes' => ['type' => 'array', 'items' => self::object([
+                'templates' => ['type' => 'array', 'items' => JsonSchema::object(['name' => $string, 'label' => $string, 'fields' => $fields])],
+                'sectionTypes' => ['type' => 'array', 'items' => JsonSchema::object([
                     'name' => $string,
                     'label' => $string,
                     'description' => $nullableString,
@@ -66,8 +68,18 @@ final readonly class GetSite implements Tool
                     'tones' => ['type' => 'array', 'items' => $named],
                     'fields' => $fields,
                 ])],
-                'images' => ['type' => 'array', 'items' => ['type' => 'object']],
-                'openProposals' => ['type' => 'array', 'items' => self::object([
+                'images' => ['type' => 'array', 'items' => JsonSchema::object([
+                    'id' => $string,
+                    'url' => $string,
+                    'width' => $count,
+                    'height' => $count,
+                    'title' => $nullableString,
+                    'alt' => $nullableString,
+                    'caption' => $nullableString,
+                    'credit' => $nullableString,
+                    'usedOn' => ['type' => 'array', 'items' => $string],
+                ])],
+                'openProposals' => ['type' => 'array', 'items' => JsonSchema::object([
                     'id' => $string,
                     'status' => ['type' => 'string', 'enum' => self::OPEN],
                     'note' => $nullableString,
@@ -131,11 +143,55 @@ final readonly class GetSite implements Tool
             'pages' => $listed,
             'templates' => self::templates($dump),
             'sectionTypes' => self::sectionTypes($dump),
-            // The media library (#22) lists its images here.
-            'images' => [],
+            'images' => $this->images($pages, $tree->origin),
             'openProposals' => $this->openProposals($caller, $tree->origin, $schema->sourceLanguage()),
             ...($next < count($paths) ? ['nextCursor' => base64_encode("pages:$next")] : []),
         ];
+    }
+
+    /**
+     * Every image in the library with its metadata in the source language, and the Pages that use it.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function images(Pages $pages, string $origin): array
+    {
+        $byPage = [];
+        foreach (array_keys($pages->paths()) as $id) {
+            try {
+                $byPage[$id] = Uses::inPage($pages->get($id));
+            } catch (ContentError) {
+                continue;
+            }
+        }
+        $uses = Uses::merged($byPage);
+        $library = Library::of($this->site);
+        $images = [];
+        foreach ($library->ids() as $id) {
+            try {
+                $file = $library->get($id);
+            } catch (ContentError) {
+                continue;
+            }
+            $version = $file?->file();
+            if ($file === null || !isset($version['width'], $version['height'])) {
+                continue;
+            }
+            $text = static fn (string $field): ?string => is_string($file->field($field)) ? $file->field($field) : null;
+            $images[] = [
+                'id' => $id,
+                'url' => "$origin/media/$id/{$version['name']}",
+                'width' => $version['width'],
+                'height' => $version['height'],
+                'title' => $text('title'),
+                'alt' => $text('alt'),
+                'caption' => $text('caption'),
+                'credit' => $text('credit'),
+                'usedOn' => array_values(array_unique(array_column($uses[$id] ?? [], 'page'))),
+            ];
+        }
+
+        return $images;
     }
 
     /**
@@ -242,17 +298,5 @@ final readonly class GetSite implements Tool
         }
 
         return (int) $match[1];
-    }
-
-    /**
-     * A JSON Schema object that requires every property but the optional ones, and allows no other.
-     *
-     * @param array<string, mixed> $properties
-     * @param list<string> $optional
-     * @return array<string, mixed>
-     */
-    private static function object(array $properties, array $optional = []): array
-    {
-        return ['type' => 'object', 'properties' => $properties, 'required' => array_values(array_diff(array_keys($properties), $optional)), 'additionalProperties' => false];
     }
 }

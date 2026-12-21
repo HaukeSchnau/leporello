@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
+use Leporello\Media\Library;
+
 /**
  * The root of a Site's Schema, returned by its `site/schema.php`.
  *
@@ -48,6 +50,8 @@ final class Site
 
     /** @var list<Template> */
     private array $templates = [];
+
+    private ?Library $library = null;
 
     private function __construct() {}
 
@@ -121,6 +125,22 @@ final class Site
         $this->templates = array_values($templates);
 
         return $this;
+    }
+
+    /**
+     * The media library that Field values point into, which a Field such as an image needing alt
+     * text checks. Leporello sets it when it loads the Schema; a Site's `schema.php` does not.
+     */
+    public function withLibrary(Library $library): self
+    {
+        $this->library = $library;
+
+        return $this;
+    }
+
+    public function library(): ?Library
+    {
+        return $this->library;
     }
 
     public function template(string $name): ?Template
