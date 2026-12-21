@@ -14,8 +14,11 @@ use Leporello\TestHooks;
 /** Renders the Page at a URL path, in the language the path is in, through its Template. */
 final readonly class Renderer
 {
-    /** @param ?UrlTree $tree the Pages to render in place of the live ones, for a preview link */
-    public function __construct(private SiteFiles $site, private ?UrlTree $tree = null) {}
+    /**
+     * @param ?UrlTree $tree the Pages to render in place of the live ones, for a preview link
+     * @param ?Library $library the media library to show in place of the live one, for a preview
+     */
+    public function __construct(private SiteFiles $site, private ?UrlTree $tree = null, private ?Library $library = null) {}
 
     /**
      * The Page's HTML, or null when no public Page sits at the canonical $path.
@@ -90,7 +93,7 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $values = new Values(new Links($tree, $lang, Library::of($this->site)), $dump, $schema, $this->site->code, $page, $translation, $dates, $tagged);
+        $values = new Values(new Links($tree, $lang, $this->library ?? Library::of($this->site)), $dump, $schema, $this->site->code, $page, $translation, $dates, $tagged);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);

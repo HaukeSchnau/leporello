@@ -176,11 +176,12 @@ trait Webspace
 
     /**
      * Stops the server and serves the Site from a fresh one, with $env added to its environment, as a
-     * Deploy's switch to another release does.
+     * Deploy's switch to another release does, and with $php's options, such as a host's memory_limit.
      *
      * @param array<string, string> $env
+     * @param list<string> $php
      */
-    private function restartServer(array $env): void
+    private function restartServer(array $env, array $php = []): void
     {
         foreach ($this->servers as $server) {
             proc_terminate($server);
@@ -189,7 +190,7 @@ trait Webspace
         $this->servers = [];
         $this->serverEnv = $env;
         $this->address = self::freeAddress();
-        $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
+        $this->spawn([PHP_BINARY, ...$php, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
         $this->awaitServer();
     }
 

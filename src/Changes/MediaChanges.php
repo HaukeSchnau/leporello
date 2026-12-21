@@ -67,6 +67,48 @@ final readonly class MediaChanges
     }
 
     /**
+     * The value a change addresses in the library now, and whether its file is there to hold it: a
+     * `$media` change compares the whole record, which is null for a file that is not.
+     *
+     * @return array{bool, mixed}
+     */
+    public function now(FieldChange $change): array
+    {
+        if ($change->field === '$media') {
+            return [true, $this->library->decoded($change->page)];
+        }
+        $file = $this->library->get($change->page);
+
+        return $file === null ? [false, null] : [true, $this->value($file, $change)];
+    }
+
+    /**
+     * The library as the changes leave it, in memory: each file they touch with its record after
+     * them, or gone. A file whose changes cannot apply stays as it is.
+     *
+     * @param list<FieldChange> $changes the whole Change set
+     */
+    public function library(array $changes): Library
+    {
+        $records = [];
+        foreach ($this->byFile(array_values(array_filter($changes, self::addresses(...)))) as $id => $fileChanges) {
+            $whole = $fileChanges['$media'] ?? null;
+            try {
+                $now = $this->library->get($id);
+                $records[$id] = match (true) {
+                    $whole !== null => $whole->after === null ? null : MediaFile::fromDecoded($whole->after, "$id \$media"),
+                    $now === null => null,
+                    default => $this->applied($now, $fileChanges),
+                };
+            } catch (ContentError) {
+                continue;
+            }
+        }
+
+        return $this->library->with($records);
+    }
+
+    /**
      * Every `before` against the library.
      *
      * @param list<FieldChange> $changes only those on media files

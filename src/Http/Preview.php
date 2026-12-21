@@ -57,10 +57,11 @@ final readonly class Preview
         [$link, $set] = $found;
         $schema = $site->schema();
         $live = UrlState::pagesIn($site->content, $schema->translationLanguages());
-        $tree = UrlTree::of($site, Publish::of($site, $schema)->previewAll($live, $set->changes));
+        $publish = Publish::of($site, $schema);
+        $tree = UrlTree::of($site, $publish->previewAll($live, $set->changes));
         $page = $set->changes[0]->page ?? null;
 
-        return new self($link, new Renderer($site, $tree), $page === null ? null : $tree->href($page, $schema->sourceLanguage()));
+        return new self($link, new Renderer($site, $tree, $publish->media()->library($set->changes)), $page === null ? null : $tree->href($page, $schema->sourceLanguage()));
     }
 
     /**

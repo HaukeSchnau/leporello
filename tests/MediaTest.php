@@ -401,6 +401,17 @@ final class MediaTest extends TestCase
         self::assertSame([null, $record], [self::at(self::decode($stdout), 'drift', 0, 'after'), self::at(self::decode($stdout), 'drift', 0, 'now')]);
     }
 
+    public function testPublishRefusesAReferenceToAFileTheLibraryDoesNotHold(): void
+    {
+        $missing = 'md_01JFQZ00000000000000000000';
+
+        [$exitCode, $stdout] = $this->publishAnswer(self::FIRST, [['page' => self::KURS, 'field' => 'bild', 'lang' => 'de', 'before' => self::OLD_IMAGE, 'after' => $missing]]);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([['page' => self::KURS, 'field' => 'bild', 'message' => "references $missing, which is not in the media library", 'code' => 'missingMedia']], self::decode($stdout)['problems']);
+        self::assertSame(self::OLD_IMAGE, self::at(self::decode($this->read('content/termine/brotbackkurs/page.json')), 'fields', 'bild'));
+    }
+
     public function testAnImageFieldThatRequiresAltTextRefusesAFileWithoutIt(): void
     {
         $schema = "$this->site/site/schema.php";
@@ -418,7 +429,17 @@ final class MediaTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         $this->assertCheckIsClean();
 
-        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B', [['page' => $id, 'field' => 'alt', 'lang' => 'de', 'before' => 'Hände kneten Teig', 'after' => null]]);
+        // Emptying the alt text the Field requires is refused at the file's alt, with the places that require it.
+        [$exitCode, $stdout] = $this->publishAnswer('cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B', [['page' => $id, 'field' => 'alt', 'lang' => 'de', 'before' => 'Hände kneten Teig', 'after' => null]]);
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([['page' => $id, 'field' => 'alt', 'message' => 'is required where a Page shows this file', 'code' => 'altRequired', 'uses' => [['page' => self::KURS, 'field' => 'bild']]]], self::decode($stdout)['problems']);
+        $this->assertCheckIsClean();
+
+        // A hand edit still gets past Publish, and check reports it at the Page.
+        $record = self::decode($this->read("media/$id/media.json"));
+        self::assertIsArray($record['fields']);
+        $record['fields']['alt'] = null;
+        file_put_contents("$this->site/media/$id/media.json", json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
         [$exitCode, $stdout] = $this->leporello(['check']);
         self::assertSame(1, $exitCode, $stdout);
         self::assertSame([['file' => 'content/termine/brotbackkurs/page.json', 'page' => self::KURS, 'field' => 'bild', 'message' => "$id has no alt text, which this Field requires"]], self::decode($stdout)['content']);

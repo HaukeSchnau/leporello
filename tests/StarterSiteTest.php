@@ -54,7 +54,7 @@ final class StarterSiteTest extends TestCase
         }
     }
 
-    public function testRemovingTheHerosAltTextFailsCheckWithItsPath(): void
+    public function testRemovingTheHerosAltTextIsRefusedAndAHandEditFailsCheckWithItsPath(): void
     {
         $fields = self::decode($this->read('media/' . self::LAIBE . '/media.json'))['fields'];
         self::assertIsArray($fields);
@@ -69,8 +69,20 @@ final class StarterSiteTest extends TestCase
             JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         ));
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);
-        self::assertSame(0, $exitCode, $stdout);
 
+        // Publish refuses, naming each place that requires the alt text: a Section, and an item of a Section's list.
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([['page' => self::LAIBE, 'field' => 'alt', 'message' => 'is required where 3 places show this file', 'code' => 'altRequired', 'uses' => [
+            ['page' => self::KURS, 'field' => 'inhalt/' . self::KURS_BILD . '/bild'],
+            ['page' => self::HOME, 'field' => 'inhalt/' . self::HERO . '/bild'],
+            ['page' => self::TERMINE, 'field' => 'inhalt/' . self::TERMINE_REIHE . '/bilder/' . self::TERMINE_LAIBE . '/bild'],
+        ]]], self::decode($stdout)['problems']);
+
+        // A hand edit gets past Publish, and check names every place.
+        $record = self::decode($this->read('media/' . self::LAIBE . '/media.json'));
+        self::assertIsArray($record['fields']);
+        $record['fields']['alt'] = null;
+        file_put_contents("$this->site/media/" . self::LAIBE . '/media.json', json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
         [$exitCode, $stdout] = $this->leporello(['check']);
 
         self::assertSame(1, $exitCode, $stdout);

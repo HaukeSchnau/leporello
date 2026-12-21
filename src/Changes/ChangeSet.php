@@ -385,21 +385,25 @@ final readonly class ChangeSet
      * keeping theirs drops the change, keeping mine takes the live value as its new `before`. A change
      * whose `before` then equals its `after` drops out too.
      *
-     * @param list<array{field: string, lang?: string, now: mixed}> $moved
-     * @param list<array{field: string, lang: ?string, keep: 'theirs'|'mine'}> $resolutions
-     * @return array{self, list<array{field: string, lang?: string, now: mixed}>} the set, and the moved changes no resolution names
+     * A move or a resolution names its `page` when it is not the record the set edits, such as a file
+     * that a Page's set deletes with it.
+     *
+     * @param list<array{page?: string, field: string, lang?: string, now: mixed}> $moved
+     * @param list<array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine'}> $resolutions
+     * @return array{self, list<array{page?: string, field: string, lang?: string, now: mixed}>} the set, and the moved changes no resolution names
      */
     public function resolved(array $moved, array $resolutions, string $sourceLanguage): array
     {
-        $key = static fn (string $field, ?string $lang): string => ($lang ?? $sourceLanguage) . " $field";
+        $record = $this->changes[0]->page ?? null;
+        $key = static fn (?string $page, string $field, ?string $lang): string => ($page ?? $record) . ' ' . ($lang ?? $sourceLanguage) . " $field";
         $keep = [];
         foreach ($resolutions as $resolution) {
-            $keep[$key($resolution['field'], $resolution['lang'])] = $resolution['keep'];
+            $keep[$key($resolution['page'] ?? null, $resolution['field'], $resolution['lang'])] = $resolution['keep'];
         }
         $now = [];
         $unresolved = [];
         foreach ($moved as $change) {
-            $at = $key($change['field'], $change['lang'] ?? null);
+            $at = $key($change['page'] ?? null, $change['field'], $change['lang'] ?? null);
             if (isset($keep[$at])) {
                 $now[$at] = $change['now'];
             } else {
@@ -408,7 +412,7 @@ final readonly class ChangeSet
         }
         $changes = [];
         foreach ($this->changes as $change) {
-            $at = $key($change->field, $change->lang);
+            $at = $key($change->page, $change->field, $change->lang);
             if (!array_key_exists($at, $now)) {
                 $changes[] = $change;
             } elseif ($keep[$at] === 'mine' && !Json::equal($now[$at], $change->after)) {
@@ -420,13 +424,13 @@ final readonly class ChangeSet
     }
 
     /**
-     * Whether this is $author's editing Change set for the Page $page: one being edited, or one a
-     * Publish from the panel found conflicted. A scheduled set that turned conflicted is not, and
-     * neither is a revert.
+     * Whether this is $author's editing Change set for the record $record, a Page or a media file: one
+     * being edited, or one a Publish from the panel found conflicted. A scheduled set that turned
+     * conflicted is not, and neither is a revert.
      */
-    public function isEditingOf(string $author, string $page): bool
+    public function isEditingOf(string $author, string $record): bool
     {
-        return $this->author === $author && $this->isDraft() && !isset($this->meta['reverts']) && $this->touchesOnly($page);
+        return $this->author === $author && $this->isDraft() && !isset($this->meta['reverts']) && $this->edits($record);
     }
 
     /** Whether this is $author's revert of the Change set $reverts that is still pending: one that conflicted. */
@@ -445,10 +449,15 @@ final readonly class ChangeSet
             && ($this->status === 'editing' || ($this->status === 'conflicted' && !isset($this->meta['publishAt'])));
     }
 
-    /** Whether every change of this set is on the Page $page. */
-    public function touchesOnly(string $page): bool
+    /**
+     * Whether this set edits the record $record, a Page or a media file: its first change is on it,
+     * and every other is on it or on a media file, such as a file deleted together with the Page that
+     * alone used it.
+     */
+    public function edits(string $record): bool
     {
-        return $this->changes !== [] && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $page) === [];
+        return ($this->changes[0]->page ?? null) === $record
+            && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $record && !MediaChanges::addresses($change)) === [];
     }
 
     /** When an editing set was last saved, or created when it never was since. */
