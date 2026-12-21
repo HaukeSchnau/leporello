@@ -7,6 +7,7 @@ namespace Leporello\Mcp;
 use Leporello\Http\Request;
 use Leporello\Json;
 use Leporello\SiteFiles;
+use Leporello\Users\Accounts;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
 
@@ -51,7 +52,8 @@ final readonly class Server
         $tokens = AssistantTokens::of($this->site);
         [$presented, $secret] = self::credential($request);
         $token = $tokens->find($secret);
-        if ($token === null) {
+        // A disabled account's tokens stop with it, and work again once an admin enables it.
+        if ($token === null || Accounts::of($this->site)->find($token->accountId) === null) {
             return self::error(401, null, -32600, 'This needs a valid Assistant token in the Authorization header.', [
                 'WWW-Authenticate' => self::challenge(invalid: $presented),
             ]);
