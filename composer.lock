@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f459eda0e275af82a72303f02056172b",
+    "content-hash": "226d26ad5591da52c5c13adba1ad169d",
     "packages": [
         {
             "name": "lbuchs/webauthn",

@@ -10,7 +10,7 @@
     ],
     "require": {
         "php": "^8.3",
-        "lbuchs/webauthn": "2.2.0"
+        "lbuchs/webauthn": "^2.2.0"
     },
     "require-dev": {
         "phpstan/phpstan": "2.4.0",

@@ -37,6 +37,8 @@ for (const width of [390, 1440]) {
       await expect(page.getByRole("heading", { name: "Neues Passwort" })).toBeVisible()
       await page.getByLabel("Neues Passwort").fill(NEW_PASSWORD)
       await page.getByRole("button", { name: "Passwort speichern" }).click()
+      // A new password is the password alone: Anna's code still follows it.
+      await site.secondFactor(page)
       await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
       expect(new URL(page.url()).hash).not.toContain("neues-passwort")
 
@@ -45,6 +47,7 @@ for (const width of [390, 1440]) {
       await expect(page.getByRole("alert")).toContainText("E-Mail-Adresse oder Passwort stimmt nicht.")
       await page.getByLabel("Passwort", { exact: true }).fill(NEW_PASSWORD)
       await page.getByRole("button", { name: "Anmelden" }).click()
+      await site.secondFactor(page)
       await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
 
       await page.goto(`${site.url}/panel/${link?.[1]}`)
@@ -55,8 +58,10 @@ for (const width of [390, 1440]) {
 
     test("changing the password while logged in ends the other device's session", async ({ browser, page, site }) => {
       await logIn(page, site, PASSWORD)
+      await site.secondFactor(page)
       const phone = await device(browser, width)
       await logIn(phone, site, PASSWORD)
+      await site.secondFactor(phone)
       await expect(rail(phone).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
 
       await rail(page).getByRole("link", { name: "Passwort ändern" }).click()

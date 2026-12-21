@@ -58,12 +58,6 @@ final readonly class PanelApi
 
     private const string PASSKEY_FAILED = 'Mit diesem Passkey klappt die Anmeldung nicht.';
 
-    /** What a session that has not finished its login hears from every route it may not use yet. */
-    private const array UNFINISHED = [
-        'secondFactor' => 'Bestätige die Anmeldung erst mit deinem zweiten Faktor.',
-        'enrol' => 'Als Admin brauchst du einen zweiten Faktor. Richte ihn bitte zuerst ein.',
-    ];
-
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
 
     /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
@@ -1260,7 +1254,9 @@ final readonly class PanelApi
             return self::json(403, ['error' => 'Das CSRF-Token fehlt oder stimmt nicht.']);
         }
         if (!in_array($session->stage, $stages, true)) {
-            return self::json(403, ['error' => self::UNFINISHED[$session->stage->value] ?? self::UNFINISHED['secondFactor'], 'code' => $session->stage->value]);
+            return self::json(403, ['error' => $session->stage === Stage::Enrol
+                ? 'Als Admin brauchst du einen zweiten Faktor. Richte ihn bitte zuerst ein.'
+                : 'Bestätige die Anmeldung erst mit deinem zweiten Faktor.', 'code' => $session->stage->value]);
         }
 
         return $then($account, $session, $id);

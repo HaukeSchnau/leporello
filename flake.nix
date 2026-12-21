@@ -86,7 +86,7 @@
             version = "0.0.0";
             inherit src;
             composerNoDev = false;
-            vendorHash = "sha256-pb37/eogMIGjm/PiJVLlN2XBIKC00KabOhX+dddlTkc=";
+            vendorHash = "sha256-1ocCH6aidi5y5h3eFVqm3rqtDIPhQX4Z0M+GasNrnyY=";
           };
 
           # The sources with the dev dependencies and Composer's autoloader, as `composer install` leaves them.

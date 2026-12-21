@@ -21,6 +21,7 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
   const [handed, setHanded] = useState<Handed | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [role, setRole] = useState<Api.AccountEntry["role"]>("editor")
   const { csrf } = session
 
   const run = useCallback(
@@ -65,8 +66,9 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const form = event.currentTarget
-    const email = String(new FormData(form).get("email"))
-    await run(Api.createAccount({ csrf, email }), (made) => {
+    const data = new FormData(form)
+    const email = String(data.get("email"))
+    await run(Api.createAccount({ csrf, email, role: data.get("role") === "admin" ? "admin" : "editor" }), (made) => {
       hand(made)
       form.reset()
     })
@@ -133,7 +135,18 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
           <span className="fld-l">E-Mail-Adresse</span>
           <input className="in" name="email" type="email" autoComplete="off" required />
         </label>
-        <p className="card-lead">Das Konto darf Seiten bearbeiten und veröffentlichen, aber keine Konten, Einstellungen oder Tokens verwalten.</p>
+        <label className="fld">
+          <span className="fld-l">Rolle</span>
+          <select className="in" name="role" value={role} onChange={(event) => setRole(event.currentTarget.value === "admin" ? "admin" : "editor")}>
+            <option value="editor">{roleLabel.editor}</option>
+            <option value="admin">{roleLabel.admin}</option>
+          </select>
+        </label>
+        <p className="card-lead">
+          {role === "admin"
+            ? "Ein Admin verwaltet auch Konten, Einstellungen und Tokens. Bei der ersten Anmeldung richtet er einen zweiten Faktor ein."
+            : "Das Konto darf Seiten bearbeiten und veröffentlichen, aber keine Konten, Einstellungen oder Tokens verwalten."}
+        </p>
         <button className="btn-pri" type="submit" disabled={busy}>
           Konto anlegen
         </button>

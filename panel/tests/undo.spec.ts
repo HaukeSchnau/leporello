@@ -11,6 +11,7 @@ const logIn = async (page: Page, site: Site, hash = "") => {
   await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
+  await site.secondFactor(page)
 }
 
 const openKurs = async (page: Page, site: Site) => {
@@ -267,6 +268,7 @@ test("edits made after the session ran out come back after the next login", asyn
   await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
+  await site.secondFactor(page)
 
   await expect(raum(page)).toHaveValue("Hafenspeicher")
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
