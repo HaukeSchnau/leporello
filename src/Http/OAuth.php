@@ -34,8 +34,11 @@ final readonly class OAuth
     private const string AUTHORIZE = '/panel/oauth/authorize';
     private const string TOKEN = '/panel/oauth/token';
 
-    /** `propose` is what consent grants. `publish` only ever comes from the token's switch. */
-    public const array SCOPES = ['propose', 'publish'];
+    /**
+     * What consent grants, and so all the metadata advertises: ChatGPT asks for every advertised
+     * scope. `publish` only ever comes from the token's switch in the panel.
+     */
+    public const array SCOPES = ['propose'];
 
     private const string TOO_MANY = 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.';
 
@@ -122,6 +125,8 @@ final readonly class OAuth
         if ($request->method === 'GET') {
             return $this->consentPage(200, $client, $p);
         }
+        // Never check Origin here: Claude's and ChatGPT's logins post this form with `Origin: null`,
+        // because the page sends no referrer. The password every consent asks for protects it.
         if ($p['decision'] !== 'allow') {
             return $back(['error' => 'access_denied']);
         }

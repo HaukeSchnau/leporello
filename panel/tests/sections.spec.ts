@@ -15,6 +15,7 @@ const openBackstube = async (page: Page, site: Site) => {
   await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
+  await site.secondFactor(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Über die Backstube" }).click()
   await expect(previewSections(page)).toHaveCount(3)
 }
