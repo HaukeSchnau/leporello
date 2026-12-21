@@ -64,6 +64,14 @@
           ];
           SNOWBALL_DATA = snowball-data;
         };
+        # What scripts/release-tag.sh runs, for main's release step (.calder/ci.ts).
+        release = pkgs.mkShellNoCC {
+          packages = [
+            pkgs.git
+            pkgs.jq
+            pkgs.openssh
+          ];
+        };
       });
 
       # Calder runs each check as a step (.calder/ci.ts).
@@ -167,7 +175,7 @@
             export LEPORELLO_TEST_IMAGE_PHPS=required
             # StaticHostTest serves the Export from Python's file server, which runs no PHP.
             export LEPORELLO_TEST_PYTHON=${pkgs.python3}/bin/python3
-            php vendor/phpunit/phpunit/phpunit --exclude-group apache --exclude-group nginx
+            php vendor/phpunit/phpunit/phpunit --exclude-group apache --exclude-group nginx --exclude-group release
           '';
 
           check =
@@ -218,6 +226,15 @@
             # The sandbox has no zoneinfo, and without it glibc runs Apache in UTC whatever TZ says.
             export TZDIR=${pkgs.tzdata}/share/zoneinfo
             php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped
+          '';
+          # The release tag scripts/release-tag.sh pushes, against local bare repositories, and a fresh Site
+          # that installs it with Composer. The tests commit the whole repository, as main holds it.
+          release-tag = check "release-tag" floor ''
+            cp -r ${./.}/. .
+            chmod -R u+w .
+            export LEPORELLO_TEST_PANEL=${panel.bundle}
+            export PATH=${pkgs.git}/bin:${pkgs.jq}/bin:$PATH
+            php vendor/phpunit/phpunit/phpunit --group release --fail-on-skipped
           '';
           stemmers-generated = stemmers.check src;
           panel-typecheck = panel.step "panel-typecheck" "bun run typecheck";
