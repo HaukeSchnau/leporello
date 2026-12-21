@@ -9,6 +9,7 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
+use Leporello\Changes\Reverts;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
@@ -47,6 +48,8 @@ final readonly class PanelApi
 
     /** Every failed login gets this answer, whatever failed. */
     private const string LOGIN_FAILED = 'E-Mail-Adresse oder Passwort stimmt nicht.';
+
+    private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
 
     /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
     private const array GERMAN = [
@@ -127,12 +130,16 @@ final readonly class PanelApi
             ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
             ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
             ['POST', 'doctor'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request)))),
-            ['GET', 'pages'] => $read($this->pages(...)),
+            ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
             ['GET', 'media'] => $read($this->media(...)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
+            ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/change-set/resolve'] => $write(fn (Account $account): array => $this->resolve($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/revert'] => $write(fn (Account $account): array => $this->revert($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/revert/cancel'] => $write(fn (Account $account): array => $this->cancelRevert($request, $account, (string) $page)),
             ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map(static fn (AccountEntry $entry): array => $entry->toJson(), Accounts::of($this->site)->list())]))),
             ['POST', 'accounts'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createAccount($request))),
             ['POST', 'accounts/{account}/disable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->disable($caller, (string) $account))),
@@ -155,9 +162,17 @@ final readonly class PanelApi
      */
     private function warnings(): array
     {
+        $schema = $this->site->schema();
         $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->config()->zone);
+        $overdue = array_map(static fn (array $set): array => [
+            'code' => 'overdue',
+            'message' => "Eine geplante Änderung sollte seit {$set['publishAt']} online sein, lässt sich aber nicht veröffentlichen.",
+            'id' => $set['id'],
+            'publishAt' => $set['publishAt'],
+            'reason' => $set['code'],
+        ], Publish::of($this->site, $schema)->overdue());
 
-        return $warning === null ? [] : [$warning];
+        return [...($warning === null ? [] : [$warning]), ...$overdue];
     }
 
     /**
@@ -483,12 +498,17 @@ final readonly class PanelApi
     }
 
     /**
-     * The live Pages in path order, and after them the Pages the editor creates, which are not live yet.
+     * The live Pages in path order, and after them the Pages the editor creates, which are not live
+     * yet. Each carries the editor's draft of it if there is one. The editor's drafts that were
+     * discarded lately come along, so the panel tells them.
      *
      * @return array{int, string, array<string, string>}
      */
     private function pages(Account $account): array
     {
+        $sets = $this->editingSets();
+        $sets->discardOld();
+        $drafts = $sets->drafts(self::author($account));
         $pages = $this->livePages();
         $summary = static function (string $id, string $path, Page $page): array {
             $title = $page->field('title');
@@ -497,13 +517,21 @@ final readonly class PanelApi
         };
         $list = [];
         foreach ($pages->paths() as $id => $path) {
-            $list[] = $summary($id, $path, $pages->get($id));
+            $list[] = $summary($id, $path, $pages->get($id)) + $this->draft($sets, $drafts[$id] ?? null);
         }
-        foreach ($this->editingSets()->created(self::author($account)) as $id => [$path, $page]) {
-            $list[] = $summary($id, $path, $page) + ['created' => true];
+        foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
+            $list[] = $summary($id, $path, $page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
         }
+        $discarded = array_map(fn (ChangeSet $set): array => [
+            'id' => $set->id,
+            'page' => $set->changes[0]->page ?? null,
+            'title' => $this->titleOf($set),
+            'changes' => count($sets->shown($set)),
+            'updatedAt' => $set->updatedAt(),
+            'discardedAt' => $set->rejectedAt(),
+        ], $sets->discarded(self::author($account)));
 
-        return self::json(200, ['pages' => $list]);
+        return self::json(200, ['pages' => $list, 'discarded' => $discarded]);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -511,17 +539,52 @@ final readonly class PanelApi
     {
         $pages = $this->livePages();
         $sets = $this->editingSets();
-        $set = $sets->of(self::author($account), $id);
+        $sets->discardOld();
+        $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
+        $editing = [
+            'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
+            'revert' => $revert === null ? null : $this->revertView($sets, $revert),
+        ];
         $path = $pages->pathOf($id);
         if ($path !== null) {
-            return self::json(200, ['path' => $path, 'page' => Json::decode($pages->get($id)->toJson()), 'changeSet' => $this->changeSet($sets, $set)]);
+            return self::json(200, ['path' => $path, 'page' => Json::decode($pages->get($id)->toJson())] + $editing);
         }
         $created = $sets->created(self::author($account))[$id] ?? null;
         if ($created === null) {
             return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
         }
 
-        return self::json(200, ['path' => $created[0], 'page' => Json::decode($created[1]->toJson()), 'changeSet' => $this->changeSet($sets, $set), 'created' => true]);
+        return self::json(200, ['path' => $created[0], 'page' => Json::decode($created[1]->toJson())] + $editing + ['created' => true]);
+    }
+
+    /** The title of the Page a discarded draft was for: the live one, or the one the draft created. */
+    private function titleOf(ChangeSet $set): ?string
+    {
+        $pages = $this->livePages();
+        foreach ($set->changes as $change) {
+            $page = match (true) {
+                $change->field === '$page' && $change->before === null && $change->after !== null => Page::fromDecoded($change->after, "$change->page \$page"),
+                $pages->pathOf($change->page) !== null => $pages->get($change->page),
+                default => null,
+            };
+            $title = $page?->field('title');
+            if (is_string($title)) {
+                return $title;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The editor's draft of a Page as the list of Pages shows it: how many changes the editor sees in
+     * it, and how many whole days since it was last saved.
+     *
+     * @return array{draft?: array{changes: int, days: ?int}}
+     */
+    private function draft(EditingChangeSets $sets, ?ChangeSet $set): array
+    {
+        return $set === null ? [] : ['draft' => ['changes' => count($sets->shown($set)), 'days' => EditingChangeSets::days($set->updatedAt())]];
     }
 
     /**
@@ -574,20 +637,34 @@ final readonly class PanelApi
     }
 
     /**
-     * 422 with every problem, and the problems the panel words by their `code` in German.
+     * 422 with every problem. Those whose `code` the server words for the person carry a German
+     * message; any other keeps its English one, and the panel words it by its code.
      *
-     * @param list<array{field?: string, lang?: string, code?: string, message: string}> $problems
+     * @param list<array{field?: string, lang?: string, code: string, message: string}> $problems
      * @return array{int, string, array<string, string>}
      */
     private static function invalid(array $problems): array
     {
         $worded = array_map(static function (array $problem): array {
-            $german = self::GERMAN[$problem['code'] ?? ''] ?? null;
+            $german = self::GERMAN[$problem['code']] ?? null;
 
-            return $german === null ? $problem : array_intersect_key($problem, ['field' => true, 'lang' => true]) + ['code' => $problem['code'] ?? '', 'message' => $german];
+            return $german === null ? $problem : array_intersect_key($problem, ['field' => true, 'lang' => true]) + ['code' => $problem['code'], 'message' => $german];
         }, $problems);
 
-        return self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'problems' => $worded]);
+        return self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'code' => 'invalid', 'problems' => $worded]);
+    }
+
+    /**
+     * The editor's editing Change set for the Page alone, so the panel re-checks which of its Fields
+     * moved on the live Site without loading the Page again.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function editingSet(Account $account, string $page): array
+    {
+        $sets = $this->editingSets();
+
+        return self::json(200, ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]);
     }
 
     /**
@@ -603,30 +680,48 @@ final readonly class PanelApi
             return $input;
         }
         $rev = $input->rev ?? null;
-        $changes = $input->changes ?? null;
-        if (!is_int($rev) || $rev < 0 || !is_array($changes)) {
+        if (!is_int($rev) || $rev < 0) {
             return self::json(400, ['error' => 'Das Speichern braucht rev und changes.']);
         }
-        $edits = [];
-        foreach ($changes as $i => $change) {
-            $lang = $change instanceof \stdClass ? $change->lang ?? null : null;
-            if (!$change instanceof \stdClass || !is_string($change->field ?? null) || !property_exists($change, 'after') || !($lang === null || is_string($lang))) {
-                return self::json(400, ['error' => "changes[$i] braucht field und after, und lang ist ein Text."]);
-            }
-            $edits[] = ['field' => $change->field, 'lang' => $lang, 'after' => $change->after];
+        $edits = self::edits($input->changes ?? null, 'changes');
+        $inFlight = property_exists($input, 'inFlight') ? self::edits($input->inFlight, 'inFlight') : null;
+        if (is_string($edits) || is_string($inFlight)) {
+            return self::json(400, ['error' => is_string($edits) ? $edits : $inFlight]);
         }
         $sets = $this->editingSets();
         if ($this->livePages()->pathOf($page) === null && !isset($sets->created(self::author($account))[$page])) {
             return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
         }
-        $saved = $sets->save(self::author($account), $page, $rev, $edits);
+        $saved = $sets->save(self::author($account), $page, $rev, $edits, $inFlight);
 
         return match ($saved['result']) {
             'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
             // The tab reloads from what the other tab saved.
-            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
+            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
             'invalid' => self::invalid($saved['problems']),
         };
+    }
+
+    /**
+     * Field changes from a request: a list of `{field, lang?, after}`.
+     *
+     * @return list<array{field: string, lang: ?string, after: mixed}>|string the edits, or why they are refused
+     */
+    private static function edits(mixed $changes, string $key): array|string
+    {
+        if (!is_array($changes)) {
+            return "Das Speichern braucht rev und $key.";
+        }
+        $edits = [];
+        foreach (array_values($changes) as $i => $change) {
+            $lang = $change instanceof \stdClass ? $change->lang ?? null : null;
+            if (!$change instanceof \stdClass || !is_string($change->field ?? null) || !property_exists($change, 'after') || !($lang === null || is_string($lang))) {
+                return "{$key}[$i] braucht field und after, und lang ist ein Text.";
+            }
+            $edits[] = ['field' => $change->field, 'lang' => $lang, 'after' => $change->after];
+        }
+
+        return $edits;
     }
 
     /**
@@ -652,19 +747,150 @@ final readonly class PanelApi
         }
         // A conflicted set never goes live. The editor's next autosave resolves it and makes it editing again.
         if ($set->status === 'conflicted') {
-            return self::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert.', 'result' => 'conflicted', 'changeSet' => $this->changeSet($sets, $set)]);
+            return self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted', 'result' => 'conflicted', 'changeSet' => $this->changeSet($sets, $set)]);
         }
 
-        $answer =Publish::of($this->site, $this->site->schema())($set->id, $rev);
+        $answer = Publish::of($this->site, $this->site->schema())($set->id, $rev);
 
         return match ($answer['result']) {
-            'live', 'already' => self::json(200, $answer),
-            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
-            'conflicted' => self::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert.'] + $answer),
-            'invalid' => self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.'] + $answer),
-            'format-mismatch' => self::json(409, ['error' => 'Leporello wurde inzwischen aktualisiert. Bitte lade die Seite neu.'] + $answer),
-            'missing' => self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']),
+            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
+            'conflicted' => self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted'] + $answer + ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
+            default => self::published($answer),
         };
+    }
+
+    /**
+     * Resolves each Field of the editor's editing set that moved on the live Site, from
+     * `{rev, resolutions: [{field, lang?, keep: "theirs"|"mine"}]}`.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function resolve(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $rev = $input->rev ?? null;
+        $resolutions = self::resolutions($input->resolutions ?? null);
+        if (!is_int($rev) || is_string($resolutions)) {
+            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht rev und resolutions.']);
+        }
+        $sets = $this->editingSets();
+        $resolved = $sets->resolve(self::author($account), $page, $rev, $resolutions);
+
+        return $resolved['result'] === 'saved'
+            ? self::json(200, ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])])
+            : self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $resolved['changeSet'])]);
+    }
+
+    /**
+     * "Rückgängig": reverts the Change set `{id}` from the log by a new one, published at once. When a
+     * colleague changed one of its Fields since, nothing is overwritten: the answer is 409 with the
+     * conflicts, and the editor sends `{id, resolutions}` to resolve each Field and publish it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function revert(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $id = $input->id ?? null;
+        $resolutions = property_exists($input, 'resolutions') ? self::resolutions($input->resolutions) : null;
+        if (!is_string($id) || !Ids::isChangeSet($id) || is_string($resolutions)) {
+            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Rückgängig braucht die ID einer Änderung.']);
+        }
+        $sets = $this->editingSets();
+        $reverts = $this->reverts($sets);
+        $answer = $reverts->revert(self::author($account), $page, $id, $resolutions);
+
+        return match ($answer['result']) {
+            'conflicted' => self::json(409, [
+                'error' => 'Jemand hat dieselben Felder inzwischen geändert. Entscheide bei jedem, welche Fassung gilt.',
+                'code' => 'conflicted',
+                'revert' => $this->revertView($sets, $reverts->pending(self::author($account), $id) ?? throw new \LogicException('A conflicted revert stays pending.')),
+            ]),
+            'unknown' => self::json(404, ['error' => 'Diese Änderung ist nicht veröffentlicht.', 'code' => 'unknown']),
+            'cannot' => self::json(422, ['error' => 'Diese Änderung lässt sich hier nicht rückgängig machen.', 'code' => 'cannot']),
+            'alreadyReverted' => self::json(409, ['error' => 'Diese Änderung wurde schon rückgängig gemacht.', 'code' => 'alreadyReverted'] + $answer),
+            'nothing' => self::json(200, $answer),
+            default => self::published($answer),
+        };
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function cancelRevert(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $id = $input->id ?? null;
+        if (!is_string($id) || !Ids::isChangeSet($id)) {
+            return self::json(400, ['error' => 'Abbrechen braucht die ID einer Änderung.']);
+        }
+
+        return $this->reverts($this->editingSets())->cancel(self::author($account), $id)
+            ? self::json(200, ['result' => 'cancelled', 'id' => $id])
+            : self::json(404, ['error' => 'Hier wartet nichts darauf, rückgängig gemacht zu werden.', 'code' => 'unknown']);
+    }
+
+    /**
+     * What a Publish answered, as the API answers it. Each refusal names a `code` the panel knows.
+     *
+     * @param array{result: string, problems?: list<array{field?: string, lang?: string, code: string, message: string}>} $answer
+     * @return array{int, string, array<string, string>}
+     */
+    private static function published(array $answer): array
+    {
+        return match ($answer['result']) {
+            'live', 'already' => self::json(200, $answer),
+            'invalid' => self::invalid($answer['problems'] ?? []),
+            'format-mismatch' => self::json(409, ['error' => 'Leporello wurde inzwischen aktualisiert. Bitte lade die Seite neu.', 'code' => 'formatMismatch'] + $answer),
+            'missing' => self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.', 'code' => 'missing']),
+            default => throw new \LogicException("Publish answered {$answer['result']}, which the caller handles."),
+        };
+    }
+
+    /**
+     * How the editor resolves each Field that conflicts: a list of `{field, lang?, keep}`.
+     *
+     * @return list<array{field: string, lang: ?string, keep: 'theirs'|'mine'}>|string the resolutions, or why they are refused
+     */
+    private static function resolutions(mixed $resolutions): array|string
+    {
+        if (!is_array($resolutions)) {
+            return 'resolutions ist eine Liste.';
+        }
+        $list = [];
+        foreach (array_values($resolutions) as $i => $resolution) {
+            $lang = $resolution instanceof \stdClass ? $resolution->lang ?? null : null;
+            $keep = $resolution instanceof \stdClass ? $resolution->keep ?? null : null;
+            if (!$resolution instanceof \stdClass || !is_string($resolution->field ?? null) || !($lang === null || is_string($lang)) || ($keep !== 'theirs' && $keep !== 'mine')) {
+                return "resolutions[$i] braucht field und keep (theirs oder mine), und lang ist ein Text.";
+            }
+            $list[] = ['field' => $resolution->field, 'lang' => $lang, 'keep' => $keep];
+        }
+
+        return $list;
+    }
+
+    /**
+     * What the panel sees of a revert that conflicted: what it puts back, and the Fields a colleague
+     * changed since, with their live value.
+     *
+     * @return array<string, mixed>
+     */
+    private function revertView(EditingChangeSets $sets, ChangeSet $revert): array
+    {
+        return [
+            'id' => $revert->id,
+            'reverts' => $revert->reverts(),
+            'changes' => array_map(static fn (FieldChange $change): array => array_diff_key($change->toJson(), ['page' => true]), $revert->changes),
+            'conflicts' => $sets->moved($revert),
+        ];
     }
 
     /**
@@ -685,9 +911,17 @@ final readonly class PanelApi
             'rev' => $set->rev,
             'baseSeq' => $set->baseSeq,
             'head' => $sets->head(),
+            'days' => EditingChangeSets::days($set->updatedAt()),
             'changes' => array_map(static fn (FieldChange $change): array => array_diff_key($change->toJson(), ['page' => true]), $sets->shown($set)),
             'moved' => $sets->moved($set),
         ];
+    }
+
+    private function reverts(EditingChangeSets $sets): Reverts
+    {
+        $schema = $this->site->schema();
+
+        return new Reverts($this->site->content, $schema, Publish::of($this->site, $schema), $sets);
     }
 
     private function editingSets(): EditingChangeSets
@@ -827,10 +1061,11 @@ final readonly class PanelApi
         return $then($account, $session, $id);
     }
 
-    /** @return array{account: array{id: string, email: string, role: string}, csrf: string} */
+    /** @return array{account: array{id: string, email: string, role: string}, csrf: string, expiresAt: string} */
     private static function describe(Account $account, Session $session): array
     {
-        return ['account' => $account->toJson(), 'csrf' => $session->csrf];
+        // The panel keeps unsaved edits through a session that ran out, and drops them when one was ended.
+        return ['account' => $account->toJson(), 'csrf' => $session->csrf, 'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $session->expiresAt)];
     }
 
     private static function cookie(string $id, int $maxAge): string

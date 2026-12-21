@@ -227,9 +227,9 @@ final class SectionsTest extends TestCase
 
         self::assertSame(1, $exitCode);
         self::assertSame(['result' => 'invalid', 'id' => self::FIRST, 'problems' => [
-            ['page' => self::PAGE, 'field' => 'inhalt/$order', 'message' => 'must list each Section of inhalt once; missing ' . self::ZTS],
-            ['page' => self::PAGE, 'field' => 'inhalt/' . self::HER . '/$variant', 'message' => 'the Section type hero has no Variant "breit"; Variants: geteilt, schlicht'],
-            ['page' => self::PAGE, 'field' => 'inhalt/' . self::ZTS . "/zeiten/$item/tage", 'message' => 'is required'],
+            ['page' => self::PAGE, 'field' => 'inhalt/$order', 'message' => 'must list each Section of inhalt once; missing ' . self::ZTS, 'code' => 'invalidValue'],
+            ['page' => self::PAGE, 'field' => 'inhalt/' . self::HER . '/$variant', 'message' => 'the Section type hero has no Variant "breit"; Variants: geteilt, schlicht', 'code' => 'invalidValue'],
+            ['page' => self::PAGE, 'field' => 'inhalt/' . self::ZTS . "/zeiten/$item/tage", 'message' => 'is required', 'code' => 'invalidValue'],
         ]], self::decode($stdout));
         self::assertSame($original, $this->read(self::PAGE_FILE));
     }

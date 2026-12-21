@@ -33,6 +33,7 @@ export function Welcome({ token, kind }: { readonly token: string; readonly kind
         return setProblem(result.failure.message)
       case "Api.Invalid":
       case "Api.Stale":
+      case "Api.Conflicted":
       case "Api.Offline":
         return setProblem("Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal.")
     }

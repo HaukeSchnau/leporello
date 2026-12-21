@@ -18,6 +18,7 @@ const run = promisify(execFile)
 export const EMAIL = "anna@backstube-moewe.test"
 export const PASSWORD = "Sauerteig seit 1987"
 export const KURS = "pg_01JFQ9BR0T0000000000000000"
+export const KONTAKT = "pg_01JFQ9K0NTAKT0000000000000"
 export const ABLAUF = ["it_01JFQ9AB1A0000000000000001", "it_01JFQ9AB1A0000000000000002"] as const
 export const ARTIKEL = "pg_01JFQ9NEWS0000000000000000"
 
@@ -43,6 +44,9 @@ export interface Site {
   readonly check: () => Promise<unknown>
   /** The mailbox's mails, oldest first, once there are `count` of them. */
   readonly mails: (count: number) => Promise<ReadonlyArray<Mail>>
+  readonly write: (path: string, content: string) => Promise<void>
+  /** A colleague's Change set on a Page, published from the CLI: each Field with its value before and after. */
+  readonly publishAsColleague: (page: string, changes: Readonly<Record<string, readonly [unknown, unknown]>>) => Promise<void>
   /** The rich text document `leporello richtext:from-markdown` makes from `markdown`, as the CLI prints it. */
   readonly fromMarkdown: (markdown: string) => Promise<string>
 }
@@ -189,6 +193,8 @@ const serve = async (root: string, env: Record<string, string>): Promise<{ serve
   throw new Error("The PHP server did not start")
 }
 
+let colleagueSets = 0
+
 /**
  * A stand-in for the hosts of OAuth client documents, since tests have no network, as seam 2's
  * ClientMetadataHosts starts it. It serves Claude's document, and the Site sends every outbound
@@ -239,6 +245,19 @@ export const test = base.extend<{ outbound: boolean; site: Site }>({
         read: (path) => readFile(join(root, path), "utf8"),
         check: async () => Schema.decodeUnknownSync(CheckOutput)(await leporello(root, ["check"])).content,
         mails: (count) => readMails(mailbox, count),
+        write: (path, content) => writeFile(join(root, path), content),
+        publishAsColleague: async (page, changes) => {
+          const id = `cs_01JFQC011EGE${String(++colleagueSets).padStart(14, "0")}`
+          const set = {
+            id,
+            status: "approved",
+            format: 1,
+            author: "user:ben",
+            changes: Object.entries(changes).map(([field, [before, after]]) => ({ page, field, before, after })),
+          }
+          await writeFile(join(root, `content/.changes/pending/${id}.json`), JSON.stringify(set))
+          await leporello(root, ["publish", id])
+        },
         fromMarkdown: async (markdown) => {
           const file = join(root, "richtext.md")
           await writeFile(file, markdown)

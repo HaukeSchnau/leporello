@@ -384,7 +384,6 @@ function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextFie
           controller.schedule()
         }}
         onSettle={controller.settle}
-        onUndo={controller.undo}
         embedFields={(embed, definition) =>
           definition?.fields.map((sub) => <FieldEditor key={sub.name} field={sub} path={FieldPath.join(path, embed, sub.name)} controller={controller} />)
         }

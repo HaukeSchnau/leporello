@@ -252,6 +252,10 @@ final class Cli
             static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,
             (new Schedule("$site->content/.changes/pending", $schema->sourceLanguage()))->problems(),
         );
+        // Publish makes the folders it works in, which a check must not.
+        foreach (is_dir("$site->content/.changes/pending") ? Publish::of($site, $schema)->overdue() : [] as $set) {
+            $problems['pending'][] = ['file' => "content/.changes/{$set['file']}", 'code' => 'overdue', 'message' => $set['message']];
+        }
         $exitCode = array_filter($problems) === [] ? 0 : 1;
 
         // A Stale translation is work to do, not a problem, so it leaves the exit code alone.
