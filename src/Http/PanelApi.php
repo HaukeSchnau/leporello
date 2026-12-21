@@ -46,14 +46,14 @@ final readonly class PanelApi
     /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
     private const array GERMAN = [
         'slug' => 'Eine Adresse besteht aus Kleinbuchstaben, Ziffern und einzelnen Bindestrichen.',
-        'reserved' => 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.',
+        'reservedPath' => 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.',
         'underHome' => 'Unter der Startseite liegen keine Seiten.',
         'taken' => 'Unter dieser Adresse liegt schon eine Seite.',
         'insideItself' => 'Eine Seite kann nicht unter eine ihrer eigenen Unterseiten wandern.',
         'noParent' => 'Die Seite darüber gibt es nicht.',
         'hasChildren' => 'Diese Seite hat Unterseiten. Verschieb oder lösch sie bitte zuerst.',
         'displaced' => 'Diese Seite wandert mit einer anderen gleich weiter. Veröffentliche die Schritte bitte einzeln.',
-        'clash' => 'Diese Adresse hat schon eine andere Seite.',
+        'urlClash' => 'Diese Adresse hat schon eine andere Seite.',
         'template' => 'Diese Vorlage gibt es nicht.',
     ];
 

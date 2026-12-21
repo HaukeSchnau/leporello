@@ -181,9 +181,9 @@ final class PanelPagesTest extends TestCase
         $clash = $this->api('PUT', 'pages/' . self::KONTAKT . '/change-set', ['rev' => 0, 'changes' => [['field' => '$slug', 'lang' => 'en', 'after' => ['value' => 'events']]]]);
         $badSlug = $this->api('PUT', 'pages/' . self::KONTAKT . '/change-set', ['rev' => 0, 'changes' => [['field' => '$slug', 'lang' => 'en', 'after' => ['value' => 'Contact Us']]]]);
 
-        self::assertSame([['field' => '$path', 'code' => 'reserved', 'message' => 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.']], self::problems($reserved));
+        self::assertSame([['field' => '$path', 'code' => 'reservedPath', 'message' => 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.']], self::problems($reserved));
         self::assertSame([['field' => '$path', 'code' => 'taken', 'message' => 'Unter dieser Adresse liegt schon eine Seite.']], self::problems($taken));
-        self::assertSame([['field' => '$slug', 'lang' => 'en', 'code' => 'clash', 'message' => 'Diese Adresse hat schon eine andere Seite.']], self::problems($clash));
+        self::assertSame([['field' => '$slug', 'lang' => 'en', 'code' => 'urlClash', 'message' => 'Diese Adresse hat schon eine andere Seite.']], self::problems($clash));
         self::assertSame([['field' => '$slug', 'lang' => 'en', 'code' => 'slug', 'message' => 'Eine Adresse besteht aus Kleinbuchstaben, Ziffern und einzelnen Bindestrichen.']], self::problems($badSlug));
         self::assertNull($this->pendingFile());
     }

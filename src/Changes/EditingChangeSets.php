@@ -365,8 +365,8 @@ final readonly class EditingChangeSets
     /**
      * What keeps the set's `$path` and `$slug` changes from going live, each with a `code` the panel
      * words for the person: a slug that is no URL segment (`slug`), a path the webspace or a language
-     * uses (`reserved`) or under the home Page (`underHome`), each reason a move cannot run (TreeChanges),
-     * and a URL another Page has (`clash`).
+     * uses (`reservedPath`) or under the home Page (`underHome`), each reason a move cannot run (TreeChanges),
+     * and a URL another Page has (`urlClash`).
      *
      * @param list<FieldChange> $changes
      * @return list<Problem>
@@ -381,7 +381,7 @@ final readonly class EditingChangeSets
                     $code = match (true) {
                         !Pages::isPath($change->after) => 'slug',
                         str_starts_with($change->after, 'home/') => 'underHome',
-                        default => 'reserved',
+                        default => 'reservedPath',
                     };
                     $problems[] = ['field' => '$path', 'code' => $code, 'message' => $unreachable];
                 }
@@ -408,7 +408,7 @@ final readonly class EditingChangeSets
         }
         foreach (UrlState::of($this->content, $this->schema)->clashesAfter($changes) as $clash) {
             unset($clash['page']);
-            $problems[] = ['code' => 'clash'] + $clash;
+            $problems[] = ['code' => 'urlClash'] + $clash;
         }
 
         return $problems;
