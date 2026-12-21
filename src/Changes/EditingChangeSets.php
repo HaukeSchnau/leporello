@@ -75,6 +75,27 @@ final readonly class EditingChangeSets
     }
 
     /**
+     * The Page as $author's editing set for it would publish it, applied in memory: a Page the set
+     * creates as its `$page` change holds it, a live one with the set's changes applied, and a live
+     * one the set deletes as it is. Null when there is no such Page.
+     */
+    public function preview(string $author, string $page): ?Page
+    {
+        $set = $this->of($author, $page);
+        $new = $set === null ? null : self::newPageIn($set->changes, $page);
+        if ($new !== null) {
+            return $new;
+        }
+        $pages = $this->pages();
+        if ($pages->pathOf($page) === null) {
+            return null;
+        }
+        $live = $pages->get($page);
+
+        return $set === null ? $live : $this->publish->preview($live, $set->changes);
+    }
+
+    /**
      * Every pending Change set that reads. A file that does not is left out, so one broken set never
      * keeps the panel from every Page; `check` reports it.
      *

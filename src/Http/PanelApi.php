@@ -20,6 +20,7 @@ use Leporello\Mail\Message;
 use Leporello\Media\Library;
 use Leporello\OAuth\Grants;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\Renderer;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
 use Leporello\Users\AccountEntry;
@@ -134,6 +135,7 @@ final readonly class PanelApi
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
             ['GET', 'media'] => $read($this->media(...)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
+            ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($account, (string) $page)),
             ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
@@ -555,6 +557,33 @@ final readonly class PanelApi
         }
 
         return self::json(200, ['path' => $created[0], 'page' => Json::decode($created[1]->toJson())] + $editing + ['created' => true]);
+    }
+
+    /**
+     * The Page as the editor's editing set would publish it, rendered by the Site's own Renderer, with
+     * each Section tagged by its path. The panel shows it in a frame of its own and never runs its scripts.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function preview(Account $account, string $id): array
+    {
+        $page = $this->editingSets()->preview(self::author($account), $id);
+        if ($page === null) {
+            return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
+        }
+        $headers = [
+            'Content-Type' => 'text/html; charset=utf-8',
+            'Cache-Control' => 'no-store',
+            'X-Robots-Tag' => 'noindex',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "script-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
+        ];
+        try {
+            return [200, (new Renderer($this->site))->preview($page), $headers];
+        } catch (\Throwable $e) {
+            // A draft can hold what a template cannot render yet; the panel keeps showing the last preview.
+            return [422, '<!doctype html><meta charset="utf-8"><p>Die Vorschau lässt sich gerade nicht zeigen: ' . htmlspecialchars($e->getMessage()) . '</p>', $headers];
+        }
     }
 
     /** The title of the Page a discarded draft was for: the live one, or the one the draft created. */

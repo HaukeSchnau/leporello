@@ -34,6 +34,19 @@ final readonly class Renderer
     }
 
     /**
+     * $page in the source language as the panel previews it, whether or not it is live yet. Each
+     * Section's `<section>` names its path in `data-section`.
+     */
+    public function preview(Page $page): string
+    {
+        $tree = UrlTree::of($this->site);
+        $dump = $this->dump();
+        $source = is_string($dump['sourceLanguage'] ?? null) ? $dump['sourceLanguage'] : '';
+
+        return $this->page($tree, $dump, $page, $source, $tree->byId($page->id)[1] ?? [], $this->dates(), tagged: true);
+    }
+
+    /**
      * Renders every Page, drafts included, in every language it exists in, and returns what failed:
      * `check`'s smoke test.
      *
@@ -64,7 +77,7 @@ final readonly class Renderer
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      * @param array<string, string> $urls the Page's URL in each language it exists in
      */
-    private function page(UrlTree $tree, array $dump, Page $page, string $lang, array $urls, Dates $dates): string
+    private function page(UrlTree $tree, array $dump, Page $page, string $lang, array $urls, Dates $dates, bool $tagged = false): string
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -73,7 +86,7 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $values = new Values(new Links($tree, $lang, Library::of($this->site)), $dump, $this->site->code, $page, $translation, $dates);
+        $values = new Values(new Links($tree, $lang, Library::of($this->site)), $dump, $this->site->code, $page, $translation, $dates, $tagged);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);
