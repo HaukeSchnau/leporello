@@ -8,6 +8,8 @@ const dump = Schema.decodeUnknownSync(Dump.Shape)({
   sourceLanguage: "de",
   languages: ["de", "en"],
   embeds: {},
+  sectionTypes: {},
+  tones: {},
   templates: {
     termin: {
       label: "Termin",

@@ -13,8 +13,12 @@ import { FieldPath } from "./FieldPath.ts"
 import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
+import { Sections } from "./Sections.ts"
 
-/** The Formular Surface: one editor per Field of the open Page, in the Template's order. */
+/**
+ * The Formular Surface, the fields card: one editor per Field of what is selected, the selected
+ * Section's or else the Page's own, in the Schema's order. The outline rail edits the sections Fields.
+ */
 export function Formular(props: {
   readonly editing: Editor.Editing
   readonly controller: Editor.Controller
@@ -23,6 +27,8 @@ export function Formular(props: {
 }) {
   const { editing, controller } = props
   const pageChange = useAtomValue(Editor.pageChangeAtom)
+  const selected = useAtomValue(Editor.selectedAtom)
+  if (selected !== null && pageChange !== "delete") return <SectionCard editing={editing} controller={controller} path={selected} />
   return (
     <section className="card formular" aria-label="Formular">
       <header className="card-h">
@@ -38,6 +44,35 @@ export function Formular(props: {
             <FieldEditor key={field.name} field={field} path={field.name} controller={controller} />
           ))}
         </>
+      )}
+    </section>
+  )
+}
+
+/** The fields card for one Section: its type, its place, and its Fields at paths through its ID. */
+function SectionCard(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly path: string }) {
+  const field = FieldPath.field(props.path)
+  const sections = Sections.of(useAtomValue(Editor.valueAtom(field)))
+  const index = sections.findIndex((section) => `${field}/${section.id}` === props.path)
+  const section = sections[index]
+  if (section === undefined) return null
+  const type = props.editing.kit[section.type]
+  const variant = section.variant === null ? undefined : type?.variants[section.variant]
+  const tone = section.tone === null ? undefined : props.editing.tones[section.tone]?.label
+  return (
+    <section className="card formular" aria-label="Formular">
+      <header className="card-h">
+        <h1 className="card-t">{type?.label ?? section.type}</h1>
+        <span className="card-sub">
+          Abschnitt {index + 1} von {sections.length}
+          {variant !== undefined && ` · ${variant}`}
+          {tone !== undefined && ` · Hintergrund ${tone}`}
+        </span>
+      </header>
+      {type === undefined ? (
+        <p className="hint">Diesen Abschnitt kennt der Baukasten nicht mehr. Du kannst ihn entfernen.</p>
+      ) : (
+        type.fields.map((sub) => <FieldEditor key={sub.name} field={sub} path={`${props.path}/${sub.name}`} controller={props.controller} />)
       )}
     </section>
   )
@@ -74,6 +109,9 @@ function FieldEditor({ field, path, controller }: EditorProps<Dump.Field>) {
       return <RichTextField field={field} path={path} controller={controller} />
     case "list":
       return <ListInput field={field} path={path} controller={controller} />
+    case "sections":
+      // The outline rail edits the Sections, and the card each Section's Fields.
+      return null
     case "other":
       return field.of === "image" ? <ImageInput field={field} path={path} controller={controller} /> : <ReadOnly field={field} />
   }

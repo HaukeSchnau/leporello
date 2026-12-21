@@ -741,6 +741,19 @@ final readonly class Publish
     }
 
     /**
+     * $page with the source Field changes and Translations of $changes applied in memory, in the order
+     * and the way Publish applies them. A change that cannot apply is left out.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function preview(Page $page, array $changes): Page
+    {
+        [$fields, $translations] = $this->byPage(array_values(array_filter($changes, static fn (FieldChange $change) => $change->page === $page->id)))[$page->id] ?? [[], []];
+
+        return self::applied($page, $fields, $translations)[0];
+    }
+
+    /**
      * A Page with Field changes and Translation changes applied in memory, and the problem of each
      * change that cannot apply.
      *

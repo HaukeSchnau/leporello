@@ -27,6 +27,8 @@ final readonly class Values
         private Page $page,
         private ?string $translation,
         private Dates $dates,
+        /** Whether each Section's `<section>` names its path in `data-section`, as the panel's preview needs. */
+        private bool $tagged = false,
     ) {}
 
     /** The ID of the Page being rendered. */
@@ -96,7 +98,9 @@ final readonly class Values
             throw new SectionError($path, $e);
         }
 
-        return sprintf('<section class="%s" data-variant="%s" data-tone="%s">%s</section>', self::escape($type), self::escape($variant), self::escape($tone), $html);
+        $tag = $this->tagged ? sprintf(' data-section="%s"', self::escape($path)) : '';
+
+        return sprintf('<section class="%s" data-variant="%s" data-tone="%s"%s>%s</section>', self::escape($type), self::escape($variant), self::escape($tone), $tag, $html);
     }
 
     /**

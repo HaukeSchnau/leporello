@@ -1,5 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useMemo, useState } from "react"
+import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import type { Api } from "./Api.ts"
 import { ChangePassword } from "./ChangePassword.tsx"
@@ -14,6 +15,7 @@ import { NewPage } from "./NewPage.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
+import { Seite } from "./Seite.tsx"
 import { Welcome } from "./Welcome.tsx"
 
 export function App() {
@@ -179,9 +181,42 @@ function Shell(props: {
           )}
           {open.kind === "editing" && <RevertConflict editing={open} controller={controller} />}
           {open.kind === "editing" && <MovedConflict editing={open} controller={controller} />}
-          {open.kind === "editing" && <Formular key={open.page} editing={open} controller={controller} title={title} pages={props.pages} />}
+          {open.kind === "editing" && <Workspace key={open.page} editing={open} controller={controller} title={title} pages={props.pages} />}
         </main>
       </div>
+    </div>
+  )
+}
+
+// Below about 900 px the card opens in the flow under its Section (spec: Panel, Layout).
+const NARROW = "(max-width: 899px)"
+const subscribeNarrow = (onChange: () => void) => {
+  const query = window.matchMedia(NARROW)
+  query.addEventListener("change", onChange)
+  return () => query.removeEventListener("change", onChange)
+}
+const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW).matches)
+
+/**
+ * The open Page's three Surfaces: the outline rail pinned on the left, the page preview in the middle
+ * and the fields card docked on the right. On a narrow screen a Section's card opens under it instead.
+ */
+function Workspace(props: {
+  readonly editing: Editor.Editing
+  readonly controller: Editor.Controller
+  readonly title: string | null
+  readonly pages: ReadonlyArray<Api.PageSummary>
+}) {
+  const narrow = useNarrow()
+  const selected = useAtomValue(Editor.selectedAtom)
+  const hasSections = props.editing.fields.some((field) => field.type === "sections")
+  const card = <Formular editing={props.editing} controller={props.controller} title={props.title} pages={props.pages} />
+  const anchored = narrow && selected !== null
+  return (
+    <div className="ws" data-outline={hasSections ? "" : undefined}>
+      {hasSections && <Abschnitte editing={props.editing} controller={props.controller} />}
+      {!anchored && <div className="ws-card">{card}</div>}
+      <Seite page={props.editing.page} controller={props.controller} anchored={anchored ? card : undefined} />
     </div>
   )
 }
@@ -250,10 +285,7 @@ function MovedConflict({ editing, controller }: { readonly editing: Editor.Editi
     lang: moved.lang,
     label: labelOf(editing, moved.field, moved.lang),
     now: moved.now,
-    mine:
-      Draft.key(moved.field, moved.lang) in editing.draft.before
-        ? editing.draft.values[Draft.key(moved.field, moved.lang)]
-        : editing.draft.kept.find((change) => change.field === moved.field && change.lang === moved.lang)?.after,
+    mine: Draft.valueAt(editing.draft, moved.field, moved.lang),
   }))
   return (
     <Conflicts
