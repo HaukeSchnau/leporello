@@ -29,7 +29,7 @@ final readonly class Doctor
     /** The file `.htaccess` serves for the `%{TIME}` probe while the host ignores its long-past deadline. */
     public const string TIME_PROBE_FILE = 'cache/.time-probe';
 
-    private const array EXTENSIONS = ['mbstring', 'json', 'zlib', 'ctype', 'tokenizer'];
+    private const array EXTENSIONS = ['mbstring', 'json', 'zlib', 'ctype', 'tokenizer', 'zip'];
     private const int MEMORY_FLOOR_MB = 128;
     private const int TIMEOUT = 5;
 

@@ -11,6 +11,8 @@ namespace Leporello;
  * - `LEPORELLO_TEST_NOW`: the time every write records, such as `appliedAt`.
  * - `LEPORELLO_TEST_CRASH_AT=<n>`: the process kills itself with SIGKILL at the n-th crash point it passes.
  * - `LEPORELLO_TEST_TRACE`: print `crash point <n> <name> <monotonic ns>` to stderr at each one.
+ * - `LEPORELLO_TEST_PAUSE_AT=<name>:<seconds>`: the process sleeps at the first crash point called <name>, so another
+ *   process can act in the middle of a Publish.
  * - `LEPORELLO_TEST_MIGRATIONS=<folder>`: the content format steps the release ships, in place of its own.
  * - `LEPORELLO_TEST_PHPSTAN=skip`: `leporello check` reports no PHPStan problems without running PHPStan.
  * - `LEPORELLO_TEST_OUTBOUND_ADDRESS=<host:port>`: where every outbound HTTPS connection goes, whatever host it is for; TLS still verifies the host.
@@ -19,6 +21,8 @@ namespace Leporello;
 final class TestHooks
 {
     private static int $passed = 0;
+
+    private static bool $paused = false;
 
     public static function now(): string
     {
@@ -61,6 +65,11 @@ final class TestHooks
         }
         if ((int) getenv('LEPORELLO_TEST_CRASH_AT') === $passed) {
             posix_kill(posix_getpid(), 9);
+        }
+        $pause = (string) getenv('LEPORELLO_TEST_PAUSE_AT');
+        if (!self::$paused && str_starts_with($pause, "$name:")) {
+            self::$paused = true;
+            usleep((int) ((float) substr($pause, strlen($name) + 1) * 1_000_000));
         }
     }
 }

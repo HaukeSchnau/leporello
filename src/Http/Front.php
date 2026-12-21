@@ -78,6 +78,10 @@ final class Front
             // Before migrating and the wake-up: the bundle belongs to the release, not to Content.
             return SiteAssets::of($site)->answer($path);
         }
+        if ($path === SnapshotEndpoint::PATH) {
+            // Before migrating too: a backup must work while the Content is behind the release.
+            return (new SnapshotEndpoint($site))->answer(Request::fromGlobals($path));
+        }
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (!Migrate::caughtUp($site)) {
             return self::whileMigrating($site, $path);

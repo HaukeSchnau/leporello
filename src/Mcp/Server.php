@@ -51,7 +51,7 @@ final readonly class Server
         }
 
         $tokens = AssistantTokens::of($this->site);
-        [$presented, $secret] = self::credential($request);
+        [$presented, $secret] = $request->credential();
         $token = $tokens->find($secret);
         // A disabled account's tokens stop with it, and work again once an admin enables it.
         if ($token === null || Accounts::of($this->site)->find($token->accountId) === null) {
@@ -187,18 +187,6 @@ final readonly class Server
     private function ownOrigins(): array
     {
         return array_map(static fn (string $host): string => "https://$host", $this->site->schema()->allowedHosts());
-    }
-
-    /** @return array{bool, string} whether the request presented any credential, and the token it presented */
-    private static function credential(Request $request): array
-    {
-        $authorization = $request->header('Authorization');
-        if ($authorization !== '') {
-            return [true, preg_match('/\ABearer +(\S+)\z/i', $authorization, $match) === 1 ? $match[1] : ''];
-        }
-        $key = $request->header('X-Api-Key');
-
-        return [$key !== '', $key];
     }
 
     /**
