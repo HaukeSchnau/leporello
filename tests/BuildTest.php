@@ -27,7 +27,7 @@ final class BuildTest extends TestCase
 
         $dump = self::decode($this->read('build/schema.json'));
         self::assertSame(
-            ['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'fieldTypes', 'templates'],
+            ['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'fieldTypes', 'templates', 'forms'],
             array_keys($dump),
         );
         self::assertSame(1, $dump['format']);

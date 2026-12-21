@@ -170,14 +170,17 @@ final readonly class HtmlCache
     }
 
     /**
-     * Stores the HTML for a canonical path, which the Renderer resolved to a Page, and moves the
-     * wake-up to its boundary if that comes first.
+     * Stores the Page rendered for a canonical path, which the Renderer resolved, and moves the
+     * wake-up to its boundary if that comes first. A Page with a form is never stored: each visitor
+     * gets a fresh form token from PHP, and a post's answer is theirs alone.
      *
      * @param int|null $boundary the earliest date boundary its render compared with (Dates::nextBoundary())
      */
-    public function store(string $path, string $html, ?int $boundary): void
+    public function store(string $path, Rendered $rendered, ?int $boundary): void
     {
-        $this->storeHtml($path, $html, $boundary);
+        if (!$rendered->hasForm) {
+            $this->storeHtml($path, $rendered->html, $boundary);
+        }
         $this->writeWakeUp(TestHooks::time());
     }
 
@@ -248,15 +251,15 @@ final readonly class HtmlCache
         }
         $dates = $this->renderer->dates();
         try {
-            $html = $this->renderer->render($path, $dates);
+            $rendered = $this->renderer->render($path, $dates);
         } catch (\Throwable $e) {
             // The Change set is live either way. A Page that fails stays uncached, and its next visit renders it again.
             error_log("Leporello: re-rendering $path failed: $e");
 
             return;
         }
-        if ($html !== null) {
-            $this->storeHtml($path, $html, $dates->nextBoundary());
+        if ($rendered !== null && !$rendered->hasForm) {
+            $this->storeHtml($path, $rendered->html, $dates->nextBoundary());
         }
     }
 

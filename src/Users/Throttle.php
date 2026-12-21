@@ -103,7 +103,7 @@ final readonly class Throttle
     }
 
     /** IPv6 clients usually hold a whole /64, so they count as one. */
-    private static function addressKey(string $address): string
+    public static function addressKey(string $address): string
     {
         $packed = @inet_pton($address);
         if ($packed === false) {

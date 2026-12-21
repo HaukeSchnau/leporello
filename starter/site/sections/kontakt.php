@@ -19,4 +19,8 @@
 <p class="kontakt-hinweis" data-field="<?= $section->hinweis->field ?>"><?= $section->hinweis ?></p>
 <?php endif ?>
 </div>
+<div class="kontakt-formular">
+<h3>Schreib uns</h3>
+<?= $section->form ?>
+</div>
 </div>

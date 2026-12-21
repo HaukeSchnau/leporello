@@ -68,7 +68,8 @@ final class TemplateClasses
         }
         foreach (self::map($dump['embeds']) as $name => $embed) {
             $class = self::studly($name) . 'Embed';
-            $classes->record($class, EmbedView::class, $classes->properties($class, self::map($embed)['fields']));
+            $embed = self::map($embed);
+            $classes->record($class, EmbedView::class, [...$classes->properties($class, $embed['fields']), ...self::form($embed)]);
         }
         foreach (self::map($dump['templates']) as $name => $template) {
             $class = self::studly($name) . 'Page';
@@ -172,7 +173,18 @@ final class TemplateClasses
         $class = self::studly($name) . 'Section';
         $this->enum("{$class}Variant", array_map(self::string(...), self::map($type['variants'])));
         $tones = implode('|', array_map(static fn (mixed $tone): string => 'Tone::' . self::studly(self::string($tone)), self::list($type['tones'])));
-        $this->record($class, SectionView::class, ['string $id', "{$class}Variant \$variant", "$tones \$tone", ...$this->properties($class, $type['fields'])]);
+        $this->record($class, SectionView::class, ['string $id', "{$class}Variant \$variant", "$tones \$tone", ...$this->properties($class, $type['fields']), ...self::form($type)]);
+    }
+
+    /**
+     * `$form` on a Section type or an Embed that places a form.
+     *
+     * @param array<mixed> $entry
+     * @return list<string>
+     */
+    private static function form(array $entry): array
+    {
+        return isset($entry['form']) ? ['\\' . Form::class . ' $form'] : [];
     }
 
     /**

@@ -32,6 +32,7 @@ final readonly class Values
         private Dates $dates,
         /** Whether each Section's `<section>` names its path in `data-section`, as the panel's preview needs. */
         private bool $tagged = false,
+        private Forms $forms = new Forms(),
     ) {}
 
     /** The ID of the Page being rendered. */
@@ -141,8 +142,26 @@ final readonly class Values
         $fields = $attrs->fields ?? null;
 
         return Renderer::include($file, [
-            'embed' => new (TemplateClasses::embed((string) $type))($this, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), self::fields($embed)),
+            'embed' => new (TemplateClasses::embed((string) $type))($this, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), self::fields($embed), (string) $type, $id),
         ]);
+    }
+
+    /**
+     * The form a Section type or an Embed places, for one Section or Embed.
+     *
+     * @param 'sectionTypes'|'embeds' $kind
+     * @param string $instance the Section's or Embed's ID
+     */
+    public function form(string $kind, string $type, string $instance): Form
+    {
+        $name = $this->entry($kind, $type)['form'] ?? null;
+        $forms = $this->dump['forms'] ?? null;
+        $entry = is_string($name) && is_array($forms) ? $forms[$name] ?? null : null;
+        if (!is_string($name) || !is_array($entry)) {
+            throw new \LogicException("The $kind entry $type places no form.");
+        }
+
+        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id));
     }
 
     /**

@@ -8,8 +8,11 @@ use Leporello\Changes\Migrate;
 use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Doctor;
+use Leporello\Forms\Inbox;
+use Leporello\Forms\Outcome;
 use Leporello\Mcp\Server;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\Rendered;
 use Leporello\Render\Renderer;
 use Leporello\SiteFiles;
 
@@ -119,9 +122,15 @@ final class Front
 
             return (new Server($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
-        $page = static fn (Renderer $renderer): array => self::page($path, $renderer, $cache, $lock);
+        $page = static fn (Renderer $renderer, ?Outcome $outcome = null): array => self::page($path, $renderer, $cache, $lock, $outcome);
         if ($previewCookie === '') {
-            return $page(new Renderer($site));
+            // A preview answers a post with 405 below, so only the live Site takes form posts, and only at a Page.
+            $renderer = new Renderer($site);
+            $outcome = self::server('REQUEST_METHOD') === 'POST' && $renderer->has($path)
+                ? Inbox::of($site)->receive($_POST, Request::fromGlobals($path, $site->config()->trustedProxies)->address, $path)
+                : null;
+
+            return $page($renderer, $outcome);
         }
         $preview = Preview::open($site, $previewCookie);
         if ($preview === null) {
@@ -136,11 +145,14 @@ final class Front
 
     /**
      * The Page at $path as $renderer renders it, a redirect, or the page for a path with no Page. Only
-     * an anonymous GET is stored in the HTML cache, so a request with a preview cookie never is.
+     * an anonymous GET is stored in the HTML cache, so a request with a preview cookie never is, and
+     * neither is a Page with a form, which no one but this visitor may get: its token is fresh, and
+     * after a post it shows what the visitor sent.
      *
+     * @param ?Outcome $outcome what became of this request's form post
      * @return array{int, string, array<string, string>}
      */
-    private static function page(string $path, Renderer $renderer, ?HtmlCache $cache, SiteLock $lock): array
+    private static function page(string $path, Renderer $renderer, ?HtmlCache $cache, SiteLock $lock, ?Outcome $outcome = null): array
     {
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
@@ -158,25 +170,25 @@ final class Front
 
         if ($cache !== null && self::isAnonymousGet($query)) {
             // Under the lock, so a Publish cannot re-render this Page between our read and our store.
-            $html = $lock->hold(static function () use ($cache, $renderer, $path): ?string {
+            $rendered = $lock->hold(static function () use ($cache, $renderer, $path): ?Rendered {
                 $cache->refresh();
                 $dates = $renderer->dates();
-                $html = $renderer->render($path, $dates);
-                if ($html !== null) {
-                    $cache->store($path, $html, $dates->nextBoundary());
+                $rendered = $renderer->render($path, $dates);
+                if ($rendered !== null) {
+                    $cache->store($path, $rendered, $dates->nextBoundary());
                 }
 
-                return $html;
+                return $rendered;
             });
         } else {
             if ($cache?->isStale() === true) {
                 $lock->hold($cache->refresh(...));
             }
-            $html = $renderer->render($path);
+            $rendered = $renderer->render($path, outcome: $outcome);
         }
 
-        if ($html !== null) {
-            return [200, $html, []];
+        if ($rendered !== null) {
+            return [$outcome?->httpStatus() ?? 200, $rendered->html, $rendered->hasForm ? ['Cache-Control' => 'no-store'] : []];
         }
         return self::redirected($renderer->redirect($path), $withQuery, $missing);
     }

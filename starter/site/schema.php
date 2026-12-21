@@ -6,6 +6,7 @@ use Leporello\Schema\Custom;
 use Leporello\Schema\Date;
 use Leporello\Schema\Email;
 use Leporello\Schema\FieldType;
+use Leporello\Schema\Form;
 use Leporello\Schema\Image;
 use Leporello\Schema\Items;
 use Leporello\Schema\Link;
@@ -134,9 +135,10 @@ return Site::make()
                     Text::make('info', 'Beschreibung')->maxLength(120),
                 ),
             ),
-        SectionType::make('kontakt', 'Kontakt')->description('Adresse, Telefon und E-Mail')
+        SectionType::make('kontakt', 'Kontakt')->description('Adresse, Telefon, E-Mail und das Kontaktformular')
             ->variants(spalten: 'Zwei Spalten', schlicht: 'Schlicht')
             ->tones('hell', 'dunkel')
+            ->form('kontakt')
             ->fields(
                 $ueberschrift(),
                 Text::make('adresse', 'Adresse')->required()->multiline()->maxLength(200),
@@ -185,6 +187,18 @@ return Site::make()
                     RichText::make('antwort', 'Antwort')->required()
                         ->marks('bold', 'italic', 'link')->nodes('paragraph', 'bulletList'),
                 ),
+            ),
+    )
+    ->forms(
+        // Each submission goes to the bakery's mailbox; put the client's address here.
+        Form::make('kontakt', 'Kontaktformular')
+            ->recipient('hallo@backstube-moewe.test')
+            ->retention(30)
+            ->fields(
+                Text::make('name', 'Name')->required()->maxLength(80),
+                Email::make('email', 'E-Mail')->required()->help('Dorthin geht unsere Antwort.'),
+                Tel::make('telefon', 'Telefon'),
+                Text::make('nachricht', 'Nachricht')->required()->multiline()->maxLength(2000),
             ),
     )
     ->templates(

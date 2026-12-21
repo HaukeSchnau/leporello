@@ -34,7 +34,7 @@ final class CustomFieldTypeTest extends TestCase
         self::assertSame('', $stderr);
         self::assertSame(0, $exitCode);
         $dump = self::decode($this->read('build/schema.json'));
-        self::assertSame(['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'fieldTypes', 'templates'], array_keys($dump));
+        self::assertSame(['format', 'sourceLanguage', 'languages', 'tones', 'sectionTypes', 'embeds', 'fieldTypes', 'templates', 'forms'], array_keys($dump));
         self::assertSame(['zeitraum' => ['label' => 'Zeitraum', 'shape' => self::ZEITRAUM]], $dump['fieldTypes']);
         $templates = $dump['templates'];
         self::assertIsArray($templates);

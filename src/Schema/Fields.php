@@ -67,6 +67,12 @@ final readonly class Fields
         return $this->byName[$name] ?? null;
     }
 
+    /** @return list<Field> in declared order */
+    public function all(): array
+    {
+        return $this->fields;
+    }
+
     /**
      * @param string $owner what the Fields belong to, as a problem names it: "the Template termin"
      * @return list<Problem>

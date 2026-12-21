@@ -43,6 +43,9 @@ final class Site
     /** @var list<Template> */
     private array $templates = [];
 
+    /** @var list<Form> */
+    private array $forms = [];
+
     private ?Library $library = null;
 
     private function __construct() {}
@@ -95,6 +98,24 @@ final class Site
         $this->templates = array_values($templates);
 
         return $this;
+    }
+
+    /** The forms a Section type or an Embed places on a Page. */
+    public function forms(Form ...$forms): self
+    {
+        $this->forms = array_values($forms);
+
+        return $this;
+    }
+
+    public function form(string $name): Form
+    {
+        return self::named($this->forms, $name) ?? throw new SchemaError("The Schema declares no form $name.");
+    }
+
+    public function hasForm(string $name): bool
+    {
+        return self::named($this->forms, $name) !== null;
     }
 
     /**
@@ -187,7 +208,7 @@ final class Site
         $problems = $this->languages === [] ? [['path' => 'languages', 'message' => 'declares no languages: call languages() on the Site']] : [];
         $kinds = [
             ['tones', 'Tone', $this->tones], ['sectionTypes', 'Section type', $this->kit], ['embeds', 'Embed', $this->embeds],
-            ['fieldTypes', 'Field type', $this->fieldTypes], ['templates', 'Template', $this->templates],
+            ['fieldTypes', 'Field type', $this->fieldTypes], ['templates', 'Template', $this->templates], ['forms', 'form', $this->forms],
         ];
         foreach ($kinds as [$kind, $noun, $entries]) {
             $seen = [];
@@ -240,10 +261,11 @@ final class Site
             'embeds' => self::byName($this->embeds),
             'fieldTypes' => self::byName($this->fieldTypes),
             'templates' => self::byName($this->templates),
+            'forms' => self::byName($this->forms),
         ];
     }
 
-    /** @param list<Tone|SectionType|Embed|FieldType|Template> $entries */
+    /** @param list<Tone|SectionType|Embed|FieldType|Template|Form> $entries */
     private static function byName(array $entries): \stdClass
     {
         $dump = new \stdClass();
@@ -255,11 +277,11 @@ final class Site
     }
 
     /**
-     * @template T of Tone|SectionType|Embed|FieldType|Template
+     * @template T of Tone|SectionType|Embed|FieldType|Template|Form
      * @param list<T> $entries
      * @return T|null the first entry named $name
      */
-    private static function named(array $entries, string $name): Tone|SectionType|Embed|FieldType|Template|null
+    private static function named(array $entries, string $name): Tone|SectionType|Embed|FieldType|Template|Form|null
     {
         foreach ($entries as $entry) {
             if ($entry->name === $name) {
