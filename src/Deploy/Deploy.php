@@ -8,7 +8,6 @@ use Leporello\Changes\Migrate;
 use Leporello\Http\DeployEndpoint;
 use Leporello\Mail\Mailer;
 use Leporello\SiteFiles;
-use Leporello\TestHooks;
 use Leporello\Users\Accounts;
 
 /**
@@ -387,8 +386,8 @@ final readonly class Deploy
     {
         $headers = [DeployToken::HEADER . ': ' . DeployToken::mint($secret, $id, time())];
         [$status, , $answer] = $body === null
-            ? $this->request('POST', DeployEndpoint::PREFIX . $step, $headers)
-            : $this->request('POST', DeployEndpoint::PREFIX . $step, [...$headers, 'Content-Type: application/json'], json_encode($body, JSON_THROW_ON_ERROR));
+            ? SiteRequest::send($this->site, 'POST', DeployEndpoint::PREFIX . $step, $headers)
+            : SiteRequest::send($this->site, 'POST', DeployEndpoint::PREFIX . $step, [...$headers, 'Content-Type: application/json'], json_encode($body, JSON_THROW_ON_ERROR));
 
         return [$status, json_decode($answer, true)];
     }
@@ -416,7 +415,7 @@ final readonly class Deploy
     {
         $status = 0;
         for ($try = 1; $try <= self::HEALTH_TRIES; $try++) {
-            [$status, $headers] = $this->request('GET', '/?release=' . rawurlencode($id));
+            [$status, $headers] = SiteRequest::send($this->site, 'GET', '/?release=' . rawurlencode($id));
             if ($status === 200 && ($headers['x-leporello-release'] ?? null) === $id) {
                 return 200;
             }
@@ -436,14 +435,14 @@ final readonly class Deploy
      */
     private function doctor(array $admin): array
     {
-        [$status, $headers, $body] = $this->request('POST', '/panel/api/login', ['Content-Type: application/json'], json_encode(['email' => $admin[0], 'password' => $admin[1]], JSON_THROW_ON_ERROR));
+        [$status, $headers, $body] = SiteRequest::send($this->site, 'POST', '/panel/api/login', ['Content-Type: application/json'], json_encode(['email' => $admin[0], 'password' => $admin[1]], JSON_THROW_ON_ERROR));
         $session = json_decode($body, true);
         if ($status !== 200 || !is_array($session) || !is_string($session['csrf'] ?? null) || preg_match('/\A(leporello_session=[^;]+)/', $headers['set-cookie'] ?? '', $cookie) !== 1) {
             throw new DeployError("The first admin could not log in to run the doctor check: the Site answered $status.");
         }
         $asAdmin = ["Cookie: $cookie[1]", "X-Leporello-Csrf: {$session['csrf']}", 'Content-Type: application/json'];
-        [$status, , $body] = $this->request('POST', '/panel/api/doctor', $asAdmin, '{}');
-        $this->request('POST', '/panel/api/logout', $asAdmin, '{}');
+        [$status, , $body] = SiteRequest::send($this->site, 'POST', '/panel/api/doctor', $asAdmin, '{}');
+        SiteRequest::send($this->site, 'POST', '/panel/api/logout', $asAdmin, '{}');
         $report = json_decode($body, true);
         if ($status !== 200 || !is_array($report) || !is_array($report['checks'] ?? null)) {
             throw new DeployError("The doctor check did not run: the Site answered $status.");
@@ -540,49 +539,6 @@ final readonly class Deploy
         }
 
         return rtrim($password, "\r\n");
-    }
-
-    /**
-     * A request to the Site at its origin, the canonical host over HTTPS.
-     *
-     * @param list<string> $headers
-     * @return array{int, array<string, string>, string} status, headers by lower-case name, body
-     */
-    private function request(string $method, string $path, array $headers = [], string $body = ''): array
-    {
-        $config = $this->site->config();
-        $host = $config->hosts[0];
-        $address = TestHooks::siteAddress();
-        $context = stream_context_create(['http' => [
-            'method' => $method,
-            'header' => [...$headers, "Host: $host", 'Content-Length: ' . strlen($body)],
-            'content' => $body,
-            'ignore_errors' => true,
-            'follow_location' => 0,
-            'timeout' => 30,
-        ]]);
-        $stream = @fopen($address === null ? $config->origin() . $path : "http://$address$path", 'r', false, $context);
-        if ($stream === false) {
-            return [0, [], ''];
-        }
-        $head = stream_get_meta_data($stream)['wrapper_data'] ?? [];
-        $answer = (string) stream_get_contents($stream);
-        fclose($stream);
-        $status = 0;
-        $named = [];
-        foreach (is_array($head) ? $head : [] as $line) {
-            if (!is_string($line)) {
-                continue;
-            }
-            if (preg_match('~\AHTTP/\S+ (\d{3})~', $line, $match) === 1) {
-                $status = (int) $match[1];
-            } elseif (str_contains($line, ':')) {
-                [$name, $value] = explode(':', $line, 2);
-                $named[strtolower(trim($name))] = trim($value);
-            }
-        }
-
-        return [$status, $named, $answer];
     }
 
     /**

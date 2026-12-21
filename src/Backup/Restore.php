@@ -6,6 +6,8 @@ namespace Leporello\Backup;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\Publish;
+use Leporello\ContentError;
+use Leporello\Content\Ids;
 use Leporello\Media\Uses;
 use Leporello\SiteFiles;
 
@@ -70,6 +72,60 @@ final readonly class Restore
                 'media' => $count('~\Amedia/~'),
             ];
         });
+    }
+
+    /**
+     * Brings one of the Site's restic snapshots back, as `leporello restore` does: the media bytes of
+     * its mirror first, which are only ever added, then its Snapshot through snapshot(), which keeps
+     * the Content it replaces in `storage/snapshots/restic-<ID>.replaced.zip`. Safe to repeat.
+     *
+     * @param string $snapshot `latest` or a restic snapshot's ID
+     * @param string $scratch an empty private folder, which restic restores into
+     * @return array{snapshot: string, time: string, restored: array{format: int, pages: int, pending: int, log: int, media: int}, copied: int, replaced: string}
+     */
+    public static function fromBackup(SiteFiles $site, Publish $publish, Restic $restic, string $snapshot, string $scratch): array
+    {
+        $found = $restic->restore($snapshot, $scratch);
+        // A broken snapshot stops the restore before it adds a single byte.
+        Snapshot::entries("$scratch/snapshot.zip");
+        $mirror = self::mirrored("$scratch/media");
+        $media = dirname($site->content) . '/media';
+        $files = new AtomicFiles($site->storage('tmp'));
+        $copied = 0;
+        foreach ($mirror as $name) {
+            if (!is_file("$media/$name")) {
+                self::folder(dirname("$media/$name"));
+                $files->create("$media/$name", (string) file_get_contents("$scratch/media/$name"));
+                $copied++;
+            }
+        }
+        $replaced = "restic-{$found['id']}.replaced.zip";
+        $restored = self::snapshot($site, $publish, "$scratch/snapshot.zip", $site->storage('snapshots') . "/$replaced");
+
+        return ['snapshot' => $found['id'], 'time' => $found['time'], 'restored' => $restored, 'copied' => $copied, 'replaced' => "storage/snapshots/$replaced"];
+    }
+
+    /**
+     * The files of a media mirror, each a file of a media file's folder, never its record.
+     *
+     * @return list<string> paths below the mirror
+     */
+    private static function mirrored(string $mirror): array
+    {
+        $names = [];
+        foreach (array_diff(@scandir($mirror) ?: [], ['.', '..']) as $id) {
+            if (!Ids::isMedia($id) || !is_dir("$mirror/$id")) {
+                throw new ContentError("media/$id in the backup is no media file's folder, so nothing was restored.");
+            }
+            foreach (array_diff(@scandir("$mirror/$id") ?: [], ['.', '..']) as $file) {
+                if (preg_match('/\A[0-9A-Za-z][0-9A-Za-z._-]*\z/', $file) !== 1 || $file === 'media.json' || !is_file("$mirror/$id/$file")) {
+                    throw new ContentError("media/$id/$file in the backup is no media file's bytes, so nothing was restored.");
+                }
+                $names[] = "$id/$file";
+            }
+        }
+
+        return $names;
     }
 
     private static function folder(string $path): void

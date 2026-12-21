@@ -205,7 +205,7 @@
           phpunit-php86 = check "phpunit-php86" pkgs.php86 phpunit;
           # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP,
           # and the tests that show nginx, which ignores .htaccess. The wake-up tests fake the clock with libfaketime,
-          # the doctor check's tests simulate broken hosts, and the deploy tests upload over a real SFTP server.
+          # the doctor check's tests simulate broken hosts, and the deploy and backup tests use a real SFTP server.
           phpunit-apache = check "phpunit-apache" floor ''
             export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
             export LEPORELLO_TEST_NGINX=${pkgs.nginx}/bin/nginx
@@ -213,8 +213,8 @@
             export LEPORELLO_TEST_NOFLOCK=${noFlock}/lib/libnoflock.so
             export LEPORELLO_TEST_SSHD=${sshd}/bin/sshd
             export LEPORELLO_TEST_NSS_WRAPPER=${pkgs.nss_wrapper}/lib/libnss_wrapper.so
-            # A Deploy runs sftp, and names its release by the git commit.
-            export PATH=${sshd}/bin:${pkgs.git}/bin:$PATH
+            # A Deploy runs sftp, and names its release by the git commit. The nightly backup also runs restic.
+            export PATH=${sshd}/bin:${pkgs.git}/bin:${pkgs.restic}/bin:$PATH
             # The sandbox has no zoneinfo, and without it glibc runs Apache in UTC whatever TZ says.
             export TZDIR=${pkgs.tzdata}/share/zoneinfo
             php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped
