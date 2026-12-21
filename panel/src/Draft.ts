@@ -31,6 +31,8 @@ export interface Draft {
   readonly before: Values
   readonly values: Values
   readonly steps: ReadonlyArray<Step>
+  /** The steps undo took back, newest last, which redo applies again until the next edit. */
+  readonly undone: ReadonlyArray<Step>
   /** The Field path whose step is still open: typing on in it adds to that step. */
   readonly typing: string | null
   readonly rev: number
@@ -54,7 +56,7 @@ export const make = (options: {
   readonly changeSet: ChangeSet | null
 }): Draft => {
   const before = Object.fromEntries(options.fields.map((field) => [field, options.live[field] ?? null]))
-  return synced({ before, values: before, steps: [], typing: null, rev: 0, saved: {}, kept: [] }, options.changeSet, new Set(options.fields), true)
+  return synced({ before, values: before, steps: [], undone: [], typing: null, rev: 0, saved: {}, kept: [] }, options.changeSet, new Set(options.fields), true)
 }
 
 /** The draft after the server saved `changeSet`, or deleted the set (null). Edits made meanwhile stay. */
@@ -82,6 +84,7 @@ export const edit = (draft: Draft, field: string, value: unknown, path: string =
   ...draft,
   values: { ...draft.values, [field]: value },
   steps: draft.typing === path ? draft.steps : [...draft.steps, { field, value: draft.values[field] }],
+  undone: [],
   typing: path,
 })
 
@@ -90,10 +93,67 @@ export const settle = (draft: Draft): Draft => (draft.typing === null ? draft : 
 
 export const undo = (draft: Draft): Draft => {
   const step = draft.steps.at(-1)
-  return step === undefined ? draft : { ...draft, values: { ...draft.values, [step.field]: step.value }, steps: draft.steps.slice(0, -1), typing: null }
+  return step === undefined
+    ? draft
+    : {
+        ...draft,
+        values: { ...draft.values, [step.field]: step.value },
+        steps: draft.steps.slice(0, -1),
+        undone: [...draft.undone, { field: step.field, value: draft.values[step.field] }],
+        typing: null,
+      }
+}
+
+/** Applies the step undo took back last again. */
+export const redo = (draft: Draft): Draft => {
+  const step = draft.undone.at(-1)
+  return step === undefined
+    ? draft
+    : {
+        ...draft,
+        values: { ...draft.values, [step.field]: step.value },
+        steps: [...draft.steps, { field: step.field, value: draft.values[step.field] }],
+        undone: draft.undone.slice(0, -1),
+        typing: null,
+      }
 }
 
 export const canUndo = (draft: Draft): boolean => draft.steps.length > 0
+
+export const canRedo = (draft: Draft): boolean => draft.undone.length > 0
+
+/** How the editor resolves a Field that moved on the live Site: keep the live value, or keep their own. */
+export interface Resolution {
+  readonly field: string
+  readonly keep: "theirs" | "mine"
+}
+
+/**
+ * The draft once each resolved Field takes its live value `now` as its new `before`. Keeping theirs
+ * also takes it as the value. Undo forgets the Field's steps, which led up to the old `before`.
+ */
+export const resolved = (draft: Draft, resolutions: ReadonlyArray<Resolution & { readonly now: unknown }>): Draft => {
+  const fields = new Set(resolutions.map((resolution) => resolution.field))
+  const theirs = resolutions.filter((resolution) => resolution.keep === "theirs")
+  return {
+    ...draft,
+    before: { ...draft.before, ...Object.fromEntries(resolutions.map((resolution) => [resolution.field, resolution.now])) },
+    values: { ...draft.values, ...Object.fromEntries(theirs.map((resolution) => [resolution.field, resolution.now])) },
+    steps: draft.steps.filter((step) => !fields.has(step.field)),
+    undone: draft.undone.filter((step) => !fields.has(step.field)),
+    typing: null,
+  }
+}
+
+/** The values the server doesn't hold yet: each Field whose value differs from what it last saved. */
+export const unsaved = (draft: Draft): Values =>
+  Object.fromEntries(
+    Object.entries(draft.values).filter(([field, value]) => !equal(value, field in draft.saved ? draft.saved[field] : draft.before[field])),
+  )
+
+/** The draft with values an earlier session could not save, each as one undo step. */
+export const restored = (draft: Draft, values: Values): Draft =>
+  Object.entries(values).reduce((restoring, [field, value]) => (field in restoring.before ? settle(edit(restoring, field, value)) : restoring), settle(draft))
 
 /** Values compare as decoded JSON, as the server compares them, so a list edited back drops out too. */
 export const equal = (a: unknown, b: unknown): boolean => {

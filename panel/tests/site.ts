@@ -17,6 +17,7 @@ const run = promisify(execFile)
 export const EMAIL = "anna@backstube-moewe.test"
 export const PASSWORD = "Sauerteig seit 1987"
 export const KURS = "pg_01JFQ9BR0T0000000000000000"
+export const KONTAKT = "pg_01JFQ9K0NTAKT0000000000000"
 export const ABLAUF = ["it_01JFQ9AB1A0000000000000001", "it_01JFQ9AB1A0000000000000002"] as const
 
 export interface Site {
@@ -26,6 +27,9 @@ export interface Site {
   readonly read: (path: string) => Promise<string>
   /** What `leporello check` reports about the Content, as the CLI prints it. */
   readonly check: () => Promise<unknown>
+  readonly write: (path: string, content: string) => Promise<void>
+  /** A colleague's Change set on a Page, published from the CLI: each Field with its value before and after. */
+  readonly publishAsColleague: (page: string, changes: Readonly<Record<string, readonly [unknown, unknown]>>) => Promise<void>
 }
 
 const freePort = () =>
@@ -102,6 +106,8 @@ const serve = async (root: string): Promise<{ server: ChildProcess; port: number
   throw new Error("The PHP server did not start")
 }
 
+let colleagueSets = 0
+
 export const test = base.extend<{ site: Site }>({
   site: async ({}, use) => {
     const root = await layOut()
@@ -112,6 +118,19 @@ export const test = base.extend<{ site: Site }>({
         root,
         read: (path) => readFile(join(root, path), "utf8"),
         check: async () => Schema.decodeUnknownSync(CheckOutput)(await leporello(root, ["check"])).content,
+        write: (path, content) => writeFile(join(root, path), content),
+        publishAsColleague: async (page, changes) => {
+          const id = `cs_01JFQC011EGE${String(++colleagueSets).padStart(14, "0")}`
+          const set = {
+            id,
+            status: "approved",
+            format: 1,
+            author: "user:ben",
+            changes: Object.entries(changes).map(([field, [before, after]]) => ({ page, field, before, after })),
+          }
+          await writeFile(join(root, `content/.changes/pending/${id}.json`), JSON.stringify(set))
+          await leporello(root, ["publish", id])
+        },
       })
     } finally {
       server.kill()

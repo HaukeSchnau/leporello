@@ -79,4 +79,46 @@ describe("Draft", () => {
       ],
     })
   })
+
+  it("redoes what undo took back, until the next edit", () => {
+    let draft = Draft.settle(Draft.edit(fresh(), "title", "Brotbackkurs am Hafen"))
+    draft = Draft.settle(Draft.edit(draft, "raum", "Hafenspeicher"))
+    draft = Draft.undo(Draft.undo(draft))
+    expect(draft.values).toEqual({ title: "Brotbackkurs", raum: null })
+
+    draft = Draft.redo(draft)
+    expect(draft.values).toEqual({ title: "Brotbackkurs am Hafen", raum: null })
+    expect(Draft.canRedo(draft)).toBe(true)
+    draft = Draft.redo(draft)
+    expect(draft.values.raum).toBe("Hafenspeicher")
+    expect(Draft.canRedo(draft)).toBe(false)
+
+    const edited = Draft.edit(Draft.undo(draft), "raum", "Keller")
+    expect(Draft.canRedo(edited)).toBe(false)
+  })
+
+  it("rebases a resolved Field onto the live value, and keeping theirs drops it out", () => {
+    const draft = Draft.settle(Draft.edit(Draft.settle(Draft.edit(fresh(), "title", "Brotbackkurs am Hafen")), "raum", "Hafenspeicher"))
+
+    const mine = Draft.resolved(draft, [{ field: "title", keep: "mine", now: "Brotbackkurs (ausgebucht)" }])
+    expect(mine.before.title).toBe("Brotbackkurs (ausgebucht)")
+    expect(mine.values.title).toBe("Brotbackkurs am Hafen")
+    expect(mine.steps.map((step) => step.field)).toEqual(["raum"])
+
+    const theirs = Draft.resolved(draft, [{ field: "title", keep: "theirs", now: "Brotbackkurs (ausgebucht)" }])
+    expect(theirs.values.title).toBe("Brotbackkurs (ausgebucht)")
+    expect(Draft.count(theirs)).toBe(1)
+  })
+
+  it("keeps what the server doesn't hold yet, and restores it as undo steps", () => {
+    let draft = Draft.edit(fresh(), "title", "Brotbackkurs am Hafen")
+    draft = Draft.saved(draft, { rev: 1, changes: [{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }] })
+    expect(Draft.unsaved(draft)).toEqual({})
+    draft = Draft.edit(draft, "raum", "Hafenspeicher")
+    expect(Draft.unsaved(draft)).toEqual({ raum: "Hafenspeicher" })
+
+    const reopened = Draft.restored(Draft.make({ fields: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null }), { raum: "Hafenspeicher", gone: 1 })
+    expect(reopened.values).toEqual({ title: "Brotbackkurs", raum: "Hafenspeicher" })
+    expect(Draft.undo(reopened).values.raum).toBeNull()
+  })
 })

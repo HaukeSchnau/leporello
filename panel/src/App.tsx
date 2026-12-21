@@ -1,7 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useMemo, useSyncExternalStore } from "react"
+import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import type { Api } from "./Api.ts"
-import type { Dump } from "./Dump.ts"
+import { Conflicts, type Row } from "./Conflicts.tsx"
+import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Formular } from "./Formular.tsx"
 import { Login } from "./Login.tsx"
@@ -15,7 +16,7 @@ export function App() {
     case "out":
       return <Login message={auth.message} />
     case "in":
-      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} />
+      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} discarded={auth.discarded} />
   }
 }
 
@@ -27,7 +28,15 @@ const subscribeHash = (onChange: () => void) => {
 }
 const usePageId = () => useSyncExternalStore(subscribeHash, () => pageHash.exec(window.location.hash)?.[1] ?? null)
 
-function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary> }) {
+/** A draft's age as the panel says it. */
+const draftAge = (days: number | null) => (days === null || days === 0 ? "Entwurf von heute" : days === 1 ? "Entwurf von gestern" : `Entwurf von vor ${days} Tagen`)
+
+function Shell(props: {
+  readonly session: Api.Session
+  readonly dump: Dump.Shape
+  readonly pages: ReadonlyArray<Api.PageSummary>
+  readonly discarded: ReadonlyArray<Api.Discarded>
+}) {
   const registry = useContext(RegistryContext)
   const page = usePageId()
   const open = useAtomValue(Editor.openAtom)
@@ -36,16 +45,37 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
       Editor.make({
         registry,
         csrf: props.session.csrf,
+        account: props.session.account.id,
         dump: props.dump,
         onUnauthorized: () => Panel.signedOut(registry),
         onPublished: () => void Panel.refreshPages(registry),
       }),
-    [registry, props.session.csrf, props.dump],
+    [registry, props.session.csrf, props.session.account.id, props.dump],
   )
+
+  useEffect(() => controller.start(), [controller])
+
+  useEffect(() => {
+    // One undo history for the whole panel: Ctrl+Z inside an input steps back through the draft too,
+    // so typing a whole session in one Field stays one step.
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase()
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== "z" && key !== "y")) return
+      if (registry.get(Editor.openAtom).kind !== "editing") return
+      event.preventDefault()
+      if (key === "y" || event.shiftKey) controller.redo()
+      else controller.undo()
+    }
+    window.addEventListener("keydown", onKey, { capture: true })
+    return () => window.removeEventListener("keydown", onKey, { capture: true })
+  }, [registry, controller])
 
   useEffect(() => {
     if (page === null) registry.set(Editor.openAtom, { kind: "none" })
     else void controller.open(page)
+    // The list shows each draft's age. Refreshing it on the way between Pages, never while one is
+    // edited, keeps a drag in the Formular from being re-rendered away.
+    void Panel.refreshPages(registry)
   }, [registry, controller, page])
 
   useEffect(() => {
@@ -79,6 +109,11 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
               <li key={summary.id}>
                 <a className="ri" href={`#/seiten/${summary.id}`} aria-current={summary.id === page ? "page" : undefined}>
                   {summary.title ?? summary.path}
+                  {summary.draft !== undefined && (
+                    <small className="ri-draft">
+                      <i className="mk-draft" aria-hidden="true" /> {draftAge(summary.draft.days)}
+                    </small>
+                  )}
                 </a>
               </li>
             ))}
@@ -88,6 +123,7 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
           </button>
         </nav>
         <main className="mat">
+          <Discarded account={props.session.account.id} discarded={props.discarded} pages={props.pages} />
           <Notice />
           {open.kind === "none" && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && <p className="mat-empty" aria-busy="true">Die Seite wird geladen …</p>}
@@ -96,6 +132,8 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
               <span className="problem-mk" aria-hidden="true">!</span> {open.message}
             </p>
           )}
+          {open.kind === "editing" && <RevertConflict editing={open} controller={controller} />}
+          {open.kind === "editing" && <MovedConflict editing={open} controller={controller} />}
           {open.kind === "editing" && <Formular key={open.page} editing={open} controller={controller} title={title} />}
         </main>
       </div>
@@ -107,30 +145,149 @@ const plural = (n: number) => `${n} ${n === 1 ? "Änderung" : "Änderungen"}`
 
 function Status({ controller }: { readonly controller: Editor.Controller }) {
   const count = useAtomValue(Editor.countAtom)
-  const published = useAtomValue(Editor.publishedAtom)
+  const outcome = useAtomValue(Editor.outcomeAtom)
+  const moved = useAtomValue(Editor.movedAtom)
+  const revert = useAtomValue(Editor.revertAtom)
+  const days = useAtomValue(Editor.daysAtom)
   const saving = useAtomValue(Editor.savingAtom)
   const canUndo = useAtomValue(Editor.canUndoAtom)
   const hasProblems = useAtomValue(Editor.hasProblemsAtom)
-  const state = count > 0 ? "edit" : published ? "pub" : "clean"
-  const label = count > 0 ? `${plural(count)}, nicht veröffentlicht` : published ? "Veröffentlicht. Die Seite ist online." : "Alles ist veröffentlicht"
+  const [state, label] = ((): readonly [string, string] => {
+    if (revert !== null) return ["conf", "Rückgängig wartet auf deine Entscheidung"]
+    if (count > 0 && moved.length > 0) return ["conf", `${plural(count)}, inzwischen online geändert`]
+    if (count > 0) return ["edit", `${plural(count)}, nicht veröffentlicht`]
+    if (outcome?.kind === "published") return ["pub", "Veröffentlicht. Die Seite ist online."]
+    if (outcome?.kind === "reverted") return ["pub", "Rückgängig gemacht. Die Seite ist wieder wie vorher."]
+    return ["clean", "Alles ist veröffentlicht"]
+  })()
+  const saved = saving === "saving" ? "Wird gespeichert …" : saving === "failed" ? "Nicht gespeichert, neuer Versuch gleich" : "Gespeichert"
+  // Undo before Publish steps back through the draft; after it, "Rückgängig" takes the Publish back.
+  const canRevert = count === 0 && outcome?.kind === "published" && revert === null
 
   return (
     <>
       <div className="bar-status" data-state={state} role="status">
         <i className="dot" aria-hidden="true" />
         <span>{label}</span>
-        {count > 0 && <small>{saving === "saving" ? "Wird gespeichert …" : saving === "failed" ? "Nicht gespeichert, neuer Versuch gleich" : "Gespeichert"}</small>}
+        {count > 0 && <small>{days !== null && days > 0 ? `${saved} · ${draftAge(days)}` : saved}</small>}
       </div>
       <div className="bar-acts">
-        <button className="btn-sec" type="button" onClick={controller.undo} disabled={!canUndo}>
-          Schritt zurück
-        </button>
-        <button className="btn-pub" type="button" onClick={() => void controller.publish()} disabled={count === 0 || hasProblems}>
+        {canRevert ? (
+          <button className="btn-sec" type="button" onClick={() => void controller.revert()}>
+            Rückgängig
+          </button>
+        ) : (
+          <button className="btn-sec" type="button" onClick={controller.undo} disabled={!canUndo}>
+            Schritt zurück
+          </button>
+        )}
+        <button className="btn-pub" type="button" onClick={() => void controller.publish()} disabled={count === 0 || hasProblems || moved.length > 0}>
           Veröffentlichen
         </button>
       </div>
     </>
   )
+}
+
+/** A Field's label in the Formular, with its language when it is a Translation. */
+const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined) =>
+  `${Dump.fieldAt(editing.fields, field)?.label ?? field}${lang === undefined ? "" : ` (${lang})`}`
+
+/** The draft's Fields a colleague published since: the editor decides for each before Publish. */
+function MovedConflict({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
+  if (editing.moved.length === 0) return null
+  const rows: ReadonlyArray<Row> = editing.moved.map((moved) => ({
+    field: moved.field,
+    lang: moved.lang,
+    label: labelOf(editing, moved.field, moved.lang),
+    now: moved.now,
+    mine:
+      moved.lang === undefined
+        ? editing.draft.values[moved.field]
+        : editing.draft.kept.find((change) => change.field === moved.field && change.lang === moved.lang)?.after,
+  }))
+  return (
+    <Conflicts
+      key={rows.map((row) => `${row.lang ?? ""} ${row.field}`).join()}
+      heading="Inzwischen online geändert"
+      intro="Jemand hat diese Felder veröffentlicht, nachdem du angefangen hast. Bevor du veröffentlichst: Welche Fassung soll gelten?"
+      rows={rows}
+      theirs={{ label: "Jetzt online", cta: "Diese Fassung behalten" }}
+      mine={{ label: "Dein Entwurf", cta: "Meine Fassung behalten" }}
+      confirm="Übernehmen"
+      onConfirm={controller.resolveMoved}
+    />
+  )
+}
+
+/** A "Rückgängig" that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
+function RevertConflict({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
+  const revert = editing.revert
+  if (revert === null) return null
+  const conflicting = new Set(revert.conflicts.map((conflict) => `${conflict.lang ?? ""} ${conflict.field}`))
+  const rows: ReadonlyArray<Row> = revert.conflicts.map((conflict) => ({
+    field: conflict.field,
+    lang: conflict.lang,
+    label: labelOf(editing, conflict.field, conflict.lang),
+    now: conflict.now,
+    mine: revert.changes.find((change) => change.field === conflict.field && change.lang === conflict.lang)?.after,
+  }))
+  const others = revert.changes.filter((change) => !conflicting.has(`${change.lang ?? ""} ${change.field}`)).map((change) => labelOf(editing, change.field, change.lang))
+  return (
+    <Conflicts
+      key={revert.id + [...conflicting].join()}
+      heading="Rückgängig: inzwischen geändert"
+      intro="Jemand hat diese Felder geändert, nachdem du veröffentlicht hast. Rückgängig überschreibt nichts, bis du entscheidest."
+      rows={rows}
+      theirs={{ label: "Jetzt online", cta: "Fassung von jetzt behalten" }}
+      mine={{ label: "Vor deiner Veröffentlichung", cta: "Frühere Fassung zurückholen" }}
+      footnote={others.length === 0 ? undefined : `Ohne Rückfrage zurückgesetzt: ${others.join(", ")}.`}
+      confirm="Freigeben und veröffentlichen"
+      onConfirm={(resolutions) => controller.revert(resolutions)}
+      onCancel={() => void controller.cancelRevert()}
+    />
+  )
+}
+
+const dismissedKey = (account: string) => `leporello.dismissed.${account}`
+
+const readDismissed = (account: string): ReadonlyArray<string> => {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(dismissedKey(account)) ?? "[]")
+    return Array.isArray(stored) ? stored.filter((id) => typeof id === "string") : []
+  } catch {
+    return []
+  }
+}
+
+/** The editor's drafts the server discarded after 90 untouched days, until they hide the notice. */
+function Discarded(props: { readonly account: string; readonly discarded: ReadonlyArray<Api.Discarded>; readonly pages: ReadonlyArray<Api.PageSummary> }) {
+  const [dismissed, setDismissed] = useState(() => readDismissed(props.account))
+  const shownNow = props.discarded.filter((record) => !dismissed.includes(record.id))
+  const dismiss = (id: string) => {
+    const next = [...dismissed, id]
+    setDismissed(next)
+    try {
+      localStorage.setItem(dismissedKey(props.account), JSON.stringify(next))
+    } catch {
+      // The notice comes back on the next visit, until the record expires.
+    }
+  }
+  return shownNow.map((record) => {
+    const page = props.pages.find((summary) => summary.id === record.page)
+    const name = page === undefined ? "eine Seite" : `„${page.title ?? page.path}“`
+    return (
+      <p className="notice notice-gone" role="status" key={record.id}>
+        <span className="notice-tag">
+          <i className="mk-gone" aria-hidden="true" /> Verworfen
+        </span>{" "}
+        Dein Entwurf für {name} lag 90 Tage unberührt. Leporello hat ihn verworfen, online hat sich nichts geändert.{" "}
+        <button className="chipbtn" type="button" onClick={() => dismiss(record.id)}>
+          Ausblenden
+        </button>
+      </p>
+    )
+  })
 }
 
 function Notice() {
