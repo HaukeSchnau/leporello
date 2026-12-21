@@ -5,6 +5,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: true,
   reporter: [["list"]],
+  // Several Formular tests take 20 to 26 s alone; under a full parallel `nix flake check` the default 30 s
+  // limit fails them without anything being wrong.
+  timeout: 60_000,
   use: {
     ...devices["Desktop Chrome"],
     viewport: { width: 1440, height: 900 },
