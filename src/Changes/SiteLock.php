@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello\Changes;
 
+use Leporello\Doctor;
+use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
@@ -26,22 +28,21 @@ final readonly class SiteLock
     ) {}
 
     /**
-     * The lock the host is set up for. `LEPORELLO_LOCK=mkdir` picks the `mkdir` lock where `flock`
-     * does not exclude, with the lease in seconds from `LEPORELLO_LOCK_LEASE`. Until the doctor
-     * check picks it, this is the setting.
+     * The Site's lock in the mode the doctor check chose: `mkdir` where `flock` does not exclude,
+     * with the lease in seconds from `LEPORELLO_LOCK_LEASE`.
      */
-    public static function configured(string $changes): self
+    public static function of(SiteFiles $site): self
     {
+        $changes = "$site->content/.changes";
+        if (Doctor::lockMode($site) === 'flock') {
+            return self::flock($changes);
+        }
         $lease = getenv('LEPORELLO_LOCK_LEASE');
         if ($lease !== false && !ctype_digit($lease)) {
             throw new \UnexpectedValueException("LEPORELLO_LOCK_LEASE must be a whole number of seconds, not $lease.");
         }
 
-        return match (getenv('LEPORELLO_LOCK') ?: 'flock') {
-            'flock' => self::flock($changes),
-            'mkdir' => self::mkdir($changes, $lease === false ? self::DEFAULT_LEASE : (int) $lease),
-            default => throw new \UnexpectedValueException('LEPORELLO_LOCK must be flock or mkdir.'),
-        };
+        return self::mkdir($changes, $lease === false ? self::DEFAULT_LEASE : (int) $lease);
     }
 
     public static function flock(string $changes): self

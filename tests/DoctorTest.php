@@ -1,0 +1,272 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Seam 2 on Apache with PHP-FPM: an admin runs the doctor check through the panel's API. Each test
+ * starts the host it describes, healthy or with one simulated fault. The outbound HTTPS probe goes
+ * to a local TLS server whose certificate the host's PHP trusts, since the sandbox has no network.
+ */
+#[Group('apache')]
+final class DoctorTest extends TestCase
+{
+    use FirstAdmin;
+    use ApacheWebspace {
+        startServer as private startApache;
+        tearDown as private tearDownApache;
+    }
+
+    private const string EMAIL = 'anna@backstube-moewe.test';
+    private const string PASSWORD = 'Sauerteig seit 1987';
+    private const string CHECKS = 'php extensions memory webp flock link htaccessDeny time apacheZone authorization outboundHttps';
+
+    /** @var resource|null the local HTTPS server */
+    private $https = null;
+
+    public function testOnAHealthyHostEveryCheckPassesAndTheReportIsKept(): void
+    {
+        $this->serve();
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame(explode(' ', self::CHECKS), array_keys($doctor['checks']));
+        foreach ($doctor['checks'] as $name => $check) {
+            self::assertTrue($check['ok'], "$name: " . json_encode($check));
+            self::assertArrayNotHasKey('message', $check, $name);
+        }
+        self::assertSame('flock', $doctor['lock']);
+        self::assertSame(['ok' => true, 'version' => PHP_VERSION], $doctor['checks']['php']);
+        self::assertSame(['ok' => true, 'missing' => [], 'images' => ['gd'], 'intl' => true], $doctor['checks']['extensions']);
+        self::assertSame(['ok' => true, 'memoryLimitMb' => 128, 'pixelBudgetMp' => 19.6], $doctor['checks']['memory']);
+        self::assertSame(['ok' => true, 'zone' => 'UTC'], $doctor['checks']['apacheZone']);
+        self::assertContains('GET /_leporello/doctor/time 200 index.php', $this->accessLog(), 'PHP answered the probe whose deadline has passed.');
+
+        $kept = $this->request('GET', '/panel/api/doctor', $this->admin());
+        self::assertSame(200, $kept['status'], $kept['body']);
+        self::assertSame($doctor['report'], self::decode($kept['body']));
+        self::assertSame('no-store', $kept['headers']['cache-control']);
+    }
+
+    public function testABrokenFlockSwitchesTheSiteToTheMkdirLockAndSaysSo(): void
+    {
+        $noFlock = getenv('LEPORELLO_TEST_NOFLOCK');
+        if ($noFlock === false || !is_file($noFlock)) {
+            self::markTestSkipped('Set LEPORELLO_TEST_NOFLOCK to the library built from tests/fixtures/hosts/noflock.c.');
+        }
+        $this->serve(environment: ['LD_PRELOAD' => $noFlock]);
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame('mkdir', $doctor['lock']);
+        self::assertSame([
+            'ok' => false,
+            'message' => 'flock sperrt auf diesem Host nicht über Anfragen hinweg. Leporello sperrt die Website deshalb mit mkdir.',
+        ], $doctor['checks']['flock']);
+        self::assertTrue($doctor['checks']['link']['ok']);
+
+        // The CLI's next Publish takes the mkdir lock: one that dies holding it leaves its folder behind.
+        $this->writePendingTitle('cs_01JFZ0000000000000000000A1', 'Frisch gebacken');
+        [$exitCode] = $this->leporello(['publish', 'cs_01JFZ0000000000000000000A1'], ['LEPORELLO_TEST_CRASH_AT' => '1']);
+        self::assertSame(9, $exitCode);
+        self::assertCount(1, glob("$this->site/content/.changes/lock.d/*") ?: [], 'The Publish held the mkdir lock.');
+    }
+
+    public function testAHostThatIgnoresTimeIsReported(): void
+    {
+        $faketime = getenv('LEPORELLO_TEST_FAKETIME');
+        if ($faketime === false || !is_file($faketime)) {
+            self::markTestSkipped('Set LEPORELLO_TEST_FAKETIME to libfaketime\'s libfaketimeMT.so.1.');
+        }
+        // This Apache's %{TIME} still reads 1999, while PHP's clock is right: for Apache, the probe's
+        // deadline has not passed, so its cache rule keeps serving, as on a host that ignores %{TIME}.
+        $this->serve(httpd: ['LD_PRELOAD' => $faketime, 'FAKETIME' => '@1999-12-31 12:00:00', 'FAKETIME_DONT_FAKE_MONOTONIC' => '1']);
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame([
+            'ok' => false,
+            'message' => 'Der Webserver beachtet %{TIME} nicht und liefert Seiten nach ihrer Frist weiter aus dem Cache. Geplante Änderungen gehen erst beim nächsten Aufruf über PHP live, etwa durch einen Cron-Aufruf von /_leporello/tick.',
+        ], $doctor['checks']['time']);
+        self::assertContains('GET /_leporello/doctor/time 200 cache/.time-probe', $this->accessLog());
+        self::assertTrue($doctor['checks']['flock']['ok']);
+        self::assertSame('flock', $doctor['lock']);
+    }
+
+    public function testADroppedAuthorizationHeaderIsReportedWithTheXApiKeyFallback(): void
+    {
+        // A host that strips the header before mod_rewrite sees it, so `.htaccess` cannot pass it on.
+        $this->serve(directives: 'RequestHeader unset Authorization early');
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame([
+            'ok' => false,
+            'fallback' => 'X-Api-Key',
+            'message' => 'Apache gibt den Authorization-Header nicht an PHP weiter. Assistenten senden ihr Token deshalb im Header X-Api-Key.',
+        ], $doctor['checks']['authorization']);
+        self::assertTrue($doctor['checks']['time']['ok']);
+    }
+
+    public function testA96MbMemoryLimitIsReportedAsUnder128MbWithItsPixelBudget(): void
+    {
+        $this->serve(php: ['memory_limit' => '96M']);
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame([
+            'ok' => false,
+            'memoryLimitMb' => 96,
+            'pixelBudgetMp' => 12.4,
+            'message' => 'memory_limit ist 96 MB, weniger als 128 MB. Bilder dürfen deshalb höchstens 12,4 Megapixel haben.',
+        ], $doctor['checks']['memory']);
+        self::assertTrue($doctor['checks']['webp']['ok']);
+    }
+
+    public function testOnlyASignedInAdminWithTheCsrfTokenRunsItAndTheProbesAnswerOnlyDuringARun(): void
+    {
+        $this->serve();
+
+        self::assertSame(401, $this->request('POST', '/panel/api/doctor')['status']);
+        self::assertSame(401, $this->get('/panel/api/doctor')['status']);
+        $admin = $this->admin();
+        self::assertSame(403, $this->request('POST', '/panel/api/doctor', ['Cookie' => $admin['Cookie']])['status']);
+        self::assertSame(404, $this->request('GET', '/panel/api/doctor', $admin)['status'], 'No report yet.');
+        foreach (['flock', 'time', 'authorization'] as $probe) {
+            foreach ([[], ['X-Leporello-Probe' => str_repeat('0', 32)]] as $headers) {
+                self::assertSame(404, $this->get("/_leporello/doctor/$probe", $headers)['status'], $probe);
+            }
+        }
+        self::assertSame([], glob("$this->site/content/.changes/lock.d") ?: []);
+    }
+
+    /** Each test starts the host it describes with serve(). */
+    private function startServer(): void {}
+
+    /**
+     * Starts Apache and PHP-FPM as a host with one fault, or none.
+     *
+     * @param array<string, string> $environment for Apache, PHP-FPM and its workers
+     * @param array<string, string> $php PHP settings of the host
+     * @param array<string, string> $httpd for Apache only
+     * @param string $directives in Apache's server config
+     */
+    private function serve(array $environment = [], array $php = [], array $httpd = [], string $directives = ''): void
+    {
+        // Apache in UTC, whatever zone the test machine has, so the zone it learns is UTC.
+        $this->serverEnvironment = $environment + ['LEPORELLO_TEST_OUTBOUND_URL' => $this->startHttps(), 'TZ' => 'UTC'];
+        $this->fpmSettings = $php + ['memory_limit' => '128M', 'openssl.cafile' => "$this->site.https/cert.pem"];
+        $this->httpdEnvironment = $httpd;
+        $this->httpdDirectives = $directives;
+        $this->startApache();
+        $this->createFirstAdmin(self::EMAIL, self::PASSWORD);
+    }
+
+    /**
+     * Runs the doctor check as the admin.
+     *
+     * @return array{report: array<mixed>, lock: mixed, checks: array<string, array<mixed>>} the report, its lock and its checks by name
+     */
+    private function runDoctor(): array
+    {
+        $response = $this->request('POST', '/panel/api/doctor', $this->admin());
+        self::assertSame(200, $response['status'], $response['body'] . $this->serverLog());
+        self::assertSame('no-store', $response['headers']['cache-control']);
+        $report = self::decode($response['body']);
+        self::assertSame($report, self::decode($this->read('storage/doctor/report.json')), 'The report is kept for the install flow.');
+        self::assertIsArray($report['checks'] ?? null);
+        $checks = [];
+        foreach ($report['checks'] as $name => $check) {
+            self::assertIsString($name);
+            self::assertIsArray($check);
+            $checks[$name] = $check;
+        }
+
+        return ['report' => $report, 'lock' => $report['lock'] ?? null, 'checks' => $checks];
+    }
+
+    /** @return array{Cookie: string, X-Leporello-Csrf: string} an admin session's headers */
+    private function admin(): array
+    {
+        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD], JSON_THROW_ON_ERROR));
+        self::assertSame(200, $login['status'], $login['body']);
+        $csrf = self::decode($login['body'])['csrf'] ?? null;
+        self::assertIsString($csrf);
+
+        return ['Cookie' => explode(';', $login['headers']['set-cookie'])[0], 'X-Leporello-Csrf' => $csrf];
+    }
+
+    private function writePendingTitle(string $id, string $title): void
+    {
+        $home = self::decode($this->read('content/home/page.json'));
+        self::assertIsArray($home['fields'] ?? null);
+        foreach (['pending', 'log', 'tmp'] as $folder) {
+            @mkdir("$this->site/content/.changes/$folder");
+        }
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
+            'id' => $id,
+            'status' => 'editing',
+            'format' => 1,
+            'author' => 'user:anna',
+            'changes' => [['page' => $home['id'], 'field' => 'title', 'before' => $home['fields']['title'], 'after' => $title]],
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
+    }
+
+    /**
+     * Starts an HTTPS server on loopback with a fresh self-signed certificate for 127.0.0.1, which
+     * the host's PHP trusts through `openssl.cafile`.
+     *
+     * @return string its URL
+     */
+    private function startHttps(): string
+    {
+        $folder = "$this->site.https";
+        mkdir($folder);
+        $config = "$folder/openssl.cnf";
+        file_put_contents($config, "[req]\ndistinguished_name = dn\n[dn]\n[ext]\nsubjectAltName = IP:127.0.0.1\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,digitalSignature,keyCertSign\nextendedKeyUsage = serverAuth\n");
+        $options = ['config' => $config, 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048, 'digest_alg' => 'sha256', 'x509_extensions' => 'ext'];
+        $key = openssl_pkey_new($options);
+        self::assertNotFalse($key);
+        // openssl_csr_new() takes the key by reference.
+        $csrKey = $key;
+        $request = openssl_csr_new(['commonName' => '127.0.0.1'], $csrKey, $options);
+        self::assertInstanceOf(\OpenSSLCertificateSigningRequest::class, $request);
+        $certificate = openssl_csr_sign($request, null, $key, 1, $options, random_int(1, PHP_INT_MAX));
+        self::assertNotFalse($certificate);
+        self::assertTrue(openssl_x509_export($certificate, $pem));
+        self::assertTrue(openssl_pkey_export($key, $privateKey, null, $options));
+        self::assertIsString($pem);
+        self::assertIsString($privateKey);
+        file_put_contents("$folder/cert.pem", $pem);
+        file_put_contents("$folder/server.pem", $pem . $privateKey);
+
+        $address = self::freeAddress();
+        $https = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/https-server.php', $address, "$folder/server.pem"], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
+        self::assertIsResource($https);
+        $this->https = $https;
+        $deadline = microtime(true) + 10;
+        while (($socket = @stream_socket_client("tcp://$address", $errorCode, $error, 1)) === false) {
+            self::assertLessThan($deadline, microtime(true), 'The HTTPS server did not start: ' . file_get_contents("$folder/out"));
+            usleep(20_000);
+        }
+        fclose($socket);
+
+        return "https://$address/";
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->https !== null) {
+            proc_terminate($this->https);
+            proc_close($this->https);
+        }
+        if (isset($this->site) && is_dir("$this->site.https")) {
+            self::removeTree("$this->site.https");
+        }
+        $this->tearDownApache();
+    }
+}
