@@ -780,7 +780,7 @@ final readonly class PanelApi
         }
         $title = trim(pathinfo($name, PATHINFO_FILENAME));
         try {
-            [$id, $answer] = Import::file($this->site, $request->file, $name, self::author($account), $title === '' ? null : $title);
+            [$id, , $answer] = Import::file($this->site, $request->file, $name, self::author($account), $title === '' ? null : $title);
         } catch (ImageTooLarge $e) {
             return self::json(422, ['error' => $e->getMessage(), 'code' => 'imageTooLarge', 'maxMp' => $e->maxMp]);
         } catch (ContentError $e) {

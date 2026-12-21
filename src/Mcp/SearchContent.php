@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Leporello\Mcp;
 
+use Leporello\Content\Ids;
 use Leporello\ContentError;
+use Leporello\Media\Library;
 use Leporello\Render\UrlTree;
 use Leporello\Search\PageText;
 use Leporello\Search\Query;
@@ -18,6 +20,10 @@ use Leporello\Users\AssistantToken;
  * Pages as a visitor's search does, best first; then the Page's text, read Field by Field, says
  * which Fields hold the words the query matched. A hit is one Field of one Page in one language,
  * with the text around the first match.
+ *
+ * A PDF the index holds comes back the same way, as the media file a Field change addresses: its
+ * `md_` ID as `page`, and `title` or `caption` as `field`, or `$text` for the text read from the PDF,
+ * which is no Field. Its `url` downloads the PDF.
  *
  * The index holds what is published and listed, so drafts and unlisted Pages are not found.
  */
@@ -41,7 +47,8 @@ final readonly class SearchContent implements Tool
             'title' => 'Search the content',
             'description' => 'Searches the published pages in every language, as the site\'s own search does: German and English word forms, ß and ae, oe, ue spellings, '
                 . 'every word must match, and a word that is nowhere finds nothing. Each hit is one field of a page in one language, best pages first, '
-                . 'with the field\'s path for get_page and propose_change and the text around the match. Drafts and unlisted pages are not searched.',
+                . 'with the field\'s path for get_page and propose_change and the text around the match. Drafts and unlisted pages are not searched. '
+                . 'A PDF a page links is a hit too: its page is the PDF\'s md_ ID and its field is title, caption or $text, the text read from the PDF.',
             'inputSchema' => [
                 'type' => 'object',
                 'properties' => ['query' => ['type' => 'string', 'description' => 'The words to search for, such as Brotbackkurs Sauerteig']],
@@ -94,20 +101,25 @@ final readonly class SearchContent implements Tool
         usort($found, static fn (array $a, array $b) => [$b[0]['score'], $a[2]] <=> [$a[0]['score'], $b[2]]);
 
         $tree = UrlTree::of($this->site);
+        $library = Library::of($this->site);
         $dump = json_decode(json_encode($schema->toDump(), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
         $text = new PageText(is_array($dump) ? $dump : []);
         $hits = [];
         foreach ($found as [$hit, $lang, , $terms]) {
+            $translation = $lang === $source ? null : $lang;
             $page = $tree->page($hit['url'])[0] ?? null;
-            if ($page === null) {
-                continue;
-            }
-            foreach ($text->fields($page, $lang === $source ? null : $lang) as $field => $value) {
+            $pdf = $page === null && preg_match('~\A/media/([^/]+)/~', $hit['url'], $media) === 1 && Ids::isMedia($media[1]) ? $library->get($media[1]) : null;
+            [$id, $fields] = match (true) {
+                $page !== null => [$page->id, $text->fields($page, $translation)],
+                $pdf !== null => [$pdf->id, PageText::pdf($pdf, $translation, $library->text($pdf->id))],
+                default => ['', []],
+            };
+            foreach ($fields as $field => $value) {
                 $value = trim((string) preg_replace('/\s+/u', ' ', $value));
                 $match = Tokens::find($value, $lang, $terms);
                 if ($match !== null) {
                     $hits[] = [
-                        'page' => $page->id,
+                        'page' => $id,
                         'title' => $hit['title'],
                         'url' => $tree->origin . $hit['url'],
                         'lang' => $lang,

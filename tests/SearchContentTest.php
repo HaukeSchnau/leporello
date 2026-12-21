@@ -18,6 +18,7 @@ final class SearchContentTest extends TestCase
     use FirstAdmin;
     use McpCalls;
     use SearchPages;
+    use TestPdfs;
     use Webspace {
         setUp as private setUpWebspace;
     }
@@ -112,6 +113,32 @@ final class SearchContentTest extends TestCase
         self::assertSame($fields, array_values(array_intersect($fields, $listed)), 'get_page lists the Field of every hit.');
     }
 
+    public function testAPdfThatAListedPageLinksComesBackAsItsMediaFileWithTheFieldOrItsText(): void
+    {
+        file_put_contents("$this->site.pdf", self::textPdf(['Preisliste der Backstube Möwe', 'Roggenmischbrot vom Hafen 4,20 €']));
+        [$exitCode, $stdout] = $this->leporello(['media:import', "$this->site.pdf"]);
+        unlink("$this->site.pdf");
+        self::assertSame(0, $exitCode, $stdout);
+        $id = self::str(self::decode($stdout)['media']);
+        $this->publishChanges([
+            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => null, 'after' => 'Preisliste'],
+            ['page' => $id, 'field' => 'caption', 'lang' => 'de', 'before' => null, 'after' => 'Preise am Hafen'],
+        ]);
+        $link = (object) ['type' => 'text', 'marks' => [(object) ['type' => 'link', 'attrs' => (object) ['href' => $id]]], 'text' => 'unsere Preise'];
+        $this->writePage('preise', 'artikel', 'listed', ['title' => 'Preise', 'text' => (object) ['type' => 'doc', 'content' => [
+            (object) ['type' => 'paragraph', 'content' => [(object) ['type' => 'text', 'text' => 'Hier stehen '], $link, (object) ['type' => 'text', 'text' => '.']]],
+        ]]]);
+        $this->publishIndex();
+
+        $hits = array_values(array_filter(self::hits($this->tool('search_content', ['query' => 'Hafen'])), static fn (array $hit) => $hit['page'] === $id));
+
+        $name = self::str(self::array(self::decode($this->read("media/$id/media.json"))['file'])['name']);
+        self::assertSame([
+            [$id, 'Preisliste', "https://backstube-moewe.test/media/$id/$name", 'de', 'caption', 'Preise am Hafen'],
+            [$id, 'Preisliste', "https://backstube-moewe.test/media/$id/$name", 'de', '$text', 'Preisliste der Backstube Möwe Roggenmischbrot vom Hafen 4,20 €'],
+        ], array_map(static fn (array $hit) => array_values($hit), $hits));
+    }
+
     public function testSearchContentTakesOneQuery(): void
     {
         $this->publishIndex();
@@ -137,6 +164,19 @@ final class SearchContentTest extends TestCase
         self::removeTree("$this->site/search");
         [$exitCode, $stdout, $stderr] = $this->leporello(['due']);
         self::assertSame(0, $exitCode, $stdout . $stderr);
+    }
+
+    /** @param list<array<string, mixed>> $changes published at once, by Anna */
+    private function publishChanges(array $changes): void
+    {
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+        @mkdir("$this->site/content/.changes/pending");
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(
+            ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
+        ));
+        [$exitCode, $stdout] = $this->leporello(['publish', $id]);
+        self::assertSame(0, $exitCode, $stdout);
     }
 
     /** @return array<mixed> */

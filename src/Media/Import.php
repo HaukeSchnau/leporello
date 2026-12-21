@@ -14,6 +14,7 @@ use Leporello\SiteFiles;
  * A new file in the library, from `media:import` or the panel's upload.
  *
  * @phpstan-import-type Answer from Publish
+ * @phpstan-import-type Version from Upload
  */
 final class Import
 {
@@ -22,7 +23,7 @@ final class Import
      * and the Change set that adds its record goes live at once.
      *
      * @param string $name the client's file name, which says what type the bytes claim to be
-     * @return array{string, Answer} the file's new ID, and what Publish answered
+     * @return array{string, Version, Answer} the file's new ID, its version, and what Publish answered
      */
     public static function file(SiteFiles $site, string $bytes, string $name, string $author, ?string $title = null): array
     {
@@ -32,6 +33,6 @@ final class Import
         Library::of($site)->store($id, $files);
         $record = MediaFile::new(ChangeSet::siteFormat("$site->content/.changes"), $id, $version, $title)->decoded();
 
-        return [$id, $publish->now([new FieldChange($id, '$media', null, null, $record)], $author)];
+        return [$id, $version, $publish->now([new FieldChange($id, '$media', null, null, $record)], $author)];
     }
 }

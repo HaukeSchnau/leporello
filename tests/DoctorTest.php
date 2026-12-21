@@ -17,6 +17,7 @@ final class DoctorTest extends TestCase
 {
     use SecondFactorLogin;
     use FirstAdmin;
+    use TestPdfs;
     use ApacheWebspace {
         startServer as private startApache;
         tearDown as private tearDownApache;
@@ -24,7 +25,7 @@ final class DoctorTest extends TestCase
 
     private const string EMAIL = 'anna@backstube-moewe.test';
     private const string PASSWORD = 'Sauerteig seit 1987';
-    private const string CHECKS = 'php extensions memory webp flock link htaccessDeny time apacheZone authorization outboundHttps';
+    private const string CHECKS = 'php extensions memory webp flock link htaccessDeny time apacheZone authorization outboundHttps pdfText';
 
     /** @var resource|null the local HTTPS server */
     private $https = null;
@@ -45,6 +46,7 @@ final class DoctorTest extends TestCase
         self::assertSame(['ok' => true, 'missing' => [], 'images' => ['gd'], 'intl' => true], $doctor['checks']['extensions']);
         self::assertSame(['ok' => true, 'memoryLimitMb' => 128, 'pixelBudgetMp' => 19.6], $doctor['checks']['memory']);
         self::assertSame(['ok' => true, 'zone' => 'UTC'], $doctor['checks']['apacheZone']);
+        self::assertSame(['ok' => true, 'fallback' => []], $doctor['checks']['pdfText'], 'The fixture\'s PDF has its text.');
         self::assertContains('GET /_leporello/doctor/time 200 index.php', $this->accessLog(), 'PHP answered the probe whose deadline has passed.');
 
         $kept = $this->request('GET', '/panel/api/doctor', $this->admin());
@@ -126,6 +128,26 @@ final class DoctorTest extends TestCase
             'message' => 'memory_limit ist 96 MB, weniger als 128 MB. Bilder dürfen deshalb höchstens 12,4 Megapixel haben.',
         ], $doctor['checks']['memory']);
         self::assertTrue($doctor['checks']['webp']['ok']);
+    }
+
+    public function testAPdfWhoseTextRanPhpOutOfMemoryAtImportIsListed(): void
+    {
+        $file = "$this->site.pdf";
+        self::writeHugePdf($file, 80);
+        [$exitCode, $stdout, $stderr] = $this->leporello(['media:import', $file], php: ['-d', 'memory_limit=64M']);
+        unlink($file);
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $id = self::decode($stdout)['media'];
+        self::assertIsString($id);
+        $this->serve();
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame([
+            'ok' => false,
+            'fallback' => [['id' => $id, 'title' => null]],
+            'message' => "Aus einer PDF-Datei ließ sich kein Text lesen, deshalb findet die Suche sie nur über Titel und Bildunterschrift: $id.",
+        ], $doctor['checks']['pdfText']);
     }
 
     public function testOnlyASignedInAdminWithTheCsrfTokenRunsItAndTheProbesAnswerOnlyDuringARun(): void

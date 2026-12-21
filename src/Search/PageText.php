@@ -6,7 +6,9 @@ namespace Leporello\Search;
 
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
+use Leporello\Media\MediaFile;
 use Leporello\Render\Values;
+use Leporello\Schema\Link;
 
 /**
  * The text a visitor reads on a Page, Field by Field as its type says: plain text and rich text,
@@ -17,6 +19,10 @@ use Leporello\Render\Values;
  *
  * Each value is read in the language asked for, as the Renderer reads it: its Translation at its
  * full path, or the source value without one.
+ *
+ * A PDF has text too: its title, its caption and what was read from it. It is searched while the
+ * text of a searched Page links it, in a link Field or in rich text, the same rule that keeps
+ * drafts, unlisted Pages and hidden Sections out.
  */
 final readonly class PageText
 {
@@ -25,14 +31,37 @@ final readonly class PageText
 
     /**
      * @param ?string $translation the language, unless it is the source language
-     * @return array{string, string}|null the title and the rest of the text, one paragraph or value per line;
-     *     null for a Page of a Template that is not searched
+     * @return array{string, string, list<string>}|null the title, the rest of the text, one paragraph
+     *     or value per line, and the media IDs the text links to; null for a Page of a Template that
+     *     is not searched
      */
     public function of(Page $page, ?string $translation): ?array
     {
         $read = $this->read($page, $translation);
 
-        return $read === null ? null : [$read[0], implode("\n", array_column($read[1], 1))];
+        return $read === null ? null : [$read[0], implode("\n", array_column($read[1], 1)), array_values(array_unique($read[2]))];
+    }
+
+    /**
+     * A PDF's text by what holds it: its title and caption Fields, and `$text`, which was read from
+     * the PDF, since that is not a Field.
+     *
+     * @param ?string $translation the language, unless it is the source language
+     * @param ?string $text what was read from the PDF, null when it could not be read
+     * @return array<string, string>
+     */
+    public static function pdf(MediaFile $file, ?string $translation, ?string $text): array
+    {
+        $fields = [];
+        foreach (['title', 'caption'] as $name) {
+            $translated = $translation === null ? null : $file->translation($translation, $name);
+            $value = $translated instanceof \stdClass && property_exists($translated, 'value') ? $translated->value : $file->field($name);
+            if (is_string($value)) {
+                $fields[$name] = $value;
+            }
+        }
+
+        return $fields + ($text === null || $text === '' ? [] : ['$text' => rtrim($text, "\n")]);
     }
 
     /**
@@ -54,7 +83,10 @@ final readonly class PageText
         return $fields;
     }
 
-    /** @return array{string, list<array{string, string}>}|null the title, and each line with the path of the Field that holds it */
+    /**
+     * @return array{string, list<array{string, string}>, list<string>}|null the title, each line with
+     *     the path of the Field that holds it, and the media IDs linked to
+     */
     private function read(Page $page, ?string $translation): ?array
     {
         $template = $this->entry('templates', $page->template);
@@ -63,50 +95,63 @@ final readonly class PageText
         }
         $title = '';
         $lines = [];
+        $media = [];
         foreach (Values::fields($template) as $name => $field) {
             $value = self::value($page, $translation, $name, $page->field($name));
             if ($name === 'title' && ($field['search'] ?? true) !== false) {
                 $title = is_string($value) ? $value : '';
             } else {
-                $this->collect($field, $name, $name, $value, $page, $translation, $lines);
+                $this->collect($field, $name, $name, $value, $page, $translation, $lines, $media);
             }
         }
 
-        return [$title, $lines];
+        return [$title, $lines, $media];
     }
 
     /**
      * @param array<mixed> $field the Field's entry in the dump
      * @param string $owner the path of the Field that holds the text, as `get_page` lists it
      * @param list<array{string, string}> $lines
+     * @param list<string> $media
      */
-    private function collect(array $field, string $path, string $owner, mixed $value, Page $page, ?string $translation, array &$lines): void
+    private function collect(array $field, string $path, string $owner, mixed $value, Page $page, ?string $translation, array &$lines, array &$media): void
     {
         if (($field['search'] ?? true) === false) {
             return;
         }
         match ($field['type'] ?? null) {
             'text' => is_string($value) ? $lines[] = [$owner, $value] : null,
-            'richtext' => $value instanceof \stdClass && is_array($value->content ?? null) ? $this->richText($value->content, $path, $owner, $page, $translation, $lines) : null,
-            'list' => is_array($value) ? $this->inside($value, 'it', Values::fields($field), $path, $owner, $page, $translation, $lines) : null,
-            'sections' => is_array($value) ? $this->sections($value, $field, $path, $page, $translation, $lines) : null,
+            'link' => self::link($value, $media),
+            'richtext' => $value instanceof \stdClass && is_array($value->content ?? null) ? $this->richText($value->content, $path, $owner, $page, $translation, $lines, $media) : null,
+            'list' => is_array($value) ? $this->inside($value, 'it', Values::fields($field), $path, $owner, $page, $translation, $lines, $media) : null,
+            'sections' => is_array($value) ? $this->sections($value, $field, $path, $page, $translation, $lines, $media) : null,
             default => null,
         };
+    }
+
+    /** @param list<string> $media */
+    private static function link(mixed $href, array &$media): void
+    {
+        $reference = is_string($href) ? Link::reference($href) : null;
+        if ($reference !== null && Ids::isMedia($reference[0])) {
+            $media[] = $reference[0];
+        }
     }
 
     /**
      * @param array<mixed> $sections
      * @param array<mixed> $field
      * @param list<array{string, string}> $lines
+     * @param list<string> $media
      */
-    private function sections(array $sections, array $field, string $path, Page $page, ?string $translation, array &$lines): void
+    private function sections(array $sections, array $field, string $path, Page $page, ?string $translation, array &$lines, array &$media): void
     {
         $allow = is_array($field['allow'] ?? null) ? $field['allow'] : [];
         foreach ($sections as $section) {
             $type = $section instanceof \stdClass ? $section->type ?? null : null;
             $entry = is_string($type) && in_array($type, $allow, true) ? $this->entry('sectionTypes', $type) : null;
             if ($entry !== null && ($section->hidden ?? false) !== true) {
-                $this->inside([$section], 'se', Values::fields($entry), $path, $path, $page, $translation, $lines);
+                $this->inside([$section], 'se', Values::fields($entry), $path, $path, $page, $translation, $lines, $media);
             }
         }
     }
@@ -118,8 +163,9 @@ final readonly class PageText
      * @param array<string, array<mixed>> $fields
      * @param string $owner the path of the Field that holds the objects, as `get_page` lists it
      * @param list<array{string, string}> $lines
+     * @param list<string> $media
      */
-    private function inside(array $objects, string $prefix, array $fields, string $path, string $owner, Page $page, ?string $translation, array &$lines): void
+    private function inside(array $objects, string $prefix, array $fields, string $path, string $owner, Page $page, ?string $translation, array &$lines, array &$media): void
     {
         foreach ($objects as $object) {
             $id = $object instanceof \stdClass ? $object->id ?? null : null;
@@ -130,7 +176,7 @@ final readonly class PageText
             foreach ($fields as $name => $field) {
                 $at = "$path/$id/$name";
                 $own = $prefix === 'se' || ($prefix === 'it' && ($field['translatable'] ?? false) === true) ? $at : $owner;
-                $this->collect($field, $at, $own, self::value($page, $translation, $at, $values->{$name} ?? null), $page, $translation, $lines);
+                $this->collect($field, $at, $own, self::value($page, $translation, $at, $values->{$name} ?? null), $page, $translation, $lines, $media);
             }
         }
     }
@@ -141,8 +187,9 @@ final readonly class PageText
      *
      * @param array<mixed> $nodes
      * @param list<array{string, string}> $lines
+     * @param list<string> $media
      */
-    private function richText(array $nodes, string $path, string $owner, Page $page, ?string $translation, array &$lines): void
+    private function richText(array $nodes, string $path, string $owner, Page $page, ?string $translation, array &$lines, array &$media): void
     {
         $line = '';
         $flush = static function () use (&$line, &$lines, $owner): void {
@@ -157,15 +204,19 @@ final readonly class PageText
             }
             if (($node->type ?? null) === 'text') {
                 $line .= is_string($node->text ?? null) ? $node->text : '';
+                foreach (is_array($node->marks ?? null) ? $node->marks : [] as $mark) {
+                    $attrs = $mark instanceof \stdClass && ($mark->type ?? null) === 'link' ? $mark->attrs ?? null : null;
+                    self::link($attrs instanceof \stdClass ? $attrs->href ?? null : null, $media);
+                }
                 continue;
             }
             $flush();
             $attrs = $node->attrs ?? null;
             $embed = ($node->type ?? null) === 'embed' && $attrs instanceof \stdClass && is_string($attrs->type ?? null) ? $this->entry('embeds', $attrs->type) : null;
             if ($embed !== null) {
-                $this->inside([$attrs], 'em', Values::fields($embed), $path, $owner, $page, $translation, $lines);
+                $this->inside([$attrs], 'em', Values::fields($embed), $path, $owner, $page, $translation, $lines, $media);
             } elseif (is_array($node->content ?? null)) {
-                $this->richText($node->content, $path, $owner, $page, $translation, $lines);
+                $this->richText($node->content, $path, $owner, $page, $translation, $lines, $media);
             }
         }
         $flush();
