@@ -81,6 +81,71 @@ final class Proposal
         $this->source = $schema->sourceLanguage();
     }
 
+    /**
+     * The Proposal a stored Change set holds, pending or live, so that shown() shows its changes
+     * with the labels propose_change gave them.
+     */
+    public static function ofChangeSet(Site $schema, Pages $pages, ChangeSet $set): self
+    {
+        $proposal = new self($schema, $pages, $set->format);
+        $proposal->changes = $set->changes;
+        $created = [];
+        foreach ($set->changes as $change) {
+            try {
+                if ($change->field === '$page' && $change->after !== null) {
+                    $created[$change->page] = Page::fromDecoded($change->after, '$page');
+                } elseif (!isset($proposal->read[$change->page]) && $pages->pathOf($change->page) !== null) {
+                    $proposal->read[$change->page] = $pages->get($change->page);
+                }
+            } catch (ContentError) {
+                // A Page that does not read keeps its paths as labels.
+            }
+        }
+        foreach ($set->changes as $change) {
+            [$label, $field] = $proposal->label($change, $created[$change->page] ?? $proposal->read[$change->page] ?? null);
+            $proposal->origins[] = [0, $label, static fn (): array => ['', $field]];
+        }
+
+        return $proposal;
+    }
+
+    /**
+     * What a stored change is called for the reviewer, and the Field it changes, read from the Page with
+     * the Proposal applied, or else from the Page as it is.
+     *
+     * @return array{string, ?Field}
+     */
+    private function label(FieldChange $change, ?Page $page): array
+    {
+        $template = $page === null ? null : $this->schema->template($page->template);
+        $label = static fn (?array $dump, string $or): string => is_string($dump['label'] ?? null) ? $dump['label'] : $or;
+        $segments = explode('/', $change->field);
+        if ($change->field === '$page' || $change->field === '$path' || $page === null || $template === null) {
+            return [match ($change->field) {
+                '$page' => 'Neue Seite: ' . $label($template?->toDump(), $page->template ?? ''),
+                '$path' => 'Adresse der neuen Seite',
+                default => $change->field,
+            }, null];
+        }
+        $sections = $template->field($segments[0]);
+        if (count($segments) === 2 && $segments[1] === '$order') {
+            return ['Reihenfolge: ' . $label($sections?->toDump(), $segments[0]), null];
+        }
+        if (count($segments) === 3 && in_array($segments[2], ['$variant', '$tone'], true)) {
+            return [$segments[2] === '$tone' ? 'Ton' : 'Variante', null];
+        }
+        if (count($segments) === 2 && $sections instanceof Sections) {
+            $section = $change->after ?? $change->before;
+            $type = $section instanceof \stdClass && is_string($section->type ?? null) ? $section->type : '';
+            $name = $this->schema->hasSectionType($type) ? $label($this->schema->sectionType($type)->toDump(), $type) : $type;
+
+            return [$change->before === null ? "Neuer Abschnitt: $name" : 'Abschnitt entfernt' . ($name === '' ? '' : ": $name"), null];
+        }
+        $field = $this->walk($template, $this->applied($page), $change->field)[0] ?? $this->walk($template, $page, $change->field)[0];
+
+        return [$label($field?->toDump(), $change->field), $field];
+    }
+
     /** Turns the operation at changes[$i] into Field changes, or records why it cannot be one. */
     public function add(int $i, mixed $op): void
     {

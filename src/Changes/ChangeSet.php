@@ -19,6 +19,8 @@ final readonly class ChangeSet
     /** Optional keys a Change set carries through to its log entry, in file order around `appliedAt`. */
     private const array BEFORE_APPLIED = ['createdAt', 'approvedBy'];
     private const array AFTER_APPLIED = ['publishAt', 'revertAt', 'reverts', 'note'];
+    /** Keys only a rejected pending set carries: who rejected it, when, and why. It never goes live. */
+    private const array REJECTION = ['rejectedBy', 'rejectedAt', 'reason'];
     private const array STATUSES = ['editing', 'proposed', 'approved', 'conflicted', 'rejected'];
 
     /**
@@ -46,7 +48,7 @@ final readonly class ChangeSet
     public static function fromJson(string $json, string $path, string $sourceLanguage): self
     {
         try {
-            $set = self::decoded($json, $path, ['status', 'rev', 'baseSeq', 'conflicts']);
+            $set = self::decoded($json, $path, ['status', 'rev', 'baseSeq', 'conflicts', ...self::REJECTION]);
         } catch (\JsonException $e) {
             throw new ContentError("$path is not valid JSON: {$e->getMessage()}");
         }
@@ -118,7 +120,7 @@ final readonly class ChangeSet
             throw new ContentError("$path needs id, format, author and changes.");
         }
         $meta = [];
-        foreach ([...self::BEFORE_APPLIED, ...self::AFTER_APPLIED] as $key) {
+        foreach ([...self::BEFORE_APPLIED, ...self::AFTER_APPLIED, ...self::REJECTION] as $key) {
             if (isset($set->{$key})) {
                 $meta[$key] = is_string($set->{$key}) ? $set->{$key} : throw new ContentError("$path: $key must be a string.");
             }
@@ -280,6 +282,35 @@ final readonly class ChangeSet
         return $this->meta['reverts'] ?? null;
     }
 
+    public function revertAt(): ?string
+    {
+        return $this->meta['revertAt'] ?? null;
+    }
+
+    /** Who approved this set to go live. */
+    public function approvedBy(): ?string
+    {
+        return $this->meta['approvedBy'] ?? null;
+    }
+
+    /** Why a person rejected this Proposal, if they said. */
+    public function reason(): ?string
+    {
+        return $this->meta['reason'] ?? null;
+    }
+
+    /** A conflicted set's conflicts, as Publish wrote them. */
+    public function conflicts(): mixed
+    {
+        return $this->conflicts;
+    }
+
+    /** This set approved by $by, who the log then names. */
+    public function approved(string $by): self
+    {
+        return new self($this->id, 'approved', $this->format, $this->author, ['approvedBy' => $by] + $this->meta, $this->changes, $this->rev, $this->baseSeq);
+    }
+
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
@@ -319,6 +350,7 @@ final readonly class ChangeSet
             + ['format' => $this->format, 'author' => $this->author]
             + $this->meta(self::BEFORE_APPLIED)
             + $this->meta(self::AFTER_APPLIED)
+            + $this->meta(self::REJECTION)
             + ($this->conflicts === null ? [] : ['conflicts' => $this->conflicts])
             + $this->migrationJson()
             + ['changes' => $this->changesJson()],
