@@ -548,6 +548,7 @@ From fu-bfcbad29 (direction C, Schema tokens):
   - a hard-coded colour literal
 - **The panel reads each Tone's swatches** from the dump.
 - **Self-hosted fonts.** No request to Google Fonts.
+- **As built:** plain PHP bundles and checks the CSS, so no Node runs anywhere. `build` writes `build/tokens.css`, `build/assets/site.<16 hex>.css` (named by the hash of its bytes, stable across builds), each file a `url()` names as `<stem>.<16 hex>.<ext>`, and `build/stylesheet.html` with the `<link>`; it deletes stale assets. The layout gets that `<link>` as `$stylesheet`. Each Section type has `site/sections/<type>.css`, the theme is `site/theme.css`. The build also refuses `@import`, a `url()` to another host or a missing file, and unbalanced braces. A design problem is `{file, line, message, fix}`. `/assets/` is served by PHP with `immutable` caching and `nosniff`.
 
 ### Starter Site
 
@@ -786,10 +787,10 @@ return [
 
 ### Backups
 
-- **Snapshot endpoint:** token-protected, it zips Content (Pages, pending, log, format) under the Site lock.
+- **Snapshot endpoint:** `POST /_leporello/snapshot`, token-protected, it zips Content (Pages, pending, log, format and the media records `media/md_*/media.json`) read under the Site lock, and never `storage/`, the HTML cache or media bytes. Snapshot tokens are their own kind (`lps_` secrets, `sn_` IDs, `storage/snapshot-tokens/`), never Assistant tokens; admins make them in the panel or with `leporello snapshot-token:create|list|revoke`, and they are sent only in a header. It works while Content is behind a new release.
 - **Nightly Calder job per Site** stores it plus an SFTP mirror of media in a restic repository, keeping 30 daily and 12 monthly snapshots.
 - **Before every deploy with a format step,** the deploy takes a snapshot.
-- **`leporello pull`** uses the same endpoint plus the media mirror, also for local development.
+- **`leporello pull <url>`** (token in `LEPORELLO_SNAPSHOT_TOKEN`) uses the same endpoint, then mirrors each record's current version and widths over the public `/media/` URLs. Every name in the zip and in each `media.json` is untrusted: entries are checked against one allowlist, bytes must hash to their name, no redirect is followed, and nothing is written outside the Site before everything checks out.
 - **Restore:** upload Content, run recovery, then `check`. Both are idempotent.
 - **Secrets** (deploy, backup and SFTP credentials) live in each client Site's CI configuration, never in the public repo.
 
@@ -797,7 +798,7 @@ return [
 
 Live host facts were never probed (fu-4907a2b7 was dropped). Leporello checks the host itself at install and in the panel, and degrades when a capability is missing:
 
-- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib, ctype, tokenizer; intl optional; GD or Imagick).
+- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib, ctype, tokenizer, zip; intl optional; GD or Imagick).
 - `memory_limit` of at least 128 MB, and the resulting pixel budget. GD's WebP support through `imagetypes()`.
 - `flock` excludes across concurrent requests; otherwise switch to the `mkdir` lock. `link()` works and is exclusive.
 - `.htaccess` deny rules apply, and the host honours `%{TIME}`: a probe path with a past deadline must come from PHP. The check also learns Apache's zone.
