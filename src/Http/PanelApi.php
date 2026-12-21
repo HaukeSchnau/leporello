@@ -15,11 +15,15 @@ use Leporello\Changes\Reverts;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\ContentError;
 use Leporello\Doctor;
 use Leporello\Json;
 use Leporello\Mail\Mailer;
 use Leporello\Mail\Message;
+use Leporello\Media\ImageTooLarge;
+use Leporello\Media\Import;
 use Leporello\Media\Library;
+use Leporello\Media\MediaFile;
 use Leporello\OAuth\Grants;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Kit;
@@ -164,6 +168,7 @@ final readonly class PanelApi
             ['POST', 'passkeys'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->addPasskey($request, $account, $session, $id), $enrolling),
             ['DELETE', 'passkeys/{passkey}'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removePasskey($account->id, (string) $passkey))),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
+            ['GET', 'editors'] => $read(fn (): array => self::json(200, ['editors' => (object) EditorModules::of($this->site)->urls()])),
             ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
             ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
             // The first run comes from the first Deploy, before the first admin has a second factor
@@ -177,6 +182,9 @@ final readonly class PanelApi
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
             ['GET', 'media'] => $read($this->media(...)),
+            // PUT, because PHP checks a POST body against `post_max_size`, 8 MB by default, before a
+            // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
+            ['PUT', 'media'] => $write(fn (Account $account): array => $this->upload($request, $account)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
             ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($account, (string) $page)),
             ['GET', 'pages/{page}/preview-links'] => $read(fn (Account $account): array => $this->previewLinks($account, (string) $page)),
@@ -748,11 +756,64 @@ final readonly class PanelApi
         foreach ($library->ids() as $id) {
             $file = $library->get($id);
             if ($file !== null) {
-                $media[] = ['id' => $id, 'type' => $file->file()['type'], 'url' => $library->url($id), 'title' => $file->field('title'), 'alt' => $file->field('alt')];
+                $media[] = $this->mediaEntry($library, $file);
             }
         }
 
         return self::json(200, ['media' => $media]);
+    }
+
+    /**
+     * Adds the body to the library as the file `X-Leporello-File-Name` names, live at once, as
+     * `media:import` does. The panel has shrunk a photo before it sent it. The file's title is its
+     * name without the extension, so the person recognises it in the library.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function upload(Request $request, Account $account): array
+    {
+        if ($request->file === null) {
+            return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', Request::MAX_FILE_BYTES >> 20), 'code' => 'tooBig']);
+        }
+        $name = rawurldecode($request->header('X-Leporello-File-Name'));
+        if (preg_match('~\A[^/\\\\\x00-\x1F\x7F]{1,255}\z~u', $name) !== 1) {
+            return self::json(400, ['error' => 'Eine Datei braucht ihren Namen in X-Leporello-File-Name.']);
+        }
+        $title = trim(pathinfo($name, PATHINFO_FILENAME));
+        try {
+            [$id, , $answer] = Import::file($this->site, $request->file, $name, self::author($account), $title === '' ? null : $title);
+        } catch (ImageTooLarge $e) {
+            return self::json(422, ['error' => $e->getMessage(), 'code' => 'imageTooLarge', 'maxMp' => $e->maxMp]);
+        } catch (ContentError $e) {
+            return self::json(422, ['error' => $e->getMessage(), 'code' => 'file']);
+        }
+        if ($answer['result'] !== 'live') {
+            return self::published($answer);
+        }
+        $library = Library::of($this->site);
+        $file = $library->get($id) ?? throw new \LogicException("The upload $id went live without its record.");
+
+        return self::json(201, ['media' => $this->mediaEntry($library, $file)]);
+    }
+
+    /**
+     * A file as the panel lists it. The thumbnail is the narrowest width written beside an image.
+     *
+     * @return array{id: string, type: string, url: ?string, thumbnail: ?string, title: mixed, alt: mixed}
+     */
+    private function mediaEntry(Library $library, MediaFile $file): array
+    {
+        $url = $library->url($file->id);
+        $picture = $library->picture($file->id, $this->site->schema()->sourceLanguage());
+
+        return [
+            'id' => $file->id,
+            'type' => $file->file()['type'],
+            'url' => $url,
+            'thumbnail' => $picture === null ? null : $picture->fallback[0][0] ?? $url,
+            'title' => $file->field('title'),
+            'alt' => $file->field('alt'),
+        ];
     }
 
     /**
@@ -1336,6 +1397,22 @@ final readonly class PanelApi
         }
 
         return [200, (new Kit($this->site))->html(), $private];
+    }
+
+    /**
+     * A Site's editor module for a custom Field type, for people who are logged in. The panel loads
+     * it as a script, which sends the session cookie like any other same-origin request.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function editorModule(Request $request): array
+    {
+        $session = $this->session($request);
+        if ($session === null || $session[1]->stage !== Stage::Full) {
+            return [401, '', ['Cache-Control' => 'no-store']];
+        }
+
+        return EditorModules::of($this->site)->answer($request->path);
     }
 
     /**

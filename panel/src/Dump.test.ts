@@ -8,6 +8,7 @@ const dump = Schema.decodeUnknownSync(Dump.Shape)({
   sourceLanguage: "de",
   languages: ["de", "en"],
   embeds: {},
+  fieldTypes: {},
   sectionTypes: {},
   tones: {},
   templates: {

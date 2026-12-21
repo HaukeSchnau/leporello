@@ -63,7 +63,9 @@ for (const width of [1440, 390]) {
       ])
       await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       await page.getByLabel("Beginn (Pflichtfeld)").fill("2027-03-27T10:00")
-      await page.getByRole("combobox", { name: "Bild (Pflichtfeld)" }).selectOption({ label: "Ein Laib Brot" })
+      const bild = page.getByRole("group", { name: "Bild (Pflichtfeld)" })
+      await bild.getByRole("button", { name: "Aus der Mediathek" }).click()
+      await bild.getByRole("radio", { name: "Ein Laib Brot" }).click()
       await expect(page.getByText("Gespeichert")).toBeVisible()
       await publish(page)
 

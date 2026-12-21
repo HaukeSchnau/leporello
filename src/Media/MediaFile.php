@@ -42,9 +42,9 @@ final readonly class MediaFile
     }
 
     /** @param Version $version */
-    public static function new(int $format, string $id, array $version): self
+    public static function new(int $format, string $id, array $version, ?string $title = null): self
     {
-        return new self($format, $id, $version, (object) array_map(static fn () => null, self::fields()), null);
+        return new self($format, $id, $version, (object) (['title' => $title] + array_map(static fn () => null, self::fields())), null);
     }
 
     public static function fromJson(string $json, string $path): self

@@ -9,7 +9,6 @@ use Leporello\Backup\Pull;
 use Leporello\Backup\Restic;
 use Leporello\Backup\Restore;
 use Leporello\Changes\Adopt;
-use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Drift;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Migrate;
@@ -28,6 +27,7 @@ use Leporello\Mail\MailError;
 use Leporello\Mail\Mailer;
 use Leporello\Mcp\Markdown;
 use Leporello\Media\ImagePipeline;
+use Leporello\Media\Import;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\PdfText;
@@ -53,7 +53,7 @@ final class Cli
 {
     public const string VERSION = '0.0.0';
 
-    /** Who a media command's Change set is by, until the panel's upload names a person. */
+    /** Who a media command's Change set is by. The panel's upload names the person. */
     private const string AUTHOR = 'system:cli';
 
     private const string USAGE = <<<'TXT'
@@ -631,22 +631,13 @@ final class Cli
         return [0, ['query' => $query, 'lang' => $lang] + (new Query($folder, $lang))($query, $typing)];
     }
 
-    /**
-     * The file is checked before anything is written. Its bytes go into a new folder first, and
-     * the Change set that adds its record goes live at once.
-     *
-     * @return array{int, array<string, mixed>}
-     */
+    /** @return array{int, array<string, mixed>} */
     private static function importMedia(SiteFiles $site, string $file): array
     {
         $bytes = self::upload($file);
-        [$version, $files] = ImagePipeline::files($bytes, Upload::check($bytes, basename($file)), basename($file));
-        $publish = Publish::of($site, $site->schema());
-        $id = Ids::new('md');
-        Library::of($site)->store($id, $files);
-        $record = MediaFile::new(ChangeSet::siteFormat("$site->content/.changes"), $id, $version)->decoded();
+        [$id, $version, $answer] = Import::file($site, $bytes, basename($file), self::AUTHOR);
 
-        return self::withText($site, $id, $version, $bytes, self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id));
+        return self::withText($site, $id, $version, $bytes, self::published($answer, $id));
     }
 
     /** @return array{int, array<string, mixed>} */

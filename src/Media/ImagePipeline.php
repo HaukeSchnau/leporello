@@ -130,7 +130,7 @@ final class ImagePipeline
             return static fn (string $bytes, string $name): array => self::imagick($bytes, $name, $type, $hinted ? $master : null);
         }
         if (!$fits($cost)) {
-            throw new ContentError(sprintf('%s: image too large for this host, max %d MP', $name, (int) $budget));
+            throw new ImageTooLarge($name, (int) $budget);
         }
 
         throw new ContentError("$name: this host has neither GD nor Imagick with " . match ($type) {

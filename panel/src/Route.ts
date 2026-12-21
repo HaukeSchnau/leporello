@@ -9,6 +9,7 @@ export type Route =
   | { readonly kind: "page"; readonly id: string }
   | { readonly kind: "new" }
   | { readonly kind: "accounts" }
+  | { readonly kind: "server" }
   | { readonly kind: "welcome"; readonly token: string }
   | { readonly kind: "reset"; readonly token: string }
   | { readonly kind: "forgot" }
@@ -29,6 +30,8 @@ export const parse = (hash: string): Route => {
   switch (hash) {
     case "#/konten":
       return { kind: "accounts" }
+    case "#/server":
+      return { kind: "server" }
     case "#/seiten/neu":
       return { kind: "new" }
     case "#/passwort-vergessen":
