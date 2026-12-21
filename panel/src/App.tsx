@@ -17,6 +17,7 @@ import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
 import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
+import { Teilen } from "./Teilen.tsx"
 import { Welcome } from "./Welcome.tsx"
 
 export function App() {
@@ -191,7 +192,7 @@ function Shell(props: {
           )}
           {open.kind === "editing" && <RevertConflict editing={open} controller={controller} />}
           {open.kind === "editing" && <MovedConflict editing={open} controller={controller} />}
-          {open.kind === "editing" && <Workspace key={open.page} editing={open} controller={controller} title={title} pages={props.pages} />}
+          {open.kind === "editing" && <Workspace key={open.page} editing={open} controller={controller} title={title} pages={props.pages} csrf={props.session.csrf} />}
         </main>
       </div>
     </div>
@@ -216,6 +217,7 @@ function Workspace(props: {
   readonly controller: Editor.Controller
   readonly title: string | null
   readonly pages: ReadonlyArray<Api.PageSummary>
+  readonly csrf: string
 }) {
   const narrow = useNarrow()
   const selected = useAtomValue(Editor.selectedAtom)
@@ -226,7 +228,12 @@ function Workspace(props: {
     <div className="ws" data-outline={hasSections ? "" : undefined}>
       {hasSections && <Abschnitte editing={props.editing} controller={props.controller} />}
       {!anchored && <div className="ws-card">{card}</div>}
-      <Seite page={props.editing.page} controller={props.controller} anchored={anchored ? card : undefined} />
+      <Seite
+        page={props.editing.page}
+        controller={props.controller}
+        anchored={anchored ? card : undefined}
+        header={<Teilen page={props.editing.page} csrf={props.csrf} />}
+      />
     </div>
   )
 }

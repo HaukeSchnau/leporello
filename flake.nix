@@ -2,6 +2,11 @@
   description = "Leporello, a flat-file PHP CMS";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Only its Bun fetcher and install hook, which nix/panel.nix calls.
+  inputs.projects-sdk = {
+    url = "github:HaukeSchnau/projects-sdk/v0.8.2";
+    flake = false;
+  };
   inputs.snowball = {
     url = "github:snowballstem/snowball/v3.1.1";
     flake = false;
@@ -15,6 +20,7 @@
   outputs =
     {
       nixpkgs,
+      projects-sdk,
       snowball,
       snowball-data,
       ...
@@ -27,7 +33,12 @@
       ];
       forSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
       stemmersFor = pkgs: import ./nix/snowball.nix { inherit pkgs snowball; };
-      panelFor = pkgs: import ./nix/panel.nix { inherit pkgs; };
+      panelFor =
+        pkgs:
+        import ./nix/panel.nix {
+          inherit pkgs;
+          sdk = projects-sdk;
+        };
     in
     {
       # The prebuilt panel that a Site serves under /panel/: index.html and assets/.
@@ -49,7 +60,7 @@
             pkgs.php83
             pkgs.php83Packages.composer
             pkgs.nodejs
-            pkgs.pnpm
+            pkgs.bun
           ];
           SNOWBALL_DATA = snowball-data;
         };
@@ -87,7 +98,7 @@
             version = "0.0.0";
             inherit src;
             composerNoDev = false;
-            vendorHash = "sha256-1ocCH6aidi5y5h3eFVqm3rqtDIPhQX4Z0M+GasNrnyY=";
+            vendorHash = "sha256-p9HK1PpQteXvAtb2vSCFDf6L7rIE2aWbm9jNFi+6eHU=";
           };
 
           # The sources with the dev dependencies and Composer's autoloader, as `composer install` leaves them.
@@ -194,7 +205,7 @@
           phpunit-php86 = check "phpunit-php86" pkgs.php86 phpunit;
           # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP,
           # and the tests that show nginx, which ignores .htaccess. The wake-up tests fake the clock with libfaketime,
-          # the doctor check's tests simulate broken hosts, and the deploy tests upload over a real SFTP server.
+          # the doctor check's tests simulate broken hosts, and the deploy and backup tests use a real SFTP server.
           phpunit-apache = check "phpunit-apache" floor ''
             export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
             export LEPORELLO_TEST_NGINX=${pkgs.nginx}/bin/nginx
@@ -202,15 +213,15 @@
             export LEPORELLO_TEST_NOFLOCK=${noFlock}/lib/libnoflock.so
             export LEPORELLO_TEST_SSHD=${sshd}/bin/sshd
             export LEPORELLO_TEST_NSS_WRAPPER=${pkgs.nss_wrapper}/lib/libnss_wrapper.so
-            # A Deploy runs sftp, and names its release by the git commit.
-            export PATH=${sshd}/bin:${pkgs.git}/bin:$PATH
+            # A Deploy runs sftp, and names its release by the git commit. The nightly backup also runs restic.
+            export PATH=${sshd}/bin:${pkgs.git}/bin:${pkgs.restic}/bin:$PATH
             # The sandbox has no zoneinfo, and without it glibc runs Apache in UTC whatever TZ says.
             export TZDIR=${pkgs.tzdata}/share/zoneinfo
             php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped
           '';
           stemmers-generated = stemmers.check src;
-          panel-typecheck = panel.step "panel-typecheck" "pnpm run typecheck";
-          panel-test = panel.step "panel-test" "pnpm run test";
+          panel-typecheck = panel.step "panel-typecheck" "bun run typecheck";
+          panel-test = panel.step "panel-test" "bun run test";
           # Seam 3: the built bundle in Chromium, against the fixture Site on PHP's built-in server.
           panel-browser = panel.browser {
             inherit tree mcpClients;

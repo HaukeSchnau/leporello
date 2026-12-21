@@ -29,6 +29,15 @@ final class DeployTest extends TestCase
     /** The password of the mailbox `site/config.php` names. */
     private const string MAILBOX_PASSWORD = 'Postfach-der-Backstube-7';
 
+    /** The Site's deploy secret, which keys the token of the deploy endpoints. */
+    private const string DEPLOY_SECRET = 'Deploy-Geheimnis-der-Backstube-Moewe-2026';
+
+    private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
+    private const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
+    private const string KONTAKT = 'pg_01JFQ9K0NTAKT0000000000000';
+    private const string EDIT = 'cs_01JFQZ0000000000000000RB01';
+    private const string DRAFT = 'cs_01JFQZ0000000000000000RB02';
+
     /** The client Site's repository, where CI runs `leporello deploy`. `$this->site` is the docroot. */
     private string $repo;
 
@@ -48,6 +57,7 @@ final class DeployTest extends TestCase
         mkdir($this->secrets);
         file_put_contents("$this->secrets/admin-password", self::ADMIN_PASSWORD . "\n");
         file_put_contents("$this->secrets/smtp-password", self::MAILBOX_PASSWORD . "\n");
+        file_put_contents("$this->secrets/deploy-secret", self::DEPLOY_SECRET . "\n");
 
         $this->installSite();
         $this->startSftp();
@@ -58,7 +68,7 @@ final class DeployTest extends TestCase
     protected function tearDown(): void
     {
         $this->stopSftp();
-        foreach ([$this->repo ?? null, $this->secrets ?? null, isset($this->site) ? "$this->site.package" : null] as $folder) {
+        foreach ([$this->repo ?? null, $this->secrets ?? null, isset($this->site) ? "$this->site.package" : null, isset($this->site) ? "$this->site.package.deps" : null] as $folder) {
             if ($folder !== null && is_dir($folder)) {
                 self::removeTree($folder);
             }
@@ -105,6 +115,10 @@ final class DeployTest extends TestCase
         self::assertSame(0600, fileperms("$this->site/storage/smtp.json") & 0777);
         self::assertSame(['password' => self::MAILBOX_PASSWORD], json_decode((string) file_get_contents("$this->site/storage/smtp.json"), true));
 
+        // The deploy secret came along too, for the deploy endpoints of the next release.
+        self::assertSame(0600, fileperms("$this->site/storage/deploy.json") & 0777);
+        self::assertSame(['secret' => self::DEPLOY_SECRET], json_decode((string) file_get_contents("$this->site/storage/deploy.json"), true));
+
         // The install ran the doctor check as that admin, so the Site knows its lock.
         self::assertFileExists("$this->site/storage/doctor/report.json");
         self::assertContains($result['doctor']['lock'] ?? null, ['flock', 'mkdir']);
@@ -128,6 +142,11 @@ final class DeployTest extends TestCase
             [$exitCode, $stdout, $stderr] = $this->deploy();
             self::assertSame(0, $exitCode, $stdout . $stderr);
             self::assertFalse(self::deployed($stdout)['installed']);
+            // Each Deploy checked its release before the switch. Without a format step, it took no snapshot and migrated nothing.
+            $result = self::decode($stdout);
+            self::assertIsArray($result['preflight']);
+            self::assertTrue($result['preflight']['ok']);
+            self::assertSame([null, null], [$result['snapshot'], $result['migration']]);
             self::assertSame($before, [$this->tree("$this->site/content"), $this->tree("$this->site/media"), $this->tree("$this->site/storage")]);
             // A page the first release rendered still gets its stylesheet while that release is kept.
             self::assertSame($i < 2 ? 200 : 404, $this->get($first)['status'], "after deploy $i");
@@ -205,6 +224,15 @@ final class DeployTest extends TestCase
         self::assertSame($stored, (string) file_get_contents("$this->site/storage/smtp.json"));
     }
 
+    public function testTheDeploySecretIsNeededBeforeAnyUpload(): void
+    {
+        [$exitCode, $stdout] = $this->deploy(['LEPORELLO_DEPLOY_SECRET_FILE' => null]);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('LEPORELLO_DEPLOY_SECRET_FILE', self::error($stdout));
+        self::assertSame([], self::names($this->site));
+    }
+
     public function testAnUnknownHostKeyStopsTheDeployBeforeAnyUpload(): void
     {
         $other = explode(' ', trim((string) file_get_contents("$this->sftpRun/other_key.pub")));
@@ -222,9 +250,10 @@ final class DeployTest extends TestCase
     {
         self::assertSame(0, $this->deploy()[0]);
         $before = self::names("$this->site/releases")[0];
-        // A Site that renders fine in CI but that the host refuses: the new host is not served yet.
+        // A Site that renders fine in CI but not on the host, where the release has no .git, and
+        // whose preflight passes, since a preflight renders nothing.
         $this->nextEdition();
-        $this->edit('site/config.php', "'hosts' => ['backstube-moewe.test']", "'hosts' => ['neu.backstube-moewe.test']");
+        $this->edit('site/layout.php', '<main>', '<main><?php if (!is_dir(dirname(__DIR__) . "/.git")) { throw new \RuntimeException("Nur auf dem Host"); } ?>');
 
         [$exitCode, $stdout] = $this->deploy();
 
@@ -232,6 +261,25 @@ final class DeployTest extends TestCase
         self::assertStringContainsString('health check', self::error($stdout));
         $pointers = self::names("$this->site/pointers");
         self::assertSame("00000003-$before", end($pointers));
+        $home = $this->get('/?fresh');
+        self::assertSame($before, $home['headers']['x-leporello-release'] ?? null);
+        self::assertStringContainsString('Ausgabe 1', $home['body']);
+    }
+
+    public function testAReleaseTheHostRefusesStopsAtItsPreflight(): void
+    {
+        self::assertSame(0, $this->deploy()[0]);
+        $before = self::names("$this->site/releases")[0];
+        // A Site that renders fine in CI but that the host refuses: the new host is not served yet.
+        $this->nextEdition();
+        $this->edit('site/config.php', "'hosts' => ['backstube-moewe.test']", "'hosts' => ['neu.backstube-moewe.test']");
+
+        [$exitCode, $stdout] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('preflight', self::error($stdout));
+        self::assertStringContainsString("Release $before keeps serving", self::error($stdout));
+        self::assertSame(["00000001-$before"], self::names("$this->site/pointers"));
         $home = $this->get('/?fresh');
         self::assertSame($before, $home['headers']['x-leporello-release'] ?? null);
         self::assertStringContainsString('Ausgabe 1', $home['body']);
@@ -246,6 +294,321 @@ final class DeployTest extends TestCase
         self::assertSame(1, $exitCode);
         self::assertStringContainsString('composer install --no-dev --classmap-authoritative', self::error($stdout));
         self::assertSame([], self::names($this->site));
+    }
+
+    public function testACandidateWithAMigrationThatThrowsStopsBeforeTheSwitchAndTheLiveReleaseKeepsServing(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $live = self::deployed($stdout)['release'];
+        $content = $this->tree("$this->site/content");
+        $this->nextEdition();
+        $this->shipMigrations('throwing');
+
+        [$exitCode, $stdout, $stderr] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout . $stderr);
+        self::assertStringContainsString("Release $live keeps serving", self::error($stdout));
+        $report = self::decode($stdout)['preflight'] ?? null;
+        self::assertIsArray($report, $stdout);
+        $candidate = $report['release'];
+        self::assertIsString($candidate);
+        self::assertNotSame($live, $candidate);
+        self::assertFalse($report['ok']);
+        self::assertIsArray($report['checks']);
+        self::assertIsArray($report['checks']['migrations']);
+        self::assertStringContainsString('the migration cannot read this Termin', (string) json_encode($report['checks']['migrations']['error'] ?? null));
+
+        // No switch: one pointer, to the live release, which still answers. The candidate stays uploaded
+        // so the host can run its preflight again, and it is no candidate any more.
+        self::assertSame(["00000001-$live"], self::names("$this->site/pointers"));
+        self::assertSame([], self::names("$this->site/candidates"));
+        self::assertContains($candidate, self::names("$this->site/releases"));
+        $home = $this->get('/?fresh');
+        self::assertSame($live, $home['headers']['x-leporello-release'] ?? null);
+        self::assertStringContainsString('Ausgabe 1', $home['body']);
+        self::assertSame($content, $this->tree("$this->site/content"));
+        self::assertDirectoryDoesNotExist("$this->site/storage/snapshots");
+    }
+
+    public function testADeployWithAFormatStepTakesASnapshotSwitchesThenMigratesThroughTheEndpoint(): void
+    {
+        self::assertSame(0, $this->deploy()[0]);
+        $home = (string) file_get_contents("$this->site/content/home/page.json");
+        $this->nextEdition();
+        $this->shipMigrations('identity');
+
+        [$exitCode, $stdout, $stderr] = $this->deploy();
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $result = self::decode($stdout);
+        $id = $result['release'];
+        self::assertIsString($id);
+        self::assertSame("00000002-$id", $result['pointer']);
+        self::assertSame($id, $this->get('/?fresh')['headers']['x-leporello-release'] ?? null);
+
+        // The snapshot holds the Content as it was before the step.
+        self::assertSame("storage/snapshots/$id.zip", $result['snapshot']);
+        $zip = new \ZipArchive();
+        self::assertTrue($zip->open("$this->site/storage/snapshots/$id.zip"));
+        self::assertSame($home, $zip->getFromName('content/home/page.json'));
+        self::assertSame(1, self::decode((string) $zip->getFromName('content/.changes/format.json'))['format']);
+        $zip->close();
+
+        // The migration ran through the endpoint: it answered the step, so no visitor's request had run it.
+        self::assertIsArray($result['migration']);
+        self::assertSame(2, $result['migration']['format']);
+        self::assertIsArray($result['migration']['steps']);
+        self::assertIsArray($result['migration']['steps'][0]);
+        self::assertSame([1, 2], [$result['migration']['steps'][0]['from'], $result['migration']['steps'][0]['to']]);
+        self::assertSame(2, self::decode((string) file_get_contents("$this->site/content/.changes/format.json"))['format']);
+        self::assertStringContainsString('"format": 2', (string) file_get_contents("$this->site/content/home/page.json"));
+
+        // In that order. The endpoint migrates only on the live release, so the switch came before it.
+        self::assertSame(['POST /_leporello/deploy/preflight 200', 'POST /_leporello/deploy/snapshot 200', 'POST /_leporello/deploy/migrate 200'], $this->deploySteps());
+    }
+
+    public function testRollbackPointsTheSiteAtTheReleaseBefore(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $first = self::deployed($stdout)['release'];
+        $this->nextEdition();
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $second = self::deployed($stdout)['release'];
+        // Visitors have the second release's pages in the cache, which Apache serves without PHP.
+        self::assertStringContainsString('Ausgabe 2', $this->get('/')['body']);
+
+        [$exitCode, $stdout, $stderr] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $result = self::decode($stdout);
+        self::assertSame([$first, $second, "00000003-$first"], [$result['release'] ?? null, $result['from'] ?? null, $result['pointer'] ?? null]);
+        self::assertSame(['migration' => null, 'restored' => null, 'replaced' => null], array_intersect_key($result, ['migration' => 0, 'restored' => 0, 'replaced' => 0]));
+        self::assertSame(["00000003-$first"], self::names("$this->site/pointers"));
+        self::assertSame([], self::names("$this->site/candidates"));
+        $home = $this->get('/?fresh');
+        self::assertSame($first, $home['headers']['x-leporello-release'] ?? null);
+        self::assertStringContainsString('Ausgabe 1', $home['body']);
+        // The health check was the first release's first request again, which cleared the cache.
+        self::assertStringContainsString('Ausgabe 1', $this->get('/')['body']);
+        // The release it left stays uploaded, so a Deploy of a fix can follow.
+        self::assertContains($second, self::names("$this->site/releases"));
+    }
+
+    public function testRollbackNeedsAReleaseBeforeTheLiveOne(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $live = self::deployed($stdout)['release'];
+
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString("no release before $live", self::error($stdout));
+        self::assertSame(["00000001-$live"], self::names("$this->site/pointers"));
+    }
+
+    public function testRollbackAcrossAFormatChangeMigratesTheContentDownFirstAndKeepsTheEditsMadeSince(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $first = self::deployed($stdout)['release'];
+        $this->nextEdition();
+        $this->shipMigrations('identity');
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $second = self::deployed($stdout)['release'];
+        self::assertFileExists("$this->site/storage/snapshots/$second.zip");
+        // Since the Deploy, a client published an edit and keeps another as a draft, both at the new format.
+        $this->pendingOnTheWebspace(self::EDIT, 'approved', 2, ['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => self::HOME_TITLE, 'after' => 'Seit dem Deploy geändert']);
+        [$exitCode, $stdout] = $this->onRelease($second, ['publish', self::EDIT]);
+        self::assertSame(0, $exitCode, $stdout);
+        $this->pendingOnTheWebspace(self::DRAFT, 'approved', 2, ['page' => self::KONTAKT, 'field' => 'title', 'lang' => 'de', 'before' => 'Kontakt', 'after' => 'So finden Sie uns']);
+        $requests = count($this->deploySteps());
+
+        [$exitCode, $stdout, $stderr] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $result = self::decode($stdout);
+        self::assertSame([$first, $second], [$result['release'] ?? null, $result['from'] ?? null]);
+        self::assertSame(['restored' => null, 'replaced' => null], array_intersect_key($result, ['restored' => 0, 'replaced' => 0]));
+        self::assertIsArray($result['migration']);
+        self::assertSame(1, $result['migration']['format']);
+        self::assertIsArray($result['migration']['steps']);
+        self::assertIsArray($result['migration']['steps'][0]);
+        self::assertSame([2, 1], [$result['migration']['steps'][0]['from'], $result['migration']['steps'][0]['to']]);
+
+        // The second release migrated the Content down while it was live, since the endpoint migrates
+        // only on the live release, and the first release's preflight passed before the pointer moved.
+        self::assertSame(['POST /_leporello/deploy/preflight 409', 'POST /_leporello/deploy/migrate 200', 'POST /_leporello/deploy/preflight 200'], array_slice($this->deploySteps(), $requests));
+        self::assertSame(1, self::decode((string) file_get_contents("$this->site/content/.changes/format.json"))['format']);
+        $home = self::decode((string) file_get_contents("$this->site/content/home/page.json"));
+        self::assertSame(1, $home['format']);
+        self::assertSame('Seit dem Deploy geändert', self::at($home, 'fields', 'title'));
+        $draft = self::decode((string) file_get_contents("$this->site/content/.changes/pending/" . self::DRAFT . '.json'));
+        self::assertSame([1, 'So finden Sie uns'], [$draft['format'], self::at($draft, 'changes', 0, 'after')]);
+
+        self::assertSame(['00000003-' . $first], self::names("$this->site/pointers"));
+        $page = $this->get('/?fresh');
+        self::assertSame($first, $page['headers']['x-leporello-release'] ?? null);
+        self::assertStringContainsString('Seit dem Deploy geändert', $page['body']);
+        // The first release publishes again, which it could not while the Content was at format 2.
+        self::assertSame(0, $this->onRelease($first, ['publish', self::DRAFT])[0]);
+    }
+
+    public function testRollbackPastAMigrationThatCannotBeReversedRestoresTheSnapshotFromBeforeTheDeploy(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $first = self::deployed($stdout)['release'];
+        $before = $this->tree("$this->site/content");
+        $this->nextEdition();
+        $this->shipMigrations('one-way');
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $second = self::deployed($stdout)['release'];
+        $this->pendingOnTheWebspace(self::EDIT, 'approved', 2, ['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => self::HOME_TITLE, 'after' => 'Seit dem Deploy geändert']);
+        self::assertSame(0, $this->onRelease($second, ['publish', self::EDIT])[0]);
+
+        [$exitCode, $stdout, $stderr] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $result = self::decode($stdout);
+        self::assertSame([$first, $second], [$result['release'] ?? null, $result['from'] ?? null]);
+        self::assertIsArray($result['migration']);
+        self::assertStringContainsString('cannot be reversed', (string) json_encode($result['migration']['error'] ?? null));
+        self::assertSame("storage/snapshots/$second.zip", $result['restored']);
+        self::assertSame("storage/snapshots/$second.replaced.zip", $result['replaced']);
+
+        // The Content is what it was before the Deploy, the Change log included.
+        $after = $this->tree("$this->site/content");
+        foreach ($before as $path => $hash) {
+            if (preg_match('~(\A/[^.]|/\.changes/(format\.json|log/|pending/))~', $path) === 1) {
+                self::assertSame($hash, $after[$path] ?? null, $path);
+            }
+        }
+        self::assertSame([], array_values(array_filter(array_keys(array_diff_key($after, $before)), static fn (string $path): bool => preg_match('~(/page\.json|/log/.+|/pending/.+)\z~', $path) === 1)));
+        // What the restore replaced is kept beside the snapshot, the edit since the Deploy with it.
+        $zip = new \ZipArchive();
+        self::assertTrue($zip->open("$this->site/storage/snapshots/$second.replaced.zip"));
+        self::assertStringContainsString('Seit dem Deploy geändert', (string) $zip->getFromName('content/home/page.json'));
+        $zip->close();
+
+        self::assertSame(['00000003-' . $first], self::names("$this->site/pointers"));
+        $page = $this->get('/?fresh');
+        self::assertSame($first, $page['headers']['x-leporello-release'] ?? null);
+        self::assertStringNotContainsString('Seit dem Deploy geändert', $page['body']);
+        self::assertStringContainsString('Ausgabe 1', $page['body']);
+    }
+
+    public function testOnceARollbackTookTheContentDownTheLiveReleaseLeavesItThere(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $first = self::deployed($stdout)['release'];
+        $this->nextEdition();
+        $this->shipMigrations('identity');
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $second = self::deployed($stdout)['release'];
+
+        // A rollback cut short after the live release took the Content down, before the pointer moved.
+        $now = time();
+        $token = "$now." . hash_hmac('sha256', "$second\n$now", self::DEPLOY_SECRET);
+        $down = $this->request('POST', '/_leporello/deploy/migrate', ['X-Leporello-Deploy' => $token, 'Content-Type' => 'application/json'], '{"to": 1}');
+        self::assertSame(200, $down['status'], $down['body']);
+
+        // The second release still answers, but no request of it migrates the Content back up.
+        $page = $this->get('/?fresh');
+        self::assertSame([503, $second], [$page['status'], $page['headers']['x-leporello-release'] ?? null]);
+        self::assertSame(1, self::decode((string) file_get_contents("$this->site/content/.changes/format.json"))['format']);
+
+        // Running the rollback again finishes it.
+        [$exitCode, $stdout, $stderr] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        self::assertSame([$first, null], [self::decode($stdout)['release'] ?? null, self::decode($stdout)['migration'] ?? null]);
+        $page = $this->get('/?fresh');
+        self::assertSame([200, $first], [$page['status'], $page['headers']['x-leporello-release'] ?? null]);
+    }
+
+    public function testAFailedHealthCheckAfterAMigrationRollsTheContentBackToo(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $first = self::deployed($stdout)['release'];
+        $this->nextEdition();
+        $this->edit('site/layout.php', '<main>', '<main><?php if (!is_dir(dirname(__DIR__) . "/.git")) { throw new \RuntimeException("Nur auf dem Host"); } ?>');
+        $this->shipMigrations('identity');
+
+        [$exitCode, $stdout] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('health check', self::error($stdout));
+        self::assertStringContainsString("back on release $first", self::error($stdout));
+        $result = self::decode($stdout);
+        self::assertIsArray($result['rollback'] ?? null, $stdout);
+        self::assertIsArray($result['rollback']['migration']);
+        self::assertSame(1, $result['rollback']['migration']['format']);
+        self::assertSame(1, self::decode((string) file_get_contents("$this->site/content/.changes/format.json"))['format']);
+        $pointers = self::names("$this->site/pointers");
+        self::assertSame("00000003-$first", end($pointers));
+        $home = $this->get('/?fresh');
+        self::assertSame($first, $home['headers']['x-leporello-release'] ?? null);
+        self::assertStringContainsString('Ausgabe 1', $home['body']);
+    }
+
+    public function testAMigrationThatFailsOnTheLiveContentRollsTheDeployBack(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $first = self::deployed($stdout)['release'];
+        $this->nextEdition();
+        $this->shipMigrations('fails-live');
+
+        [$exitCode, $stdout] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('no space left on the webspace', self::error($stdout));
+        self::assertStringContainsString("back on release $first", self::error($stdout));
+        self::assertSame(1, self::decode((string) file_get_contents("$this->site/content/.changes/format.json"))['format']);
+        $pointers = self::names("$this->site/pointers");
+        self::assertSame("00000003-$first", end($pointers));
+        $home = $this->get('/?fresh');
+        self::assertSame($first, $home['headers']['x-leporello-release'] ?? null);
+        self::assertStringContainsString('Ausgabe 1', $home['body']);
+    }
+
+    public function testPreflightOnAHostWithSshRunsTheSameChecks(): void
+    {
+        $this->stopSftp();
+        $this->startSftp(shell: true);
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $live = self::deployed($stdout)['release'];
+        $this->nextEdition();
+        $this->shipMigrations('throwing');
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(1, $exitCode, $stdout);
+        $overHttps = self::decode($stdout)['preflight'] ?? null;
+        self::assertIsArray($overHttps);
+        $candidate = $overHttps['release'];
+        self::assertIsString($candidate);
+
+        [$exitCode, $stdout, $stderr] = $this->ssh('cd ' . escapeshellarg($this->site) . ' && ' . escapeshellarg(PHP_BINARY) . " releases/$candidate/vendor/bin/leporello preflight");
+
+        self::assertSame(1, $exitCode, $stdout . $stderr . $this->sftpLog());
+        self::assertSame($overHttps, self::decode($stdout));
+
+        [$exitCode, $stdout, $stderr] = $this->ssh('cd ' . escapeshellarg($this->site) . ' && ' . escapeshellarg(PHP_BINARY) . " releases/$live/vendor/bin/leporello preflight");
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $report = self::decode($stdout);
+        self::assertSame([$live, true], [$report['release'], $report['ok']]);
+        self::assertIsArray($report['checks']);
+        self::assertSame(['ok' => true, 'steps' => []], $report['checks']['migrations']);
     }
 
     public function testATemplateThatThrowsIsRefusedBeforeAnyUpload(): void
@@ -274,10 +637,25 @@ final class DeployTest extends TestCase
         self::assertIsArray($manifest);
         unset($manifest['require-dev'], $manifest['autoload-dev']);
         file_put_contents("$package/composer.json", json_encode(['version' => '1.0.0'] + $manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $repositories = [['packagist.org' => false], ['type' => 'path', 'url' => $package, 'options' => ['symlink' => false]]];
+        // The tests run offline, so the package's own dependencies come from this checkout's vendor/, at their locked versions.
+        $lock = json_decode((string) file_get_contents(dirname(__DIR__) . '/composer.lock'), true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($lock);
+        foreach (is_array($lock['packages'] ?? null) ? $lock['packages'] : [] as $dependency) {
+            self::assertIsArray($dependency);
+            self::assertIsString($dependency['name'] ?? null);
+            self::assertIsString($dependency['version'] ?? null);
+            $copy = "$package.deps/{$dependency['name']}";
+            self::copyTree(dirname(__DIR__) . "/vendor/{$dependency['name']}", $copy);
+            $own = json_decode((string) file_get_contents("$copy/composer.json"), true, flags: JSON_THROW_ON_ERROR);
+            self::assertIsArray($own);
+            file_put_contents("$copy/composer.json", json_encode(['version' => $dependency['version']] + $own, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            $repositories[] = ['type' => 'path', 'url' => $copy, 'options' => ['symlink' => false]];
+        }
         file_put_contents("$this->repo/composer.json", json_encode([
             'name' => 'backstube-moewe/website',
             'require' => ['leporello/cms' => '^1.0'],
-            'repositories' => [['packagist.org' => false], ['type' => 'path', 'url' => $package, 'options' => ['symlink' => false]]],
+            'repositories' => $repositories,
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
         file_put_contents("$this->repo/.gitignore", "/vendor/\n/build/\n/storage/\n");
         $this->composer(['install', '--no-dev', '--classmap-authoritative']);
@@ -294,6 +672,12 @@ final class DeployTest extends TestCase
         $this->edit('site/theme.css', $previous === 0 ? '--radius: 16px;' : '--radius: ' . (16 + $previous) . 'px;', '--radius: ' . (16 + $this->edition) . 'px;');
         // Two releases in one second differ by their commit.
         sleep($previous === 0 ? 0 : 1);
+    }
+
+    /** Ships the fixture's content format steps with the package the next release installs, as a new version of it would. */
+    private function shipMigrations(string $fixture): void
+    {
+        self::copyTree(__DIR__ . "/fixtures/migrations/$fixture", "$this->repo/vendor/leporello/cms/migrations");
     }
 
     private function edit(string $path, string $search, string $replace): void
@@ -316,13 +700,71 @@ final class DeployTest extends TestCase
     }
 
     /**
-     * `vendor/bin/leporello deploy <target>` in the repository, with the credentials as CI hands
+     * `vendor/bin/leporello rollback <target>` in the repository, with the credentials of a Deploy.
+     *
+     * @return array{int, string, string}
+     */
+    private function rollback(): array
+    {
+        return self::finish($this->startDeploy([], 'rollback'));
+    }
+
+    /**
+     * Runs a release's own `leporello` on the webspace, from its docroot, as a host with a shell would.
+     *
+     * @param list<string> $arguments
+     * @return array{int, string, string}
+     */
+    private function onRelease(string $release, array $arguments): array
+    {
+        $process = proc_open([PHP_BINARY, "$this->site/releases/$release/vendor/bin/leporello", ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->site, getenv());
+        self::assertIsResource($process);
+
+        return self::finish(['process' => $process, 'pipes' => $pipes]);
+    }
+
+    /**
+     * A pending Change set on the webspace, as the panel would save it.
+     *
+     * @param array{page: string, field: string, lang: string, before: mixed, after: mixed} $change
+     */
+    private function pendingOnTheWebspace(string $id, string $status, int $format, array $change): void
+    {
+        is_dir("$this->site/content/.changes/pending") || mkdir("$this->site/content/.changes/pending");
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => $status, 'format' => $format, 'author' => 'user:anna', 'changes' => [$change]], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
+    /** @return list<string> each request to the deploy endpoints so far, as `POST /_leporello/deploy/<step> <status>` */
+    private function deploySteps(): array
+    {
+        $steps = [];
+        foreach ($this->accessLog() as $line) {
+            if (str_contains($line, ' /_leporello/deploy/')) {
+                $steps[] = implode(' ', array_slice(explode(' ', $line), 0, 3));
+            }
+        }
+
+        return $steps;
+    }
+
+    private static function at(mixed $value, string|int ...$keys): mixed
+    {
+        foreach ($keys as $key) {
+            self::assertIsArray($value);
+            $value = $value[$key] ?? null;
+        }
+
+        return $value;
+    }
+
+    /**
+     * `vendor/bin/leporello <command> <target>` in the repository, with the credentials as CI hands
      * them over: in files whose paths the environment names.
      *
      * @param array<string, string|null> $env
      * @return array{process: resource, pipes: array<int, resource>}
      */
-    private function startDeploy(array $env = []): array
+    private function startDeploy(array $env = [], string $command = 'deploy'): array
     {
         $environment = array_filter($env + [
             'LEPORELLO_SFTP_KEY_FILE' => "$this->sftpRun/client_key",
@@ -330,9 +772,10 @@ final class DeployTest extends TestCase
             'LEPORELLO_ADMIN_EMAIL' => self::ADMIN,
             'LEPORELLO_ADMIN_PASSWORD_FILE' => "$this->secrets/admin-password",
             'LEPORELLO_SMTP_PASSWORD_FILE' => "$this->secrets/smtp-password",
+            'LEPORELLO_DEPLOY_SECRET_FILE' => "$this->secrets/deploy-secret",
             'LEPORELLO_TEST_SITE_ADDRESS' => $this->address,
         ] + getenv(), static fn (?string $value): bool => $value !== null);
-        $process = proc_open([PHP_BINARY, "$this->repo/vendor/bin/leporello", 'deploy', $this->sftpTarget()], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->repo, $environment);
+        $process = proc_open([PHP_BINARY, "$this->repo/vendor/bin/leporello", $command, $this->sftpTarget()], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->repo, $environment);
         self::assertIsResource($process);
 
         return ['process' => $process, 'pipes' => $pipes];
@@ -406,7 +849,7 @@ final class DeployTest extends TestCase
 
     private function assertNoSecretIn(string $text): void
     {
-        foreach ([self::ADMIN_PASSWORD, self::MAILBOX_PASSWORD, self::SFTP_PASSWORD, trim((string) file_get_contents("$this->sftpRun/client_key"))] as $secret) {
+        foreach ([self::ADMIN_PASSWORD, self::MAILBOX_PASSWORD, self::DEPLOY_SECRET, self::SFTP_PASSWORD, trim((string) file_get_contents("$this->sftpRun/client_key"))] as $secret) {
             self::assertStringNotContainsString($secret, $text);
         }
         foreach (explode("\n", (string) file_get_contents("$this->sftpRun/client_key")) as $line) {

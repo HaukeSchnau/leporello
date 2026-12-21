@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Leporello\Deploy;
 
+use Leporello\Changes\Migrate;
+use Leporello\Http\DeployEndpoint;
 use Leporello\Mail\Mailer;
 use Leporello\SiteFiles;
-use Leporello\TestHooks;
 use Leporello\Users\Accounts;
 
 /**
@@ -16,21 +17,40 @@ use Leporello\Users\Accounts;
  *    is ever visible half uploaded. The release is `site/`, `build/`, `assets/`, `vendor/` and the
  *    package's `bootstrap.php`, plus `.files`, the list of what it holds, which prune reads to
  *    delete it: SFTP has no recursive delete.
- * 2. Switch by creating a pointer file one higher than the highest, then remove the older ones. The
+ * 2. Preflight: name the release in `candidates/`, so the webspace's index.php hands it the
+ *    requests under `/_leporello/deploy/`, and ask it over HTTPS whether it can take over, with a
+ *    token keyed by the deploy secret, which every Deploy uploads to `storage/deploy.json`. When it
+ *    cannot, the Deploy stops here and the live release keeps serving. A release with a content
+ *    format step first keeps a snapshot of the Content in `storage/snapshots/<id>.zip`. The first
+ *    Deploy has no release to keep serving and no `.htaccess` that routes the request, so it skips this.
+ * 3. Switch by creating a pointer file one higher than the highest, then remove the older ones. The
  *    shim reads the highest on every request, and each release has its own paths, so no request
- *    mixes two releases, whatever OPcache keeps.
- * 3. Health check: a request with a query string, so it reaches PHP past the HTML cache, must come
+ *    mixes two releases, whatever OPcache keeps. Then the release migrates the Content through the
+ *    same endpoint, if the preflight found a step.
+ * 4. Health check: a request with a query string, so it reaches PHP past the HTML cache, must come
  *    from the new release by its `X-Leporello-Release`. It is the release's first PHP request,
- *    which clears the cache the release before rendered. When it fails, a still higher pointer
- *    names the release before again.
- * 4. Keep the newest 3 releases, and the live one.
+ *    which clears the cache the release before rendered. When it fails, or the migration did, the
+ *    Deploy rolls back to the release before.
+ * 5. Keep the newest 3 releases, and the live one, and the snapshots of those.
+ *
+ * A rollback, by `leporello rollback` or by a Deploy that failed after its switch, goes back to the
+ * newest release older than the live one. It asks that release's preflight first, whose format check
+ * names the format it reads. When the Content is newer, the live release migrates it down while it is
+ * still live, since only the newer code knows every step, even of a migration cut short. When a step
+ * cannot be reversed, the live release restores the snapshot a Deploy took before the first step past
+ * that format instead. Then the release before passes its preflight again, and a higher pointer names
+ * it. A rollback leaves the releases and their snapshots where they are.
  *
  * A Deploy never writes `content/`, `media/`, `storage/` or `cache/`, with one exception: the first
  * Deploy to an empty docroot installs the Site. It uploads the shim, the repository's Content and
  * media, and the first admin's account, made here with a one-time setup secret that never leaves
  * this process. Its health check writes `.htaccess`, and it then runs the doctor check as that admin.
  * Any Deploy also brings the first admin when the webspace has no account, and the SMTP password
- * when the config names a mailbox and the webspace stores no password for it.
+ * when the config names a mailbox and the webspace stores no password for it. Every Deploy brings
+ * the deploy secret to `storage/deploy.json`, and the release it deploys writes its snapshot and
+ * migrates the Content, both through the deploy endpoints.
+ *
+ * @phpstan-type Rollback array{release: string, from: string, pointer: string, preflight: array<mixed>, migration: mixed, restored: ?string, replaced: ?string, health: array{status: int}}
  */
 final readonly class Deploy
 {
@@ -51,10 +71,12 @@ final readonly class Deploy
     ) {}
 
     /**
-     * @return array{release: string, pointer: string, installed: bool, firstAdmin: ?string, smtpPassword: ?string, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>}
+     * @return array{release: string, pointer: string, installed: bool, firstAdmin: ?string, smtpPassword: ?string, preflight: ?array<mixed>, snapshot: ?string, migration: ?array<mixed>, health: array{status: int}, doctor: ?array{lock: string, notOk: list<string>}, kept: list<string>, pruned: list<string>}
+     * @throws DeployError when the Deploy stops, with the rollback in its details when it rolled back
      */
     public function __invoke(string $id): array
     {
+        $secret = $this->deploySecret();
         $remote = $this->sftp->list(['.', 'pointers', 'releases', 'storage', 'storage/accounts']);
         $root = $remote['.'] ?? throw new DeployError('The docroot does not exist on the SFTP server.');
         $installs = !in_array('index.php', $root, true);
@@ -65,15 +87,26 @@ final readonly class Deploy
 
         $this->upload($id);
         $smtpPassword = $installs || $admin !== null || $smtp !== null ? $this->install($root, $installs, $admin, $smtp) : null;
+        $this->sendSecret($secret);
+        [$preflight, $migrates] = $live === null ? [null, false] : $this->preflight($id, $live, $secret);
+        $snapshot = $migrates && $live !== null ? $this->snapshot($id, $live, $secret) : null;
         $pointer = sprintf('%08d', ($pointers === [] ? 0 : (int) substr(end($pointers), 0, 8)) + 1) . "-$id";
-        $this->switch($pointer, $pointers, $installs);
-
-        $status = $this->healthCheck($id);
-        if ($status !== 200) {
-            if ($live !== null) {
-                $this->switch(sprintf('%08d', (int) substr($pointer, 0, 8) + 1) . "-$live", [$pointer], false);
+        $this->switch($pointer, $pointers, $installs, $live === null ? null : $id);
+        [$migrated, $migration] = $migrates ? $this->deployStep($id, 'migrate', $secret) : [200, null];
+        $status = $migrated === 200 ? $this->healthCheck($id) : 0;
+        if ($migrated !== 200 || $status !== 200) {
+            $error = is_array($migration) && is_string($migration['error'] ?? null) ? $migration['error'] : "it answered $migrated";
+            $failure = $migrated !== 200 ? "Release $id went live, but migrating the Content failed: $error." : "The health check got $status instead of a page from release $id.";
+            if ($live === null) {
+                throw new DeployError("$failure No release was live before, so none is now.");
             }
-            throw new DeployError("The health check got $status instead of a page from release $id. " . ($live === null ? 'No release was live before, so none is now.' : "The Site is back on release $live."));
+            try {
+                $rollback = $this->backTo($live, $id, $pointer, $secret);
+            } catch (DeployError $e) {
+                throw new DeployError("$failure Rolling back to release $live failed too: {$e->getMessage()}", ['migration' => $migration] + $e->details);
+            }
+
+            throw new DeployError("$failure The Site is back on release $live.", ['migration' => $migration, 'rollback' => $rollback]);
         }
         $doctor = null;
         if ($installs) {
@@ -90,11 +123,142 @@ final readonly class Deploy
             'installed' => $installs,
             'firstAdmin' => $admin[0] ?? null,
             'smtpPassword' => $smtpPassword,
+            'preflight' => $preflight,
+            'snapshot' => $snapshot,
+            'migration' => is_array($migration) ? $migration : null,
             'health' => ['status' => $status],
             'doctor' => $doctor,
             'kept' => $kept,
             'pruned' => $pruned,
         ];
+    }
+
+    /**
+     * Points the Site back at the newest release older than the live one, as `leporello rollback`.
+     *
+     * @return Rollback
+     */
+    public function rollback(): array
+    {
+        $secret = $this->deploySecret();
+        $remote = $this->sftp->list(['pointers', 'releases']);
+        $pointers = self::pointers($remote['pointers'] ?? []);
+        if ($pointers === []) {
+            throw new DeployError('No release is live on the webspace, so there is none to roll back from.');
+        }
+        $pointer = end($pointers);
+        $live = substr($pointer, 9);
+        $before = array_values(array_filter($remote['releases'] ?? [], static fn (string $name): bool => preg_match('/\A[0-9A-Za-z][0-9A-Za-z-]*\z/', $name) === 1 && strcmp($name, $live) < 0));
+        sort($before, SORT_STRING);
+        if ($before === []) {
+            throw new DeployError("There is no release before $live on the webspace to roll back to.");
+        }
+        $this->sendSecret($secret);
+
+        return $this->backTo(end($before), $live, $pointer, $secret);
+    }
+
+    /**
+     * Brings the Site from the live release back to $target: the Content first, when $target reads an
+     * older format, then the pointer.
+     *
+     * @param string $pointer the live release's pointer
+     * @return Rollback
+     */
+    private function backTo(string $target, string $live, string $pointer, string $secret): array
+    {
+        [$status, $report] = $this->askCandidate($target, $secret);
+        $checks = is_array($report) && is_array($report['checks'] ?? null) ? $report['checks'] : null;
+        $format = is_array($checks['format'] ?? null) ? $checks['format'] : null;
+        [$migration, $restored, $replaced] = [null, null, null];
+        if ($format !== null && $format['ok'] === false && is_int($format['release'] ?? null)) {
+            // The Content is newer than $target reads. Only the deploy endpoints of the live release
+            // take it down, and they reach $live only while $target is no candidate.
+            $this->sftp->run(['-rm ' . Sftp::quote("candidates/$target")]);
+            $failed = self::failedChecks($checks, ['format', 'migrations']);
+            if ($failed !== []) {
+                throw $this->stopRollback("The preflight of release $target failed: " . implode(', ', $failed) . ".", $target, $live, ['preflight' => $report]);
+            }
+            [$status, $migration] = $this->deployStep($live, 'migrate', $secret, ['to' => $format['release']]);
+            if ($status !== 200) {
+                // 500 is a step that cannot be reversed or that throws; anything else did not reach a migration.
+                $snapshot = $status === 500 ? $this->snapshotAfter($target, $live) : null;
+                if ($snapshot === null) {
+                    $error = is_array($migration) && is_string($migration['error'] ?? null) ? $migration['error'] : "it answered $status";
+                    throw $this->stopRollback("Release $live could not take the Content back to format {$format['release']}: $error" . ($status === 500 ? ', and no snapshot reaches back that far.' : '.'), $target, $live, ['migration' => $migration]);
+                }
+                [$status, $answer] = $this->deployStep($live, 'restore', $secret, ['snapshot' => $snapshot]);
+                if ($status !== 200 || !is_array($answer) || !is_string($answer['restored'] ?? null) || !is_string($answer['replaced'] ?? null)) {
+                    throw $this->stopRollback("Release $live could not restore the snapshot of release $snapshot: it answered $status.", $target, $live, ['migration' => $migration, 'restore' => $answer]);
+                }
+                [$restored, $replaced] = [$answer['restored'], $answer['replaced']];
+            }
+            [$status, $report] = $this->askCandidate($target, $secret);
+        }
+        if ($status !== 200 || !is_array($report) || ($report['ok'] ?? null) !== true) {
+            $failed = is_array($report) && is_array($report['checks'] ?? null) ? self::failedChecks($report['checks'], []) : [];
+            throw $this->stopRollback($failed === [] ? "The preflight of release $target got $status instead of its report." : "The preflight of release $target failed: " . implode(', ', $failed) . '.', $target, $live, ['preflight' => $report, 'migration' => $migration]);
+        }
+
+        $back = sprintf('%08d', (int) substr($pointer, 0, 8) + 1) . "-$target";
+        $this->switch($back, [$pointer], false, $target);
+        $health = $this->healthCheck($target);
+        if ($health !== 200) {
+            throw new DeployError("Release $target is live again, but its health check got $health.", ['migration' => $migration, 'restored' => $restored]);
+        }
+
+        return [
+            'release' => $target,
+            'from' => $live,
+            'pointer' => $back,
+            'preflight' => $report,
+            'migration' => $migration,
+            'restored' => $restored,
+            'replaced' => $replaced,
+            'health' => ['status' => $health],
+        ];
+    }
+
+    /**
+     * Ends a rollback that did not switch: $target is no candidate, and the live release may migrate
+     * the Content up again, so it keeps serving.
+     *
+     * @param array<string, mixed> $details
+     */
+    private function stopRollback(string $message, string $target, string $live, array $details): DeployError
+    {
+        $this->sftp->run(['-rm ' . Sftp::quote("candidates/$target"), '-rm ' . Sftp::quote('storage/' . Migrate::ROLLBACK_FILE)]);
+
+        return new DeployError("$message Release $live keeps serving.", $details);
+    }
+
+    /**
+     * The release whose snapshot holds the Content from before the first format step past $target:
+     * the oldest snapshot of a release after it, up to the live one.
+     */
+    private function snapshotAfter(string $target, string $live): ?string
+    {
+        $releases = [];
+        foreach ($this->sftp->list(['storage/snapshots'])['storage/snapshots'] ?? [] as $name) {
+            if (preg_match('/\A([0-9A-Za-z][0-9A-Za-z-]*)\.zip\z/', $name, $match) === 1 && strcmp($match[1], $target) > 0 && strcmp($match[1], $live) <= 0) {
+                $releases[] = $match[1];
+            }
+        }
+        sort($releases, SORT_STRING);
+
+        return $releases[0] ?? null;
+    }
+
+    /**
+     * @param array<mixed> $checks a preflight's checks
+     * @param list<string> $except
+     * @return list<string> the names of the checks that did not pass
+     */
+    private static function failedChecks(array $checks, array $except): array
+    {
+        $failed = array_filter($checks, static fn (mixed $check, int|string $name): bool => !in_array($name, $except, true) && (!is_array($check) || ($check['ok'] ?? null) !== true), ARRAY_FILTER_USE_BOTH);
+
+        return array_map(strval(...), array_keys($failed));
     }
 
     /** Uploads the release beside the live one, under a name no request reads until it is complete. */
@@ -157,13 +321,84 @@ final readonly class Deploy
         return $stored;
     }
 
+    /** Uploads the deploy secret, readable by the Site's user alone. */
+    private function sendSecret(string $secret): void
+    {
+        $file = "$this->scratch/deploy.json";
+        touch($file);
+        chmod($file, 0600);
+        file_put_contents($file, json_encode(['secret' => $secret], JSON_THROW_ON_ERROR));
+        $this->sftp->run(['-mkdir storage', 'put ' . Sftp::quote($file) . ' ' . Sftp::quote('storage/' . DeployToken::SECRET_FILE), 'chmod 600 ' . Sftp::quote('storage/' . DeployToken::SECRET_FILE)]);
+    }
+
     /**
-     * Makes $pointer the highest pointer, then removes $old. The shim goes up only after the first
-     * pointer, so it never runs without one.
+     * Asks release $id whether it can take over, while $live keeps serving.
+     *
+     * @return array{array<mixed>, bool} the preflight's report, which passed, and whether it found a content format step to migrate
+     */
+    private function preflight(string $id, string $live, string $secret): array
+    {
+        [$status, $report] = $this->askCandidate($id, $secret);
+        if ($status === 200 && is_array($report) && ($report['ok'] ?? null) === true) {
+            $migrations = is_array($report['checks'] ?? null) && is_array($report['checks']['migrations'] ?? null) ? $report['checks']['migrations'] : [];
+
+            return [$report, ($migrations['steps'] ?? []) !== []];
+        }
+        $this->sftp->run(['-rm ' . Sftp::quote("candidates/$id")]);
+        if (!is_array($report) || !is_array($report['checks'] ?? null)) {
+            throw new DeployError("The preflight of release $id got $status instead of its report. Release $live keeps serving.");
+        }
+
+        throw new DeployError("The preflight of release $id failed: " . implode(', ', self::failedChecks($report['checks'], [])) . ". Release $live keeps serving.", ['preflight' => $report]);
+    }
+
+    /**
+     * Names release $id in `candidates/`, so the deploy endpoints reach it, and asks its preflight.
+     *
+     * @return array{int, mixed} the status and the report
+     */
+    private function askCandidate(string $id, string $secret): array
+    {
+        $empty = "$this->scratch/empty";
+        touch($empty);
+        $this->sftp->run(['-mkdir candidates', 'put ' . Sftp::quote($empty) . ' ' . Sftp::quote("candidates/$id")]);
+
+        return $this->deployStep($id, 'preflight', $secret);
+    }
+
+    /** @return string where release $id kept the Content before its format step, from the docroot */
+    private function snapshot(string $id, string $live, string $secret): string
+    {
+        [$status, $answer] = $this->deployStep($id, 'snapshot', $secret);
+        if ($status !== 200 || !is_array($answer) || !is_string($answer['snapshot'] ?? null)) {
+            $this->sftp->run(['-rm ' . Sftp::quote("candidates/$id")]);
+            throw new DeployError("Release $id took no snapshot before its format step: it answered $status. Release $live keeps serving.");
+        }
+
+        return $answer['snapshot'];
+    }
+
+    /**
+     * @param array<string, mixed>|null $body sent as JSON
+     * @return array{int, mixed} the status and the decoded answer
+     */
+    private function deployStep(string $id, string $step, string $secret, ?array $body = null): array
+    {
+        $headers = [DeployToken::HEADER . ': ' . DeployToken::mint($secret, $id, time())];
+        [$status, , $answer] = $body === null
+            ? SiteRequest::send($this->site, 'POST', DeployEndpoint::PREFIX . $step, $headers)
+            : SiteRequest::send($this->site, 'POST', DeployEndpoint::PREFIX . $step, [...$headers, 'Content-Type: application/json'], json_encode($body, JSON_THROW_ON_ERROR));
+
+        return [$status, json_decode($answer, true)];
+    }
+
+    /**
+     * Makes $pointer the highest pointer, then removes $old and the candidate. The shim goes up only
+     * after the first pointer, so it never runs without one.
      *
      * @param list<string> $old
      */
-    private function switch(string $pointer, array $old, bool $installs): void
+    private function switch(string $pointer, array $old, bool $installs, ?string $candidate): void
     {
         $empty = "$this->scratch/empty";
         touch($empty);
@@ -171,6 +406,7 @@ final readonly class Deploy
             'put ' . Sftp::quote($empty) . ' ' . Sftp::quote("pointers/$pointer"),
             ...($installs ? ['put ' . Sftp::quote("$this->package/webspace/index.php") . ' index.php'] : []),
             ...array_map(static fn (string $name): string => 'rm ' . Sftp::quote("pointers/$name"), $old),
+            ...($candidate === null ? [] : ['-rm ' . Sftp::quote("candidates/$candidate")]),
         ]);
     }
 
@@ -179,7 +415,7 @@ final readonly class Deploy
     {
         $status = 0;
         for ($try = 1; $try <= self::HEALTH_TRIES; $try++) {
-            [$status, $headers] = $this->request('GET', '/?release=' . rawurlencode($id));
+            [$status, $headers] = SiteRequest::send($this->site, 'GET', '/?release=' . rawurlencode($id));
             if ($status === 200 && ($headers['x-leporello-release'] ?? null) === $id) {
                 return 200;
             }
@@ -199,14 +435,14 @@ final readonly class Deploy
      */
     private function doctor(array $admin): array
     {
-        [$status, $headers, $body] = $this->request('POST', '/panel/api/login', ['Content-Type: application/json'], json_encode(['email' => $admin[0], 'password' => $admin[1]], JSON_THROW_ON_ERROR));
+        [$status, $headers, $body] = SiteRequest::send($this->site, 'POST', '/panel/api/login', ['Content-Type: application/json'], json_encode(['email' => $admin[0], 'password' => $admin[1]], JSON_THROW_ON_ERROR));
         $session = json_decode($body, true);
         if ($status !== 200 || !is_array($session) || !is_string($session['csrf'] ?? null) || preg_match('/\A(leporello_session=[^;]+)/', $headers['set-cookie'] ?? '', $cookie) !== 1) {
             throw new DeployError("The first admin could not log in to run the doctor check: the Site answered $status.");
         }
         $asAdmin = ["Cookie: $cookie[1]", "X-Leporello-Csrf: {$session['csrf']}", 'Content-Type: application/json'];
-        [$status, , $body] = $this->request('POST', '/panel/api/doctor', $asAdmin, '{}');
-        $this->request('POST', '/panel/api/logout', $asAdmin, '{}');
+        [$status, , $body] = SiteRequest::send($this->site, 'POST', '/panel/api/doctor', $asAdmin, '{}');
+        SiteRequest::send($this->site, 'POST', '/panel/api/logout', $asAdmin, '{}');
         $report = json_decode($body, true);
         if ($status !== 200 || !is_array($report) || !is_array($report['checks'] ?? null)) {
             throw new DeployError("The doctor check did not run: the Site answered $status.");
@@ -237,6 +473,7 @@ final readonly class Deploy
         $this->sftp->run(array_map(fn (string $name): string => '-get ' . Sftp::quote("releases/$name/.files") . ' ' . Sftp::quote("$this->scratch/$name.files"), $doomed));
         $commands = [];
         foreach ($doomed as $name) {
+            $commands[] = '-rm ' . Sftp::quote("storage/snapshots/$name.zip");
             $listed = @file($this->scratch . "/$name.files", FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
             if ($listed === false) {
                 // Not a release a Deploy uploaded, or one whose list never arrived: left alone.
@@ -252,9 +489,7 @@ final readonly class Deploy
                 '-rmdir ' . Sftp::quote("releases/$name"),
             ];
         }
-        if ($commands !== []) {
-            $this->sftp->run($commands);
-        }
+        $this->sftp->run($commands);
         $left = $this->sftp->list(['releases'])['releases'] ?? [];
 
         return [$kept, array_values(array_diff($doomed, $left))];
@@ -276,6 +511,21 @@ final readonly class Deploy
         return [$email, rtrim($password, "\r\n")];
     }
 
+    /** The deploy secret from the file the CI environment names. */
+    private function deploySecret(): string
+    {
+        $file = getenv('LEPORELLO_DEPLOY_SECRET_FILE');
+        if ($file === false || $file === '') {
+            throw new DeployError('Set LEPORELLO_DEPLOY_SECRET_FILE to a file with the Site\'s deploy secret, at least 32 random characters. Every Deploy checks its release with a token keyed by it.');
+        }
+        $secret = @file_get_contents($file);
+        if ($secret === false || strlen(rtrim($secret, "\r\n")) < 32) {
+            throw new DeployError('LEPORELLO_DEPLOY_SECRET_FILE names a file that cannot be read or holds fewer than 32 characters.');
+        }
+
+        return rtrim($secret, "\r\n");
+    }
+
     /** The SMTP password from the file the CI environment names, since the config never holds it. */
     private function smtpPassword(): string
     {
@@ -289,49 +539,6 @@ final readonly class Deploy
         }
 
         return rtrim($password, "\r\n");
-    }
-
-    /**
-     * A request to the Site at its origin, the canonical host over HTTPS.
-     *
-     * @param list<string> $headers
-     * @return array{int, array<string, string>, string} status, headers by lower-case name, body
-     */
-    private function request(string $method, string $path, array $headers = [], string $body = ''): array
-    {
-        $config = $this->site->config();
-        $host = $config->hosts[0];
-        $address = TestHooks::siteAddress();
-        $context = stream_context_create(['http' => [
-            'method' => $method,
-            'header' => [...$headers, "Host: $host", 'Content-Length: ' . strlen($body)],
-            'content' => $body,
-            'ignore_errors' => true,
-            'follow_location' => 0,
-            'timeout' => 30,
-        ]]);
-        $stream = @fopen($address === null ? $config->origin() . $path : "http://$address$path", 'r', false, $context);
-        if ($stream === false) {
-            return [0, [], ''];
-        }
-        $head = stream_get_meta_data($stream)['wrapper_data'] ?? [];
-        $answer = (string) stream_get_contents($stream);
-        fclose($stream);
-        $status = 0;
-        $named = [];
-        foreach (is_array($head) ? $head : [] as $line) {
-            if (!is_string($line)) {
-                continue;
-            }
-            if (preg_match('~\AHTTP/\S+ (\d{3})~', $line, $match) === 1) {
-                $status = (int) $match[1];
-            } elseif (str_contains($line, ':')) {
-                [$name, $value] = explode(':', $line, 2);
-                $named[strtolower(trim($name))] = trim($value);
-            }
-        }
-
-        return [$status, $named, $answer];
     }
 
     /**

@@ -57,6 +57,10 @@ final class Front
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
+        if (str_starts_with($path, DeployEndpoint::PREFIX)) {
+            // First: before the switch, this release is a candidate, which must not touch what the live one serves.
+            return (new DeployEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
+        }
         $apacheTime = self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME');
         if (str_starts_with($path, Doctor::PROBES)) {
             $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path, $site->config()->trustedProxies), $apacheTime !== '');
@@ -92,6 +96,9 @@ final class Front
             // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
             Publish::of($site, $site->schema())->due();
         }
+        if (str_starts_with($path, Preview::PREFIX)) {
+            return Preview::land($site, self::server('REQUEST_METHOD'), substr($path, strlen(Preview::PREFIX)));
+        }
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
@@ -104,12 +111,39 @@ final class Front
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
             return PanelBundle::packaged()->answer($path);
         }
+        $previewCookie = self::cookie(Preview::COOKIE);
         if ($path === Server::PATH) {
+            if ($previewCookie !== '') {
+                return [403, json_encode(['error' => 'In der Vorschau ist der MCP-Zugang aus.'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), ['Content-Type' => 'application/json'] + Preview::HEADERS];
+            }
+
             return (new Server($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
+        $page = static fn (Renderer $renderer): array => self::page($path, $renderer, $cache, $lock);
+        if ($previewCookie === '') {
+            return $page(new Renderer($site));
+        }
+        $preview = Preview::open($site, $previewCookie);
+        if ($preview === null) {
+            // The link ended since this browser opened it: the live Site, and the cookie goes.
+            [$status, $body, $headers] = $page(new Renderer($site));
+
+            return [$status, $body, $headers + ['Set-Cookie' => Preview::cleared()]];
+        }
+
+        return $preview->answer(self::server('REQUEST_METHOD'), $page);
+    }
+
+    /**
+     * The Page at $path as $renderer renders it, a redirect, or the page for a path with no Page. Only
+     * an anonymous GET is stored in the HTML cache, so a request with a preview cookie never is.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private static function page(string $path, Renderer $renderer, ?HtmlCache $cache, SiteLock $lock): array
+    {
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
-        $renderer = new Renderer($site);
         $missing = static fn (bool $gone): string => $renderer->missing($path, $gone);
 
         if ($path === '/sitemap.xml') {
@@ -192,6 +226,13 @@ final class Front
             && self::server('HTTP_COOKIE') === ''
             && self::server('HTTP_AUTHORIZATION') === ''
             && self::server('REDIRECT_HTTP_AUTHORIZATION') === '';
+    }
+
+    private static function cookie(string $name): string
+    {
+        $value = $_COOKIE[$name] ?? '';
+
+        return is_string($value) ? $value : '';
     }
 
     private static function server(string $name): string

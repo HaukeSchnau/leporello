@@ -39,11 +39,12 @@ final readonly class UrlTree
         public string $origin,
     ) {}
 
-    public static function of(SiteFiles $site): self
+    /** @param ?array<string, Page> $pages by path in `content/`, in path order, in place of the Pages there now: a preview's */
+    public static function of(SiteFiles $site, ?array $pages = null): self
     {
         $schema = $site->schema();
         $languages = [$schema->sourceLanguage(), ...$schema->translationLanguages()];
-        $pages = UrlState::pagesIn($site->content, $schema->translationLanguages());
+        $pages ??= UrlState::pagesIn($site->content, $schema->translationLanguages());
         $urls = UrlState::fromPages($pages, $languages)->urls();
 
         $withUrls = [];

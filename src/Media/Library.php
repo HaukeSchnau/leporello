@@ -13,9 +13,10 @@ use Leporello\Schema\Site;
 use Leporello\SiteFiles;
 
 /**
- * The media library: `media/<md_ ID>/` per file, holding the bytes of every version it has had and the
- * `media.json` that names the current one. Bytes are only ever added. A file is in the library while
- * its `media.json` exists; deleting it removes the record and keeps the bytes for history.
+ * The media library: `media/<md_ ID>/` per file, holding the bytes of every version it has had, the
+ * text read from each PDF version (PdfText), and the `media.json` that names the current one. Bytes
+ * are only ever added. A file is in the library while its `media.json` exists; deleting it removes
+ * the record and keeps the bytes for history.
  *
  * @phpstan-import-type Version from Upload
  * @phpstan-type Problem array{file: string, page: string, field?: string, lang?: string, message: string}
@@ -88,6 +89,37 @@ final readonly class Library
         return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
     }
 
+    /** The text read from the file's current version, or null when it is not a PDF or its text could not be read. */
+    public function text(string $id): ?string
+    {
+        $file = $this->get($id)?->file();
+        $text = $file === null || $file['type'] !== 'application/pdf' ? false : @file_get_contents("$this->folder/$id/" . PdfText::name($file['name']));
+
+        return $text === false ? null : $text;
+    }
+
+    /** @return list<MediaFile> every PDF whose current version's text could not be read, by ID */
+    public function withoutText(): array
+    {
+        $files = array_map(fn (string $id) => $this->get($id), $this->ids());
+
+        return array_values(array_filter($files, fn (?MediaFile $file) => $file !== null && $file->file()['type'] === 'application/pdf' && $this->text($file->id) === null));
+    }
+
+    /**
+     * Every PDF text in the library as `<md_ ID>/<name>`, sorted. A new one is the only change to
+     * what search finds that the Change log does not record.
+     *
+     * @return list<string>
+     */
+    public function texts(): array
+    {
+        $texts = array_map(static fn (string $path) => basename(dirname($path)) . '/' . basename($path), glob("$this->folder/md_*/*.txt") ?: []);
+        sort($texts, SORT_STRING);
+
+        return $texts;
+    }
+
     /**
      * Whether the version's bytes are in the file's folder.
      *
@@ -133,8 +165,11 @@ final readonly class Library
         }
     }
 
-    /** A file of bytes in a file's folder: a version's master, or a file derived from it at a width. */
-    private const string BYTES = '/\A([0-9a-f]{16})(?:-\d+)?\.(?:jpg|png|webp|pdf)\z/';
+    /**
+     * A file of bytes in a file's folder: a version's master, a file derived from it at a width, or
+     * the text read from a PDF.
+     */
+    private const string BYTES = '/\A([0-9a-f]{16})(?:-\d+)?\.(?:jpg|png|webp|pdf|txt)\z/';
 
     /**
      * Deletes the bytes of one version: its master and every file derived from it. Only pruning and

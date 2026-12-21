@@ -181,10 +181,15 @@ final class PullTest extends TestCase
         return $prefixed;
     }
 
-    /** @return array<string, string> SHA-256 of each file under media/, by path */
+    /**
+     * @return array<string, string> SHA-256 of each record and each file of bytes under media/, by
+     *     path; not the text read from a PDF, which the Site does not serve
+     */
     private function mediaFiles(string $root): array
     {
-        return array_map(static fn (string $bytes): string => hash('sha256', $bytes), $this->tree("$root/media"));
+        $files = array_filter($this->tree("$root/media"), static fn (string $path): bool => !str_ends_with($path, '.txt'), ARRAY_FILTER_USE_KEY);
+
+        return array_map(static fn (string $bytes): string => hash('sha256', $bytes), $files);
     }
 
     /** @return array<string, string> every file's bytes under $folder, by path, sorted */

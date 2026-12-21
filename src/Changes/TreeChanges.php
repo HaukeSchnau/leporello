@@ -166,6 +166,46 @@ final readonly class TreeChanges
         return $conflicts;
     }
 
+    /**
+     * The Pages as the steps would leave them, worked out in memory for a preview. A move carries the
+     * Page's child Pages along, as apply() does; nothing checks for conflicts, which Publish still does.
+     *
+     * @param array<string, Page> $pages by path in `content/`
+     * @return array<string, Page> by path in `content/`, in path order
+     */
+    public function after(array $pages): array
+    {
+        $byId = $tree = [];
+        foreach ($pages as $path => $page) {
+            $byId[$page->id] = $page;
+            $tree[$page->id] = (string) $path;
+        }
+        foreach ($this->placements as [$id, $after]) {
+            $now = $tree[$id] ?? null;
+            foreach ($now === null ? [] : $tree as $child => $path) {
+                if (str_starts_with($path, "$now/")) {
+                    $tree[$child] = $after . substr($path, strlen((string) $now));
+                }
+            }
+            $byId[$id] ??= $this->created[$id] ?? null;
+            $tree[$id] = $after;
+        }
+        foreach ($this->deletions as $id) {
+            unset($tree[$id]);
+        }
+
+        $after = [];
+        foreach ($tree as $id => $path) {
+            $page = $byId[$id] ?? null;
+            if ($page !== null) {
+                $after[$path] ??= $page;
+            }
+        }
+        ksort($after, SORT_STRING);
+
+        return $after;
+    }
+
     /** Idempotent per step: a Page already at its target, or already gone, is done. */
     public function apply(Pages $pages): void
     {

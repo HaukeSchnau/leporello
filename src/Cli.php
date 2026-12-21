@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Backup\NightlyBackup;
 use Leporello\Backup\Pull;
+use Leporello\Backup\Restic;
+use Leporello\Backup\Restore;
 use Leporello\Changes\Adopt;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Drift;
@@ -18,6 +21,7 @@ use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
 use Leporello\Deploy\Deploy;
 use Leporello\Deploy\DeployError;
+use Leporello\Deploy\Preflight;
 use Leporello\Deploy\Sftp;
 use Leporello\Design\Design;
 use Leporello\Mail\MailError;
@@ -26,6 +30,7 @@ use Leporello\Mcp\Markdown;
 use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
+use Leporello\Media\PdfText;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\Render\ClockReads;
@@ -39,7 +44,11 @@ use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
 use Leporello\Users\SnapshotTokens;
 
-/** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
+/**
+ * The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON.
+ *
+ * @phpstan-import-type Version from Upload
+ */
 final class Cli
 {
     public const string VERSION = '0.0.0';
@@ -88,10 +97,28 @@ final class Cli
                          build, render every Page, upload the release to the webspace at
                          sftp://user@host/path and switch to it; reads the credentials from the files
                          LEPORELLO_SFTP_KEY_FILE or LEPORELLO_SFTP_PASSWORD_FILE and
-                         LEPORELLO_SFTP_KNOWN_HOSTS_FILE name, and on the first Deploy
+                         LEPORELLO_SFTP_KNOWN_HOSTS_FILE name, the deploy secret from
+                         LEPORELLO_DEPLOY_SECRET_FILE, and on the first Deploy
                          LEPORELLO_ADMIN_EMAIL and LEPORELLO_ADMIN_PASSWORD_FILE
+          rollback <sftp-url>
+                         point the webspace at sftp://user@host/path back at the release before the
+                         live one; when that release reads an older content format, the live release
+                         first migrates the Content down, or restores the snapshot taken before a
+                         step that cannot be reversed; reads the credentials as deploy does
+          preflight      on a webspace, as php releases/<ID>/vendor/bin/leporello preflight: check
+                         that release <ID> can take over, as a Deploy does before its switch
           pull <url>     replace this repository's Content and media records with the Site's at <url>;
                          reads LEPORELLO_SNAPSHOT_TOKEN
+          backup <sftp-url>
+                         the nightly backup: store the Site's snapshot and a mirror of the webspace's
+                         media/ at sftp://user@host/path as one restic snapshot, then keep 30 daily
+                         and 12 monthly ones; reads the snapshot token from the file
+                         LEPORELLO_SNAPSHOT_TOKEN_FILE names, the SFTP credentials as deploy does, and
+                         the backup repository from RESTIC_REPOSITORY_FILE and RESTIC_PASSWORD_FILE
+          restore [<snapshot>]
+                         bring the latest restic snapshot of the Site, or <snapshot>, back into this
+                         repository, run recovery, then check; reads the backup repository as
+                         backup does
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -127,6 +154,10 @@ final class Cli
                 $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'deploy' => self::deploy($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'rollback' => self::rollback($site, $arguments[1]),
+                $arguments === ['preflight'] => self::preflight($site),
+                count($arguments) === 2 && $arguments[0] === 'backup' => self::backup($site, $arguments[1]),
+                in_array(count($arguments), [1, 2], true) && $arguments[0] === 'restore' => self::restore($site, $arguments[1] ?? 'latest'),
                 count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
@@ -144,7 +175,7 @@ final class Cli
 
             return 2;
         } catch (ContentError | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
-            fwrite($stdout, Json::encode(['error' => $e->getMessage()]));
+            fwrite($stdout, Json::encode(['error' => $e->getMessage()] + ($e instanceof DeployError ? $e->details : [])));
 
             return 1;
         }
@@ -414,6 +445,84 @@ final class Cli
         }
     }
 
+    /**
+     * Points the webspace back at the release before the live one, from the Site's repository with
+     * the credentials of a Deploy.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function rollback(SiteFiles $site, string $url): array
+    {
+        if ($site->webspace !== null) {
+            throw new DeployError('rollback runs in the Site\'s repository, as deploy does, not on a webspace.');
+        }
+        $scratch = sys_get_temp_dir() . '/leporello-rollback-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            return [0, (new Deploy($site, Sftp::open($url, $scratch), dirname(__DIR__), $scratch))->rollback()];
+        } finally {
+            self::removeTree($scratch);
+        }
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function backup(SiteFiles $site, string $url): array
+    {
+        $scratch = sys_get_temp_dir() . '/leporello-backup-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            return [0, NightlyBackup::run($site, $url, $scratch)];
+        } finally {
+            self::removeTree($scratch);
+        }
+    }
+
+    /**
+     * Restores a restic snapshot into the Site's repository, where a first Deploy uploads it to an
+     * empty webspace, then runs recovery and check. Its exit code is check's.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function restore(SiteFiles $site, string $snapshot): array
+    {
+        if ($site->webspace !== null) {
+            throw new ContentError('restore runs in the Site\'s repository, as pull does, not on a webspace.');
+        }
+        $restic = Restic::of($site);
+        $publish = Publish::of($site, $site->schema());
+        $scratch = sys_get_temp_dir() . '/leporello-restore-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            $answer = Restore::fromBackup($site, $publish, $restic, $snapshot, $scratch);
+        } finally {
+            self::removeTree($scratch);
+        }
+        // Recovery: taking the Site lock finishes a head entry the restored log left half-applied.
+        $publish->hold(static fn (): null => null);
+        [$exitCode, $check] = self::check($site);
+
+        return [$exitCode, $answer + ['check' => $check]];
+    }
+
+    /**
+     * The preflight of the release this command belongs to, run on the webspace from its docroot as
+     * `php releases/<ID>/vendor/bin/leporello preflight`. The command line's PHP may differ from the
+     * web's, which is why a Deploy runs the same checks over HTTPS.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function preflight(SiteFiles $site): array
+    {
+        // This package sits in <release>/vendor/leporello/cms/.
+        $release = dirname(__DIR__, 4);
+        if ($site->webspace === null || dirname($release) !== realpath("$site->webspace/releases")) {
+            throw new DeployError('preflight runs on the webspace, from its docroot, as php releases/<ID>/vendor/bin/leporello preflight for the release it checks.');
+        }
+        $report = Preflight::run(SiteFiles::release($site->webspace, $release));
+
+        return [$report['ok'] ? 0 : 1, $report];
+    }
+
     /** Refuses a `vendor/` that is not what `composer install --no-dev --classmap-authoritative` leaves. */
     private static function requireReleaseVendor(string $code): void
     {
@@ -537,7 +646,7 @@ final class Cli
         Library::of($site)->store($id, $files);
         $record = MediaFile::new(ChangeSet::siteFormat("$site->content/.changes"), $id, $version)->decoded();
 
-        return self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id);
+        return self::withText($site, $id, $version, $bytes, self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id));
     }
 
     /** @return array{int, array<string, mixed>} */
@@ -559,7 +668,33 @@ final class Cli
         $library->store($id, $files);
         $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
 
-        return self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id);
+        return self::withText($site, $id, $version, $bytes, self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id));
+    }
+
+    /**
+     * Reads a PDF's text once its version is live, so a PDF whose text can't be read, even one that
+     * runs PHP out of memory, is still in the library and found by its title and caption. The search
+     * index then takes the text in. The answer says whether the text was read.
+     *
+     * @param Version $version
+     * @param array{int, array<string, mixed>} $published
+     * @return array{int, array<string, mixed>}
+     */
+    private static function withText(SiteFiles $site, string $id, array $version, string $bytes, array $published): array
+    {
+        [$exitCode, $answer] = $published;
+        if ($exitCode !== 0 || $version['type'] !== 'application/pdf') {
+            return $published;
+        }
+        $text = PdfText::store(Library::of($site), $id, $version, $bytes, static function () use ($answer): never {
+            fwrite(STDOUT, Json::encode($answer + ['text' => false]));
+            exit(0);
+        });
+        if ($text) {
+            Publish::of($site, $site->schema())->hold(static fn () => null);
+        }
+
+        return [0, $answer + ['text' => $text]];
     }
 
     /** @return array{int, array<string, mixed>} */

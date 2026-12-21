@@ -71,7 +71,7 @@ final class OAuthTest extends TestCase
         self::assertSame([
             'resource' => "$base/mcp",
             'authorization_servers' => [$base],
-            'scopes_supported' => ['propose', 'publish'],
+            'scopes_supported' => ['propose'],
             'bearer_methods_supported' => ['header'],
             'resource_name' => 'backstube-moewe.test',
         ], self::decode($resource['body']));
@@ -87,7 +87,7 @@ final class OAuthTest extends TestCase
             'grant_types_supported' => ['authorization_code', 'refresh_token'],
             'code_challenge_methods_supported' => ['S256'],
             'token_endpoint_auth_methods_supported' => ['none'],
-            'scopes_supported' => ['propose', 'publish'],
+            'scopes_supported' => ['propose'],
             'client_id_metadata_document_supported' => true,
             'authorization_response_iss_parameter_supported' => true,
         ], self::decode($server['body']));
