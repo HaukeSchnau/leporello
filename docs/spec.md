@@ -534,6 +534,7 @@ From fu-305d6f34:
 - **No AVIF in v1.** It costs 4 to 5 times WebP's CPU, and its files were not smaller.
 - **No resizing on visitor requests.** Anonymous on-demand resizing is the Grav DoS class.
 - **Upload size:** at least 10 MB per request. The pixel budget is the real cap.
+- **Uploads as built:** the panel sends the shrunk file as the raw body of `PUT /panel/api/media`, with its name URI-encoded in `X-Leporello-File-Name`, behind a full login and the CSRF header. PUT, because PHP checks a POST body against `post_max_size` (8 MB by default) before `.user.ini` can raise it, and PHP doesn't check PUT bodies; a host's `LimitRequestBody` or a firewall rule on methods still applies. The body may be 16 MiB. The answer is 201 `{media: {id, type, url, thumbnail, title, alt}}`, or 413 `tooBig`, 422 `imageTooLarge` with `maxMp`, 422 `file`, or 400 for a bad name. The file goes live at once through the same import as `media:import`, titled by its file name. Image Fields upload or pick from the library. The admin's Server screen (`#/server`) shows the Site's warnings, the doctor's findings with "Jetzt prüfen", and the pixel budget in megapixels; editors don't see it. A PDF uploaded in the panel doesn't get its text read yet.
 
 ### Site design
 
