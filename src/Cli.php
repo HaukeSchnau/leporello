@@ -42,6 +42,7 @@ final class Cli
           build          write the Schema dump, the typed template classes, the PHPStan config and the
                          Site's CSS to build/, after checking the design
           check          build, then report every problem in the Site
+          schema:diff    what changing the Schema since the last build does to Content; writes nothing
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
           adopt          record hand edits to page.json as a Change set by sync
@@ -77,6 +78,7 @@ final class Cli
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site),
                 $arguments === ['check'] => self::check($site),
+                $arguments === ['schema:diff'] => self::schemaDiff($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
                 $arguments === ['migrate'] => self::migrate($site, null),
@@ -204,7 +206,7 @@ final class Cli
         [$content, $stale] = (new Check($site->content, $schema, Library::of($site)))();
         [$media, $mediaStale] = Library::of($site)->check($schema);
         $problems += [
-            'phpstan' => TemplateAnalysis::run($site->code),
+            'phpstan' => TestHooks::skipsPhpstan() ? [] : TemplateAnalysis::run($site->code),
             'content' => [...$content, ...$media],
         ];
         $stale = [...$stale, ...$mediaStale];
@@ -226,6 +228,32 @@ final class Cli
 
         // A Stale translation is work to do, not a problem, so it leaves the exit code alone.
         return [$exitCode, $problems + ['stale' => $stale]];
+    }
+
+    /**
+     * Compares the Schema with the dump of the last build, which is the Schema Content was written
+     * against, and reads Content without writing anything, the build included.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function schemaDiff(SiteFiles $site): array
+    {
+        $schema = $site->schema();
+        $problems = $schema->problems();
+        if ($problems !== []) {
+            return [1, ['schema' => $problems]];
+        }
+        $built = @file_get_contents("$site->code/build/schema.json");
+        if ($built === false) {
+            throw new SchemaError('build/schema.json is missing. schema:diff compares the Schema with the one of the last leporello build: build before you change the Schema.');
+        }
+        $old = json_decode($built, true, flags: JSON_THROW_ON_ERROR);
+        $new = json_decode(Json::encode($schema->toDump()), true, flags: JSON_THROW_ON_ERROR);
+        if (!is_array($old) || !is_array($new)) {
+            throw new SchemaError('build/schema.json is not a Schema dump. Build it again from the Schema Content was written against.');
+        }
+
+        return [0, SchemaDiff::of($old, $new, $site->content, dirname($site->content) . '/media')];
     }
 
     /** @return array{int, array<string, mixed>} */

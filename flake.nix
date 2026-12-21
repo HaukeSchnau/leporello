@@ -135,6 +135,12 @@
               }))
             ]
           );
+          # DoctorTest preloads this into PHP-FPM, so flock succeeds without excluding, as on a host
+          # whose file system does not lock across web nodes.
+          noFlock = pkgs.runCommandCC "leporello-noflock" { } ''
+            mkdir -p $out/lib
+            $CC -shared -fPIC -O2 -o $out/lib/libnoflock.so ${./tests/fixtures/hosts/noflock.c}
+          '';
           phpunit = ''
             ln -s ${mcpClients}/node_modules tests/mcp-clients/node_modules
             export LEPORELLO_TEST_MCP_CLIENTS=required
@@ -178,11 +184,13 @@
           phpunit-php83 = check "phpunit-php83" pkgs.php83 phpunit;
           phpunit-php86 = check "phpunit-php86" pkgs.php86 phpunit;
           # Every test that depends on .htaccess, against Apache with mod_rewrite and PHP-FPM from the floor PHP,
-          # and the tests that show nginx, which ignores .htaccess. The wake-up tests fake the clock with libfaketime.
+          # and the tests that show nginx, which ignores .htaccess. The wake-up tests fake the clock with libfaketime,
+          # and the doctor check's tests simulate broken hosts.
           phpunit-apache = check "phpunit-apache" floor ''
             export LEPORELLO_TEST_HTTPD=${pkgs.apacheHttpd}/bin/httpd
             export LEPORELLO_TEST_NGINX=${pkgs.nginx}/bin/nginx
             export LEPORELLO_TEST_FAKETIME=${pkgs.libfaketime}/lib/libfaketimeMT.so.1
+            export LEPORELLO_TEST_NOFLOCK=${noFlock}/lib/libnoflock.so
             # The sandbox has no zoneinfo, and without it glibc runs Apache in UTC whatever TZ says.
             export TZDIR=${pkgs.tzdata}/share/zoneinfo
             php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped

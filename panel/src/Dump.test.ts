@@ -7,6 +7,7 @@ const dump = Schema.decodeUnknownSync(Dump.Shape)({
   format: 1,
   sourceLanguage: "de",
   languages: ["de", "en"],
+  embeds: {},
   templates: {
     termin: {
       label: "Termin",
@@ -94,6 +95,6 @@ describe("Dump.valueSchema", () => {
     expect(problem(`ablauf/${ID}/zeit`, null)).toBe("Bitte füll dieses Feld aus.")
     expect(Dump.fieldAt(fields, `ablauf/${ID}/schritt`)?.label).toBe("Schritt")
     expect(Dump.fieldAt(fields, `raum/${ID}/schritt`)).toBeUndefined()
-    expect(Dump.fieldAt(fields, "teaser")).toEqual({ name: "teaser", type: "other", of: "richtext", label: "Kurztext" })
+    expect(Dump.fieldAt(fields, "teaser")).toEqual({ name: "teaser", type: "richtext", label: "Kurztext", marks: ["bold"], nodes: ["paragraph"] })
   })
 })

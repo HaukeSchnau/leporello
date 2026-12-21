@@ -20,6 +20,7 @@ final readonly class Request
      * @param array<string, string> $cookies
      * @param string $address the peer's IP address: no forwarded header counts while no proxy is trusted
      * @param ?string $body null when it is over MAX_BODY_BYTES
+     * @param string $server where this server answered, as a socket URL such as `tcp://203.0.113.7:80`
      */
     public function __construct(
         public string $method,
@@ -29,6 +30,7 @@ final readonly class Request
         private array $cookies,
         public string $address,
         public ?string $body,
+        public string $server,
     ) {}
 
     public static function fromGlobals(string $path): self
@@ -60,7 +62,17 @@ final readonly class Request
             cookies: $cookies,
             address: is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '',
             body: is_string($body) && strlen($body) <= self::MAX_BODY_BYTES ? $body : null,
+            server: self::server(),
         );
+    }
+
+    private static function server(): string
+    {
+        $address = is_string($_SERVER['SERVER_ADDR'] ?? null) ? $_SERVER['SERVER_ADDR'] : '127.0.0.1';
+        $port = is_scalar($_SERVER['SERVER_PORT'] ?? null) ? (int) $_SERVER['SERVER_PORT'] : 80;
+        $tls = is_string($_SERVER['HTTPS'] ?? null) && $_SERVER['HTTPS'] !== '' && strtolower($_SERVER['HTTPS']) !== 'off';
+
+        return sprintf('%s://%s:%d', $tls ? 'ssl' : 'tcp', str_contains($address, ':') ? "[$address]" : $address, $port);
     }
 
     public function header(string $name): string
