@@ -164,6 +164,12 @@ final class Site
         return self::named($this->fieldTypes, $name) !== null;
     }
 
+    /** @return list<string> */
+    public function fieldTypeNames(): array
+    {
+        return array_map(static fn (FieldType $type): string => $type->name, $this->fieldTypes);
+    }
+
     public function sourceLanguage(): string
     {
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');

@@ -1423,3 +1423,43 @@ p.hint {
 .acc-new .btn-pri {
   justify-self: start;
 }
+
+/* A custom Field's generated form: its parts side by side where they fit, groups across, each
+   group's parts behind the same rule as a list item's Fields. */
+.cst-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 0 12px;
+  box-shadow: inset 2px 0 0 var(--c-line);
+  padding: 2px 0 2px 12px;
+}
+
+.li > .cst-parts {
+  box-shadow: none;
+  padding: 0;
+}
+
+.cst-parts .fld,
+.cst-parts .lst {
+  margin-bottom: 6px;
+}
+
+.cst > .cst-about:empty {
+  min-height: 0;
+}
+
+.cst-parts > .lst,
+.cst-parts > .fld:has(.tgl),
+.li-fs > .cst {
+  grid-column: 1 / -1;
+}
+
+.cst-about {
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+.cst-host {
+  display: block;
+  min-width: 0;
+}

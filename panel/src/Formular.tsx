@@ -7,9 +7,11 @@ import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
 import { type ReactNode, useEffect, useId, useState } from "react"
 import { Api } from "./Api.ts"
+import { CustomInput } from "./CustomField.tsx"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { parseNumber, showNumber } from "./GermanNumber.ts"
 import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
@@ -112,6 +114,8 @@ function FieldEditor({ field, path, controller }: EditorProps<Dump.Field>) {
     case "sections":
       // The outline rail edits the Sections, and the card each Section's Fields.
       return null
+    case "custom":
+      return <CustomInput field={field} path={path} controller={controller} />
     case "other":
       return field.of === "image" ? <ImageInput field={field} path={path} controller={controller} /> : <ReadOnly field={field} />
   }
@@ -211,17 +215,6 @@ function StringInput(props: EditorProps<Dump.EditableField> & { readonly type: s
     </Labeled>
   )
 }
-
-// A number as people type it in German, with a decimal comma. Text that reads as no number stays a
-// string, so its problem shows and autosave leaves it out.
-const parseNumber = (text: string): unknown => {
-  const trimmed = text.trim()
-  if (trimmed === "") return null
-  return /^-?\d+(?:[.,]\d*)?$/.test(trimmed) ? Number(trimmed.replace(",", ".")) : text
-}
-
-const showNumber = (value: unknown, decimals: number | undefined) =>
-  Predicate.isNumber(value) ? (decimals === undefined ? String(value) : value.toFixed(decimals)).replace(".", ",") : Predicate.isString(value) ? value : ""
 
 function NumberInput({ field, path, controller }: EditorProps<Dump.NumberField>) {
   const { value, setValue, props } = useInput(path, controller)
@@ -514,7 +507,7 @@ function ReadOnly({ field }: { readonly field: Dump.OtherField }) {
   return (
     <div className="fld">
       <span className="fld-l">{field.label}</span>
-      <p className="hint">{field.of === "image" ? "Bilder wählst du hier bald aus." : "Dieses Feld bearbeitest du hier bald."}</p>
+      <p className="hint">{field.of === "image" ? "Bilder wählst du hier bald aus." : (field.refused ?? "Dieses Feld bearbeitest du hier bald.")}</p>
     </div>
   )
 }
