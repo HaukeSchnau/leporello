@@ -401,7 +401,8 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - **`revertAt` becomes a real Change set at Publish:** the inverse, approved, with `publishAt = revertAt`. Cancelling the scheduled revert deletes the `rv_` set.
 - **Hand edits to `page.json` are allowed.** `leporello check` reports drift: for each Field, the newest log entry that touched it must have `after` equal to the current value. `leporello adopt` records drift as a Change set by `sync`.
 - **Retention:** full history on the Site. A recorded `redact` rewrites matching values in old entries for GDPR erasure. It is the only exception to immutability, and it records that it ran.
-- **Pruning** deletes whole buckets from the oldest end and never the head bucket.
+- **Pruning** deletes whole buckets from the oldest end and never the head bucket: `leporello prune <seq>`, where the Fleet passes the newest seq it holds a copy of. Media bytes go with it when only pruned entries name a version. Old URLs that only pruned entries knew are kept in `content/.changes/pruned-urls.json`, so their 301 or 410 survives.
+- **`leporello redact <record> <field> <reason>`** sets every non-live value of the Field to `null` (every language, inside whole-Page, Section and media values); `$file` purges every byte file but the current version. It refuses while a pending set still holds an old value, and for structural paths and sections Fields. Its record is a log entry by `system:cli` with no changes and `redaction: {page, field, reason, seqs, purged}`, committed before the rewrite so a cut-short run finishes on rerun. The record never holds a value. The HTML cache and where-used index need no rebuild, since both follow live Content.
 
 **Invariants** (from the design doc; tests assert them):
 
