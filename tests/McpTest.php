@@ -125,10 +125,12 @@ final class McpTest extends TestCase
         $wasRevoked = $this->call('tools/list', token: $created['secret']);
 
         self::assertSame(401, $none['status']);
-        self::assertSame('Bearer realm="leporello"', $none['headers']['www-authenticate']);
+        $port = substr($this->address, strrpos($this->address, ':') + 1);
+        $metadata = 'resource_metadata="http://' . self::HOST . ":$port/.well-known/oauth-protected-resource/mcp\", scope=\"propose\"";
+        self::assertSame("Bearer realm=\"leporello\", $metadata", $none['headers']['www-authenticate']);
         foreach (['unknown' => $unknown, 'garbage' => $garbage, 'unknown key' => $unknownKey, 'revoked' => $wasRevoked] as $case => $response) {
             self::assertSame(401, $response['status'], $case);
-            self::assertSame('Bearer realm="leporello", error="invalid_token"', $response['headers']['www-authenticate'], $case);
+            self::assertSame("Bearer realm=\"leporello\", error=\"invalid_token\", $metadata", $response['headers']['www-authenticate'], $case);
             self::assertSame(-32600, self::at(self::decode($response['body']), 'error', 'code'), $case);
         }
         self::assertSame(200, $this->call('tools/list')['status'], 'Revoking one token leaves the others.');

@@ -20,6 +20,7 @@ final readonly class Request
      * @param array<string, string> $cookies
      * @param string $address the peer's IP address: no forwarded header counts while no proxy is trusted
      * @param ?string $body null when it is over MAX_BODY_BYTES
+     * @param bool $secure whether the request came over HTTPS
      */
     public function __construct(
         public string $method,
@@ -29,6 +30,7 @@ final readonly class Request
         private array $cookies,
         public string $address,
         public ?string $body,
+        public bool $secure = false,
     ) {}
 
     public static function fromGlobals(string $path): self
@@ -60,12 +62,22 @@ final readonly class Request
             cookies: $cookies,
             address: is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '',
             body: is_string($body) && strlen($body) <= self::MAX_BODY_BYTES ? $body : null,
+            secure: is_string($_SERVER['HTTPS'] ?? null) && $_SERVER['HTTPS'] !== '' && strtolower($_SERVER['HTTPS']) !== 'off',
         );
     }
 
     public function header(string $name): string
     {
         return $this->headers[strtolower($name)] ?? '';
+    }
+
+    /**
+     * The Site's own origin as this request reached it, such as `https://backstube-moewe.de`. The
+     * front controller refuses a Host the Site does not allow before anything reads this.
+     */
+    public function origin(): string
+    {
+        return ($this->secure ? 'https' : 'http') . '://' . strtolower($this->header('Host'));
     }
 
     public function cookie(string $name): string

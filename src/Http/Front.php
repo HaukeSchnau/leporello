@@ -76,6 +76,9 @@ final class Front
         if (str_starts_with($path, PanelApi::PREFIX)) {
             return (new PanelApi($site))->answer(Request::fromGlobals($path));
         }
+        if (OAuth::handles($path)) {
+            return (new OAuth($site))->answer(Request::fromGlobals($path));
+        }
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
             return PanelBundle::packaged()->answer($path);
         }

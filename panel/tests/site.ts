@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process"
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { access, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
@@ -18,6 +18,10 @@ export const EMAIL = "anna@backstube-moewe.test"
 export const PASSWORD = "Sauerteig seit 1987"
 export const KURS = "pg_01JFQ9BR0T0000000000000000"
 export const ABLAUF = ["it_01JFQ9AB1A0000000000000001", "it_01JFQ9AB1A0000000000000002"] as const
+
+/** Claude's Client ID Metadata Document, as the #68 spike measured it. */
+export const CLAUDE = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+export const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
 
 export interface Site {
   /** The Site's origin. Chromium treats localhost as secure, so it keeps the Secure session cookie over plain HTTP. */
@@ -86,9 +90,9 @@ const layOut = async () => {
   return root
 }
 
-const serve = async (root: string): Promise<{ server: ChildProcess; port: number }> => {
+const serve = async (root: string, env: Record<string, string>): Promise<{ server: ChildProcess; port: number }> => {
   const port = await freePort()
-  const server = spawn(php, ["-S", `127.0.0.1:${port}`, "-t", root, join(root, "index.php")], { stdio: ["ignore", "ignore", "pipe"] })
+  const server = spawn(php, ["-S", `127.0.0.1:${port}`, "-t", root, join(root, "index.php")], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
     const answered = await fetch(`http://127.0.0.1:${port}/`).then(
@@ -102,10 +106,45 @@ const serve = async (root: string): Promise<{ server: ChildProcess; port: number
   throw new Error("The PHP server did not start")
 }
 
-export const test = base.extend<{ site: Site }>({
-  site: async ({}, use) => {
+/**
+ * A stand-in for the hosts of OAuth client documents, since tests have no network, as seam 2's
+ * ClientMetadataHosts starts it. It serves Claude's document, and the Site sends every outbound
+ * connection to it and trusts its certificate.
+ */
+const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: Record<string, string> }> => {
+  const folder = `${root}.metadata-hosts`
+  await mkdir(folder)
+  await writeFile(
+    join(folder, "documents.json"),
+    JSON.stringify({
+      [CLAUDE]: {
+        client_id: CLAUDE,
+        client_name: "Claude",
+        client_uri: "https://claude.ai",
+        redirect_uris: [CLAUDE_CALLBACK],
+        grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      },
+    }),
+  )
+  const address = `127.0.0.1:${await freePort()}`
+  const hosts = spawn(php, [join(repo, "tests/fixtures/hosts/client-metadata-server.php"), address, folder], { stdio: "ignore" })
+  const deadline = Date.now() + 10_000
+  while (await access(join(folder, "cert.pem")).then(() => false, () => true)) {
+    if (Date.now() > deadline) throw new Error("The metadata hosts did not start")
+    await new Promise((done) => setTimeout(done, 50))
+  }
+  return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: address, LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
+}
+
+export const test = base.extend<{ outbound: boolean; site: Site }>({
+  /** Whether the Site may fetch OAuth client documents, from the stand-in. */
+  outbound: [false, { option: true }],
+  site: async ({ outbound }, use) => {
     const root = await layOut()
-    const { server, port } = await serve(root)
+    const metadata = outbound ? await metadataHosts(root) : null
+    const { server, port } = await serve(root, metadata?.env ?? {})
     try {
       await use({
         url: `http://localhost:${port}`,
@@ -115,7 +154,9 @@ export const test = base.extend<{ site: Site }>({
       })
     } finally {
       server.kill()
+      metadata?.hosts.kill()
       await rm(root, { recursive: true, force: true })
+      await rm(`${root}.metadata-hosts`, { recursive: true, force: true })
     }
   },
 })

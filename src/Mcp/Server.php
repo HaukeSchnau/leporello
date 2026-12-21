@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Mcp;
 
+use Leporello\Http\OAuth;
 use Leporello\Http\Request;
 use Leporello\Json;
 use Leporello\SiteFiles;
@@ -16,8 +17,8 @@ use Leporello\Users\AssistantTokens;
  * versions, statelessly, because today's clients still open with it.
  *
  * Every request needs an Assistant token in `Authorization: Bearer` or, where a host drops that
- * header, in `X-Api-Key`. OAuth (#68) will issue the same tokens, so it adds a way to get one, not
- * another way to check one.
+ * header, in `X-Api-Key`. OAuth issues the same tokens, so it adds a way to get one, not another way
+ * to check one.
  */
 final readonly class Server
 {
@@ -53,7 +54,7 @@ final readonly class Server
         $token = $tokens->find($secret);
         if ($token === null) {
             return self::error(401, null, -32600, 'This needs a valid Assistant token in the Authorization header.', [
-                'WWW-Authenticate' => self::challenge(invalid: $presented),
+                'WWW-Authenticate' => self::challenge($request, invalid: $presented),
             ]);
         }
         $wait = $tokens->admit($token);
@@ -199,12 +200,13 @@ final readonly class Server
     }
 
     /**
-     * RFC 6750's challenge. OAuth (#68) adds `resource_metadata="…"` here, as RFC 9728 has it, so
-     * clients find the authorization server.
+     * RFC 6750's challenge, with RFC 9728's `resource_metadata`, so an OAuth client finds the
+     * authorization server, and the scope a new connection asks for.
      */
-    private static function challenge(bool $invalid): string
+    private static function challenge(Request $request, bool $invalid): string
     {
-        return 'Bearer realm="leporello"' . ($invalid ? ', error="invalid_token"' : '');
+        return 'Bearer realm="leporello"' . ($invalid ? ', error="invalid_token"' : '')
+            . ', resource_metadata="' . $request->origin() . OAuth::RESOURCE_METADATA . self::PATH . '", scope="propose"';
     }
 
     /** A header value that may come Base64-wrapped as `=?base64?…?=`, as `Mcp-Name` may. */
