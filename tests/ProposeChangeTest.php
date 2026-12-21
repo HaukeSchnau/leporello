@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class ProposeChangeTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use McpCalls;
     use Webspace {

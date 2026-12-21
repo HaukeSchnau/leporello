@@ -11,6 +11,7 @@ final readonly class Session
         public string $accountId,
         public string $csrf,
         public int $expiresAt,
+        public Stage $stage,
     ) {}
 
     /** Whether $token, from the request's CSRF header, is this session's token. */

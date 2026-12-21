@@ -16,6 +16,7 @@ final class RevertTest extends TestCase
 
     use FirstAdmin;
     use PanelClient;
+    use SecondFactorLogin;
     use Webspace {
         setUp as private setUpWebspace;
     }

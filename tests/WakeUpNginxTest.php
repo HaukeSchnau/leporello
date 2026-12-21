@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('nginx')]
 final class WakeUpNginxTest extends TestCase
 {
+    use SecondFactorLogin;
     use WakeUpHarness;
     use NginxWebspace {
         startServer as private startNginx;

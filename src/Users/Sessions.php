@@ -27,12 +27,12 @@ final readonly class Sessions
     }
 
     /** @return array{string, Session} a fresh session ID, never one a client sent, and its session */
-    public function start(Account $account): array
+    public function start(Account $account, Stage $stage): array
     {
         $this->sweep();
         $id = self::randomToken();
-        $session = new Session($account->id, self::randomToken(), time() + self::LIFETIME_SECONDS);
-        $this->files->replace($this->file($id), Json::encode(['account' => $session->accountId, 'csrf' => $session->csrf, 'expiresAt' => $session->expiresAt]));
+        $session = new Session($account->id, self::randomToken(), time() + $stage->lifetimeSeconds(), $stage);
+        $this->files->replace($this->file($id), Json::encode(['account' => $session->accountId, 'csrf' => $session->csrf, 'expiresAt' => $session->expiresAt, 'stage' => $stage->value]));
 
         return [$id, $session];
     }
@@ -44,7 +44,8 @@ final readonly class Sessions
         }
         $bytes = @file_get_contents($this->file($id));
         $record = is_string($bytes) ? json_decode($bytes) : null;
-        if (!$record instanceof \stdClass || !is_string($record->account ?? null) || !is_string($record->csrf ?? null) || !is_int($record->expiresAt ?? null)) {
+        $stage = $record instanceof \stdClass && is_string($record->stage ?? null) ? Stage::tryFrom($record->stage) : null;
+        if (!$record instanceof \stdClass || !is_string($record->account ?? null) || !is_string($record->csrf ?? null) || !is_int($record->expiresAt ?? null) || $stage === null) {
             return null;
         }
         if ($record->expiresAt <= time()) {
@@ -53,7 +54,7 @@ final readonly class Sessions
             return null;
         }
 
-        return new Session($record->account, $record->csrf, $record->expiresAt);
+        return new Session($record->account, $record->csrf, $record->expiresAt, $stage);
     }
 
     public function end(string $id): void

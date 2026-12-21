@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class OAuthTest extends TestCase
 {
+    use SecondFactorLogin;
     use Editors;
     use FirstAdmin;
     use ClientMetadataHosts {
@@ -457,7 +458,7 @@ final class OAuthTest extends TestCase
     /** @return list<array<mixed>> Anna's Assistant tokens as the panel lists them */
     private function tokens(): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD]));
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD])), self::EMAIL);
         self::assertSame(200, $login['status'], $login['body']);
         $this->anna = ['cookie' => explode(';', $login['headers']['set-cookie'])[0], 'csrf' => self::string(self::at(self::decode($login['body']), 'csrf'))];
         $response = $this->panel('GET', "accounts/$this->accountId/tokens");

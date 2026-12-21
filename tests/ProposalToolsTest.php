@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class ProposalToolsTest extends TestCase
 {
+    use SecondFactorLogin;
     use Editors;
     use FirstAdmin;
     use McpCalls;

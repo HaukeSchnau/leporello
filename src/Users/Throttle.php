@@ -35,6 +35,15 @@ final readonly class Throttle
     }
 
     /**
+     * Wrong second-factor codes count on counters of their own, keyed by the account's ID. A right
+     * password never clears them, so knowing it buys no more guesses at the code.
+     */
+    public static function secondFactors(SiteFiles $site): self
+    {
+        return new self($site->storage('throttle'), 'factor-');
+    }
+
+    /**
      * Runs $attempt unless a counter is full. A null result is a failure and counts on both
      * counters; a success clears the account's counter. Both counters stay locked while $attempt
      * runs, so parallel guesses cannot slip past the limit.

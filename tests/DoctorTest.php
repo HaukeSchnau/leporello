@@ -15,6 +15,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('apache')]
 final class DoctorTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use ApacheWebspace {
         startServer as private startApache;
@@ -192,7 +193,7 @@ final class DoctorTest extends TestCase
     /** @return array{Cookie: string, X-Leporello-Csrf: string} an admin session's headers */
     private function admin(): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD], JSON_THROW_ON_ERROR));
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD], JSON_THROW_ON_ERROR)), self::EMAIL);
         self::assertSame(200, $login['status'], $login['body']);
         $csrf = self::decode($login['body'])['csrf'] ?? null;
         self::assertIsString($csrf);

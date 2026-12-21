@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class PanelPagesTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use RedirectChanges;
     use Webspace {
@@ -326,7 +327,7 @@ final class PanelPagesTest extends TestCase
     /** @return array{cookie: string, csrf: string} */
     private function logIn(): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD]));
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD])), self::EMAIL);
         self::assertSame(200, $login['status'], $login['body']);
         if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $match) !== 1) {
             self::fail('The login sets no session cookie.');

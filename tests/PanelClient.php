@@ -23,7 +23,7 @@ trait PanelClient
     /** @return array{cookie: string, csrf: string} */
     private function logIn(): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD]));
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD])), self::EMAIL);
         Assert::assertSame(200, $login['status'], $login['body']);
         if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $match) !== 1) {
             Assert::fail('The login sets no session cookie.');

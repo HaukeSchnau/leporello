@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class OldDraftsTest extends TestCase
 {
+    use SecondFactorLogin;
     use FirstAdmin;
     use PanelClient;
     use Webspace {

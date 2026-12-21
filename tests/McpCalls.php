@@ -31,7 +31,7 @@ trait McpCalls
     /** @return array{account: string, cookie: string, csrf: string} the panel session of a login */
     private function login(string $email, string $password): array
     {
-        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]));
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password])), $email);
         Assert::assertSame(200, $login['status'], $login['body']);
         if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $cookie) !== 1) {
             Assert::fail('The login sets no session cookie.');

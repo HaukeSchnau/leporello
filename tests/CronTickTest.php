@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('apache')]
 final class CronTickTest extends TestCase
 {
+    use SecondFactorLogin;
     use WakeUpHarness;
     use ApacheWebspace {
         startServer as private startApache;
