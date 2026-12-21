@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class ProposalToolsTest extends TestCase
 {
+    use Editors;
     use FirstAdmin;
     use McpCalls;
     use Webspace {
@@ -229,19 +230,12 @@ final class ProposalToolsTest extends TestCase
         return ['id' => self::str($result['id']), 'reviewUrl' => self::str($result['reviewUrl']), 'changes' => array_values($changes)];
     }
 
-    /**
-     * A token of another person's account. The panel can create no second account until #40, so the
-     * test writes its record as `storage/tokens/` keeps it.
-     */
+    /** A token of Ben, an editor the admin Anna creates: another person than Anna. */
     private function otherAccountsToken(): string
     {
-        $secret = 'lep_' . str_repeat('O', 43);
-        file_put_contents("$this->site/storage/tokens/" . hash('sha256', $secret) . '.json', (string) json_encode([
-            'id' => 'tk_01JFQC00THER00000000000000', 'account' => 'us_01JFQC00THER00000000000000', 'name' => 'Ben', 'publish' => true,
-            'createdAt' => '2026-12-21T09:00:00Z', 'revokedAt' => null,
-        ]));
+        $this->createEditor($this->owner, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
 
-        return $secret;
+        return $this->createToken(publish: true, as: $this->login('ben@backstube-moewe.test', 'Roggen und Dinkel 42'))[0];
     }
 
     /** @return list<string> the tool names `tools/list` shows the token, in order */

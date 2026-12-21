@@ -24,6 +24,13 @@ trait McpCalls
     private function connectAssistant(string $email, string $password): void
     {
         $this->createFirstAdmin($email, $password);
+        $this->owner = $this->login($email, $password);
+        [$this->token, $this->tokenId] = $this->createToken();
+    }
+
+    /** @return array{account: string, cookie: string, csrf: string} the panel session of a login */
+    private function login(string $email, string $password): array
+    {
         $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]));
         Assert::assertSame(200, $login['status'], $login['body']);
         if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $cookie) !== 1) {
@@ -32,20 +39,22 @@ trait McpCalls
         $session = self::decode($login['body']);
         $account = $session['account'] ?? null;
         Assert::assertIsArray($account);
-        $this->owner = ['account' => self::str($account['id'] ?? null), 'cookie' => "leporello_session=$cookie[1]", 'csrf' => self::str($session['csrf'] ?? null)];
-        [$this->token, $this->tokenId] = $this->createToken();
+
+        return ['account' => self::str($account['id'] ?? null), 'cookie' => "leporello_session=$cookie[1]", 'csrf' => self::str($session['csrf'] ?? null)];
     }
 
     /**
-     * Another token of the same account, through the panel's API.
+     * A token for the account of $as, the token's own account unless given, through the panel's API.
      *
+     * @param ?array{account: string, cookie: string, csrf: string} $as
      * @return array{string, string} the token and its `tk_` ID
      */
-    private function createToken(bool $publish = false): array
+    private function createToken(bool $publish = false, ?array $as = null): array
     {
-        $created = $this->request('POST', "/panel/api/accounts/{$this->owner['account']}/tokens", [
-            'Cookie' => $this->owner['cookie'],
-            'X-Leporello-Csrf' => $this->owner['csrf'],
+        $as ??= $this->owner;
+        $created = $this->request('POST', "/panel/api/accounts/{$as['account']}/tokens", [
+            'Cookie' => $as['cookie'],
+            'X-Leporello-Csrf' => $as['csrf'],
             'Content-Type' => 'application/json',
         ], (string) json_encode(['name' => 'Claude', 'publish' => $publish]));
         Assert::assertSame(201, $created['status'], $created['body']);

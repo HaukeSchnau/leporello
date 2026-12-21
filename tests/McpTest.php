@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class McpTest extends TestCase
 {
+    use Editors;
     use FirstAdmin;
     use Webspace {
         setUp as private setUpWebspace;
@@ -86,7 +87,7 @@ final class McpTest extends TestCase
 
     public function testAnEditorCreatesTokensForThemselvesButNotForOthers(): void
     {
-        $editor = $this->plantEditor('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $editor = $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
         $ben = $this->logIn('ben@backstube-moewe.test', 'Roggen und Dinkel 42', from: '127.0.0.2');
 
         $own = $this->panel('POST', "accounts/$editor/tokens", ['name' => 'Bens Claude'], as: $ben);
@@ -412,7 +413,7 @@ final class McpTest extends TestCase
     public function testGetSiteListsOnlyTheCallersOwnOpenProposals(): void
     {
         $sameAccount = $this->createToken($this->accountId);
-        $editor = $this->plantEditor('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $editor = $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
         $bens = $this->createToken($editor);
         $mine = self::string($this->tokens()[0]['id']);
         $this->plantChangeSet('cs_01JFQC0M1NE00000000000000A', 'proposed', "mcp:$mine", 'Neuer Titel für die Backstube');
@@ -470,7 +471,7 @@ final class McpTest extends TestCase
 
     public function testNothingAnAssistantSeesCarriesASecret(): void
     {
-        $this->plantEditor('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
         $stored = $this->storageBytes();
         $response = $this->call('tools/call', ['name' => 'get_site', 'arguments' => new \stdClass()]);
 
@@ -559,7 +560,7 @@ final class McpTest extends TestCase
     public function testGetPageListsThePendingProposalsThatTouchThePage(): void
     {
         $mine = 'mcp:' . self::string($this->tokens()[0]['id']);
-        $bens = 'mcp:' . self::string($this->createToken($this->plantEditor('ben@backstube-moewe.test', 'Roggen und Dinkel 42'))['token']['id']);
+        $bens = 'mcp:' . self::string($this->createToken($this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42'))['token']['id']);
         $this->plantChangeSet('cs_01JFQC0M1NE00000000000000A', 'proposed', $mine, 'Neuer Titel', self::BACKSTUBE);
         $this->plantChangeSet('cs_01JFQC0BENS00000000000000B', 'conflicted', $bens, 'Von Ben', self::BACKSTUBE);
         $this->plantChangeSet('cs_01JFQC0M1NE00000000000000C', 'rejected', $mine, 'Abgelehnt', self::BACKSTUBE);
@@ -968,25 +969,6 @@ final class McpTest extends TestCase
         self::assertIsArray($tokens);
 
         return array_values(array_filter($tokens, 'is_array'));
-    }
-
-    /**
-     * An editor's account file, as user management (#40) will write it.
-     *
-     * @return string the account's ID
-     */
-    private function plantEditor(string $email, string $password): string
-    {
-        $id = 'us_01JFQ9BEN0000000000000000' . (string) random_int(0, 9);
-        file_put_contents("$this->site/storage/accounts/$id.json", (string) json_encode([
-            'id' => $id,
-            'email' => $email,
-            'role' => 'editor',
-            'passwordHash' => password_hash($password, PASSWORD_BCRYPT, ['cost' => 4]),
-            'createdAt' => '2026-12-20T09:00:00Z',
-        ]));
-
-        return $id;
     }
 
     private function plantChangeSet(string $id, string $status, string $author, ?string $note, string $page = self::HOME): void

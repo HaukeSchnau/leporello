@@ -10,7 +10,9 @@ use Leporello\Changes\Drift;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Migrate;
 use Leporello\Changes\Migrations;
+use Leporello\Changes\Prune;
 use Leporello\Changes\Publish;
+use Leporello\Changes\Redact;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
 use Leporello\Mcp\Markdown;
@@ -46,6 +48,11 @@ final class Cli
           adopt          record hand edits to page.json as a Change set by sync
           migrate [<format>]
                          bring Content to the format this release needs, or up or down to <format>
+          prune <seq>    delete the Change log's oldest whole buckets up to <seq>, never the newest,
+                         and the media bytes that only they name
+          redact <id> <field> <reason>
+                         erase every old value of a Page's or media file's Field from the Change log,
+                         or with $file a media file's old bytes, and record that it ran
           media:import <file>
                          add a file to the media library
           media:replace <md_id> <file>
@@ -81,6 +88,8 @@ final class Cli
                 $arguments === ['due'] => self::due($site),
                 $arguments === ['migrate'] => self::migrate($site, null),
                 count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
+                count($arguments) === 4 && $arguments[0] === 'redact' => self::redact($site, ...array_slice($arguments, 1)),
+                count($arguments) === 2 && $arguments[0] === 'prune' && ctype_digit($arguments[1]) => [0, (new Prune($site, Publish::of($site, $site->schema())))((int) $arguments[1])],
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -256,6 +265,14 @@ final class Cli
         $schema = $site->schema();
 
         return [0, (new Migrate($site->content, Publish::of($site, $schema), Migrations::shipped()))($target)];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function redact(SiteFiles $site, string $record, string $field, string $reason): array
+    {
+        $schema = $site->schema();
+
+        return [0, (new Redact($site, $schema->sourceLanguage(), Publish::of($site, $schema), $record, $field))($reason)];
     }
 
     /** @return array{int, array<string, mixed>} */

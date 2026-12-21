@@ -8,11 +8,16 @@ use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\Json;
 use Leporello\SiteFiles;
+use Leporello\TestHooks;
 
 /**
  * The accounts in `storage/accounts/`, one file per account named by its `us_` ID, never by an
  * address. The first admin needs the one-time setup secret, which `storage/setup.json` keeps as a
- * hash until it is used.
+ * hash until it is used. Every later account starts without a password: an admin creates it and
+ * hands its person a one-time password link, whose hash the account's file keeps until it is used.
+ *
+ * An account is `invited` until its person sets a password, then `active`, and `disabled` from the
+ * moment an admin disables it until an admin enables it again.
  */
 final readonly class Accounts
 {
@@ -20,6 +25,9 @@ final readonly class Accounts
 
     /** bcrypt reads no further, so a longer password would match on its first 72 bytes alone. */
     private const int MAX_PASSWORD_BYTES = 72;
+
+    /** The admin hands the link over by hand, so it outlasts a weekend, but not by much. */
+    public const int LINK_SECONDS = 72 * 3600;
 
     /**
      * Hashes of random passwords, made with the same algorithm and cost as real ones. An unknown
@@ -71,13 +79,8 @@ final readonly class Accounts
      */
     public function createFirstAdmin(string $secret, string $email, string $password): Account
     {
-        $email = self::normalize($email);
-        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
-            throw new AccountError('The address is not an email address.');
-        }
-        if (strlen($password) < self::MIN_PASSWORD_BYTES || strlen($password) > self::MAX_PASSWORD_BYTES) {
-            throw new AccountError(sprintf('The password must be %d to %d bytes long.', self::MIN_PASSWORD_BYTES, self::MAX_PASSWORD_BYTES));
-        }
+        $email = self::address($email);
+        self::refuseBadPassword($password);
 
         return $this->locked(function () use ($secret, $email, $password): Account {
             $stored = @file_get_contents($this->setupFile);
@@ -87,14 +90,117 @@ final readonly class Accounts
                 throw new AccountError('The setup secret is wrong. Mint one with leporello setup:secret.');
             }
             $account = new Account(Ids::new('us'), $email, 'admin');
-            $this->files->replace($this->file($account->id), Json::encode([
+            $this->write((object) [
                 ...$account->toJson(),
                 'passwordHash' => password_hash($password, ...self::algorithm()),
-                'createdAt' => gmdate('Y-m-d\TH:i:s\Z'),
-            ]));
+                'createdAt' => TestHooks::now(),
+                'disabledAt' => null,
+                'passwordLink' => null,
+            ]);
             unlink($this->setupFile);
 
             return $account;
+        });
+    }
+
+    /**
+     * A new editor's account, without a password until its person uses the link.
+     *
+     * @return array{AccountEntry, PasswordLink}
+     * @throws AccountError when the address is no address or already has an account
+     */
+    public function createEditor(string $email): array
+    {
+        $email = self::address($email);
+
+        return $this->locked(function () use ($email): array {
+            foreach ($this->all() as $record) {
+                if ($record->email === $email) {
+                    throw new AccountTaken('This address already has an account.');
+                }
+            }
+            $link = PasswordLink::mint();
+            $record = (object) [
+                'id' => Ids::new('us'),
+                'email' => $email,
+                'role' => 'editor',
+                'passwordHash' => null,
+                'createdAt' => TestHooks::now(),
+                'disabledAt' => null,
+                'passwordLink' => $link->stored(),
+            ];
+            $this->write($record);
+
+            return [self::entry($record), $link];
+        });
+    }
+
+    /** @return list<AccountEntry> every account, oldest first */
+    public function list(): array
+    {
+        $entries = array_map(self::entry(...), iterator_to_array($this->all(), false));
+        usort($entries, static fn (AccountEntry $a, AccountEntry $b): int => strcmp($a->account->id, $b->account->id));
+
+        return $entries;
+    }
+
+    /**
+     * Disables the account and voids its open password link. Its sessions are the caller's to end.
+     *
+     * @return ?AccountEntry null when there is no such account
+     */
+    public function disable(string $id): ?AccountEntry
+    {
+        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => $record->disabledAt ?? TestHooks::now(), 'passwordLink' => null]);
+    }
+
+    /** @return ?AccountEntry null when there is no such account */
+    public function enable(string $id): ?AccountEntry
+    {
+        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => null]);
+    }
+
+    /**
+     * A new password link for the account, which voids the one before. Until it is used, the old
+     * password keeps working.
+     *
+     * @return ?array{AccountEntry, PasswordLink} null when there is no such account
+     * @throws AccountError for a disabled account
+     */
+    public function newLink(string $id): ?array
+    {
+        $link = PasswordLink::mint();
+        $entry = $this->change($id, static function (\stdClass $record) use ($link): \stdClass {
+            if (is_string($record->disabledAt ?? null)) {
+                throw new AccountError('A disabled account gets no password link. Enable it first.');
+            }
+
+            return (object) [...(array) $record, 'passwordLink' => $link->stored()];
+        });
+
+        return $entry === null ? null : [$entry, $link];
+    }
+
+    /**
+     * Sets the password of the account whose open link $token is, and uses the link up.
+     *
+     * @throws AccountError for a password outside the rules
+     * @throws LinkInvalid when no open link is $token: unknown, used, expired or voided
+     */
+    public function setPassword(string $token, string $password): Account
+    {
+        self::refuseBadPassword($password);
+        $hash = PasswordLink::hash($token);
+
+        return $this->locked(function () use ($hash, $password): Account {
+            foreach ($this->all() as $record) {
+                if (PasswordLink::opens($record->passwordLink ?? null, $hash) && !is_string($record->disabledAt ?? null)) {
+                    $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null]);
+
+                    return self::account($record);
+                }
+            }
+            throw new LinkInvalid('No open password link has this token.');
         });
     }
 
@@ -115,17 +221,86 @@ final readonly class Accounts
         // An over-long password is checked as the empty string, which never matches but costs the same.
         $verified = password_verify(strlen($password) <= self::MAX_PASSWORD_BYTES ? $password : '', $hash);
 
-        return $verified && $found !== null ? self::account($found) : null;
+        return $verified && $found !== null && self::status($found) === 'active' ? self::account($found) : null;
     }
 
+    /** The account by its ID while it is active; an invited or disabled account acts on nothing. */
     public function find(string $id): ?Account
+    {
+        $record = $this->record($id);
+
+        return $record !== null && self::status($record) === 'active' ? self::account($record) : null;
+    }
+
+    private function record(string $id): ?\stdClass
     {
         if (!Ids::isAccount($id)) {
             return null;
         }
         $bytes = @file_get_contents($this->file($id));
+        $record = is_string($bytes) ? Json::decode($bytes) : null;
 
-        return is_string($bytes) ? self::account(Json::decode($bytes)) : null;
+        return $record instanceof \stdClass ? $record : null;
+    }
+
+    /**
+     * @param \Closure(\stdClass): \stdClass $change
+     */
+    private function change(string $id, \Closure $change): ?AccountEntry
+    {
+        return $this->locked(function () use ($id, $change): ?AccountEntry {
+            $record = $this->record($id);
+            if ($record === null) {
+                return null;
+            }
+            $record = $change($record);
+            $this->write($record);
+
+            return self::entry($record);
+        });
+    }
+
+    private function write(\stdClass $record): void
+    {
+        $id = $record->id ?? null;
+        if (!is_string($id) || !Ids::isAccount($id)) {
+            throw new \LogicException('An account needs its ID.');
+        }
+        $this->files->replace($this->file($id), Json::encode($record));
+    }
+
+    /** @return 'invited'|'active'|'disabled' */
+    private static function status(\stdClass $record): string
+    {
+        return match (true) {
+            is_string($record->disabledAt ?? null) => 'disabled',
+            is_string($record->passwordHash ?? null) => 'active',
+            default => 'invited',
+        };
+    }
+
+    private static function entry(\stdClass $record): AccountEntry
+    {
+        return new AccountEntry(self::account($record), self::status($record), is_string($record->createdAt ?? null) ? $record->createdAt : null);
+    }
+
+    /** @throws AccountError */
+    private static function address(string $email): string
+    {
+        $email = self::normalize($email);
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            throw new AccountError('The address is not an email address.');
+        }
+
+        return $email;
+    }
+
+    /** @throws AccountError */
+    private static function refuseBadPassword(string $password): void
+    {
+        if (strlen($password) < self::MIN_PASSWORD_BYTES || strlen($password) > self::MAX_PASSWORD_BYTES) {
+            throw new AccountError(sprintf('The password must be %d to %d bytes long.', self::MIN_PASSWORD_BYTES, self::MAX_PASSWORD_BYTES));
+        }
     }
 
     private function refuseOnceAnAdminExists(): void

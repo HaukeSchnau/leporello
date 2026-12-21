@@ -30,6 +30,7 @@ final readonly class ChangeSet
      * @param ?int $baseSeq the head seq an editing set started from
      * @param mixed $conflicts a conflicted set's conflicts, kept as they are
      * @param ?array{string, int} $migration a content format step's migration and the format it goes to
+     * @param ?\stdClass $redaction what a `redact` did, on the log entry that records it
      */
     private function __construct(
         public string $id,
@@ -42,6 +43,7 @@ final readonly class ChangeSet
         public ?int $baseSeq = null,
         private mixed $conflicts = null,
         private ?array $migration = null,
+        private ?\stdClass $redaction = null,
     ) {}
 
     /** @param string $sourceLanguage a change without `lang` addresses the same value as one in this language */
@@ -85,12 +87,17 @@ final readonly class ChangeSet
      */
     public static function fromLogEntry(string $json, string $path): self
     {
-        $entry = self::decoded($json, $path, ['seq', 'appliedAt']);
+        $entry = self::decoded($json, $path, ['seq', 'appliedAt', 'redaction']);
         if (!is_int($entry->seq ?? null) || !is_string($entry->appliedAt ?? null)) {
             throw new ContentError("The log entry $path needs seq and appliedAt.");
         }
+        $redaction = $entry->redaction ?? null;
+        if (!($redaction === null || $redaction instanceof \stdClass)) {
+            throw new ContentError("The log entry $path: redaction must be an object.");
+        }
+        $live = self::of($entry, 'live', $path);
 
-        return self::of($entry, 'live', $path);
+        return $redaction === null ? $live : new self($live->id, 'live', $live->format, $live->author, $live->meta, $live->changes, redaction: $redaction);
     }
 
     /**
@@ -188,6 +195,17 @@ final readonly class ChangeSet
     public static function migration(string $id, string $migration, int $from, int $to, string $createdAt, array $changes): self
     {
         return new self($id, 'approved', $from, 'system:migrate', ['createdAt' => $createdAt], $changes, migration: [$migration, $to]);
+    }
+
+    /**
+     * The record that a `redact` ran, by `system:cli`. It changes no Field: it goes to the log so that
+     * history says what was rewritten and why, and so that a copy of the log learns which entries changed.
+     *
+     * @param array{page: string, field: string, reason: string, seqs: list<int>, purged: list<string>} $redaction
+     */
+    public static function redaction(string $id, int $format, array $redaction): self
+    {
+        return new self($id, 'approved', $format, 'system:cli', [], [], redaction: (object) $redaction);
     }
 
     /** The format a content format step goes to, or null for any other set. */
@@ -366,6 +384,7 @@ final readonly class ChangeSet
             + ['appliedAt' => $appliedAt]
             + $this->meta(self::AFTER_APPLIED)
             + $this->migrationJson()
+            + ($this->redaction === null ? [] : ['redaction' => $this->redaction])
             + ['changes' => $this->changesJson()],
         );
     }

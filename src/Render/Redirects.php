@@ -21,6 +21,9 @@ use Leporello\SiteFiles;
  * - The Page is deleted: 410, so search engines drop the URL instead of retrying it.
  * - The Page is a draft now: no redirect, so the old URL gives away nothing about it.
  *
+ * Pruning deletes old entries but keeps the old URLs only they knew of, so a redirect outlives the
+ * history it came from.
+ *
  * On a webspace the old URLs are kept in `cache/.redirects` for the log's head, so a visit to an old URL
  * reads one file instead of the whole log. It is derived: a cleared cache builds it again.
  */
@@ -96,20 +99,7 @@ final readonly class Redirects
             return $kept;
         }
 
-        $state = UrlState::of($site->content, $site->schema());
-        $old = [];
-        foreach ($log->since(0) as [, , $changes]) {
-            $before = $state->through($changes, false);
-            if ($before === $state) {
-                continue;
-            }
-            $state = $before;
-            foreach ($state->urls() as $path => $byLang) {
-                foreach ($byLang as $lang => $url) {
-                    $old[$url] ??= [(string) $state->id($path), $lang];
-                }
-            }
-        }
+        $old = array_map(static fn (array $to) => [$to[0], $to[1]], self::walk($site, $log));
 
         // Only once the head is applied in full: Publish commits an entry before it changes `content/`,
         // so URLs read before then would be stored for a seq they do not belong to.
@@ -122,6 +112,60 @@ final readonly class Redirects
     }
 
     /**
+     * Keeps the old URLs that only the entries up to $last know of, before pruning deletes those
+     * entries, so a Page's old URL keeps its redirect however far back its history is pruned. They
+     * go to `content/.changes/pruned-urls.json`, which is Content: nothing else can work them out
+     * again. Running it again before the entries are gone writes the same file.
+     */
+    public static function keepPruned(SiteFiles $site, int $last): void
+    {
+        $files = new AtomicFiles("$site->content/.changes/tmp");
+        $kept = [];
+        foreach (self::walk($site, new ChangeLog("$site->content/.changes/log", $files)) as $url => [$id, $lang, $seq]) {
+            if ($seq <= $last) {
+                $kept[$url] = [$id, $lang];
+            }
+        }
+        $files->replace(self::prunedFile($site), Json::encode(['seq' => $last, 'old' => (object) $kept]));
+    }
+
+    /**
+     * Each URL a Page had before, with that Page's ID and language there and the seq whose entry
+     * stepping back past found it, or 0 for one that pruning kept. Walking back from the Site as it is,
+     * the newest Page to have a URL is the one it leads to.
+     *
+     * @return array<string, array{string, string, int}>
+     */
+    private static function walk(SiteFiles $site, ChangeLog $log): array
+    {
+        $state = UrlState::of($site->content, $site->schema());
+        $old = [];
+        foreach ($log->since(0) as [$seq, , $changes]) {
+            $before = $state->through($changes, false);
+            if ($before === $state) {
+                continue;
+            }
+            $state = $before;
+            foreach ($state->urls() as $path => $byLang) {
+                foreach ($byLang as $lang => $url) {
+                    $old[$url] ??= [(string) $state->id($path), $lang, $seq];
+                }
+            }
+        }
+        $pruned = self::urls((string) @file_get_contents(self::prunedFile($site))) ?? [];
+        foreach ($pruned as $url => [$id, $lang]) {
+            $old[$url] ??= [$id, $lang, 0];
+        }
+
+        return $old;
+    }
+
+    private static function prunedFile(SiteFiles $site): string
+    {
+        return "$site->content/.changes/pruned-urls.json";
+    }
+
+    /**
      * The old URLs a stored table holds, if it was built for $head.
      *
      * @return array<string, array{string, string}>|null
@@ -129,7 +173,19 @@ final readonly class Redirects
     private static function kept(string $json, int $head): ?array
     {
         $kept = json_decode($json, true);
-        if (!is_array($kept) || ($kept['seq'] ?? null) !== $head || !is_array($kept['old'] ?? null)) {
+
+        return is_array($kept) && ($kept['seq'] ?? null) === $head ? self::urls($json) : null;
+    }
+
+    /**
+     * The old URLs a stored `{seq, old}` file holds, or null when it holds none.
+     *
+     * @return array<string, array{string, string}>|null
+     */
+    private static function urls(string $json): ?array
+    {
+        $kept = json_decode($json, true);
+        if (!is_array($kept) || !is_array($kept['old'] ?? null)) {
             return null;
         }
         $old = [];

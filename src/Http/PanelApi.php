@@ -16,7 +16,11 @@ use Leporello\Json;
 use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
+use Leporello\Users\AccountEntry;
+use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
+use Leporello\Users\AccountTaken;
+use Leporello\Users\LinkInvalid;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
 use Leporello\Users\Session;
@@ -85,6 +89,7 @@ final readonly class PanelApi
 
         return match ($at) {
             ['POST', 'login'] => $this->logIn($request),
+            ['POST', 'password'] => $this->setPassword($request),
             ['GET', 'session'] => $read(static fn (Account $account, Session $session): array => self::json(200, self::describe($account, $session))),
             ['POST', 'logout'] => $write($this->logOut(...)),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
@@ -95,6 +100,11 @@ final readonly class PanelApi
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
+            ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map(static fn (AccountEntry $entry): array => $entry->toJson(), Accounts::of($this->site)->list())]))),
+            ['POST', 'accounts'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createAccount($request))),
+            ['POST', 'accounts/{account}/disable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->disable($caller, (string) $account))),
+            ['POST', 'accounts/{account}/enable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::entry(Accounts::of($this->site)->enable((string) $account)))),
+            ['POST', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->newLink((string) $account))),
             ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
             ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
             ['DELETE', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->revokeToken($caller, (string) $account, (string) $token)),
@@ -112,6 +122,104 @@ final readonly class PanelApi
         $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->schema()->timeZone());
 
         return $warning === null ? [] : [$warning];
+    }
+
+    /**
+     * Creates an editor's account from `{email}`. The answer carries the one-time password link's
+     * token, which the admin hands to the editor; it appears nowhere else.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createAccount(Request $request): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $email = $input->email ?? null;
+        if (!is_string($email)) {
+            return self::json(400, ['error' => 'Ein neues Konto braucht email.']);
+        }
+        try {
+            [$entry, $link] = Accounts::of($this->site)->createEditor($email);
+        } catch (AccountTaken) {
+            return self::json(409, ['error' => 'Für diese E-Mail-Adresse gibt es schon ein Konto.']);
+        } catch (AccountError) {
+            return self::json(400, ['error' => 'Das ist keine E-Mail-Adresse.']);
+        }
+
+        return self::json(201, ['account' => $entry->toJson(), 'link' => $link->toJson()]);
+    }
+
+    /**
+     * Disables the account and ends every session it has, so its next request finds itself logged out.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function disable(Account $caller, string $id): array
+    {
+        if ($caller->id === $id) {
+            return self::json(409, ['error' => 'Dein eigenes Konto kannst du nicht sperren.']);
+        }
+        $entry = Accounts::of($this->site)->disable($id);
+        if ($entry !== null) {
+            Sessions::of($this->site)->endAllOf($id);
+        }
+
+        return self::entry($entry);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function newLink(string $id): array
+    {
+        try {
+            $made = Accounts::of($this->site)->newLink($id);
+        } catch (AccountError) {
+            return self::json(409, ['error' => 'Ein gesperrtes Konto bekommt keinen Link. Schalte es erst wieder frei.']);
+        }
+        if ($made === null) {
+            return self::entry(null);
+        }
+        [$entry, $link] = $made;
+
+        return self::json(200, ['account' => $entry->toJson(), 'link' => $link->toJson()]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private static function entry(?AccountEntry $entry): array
+    {
+        return $entry === null ? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']) : self::json(200, ['account' => $entry->toJson()]);
+    }
+
+    /**
+     * Sets a password from `{token, password}`, where the token comes from a password link, and logs
+     * its person in. The account's other sessions end, as with every password change.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function setPassword(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$token, $password] = [$input->token ?? null, $input->password ?? null];
+        if (!is_string($token) || !is_string($password)) {
+            return self::json(400, ['error' => 'Das Passwort braucht token und password.']);
+        }
+        try {
+            $account = Accounts::of($this->site)->setPassword($token, $password);
+        } catch (LinkInvalid) {
+            return self::json(404, ['error' => 'Dieser Link gilt nicht mehr. Bitte frag nach einem neuen.']);
+        } catch (AccountError) {
+            return self::json(400, ['error' => 'Das Passwort braucht 12 bis 72 Zeichen. Umlaute zählen doppelt.']);
+        }
+        $sessions = Sessions::of($this->site);
+        $sessions->endAllOf($account->id);
+        $sessions->end($request->cookie(self::COOKIE));
+        [$id, $session] = $sessions->start($account);
+
+        return self::json(200, self::describe($account, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -392,18 +500,14 @@ final readonly class PanelApi
     /** @return array{int, string, array<string, string>} */
     private function logIn(Request $request): array
     {
-        // A form or a no-CORS fetch from another site cannot send this type, so no one logs a visitor in unasked.
-        if (preg_match('~\Aapplication/json\s*(?:;|\z)~i', $request->header('Content-Type')) !== 1) {
-            return self::json(415, ['error' => 'Die Anmeldung erwartet JSON.']);
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
         }
-        if ($request->body === null) {
-            return self::json(413, ['error' => 'Die Anfrage ist zu groß.']);
-        }
-        $input = json_decode($request->body, true);
-        if (!is_array($input) || !is_string($input['email'] ?? null) || !is_string($input['password'] ?? null)) {
+        [$email, $password] = [$input->email ?? null, $input->password ?? null];
+        if (!is_string($email) || !is_string($password)) {
             return self::json(400, ['error' => 'Die Anmeldung braucht email und password.']);
         }
-        [$email, $password] = [$input['email'], $input['password']];
 
         $accounts = Accounts::of($this->site);
         try {
@@ -425,6 +529,21 @@ final readonly class PanelApi
         [$id, $session] = $sessions->start($account);
 
         return self::json(200, self::describe($account, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
+    }
+
+    /**
+     * The JSON object a request without a session sends, such as a login, or the answer that refuses it.
+     *
+     * @return \stdClass|array{int, string, array<string, string>}
+     */
+    private static function loginInput(Request $request): \stdClass|array
+    {
+        // A form or a no-CORS fetch from another site cannot send this type, so no one logs a visitor in unasked.
+        if (preg_match('~\Aapplication/json\s*(?:;|\z)~i', $request->header('Content-Type')) !== 1) {
+            return self::json(415, ['error' => 'Die Anmeldung erwartet JSON.']);
+        }
+
+        return self::input($request);
     }
 
     /** @return array{int, string, array<string, string>} */
