@@ -17,6 +17,7 @@ import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
 import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
+import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
 import { Welcome } from "./Welcome.tsx"
 
@@ -55,6 +56,7 @@ function Shell(props: {
   // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
   const admin = props.session.account.role === "admin"
   const accounts = admin && props.route.kind === "accounts"
+  const server = admin && props.route.kind === "server"
   const creating = props.route.kind === "new"
   const password = props.route.kind === "password"
   const security = props.route.kind === "security"
@@ -117,7 +119,7 @@ function Shell(props: {
   const title = props.pages.find((summary) => summary.id === page)?.title ?? null
 
   return (
-    <div className="panel" data-page={page === null && !accounts && !creating && !password && !security ? "none" : "open"}>
+    <div className="panel" data-page={page === null && !accounts && !server && !creating && !password && !security ? "none" : "open"}>
       <header className="bar">
         <a className="bar-site" href="#/">
           <Mark />
@@ -163,6 +165,11 @@ function Shell(props: {
                     Konten
                   </a>
                 </li>
+                <li>
+                  <a className="ri" href="#/server" aria-current={server ? "page" : undefined}>
+                    Server
+                  </a>
+                </li>
               </ul>
             </>
           )}
@@ -180,10 +187,11 @@ function Shell(props: {
           <Discarded account={props.session.account.id} discarded={props.discarded} />
           <Notice controller={controller} />
           {accounts && <Accounts session={props.session} />}
+          {server && <Server session={props.session} />}
           {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
           {password && <ChangePassword session={props.session} />}
           {security && <Security session={props.session} />}
-          {open.kind === "none" && !accounts && !creating && !password && !security && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
+          {open.kind === "none" && !accounts && !server && !creating && !password && !security && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && <p className="mat-empty" aria-busy="true">Die Seite wird geladen …</p>}
           {open.kind === "failed" && (
             <p className="problem" role="alert">

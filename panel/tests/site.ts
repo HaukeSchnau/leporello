@@ -56,6 +56,12 @@ export interface Site {
   readonly secondFactor: (page: Page) => Promise<void>
   /** An editor's account, created by Anna and with its password set, as the Konten screen and the link do it. */
   readonly createEditor: (email: string, password: string) => Promise<void>
+  /**
+   * A phone's JPEG named `name`, as tests/fixtures/hosts/photo.php makes it: four coloured quadrants
+   * that look upright at `width` × `height` once a viewer applies the EXIF `orientation`, with the
+   * camera's Make and a GPS latitude beside it. The answer is the file's path.
+   */
+  readonly photo: (name: string, width: number, height: number, orientation?: number) => Promise<string>
 }
 
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -254,10 +260,11 @@ const layOut = async (root: string, smtpPort: number, fixture: Fixture) => {
 }
 
 // The starter Site shows photos, which Apache serves from media/ on a webspace; the router does that for PHP's server.
-const serve = async (root: string, env: Record<string, string>, fixture: Fixture): Promise<{ server: ChildProcess; port: number }> => {
+const serve = async (root: string, env: Record<string, string>, fixture: Fixture, ini: Readonly<Record<string, string>>): Promise<{ server: ChildProcess; port: number }> => {
   const port = await freePort()
+  const settings = Object.entries(ini).flatMap(([name, value]) => ["-d", `${name}=${value}`])
   const router = fixture === "starter" ? join(repo, "tests/fixtures/hosts/webspace-router.php") : join(root, "index.php")
-  const server = spawn(php, ["-S", `127.0.0.1:${port}`, "-t", root, router], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
+  const server = spawn(php, [...settings, "-S", `127.0.0.1:${port}`, "-t", root, router], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
   const deadline = Date.now() + 10_000
   while (Date.now() < deadline) {
     const answered = await fetch(`http://127.0.0.1:${port}/`).then(
@@ -305,20 +312,22 @@ const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: 
   return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: address, LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
 }
 
-export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; site: Site }>({
+export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; ini: Readonly<Record<string, string>>; site: Site }>({
   fixture: ["site", { option: true }],
   /** Whether the Site may fetch OAuth client documents, from the stand-in. */
   outbound: [false, { option: true }],
   /** Whether Anna, the admin, set up her authenticator app before the test. */
   enrolled: [true, { option: true }],
-  site: async ({ fixture, outbound, enrolled }, use) => {
+  /** PHP settings of the host, such as `memory_limit`. */
+  ini: [{}, { option: true }],
+  site: async ({ fixture, outbound, enrolled, ini }, use) => {
     const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
     const root = join(scratch, "site")
     const mailbox = join(scratch, "mailbox")
     const smtp = await startMailbox(mailbox)
     await layOut(root, smtp.port, fixture)
     const metadata = outbound ? await metadataHosts(root) : null
-    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env }, fixture)
+    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env }, fixture, ini)
     const url = `http://localhost:${port}`
     const next = codes()
     const anna = enrolled ? await enrolAnna(url) : null
@@ -340,6 +349,11 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
           if (anna === null) throw new Error("Only an enrolled admin creates accounts.")
           const { link } = Schema.decodeUnknownSync(LinkAnswer)(await anna.api("POST", "accounts", { email }))
           await apiClient(url)("POST", "password", { token: link.token, password })
+        },
+        photo: async (name, width, height, orientation = 1) => {
+          const file = join(scratch, name)
+          await run(php, ["-d", "memory_limit=-1", join(repo, "tests/fixtures/hosts/photo.php"), file, String(width), String(height), String(orientation)])
+          return file
         },
         root,
         read: (path) => readFile(join(root, path), "utf8"),

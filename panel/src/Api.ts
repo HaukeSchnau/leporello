@@ -185,7 +185,7 @@ interface Answer {
 const send = (
   method: "GET" | "POST" | "PUT" | "DELETE",
   route: string,
-  options: { readonly csrf?: string; readonly body?: unknown; readonly keepalive?: boolean } = {},
+  options: { readonly csrf?: string; readonly body?: unknown; readonly file?: { readonly bytes: Blob; readonly name: string }; readonly keepalive?: boolean } = {},
 ) =>
   Effect.tryPromise({
     try: async (signal): Promise<Answer> => {
@@ -198,9 +198,11 @@ const send = (
         headers: {
           Accept: "application/json",
           ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(options.file === undefined ? {} : { "Content-Type": "application/octet-stream", "X-Leporello-File-Name": encodeURIComponent(options.file.name) }),
           ...(options.csrf === undefined ? {} : { "X-Leporello-Csrf": options.csrf }),
         },
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+        ...(options.file === undefined ? {} : { body: options.file.bytes }),
       })
       const text = await response.text()
       return { status: response.status, body: text === "" ? null : JSON.parse(text) }
@@ -226,13 +228,19 @@ const refusalTexts: Readonly<Record<string, string>> = {
   alreadyReverted: "Diese Änderung ist schon rückgängig gemacht.",
 }
 const CodeBody = Schema.Struct({ code: Schema.String })
+const TooLargeBody = Schema.Struct({ code: Schema.Literal("imageTooLarge"), maxMp: Schema.Number })
+// A file the library does not take: the server's English message says what is wrong with it.
+const FileBody = Schema.Struct({ code: Schema.Literal("file"), error: Schema.String })
 
 const refused = (answer: Answer) =>
   new Refused({
     status: answer.status,
-    message:
-      (Schema.is(CodeBody)(answer.body) ? refusalTexts[answer.body.code] : undefined) ??
-      (Schema.is(ErrorBody)(answer.body) ? answer.body.error : `Der Server hat mit ${answer.status} geantwortet.`),
+    message: Schema.is(TooLargeBody)(answer.body)
+      ? `Das Bild ist zu groß für diesen Server. Er nimmt Bilder bis ${answer.body.maxMp} Megapixel.`
+      : Schema.is(FileBody)(answer.body)
+        ? `Diese Datei nimmt Leporello nicht an: ${answer.body.error}`
+        : ((Schema.is(CodeBody)(answer.body) ? refusalTexts[answer.body.code] : undefined) ??
+          (Schema.is(ErrorBody)(answer.body) ? answer.body.error : `Der Server hat mit ${answer.status} geantwortet.`)),
   })
 
 const decode =
@@ -331,13 +339,53 @@ export const createPage = (options: { readonly csrf: string; readonly template: 
     Effect.map((answer) => answer.id),
   )
 
-const MediaFile = Schema.Struct({ id: Schema.String, type: Schema.String, url: Schema.NullOr(Schema.String), title: Schema.NullOr(Schema.String), alt: Schema.NullOr(Schema.String) })
+const MediaFile = Schema.Struct({
+  id: Schema.String,
+  type: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  /** The narrowest width written beside an image; null for a PDF. */
+  thumbnail: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  alt: Schema.NullOr(Schema.String),
+})
 /** A file in the media library, as an image Field offers it. */
 export interface MediaFile extends Schema.Schema.Type<typeof MediaFile> {}
 
 export const media = send("GET", "media").pipe(
   Effect.flatMap(decode(Schema.Struct({ media: Schema.Array(MediaFile) }))),
   Effect.map((answer) => answer.media),
+)
+
+/** Adds a file to the library, live at once. Its title is its name without the extension. */
+export const upload = (options: { readonly csrf: string; readonly file: { readonly bytes: Blob; readonly name: string } }) =>
+  send("PUT", "media", { csrf: options.csrf, file: options.file }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ media: MediaFile }))),
+    Effect.map((answer) => answer.media),
+  )
+
+const Check = Schema.Struct({
+  /** null when the check could not tell. */
+  ok: Schema.NullOr(Schema.Boolean),
+  message: Schema.optionalKey(Schema.String),
+  /** The memory check's pixel budget: the largest image the host resizes. */
+  pixelBudgetMp: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+})
+const Doctor = Schema.Struct({ checkedAt: Schema.String, checks: Schema.Record(Schema.String, Check) })
+/** The doctor check's last report on the host: what it can do, and what it can't. */
+export interface Doctor extends Schema.Schema.Type<typeof Doctor> {}
+
+/** The last report, or null before the doctor check first ran. */
+export const doctor = send("GET", "doctor").pipe(Effect.flatMap((answer) => (answer.status === 404 ? Effect.succeed(null) : decode(Doctor)(answer))))
+
+export const runDoctor = (csrf: string) => send("POST", "doctor", { csrf }).pipe(Effect.flatMap(decode(Doctor)))
+
+const Warning = Schema.Struct({ code: Schema.String, message: Schema.String })
+/** What the host or the Site's scheduled changes need someone to look at, worded for a person. */
+export interface Warning extends Schema.Schema.Type<typeof Warning> {}
+
+export const warnings = send("GET", "warnings").pipe(
+  Effect.flatMap(decode(Schema.Struct({ warnings: Schema.Array(Warning) }))),
+  Effect.map((answer) => answer.warnings),
 )
 
 export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatMap(decode(Page)))

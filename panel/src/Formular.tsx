@@ -1,15 +1,14 @@
 import { closestCenter, DndContext, type DragEndEvent, KeyboardSensor, PointerSensor, type UniqueIdentifier, useSensor, useSensors } from "@dnd-kit/core"
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { useAtom, useAtomValue } from "@effect/atom-react"
-import * as Effect from "effect/Effect"
+import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import * as Result from "effect/Result"
-import { type ReactNode, useEffect, useId, useState } from "react"
+import { type ReactNode, useContext, useEffect, useId, useState } from "react"
 import { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { Library } from "./Library.ts"
 import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
@@ -442,71 +441,104 @@ function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextFie
   )
 }
 
-type Media = { readonly kind: "loading" } | { readonly kind: "failed" } | { readonly kind: "loaded"; readonly files: ReadonlyArray<Api.MediaFile> }
+/** How the panel names a file: by its title, else its alt text. */
+const nameOf = (file: Api.MediaFile) => file.title ?? file.alt ?? "Bild ohne Titel"
 
-let library: Promise<Media> | undefined
+type Sending = { readonly kind: "idle" } | { readonly kind: "sending" } | { readonly kind: "failed"; readonly message: string }
 
-/** The media library's files, read once per panel load. */
-const useMedia = (): Media => {
-  const [media, setMedia] = useState<Media>({ kind: "loading" })
-  useEffect(() => {
-    library ??= Effect.runPromise(Effect.result(Api.media)).then((result) => {
-      if (Result.isSuccess(result)) return { kind: "loaded", files: result.success }
-      library = undefined
-      return { kind: "failed" }
-    })
-    let current = true
-    void library.then((loaded) => current && setMedia(loaded))
-    return () => {
-      current = false
-    }
-  }, [])
-  return media
-}
-
-/** An image Field picks one of the library's images by its media ID. */
+/**
+ * An image Field: the image it shows, a new one uploaded from this device, or one picked from the
+ * library. The browser shrinks a photo before it goes to the server.
+ */
 function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
-  const { value, setValue, props } = useInput(path, controller)
-  const media = useMedia()
-  const images = media.kind === "loaded" ? media.files.filter((file) => file.type.startsWith("image/")) : []
-  const chosen = images.find((file) => file.id === value)
+  const registry = useContext(RegistryContext)
+  const id = useId()
+  const [value, setValue] = useAtom(Editor.valueAtom(path))
   const problem = useAtomValue(Editor.problemAtom(path))
+  const library = useAtomValue(Library.libraryAtom)
+  const [picking, setPicking] = useState(false)
+  const [sending, setSending] = useState<Sending>({ kind: "idle" })
+  useEffect(() => Library.load(registry), [registry])
+  const images = library.kind === "loaded" ? library.files.filter((file) => file.type.startsWith("image/")) : []
+  const chosen = images.find((file) => file.id === value)
+
+  const choose = (next: string | null) => {
+    setValue(next)
+    controller.settle()
+    setPicking(false)
+    setSending({ kind: "idle" })
+  }
+  const send = async (file: File) => {
+    setSending({ kind: "sending" })
+    const answer = await controller.upload(file)
+    if (typeof answer === "string") return setSending({ kind: "failed", message: answer })
+    choose(answer.id)
+  }
+  const shown = chosen === undefined ? null : nameOf(chosen)
+  const message = sending.kind === "failed" ? sending.message : problem
+
   return (
-    <div className="fld">
-      <label className="fld-l" htmlFor={props.id}>
+    <fieldset className="fld img" aria-describedby={`${id}-about`}>
+      <legend className="fld-l">
         {field.label}
         {field.required === true && <span className="req"> (Pflichtfeld)</span>}
-      </label>
-      <span className="pick">
-        {chosen?.url !== undefined && chosen.url !== null && <img className="pick-img" src={chosen.url} alt="" />}
-        <select
-          {...props}
-          value={Predicate.isString(value) ? value : ""}
-          onChange={(event) => {
-            setValue(event.currentTarget.value === "" ? null : event.currentTarget.value)
-            controller.settle()
-          }}
-        >
-          <option value="">Kein Bild</option>
-          {/* A file that is no longer in the library still shows as chosen. */}
-          {Predicate.isString(value) && chosen === undefined && <option value={value}>{value}</option>}
-          {images.map((file) => (
-            <option key={file.id} value={file.id}>
-              {file.title ?? file.alt ?? file.id}
-            </option>
-          ))}
-        </select>
-      </span>
-      <div className="fld-about" id={`${props.id}-about`}>
-        {problem !== undefined ? (
-          <span className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {problem}
-          </span>
-        ) : (
-          <span className="hint">{media.kind === "failed" ? "Die Bilder ließen sich gerade nicht laden." : "Neue Bilder lädst du bald hier hoch."}</span>
+      </legend>
+      <div className="img-now">
+        {chosen?.thumbnail !== undefined && chosen.thumbnail !== null ? <img className="img-thumb" src={chosen.thumbnail} alt="" /> : <span className="img-thumb" />}
+        <span className="img-name">
+          {shown ?? (Predicate.isString(value) ? (library.kind === "loaded" ? "Dieses Bild ist nicht mehr in der Mediathek." : "") : "Kein Bild")}
+        </span>
+      </div>
+      <div className="img-acts">
+        <label className="btn-sm img-up" data-busy={sending.kind === "sending" ? "" : undefined}>
+          <input
+            type="file"
+            accept="image/*"
+            disabled={sending.kind === "sending"}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0]
+              event.currentTarget.value = ""
+              if (file !== undefined) void send(file)
+            }}
+          />
+          Bild hochladen
+        </label>
+        <button className="btn-sm" type="button" aria-expanded={picking} aria-controls={`${id}-library`} onClick={() => setPicking(!picking)}>
+          Aus der Mediathek
+        </button>
+        {value !== null && (
+          <button className="btn-sm" type="button" onClick={() => choose(null)}>
+            Entfernen
+          </button>
         )}
       </div>
-    </div>
+      {picking && (
+        <div className="img-lib" id={`${id}-library`} role="radiogroup" aria-label="Mediathek">
+          {library.kind === "loading" && <span className="hint">Die Bilder werden geladen …</span>}
+          {library.kind === "loaded" && images.length === 0 && <span className="hint">In der Mediathek sind noch keine Bilder.</span>}
+          {images.map((file) => (
+            <label className="img-pick" key={file.id}>
+              <input type="radio" name={`${id}-library`} checked={file.id === value} onChange={() => choose(file.id)} />
+              {file.thumbnail !== null && <img src={file.thumbnail} alt="" loading="lazy" />}
+              <span>{nameOf(file)}</span>
+            </label>
+          ))}
+        </div>
+      )}
+      <div className="fld-about" id={`${id}-about`}>
+        {sending.kind === "sending" ? (
+          <span className="hint" role="status">
+            Das Bild wird verkleinert und hochgeladen …
+          </span>
+        ) : message !== undefined ? (
+          <span className="problem" role="alert">
+            <span className="problem-mk" aria-hidden="true">!</span> {message}
+          </span>
+        ) : (
+          library.kind === "failed" && <span className="hint">Die Mediathek ließ sich gerade nicht laden.</span>
+        )}
+      </div>
+    </fieldset>
   )
 }
 
@@ -514,7 +546,7 @@ function ReadOnly({ field }: { readonly field: Dump.OtherField }) {
   return (
     <div className="fld">
       <span className="fld-l">{field.label}</span>
-      <p className="hint">{field.of === "image" ? "Bilder wählst du hier bald aus." : "Dieses Feld bearbeitest du hier bald."}</p>
+      <p className="hint">Dieses Feld bearbeitest du hier bald.</p>
     </div>
   )
 }

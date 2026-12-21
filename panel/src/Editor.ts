@@ -5,9 +5,11 @@ import * as Schema from "effect/Schema"
 import * as Atom from "effect/reactivity/Atom"
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import { Api } from "./Api.ts"
+import { Downscale } from "./Downscale.ts"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
 
@@ -712,8 +714,32 @@ export const make = (options: {
     }
   }
 
+  /** Shrinks a photo in the browser and adds it to the library. The answer is the new file, or what to tell the person. */
+  const upload = async (file: File): Promise<Api.MediaFile | string> => {
+    const result = await run(Downscale.shrink(file).pipe(Effect.flatMap((shrunk) => Api.upload({ csrf, file: shrunk }))))
+    if (Result.isSuccess(result)) {
+      Library.added(registry, result.success)
+      return result.success
+    }
+    switch (result.failure._tag) {
+      case "Downscale.Unreadable":
+        return "Diese Datei kann dein Browser nicht als Bild öffnen."
+      case "Api.Unauthorized":
+        unauthorized()
+        return "Deine Sitzung ist abgelaufen."
+      case "Api.Refused":
+        return result.failure.message
+      case "Api.Invalid":
+      case "Api.Stale":
+      case "Api.Conflicted":
+      case "Api.Offline":
+        return "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal."
+    }
+  }
+
   return {
     open,
+    upload,
     schedule,
     flush,
     flushOnExit,

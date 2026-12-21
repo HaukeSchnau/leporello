@@ -48,8 +48,8 @@ for (const width of [1440, 390]) {
       const formular = await openKurs(page, site)
       const field = (label: string) => formular.getByLabel(label, { exact: true })
 
-      // An image Field picks from the library; uploads come in a later ticket, and rich text has its own tests.
-      await expect(formular.getByRole("combobox", { name: "Bild (Pflichtfeld)" })).toHaveValue("md_01JFQB00000000000000000000")
+      // An image Field shows the file it holds; uploads.spec.ts picks and uploads, and rich text has its own tests.
+      await expect(formular.getByRole("group", { name: "Bild (Pflichtfeld)" })).toContainText("Ein Laib Brot")
 
       await field("Titel (Pflichtfeld)").fill("Brotbackkurs am Abend")
       await field("Untertitel").fill("Sauerteig\nfür Einsteiger")
