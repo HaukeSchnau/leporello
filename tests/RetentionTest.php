@@ -20,6 +20,11 @@ final class RetentionTest extends TestCase
 
     private const string MEDIA = __DIR__ . '/fixtures/media';
     private const string KURS = 'pg_01JFQ9BR0T0000000000000000';
+    private const string NEW = 'pg_01JFQ9NEW00000000000000000';
+    private const string BACKSTUBE = 'pg_01JFQ9ABSCHN1TTE0000000000';
+    private const string HERO = 'se_01JFQA0HER0000000000000000';
+    private const string HOURS = 'se_01JFQA0ZTS0000000000000000';
+    private const string TEXT = 'se_01JFQA0TXT0000000000000000';
 
     public function testPruningDropsWholeBucketsFromTheOldestEndAndTheLogStillReplays(): void
     {
@@ -94,6 +99,181 @@ final class RetentionTest extends TestCase
 
         self::assertSame(2, $exitCode);
         self::assertStringContainsString('prune <seq>', $stderr);
+    }
+
+    public function testRedactRewritesEveryOldValueOfAFieldAndRecordsThatItRan(): void
+    {
+        $beforeHistory = $this->siteTree();
+        $this->publishHistoryNamingAnna();
+        $live = $this->siteTree();
+        $uses = self::decode($this->leporello(['media:uses'])[1]);
+
+        [$exitCode, $stdout] = $this->leporello(['redact', self::NEW, 'untertitel', 'Löschantrag vom 1. Dezember']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        $answer = self::decode($stdout);
+        // seq 1 creates the Page with the name in it, seq 2 shortens it and translates it, seq 3
+        // replaces it. seq 4 changes another Page.
+        self::assertSame(['result' => 'redacted', 'seq' => 5, 'seqs' => [1, 2, 3], 'purged' => []], array_diff_key($answer, ['id' => true]));
+        self::assertSame($live, $this->siteTree(), 'redact leaves live Content alone');
+        self::assertSame([1, 2, 3, 4, 5], $this->assertContiguousLog());
+
+        $entries = $this->logEntries();
+        foreach ($entries as $seq => $entry) {
+            $json = (string) json_encode($entry, JSON_UNESCAPED_UNICODE);
+            self::assertStringNotContainsString('Anna', $json, "seq $seq still names her");
+            self::assertStringNotContainsString(self::source('Mit Anna M.'), $json, "seq $seq still holds a hash of an old value");
+        }
+        $created = self::change($entries[1], 1)->after;
+        self::assertInstanceOf(\stdClass::class, $created);
+        self::assertEquals((object) ['title' => 'Brotkurs am Abend', 'untertitel' => null], (object) array_intersect_key((array) $created->fields, ['title' => 1, 'untertitel' => 1]), 'the value inside the created Page is gone');
+        self::assertSame([], $entries[2]->changes, 'both changes of seq 2 now change nothing, so they go');
+        self::assertSame([null, 'Mit unserer Bäckerin'], [self::change($entries[3], 0)->before, self::change($entries[3], 0)->after]);
+        self::assertSame('title', self::change($entries[4], 0)->field, 'another Field keeps its history');
+
+        $record = $entries[5];
+        self::assertSame([$answer['id'], 'system:cli', []], [$record->id, $record->author, $record->changes]);
+        self::assertEquals((object) ['page' => self::NEW, 'field' => 'untertitel', 'reason' => 'Löschantrag vom 1. Dezember', 'seqs' => [1, 2, 3], 'purged' => []], $record->redaction);
+
+        // The where-used index comes from live Content, which redact leaves alone: it only catches up to the record.
+        self::assertSame(['seq' => 5, 'uses' => $uses['uses']], self::decode($this->leporello(['media:uses'])[1]));
+        [, $check] = $this->leporello(['check']);
+        self::assertSame([], self::decode($check)['drift'], $check);
+        $this->assertKeptLogReplays($beforeHistory);
+    }
+
+    public function testRedactingTwiceFindsNothingLeftToRedact(): void
+    {
+        $this->publishHistoryNamingAnna();
+        self::assertSame(0, $this->leporello(['redact', self::NEW, 'untertitel', 'Löschantrag'])[0]);
+        $log = $this->logEntries();
+
+        [$exitCode, $stdout] = $this->leporello(['redact', self::NEW, 'untertitel', 'Löschantrag']);
+
+        self::assertSame(1, $exitCode);
+        self::assertStringContainsString('no old value', self::error($stdout));
+        self::assertEquals($log, $this->logEntries(), 'and records nothing');
+    }
+
+    public function testRedactWaitsForAPendingChangeSetThatHoldsAnOldValue(): void
+    {
+        $this->publishHistoryNamingAnna();
+        $pending = "$this->site/content/.changes/pending/cs_01JFQ8000000000000000000P1.json";
+        file_put_contents($pending, json_encode([
+            'id' => 'cs_01JFQ8000000000000000000P1', 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'publishAt' => '2030-01-01T00:00:00Z',
+            'changes' => [['page' => self::NEW, 'field' => 'untertitel', 'before' => 'Mit unserer Bäckerin', 'after' => 'Mit Anna Müller']],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        $log = $this->logEntries();
+
+        [$exitCode, $stdout] = $this->leporello(['redact', self::NEW, 'untertitel', 'Löschantrag']);
+
+        self::assertSame(1, $exitCode);
+        self::assertStringContainsString('pending/cs_01JFQ8000000000000000000P1.json', self::error($stdout));
+        self::assertEquals($log, $this->logEntries());
+    }
+
+    public function testRedactAddressesAFieldNotAPagesStructure(): void
+    {
+        $this->publishHistoryNamingAnna();
+
+        foreach (['$page', '$path', 'inhalt/se_01JFQA0HER0000000000000000', 'inhalt/$order'] as $path) {
+            [$exitCode, $stdout] = $this->leporello(['redact', self::NEW, $path, 'Löschantrag']);
+            self::assertSame(1, $exitCode, $path);
+            self::assertStringContainsString('Field', self::error($stdout), $path);
+        }
+
+        $this->publishChanges('cs_01JFQ8000000000000000000S1', [['page' => self::BACKSTUBE, 'field' => 'inhalt/$order', 'before' => [self::HERO, self::HOURS, self::TEXT], 'after' => [self::HOURS, self::HERO, self::TEXT]]]);
+        $log = $this->logEntries();
+        [$exitCode, $stdout] = $this->leporello(['redact', self::BACKSTUBE, 'inhalt', 'Löschantrag']);
+        self::assertSame(1, $exitCode, 'a sections Field is structure, and its order must replay');
+        self::assertStringContainsString('inhalt holds Sections', self::error($stdout));
+        self::assertEquals($log, $this->logEntries());
+    }
+
+    public function testRedactRewritesAMediaFieldAndPurgesTheOldBytes(): void
+    {
+        $id = $this->importMedia(self::MEDIA . '/foto.jpg');                                      // seq 1
+        $first = $this->versionFiles($id, $this->currentVersion($id));
+        $this->publishChanges('cs_01JFQ8000000000000000000M1', [['page' => $id, 'field' => 'credit', 'before' => null, 'after' => 'Foto: Anna Müller']]);
+        $this->replaceMedia($id, self::MEDIA . '/foto-neu.jpg');                                  // seq 3
+        $second = $this->versionFiles($id, $this->currentVersion($id));
+        $this->publishChanges('cs_01JFQ8000000000000000000M2', [['page' => $id, 'field' => 'credit', 'before' => 'Foto: Anna Müller', 'after' => 'Foto: Backstube']]);
+        $live = $this->siteTree();
+
+        $credit = self::decode($this->leporello(['redact', $id, 'credit', 'Löschantrag'])[1]);
+        $bytes = self::decode($this->leporello(['redact', $id, '$file', 'Löschantrag'])[1]);
+
+        self::assertSame([[2, 4], []], [$credit['seqs'], $credit['purged']]);
+        self::assertSame([[], $first], [$bytes['seqs'], $bytes['purged']]);
+        foreach ($first as $file) {
+            self::assertFileDoesNotExist("$this->site/$file");
+        }
+        foreach ($second as $file) {
+            self::assertFileExists("$this->site/$file", 'the current version stays');
+        }
+        self::assertSame($live, $this->siteTree());
+        $entries = $this->logEntries();
+        self::assertSame(range(1, 6), array_keys($entries));
+        self::assertEquals((object) ['page' => $id, 'field' => '$file', 'reason' => 'Löschantrag', 'seqs' => [], 'purged' => $first], $entries[6]->redaction);
+        foreach ($entries as $seq => $entry) {
+            self::assertStringNotContainsString('Anna', (string) json_encode($entry, JSON_UNESCAPED_UNICODE), "seq $seq");
+        }
+        [, $check] = $this->leporello(['check']);
+        self::assertSame([], self::decode($check)['drift'], $check);
+
+        [$exitCode] = $this->leporello(['redact', $id, '$file', 'Löschantrag']);
+        self::assertSame(1, $exitCode, 'no old bytes are left to purge');
+    }
+
+    /**
+     * A new Page whose subtitle names Anna, then a shorter name and its English Translation, then
+     * neither, and last a change to another Page.
+     */
+    private function publishHistoryNamingAnna(): void
+    {
+        $page = json_decode($this->read('content/termine/brotbackkurs/page.json'), flags: JSON_THROW_ON_ERROR);
+        self::assertInstanceOf(\stdClass::class, $page);
+        self::assertInstanceOf(\stdClass::class, $page->fields);
+        $page->id = self::NEW;
+        $page->fields->title = 'Brotkurs am Abend';
+        $page->fields->untertitel = 'Mit Anna Müller';
+        $this->publishChanges('cs_01JFQ8000000000000000000R1', [
+            ['page' => self::NEW, 'field' => '$path', 'before' => null, 'after' => 'termine/abendkurs'],
+            ['page' => self::NEW, 'field' => '$page', 'before' => null, 'after' => $page],
+        ]);
+        $this->publishChanges('cs_01JFQ8000000000000000000R2', [
+            ['page' => self::NEW, 'field' => 'untertitel', 'before' => 'Mit Anna Müller', 'after' => 'Mit Anna M.'],
+            ['page' => self::NEW, 'field' => 'untertitel', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'With Anna M.', 'source' => self::source('Mit Anna M.')]],
+        ]);
+        $this->publishChanges('cs_01JFQ8000000000000000000R3', [
+            ['page' => self::NEW, 'field' => 'untertitel', 'before' => 'Mit Anna M.', 'after' => 'Mit unserer Bäckerin'],
+            ['page' => self::NEW, 'field' => 'untertitel', 'lang' => 'en', 'before' => ['value' => 'With Anna M.', 'source' => self::source('Mit Anna M.')], 'after' => ['value' => 'With our baker', 'source' => self::source('Mit unserer Bäckerin')]],
+        ]);
+        $this->publishChanges('cs_01JFQ8000000000000000000R4', [
+            ['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Anfahrt'],
+        ]);
+    }
+
+    private static function change(\stdClass $entry, int $i): \stdClass
+    {
+        self::assertIsArray($entry->changes);
+        self::assertInstanceOf(\stdClass::class, $entry->changes[$i] ?? null);
+
+        return $entry->changes[$i];
+    }
+
+    private static function error(string $stdout): string
+    {
+        $error = self::decode($stdout)['error'] ?? null;
+        self::assertIsString($error, $stdout);
+
+        return $error;
+    }
+
+    /** The `source` of a Translation made from $german. */
+    private static function source(string $german): string
+    {
+        return substr(hash('sha256', json_encode($german, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)), 0, 16);
     }
 
     private function importMedia(string $file): string

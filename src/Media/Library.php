@@ -133,34 +133,86 @@ final readonly class Library
         }
     }
 
+    /** A file of bytes in a file's folder: a version's master, or a file derived from it at a width. */
+    private const string BYTES = '/\A([0-9a-f]{16})(?:-\d+)?\.(?:jpg|png|webp|pdf)\z/';
+
     /**
-     * Deletes the bytes of one version: its master and every file derived from it, then the file's
-     * folder once nothing is left in it. Only pruning and `redact` delete bytes.
+     * Deletes the bytes of one version: its master and every file derived from it. Only pruning and
+     * `redact` delete bytes.
      *
      * @return list<string> the deleted files, as paths in the Site, sorted
      */
     public function purge(string $id, string $name): array
     {
-        if (!Ids::isMedia($id) || preg_match(Upload::STORED_NAME, $name) !== 1) {
-            throw new \LogicException("$id/$name is not a version the library stored.");
+        if (preg_match(Upload::STORED_NAME, $name) !== 1) {
+            throw new \LogicException("$name is not a version the library stored.");
         }
         $stem = pathinfo($name, PATHINFO_FILENAME);
-        $folder = "$this->folder/$id";
+
+        return $this->deleteBytes($id, array_keys(array_filter($this->bytes($id), static fn (string $of) => $of === $stem)));
+    }
+
+    /**
+     * Every file of bytes in the file's folder that is not part of its current version, by name,
+     * sorted: all of them once the file is deleted.
+     *
+     * @return list<string>
+     */
+    public function oldBytes(string $id): array
+    {
+        $current = $this->get($id)?->file()['name'];
+        $stem = $current === null ? null : pathinfo($current, PATHINFO_FILENAME);
+
+        return array_keys(array_filter($this->bytes($id), static fn (string $of) => $of !== $stem));
+    }
+
+    /**
+     * Deletes files of bytes from the file's folder, then the folder once nothing is left in it.
+     *
+     * @param list<string> $files names in the folder
+     * @return list<string> the deleted files, as paths in the Site, sorted
+     */
+    public function deleteBytes(string $id, array $files): array
+    {
         $deleted = [];
-        foreach (is_dir($folder) ? scandir($folder) ?: [] : [] as $file) {
-            if (preg_match("/\\A$stem(?:-\\d+)?\\.(?:jpg|png|webp|pdf)\\z/", $file) === 1) {
-                if (!unlink("$folder/$file")) {
-                    throw new \RuntimeException("Could not delete media/$id/$file.");
-                }
-                $deleted[] = "media/$id/$file";
+        foreach ($files as $file) {
+            if (preg_match(self::BYTES, $file) !== 1) {
+                throw new \LogicException("media/$id/$file holds no bytes the library stored.");
             }
+            if (!unlink("$this->folder/$id/$file")) {
+                throw new \RuntimeException("Could not delete media/$id/$file.");
+            }
+            $deleted[] = "media/$id/$file";
         }
-        if (is_dir($folder) && array_diff(scandir($folder) ?: [], ['.', '..']) === []) {
+        $folder = "$this->folder/$id";
+        if ($deleted !== [] && array_diff(scandir($folder) ?: [], ['.', '..']) === []) {
             rmdir($folder);
         }
         sort($deleted);
 
         return $deleted;
+    }
+
+    /**
+     * The files of bytes in the file's folder, sorted, each with the stem of the version it belongs to.
+     *
+     * @return array<string, string> name => version stem
+     */
+    private function bytes(string $id): array
+    {
+        if (!Ids::isMedia($id)) {
+            throw new \LogicException("$id is not a media ID.");
+        }
+        $folder = "$this->folder/$id";
+        $bytes = [];
+        foreach (is_dir($folder) ? scandir($folder) ?: [] : [] as $file) {
+            if (preg_match(self::BYTES, $file, $match) === 1) {
+                $bytes[$file] = $match[1];
+            }
+        }
+        ksort($bytes, SORT_STRING);
+
+        return $bytes;
     }
 
     /**
