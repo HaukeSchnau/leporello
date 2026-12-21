@@ -80,6 +80,15 @@ final readonly class Request
         return $this->headers[strtolower($name)] ?? '';
     }
 
+    /**
+     * The Site's own origin as this request reached it, such as `https://backstube-moewe.de`. The
+     * front controller refuses a Host the Site does not allow before anything reads this.
+     */
+    public function origin(): string
+    {
+        return (str_starts_with($this->server, 'ssl://') ? 'https' : 'http') . '://' . strtolower($this->header('Host'));
+    }
+
     public function cookie(string $name): string
     {
         return $this->cookies[$name] ?? '';

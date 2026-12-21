@@ -68,9 +68,14 @@ in
     };
 
   # `tree` is the PHP package with its vendor/, as the PHP checks use it. The tests lay out the
-  # fixture Site from it and serve it with `php`.
+  # fixture Site from it and serve it with `php`. `mcpClients` holds the official MCP client that
+  # connects through the OAuth consent screen.
   browser =
-    { tree, php }:
+    {
+      tree,
+      php,
+      mcpClients,
+    }:
     derivation "leporello-panel-browser" {
       src = pkgs.runCommand "leporello-panel-browser-src" { } ''
         cp -r ${tree} $out
@@ -85,6 +90,7 @@ in
       # Chromium aborts on its first text without a fontconfig; the panel brings its own font.
       FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
       buildPhase = ''
+        ln -s ${mcpClients}/node_modules tests/mcp-clients/node_modules
         cp -r ${bundle} panel/dist
         cd panel
         pnpm run test:browser

@@ -14,8 +14,9 @@ use Leporello\SiteFiles;
  * itself is shown once and stored nowhere, so the folder alone authenticates no one.
  *
  * Each token's use sits apart in `storage/token-use/<tk_ ID>.json`: the times of its calls in the
- * last minute and when it was last used. Only a call writes there and only the panel writes the
- * token's own file, so neither write can lose the other's.
+ * last minute and when it was last used. Only a call writes there, so a call never loses a write to
+ * the token's own file. Writes to that file hold `storage/tokens.lock`, so a revoke cannot race a
+ * renewal that moves the token to a new file.
  */
 final readonly class AssistantTokens
 {
@@ -34,17 +35,20 @@ final readonly class AssistantTokens
         return new self($site->storage('tokens'), $site->storage('token-use'), new AtomicFiles($site->storage('tmp')));
     }
 
-    /** @return array{string, AssistantToken} the token, `lep_` plus 256 random bits in URL-safe base64, and its record */
-    public function create(Account $account, string $name, bool $publish): array
+    /**
+     * @param ?int $expiresAt Unix seconds, for a token that OAuth issues
+     * @return array{string, AssistantToken} the token, `lep_` plus 256 random bits in URL-safe base64, and its record
+     */
+    public function create(Account $account, string $name, bool $publish, ?int $expiresAt = null): array
     {
-        $secret = 'lep_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-        $token = new AssistantToken(Ids::new('tk'), $account->id, $name, $publish, gmdate('Y-m-d\TH:i:s\Z'), null);
+        $secret = self::newSecret();
+        $token = new AssistantToken(Ids::new('tk'), $account->id, $name, $publish, gmdate('Y-m-d\TH:i:s\Z'), null, $expiresAt === null ? null : gmdate('Y-m-d\TH:i:s\Z', $expiresAt));
         $this->write(hash('sha256', $secret), $token);
 
         return [$secret, $token];
     }
 
-    /** The token a request presented, unless it is unknown or revoked. */
+    /** The token a request presented, unless it is unknown, revoked or expired. */
     public function find(string $secret): ?AssistantToken
     {
         if (preg_match(self::FORMAT, $secret) !== 1) {
@@ -52,7 +56,35 @@ final readonly class AssistantTokens
         }
         $token = $this->read("$this->folder/" . hash('sha256', $secret) . '.json');
 
-        return $token?->revokedAt === null ? $token : null;
+        return $token !== null && $token->revokedAt === null && !self::expired($token) ? $token : null;
+    }
+
+    /**
+     * Gives the account's token $id a new secret that lasts until $expiresAt, and retires its old
+     * one. The record, its publish switch and its use stay, so a connection stays one token.
+     *
+     * @return ?array{string, AssistantToken} the new secret and the record, or null when the token is revoked or gone
+     */
+    public function renew(string $accountId, string $id, int $expiresAt): ?array
+    {
+        return $this->locked(function () use ($accountId, $id, $expiresAt): ?array {
+            foreach ($this->all() as $hash => $token) {
+                if ($token->id !== $id || $token->accountId !== $accountId) {
+                    continue;
+                }
+                if ($token->revokedAt !== null) {
+                    return null;
+                }
+                $secret = self::newSecret();
+                $renewed = new AssistantToken($token->id, $token->accountId, $token->name, $token->publish, $token->createdAt, null, gmdate('Y-m-d\TH:i:s\Z', $expiresAt));
+                $this->write(hash('sha256', $secret), $renewed);
+                unlink("$this->folder/$hash.json");
+
+                return [$secret, $renewed];
+            }
+
+            return null;
+        });
     }
 
     /** @return list<AssistantToken> the account's tokens, revoked ones included, oldest first */
@@ -67,19 +99,21 @@ final readonly class AssistantTokens
     /** Revokes the account's token $id for good, or returns null when the account has no such token. */
     public function revoke(string $accountId, string $id): ?AssistantToken
     {
-        foreach ($this->all() as $hash => $token) {
-            if ($token->id === $id && $token->accountId === $accountId) {
-                if ($token->revokedAt !== null) {
-                    return $token;
+        return $this->locked(function () use ($accountId, $id): ?AssistantToken {
+            foreach ($this->all() as $hash => $token) {
+                if ($token->id === $id && $token->accountId === $accountId) {
+                    if ($token->revokedAt !== null) {
+                        return $token;
+                    }
+                    $revoked = new AssistantToken($token->id, $token->accountId, $token->name, $token->publish, $token->createdAt, gmdate('Y-m-d\TH:i:s\Z'), $token->expiresAt);
+                    $this->write($hash, $revoked);
+
+                    return $revoked;
                 }
-                $revoked = new AssistantToken($token->id, $token->accountId, $token->name, $token->publish, $token->createdAt, gmdate('Y-m-d\TH:i:s\Z'));
-                $this->write($hash, $revoked);
-
-                return $revoked;
             }
-        }
 
-        return null;
+            return null;
+        });
     }
 
     /**
@@ -150,11 +184,12 @@ final readonly class AssistantTokens
             return null;
         }
         $revokedAt = $record->revokedAt ?? null;
-        if ($revokedAt !== null && !is_string($revokedAt)) {
+        $expiresAt = $record->expiresAt ?? null;
+        if (($revokedAt !== null && !is_string($revokedAt)) || ($expiresAt !== null && !is_string($expiresAt))) {
             return null;
         }
 
-        return new AssistantToken($record->id, $record->account, $record->name, $record->publish, $record->createdAt, $revokedAt);
+        return new AssistantToken($record->id, $record->account, $record->name, $record->publish, $record->createdAt, $revokedAt, $expiresAt);
     }
 
     private function write(string $hash, AssistantToken $token): void
@@ -166,7 +201,38 @@ final readonly class AssistantTokens
             'publish' => $token->publish,
             'createdAt' => $token->createdAt,
             'revokedAt' => $token->revokedAt,
+            'expiresAt' => $token->expiresAt,
         ]));
+    }
+
+    /**
+     * @template T
+     * @param \Closure(): T $work
+     * @return T
+     */
+    private function locked(\Closure $work): mixed
+    {
+        $lock = fopen(dirname($this->folder) . '/tokens.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            throw new \RuntimeException('Could not lock the tokens.');
+        }
+        try {
+            return $work();
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    private static function expired(AssistantToken $token): bool
+    {
+        // Both sides are UTC in one format, so they compare as text.
+        return $token->expiresAt !== null && $token->expiresAt <= gmdate('Y-m-d\TH:i:s\Z');
+    }
+
+    private static function newSecret(): string
+    {
+        return 'lep_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
     }
 
     private function useFile(string $id): string

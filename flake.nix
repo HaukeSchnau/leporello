@@ -200,7 +200,7 @@
           panel-test = panel.step "panel-test" "pnpm run test";
           # Seam 3: the built bundle in Chromium, against the fixture Site on PHP's built-in server.
           panel-browser = panel.browser {
-            inherit tree;
+            inherit tree mcpClients;
             php = floor;
           };
         }

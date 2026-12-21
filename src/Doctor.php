@@ -7,6 +7,7 @@ namespace Leporello;
 use Leporello\Changes\SiteLock;
 use Leporello\Http\Request;
 use Leporello\Media\ImagePipeline;
+use Leporello\OAuth\ClientMetadata;
 use Leporello\Render\HtmlCache;
 
 /**
@@ -27,9 +28,6 @@ final readonly class Doctor
 
     /** The file `.htaccess` serves for the `%{TIME}` probe while the host ignores its long-past deadline. */
     public const string TIME_PROBE_FILE = 'cache/.time-probe';
-
-    /** Where the OAuth metadata fetch goes. A fixed URL: the check never fetches one it was given. */
-    private const string OUTBOUND = 'https://claude.ai/';
 
     private const array EXTENSIONS = ['mbstring', 'json', 'zlib', 'ctype', 'tokenizer'];
     private const int MEMORY_FLOOR_MB = 128;
@@ -297,18 +295,19 @@ final readonly class Doctor
     }
 
     /**
-     * Whether a TLS connection to OUTBOUND verifies and gets an HTTP answer, whatever its status.
+     * Whether the connection the OAuth metadata fetch opens, to the first allowlisted host, verifies
+     * and gets an HTTP answer, whatever its status.
      *
      * @return HostCheck
      */
     private static function outboundHttps(): array
     {
-        $url = (parse_url(TestHooks::outboundUrl() ?? self::OUTBOUND) ?: []) + ['host' => '', 'port' => 443, 'path' => '/'];
-        $socket = @stream_socket_client("ssl://{$url['host']}:{$url['port']}", $errorCode, $error, self::TIMEOUT, STREAM_CLIENT_CONNECT, stream_context_create(['ssl' => ['peer_name' => $url['host']]]));
+        $host = ClientMetadata::HOSTS[0];
+        $socket = ClientMetadata::connect($host);
         $answered = false;
         if ($socket !== false) {
             stream_set_timeout($socket, self::TIMEOUT);
-            fwrite($socket, "HEAD {$url['path']} HTTP/1.0\r\nHost: {$url['host']}\r\nUser-Agent: Leporello\r\n\r\n");
+            fwrite($socket, "HEAD / HTTP/1.0\r\nHost: $host\r\nUser-Agent: Leporello\r\n\r\n");
             $answered = preg_match('~\AHTTP/1\.[01] \d{3}\b~', (string) fgets($socket)) === 1;
             fclose($socket);
         }
