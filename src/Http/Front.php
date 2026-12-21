@@ -104,8 +104,8 @@ final class Front
         }
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
-        $missing = static fn (bool $gone): string => self::missing($site, $path, $gone);
         $renderer = new Renderer($site);
+        $missing = static fn (bool $gone): string => $renderer->missing($path, $gone);
 
         if ($path === '/sitemap.xml') {
             return [200, $renderer->sitemap(), ['Content-Type' => 'application/xml; charset=utf-8']];
@@ -158,25 +158,6 @@ final class Front
         };
 
         return [$status, $body, $location === null ? [] : ['Location' => $withQuery($location)]];
-    }
-
-    /**
-     * The 404 or 410 page in the language $path is in: the source language at the root, another
-     * language under `/<lang>/`. It names no Page, so it needs no template, and it links to the home Page.
-     *
-     * @param bool $gone whether the path had a Page that is gone (410) rather than none (404)
-     */
-    private static function missing(SiteFiles $site, string $path, bool $gone): string
-    {
-        $schema = $site->schema();
-        $first = explode('/', $path)[1] ?? '';
-        $lang = in_array($first, $schema->translationLanguages(), true) ? $first : $schema->sourceLanguage();
-        [$title, $home] = $lang === 'de'
-            ? [$gone ? 'Diese Seite gibt es nicht mehr' : 'Seite nicht gefunden', 'Zur Startseite']
-            : [$gone ? 'This page is no longer here' : 'Page not found', 'To the home page'];
-        $href = $lang === $schema->sourceLanguage() ? '/' : "/$lang/";
-
-        return "<!doctype html>\n<html lang=\"$lang\">\n<meta charset=\"utf-8\">\n<title>$title</title>\n<h1>$title</h1>\n<p><a href=\"$href\">$home</a></p>\n</html>\n";
     }
 
     /**

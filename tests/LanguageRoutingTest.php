@@ -162,7 +162,7 @@ final class LanguageRoutingTest extends TestCase
     /** @return iterable<string, array{string}> */
     public static function reservedPaths(): iterable
     {
-        foreach (['content', 'storage', 'media', 'cache', 'pointers', 'releases', 'panel', 'en'] as $slug) {
+        foreach (['content', 'storage', 'media', 'cache', 'pointers', 'releases', 'panel', 'mcp', 'assets', 'en'] as $slug) {
             yield $slug => [$slug];
         }
         yield 'a Page under the home Page' => ['home/neu'];
