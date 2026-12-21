@@ -34,6 +34,9 @@ export function Login({ message }: { readonly message: string | null }) {
         <button className="btn-pri" type="submit" disabled={busy}>
           Anmelden
         </button>
+        <a className="login-x" href="#/passwort-vergessen">
+          Passwort vergessen?
+        </a>
       </form>
     </main>
   )

@@ -231,9 +231,15 @@ a {
   box-shadow: inset 2px 0 0 var(--c-ink);
 }
 
-.ri-out {
+.ri-out,
+.ri-pw {
   margin-top: auto;
   font-size: 12.5px;
+}
+
+/* The two sit together at the rail's foot. */
+.ri-pw + .ri-out {
+  margin-top: 0;
 }
 
 /* ---------- mat and card ---------- */
@@ -276,6 +282,20 @@ a {
 .login .btn-pri {
   justify-self: start;
   margin-top: 8px;
+}
+
+.login-x {
+  justify-self: start;
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--c-mute);
+  text-decoration-color: var(--c-line);
+  text-underline-offset: 3px;
+}
+
+.login-x:hover {
+  color: var(--c-ink);
+  text-decoration-color: var(--c-ink);
 }
 
 .card-h {

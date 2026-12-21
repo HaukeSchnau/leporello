@@ -2,22 +2,38 @@ import { useMemo, useSyncExternalStore } from "react"
 
 // The panel routes by the URL's hash, so a reload reopens the same screen and the Site serves one
 // index.html. A password link's token sits in the hash too, which the browser never sends to the server.
+// The reset mail's link comes from the Site's config (src/Http/PanelApi.php), so its path stays in step with `reset`.
 
 export type Route =
   | { readonly kind: "home" }
   | { readonly kind: "page"; readonly id: string }
   | { readonly kind: "accounts" }
   | { readonly kind: "welcome"; readonly token: string }
+  | { readonly kind: "reset"; readonly token: string }
+  | { readonly kind: "forgot" }
+  | { readonly kind: "password" }
 
 const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
 const welcome = /^#\/willkommen\/([A-Za-z0-9_-]{43})$/
+const reset = /^#\/neues-passwort\/([A-Za-z0-9_-]{43})$/
 
 export const parse = (hash: string): Route => {
   const id = page.exec(hash)?.[1]
   if (id !== undefined) return { kind: "page", id }
   const token = welcome.exec(hash)?.[1]
   if (token !== undefined) return { kind: "welcome", token }
-  return hash === "#/konten" ? { kind: "accounts" } : { kind: "home" }
+  const resetToken = reset.exec(hash)?.[1]
+  if (resetToken !== undefined) return { kind: "reset", token: resetToken }
+  switch (hash) {
+    case "#/konten":
+      return { kind: "accounts" }
+    case "#/passwort-vergessen":
+      return { kind: "forgot" }
+    case "#/passwort":
+      return { kind: "password" }
+    default:
+      return { kind: "home" }
+  }
 }
 
 /** The link an admin hands a person, built from the panel's own address. */

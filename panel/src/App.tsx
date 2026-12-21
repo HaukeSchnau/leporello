@@ -2,8 +2,10 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useEffect, useMemo } from "react"
 import { Accounts } from "./Accounts.tsx"
 import type { Api } from "./Api.ts"
+import { ChangePassword } from "./ChangePassword.tsx"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { Login } from "./Login.tsx"
 import { Panel } from "./Panel.ts"
@@ -14,7 +16,8 @@ export function App() {
   const route = Route.useRoute()
   const auth = useAtomValue(Panel.authAtom)
   // A password link works whoever is logged in on this device.
-  if (route.kind === "welcome") return <Welcome token={route.token} />
+  if (route.kind === "welcome" || route.kind === "reset") return <Welcome token={route.token} kind={route.kind} />
+  if (route.kind === "forgot") return <Forgot />
   switch (auth.kind) {
     case "checking":
       return <main className="mat" aria-busy="true" />
@@ -31,6 +34,7 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
   // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
   const admin = props.session.account.role === "admin"
   const accounts = admin && props.route.kind === "accounts"
+  const password = props.route.kind === "password"
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
     () =>
@@ -63,7 +67,7 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
   const title = props.pages.find((summary) => summary.id === page)?.title ?? null
 
   return (
-    <div className="panel" data-page={page === null && !accounts ? "none" : "open"}>
+    <div className="panel" data-page={page === null && !accounts && !password ? "none" : "open"}>
       <header className="bar">
         <a className="bar-site" href="#/">
           <Mark />
@@ -96,6 +100,9 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
               </ul>
             </>
           )}
+          <a className="ri ri-pw" href="#/passwort" aria-current={password ? "page" : undefined}>
+            Passwort ändern
+          </a>
           <button className="ri ri-out" type="button" onClick={() => void Panel.logOut(registry, props.session.csrf)}>
             Abmelden
           </button>
@@ -103,7 +110,8 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
         <main className="mat">
           <Notice />
           {accounts && <Accounts session={props.session} />}
-          {open.kind === "none" && !accounts && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
+          {password && <ChangePassword session={props.session} />}
+          {open.kind === "none" && !accounts && !password && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && <p className="mat-empty" aria-busy="true">Die Seite wird geladen …</p>}
           {open.kind === "failed" && (
             <p className="problem" role="alert">

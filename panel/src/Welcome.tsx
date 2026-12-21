@@ -5,8 +5,13 @@ import { type FormEvent, useContext, useState } from "react"
 import { Api } from "./Api.ts"
 import { Panel } from "./Panel.ts"
 
-/** Where a password link lands: its person sets a password and is logged in. */
-export function Welcome({ token }: { readonly token: string }) {
+const wording = {
+  welcome: { title: "Willkommen bei Leporello", lead: "Leg ein Passwort fest, mit dem du dich ab jetzt anmeldest. Es braucht mindestens 12 Zeichen." },
+  reset: { title: "Neues Passwort", lead: "Leg ein neues Passwort fest. Es braucht mindestens 12 Zeichen. Danach bist du überall sonst abgemeldet." },
+} as const
+
+/** Where a password link lands, an admin's invitation or a reset mail's: its person sets a password and is logged in. */
+export function Welcome({ token, kind }: { readonly token: string; readonly kind: keyof typeof wording }) {
   const registry = useContext(RegistryContext)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
@@ -36,8 +41,8 @@ export function Welcome({ token }: { readonly token: string }) {
   return (
     <main className="mat mat-login">
       <form className="card login" onSubmit={submit}>
-        <h1 className="card-t">Willkommen bei Leporello</h1>
-        <p className="card-lead">Leg ein Passwort fest, mit dem du dich ab jetzt anmeldest. Es braucht mindestens 12 Zeichen.</p>
+        <h1 className="card-t">{wording[kind].title}</h1>
+        <p className="card-lead">{wording[kind].lead}</p>
         <label className="fld">
           <span className="fld-l">Neues Passwort</span>
           <input className="in" name="password" type="password" autoComplete="new-password" minLength={12} required />

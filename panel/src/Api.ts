@@ -144,6 +144,13 @@ export const logOut = (csrf: string) => send("POST", "logout", { csrf }).pipe(Ef
 export const setPassword = (body: { readonly token: string; readonly password: string }) =>
   send("POST", "password", { body }).pipe(Effect.flatMap(decode(Session)))
 
+/** Asks for a reset mail. The answer is the same whether an account has the address or not. */
+export const requestReset = (email: string) => send("POST", "password/reset", { body: { email } }).pipe(Effect.flatMap(decode(Schema.Null)), Effect.asVoid)
+
+/** Ends every other session of the account; the answer is this device's fresh one. */
+export const changePassword = (options: { readonly csrf: string; readonly current: string; readonly password: string }) =>
+  send("POST", "password/change", { csrf: options.csrf, body: { current: options.current, password: options.password } }).pipe(Effect.flatMap(decode(Session)))
+
 export const accounts = send("GET", "accounts").pipe(
   Effect.flatMap(decode(Schema.Struct({ accounts: Schema.Array(AccountEntry) }))),
   Effect.map((answer) => answer.accounts),
