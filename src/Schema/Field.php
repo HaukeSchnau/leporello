@@ -16,6 +16,9 @@ use Leporello\Content\Ids;
  */
 abstract class Field
 {
+    /** The problem of a required Field that is empty. */
+    public const string REQUIRED = 'is required';
+
     private ?string $help = null;
     private bool $required = false;
     /** @var list<string> what a builder call got wrong, reported by `check` rather than thrown */
@@ -65,7 +68,7 @@ abstract class Field
     final public function problems(mixed $value, string $path, Site $site): array
     {
         if ($value === null) {
-            return $this->required ? [['field' => $path, 'message' => 'is required']] : [];
+            return $this->required ? [['field' => $path, 'message' => self::REQUIRED]] : [];
         }
 
         return $this->problemsAt($path, $value, $site);
