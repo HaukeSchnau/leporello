@@ -15,6 +15,8 @@ final class Tone
     private array $tokens = [];
     /** @var list<string> */
     private array $mistakes = [];
+    /** @var array{file: string, line: int}|null */
+    private ?array $declaredAt = null;
 
     private function __construct(
         public readonly string $name,
@@ -36,8 +38,20 @@ final class Tone
             }
         }
         $this->tokens = $tokens;
+        $caller = debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 1)[0];
+        $this->declaredAt = isset($caller['file'], $caller['line']) ? ['file' => $caller['file'], 'line' => $caller['line']] : null;
 
         return $this;
+    }
+
+    /**
+     * Where tokens() was called, so the design build can point at the colours it refuses.
+     *
+     * @return array{file: string, line: int}|null
+     */
+    public function declaredAt(): ?array
+    {
+        return $this->declaredAt;
     }
 
     /** @return list<SchemaProblem> */

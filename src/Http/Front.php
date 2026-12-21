@@ -65,6 +65,10 @@ final class Front
             // Before the wake-up below, so a refused tick does nothing.
             return (new Tick($site, $cache))->answer(self::server('REQUEST_METHOD'), self::server('QUERY_STRING'));
         }
+        if (str_starts_with($path, SiteAssets::PREFIX)) {
+            // Before migrating and the wake-up: the bundle belongs to the release, not to Content.
+            return SiteAssets::of($site)->answer($path);
+        }
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (!Migrate::caughtUp($site)) {
             return self::whileMigrating($site, $path);

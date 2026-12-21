@@ -1,0 +1,17 @@
+/* Type, spacing and shape for the whole Site. Colours come from the Tones. */
+@font-face {
+	font-family: "Moewe Sans";
+	src: url("../assets/fonts/moewe-sans.woff2") format("woff2");
+	font-display: swap;
+}
+
+:root {
+	--font-body: "Moewe Sans", system-ui, sans-serif;
+	--space-section: clamp(2.75rem, 8cqi, 5rem);
+	--radius: 16px;
+}
+
+body {
+	margin: 0;
+	font: 400 1rem / 1.55 var(--font-body);
+}

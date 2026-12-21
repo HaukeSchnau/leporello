@@ -168,6 +168,11 @@ final class Site
         return self::named($this->embeds, $name) !== null;
     }
 
+    public function tone(string $name): Tone
+    {
+        return self::named($this->tones, $name) ?? throw new SchemaError("The Site declares no Tone $name.");
+    }
+
     public function hasTone(string $name): bool
     {
         return self::named($this->tones, $name) !== null;

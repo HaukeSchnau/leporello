@@ -13,6 +13,7 @@ use Leporello\Changes\Migrations;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Design\Design;
 use Leporello\Mcp\Markdown;
 use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
@@ -38,7 +39,8 @@ final class Cli
     private const string USAGE = <<<'TXT'
         Usage: leporello <command>
 
-          build          write the Schema dump, the typed template classes and the PHPStan config to build/
+          build          write the Schema dump, the typed template classes, the PHPStan config and the
+                         Site's CSS to build/, after checking the design
           check          build, then report every problem in the Site
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
@@ -106,7 +108,8 @@ final class Cli
     }
 
     /**
-     * Writes the dump and everything built from it, or nothing when the Schema has problems.
+     * Writes the dump, everything built from it and the Site's CSS, or nothing when the Schema or
+     * the design has problems.
      *
      * @return array{int, array<string, mixed>}
      */
@@ -119,21 +122,66 @@ final class Cli
 
             return [1, ['error' => "The Schema has $count", 'problems' => $problems]];
         }
-        $dump = Json::encode($schema->toDump());
-        $build = "$site->code/build";
-        if (!is_dir($build) && !mkdir($build) && !is_dir($build)) {
-            throw new \RuntimeException('Could not create build/.');
-        }
-        $files = [
-            'schema' => ['schema.json', $dump],
-            'classes' => ['classes.php', TemplateClasses::php((array) json_decode($dump, true))],
-            'phpstan' => ['phpstan.neon', TemplateAnalysis::CONFIG],
-        ];
-        foreach ($files as [$name, $bytes]) {
-            file_put_contents("$build/$name", $bytes);
-        }
+        [$files, $design] = self::built($site, $schema);
+        if ($design->problems !== []) {
+            $count = count($design->problems) === 1 ? '1 problem' : count($design->problems) . ' problems';
 
-        return [0, array_map(static fn (array $file): string => "build/$file[0]", $files)];
+            return [1, ['error' => "The design has $count.", 'problems' => $design->problems]];
+        }
+        self::write($site, $files + $design->files);
+
+        return [0, [
+            'schema' => 'build/schema.json',
+            'classes' => 'build/classes.php',
+            'phpstan' => 'build/phpstan.neon',
+            'tokens' => 'build/tokens.css',
+            'css' => "build/$design->bundle",
+            'stylesheet' => 'build/stylesheet.html',
+        ]];
+    }
+
+    /**
+     * What `build` writes from a Schema without problems: the files built from the dump, and the design.
+     *
+     * @return array{array<string, string>, Design}
+     */
+    private static function built(SiteFiles $site, Site $schema): array
+    {
+        $dump = Json::encode($schema->toDump());
+        $decoded = (array) json_decode($dump, true);
+
+        return [
+            [
+                'schema.json' => $dump,
+                'classes.php' => TemplateClasses::php($decoded),
+                'phpstan.neon' => TemplateAnalysis::CONFIG,
+            ],
+            Design::of($site->code, $schema, $decoded),
+        ];
+    }
+
+    /**
+     * Writes each file under `build/`, and removes what an earlier build left in `build/assets/`,
+     * so it holds exactly the files the bundle names.
+     *
+     * @param array<string, string> $files bytes by path under `build/`
+     */
+    private static function write(SiteFiles $site, array $files): void
+    {
+        $build = "$site->code/build";
+        foreach ([$build, "$build/assets"] as $folder) {
+            if (!is_dir($folder) && !mkdir($folder) && !is_dir($folder)) {
+                throw new \RuntimeException("Could not create $folder/.");
+            }
+        }
+        foreach ($files as $path => $bytes) {
+            file_put_contents("$build/$path", $bytes);
+        }
+        foreach (array_diff(scandir("$build/assets") ?: [], ['.', '..']) as $old) {
+            if (!isset($files["assets/$old"])) {
+                unlink("$build/assets/$old");
+            }
+        }
     }
 
     /**
@@ -150,7 +198,9 @@ final class Cli
         if ($problems['schema'] !== []) {
             return [1, $problems];
         }
-        self::build($site);
+        // The templates' classes even when the design has problems, which only `build` reports.
+        [$files, $design] = self::built($site, $schema);
+        self::write($site, $files + ($design->problems === [] ? $design->files : []));
         [$content, $stale] = (new Check($site->content, $schema, Library::of($site)))();
         [$media, $mediaStale] = Library::of($site)->check($schema);
         $problems += [
