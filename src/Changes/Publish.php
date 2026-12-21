@@ -73,7 +73,7 @@ final readonly class Publish
     /** The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has an HTML cache. */
     public static function of(SiteFiles $site, Site $schema): self
     {
-        return new self($site->content, $schema, SiteLock::configured("$site->content/.changes"), HtmlCache::of($site));
+        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site));
     }
 
     /**

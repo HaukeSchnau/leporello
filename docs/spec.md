@@ -453,7 +453,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 
 **What applies a due Change set**, in priority order (fu-23137d5b):
 
-1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the `%{TIME}` line is left out.
+1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the wake-up's `%{TIME}` line is left out. The doctor check's fixed probe line (`%{TIME} <20000101000000` to `cache/.time-probe`) always stays.
 2. **A due check on every PHP request** (panel, form post, cache miss). It compares a stored wake-up time with the clock. It is the only trigger on nginx.
 3. **Optional:** a ping at the wake-up time from a host cron URL, `GET /_leporello/tick`. It runs only the due check and answers `{"published": n}`. It runs at most once per 10 seconds for the whole Site, and other calls get 429. Page slugs can't contain an underscore, so the path needs no reservation. Later the Fleet takes this over.
 4. **Static CDN Exports:** CI or the Fleet runs a fresh Export at the wake-up time.
@@ -704,6 +704,8 @@ From fu-22d1e983 and the MCP design doc.
 - **The tool names are stable across every Site.** Six tools are 7.3 KB of definitions, against 43.6 KB for 30 typed tools on the Backstube Möwe Schema.
 - **The tool list varies only by the token's publish switch.** A propose-only token that calls `publish_proposal` gets `-32602` "Unknown tool".
 - **`propose_change` takes `note`, `changes` (1 to 50), and optional `publishAt` and `revertAt`.** Each change is one of five operations: `set` (page, field, lang, value), `add_section` (page, field, type, variant, tone, fields, after), `remove_section`, `move_section` (section, after) and `create_page` (template, path, fields, translations). Templates and Section types appear as enums.
+- **How operations read:** `after` takes a Section ID, `$start` or `$end` (`add_section` defaults to `$end`; `move_section` requires it). `field` may be left out when the Page has one sections Field. A Page made by `create_page` is `listed`. A `set` whose value is already live is dropped, and a call left with nothing is an error. Removing a Section or a list item removes its Translations in the same set. Translation hashes are stamped against the German the Proposal publishes, so German and English set together leave the English current.
+- **A Proposal is a pending Change set** `{id, status: "proposed", format, author: "mcp:tk_…", createdAt, publishAt?, revertAt?, note, changes}`, checked by the same rules Publish runs. The result shows each change with its label and rich text as Markdown.
 - **The server turns operations into Field changes** and stamps `before`, source hashes and IDs. The Assistant never sends them.
 - **A list inside a Section is set as one value,** keeping item IDs.
 - **Every value is validated against the Schema.** Problems come back as one `isError` result listing every problem with its path, and nothing is written. Example:
@@ -794,6 +796,14 @@ Live host facts were never probed (fu-4907a2b7 was dropped). Leporello checks th
 - The `Authorization` header reaches PHP behind Apache with PHP-FPM; otherwise use `X-Api-Key`.
 - Outbound HTTPS works, for the OAuth metadata fetch.
 - PDF text extraction succeeded, or which PDFs fell back to title and caption.
+
+How it runs:
+
+- **Admin-only panel routes,** no CLI command, because the command-line PHP on a shared host often has other limits and extensions than the web's. `POST /panel/api/doctor` runs it (session and CSRF), and `GET /panel/api/doctor` returns the last report, or 404 before the first run.
+- **The report** is `storage/doctor/report.json`: `{checkedAt, lock: "flock"|"mkdir", checks}`. Each check has `ok` (true, false, or null when it can't tell, such as a host where PHP can't reach itself) and a German `message` when it isn't ok.
+- **The lock mode is chosen here and saved in the report.** `SiteLock::of()` reads it for web and CLI alike; until the first run the Site uses `flock`. A switch to `mkdir` is permanent, because a later probe may have landed on the same web node.
+- **Probes** that need a second, concurrent request go to the server's own address under `/_leporello/doctor/{flock,time,authorization}` and answer only to a one-time key that lives at most 60 seconds. They run before anything takes the Site lock.
+- **Outbound HTTPS** is probed against one fixed URL, `https://claude.ai/`, with certificate verification; nothing from a request or Content can change it.
 
 ### Security baseline
 

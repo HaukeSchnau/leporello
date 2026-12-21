@@ -61,6 +61,17 @@ trait FixtureSite
         return [proc_close($process), $stdout, $stderr];
     }
 
+    /**
+     * Records the Site lock's mode as the doctor check does on a host where `flock` excludes or not.
+     *
+     * @param 'flock'|'mkdir' $mode
+     */
+    private function chooseLock(string $mode): void
+    {
+        @mkdir("$this->site/storage/doctor", 0777, true);
+        file_put_contents("$this->site/storage/doctor/report.json", json_encode(['lock' => $mode], JSON_THROW_ON_ERROR) . "\n");
+    }
+
     /** @return array<mixed> */
     private static function decode(string $json): array
     {

@@ -1,15 +1,30 @@
 import * as Schema from "effect/Schema"
 import type { Dump } from "./Dump.ts"
 
-// A Field path names one value on the open Page: `title` is a Field, and `ablauf/it_…/zeit` a Field
-// inside the item of the list `ablauf` whose ID is `it_…`. Items are named by ID, never by position.
-// A Change set holds a list as one value, so the Draft keys values by the path's first segment.
+// A Field path names one value on the open Page: `title` is a Field, `ablauf/it_…/zeit` a Field
+// inside the item of the list `ablauf` whose ID is `it_…`, and `text/em_…/text` a Field of the
+// Embed `em_…` in the rich text `text`. Items and Embeds are named by ID, never by position.
+// A Change set holds a list or a rich text as one value, so the Draft keys values by the path's
+// first segment.
 
 const Item = Schema.Struct({ id: Schema.String, fields: Schema.Record(Schema.String, Schema.Unknown) })
 /** A list item as Content stores it. */
 export interface Item extends Schema.Schema.Type<typeof Item> {}
 
 const isItem = Schema.is(Item)
+
+const EmbedNode = Schema.Struct({
+  type: Schema.Literal("embed"),
+  attrs: Schema.Struct({ id: Schema.String, type: Schema.String, fields: Schema.Record(Schema.String, Schema.Unknown) }),
+})
+/** An Embed as rich text stores it: a node between the document's blocks. */
+export interface EmbedNode extends Schema.Schema.Type<typeof EmbedNode> {}
+
+export const isEmbedNode = Schema.is(EmbedNode)
+const isDoc = Schema.is(Schema.Struct({ type: Schema.Literal("doc"), content: Schema.Array(Schema.Unknown) }))
+
+/** The Embeds of a rich text value, in document order. */
+export const embeds = (value: unknown): ReadonlyArray<EmbedNode> => (isDoc(value) ? value.content.filter(isEmbedNode) : [])
 
 /** The items of a list's value; an empty list is stored as null. */
 export const items = (value: unknown): ReadonlyArray<Item> => (Array.isArray(value) ? value.filter(isItem) : [])
@@ -28,8 +43,8 @@ const descend = (path: string): { readonly id: string; readonly rest: string } |
 export const read = (value: unknown, path: string): unknown => {
   const step = descend(path)
   if (step === undefined) return value ?? null
-  const item = items(value).find((candidate) => candidate.id === step.id)
-  return item === undefined ? null : read(item.fields[field(step.rest)], step.rest)
+  const fields = isDoc(value) ? embeds(value).find((node) => node.attrs.id === step.id)?.attrs.fields : items(value).find((candidate) => candidate.id === step.id)?.fields
+  return fields === undefined ? null : read(fields[field(step.rest)], step.rest)
 }
 
 /** The value of `path`'s Field with `next` at `path`. */
@@ -37,7 +52,10 @@ export const write = (value: unknown, path: string, next: unknown): unknown => {
   const step = descend(path)
   if (step === undefined) return next
   const name = field(step.rest)
-  return items(value).map((item) => (item.id === step.id ? { ...item, fields: { ...item.fields, [name]: write(item.fields[name], step.rest, next) } } : item))
+  const set = (fields: Readonly<Record<string, unknown>>) => ({ ...fields, [name]: write(fields[name], step.rest, next) })
+  if (isDoc(value))
+    return { ...value, content: value.content.map((node) => (isEmbedNode(node) && node.attrs.id === step.id ? { ...node, attrs: { ...node.attrs, fields: set(node.attrs.fields) } } : node)) }
+  return items(value).map((item) => (item.id === step.id ? { ...item, fields: set(item.fields) } : item))
 }
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
@@ -54,6 +72,12 @@ export const ulid = (now: number = Date.now()): string => {
 export const newItem = (list: Dump.ListField): Item => ({
   id: `it_${ulid()}`,
   fields: Object.fromEntries(list.fields.map((sub) => [sub.name, null])),
+})
+
+/** A new Embed of the type `name`, with every Field empty. */
+export const newEmbed = (name: string, embed: Dump.Embed): EmbedNode => ({
+  type: "embed",
+  attrs: { id: `em_${ulid()}`, type: name, fields: Object.fromEntries(embed.fields.map((sub) => [sub.name, null])) },
 })
 
 /** A list's value after `change`; a list left empty is stored as null. */
