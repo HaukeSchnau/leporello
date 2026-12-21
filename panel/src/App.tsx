@@ -8,6 +8,8 @@ import { Editor } from "./Editor.ts"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { Login } from "./Login.tsx"
+import { NewPage } from "./NewPage.tsx"
+import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
 import { Welcome } from "./Welcome.tsx"
@@ -34,6 +36,7 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
   // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
   const admin = props.session.account.role === "admin"
   const accounts = admin && props.route.kind === "accounts"
+  const creating = props.route.kind === "new"
   const password = props.route.kind === "password"
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
@@ -44,6 +47,10 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
         dump: props.dump,
         onUnauthorized: () => Panel.signedOut(registry),
         onPublished: () => void Panel.refreshPages(registry),
+        onGone: (notice) => {
+          window.location.hash = "#/"
+          registry.set(Editor.noticeAtom, notice)
+        },
       }),
     [registry, props.session.csrf, props.dump],
   )
@@ -67,7 +74,7 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
   const title = props.pages.find((summary) => summary.id === page)?.title ?? null
 
   return (
-    <div className="panel" data-page={page === null && !accounts && !password ? "none" : "open"}>
+    <div className="panel" data-page={page === null && !accounts && !creating && !password ? "none" : "open"}>
       <header className="bar">
         <a className="bar-site" href="#/">
           <Mark />
@@ -80,13 +87,24 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
         <nav className="rail" aria-label="Seiten">
           <h2 className="rail-h">Seiten</h2>
           <ul>
-            {props.pages.map((summary) => (
+            {PageTree.entries(props.pages).map(({ page: summary, depth }) => (
               <li key={summary.id}>
-                <a className="ri" href={`#/seiten/${summary.id}`} aria-current={summary.id === page ? "page" : undefined}>
+                <a
+                  className="ri"
+                  href={`#/seiten/${summary.id}`}
+                  aria-current={summary.id === page ? "page" : undefined}
+                  style={depth === 0 ? undefined : { paddingInlineStart: `${16 + depth * 14}px` }}
+                >
                   {summary.title ?? summary.path}
+                  {summary.created === true && <span className="ri-new"> · neu</span>}
                 </a>
               </li>
             ))}
+            <li>
+              <a className="ri ri-add" href="#/seiten/neu" aria-current={creating ? "page" : undefined}>
+                + Neue Seite
+              </a>
+            </li>
           </ul>
           {admin && (
             <>
@@ -110,15 +128,16 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
         <main className="mat">
           <Notice />
           {accounts && <Accounts session={props.session} />}
+          {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
           {password && <ChangePassword session={props.session} />}
-          {open.kind === "none" && !accounts && !password && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
+          {open.kind === "none" && !accounts && !creating && !password && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && <p className="mat-empty" aria-busy="true">Die Seite wird geladen …</p>}
           {open.kind === "failed" && (
             <p className="problem" role="alert">
               <span className="problem-mk" aria-hidden="true">!</span> {open.message}
             </p>
           )}
-          {open.kind === "editing" && <Formular key={open.page} editing={open} controller={controller} title={title} />}
+          {open.kind === "editing" && <Formular key={open.page} editing={open} controller={controller} title={title} pages={props.pages} />}
         </main>
       </div>
     </div>
@@ -133,8 +152,18 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
   const saving = useAtomValue(Editor.savingAtom)
   const canUndo = useAtomValue(Editor.canUndoAtom)
   const hasProblems = useAtomValue(Editor.hasProblemsAtom)
+  const pageChange = useAtomValue(Editor.pageChangeAtom)
   const state = count > 0 ? "edit" : published ? "pub" : "clean"
-  const label = count > 0 ? `${plural(count)}, nicht veröffentlicht` : published ? "Veröffentlicht. Die Seite ist online." : "Alles ist veröffentlicht"
+  const label =
+    pageChange === "create"
+      ? "Neue Seite, nicht veröffentlicht"
+      : pageChange === "delete"
+        ? "Wird beim Veröffentlichen gelöscht"
+        : count > 0
+          ? `${plural(count)}, nicht veröffentlicht`
+          : published
+            ? "Veröffentlicht. Die Seite ist online."
+            : "Alles ist veröffentlicht"
 
   return (
     <>

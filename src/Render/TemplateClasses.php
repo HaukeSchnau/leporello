@@ -31,6 +31,9 @@ final class TemplateClasses
         'toggle' => 'bool',
     ];
 
+    /** The enum of the Site's Tones. */
+    public const string TONE = 'Site\\Tone';
+
     /** @var array<string, string> class or enum name => its code */
     private array $code = [];
 
@@ -44,7 +47,7 @@ final class TemplateClasses
         $classes = new self();
         $classes->enum('Tone', array_map(static fn (mixed $tone): string => self::string(self::map($tone)['label']), self::map($dump['tones'])));
         foreach (self::map($dump['sectionTypes']) as $name => $type) {
-            $classes->section($name, self::map($type));
+            $classes->sectionType($name, self::map($type));
         }
         foreach (self::map($dump['embeds']) as $name => $embed) {
             $class = self::studly($name) . 'Embed';
@@ -81,6 +84,36 @@ final class TemplateClasses
         return self::built('Site\\' . self::studly($name) . 'Embed', EmbedView::class, "the Embed $name");
     }
 
+    /** @return class-string<SectionView> the class of a Section of the type $name */
+    public static function section(string $name): string
+    {
+        return self::built('Site\\' . self::studly($name) . 'Section', SectionView::class, "the Section type $name");
+    }
+
+    /**
+     * @param string $owner the class of the Page, Section, list item or Embed that holds the list
+     * @return class-string<ItemView> the class of an item of its list Field $field
+     */
+    public static function item(string $owner, string $field): string
+    {
+        return self::built($owner . ucfirst($field) . 'Item', ItemView::class, "the list $field on $owner");
+    }
+
+    /**
+     * @param string $owner the class of the Page, Section, list item or Embed that holds the select
+     * @return class-string<\BackedEnum> the enum of its select Field $field
+     */
+    public static function option(string $owner, string $field): string
+    {
+        return self::enumClass($owner . ucfirst($field) . 'Option');
+    }
+
+    /** @return class-string<\BackedEnum> */
+    public static function enumClass(string $name): string
+    {
+        return is_subclass_of($name, \BackedEnum::class) ? $name : throw new ContentError("build/classes.php has no enum $name: run leporello build.");
+    }
+
     /**
      * @template T of object
      * @param class-string<T> $base
@@ -92,12 +125,12 @@ final class TemplateClasses
     }
 
     /** @param array<mixed> $type */
-    private function section(string $name, array $type): void
+    private function sectionType(string $name, array $type): void
     {
         $class = self::studly($name) . 'Section';
         $this->enum("{$class}Variant", array_map(self::string(...), self::map($type['variants'])));
         $tones = implode('|', array_map(static fn (mixed $tone): string => 'Tone::' . self::studly(self::string($tone)), self::list($type['tones'])));
-        $this->record($class, Unrendered::class, ['string $id', "{$class}Variant \$variant", "$tones \$tone", ...$this->properties($class, $type['fields'])]);
+        $this->record($class, SectionView::class, ['string $id', "{$class}Variant \$variant", "$tones \$tone", ...$this->properties($class, $type['fields'])]);
     }
 
     /**
@@ -126,7 +159,7 @@ final class TemplateClasses
                 }
                 $this->enum("{$nested}Option", $options);
             } elseif ($fieldType === 'list') {
-                $this->record("{$nested}Item", Unrendered::class, ['string $id', ...$this->properties("{$nested}Item", $field['fields'])]);
+                $this->record("{$nested}Item", ItemView::class, ['string $id', ...$this->properties("{$nested}Item", $field['fields'])]);
             }
             $properties[] = "$type \$$name";
         }

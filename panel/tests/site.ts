@@ -24,6 +24,10 @@ export const ARTIKEL = "pg_01JFQ9NEWS0000000000000000"
 const MAILBOX_USER = "website@backstube-moewe.test"
 const MAILBOX_PASSWORD = "Postfach-Passwort 1"
 
+/** Claude's Client ID Metadata Document, as the #68 spike measured it. */
+export const CLAUDE = "https://claude.ai/oauth/mcp-oauth-client-metadata"
+export const CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+
 export interface Mail {
   readonly to: ReadonlyArray<string>
   /** The text, decoded from quoted-printable. */
@@ -185,14 +189,49 @@ const serve = async (root: string, env: Record<string, string>): Promise<{ serve
   throw new Error("The PHP server did not start")
 }
 
-export const test = base.extend<{ site: Site }>({
-  site: async ({}, use) => {
+/**
+ * A stand-in for the hosts of OAuth client documents, since tests have no network, as seam 2's
+ * ClientMetadataHosts starts it. It serves Claude's document, and the Site sends every outbound
+ * connection to it and trusts its certificate.
+ */
+const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: Record<string, string> }> => {
+  const folder = `${root}.metadata-hosts`
+  await mkdir(folder)
+  await writeFile(
+    join(folder, "documents.json"),
+    JSON.stringify({
+      [CLAUDE]: {
+        client_id: CLAUDE,
+        client_name: "Claude",
+        client_uri: "https://claude.ai",
+        redirect_uris: [CLAUDE_CALLBACK],
+        grant_types: ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:jwt-bearer"],
+        response_types: ["code"],
+        token_endpoint_auth_method: "none",
+      },
+    }),
+  )
+  const address = `127.0.0.1:${await freePort()}`
+  const hosts = spawn(php, [join(repo, "tests/fixtures/hosts/client-metadata-server.php"), address, folder], { stdio: "ignore" })
+  const deadline = Date.now() + 10_000
+  while (await access(join(folder, "cert.pem")).then(() => false, () => true)) {
+    if (Date.now() > deadline) throw new Error("The metadata hosts did not start")
+    await new Promise((done) => setTimeout(done, 50))
+  }
+  return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: address, LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
+}
+
+export const test = base.extend<{ outbound: boolean; site: Site }>({
+  /** Whether the Site may fetch OAuth client documents, from the stand-in. */
+  outbound: [false, { option: true }],
+  site: async ({ outbound }, use) => {
     const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
     const root = join(scratch, "site")
     const mailbox = join(scratch, "mailbox")
     const smtp = await startMailbox(mailbox)
     await layOut(root, smtp.port)
-    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem") })
+    const metadata = outbound ? await metadataHosts(root) : null
+    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env })
     try {
       await use({
         url: `http://localhost:${port}`,
@@ -209,6 +248,7 @@ export const test = base.extend<{ site: Site }>({
     } finally {
       server.kill()
       smtp.server.kill()
+      metadata?.hosts.kill()
       await rm(scratch, { recursive: true, force: true })
     }
   },

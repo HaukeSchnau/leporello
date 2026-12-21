@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Backup\Pull;
 use Leporello\Changes\Adopt;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Drift;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Migrate;
 use Leporello\Changes\Migrations;
+use Leporello\Changes\Prune;
 use Leporello\Changes\Publish;
+use Leporello\Changes\Redact;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Design\Design;
 use Leporello\Mail\MailError;
 use Leporello\Mail\Mailer;
 use Leporello\Mcp\Markdown;
@@ -28,6 +32,7 @@ use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
+use Leporello\Users\SnapshotTokens;
 
 /** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
 final class Cli
@@ -40,14 +45,20 @@ final class Cli
     private const string USAGE = <<<'TXT'
         Usage: leporello <command>
 
-          build          write the Schema dump, the typed template classes and the PHPStan config to build/
-          check          build, then report every problem in the Site
+          build          write the Schema dump, the typed template classes, the PHPStan config and the
+                         Site's CSS to build/, after checking the design
+          check          build, then report every problem in the Site and render every Page
           schema:diff    what changing the Schema since the last build does to Content; writes nothing
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
           adopt          record hand edits to page.json as a Change set by sync
           migrate [<format>]
                          bring Content to the format this release needs, or up or down to <format>
+          prune <seq>    delete the Change log's oldest whole buckets up to <seq>, never the newest,
+                         and the media bytes that only they name
+          redact <id> <field> <reason>
+                         erase every old value of a Page's or media file's Field from the Change log,
+                         or with $file a media file's old bytes, and record that it ran
           media:import <file>
                          add a file to the media library
           media:replace <md_id> <file>
@@ -58,6 +69,14 @@ final class Cli
                          where each media file is used, read again from every Page with --rebuild
           richtext:from-markdown <file>
                          the rich text document a Markdown file holds, as get_page writes it
+          snapshot-token:create <name>
+                         mint a token for the snapshot endpoint, shown once
+          snapshot-token:list
+                         every snapshot token, with when it was last used
+          snapshot-token:revoke <sn_id>
+                         revoke a snapshot token for good
+          pull <url>     replace this repository's Content and media records with the Site's at <url>;
+                         reads LEPORELLO_SNAPSHOT_TOKEN
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -85,6 +104,12 @@ final class Cli
                 $arguments === ['migrate'] => self::migrate($site, null),
                 count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
                 $arguments === ['smtp:password'] => self::storeSmtpPassword($site),
+                count($arguments) === 4 && $arguments[0] === 'redact' => self::redact($site, ...array_slice($arguments, 1)),
+                count($arguments) === 2 && $arguments[0] === 'prune' && ctype_digit($arguments[1]) => [0, (new Prune($site, Publish::of($site, $site->schema())))((int) $arguments[1])],
+                count($arguments) === 2 && $arguments[0] === 'snapshot-token:create' => self::createSnapshotToken($site, $arguments[1]),
+                $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
+                count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
@@ -112,7 +137,8 @@ final class Cli
     }
 
     /**
-     * Writes the dump and everything built from it, or nothing when the Schema has problems.
+     * Writes the dump, everything built from it and the Site's CSS, or nothing when the Schema or
+     * the design has problems.
      *
      * @return array{int, array<string, mixed>}
      */
@@ -125,21 +151,66 @@ final class Cli
 
             return [1, ['error' => "The Schema has $count", 'problems' => $problems]];
         }
-        $dump = Json::encode($schema->toDump());
-        $build = "$site->code/build";
-        if (!is_dir($build) && !mkdir($build) && !is_dir($build)) {
-            throw new \RuntimeException('Could not create build/.');
-        }
-        $files = [
-            'schema' => ['schema.json', $dump],
-            'classes' => ['classes.php', TemplateClasses::php((array) json_decode($dump, true))],
-            'phpstan' => ['phpstan.neon', TemplateAnalysis::CONFIG],
-        ];
-        foreach ($files as [$name, $bytes]) {
-            file_put_contents("$build/$name", $bytes);
-        }
+        [$files, $design] = self::built($site, $schema);
+        if ($design->problems !== []) {
+            $count = count($design->problems) === 1 ? '1 problem' : count($design->problems) . ' problems';
 
-        return [0, array_map(static fn (array $file): string => "build/$file[0]", $files)];
+            return [1, ['error' => "The design has $count.", 'problems' => $design->problems]];
+        }
+        self::write($site, $files + $design->files);
+
+        return [0, [
+            'schema' => 'build/schema.json',
+            'classes' => 'build/classes.php',
+            'phpstan' => 'build/phpstan.neon',
+            'tokens' => 'build/tokens.css',
+            'css' => "build/$design->bundle",
+            'stylesheet' => 'build/stylesheet.html',
+        ]];
+    }
+
+    /**
+     * What `build` writes from a Schema without problems: the files built from the dump, and the design.
+     *
+     * @return array{array<string, string>, Design}
+     */
+    private static function built(SiteFiles $site, Site $schema): array
+    {
+        $dump = Json::encode($schema->toDump());
+        $decoded = (array) json_decode($dump, true);
+
+        return [
+            [
+                'schema.json' => $dump,
+                'classes.php' => TemplateClasses::php($decoded),
+                'phpstan.neon' => TemplateAnalysis::CONFIG,
+            ],
+            Design::of($site->code, $schema, $decoded),
+        ];
+    }
+
+    /**
+     * Writes each file under `build/`, and removes what an earlier build left in `build/assets/`,
+     * so it holds exactly the files the bundle names.
+     *
+     * @param array<string, string> $files bytes by path under `build/`
+     */
+    private static function write(SiteFiles $site, array $files): void
+    {
+        $build = "$site->code/build";
+        foreach ([$build, "$build/assets"] as $folder) {
+            if (!is_dir($folder) && !mkdir($folder) && !is_dir($folder)) {
+                throw new \RuntimeException("Could not create $folder/.");
+            }
+        }
+        foreach ($files as $path => $bytes) {
+            file_put_contents("$build/$path", $bytes);
+        }
+        foreach (array_diff(scandir("$build/assets") ?: [], ['.', '..']) as $old) {
+            if (!isset($files["assets/$old"])) {
+                unlink("$build/assets/$old");
+            }
+        }
     }
 
     /**
@@ -156,7 +227,9 @@ final class Cli
         if ($problems['config'] !== [] || $problems['schema'] !== []) {
             return [1, $problems];
         }
-        self::build($site);
+        // The templates' classes even when the design has problems, which only `build` reports.
+        [$files, $design] = self::built($site, $schema);
+        self::write($site, $files + ($design->problems === [] ? $design->files : []));
         [$content, $stale] = (new Check($site->content, $schema, Library::of($site)))();
         [$media, $mediaStale] = Library::of($site)->check($schema);
         $problems += [
@@ -173,6 +246,7 @@ final class Cli
                 throw $e;
             }
         }
+        $problems['render'] = Check::render($site);
         $problems['clockReads'] = ClockReads::in($site->code);
         $problems['pending'] = array_map(
             static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,
@@ -250,6 +324,32 @@ final class Cli
         return [0, ['stored' => Mailer::storePassword($site, $password)]];
     }
 
+    /**
+     * Whoever runs the CLI on a Site's files is its agency, so the CLI mints snapshot tokens without an account.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function createSnapshotToken(SiteFiles $site, string $name): array
+    {
+        if (trim($name) === '' || mb_strlen($name) > 80) {
+            throw new UsageError('A snapshot token needs a name of up to 80 characters.');
+        }
+        [$secret, $token] = SnapshotTokens::of($site)->create(trim($name));
+
+        return [0, ['token' => $token->toJson(null), 'secret' => $secret]];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function revokeSnapshotToken(SiteFiles $site, string $id): array
+    {
+        if (!Ids::isSnapshotToken($id)) {
+            throw new UsageError("$id is not a snapshot token ID.");
+        }
+        $token = SnapshotTokens::of($site)->revoke($id);
+
+        return $token === null ? [1, ['error' => "No snapshot token has the ID $id."]] : [0, ['token' => $token]];
+    }
+
     /** @return array{int, array<string, mixed>} */
     private static function fromMarkdown(string $file): array
     {
@@ -275,6 +375,14 @@ final class Cli
         $schema = $site->schema();
 
         return [0, (new Migrate($site->content, Publish::of($site, $schema), Migrations::shipped()))($target)];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function redact(SiteFiles $site, string $record, string $field, string $reason): array
+    {
+        $schema = $site->schema();
+
+        return [0, (new Redact($site, $schema->sourceLanguage(), Publish::of($site, $schema), $record, $field))($reason)];
     }
 
     /** @return array{int, array<string, mixed>} */

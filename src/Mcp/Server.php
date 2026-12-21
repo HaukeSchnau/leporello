@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Mcp;
 
+use Leporello\Http\OAuth;
 use Leporello\Http\Request;
 use Leporello\Json;
 use Leporello\SiteFiles;
@@ -17,8 +18,8 @@ use Leporello\Users\AssistantTokens;
  * versions, statelessly, because today's clients still open with it.
  *
  * Every request needs an Assistant token in `Authorization: Bearer` or, where a host drops that
- * header, in `X-Api-Key`. OAuth (#68) will issue the same tokens, so it adds a way to get one, not
- * another way to check one.
+ * header, in `X-Api-Key`. OAuth issues the same tokens, so it adds a way to get one, not another way
+ * to check one.
  */
 final readonly class Server
 {
@@ -50,12 +51,12 @@ final readonly class Server
         }
 
         $tokens = AssistantTokens::of($this->site);
-        [$presented, $secret] = self::credential($request);
+        [$presented, $secret] = $request->credential();
         $token = $tokens->find($secret);
         // A disabled account's tokens stop with it, and work again once an admin enables it.
         if ($token === null || Accounts::of($this->site)->find($token->accountId) === null) {
             return self::error(401, null, -32600, 'This needs a valid Assistant token in the Authorization header.', [
-                'WWW-Authenticate' => self::challenge(invalid: $presented),
+                'WWW-Authenticate' => self::challenge($request, invalid: $presented),
             ]);
         }
         $wait = $tokens->admit($token);
@@ -188,25 +189,14 @@ final readonly class Server
         return array_map(static fn (string $host): string => "https://$host", $this->site->config()->hosts);
     }
 
-    /** @return array{bool, string} whether the request presented any credential, and the token it presented */
-    private static function credential(Request $request): array
-    {
-        $authorization = $request->header('Authorization');
-        if ($authorization !== '') {
-            return [true, preg_match('/\ABearer +(\S+)\z/i', $authorization, $match) === 1 ? $match[1] : ''];
-        }
-        $key = $request->header('X-Api-Key');
-
-        return [$key !== '', $key];
-    }
-
     /**
-     * RFC 6750's challenge. OAuth (#68) adds `resource_metadata="…"` here, as RFC 9728 has it, so
-     * clients find the authorization server.
+     * RFC 6750's challenge, with RFC 9728's `resource_metadata`, so an OAuth client finds the
+     * authorization server, and the scope a new connection asks for.
      */
-    private static function challenge(bool $invalid): string
+    private static function challenge(Request $request, bool $invalid): string
     {
-        return 'Bearer realm="leporello"' . ($invalid ? ', error="invalid_token"' : '');
+        return 'Bearer realm="leporello"' . ($invalid ? ', error="invalid_token"' : '')
+            . ', resource_metadata="' . $request->origin() . OAuth::RESOURCE_METADATA . self::PATH . '", scope="propose"';
     }
 
     /** A header value that may come Base64-wrapped as `=?base64?…?=`, as `Mcp-Name` may. */

@@ -39,6 +39,7 @@ trait Webspace
         mkdir("$release/vendor", 0777, true);
         rename("$this->site/site", "$release/site");
         rename("$this->site/build", "$release/build");
+        rename("$this->site/assets", "$release/assets");
         copy(dirname(__DIR__) . '/webspace/bootstrap.php', "$release/bootstrap.php");
         // The release's own vendor/ stands in for the one a Deploy uploads.
         file_put_contents("$release/vendor/autoload.php", sprintf("<?php\n\nreturn require %s;\n", var_export(dirname(__DIR__) . '/vendor/autoload.php', true)));

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
+use Leporello\Content\Page;
 use Leporello\ContentError;
 use Leporello\Media\Library;
 use Leporello\SiteFiles;
@@ -28,15 +29,51 @@ final readonly class Renderer
             return null;
         }
         [$page, $lang, $urls] = $found;
-        $translation = $lang === $this->site->schema()->sourceLanguage() ? null : $lang;
 
-        $dump = $this->site->schema()->toDump();
-        $templates = (array) ($dump['templates'] ?? []);
-        $values = new Values(
-            new Links($tree, $lang, Library::of($this->site)),
-            array_map(self::fieldTypes(...), (array) ($dump['embeds'] ?? [])),
-            "{$this->site->code}/site/embeds",
-        );
+        return $this->page($tree, $this->dump(), $page, $lang, $urls, $dates ?? $this->dates());
+    }
+
+    /**
+     * Renders every Page, drafts included, in every language it exists in, and returns what failed:
+     * `check`'s smoke test.
+     *
+     * @return list<array{string, Page, string, \Throwable}> the Page's path in `content/`, the Page, the language and what it threw
+     */
+    public function failures(): array
+    {
+        $tree = UrlTree::of($this->site);
+        $dump = $this->dump();
+        $failures = [];
+        foreach ($tree->pages() as $at => [$page, $urls]) {
+            foreach (array_keys($urls) as $lang) {
+                try {
+                    $this->page($tree, $dump, $page, $lang, $urls, $this->dates());
+                } catch (\Throwable $e) {
+                    $failures[] = [$at, $page, $lang, $e];
+                }
+            }
+        }
+
+        return $failures;
+    }
+
+    /**
+     * The Page in $lang through its Template, then through `site/layout.php`, which gets the
+     * Template's HTML as `$body` and the design build's `<link>` as `$stylesheet`.
+     *
+     * @param array<mixed> $dump the Schema dump, decoded to arrays
+     * @param array<string, string> $urls the Page's URL in each language it exists in
+     */
+    private function page(UrlTree $tree, array $dump, Page $page, string $lang, array $urls, Dates $dates): string
+    {
+        $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
+        $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
+        $template = $this->template($page->template, $templates);
+        $layout = "{$this->site->code}/site/layout.php";
+        if (!is_file($layout)) {
+            throw new ContentError('The Site has no site/layout.php.');
+        }
+        $values = new Values(new Links($tree, $lang, Library::of($this->site)), $dump, $this->site->code, $page, $translation, $dates);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);
@@ -44,19 +81,34 @@ final readonly class Renderer
         }
 
         TemplateClasses::load($this->site->code);
-
-        return self::include($this->template($page->template, $templates), [
+        $entry = $templates[$page->template] ?? null;
+        $variables = [
             'page' => new (TemplateClasses::page($page->template))(
-                $page,
-                self::fieldTypes($templates[$page->template] ?? null),
                 $values,
+                (object) $page->fields(),
+                Values::fields(is_array($entry) ? $entry : []),
                 $lang,
-                $translation,
                 new Hreflang(array_map(static fn (string $url) => $tree->origin . $url, $urls)),
             ),
-            'dates' => $dates ?? $this->dates(),
+            'dates' => $dates,
             'menu' => $menu,
+        ];
+
+        // `leporello build` writes the <link> to the hashed bundle; a Site without a design build has none.
+        $stylesheet = @file_get_contents("{$this->site->code}/build/stylesheet.html");
+
+        return self::include($layout, $variables + [
+            'body' => self::include($template, $variables),
+            'stylesheet' => is_string($stylesheet) ? $stylesheet : '',
         ]);
+    }
+
+    /** @return array<mixed> the Schema dump, decoded to arrays as `leporello build` writes it */
+    private function dump(): array
+    {
+        $dump = json_decode(json_encode($this->site->schema()->toDump(), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+
+        return is_array($dump) ? $dump : [];
     }
 
     /** Fresh date helpers at the current instant, for one render. */
@@ -115,24 +167,7 @@ final readonly class Renderer
     }
 
     /**
-     * @param mixed $entry a Template's or an Embed's entry in the dump
-     * @return array<string, string> Field name => Field type
-     */
-    private static function fieldTypes(mixed $entry): array
-    {
-        $types = [];
-        $fields = is_array($entry) ? $entry['fields'] ?? null : null;
-        foreach (is_array($fields) ? $fields : [] as $field) {
-            if (is_array($field) && is_string($field['name'] ?? null) && is_string($field['type'] ?? null)) {
-                $types[$field['name']] = $field['type'];
-            }
-        }
-
-        return $types;
-    }
-
-    /**
-     * Renders a Page or Embed template into a buffer, so a template that fails part-way sends
+     * Renders a template into a buffer, so a template that fails part-way sends
      * nothing, and any PHP warning fails it.
      *
      * @param array<string, mixed> $variables what the template sees, by name

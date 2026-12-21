@@ -7,8 +7,8 @@ namespace Leporello\Tests;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Seam 2: the login throttle counts per client address, and a forwarded header names the client only
- * when the request comes from a proxy the config trusts. No proxy is trusted by default.
+ * Seam 2: the login throttle counts per client address, and forwarded headers name the client and
+ * its scheme only when the request comes from a proxy the config trusts. No proxy is trusted by default.
  */
 final class TrustedProxyTest extends TestCase
 {
@@ -34,6 +34,29 @@ final class TrustedProxyTest extends TestCase
         self::assertSame(401, $this->logIn('sechs@backstube-moewe.test', '203.0.113.8')['status'], 'Another client behind the proxy is not throttled.');
         self::assertSame(401, $this->logIn('sieben@backstube-moewe.test', '198.51.100.1, 203.0.113.8')['status'], 'The client is the last address no trusted proxy added; the first was the client\'s to forge.');
         self::assertSame(429, $this->logIn('acht@backstube-moewe.test', '198.51.100.1, 203.0.113.7')['status']);
+    }
+
+    public function testATrustedTlsProxyMakesTheOriginHttps(): void
+    {
+        $behindTheProxy = ['Host' => 'backstube-moewe.test', 'X-Forwarded-Proto' => 'https'];
+        self::assertSame('http://backstube-moewe.test', $this->issuer($behindTheProxy), 'An untrusted peer cannot claim HTTPS.');
+
+        $this->configure(['trustedProxies' => ['127.0.0.1']]);
+        $this->restartServer([]);
+
+        self::assertSame('https://backstube-moewe.test', $this->issuer($behindTheProxy));
+        self::assertSame('http://backstube-moewe.test', $this->issuer(['Host' => 'backstube-moewe.test']), 'Without the header the proxy spoke plain HTTP.');
+    }
+
+    /** @param array<string, string> $headers */
+    private function issuer(array $headers): string
+    {
+        $metadata = $this->request('GET', '/.well-known/oauth-authorization-server', $headers);
+        self::assertSame(200, $metadata['status'], $metadata['body']);
+        $issuer = self::decode($metadata['body'])['issuer'] ?? null;
+        self::assertIsString($issuer);
+
+        return $issuer;
     }
 
     private function failFiveTimes(string $forwardedFor): void

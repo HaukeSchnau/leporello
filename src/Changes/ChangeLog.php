@@ -32,6 +32,83 @@ final readonly class ChangeLog
         return 0;
     }
 
+    /** The lowest seq still in the log, or 0 for an empty log. Pruning moves it up. */
+    public function oldest(): int
+    {
+        foreach (array_reverse($this->buckets()) as $bucket) {
+            $files = $this->files($bucket);
+            if ($files !== []) {
+                return (int) $files[count($files) - 1];
+            }
+        }
+
+        return 0;
+    }
+
+    /**
+     * The last seq that pruning through $seq deletes, or 0 when it deletes nothing. Pruning takes
+     * whole buckets from the oldest end while none holds an entry after $seq, and never the bucket
+     * that holds the head, so the next seq is always found from the newest bucket.
+     */
+    public function prunableThrough(int $seq): int
+    {
+        $last = 0;
+        foreach ($this->olderBuckets() as $bucket) {
+            $files = $this->files($bucket);
+            if ($files !== [] && (int) $files[0] > $seq) {
+                break;
+            }
+            $last = $files === [] ? $last : (int) $files[0];
+        }
+
+        return $last;
+    }
+
+    /**
+     * Deletes every bucket whose entries all lie at or before $last, oldest first, each by one
+     * `rename`. Whenever it stops, the log is contiguous from its oldest entry to the head.
+     *
+     * @return list<string> the deleted buckets, oldest first
+     */
+    public function deleteThrough(int $last): array
+    {
+        $deleted = [];
+        foreach ($this->olderBuckets() as $bucket) {
+            $files = $this->files($bucket);
+            if ($files !== [] && (int) $files[0] > $last) {
+                break;
+            }
+            $this->files->removeFolder("$this->folder/$bucket");
+            $deleted[] = $bucket;
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * Every entry as it is stored, oldest first.
+     *
+     * @return \Generator<int, \stdClass> by seq
+     */
+    public function stored(): \Generator
+    {
+        foreach (array_reverse($this->buckets()) as $bucket) {
+            foreach (array_reverse($this->files($bucket)) as $file) {
+                [$seq, $entry] = $this->read("$bucket/$file");
+                yield $seq => $entry;
+            }
+        }
+    }
+
+    /**
+     * Replaces the entry of $seq by `rename`. Only `redact` does this, the one exception to the
+     * rule that an entry never changes after it is written.
+     */
+    public function rewrite(int $seq, \stdClass $entry): void
+    {
+        $this->files->replace("$this->folder/" . self::file($seq), Json::encode($entry));
+    }
+
     /** The seq of the entry with this Change set ID, searched newest first. */
     public function seqOf(string $id): ?int
     {
@@ -155,6 +232,14 @@ final readonly class ChangeLog
         $buckets = array_filter(is_dir($this->folder) ? scandir($this->folder, SCANDIR_SORT_DESCENDING) ?: [] : [], static fn (string $name) => preg_match('/\A\d{4}\z/', $name) === 1);
 
         return array_values($buckets);
+    }
+
+    /** @return list<string> the buckets before the one that holds the head, oldest first */
+    private function olderBuckets(): array
+    {
+        $headBucket = sprintf('%04d', intdiv($this->head(), 1000));
+
+        return array_values(array_filter(array_reverse($this->buckets()), static fn (string $bucket) => $bucket < $headBucket));
     }
 
     /** @return list<string> entry file names in a bucket, newest first */

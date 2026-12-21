@@ -67,7 +67,7 @@ final class CustomFieldTypeTest extends TestCase
     public function testPublishRefusesAValueThatFailsTheSitesValidation(): void
     {
         $this->writePage('winter', self::WINTER, 'angebot', ['title' => 'Stollen', 'gilt' => ['von' => '2027-12-01', 'bis' => '2027-12-24']]);
-        self::assertSame(['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($this->leporello(['check'])[1]));
+        self::assertSame(['config' => [], 'schema' => [], 'phpstan' => [], 'content' => [], 'drift' => [], 'render' => [], 'clockReads' => [], 'pending' => [], 'stale' => []], self::decode($this->leporello(['check'])[1]));
         $original = $this->read('content/winter/page.json');
         $this->writeChange(self::WINTER, 'gilt', ['von' => '2027-12-01', 'bis' => '2027-12-24'], ['von' => '2027-12-24', 'bis' => '2027-12-01']);
 
@@ -216,9 +216,11 @@ final class CustomFieldTypeTest extends TestCase
                 ->templates(Template::make('probe', 'Probe')->fields($field));
 
             PHP);
-        foreach (['content/home', 'content/backstube', 'content/kontakt', 'content/termine', 'site/templates', 'site/embeds'] as $gone) {
+        foreach (['content/home', 'content/backstube', 'content/kontakt', 'content/termine', 'site/templates', 'site/sections', 'site/embeds'] as $gone) {
             self::removeTree("$this->site/$gone");
         }
+        mkdir("$this->site/site/templates");
+        file_put_contents("$this->site/site/templates/probe.php", "<?php /** @var \\Site\\ProbePage \$page */ ?>\n");
     }
 
     /** @param array<string, mixed> $fields */

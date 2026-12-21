@@ -52,7 +52,7 @@ final readonly class RichText implements \Stringable
                 : '<p>' . $this->inline($content) . '</p>',
             'bulletList' => '<ul>' . $this->items($content) . '</ul>',
             'orderedList' => (is_int($start) && $start !== 1 ? "<ol start=\"$start\">" : '<ol>') . $this->items($content) . '</ol>',
-            'embed' => $this->values->embed($attrs, $this->page, $this->field),
+            'embed' => $this->values->embed($attrs, $this->field),
             default => '',
         };
     }

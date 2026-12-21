@@ -486,7 +486,7 @@ final class CacheTest extends TestCase
     private function showTheCourseImage(): string
     {
         $template = $this->release() . '/site/templates/termin.php';
-        file_put_contents($template, str_replace('</html>', "<img src=\"<?= \$page->bild ?>\">\n</html>", (string) file_get_contents($template)));
+        file_put_contents($template, "<img src=\"<?= \$page->bild ?>\">\n", FILE_APPEND);
         [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/foto.jpg']);
         self::assertSame(0, $exitCode, $stdout);
         $image = self::decode($stdout)['media'];

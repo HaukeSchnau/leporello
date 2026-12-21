@@ -7,6 +7,7 @@ import { useMemo, useSyncExternalStore } from "react"
 export type Route =
   | { readonly kind: "home" }
   | { readonly kind: "page"; readonly id: string }
+  | { readonly kind: "new" }
   | { readonly kind: "accounts" }
   | { readonly kind: "welcome"; readonly token: string }
   | { readonly kind: "reset"; readonly token: string }
@@ -27,6 +28,8 @@ export const parse = (hash: string): Route => {
   switch (hash) {
     case "#/konten":
       return { kind: "accounts" }
+    case "#/seiten/neu":
+      return { kind: "new" }
     case "#/passwort-vergessen":
       return { kind: "forgot" }
     case "#/passwort":

@@ -10,11 +10,14 @@ use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Doctor;
 use Leporello\Json;
 use Leporello\Mail\Mailer;
 use Leporello\Mail\Message;
+use Leporello\Media\Library;
+use Leporello\OAuth\Grants;
 use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
@@ -28,6 +31,7 @@ use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
 use Leporello\Users\Session;
 use Leporello\Users\Sessions;
+use Leporello\Users\SnapshotTokens;
 use Leporello\Users\Throttle;
 use Leporello\Users\TooManyFailures;
 
@@ -43,6 +47,20 @@ final readonly class PanelApi
 
     /** Every failed login gets this answer, whatever failed. */
     private const string LOGIN_FAILED = 'E-Mail-Adresse oder Passwort stimmt nicht.';
+
+    /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
+    private const array GERMAN = [
+        'slug' => 'Eine Adresse besteht aus Kleinbuchstaben, Ziffern und einzelnen Bindestrichen.',
+        'reservedPath' => 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.',
+        'underHome' => 'Unter der Startseite liegen keine Seiten.',
+        'taken' => 'Unter dieser Adresse liegt schon eine Seite.',
+        'insideItself' => 'Eine Seite kann nicht unter eine ihrer eigenen Unterseiten wandern.',
+        'noParent' => 'Die Seite darüber gibt es nicht.',
+        'hasChildren' => 'Diese Seite hat Unterseiten. Verschieb oder lösch sie bitte zuerst.',
+        'displaced' => 'Diese Seite wandert mit einer anderen gleich weiter. Veröffentliche die Schritte bitte einzeln.',
+        'urlClash' => 'Diese Adresse hat schon eine andere Seite.',
+        'template' => 'Diese Vorlage gibt es nicht.',
+    ];
 
     public function __construct(private SiteFiles $site) {}
 
@@ -75,6 +93,10 @@ final readonly class PanelApi
         if ($token !== null && !Ids::isToken($token)) {
             return self::json(400, ['error' => 'Das ist keine Token-ID.']);
         }
+        $snapshotToken = $parts[0] === 'snapshot-tokens' ? $parts[1] ?? null : null;
+        if ($snapshotToken !== null && !Ids::isSnapshotToken($snapshotToken)) {
+            return self::json(400, ['error' => 'Das ist keine Token-ID.']);
+        }
         if ($request->method === 'OPTIONS') {
             // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
             return [204, '', ['Cache-Control' => 'no-store']];
@@ -88,6 +110,10 @@ final readonly class PanelApi
         if ($token !== null) {
             $shape[3] = '{token}';
         }
+        if ($snapshotToken !== null) {
+            $shape[1] = '{token}';
+        }
+
         $at = [$request->method, implode('/', $shape)];
 
         return match ($at) {
@@ -102,6 +128,8 @@ final readonly class PanelApi
             ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
             ['POST', 'doctor'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request)))),
             ['GET', 'pages'] => $read($this->pages(...)),
+            ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
+            ['GET', 'media'] => $read($this->media(...)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $this->page($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
@@ -113,6 +141,9 @@ final readonly class PanelApi
             ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
             ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
             ['DELETE', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->revokeToken($caller, (string) $account, (string) $token)),
+            ['GET', 'snapshot-tokens'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['tokens' => SnapshotTokens::of($this->site)->list()]))),
+            ['POST', 'snapshot-tokens'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createSnapshotToken($request))),
+            ['DELETE', 'snapshot-tokens/{token}'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->revokeSnapshotToken((string) $snapshotToken))),
             default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
     }
@@ -219,9 +250,21 @@ final readonly class PanelApi
         } catch (AccountError) {
             return self::json(400, ['error' => 'Das Passwort braucht 12 bis 72 Zeichen. Umlaute zählen doppelt.']);
         }
+        return $this->passwordChanged($account, $request->cookie(self::COOKIE));
+    }
+
+    /**
+     * Ends everything the old password opened, every session and every OAuth connection's refresh
+     * token, and starts a fresh session for this device in place of $sessionId.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function passwordChanged(Account $account, string $sessionId): array
+    {
         $sessions = Sessions::of($this->site);
         $sessions->endAllOf($account->id);
-        $sessions->end($request->cookie(self::COOKIE));
+        $sessions->end($sessionId);
+        Grants::of($this->site)->endAllOf($account->id);
         [$id, $session] = $sessions->start($account);
 
         return self::json(200, self::describe($account, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
@@ -324,12 +367,7 @@ final readonly class PanelApi
         if ($changed === null) {
             return self::json(403, ['error' => 'Dein bisheriges Passwort stimmt nicht.']);
         }
-        $sessions = Sessions::of($this->site);
-        $sessions->endAllOf($account->id);
-        $sessions->end($sessionId);
-        [$id, $session] = $sessions->start($changed);
-
-        return self::json(200, self::describe($changed, $session), ['Set-Cookie' => self::cookie($id, Sessions::LIFETIME_SECONDS)]);
+        return $this->passwordChanged($changed, $sessionId);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -386,6 +424,34 @@ final readonly class PanelApi
         return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
     }
 
+    /**
+     * Creates a snapshot token from `{name}`. The answer is the only place the token ever appears.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createSnapshotToken(Request $request): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $name = $input->name ?? null;
+        if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 80) {
+            return self::json(400, ['error' => 'Ein Token braucht einen Namen mit bis zu 80 Zeichen.']);
+        }
+        [$secret, $token] = SnapshotTokens::of($this->site)->create(trim($name));
+
+        return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function revokeSnapshotToken(string $id): array
+    {
+        $token = SnapshotTokens::of($this->site)->revoke($id);
+
+        return $token === null ? self::json(404, ['error' => 'Dieses Token gibt es nicht.']) : self::json(200, ['token' => $token]);
+    }
+
     /** @return array{int, string, array<string, string>} */
     private function revokeToken(Account $caller, string $accountId, string $id): array
     {
@@ -416,15 +482,25 @@ final readonly class PanelApi
         return Accounts::of($this->site)->find($accountId) ?? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);
     }
 
-    /** @return array{int, string, array<string, string>} */
-    private function pages(): array
+    /**
+     * The live Pages in path order, and after them the Pages the editor creates, which are not live yet.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function pages(Account $account): array
     {
         $pages = $this->livePages();
+        $summary = static function (string $id, string $path, Page $page): array {
+            $title = $page->field('title');
+
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null];
+        };
         $list = [];
         foreach ($pages->paths() as $id => $path) {
-            $page = $pages->get($id);
-            $title = $page->field('title');
-            $list[] = ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null];
+            $list[] = $summary($id, $path, $pages->get($id));
+        }
+        foreach ($this->editingSets()->created(self::author($account)) as $id => [$path, $page]) {
+            $list[] = $summary($id, $path, $page) + ['created' => true];
         }
 
         return self::json(200, ['pages' => $list]);
@@ -434,17 +510,84 @@ final readonly class PanelApi
     private function page(Account $account, string $id): array
     {
         $pages = $this->livePages();
+        $sets = $this->editingSets();
+        $set = $sets->of(self::author($account), $id);
         $path = $pages->pathOf($id);
-        if ($path === null) {
+        if ($path !== null) {
+            return self::json(200, ['path' => $path, 'page' => Json::decode($pages->get($id)->toJson()), 'changeSet' => $this->changeSet($sets, $set)]);
+        }
+        $created = $sets->created(self::author($account))[$id] ?? null;
+        if ($created === null) {
             return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
         }
-        $sets = $this->editingSets();
 
-        return self::json(200, [
-            'path' => $path,
-            'page' => Json::decode($pages->get($id)->toJson()),
-            'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
-        ]);
+        return self::json(200, ['path' => $created[0], 'page' => Json::decode($created[1]->toJson()), 'changeSet' => $this->changeSet($sets, $set), 'created' => true]);
+    }
+
+    /**
+     * Starts the editor's editing Change set that creates a Page from `{template, path, fields}`, with
+     * each Field empty but those `fields` sets. The new Page's ID is the server's.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function create(Request $request, Account $account): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$template, $path, $fields] = [$input->template ?? null, $input->path ?? null, $input->fields ?? new \stdClass()];
+        if (!is_string($template) || !is_string($path) || !$fields instanceof \stdClass) {
+            return self::json(400, ['error' => 'Eine neue Seite braucht template, path und fields.']);
+        }
+        $edits = [];
+        foreach (get_object_vars($fields) as $field => $after) {
+            $edits[] = ['field' => (string) $field, 'lang' => null, 'after' => $after];
+        }
+        $sets = $this->editingSets();
+        $saved = $sets->create(self::author($account), $template, $path, $edits);
+        if ($saved['result'] !== 'saved' || $saved['changeSet'] === null) {
+            return self::invalid($saved['problems'] ?? []);
+        }
+        $set = $saved['changeSet'];
+
+        return self::json(201, ['id' => $set->changes[0]->page, 'changeSet' => $this->changeSet($sets, $set)]);
+    }
+
+    /**
+     * The library's files, for an image Field to pick from.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function media(): array
+    {
+        $library = Library::of($this->site);
+        $media = [];
+        foreach ($library->ids() as $id) {
+            $file = $library->get($id);
+            if ($file !== null) {
+                $media[] = ['id' => $id, 'type' => $file->file()['type'], 'url' => $library->url($id), 'title' => $file->field('title'), 'alt' => $file->field('alt')];
+            }
+        }
+
+        return self::json(200, ['media' => $media]);
+    }
+
+    /**
+     * 422 with every problem, and the problems the panel words by their `code` in German.
+     *
+     * @param list<array{field?: string, lang?: string, code?: string, message: string}> $problems
+     * @return array{int, string, array<string, string>}
+     */
+    private static function invalid(array $problems): array
+    {
+        $worded = array_map(static function (array $problem): array {
+            $german = self::GERMAN[$problem['code'] ?? ''] ?? null;
+
+            return $german === null ? $problem : array_intersect_key($problem, ['field' => true, 'lang' => true]) + ['code' => $problem['code'] ?? '', 'message' => $german];
+        }, $problems);
+
+        return self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'problems' => $worded]);
     }
 
     /**
@@ -472,18 +615,17 @@ final readonly class PanelApi
             }
             $edits[] = ['field' => $change->field, 'lang' => $lang, 'after' => $change->after];
         }
-        if ($this->livePages()->pathOf($page) === null) {
+        $sets = $this->editingSets();
+        if ($this->livePages()->pathOf($page) === null && !isset($sets->created(self::author($account))[$page])) {
             return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
         }
-
-        $sets = $this->editingSets();
         $saved = $sets->save(self::author($account), $page, $rev, $edits);
 
         return match ($saved['result']) {
             'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
             // The tab reloads from what the other tab saved.
             'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
-            'invalid' => self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'problems' => $saved['problems']]),
+            'invalid' => self::invalid($saved['problems']),
         };
     }
 
@@ -543,7 +685,7 @@ final readonly class PanelApi
             'rev' => $set->rev,
             'baseSeq' => $set->baseSeq,
             'head' => $sets->head(),
-            'changes' => array_map(static fn (FieldChange $change): array => array_diff_key($change->toJson(), ['page' => true]), $set->changes),
+            'changes' => array_map(static fn (FieldChange $change): array => array_diff_key($change->toJson(), ['page' => true]), $sets->shown($set)),
             'moved' => $sets->moved($set),
         ];
     }

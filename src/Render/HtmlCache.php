@@ -30,6 +30,8 @@ use Leporello\TestHooks;
  *     the URL links to it take there
  *   - a Page at the top of the URL tree is in the menu on every Page
  *   - a media file's URL changes with its version, and any Page may show it or its Fields
+ * - `cache/.release` names the release that rendered it. A Deploy brings new templates and a new
+ *   layout, so the first PHP request on another release clears the whole cache.
  *
  * It also keeps the next wake-up: the earliest `publishAt` still pending, or the earliest date
  * boundary ahead that a cached Page compared with (see Dates), whichever comes first. A `publishAt`
@@ -77,6 +79,7 @@ final readonly class HtmlCache
         $wakeUp = $this->storedWakeUp();
 
         return $this->renderedAt() !== $this->log->head()
+            || !$this->renderedByThisRelease()
             || $this->wakeUpHasPassed()
             || !$this->htaccess($wakeUp === false ? null : $wakeUp)->isWrittenTo($this->webspace);
     }
@@ -101,9 +104,10 @@ final readonly class HtmlCache
         $now = TestHooks::time();
         $head = $this->log->head();
         $rendered = $this->renderedAt();
-        if ($rendered === null || $rendered > $head) {
-            // A cache with no known seq may hold anything, so none of it is kept.
+        if ($rendered === null || $rendered > $head || !$this->renderedByThisRelease()) {
+            // A cache with no known seq may hold anything, and another release's templates and layout made what it holds, so none of it is kept.
             $this->clear($this->folder);
+            $this->files->replace("$this->folder/.release", $this->release());
         } elseif ($rendered < $head) {
             $pages = new Pages($this->site->content, $this->files);
             $source = $this->site->schema()->sourceLanguage();
@@ -343,6 +347,17 @@ final readonly class HtmlCache
         return array_values(array_unique([$tree === 'home' ? '/' : "/$tree/", ...array_values($urls)]));
     }
 
+    /** Whether the release that renders now rendered the cache: `cache/.release` names it. */
+    private function renderedByThisRelease(): bool
+    {
+        return @file_get_contents("$this->folder/.release") === $this->release();
+    }
+
+    private function release(): string
+    {
+        return basename($this->site->code) . "\n";
+    }
+
     private function renderedAt(): ?int
     {
         $seq = @file_get_contents("$this->folder/.seq");
@@ -363,12 +378,13 @@ final readonly class HtmlCache
     }
 
     /**
-     * Deletes everything inside $folder but the cache's `.seq`, so a re-render a crash cuts short after
-     * a clear starts again from the same seq, and `.zone`, which comes from Apache, not from Content.
+     * Deletes everything inside $folder but three of the cache's own files: `.seq`, so a re-render a
+     * crash cuts short after a clear starts again from the same seq; `.release`, which says what a
+     * clear after a Deploy is for; and `.zone`, which comes from Apache, not from Content.
      */
     private function clear(string $folder): void
     {
-        foreach (array_diff(scandir($folder) ?: [], ['.', '..', ...($folder === $this->folder ? ['.seq', '.zone'] : [])]) as $entry) {
+        foreach (array_diff(scandir($folder) ?: [], ['.', '..', ...($folder === $this->folder ? ['.seq', '.release', '.zone'] : [])]) as $entry) {
             $path = "$folder/$entry";
             if (is_dir($path) && !is_link($path)) {
                 $this->clear($path);

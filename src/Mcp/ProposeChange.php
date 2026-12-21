@@ -76,7 +76,7 @@ final readonly class ProposeChange implements Tool
                         'template' => ['type' => 'string', 'enum' => self::names($dump['templates'])],
                         'path' => ['type' => 'string', 'description' => 'Where the page goes, such as termine/osterbacken'],
                         'fields' => $fields,
-                        'translations' => ['type' => 'object', 'description' => 'Translations by language, then by field path, such as {"en": {"title": "Easter baking"}}'],
+                        'translations' => ['type' => 'object', 'description' => 'Translations by language, then by field path, such as {"en": {"title": "Easter baking", "$slug": "easter-baking"}}; $slug is the page\'s URL segment in that language'],
                     ], ['translations']),
                 ]]],
                 'publishAt' => $time('Once accepted, go live at this time'),

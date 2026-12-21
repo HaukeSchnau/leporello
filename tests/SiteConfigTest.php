@@ -73,7 +73,7 @@ final class SiteConfigTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['check']);
 
         self::assertSame(0, $exitCode, $stdout);
-        self::assertSame(['config', 'schema', 'phpstan', 'content', 'drift', 'clockReads', 'pending', 'stale'], array_keys(self::decode($stdout)));
+        self::assertSame(['config', 'schema', 'phpstan', 'content', 'drift', 'render', 'clockReads', 'pending', 'stale'], array_keys(self::decode($stdout)));
     }
 
     public function testTheSmtpPasswordGoesIntoStorageFromTheEnvironment(): void

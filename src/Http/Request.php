@@ -21,6 +21,7 @@ final readonly class Request
      * @param string $address the client's IP address: the peer's, unless the peer is a trusted proxy
      * @param ?string $body null when it is over MAX_BODY_BYTES
      * @param string $server where this server answered, as a socket URL such as `tcp://203.0.113.7:80`
+     * @param bool $https whether the client used HTTPS: to this server, or to a trusted proxy that says so
      */
     public function __construct(
         public string $method,
@@ -31,9 +32,10 @@ final readonly class Request
         public string $address,
         public ?string $body,
         public string $server,
+        private bool $https,
     ) {}
 
-    /** @param list<string> $trustedProxies the peers whose `X-Forwarded-For` names the client */
+    /** @param list<string> $trustedProxies the peers whose `X-Forwarded-For` and `X-Forwarded-Proto` count */
     public static function fromGlobals(string $path, array $trustedProxies): self
     {
         $headers = [];
@@ -54,6 +56,10 @@ final readonly class Request
             }
         }
         $body = file_get_contents('php://input', length: self::MAX_BODY_BYTES + 1);
+        $peer = is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '';
+        $server = self::server();
+        // A proxy that ends TLS talks to PHP in plain HTTP, so only a trusted one can say the client used HTTPS.
+        $forwardedProto = strtolower(trim(explode(',', $headers['x-forwarded-proto'] ?? '')[0]));
 
         return new self(
             method: is_string($_SERVER['REQUEST_METHOD'] ?? null) ? $_SERVER['REQUEST_METHOD'] : 'GET',
@@ -61,9 +67,10 @@ final readonly class Request
             query: is_string($_SERVER['QUERY_STRING'] ?? null) ? $_SERVER['QUERY_STRING'] : '',
             headers: $headers,
             cookies: $cookies,
-            address: self::client(is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '', $headers['x-forwarded-for'] ?? '', $trustedProxies),
+            address: self::client($peer, $headers['x-forwarded-for'] ?? '', $trustedProxies),
             body: is_string($body) && strlen($body) <= self::MAX_BODY_BYTES ? $body : null,
-            server: self::server(),
+            server: $server,
+            https: str_starts_with($server, 'ssl://') || (in_array($peer, $trustedProxies, true) && $forwardedProto === 'https'),
         );
     }
 
@@ -102,8 +109,35 @@ final readonly class Request
         return $this->headers[strtolower($name)] ?? '';
     }
 
+    /**
+     * The Site's own origin as this request reached it, such as `https://backstube-moewe.de`. The
+     * front controller refuses a Host the Site does not allow before anything reads this. It follows
+     * the request rather than the config's canonical host, because an OAuth client checks that the
+     * issuer is the host it asked.
+     */
+    public function origin(): string
+    {
+        return ($this->https ? 'https' : 'http') . '://' . strtolower($this->header('Host'));
+    }
+
     public function cookie(string $name): string
     {
         return $this->cookies[$name] ?? '';
+    }
+
+    /**
+     * The token in `Authorization: Bearer`, or in `X-Api-Key` where a host drops that header.
+     *
+     * @return array{bool, string} whether the request presented any credential, and the token it presented
+     */
+    public function credential(): array
+    {
+        $authorization = $this->header('Authorization');
+        if ($authorization !== '') {
+            return [true, preg_match('/\ABearer +(\S+)\z/i', $authorization, $match) === 1 ? $match[1] : ''];
+        }
+        $key = $this->header('X-Api-Key');
+
+        return [$key !== '', $key];
     }
 }

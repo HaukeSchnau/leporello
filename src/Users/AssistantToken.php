@@ -6,7 +6,8 @@ namespace Leporello\Users;
 
 /**
  * A personal token an Assistant sends to the MCP endpoint on behalf of one account. It proposes
- * changes; only with `publish` switched on may it also publish its own Proposals.
+ * changes; only with `publish` switched on may it also publish its own Proposals. A token that
+ * OAuth issued expires, and its refresh token renews it.
  */
 final readonly class AssistantToken
 {
@@ -17,6 +18,7 @@ final readonly class AssistantToken
         public bool $publish,
         public string $createdAt,
         public ?string $revokedAt,
+        public ?string $expiresAt = null,
     ) {}
 
     /** Who a Change set by this token names as its author, and who the log names as approving its own publish. */
