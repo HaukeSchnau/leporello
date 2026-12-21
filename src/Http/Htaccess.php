@@ -9,10 +9,10 @@ use Leporello\Doctor;
 
 /**
  * The webspace's `.htaccess`, which Leporello owns and rewrites from this template. Its rules run
- * in order: refuse hosts the Site does not allow, serve media files, serve the HTML cache, and send
- * every other request to PHP. Only a media file is served by its own name, and only under a name the
- * library chose with an allowlisted extension, so the web root is default-deny and nothing in
- * `media/` ever runs.
+ * in order: refuse hosts the Site does not allow, serve media files and the search index, serve the
+ * HTML cache, and send every other request to PHP. Only a media file or a file of the search index
+ * is served by its own name, and only under a name Leporello chose with an allowlisted extension,
+ * so the web root is default-deny and nothing in `media/` or `search/` ever runs.
  */
 final readonly class Htaccess
 {
@@ -57,6 +57,10 @@ final readonly class Htaccess
             RewriteCond %{REQUEST_FILENAME} -f
             RewriteRule ^media/(md_[0-9A-HJKMNP-TV-Z]{26})/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\\.(?:jpg|png|webp|pdf)$ - [END]
 
+            # The search index: each language's manifest, and the gzip files of its versions.
+            RewriteCond %{REQUEST_FILENAME} -f
+            RewriteRule ^search/[a-z]+(?:-[a-z]+)*/(?:manifest\\.json|[0-9a-f]{16}/(?:t/[0-9a-f]+|[mf]/[0-9]+)\\.gz)$ - [END]
+
             # The doctor check's %{TIME} probe. Its deadline has long passed, so a host that honours
             # %{TIME}, as the wake-up needs, hands the probe to PHP.
             RewriteCond %{TIME} <20000101000000
@@ -75,14 +79,22 @@ final readonly class Htaccess
             AddType image/png .png
             AddType image/webp .webp
             AddType application/pdf .pdf
+            AddType application/json .json
+            AddType application/gzip .gz
+            # The search client inflates the index itself, so no host may have the browser inflate it first.
+            RemoveEncoding .gz
             <IfModule mod_headers.c>
             	Header set X-Content-Type-Options "nosniff"
-            	<FilesMatch "\\.html$">
+            	<FilesMatch "\\.(?:html|json)$">
             		Header set Cache-Control "no-cache"
             	</FilesMatch>
             	<FilesMatch "\\.pdf$">
             		Header set Content-Disposition "attachment"
             	</FilesMatch>
+            	# A version of the search index is named by a hash of its files, so its files never change.
+            	<If "%{REQUEST_URI} =~ m#^/search/[^/]+/[0-9a-f]{16}/#">
+            		Header set Cache-Control "public, max-age=31536000, immutable"
+            	</If>
             </IfModule>
 
             HTACCESS;

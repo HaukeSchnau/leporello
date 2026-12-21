@@ -21,6 +21,7 @@ abstract class Field
 
     private ?string $help = null;
     private bool $required = false;
+    private bool $searched = true;
     /** @var list<string> what a builder call got wrong, reported by `check` rather than thrown */
     private array $mistakes = [];
 
@@ -48,13 +49,22 @@ abstract class Field
         return $this;
     }
 
-    /** @return array<string, mixed> the dump entry: name, type, label, help, required, translatable, then the type's rules */
+    /** Whether the search index holds the Field's text. A Field of a type that holds no text never has any. */
+    public function search(bool $searched): static
+    {
+        $this->searched = $searched;
+
+        return $this;
+    }
+
+    /** @return array<string, mixed> the dump entry: name, type, label, help, required, translatable, search, then the type's rules */
     final public function toDump(): array
     {
         return ['name' => $this->name, 'type' => $this->type(), 'label' => $this->label]
             + ($this->help === null ? [] : ['help' => $this->help])
             + ($this->required ? ['required' => true] : [])
             + ($this->isTranslatable() ? ['translatable' => true] : [])
+            + ($this->searched ? [] : ['search' => false])
             + $this->rules();
     }
 

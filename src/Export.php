@@ -12,6 +12,7 @@ use Leporello\Mcp\Server;
 use Leporello\Render\Redirects;
 use Leporello\Render\Renderer;
 use Leporello\Render\UrlTree;
+use Leporello\Search\SearchIndex;
 
 /**
  * The Export: the whole Site as static files in `public/`, for a host without PHP. It holds every live
@@ -98,6 +99,9 @@ final readonly class Export
             $files["{$prefix}404.html"] = $renderer->missing($prefix, false);
             $files["{$prefix}410.html"] = $renderer->missing($prefix, true);
         }
+        [$index, $previousIndex] = SearchIndex::exported($this->site, "$this->root/public");
+        $files += $index;
+        $copies += $previousIndex;
         $files['/sitemap.xml'] = $renderer->sitemap();
         $files['/.htaccess'] = self::htaccess($redirects, $translations);
         foreach (glob("{$this->site->code}/build/assets/*") ?: [] as $asset) {
@@ -235,16 +239,20 @@ final readonly class Export
             AddType image/png .png
             AddType image/webp .webp
             AddType application/pdf .pdf
+            AddType application/json .json
+            AddType application/gzip .gz
+            # The search client inflates the index itself, so no host may have the browser inflate it first.
+            RemoveEncoding .gz
             <IfModule mod_headers.c>
             	Header set X-Content-Type-Options "nosniff"
-            	<FilesMatch "\\.html$">
+            	<FilesMatch "\\.(?:html|json)$">
             		Header set Cache-Control "no-cache"
             	</FilesMatch>
             	<FilesMatch "\\.pdf$">
             		Header set Content-Disposition "attachment"
             	</FilesMatch>
-            	# Their names hold a hash of their bytes, so a name never changes what it serves.
-            	<If "%{REQUEST_URI} =~ m#^/(assets|media)/#">
+            	# Their names hold a hash of their bytes, so a name never changes what it serves. So does a version of the search index.
+            	<If "%{REQUEST_URI} =~ m#^/(assets|media|search/[^/]+/[0-9a-f]{16})/#">
             		Header set Cache-Control "public, max-age=31536000, immutable"
             	</If>
             </IfModule>

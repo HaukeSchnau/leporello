@@ -133,6 +133,17 @@ final class StaticHostTest extends TestCase
         self::assertSame('public, max-age=31536000, immutable', $photo['headers']['cache-control'] ?? null);
         preg_match('~/assets/site\.[0-9a-f]{16}\.css~', $this->get('/')['body'], $css);
         self::assertSame('text/css; charset=utf-8', $this->get($css[0] ?? '/assets/missing.css')['headers']['content-type'] ?? null);
+
+        $manifest = $this->get('/search/de/manifest.json');
+        self::assertSame(200, $manifest['status']);
+        self::assertSame('application/json', $manifest['headers']['content-type'] ?? null);
+        self::assertSame('no-cache', $manifest['headers']['cache-control'] ?? null);
+        $version = self::decode($manifest['body'])['version'];
+        self::assertIsString($version);
+        $bucket = $this->get("/search/de/$version/m/0.gz");
+        self::assertSame($this->read("public/search/de/$version/m/0.gz"), $bucket['body']);
+        self::assertSame('application/gzip', $bucket['headers']['content-type'] ?? null);
+        self::assertSame('public, max-age=31536000, immutable', $bucket['headers']['cache-control'] ?? null);
     }
 
     /** @return list<string> the root-relative URLs a page makes the browser fetch or follow, srcset candidates included */
