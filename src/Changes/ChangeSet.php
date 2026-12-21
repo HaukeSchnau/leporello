@@ -312,6 +312,29 @@ final readonly class ChangeSet
         return $this->meta['reverts'] ?? null;
     }
 
+    public function revertAt(): ?string
+    {
+        return $this->meta['revertAt'] ?? null;
+    }
+
+    /** Who approved this set to go live. */
+    public function approvedBy(): ?string
+    {
+        return $this->meta['approvedBy'] ?? null;
+    }
+
+    /** Why a person rejected this Proposal, if they said. */
+    public function reason(): ?string
+    {
+        return $this->pending['reason'] ?? null;
+    }
+
+    /** A conflicted set's conflicts, as Publish wrote them. */
+    public function conflicts(): mixed
+    {
+        return $this->conflicts;
+    }
+
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
@@ -340,7 +363,7 @@ final readonly class ChangeSet
         return new self($id, 'approved', $format, $author, $meta, array_map(static fn (FieldChange $change) => $change->inverse(), $live->changes));
     }
 
-    /** This set approved again by $by, once a person resolved each of its conflicts. */
+    /** This set approved by $by, who the log then names: a Proposal an Assistant publishes, or a set a person resolved. */
     public function approved(string $by): self
     {
         return new self($this->id, 'approved', $this->format, $this->author, ['approvedBy' => $by] + $this->meta, $this->changes, migration: $this->migration);

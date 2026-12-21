@@ -134,8 +134,8 @@ final readonly class Server
                 'ttlMs' => 3_600_000,
                 'cacheScope' => 'public',
             ]),
-            // The list will depend on the token's publish switch, so no cache may share it.
-            $method === 'tools/list' => $result(['tools' => array_values(array_map(static fn (Tool $tool): array => $tool->definition(), $this->tools()))]
+            // The list depends on the token's publish switch, so no cache may share it.
+            $method === 'tools/list' => $result(['tools' => array_values(array_map(static fn (Tool $tool): array => $tool->definition(), $this->tools($token)))]
                 + ($modern ? ['ttlMs' => 300_000, 'cacheScope' => 'private'] : [])),
             $method === 'tools/call' => $this->callTool($params, $token, $id, $result),
             // Includes subscriptions/listen: with no listChanged, this server never needs a stream.
@@ -150,7 +150,7 @@ final readonly class Server
     private function callTool(\stdClass $params, AssistantToken $token, mixed $id, \Closure $result): array
     {
         $name = $params->name ?? null;
-        $tool = is_string($name) ? $this->tools()[$name] ?? null : null;
+        $tool = is_string($name) ? $this->tools($token)[$name] ?? null : null;
         $arguments = $params->arguments ?? new \stdClass();
         if ($tool === null || !$arguments instanceof \stdClass) {
             // A protocol error, not a tool result: a propose-only token calling publish_proposal gets this too.
@@ -165,10 +165,14 @@ final readonly class Server
         return $result(['content' => [['type' => 'text', 'text' => self::encode($structured)]], 'structuredContent' => $structured, 'isError' => false]);
     }
 
-    /** @return array<string, Tool> by name, in the order tools/list shows them */
-    private function tools(): array
+    /** @return array<string, Tool> the token's tools by name, in the order tools/list shows them */
+    private function tools(AssistantToken $token): array
     {
-        $tools = [new GetSite($this->site), new GetPage($this->site), new GetSchema($this->site), new ProposeChange($this->site)];
+        $proposals = new GetProposal($this->site);
+        $tools = [new GetSite($this->site), new GetPage($this->site), new GetSchema($this->site), new ProposeChange($this->site), $proposals];
+        if ($token->publish) {
+            $tools[] = new PublishProposal($this->site, $proposals);
+        }
 
         return array_combine(array_map(static fn (Tool $tool): string => $tool->definition()['name'], $tools), $tools);
     }

@@ -86,6 +86,40 @@ final readonly class Publish
     }
 
     /**
+     * Accepts the Proposal $id on behalf of $by: approves it, so its log entry names who did, then
+     * publishes it, unless its `publishAt` is still to come and the schedule publishes it then. A
+     * Proposal that is invalid, or of another content format, stays as it was. A conflicted one stays
+     * conflicted, for a person to resolve. Accepting it again as the same $by changes nothing.
+     *
+     * @return Answer|array{result: 'approved', id: string}|array{result: 'not-proposed', id: string, status: string}
+     */
+    public function accept(string $id, string $by): array
+    {
+        return $this->hold(function () use ($id, $by): array {
+            $pending = "$this->changes/pending/$id.json";
+            $json = @file_get_contents($pending);
+            if ($json === false) {
+                return $this->locked($id);
+            }
+            $proposal = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+            if ($proposal->status !== 'proposed' && !($proposal->status === 'approved' && $proposal->approvedBy() === $by)) {
+                return ['result' => 'not-proposed', 'id' => $id, 'status' => $proposal->status];
+            }
+            $this->files->replace($pending, $proposal->approved($by)->toJson());
+            $publishAt = $proposal->publishAt();
+            if ($publishAt !== null && strtotime($publishAt) > TestHooks::time()) {
+                return ['result' => 'approved', 'id' => $id];
+            }
+            $answer = $this->locked($id);
+            if ($answer['result'] === 'invalid' || $answer['result'] === 'format-mismatch') {
+                $this->files->replace($pending, $json);
+            }
+
+            return $answer;
+        });
+    }
+
+    /**
      * Publishes a Change set made on the spot by $author, such as a CLI import. It goes through a pending
      * file like any other, so a crash after it went live is finished by the next lock holder. A set that
      * cannot go live leaves no pending file behind.

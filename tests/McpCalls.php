@@ -18,9 +18,19 @@ trait McpCalls
     /** The token's `tk_` ID, which the Change sets it writes name as `mcp:<tk_>`. */
     private string $tokenId;
 
+    /** @var array{account: string, cookie: string, csrf: string} the panel session of the token's account */
+    private array $owner;
+
     private function connectAssistant(string $email, string $password): void
     {
         $this->createFirstAdmin($email, $password);
+        $this->owner = $this->login($email, $password);
+        [$this->token, $this->tokenId] = $this->createToken();
+    }
+
+    /** @return array{account: string, cookie: string, csrf: string} the panel session of a login */
+    private function login(string $email, string $password): array
+    {
         $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password]));
         Assert::assertSame(200, $login['status'], $login['body']);
         if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $cookie) !== 1) {
@@ -29,17 +39,30 @@ trait McpCalls
         $session = self::decode($login['body']);
         $account = $session['account'] ?? null;
         Assert::assertIsArray($account);
-        $created = $this->request('POST', "/panel/api/accounts/" . self::str($account['id'] ?? null) . "/tokens", [
-            'Cookie' => "leporello_session=$cookie[1]",
-            'X-Leporello-Csrf' => self::str($session['csrf'] ?? null),
+
+        return ['account' => self::str($account['id'] ?? null), 'cookie' => "leporello_session=$cookie[1]", 'csrf' => self::str($session['csrf'] ?? null)];
+    }
+
+    /**
+     * A token for the account of $as, the token's own account unless given, through the panel's API.
+     *
+     * @param ?array{account: string, cookie: string, csrf: string} $as
+     * @return array{string, string} the token and its `tk_` ID
+     */
+    private function createToken(bool $publish = false, ?array $as = null): array
+    {
+        $as ??= $this->owner;
+        $created = $this->request('POST', "/panel/api/accounts/{$as['account']}/tokens", [
+            'Cookie' => $as['cookie'],
+            'X-Leporello-Csrf' => $as['csrf'],
             'Content-Type' => 'application/json',
-        ], '{"name":"Claude"}');
+        ], (string) json_encode(['name' => 'Claude', 'publish' => $publish]));
         Assert::assertSame(201, $created['status'], $created['body']);
         $body = self::decode($created['body']);
-        $this->token = self::str($body['secret'] ?? null);
         $token = $body['token'] ?? null;
         Assert::assertIsArray($token);
-        $this->tokenId = self::str($token['id'] ?? null);
+
+        return [self::str($body['secret'] ?? null), self::str($token['id'] ?? null)];
     }
 
     /**
@@ -49,23 +72,34 @@ trait McpCalls
      */
     private function callTool(string $name, mixed $arguments): array
     {
+        $response = $this->mcp('tools/call', ['name' => $name, 'arguments' => $arguments]);
+        $result = $response['result'] ?? null;
+        Assert::assertIsArray($result, (string) json_encode($response, JSON_UNESCAPED_UNICODE));
+
+        return $result;
+    }
+
+    /**
+     * One modern request to `/mcp` with the token, which answers 200.
+     *
+     * @param array<string, mixed> $params
+     * @return array<mixed> the JSON-RPC response
+     */
+    private function mcp(string $method, array $params = []): array
+    {
         $response = $this->request('POST', '/mcp', [
             'Content-Type' => 'application/json',
             'Accept' => 'application/json, text/event-stream',
             'Authorization' => "Bearer $this->token",
             'MCP-Protocol-Version' => '2026-07-28',
-            'Mcp-Method' => 'tools/call',
-            'Mcp-Name' => $name,
-        ], (string) json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => [
-            'name' => $name,
-            'arguments' => $arguments,
+            'Mcp-Method' => $method,
+            ...(is_string($params['name'] ?? null) ? ['Mcp-Name' => $params['name']] : []),
+        ], (string) json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params + [
             '_meta' => ['io.modelcontextprotocol/protocolVersion' => '2026-07-28', 'io.modelcontextprotocol/clientCapabilities' => new \stdClass()],
         ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
         Assert::assertSame(200, $response['status'], $response['body'] . $this->serverLog());
-        $result = self::decode($response['body'])['result'] ?? null;
-        Assert::assertIsArray($result, $response['body']);
 
-        return $result;
+        return self::decode($response['body']);
     }
 
     /**
