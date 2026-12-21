@@ -230,3 +230,25 @@ test("edits made after the session expired come back after the next login", asyn
       ["raum", "Hafenspeicher"],
     ])
 })
+
+test("typing a whole session in rich text is one undo step, and redo brings it back", async ({ page, site }) => {
+  await openKurs(page, site)
+  const kurztext = page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: "Kurztext" })
+  const before = (await kurztext.textContent()) ?? ""
+  await raum(page).fill("Hafenspeicher")
+  await kurztext.click()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type(" Mit Kaffee und Kuchen.")
+  await expect(kurztext).toContainText("Mit Kaffee und Kuchen.")
+  await expect(status(page)).toContainText("2 Änderungen")
+
+  // One press, one step: the Raum before it stays.
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect(kurztext).toHaveText(before)
+  await expect(raum(page)).toHaveValue("Hafenspeicher")
+  await expect(status(page)).toContainText("1 Änderung")
+
+  await page.keyboard.press("ControlOrMeta+Shift+z")
+  await expect(kurztext).toContainText("Mit Kaffee und Kuchen.")
+  await expect(status(page)).toContainText("2 Änderungen")
+})

@@ -20,7 +20,8 @@ import { RichText } from "./RichText.ts"
 
 // One TipTap editor per rich text Field. Its schema holds only the nodes, marks and heading levels
 // the Field allows, so nothing else can be typed or pasted. The panel keeps one undo history, the
-// Draft's, so TipTap's own history stays out and Mod-z steps the Draft back.
+// Draft's, so TipTap's own history stays out; the panel's own Ctrl+Z and redo keys (App.tsx) reach
+// the Draft before ProseMirror sees them.
 
 /** Marks a transaction that brings the editor up to the Draft, so it isn't written back. */
 const SYNC = "leporello.sync"
@@ -28,7 +29,6 @@ const SYNC = "leporello.sync"
 interface Hooks {
   readonly openLink: () => void
   readonly editEmbed: (id: string) => void
-  readonly undo: () => void
 }
 
 const isLevel = (level: number): level is Level => Number.isInteger(level) && level >= 1 && level <= 6
@@ -110,10 +110,6 @@ const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { 
       name: "leporello",
       addKeyboardShortcuts: () => ({
         ...(marks.has("link") ? { "Mod-k": () => (hooks.current.openLink(), true) } : {}),
-        "Mod-z": () => (hooks.current.undo(), true),
-        // No redo yet; the browser's own would edit behind ProseMirror's back.
-        "Mod-Shift-z": () => true,
-        "Mod-y": () => true,
       }),
       // The gap cursor lets the cursor sit beside an Embed where no paragraph is, so typing goes on after one.
       addProseMirrorPlugins: () => [new Plugin({ props: { transformPastedHTML: RichText.rowsFromTables } }), gapCursor(), dropCursor({ color: "currentColor", width: 2 })],
@@ -237,7 +233,6 @@ export function RichTextInput(props: {
   readonly onChange: (value: RichText.Doc | null) => void
   /** Closes the open undo step, so the next edit starts its own. */
   readonly onSettle: () => void
-  readonly onUndo: () => void
   /** The inputs for an Embed's Fields; an Embed the Schema no longer declares has none. */
   readonly embedFields: (id: string, embed: Dump.Embed | undefined) => ReactNode
 }) {
@@ -247,7 +242,7 @@ export function RichTextInput(props: {
   // The Embed whose dialog just closed. The editor takes the focus once the modal dialog is gone, since it makes the page inert.
   const [closed, setClosed] = useState<string | null>(null)
   const [inserting, setInserting] = useState(false)
-  const hooks = useRef<Hooks>({ openLink: () => {}, editEmbed: () => {}, undo: () => {} })
+  const hooks = useRef<Hooks>({ openLink: () => {}, editEmbed: () => {} })
   const changed = useRef(props.onChange)
   changed.current = props.onChange
 
@@ -278,7 +273,6 @@ export function RichTextInput(props: {
   hooks.current = {
     openLink: () => setLink({ href: editor.isActive("link") ? String(editor.getAttributes("link")["href"]) : null }),
     editEmbed: setEditing,
-    undo: props.onUndo,
   }
 
   useEffect(() => sync(editor, props.value), [editor, props.value])

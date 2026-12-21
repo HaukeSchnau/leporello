@@ -81,7 +81,9 @@ final class OldDraftsTest extends TestCase
         $this->at('2027-03-01T10:00:00Z');
         $saved = $this->autosave(1, ['title' => 'Brotbackkurs am Deich']);
         self::assertSame(200, $saved['status'], $saved['body']);
-        self::assertSame(0, self::body($saved)['changeSet']['days'] ?? null);
+        $set = self::body($saved)['changeSet'];
+        self::assertIsArray($set);
+        self::assertSame(0, $set['days']);
 
         $this->at('2027-04-01T10:00:00Z');
         $page = self::body($this->api('GET', 'pages/' . self::KURS));
@@ -101,7 +103,7 @@ final class OldDraftsTest extends TestCase
         ]));
         [$exitCode, $due] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-24T08:00:00Z']);
         self::assertSame(1, $exitCode, $due);
-        self::assertSame('invalid', self::decode($due)['applied'][0]['result'] ?? null, $due);
+        self::assertStringContainsString('"result": "invalid"', $due);
 
         $warnings = self::body($this->api('GET', 'warnings'))['warnings'];
 
