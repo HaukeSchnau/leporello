@@ -27,9 +27,9 @@ The panel is React and Effect in `panel/`. Vite builds it into `panel/dist/`, wh
 
 ```sh
 cd panel
-pnpm install
-pnpm run build       # the bundle in panel/dist/
-pnpm run test        # unit tests
+bun install
+bun run build        # the bundle in panel/dist/
+bun run test         # unit tests
 nix build .#checks.$(nix eval --impure --raw --expr builtins.currentSystem).panel-browser   # the panel in Chromium against a fixture Site
 ```
 

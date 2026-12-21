@@ -56,18 +56,20 @@ final class PreflightTest extends TestCase
     public function testAWrongHmacOrAStaleTimestampIsRefused(): void
     {
         $this->restartServer(['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/rename']);
+        // Each token is made just before its request, 30 s past the 300 s window, so a slow host
+        // can't carry a token from the future back into it.
         $refused = [
-            'no token' => [],
-            'a wrong HMAC' => $this->token(secret: 'another-secret-another-secret-another-secret'),
-            'another release' => $this->token(release: '20261221-120000-abcdef0'),
-            'a stale timestamp' => $this->token(at: time() - 301),
-            'a timestamp from the future' => $this->token(at: time() + 301),
-            'a token that is not one' => ['X-Leporello-Deploy' => 'Bearer ' . self::SECRET],
+            'no token' => static fn () => [],
+            'a wrong HMAC' => fn () => $this->token(secret: 'another-secret-another-secret-another-secret'),
+            'another release' => fn () => $this->token(release: '20261221-120000-abcdef0'),
+            'a stale timestamp' => fn () => $this->token(at: time() - 330),
+            'a timestamp from the future' => fn () => $this->token(at: time() + 330),
+            'a token that is not one' => static fn () => ['X-Leporello-Deploy' => 'Bearer ' . self::SECRET],
         ];
 
         foreach ($refused as $case => $headers) {
             foreach (['preflight', 'migrate', 'snapshot'] as $action) {
-                $answer = $this->request('POST', "/_leporello/deploy/$action", $headers);
+                $answer = $this->request('POST', "/_leporello/deploy/$action", $headers());
                 self::assertSame(401, $answer['status'], "$action with $case: {$answer['body']}");
                 self::assertStringNotContainsString('"checks"', $answer['body']);
             }
