@@ -144,6 +144,16 @@ final readonly class UrlTree
     }
 
     /**
+     * Every Page a URL may reach, drafts included, and its URL in each language it exists in.
+     *
+     * @return array<string, array{Page, array<string, string>}> by path in `content/`, in path order
+     */
+    public function pages(): array
+    {
+        return $this->pages;
+    }
+
+    /**
      * The Page's URL in each language it exists in, public or not.
      *
      * @return array<string, string> language => URL

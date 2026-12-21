@@ -9,6 +9,8 @@ use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\Media\Library;
 use Leporello\Media\Uses;
+use Leporello\Render\Renderer;
+use Leporello\Render\SectionError;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
@@ -49,6 +51,42 @@ final readonly class Check
         }
 
         return [$problems, $stale];
+    }
+
+    /**
+     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in.
+     * Each one that throws is named with its language when that is not the source language, and
+     * with the Section's path when a Section threw, and the message starts at the Site's file and
+     * line that failed.
+     *
+     * @return list<Problem>
+     */
+    public static function render(SiteFiles $site): array
+    {
+        $source = $site->schema()->sourceLanguage();
+        $problems = [];
+        foreach ((new Renderer($site))->failures() as [$at, $page, $lang, $e]) {
+            $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
+            $problems[] = ['file' => "content/$at/page.json", 'page' => $page->id]
+                + ($e instanceof SectionError ? ['field' => $e->field] : [])
+                + ($lang === $source ? [] : ['lang' => $lang])
+                + ['message' => self::where($thrown, $site->code) . $thrown->getMessage()];
+        }
+
+        return $problems;
+    }
+
+    /** `site/…/x.php:12: `, the first file and line in the Site's own code that the throw passed, or ''. */
+    private static function where(\Throwable $e, string $code): string
+    {
+        foreach ([['file' => $e->getFile(), 'line' => $e->getLine()], ...$e->getTrace()] as $frame) {
+            $file = $frame['file'] ?? '';
+            if (str_starts_with($file, "$code/site/")) {
+                return substr($file, strlen($code) + 1) . ':' . ($frame['line'] ?? 0) . ': ';
+            }
+        }
+
+        return '';
     }
 
     /**

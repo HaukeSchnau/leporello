@@ -8,8 +8,9 @@ use Leporello\Media\Picture;
 
 /**
  * An image Field's value in a template. Printing it gives its master's URL, escaped, as a link
- * Field's value does. `img()` writes the whole `<picture>`, from which the browser picks a width.
- * An empty value, or one that names no image in the library, prints ''.
+ * Field's value does. `img()` writes the whole `<picture>`, from which the browser picks a width;
+ * `alt()`, `width()` and `height()` are there for markup of the template's own. An empty value, or
+ * one that names no image in the library, prints ''.
  *
  * @phpstan-import-type Source from Picture
  */
@@ -18,9 +19,11 @@ final readonly class Image implements \Stringable
     /** The width of the plain `src`, for browsers that read no `srcset`. */
     private const int SRC_WIDTH = 1600;
 
+    /** @param ?string $media the media ID the value names */
     public function __construct(
         public string $page,
         public string $field,
+        private ?string $media,
         private ?string $url,
         private ?Picture $picture,
     ) {}
@@ -33,6 +36,23 @@ final readonly class Image implements \Stringable
     public function raw(): string
     {
         return $this->url ?? '';
+    }
+
+    /** The file's alt text in the page's language, or in the source language when it has no Translation. */
+    public function alt(): Text
+    {
+        return $this->media === null ? new Text($this->page, "$this->field/alt", null) : new Text($this->media, 'alt', $this->picture?->alt);
+    }
+
+    /** The master's width in pixels, null for an empty value. */
+    public function width(): ?int
+    {
+        return $this->picture?->width;
+    }
+
+    public function height(): ?int
+    {
+        return $this->picture?->height;
     }
 
     /**

@@ -4,33 +4,16 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
-use Leporello\Content\Page;
-
-/**
- * `$page` in a template: each Field its Template declares, in the language being rendered, as a
- * value that escapes itself. A Page is an instance of its Template's typed class, which extends this
- * one (see TemplateClasses).
- */
-abstract readonly class PageView
+/** `$page` in a Template and in `site/layout.php`. */
+abstract readonly class PageView extends View
 {
     /**
-     * @param array<string, string> $fieldTypes the Template's Field names and their types, from the dump
-     * @param ?string $translation the language rendered when it is not the source language
+     * @param array<string, array<mixed>> $fields
+     * @param string $lang the language being rendered
      */
-    final public function __construct(
-        private Page $page,
-        private array $fieldTypes,
-        private Values $values,
-        private string $lang,
-        private ?string $translation,
-        private Hreflang $hreflang,
-    ) {}
-
-    public function __get(string $name): Text|RichText|Url|Image
+    final public function __construct(Values $values, \stdClass $stored, array $fields, private string $lang, private Hreflang $hreflang)
     {
-        $type = $this->fieldTypes[$name] ?? throw new \LogicException("The Template {$this->page->template} has no Field $name.");
-
-        return $this->values->of($this->page->id, $name, $type, $this->page->fieldIn($name, $this->translation));
+        parent::__construct($values, '', $stored, $fields);
     }
 
     /** The language being rendered, for `<html lang>`. */
@@ -42,5 +25,13 @@ abstract readonly class PageView
     public function hreflang(): Hreflang
     {
         return $this->hreflang;
+    }
+
+    /** The Page's `title` Field, which also labels it in `$menu`, for the layout's `<title>`. Empty when its Template has none. */
+    public function title(): Text
+    {
+        $title = $this->declares('title') ? $this->read('title') : null;
+
+        return $title instanceof Text ? $title : new Text($this->values->page(), 'title', null);
     }
 }

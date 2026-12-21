@@ -41,7 +41,7 @@ final class Cli
         Usage: leporello <command>
 
           build          write the Schema dump, the typed template classes and the PHPStan config to build/
-          check          build, then report every problem in the Site
+          check          build, then report every problem in the Site and render every Page
           schema:diff    what changing the Schema since the last build does to Content; writes nothing
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
@@ -178,6 +178,7 @@ final class Cli
                 throw $e;
             }
         }
+        $problems['render'] = Check::render($site);
         $problems['clockReads'] = ClockReads::in($site->code);
         $problems['pending'] = array_map(
             static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,

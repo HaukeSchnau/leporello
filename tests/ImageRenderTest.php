@@ -62,7 +62,7 @@ final class ImageRenderTest extends TestCase
     private function showTheCourseImage(string $php): void
     {
         $template = $this->release() . '/site/templates/termin.php';
-        file_put_contents($template, str_replace('</html>', "$php\n</html>", (string) file_get_contents($template)));
+        file_put_contents($template, "$php\n", FILE_APPEND);
     }
 
     /**
