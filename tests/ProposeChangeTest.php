@@ -225,6 +225,25 @@ final class ProposeChangeTest extends TestCase
         self::assertSame([], $this->pending());
     }
 
+    public function testANewPageTakesAnEnglishSlugAsItsTranslation(): void
+    {
+        $this->tool('propose_change', ['note' => 'Osterbacken auf Englisch', 'changes' => [
+            ['op' => 'create_page', 'template' => 'seite', 'path' => 'termine/osterbacken', 'fields' => ['title' => 'Osterbacken'],
+                'translations' => ['en' => ['title' => 'Easter baking', '$slug' => 'easter-baking']]],
+        ]]);
+        $error = $this->toolError('propose_change', ['note' => 'Kaputt', 'changes' => [
+            ['op' => 'create_page', 'template' => 'seite', 'path' => 'neu', 'fields' => ['title' => 'Neu'], 'translations' => ['en' => ['$slug' => 'Easter Baking']]],
+        ]]);
+
+        $page = self::at(array_values($this->pending())[0], 'changes', 0, 'after');
+        $source = static fn (string $german): string => substr(hash('sha256', (string) json_encode($german, JSON_UNESCAPED_UNICODE)), 0, 16);
+        self::assertSame(['en' => [
+            'title' => ['value' => 'Easter baking', 'source' => $source('Osterbacken')],
+            '$slug' => ['value' => 'easter-baking', 'source' => $source('osterbacken')],
+        ]], self::at($page, 'translations'), 'A slug\'s source is the German slug it stands for.');
+        self::assertStringContainsString('- changes[0].translations.en.$slug: a slug is lower-case letters and digits joined by single hyphens, such as easter-baking', $error);
+    }
+
     public function testMarkdownIsCheckedAgainstTheFieldsNodesMarksHeadingLevelsAndLinkSchemes(): void
     {
         $text = 'inhalt/' . self::TEXT . '/text';

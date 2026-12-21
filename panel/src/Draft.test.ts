@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Draft } from "./Draft.ts"
 
-const fresh = () => Draft.make({ fields: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null })
+const fresh = () => Draft.make({ keys: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null })
 const valid = () => true
 
 describe("Draft", () => {
@@ -65,7 +65,7 @@ describe("Draft", () => {
         { field: "title", lang: "en", before: null, after: { value: "Bread course", source: "Brotbackkurs" } },
       ],
     }
-    const draft = Draft.make({ fields: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet })
+    const draft = Draft.make({ keys: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet })
 
     expect(draft.values.title).toBe("Brotbackkurs am Hafen")
     expect(Draft.count(draft)).toBe(2)
@@ -78,5 +78,32 @@ describe("Draft", () => {
         { field: "title", lang: "en", after: { value: "Bread course", source: "Brotbackkurs" } },
       ],
     })
+  })
+
+  it("deletes the Page as one step that sends $page and $path alone, and undo brings the edits back", () => {
+    const page = { id: "pg_01JFQ9K0NTAKT0000000000000", fields: { title: "Kontakt" } }
+    let draft = Draft.make({ keys: ["title", "$path", "$page"], live: { title: "Kontakt", $path: "kontakt", $page: page }, changeSet: null })
+    draft = Draft.settle(Draft.edit(draft, "title", "Kontakt und Anfahrt"))
+    draft = Draft.editAll(draft, { $page: null, $path: null })
+
+    expect(Draft.deletes(draft)).toBe(true)
+    expect(Draft.count(draft)).toBe(2)
+    expect(Draft.request(draft, valid)?.changes).toEqual([
+      { field: "$path", after: null },
+      { field: "$page", after: null },
+    ])
+    draft = Draft.undo(draft)
+    expect(Draft.request(draft, valid)?.changes).toEqual([{ field: "title", after: "Kontakt und Anfahrt" }])
+  })
+
+  it("adopts a value the server normalised, such as a slug it gave a source", () => {
+    let draft = Draft.make({ keys: ["en:$slug"], live: {}, changeSet: null })
+    draft = Draft.edit(draft, "en:$slug", { value: "contact" })
+    const sent = Draft.request(draft, valid)
+    expect(sent?.changes).toEqual([{ field: "$slug", lang: "en", after: { value: "contact" } }])
+
+    draft = Draft.saved(draft, { rev: 1, changes: [{ field: "$slug", lang: "en", before: null, after: { value: "contact", source: "0123456789abcdef" } }] }, sent ?? undefined)
+    expect(draft.values["en:$slug"]).toEqual({ value: "contact", source: "0123456789abcdef" })
+    expect(Draft.request(draft, valid)).toBeNull()
   })
 })

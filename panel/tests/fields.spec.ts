@@ -47,8 +47,8 @@ for (const width of [1440, 390]) {
       const formular = await openKurs(page, site)
       const field = (label: string) => formular.getByLabel(label, { exact: true })
 
-      // Images get their editor in a later ticket; rich text has its own tests.
-      await expect(formular.getByText("Bilder wählst du hier bald aus.")).toBeVisible()
+      // An image Field picks from the library; uploads come in a later ticket, and rich text has its own tests.
+      await expect(formular.getByRole("combobox", { name: "Bild (Pflichtfeld)" })).toHaveValue("md_01JFQB00000000000000000000")
 
       await field("Titel (Pflichtfeld)").fill("Brotbackkurs am Abend")
       await field("Untertitel").fill("Sauerteig\nfür Einsteiger")
