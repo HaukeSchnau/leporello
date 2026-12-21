@@ -625,3 +625,85 @@ p.hint {
     transition: none !important;
   }
 }
+
+/* ---------- Konten ---------- */
+
+.card-lead {
+  color: var(--c-mute);
+  margin: 0 0 14px;
+}
+
+.acc-list {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+}
+
+.acc {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--c-line);
+}
+
+.acc-mail {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.acc-meta {
+  display: inline-flex;
+  gap: 12px;
+  color: var(--c-mute);
+  font-size: 12.5px;
+}
+
+.acc-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Hollow when disabled, filled when invited, ringed when active: the shape tells them apart too. */
+.acc-state[data-state="active"] .dot {
+  background: var(--c-ok);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-ok) 25%, transparent);
+}
+
+.acc-state[data-state="invited"] .dot {
+  background: var(--c-edit);
+  box-shadow: none;
+}
+
+.acc-acts {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.acc-link {
+  margin: 0 0 20px;
+  padding: 12px 14px;
+  border-left: 2px solid var(--c-ink);
+  background: var(--c-bg);
+  animation: fade-in var(--fade);
+}
+
+.acc-link .in {
+  font-size: 12.5px;
+}
+
+.acc-new {
+  display: grid;
+}
+
+.acc-new .card-t {
+  font-size: 13.5px;
+}
+
+.acc-new .btn-pri {
+  justify-self: start;
+}

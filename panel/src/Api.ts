@@ -23,6 +23,21 @@ const Session = Schema.Struct({
 })
 export interface Session extends Schema.Schema.Type<typeof Session> {}
 
+const AccountEntry = Schema.Struct({
+  id: Schema.String,
+  email: Schema.String,
+  role: Schema.Literals(["admin", "editor"]),
+  status: Schema.Literals(["invited", "active", "disabled"]),
+  createdAt: Schema.NullOr(Schema.String),
+})
+/** An account as the admin's Konten screen shows it. */
+export interface AccountEntry extends Schema.Schema.Type<typeof AccountEntry> {}
+
+const Link = Schema.Struct({ token: Schema.String, expiresAt: Schema.String })
+const AccountWithLink = Schema.Struct({ account: AccountEntry, link: Link })
+/** A new account or a new link: the link's token appears in this answer and nowhere else. */
+export interface AccountWithLink extends Schema.Schema.Type<typeof AccountWithLink> {}
+
 const PageSummary = Schema.Struct({
   id: Schema.String,
   path: Schema.String,
@@ -124,6 +139,28 @@ export const logIn = (credentials: { readonly email: string; readonly password: 
   send("POST", "login", { body: credentials }).pipe(Effect.flatMap(decode(Session)))
 
 export const logOut = (csrf: string) => send("POST", "logout", { csrf }).pipe(Effect.asVoid)
+
+/** Sets the password with a one-time link's token, which also logs its person in. */
+export const setPassword = (body: { readonly token: string; readonly password: string }) =>
+  send("POST", "password", { body }).pipe(Effect.flatMap(decode(Session)))
+
+export const accounts = send("GET", "accounts").pipe(
+  Effect.flatMap(decode(Schema.Struct({ accounts: Schema.Array(AccountEntry) }))),
+  Effect.map((answer) => answer.accounts),
+)
+
+export const createAccount = (options: { readonly csrf: string; readonly email: string }) =>
+  send("POST", "accounts", { csrf: options.csrf, body: { email: options.email } }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+export const newLink = (options: { readonly csrf: string; readonly account: string }) =>
+  send("POST", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+/** Disabling also ends every session of the account on the server. */
+export const setDisabled = (options: { readonly csrf: string; readonly account: string; readonly disabled: boolean }) =>
+  send("POST", `accounts/${options.account}/${options.disabled ? "disable" : "enable"}`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ account: AccountEntry }))),
+    Effect.map((answer) => answer.account),
+  )
 
 export const schema = send("GET", "schema").pipe(Effect.flatMap(decode(Dump.Shape)))
 

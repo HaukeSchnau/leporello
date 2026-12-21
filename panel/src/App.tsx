@@ -1,35 +1,36 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useMemo, useSyncExternalStore } from "react"
+import { useContext, useEffect, useMemo } from "react"
+import { Accounts } from "./Accounts.tsx"
 import type { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Formular } from "./Formular.tsx"
 import { Login } from "./Login.tsx"
 import { Panel } from "./Panel.ts"
+import { Route } from "./Route.ts"
+import { Welcome } from "./Welcome.tsx"
 
 export function App() {
+  const route = Route.useRoute()
   const auth = useAtomValue(Panel.authAtom)
+  // A password link works whoever is logged in on this device.
+  if (route.kind === "welcome") return <Welcome token={route.token} />
   switch (auth.kind) {
     case "checking":
       return <main className="mat" aria-busy="true" />
     case "out":
       return <Login message={auth.message} />
     case "in":
-      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} />
+      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} route={route} />
   }
 }
 
-// The open Page lives in the URL's hash, so a reload reopens it and the Site serves one index.html.
-const pageHash = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
-const subscribeHash = (onChange: () => void) => {
-  window.addEventListener("hashchange", onChange)
-  return () => window.removeEventListener("hashchange", onChange)
-}
-const usePageId = () => useSyncExternalStore(subscribeHash, () => pageHash.exec(window.location.hash)?.[1] ?? null)
-
-function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary> }) {
+function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary>; readonly route: Route.Route }) {
   const registry = useContext(RegistryContext)
-  const page = usePageId()
+  const page = props.route.kind === "page" ? props.route.id : null
+  // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
+  const admin = props.session.account.role === "admin"
+  const accounts = admin && props.route.kind === "accounts"
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
     () =>
@@ -62,7 +63,7 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
   const title = props.pages.find((summary) => summary.id === page)?.title ?? null
 
   return (
-    <div className="panel" data-page={page === null ? "none" : "open"}>
+    <div className="panel" data-page={page === null && !accounts ? "none" : "open"}>
       <header className="bar">
         <a className="bar-site" href="#/">
           <Mark />
@@ -83,13 +84,26 @@ function Shell(props: { readonly session: Api.Session; readonly dump: Dump.Shape
               </li>
             ))}
           </ul>
+          {admin && (
+            <>
+              <h2 className="rail-h">Verwaltung</h2>
+              <ul>
+                <li>
+                  <a className="ri" href="#/konten" aria-current={accounts ? "page" : undefined}>
+                    Konten
+                  </a>
+                </li>
+              </ul>
+            </>
+          )}
           <button className="ri ri-out" type="button" onClick={() => void Panel.logOut(registry, props.session.csrf)}>
             Abmelden
           </button>
         </nav>
         <main className="mat">
           <Notice />
-          {open.kind === "none" && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
+          {accounts && <Accounts session={props.session} />}
+          {open.kind === "none" && !accounts && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && <p className="mat-empty" aria-busy="true">Die Seite wird geladen …</p>}
           {open.kind === "failed" && (
             <p className="problem" role="alert">
