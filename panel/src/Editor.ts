@@ -21,6 +21,8 @@ export interface Editing {
   readonly page: string
   readonly path: string
   readonly fields: ReadonlyArray<Dump.Field>
+  /** The Site's Embeds, which rich text Fields hold. */
+  readonly embeds: Dump.Embeds
   /** The Page's Fields as loaded, for those the Formular shows but does not edit. */
   readonly content: Readonly<Record<string, unknown>>
   readonly draft: Draft
@@ -70,14 +72,20 @@ export const valueAtom = Atom.family((path: string) =>
   ),
 )
 
-const schemas = new WeakMap<Dump.EditableField, Dump.ValueSchema>()
-const schemaOf = (field: Dump.EditableField) => {
-  const known = schemas.get(field)
-  if (known !== undefined) return known
-  const schema = Dump.valueSchema(field)
-  schemas.set(field, schema)
-  return schema
+// A Field and the Embeds beside it come from one dump, so the Field alone keys its schema.
+const memo = <A extends object>(make: (field: Dump.EditableField, embeds: Dump.Embeds) => A) => {
+  const known = new WeakMap<Dump.EditableField, A>()
+  return (open: Editing, field: Dump.EditableField): A => {
+    const hit = known.get(field)
+    if (hit !== undefined) return hit
+    const made = make(field, open.embeds)
+    known.set(field, made)
+    return made
+  }
 }
+
+const schemaOf = memo(Dump.valueSchema)
+const ownSchemaOf = memo((field) => ({ schema: Dump.ownSchema(field) }))
 
 const refusalAt = (open: Editing, path: string, value: unknown) => {
   const refusal = open.refused[path]
@@ -88,16 +96,18 @@ const refusalAt = (open: Editing, path: string, value: unknown) => {
 const isValid = (open: Editing, field: string, value: unknown) => {
   const definition = Dump.fieldAt(open.fields, field)
   return (
-    (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(definition), value) === undefined) &&
+    (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(open, definition), value) === undefined) &&
     Object.keys(open.refused).every((path) => FieldPath.field(path) !== field || refusalAt(open, path, FieldPath.read(value, path)) === undefined)
   )
 }
 
-/** What is wrong at a Field path. A list's own problem leaves out those of its items, which show at their Fields. */
+/** What is wrong at a Field path. A list's or a rich text's own problem leaves out those of its items and Embeds, which show at their Fields. */
 const problemOf = (open: Editing, path: string, value: unknown) => {
-  const field = Dump.fieldAt(open.fields, path)
+  const name = FieldPath.field(path)
+  const field = Dump.fieldAt(open.fields, path, { value: valueAt(open, name), embeds: open.embeds })
   if (field === undefined || !Dump.isEditable(field)) return undefined
-  const own = field.type === "list" ? undefined : Dump.problem(schemaOf(field), value)
+  const { schema } = ownSchemaOf(open, field)
+  const own = schema === undefined ? undefined : Dump.problem(schema, value)
   const refusal = refusalAt(open, path, value)
   return own ?? (refusal === undefined ? undefined : `Der Server nimmt das nicht an: ${refusal.message}`)
 }
@@ -108,6 +118,8 @@ export const problemAtom = Atom.family((path: string) =>
     return open === undefined ? undefined : problemOf(open, path, valueAt(open, path))
   }),
 )
+
+export const embedsAtom = Atom.make((get) => editing(get(openAtom))?.embeds ?? {})
 
 export const countAtom = Atom.make((get) => {
   const open = editing(get(openAtom))
@@ -152,6 +164,7 @@ export const make = (options: {
   readonly onPublished: () => void
 }) => {
   const { registry, csrf } = options
+  const embeds = options.dump.embeds
   let timer: ReturnType<typeof setTimeout> | undefined
   let running: Promise<void> | undefined
   let again = false
@@ -183,6 +196,7 @@ export const make = (options: {
       page,
       path,
       fields,
+      embeds,
       content: content.fields,
       draft: Draft.make({ fields: fields.filter(Dump.isEditable).map((field) => field.name), live: content.fields, changeSet }),
       refused: {},
