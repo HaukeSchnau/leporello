@@ -56,14 +56,15 @@ final readonly class Check
     }
 
     /**
-     * Every problem of the Kit preview's sample Content: a Section type without its sample file, and
-     * each value in one that its Field does not accept.
+     * Every problem of the Kit preview's sample Content: a Section type without its sample file, each
+     * value in one that its Field does not accept, and each reference to a media file that is not in the library.
      *
      * @return list<Problem>
      */
     public static function samples(SiteFiles $site, Site $schema): array
     {
         $problems = [];
+        $library = Library::of($site);
         foreach ($schema->sectionTypes() as $type) {
             $file = "site/sections/$type->name.sample.json";
             $sample = Kit::sample($site->code, $type->name);
@@ -73,6 +74,11 @@ final readonly class Check
             }
             foreach ($type->sampleProblems($sample, $schema) as $problem) {
                 $problems[] = ['file' => $file] + $problem;
+            }
+            foreach (Uses::inFields($sample) as [$media, $field]) {
+                if (!$library->holds($media)) {
+                    $problems[] = ['file' => $file, 'field' => $field, 'message' => "references $media, which is not in the media library"];
+                }
             }
         }
 
