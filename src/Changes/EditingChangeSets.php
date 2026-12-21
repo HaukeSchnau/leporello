@@ -331,11 +331,11 @@ final readonly class EditingChangeSets
                 continue;
             }
             try {
-                $at = FieldPath::parse($field);
-                if (!property_exists($fields, $at->field)) {
-                    throw new ContentError("$at->field is not a Field of the Template $template->name");
+                $parsed = FieldPath::parse($field);
+                if (!property_exists($fields, $parsed->field)) {
+                    throw new ContentError("$parsed->field is not a Field of the Template $template->name");
                 }
-                $fields->{$at->field} = $at->write($fields->{$at->field}, $after);
+                $fields->{$parsed->field} = $parsed->write($fields->{$parsed->field}, $after);
             } catch (ContentError $e) {
                 $problems[] = ['field' => $field, 'message' => $e->getMessage()];
             }

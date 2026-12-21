@@ -44,13 +44,23 @@ const PageSummary = Schema.Struct({
   template: Schema.String,
   status: Schema.String,
   title: Schema.NullOr(Schema.String),
+  /** A Page the editor creates, which is not live yet. */
+  created: Schema.optionalKey(Schema.Boolean),
 })
 export interface PageSummary extends Schema.Schema.Type<typeof PageSummary> {}
 
 const Page = Schema.Struct({
   path: Schema.String,
-  page: Schema.Struct({ id: Schema.String, template: Schema.String, fields: Schema.Record(Schema.String, Schema.Unknown) }),
+  page: Schema.Struct({
+    id: Schema.String,
+    template: Schema.String,
+    status: Schema.String,
+    fields: Schema.Record(Schema.String, Schema.Unknown),
+    translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
+  }),
   changeSet: Schema.NullOr(ChangeSet),
+  /** The editor's set creates the Page, and `page` is how it would go live. */
+  created: Schema.optionalKey(Schema.Boolean),
 })
 export interface Page extends Schema.Schema.Type<typeof Page> {}
 
@@ -63,10 +73,11 @@ export class Stale extends Data.TaggedError("Api.Stale")<{ readonly changeSet: C
 /** The server refused, with its own message for the person. */
 export class Refused extends Data.TaggedError("Api.Refused")<{ readonly status: number; readonly message: string }> {}
 
-/** One rule the server found broken, at its Field path. */
+/** One rule the server found broken, at its Field path. A `code` marks a message the server worded for the person. */
 export interface Problem {
   readonly field: string
   readonly lang?: string | undefined
+  readonly code?: string | undefined
   readonly message: string
 }
 
@@ -112,7 +123,7 @@ const StaleBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet) })
 // A conflicted set also answers 409 with its changeSet, but reloading would not resolve it.
 const ConflictedBody = Schema.Struct({ result: Schema.Literal("conflicted") })
 const InvalidBody = Schema.Struct({
-  problems: Schema.Array(Schema.Struct({ field: Schema.String, lang: Schema.optionalKey(Schema.String), message: Schema.String })),
+  problems: Schema.Array(Schema.Struct({ field: Schema.String, lang: Schema.optionalKey(Schema.String), code: Schema.optionalKey(Schema.String), message: Schema.String })),
 })
 
 const refused = (answer: Answer) =>
@@ -167,6 +178,22 @@ export const schema = send("GET", "schema").pipe(Effect.flatMap(decode(Dump.Shap
 export const pages = send("GET", "pages").pipe(
   Effect.flatMap(decode(Schema.Struct({ pages: Schema.Array(PageSummary) }))),
   Effect.map((answer) => answer.pages),
+)
+
+/** Starts the editor's editing Change set that creates a Page; the server mints its ID. */
+export const createPage = (options: { readonly csrf: string; readonly template: string; readonly path: string; readonly fields: Readonly<Record<string, unknown>> }) =>
+  send("POST", "pages", { csrf: options.csrf, body: { template: options.template, path: options.path, fields: options.fields } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ id: Schema.String }))),
+    Effect.map((answer) => answer.id),
+  )
+
+const MediaFile = Schema.Struct({ id: Schema.String, type: Schema.String, url: Schema.NullOr(Schema.String), title: Schema.NullOr(Schema.String), alt: Schema.NullOr(Schema.String) })
+/** A file in the media library, as an image Field offers it. */
+export interface MediaFile extends Schema.Schema.Type<typeof MediaFile> {}
+
+export const media = send("GET", "media").pipe(
+  Effect.flatMap(decode(Schema.Struct({ media: Schema.Array(MediaFile) }))),
+  Effect.map((answer) => answer.media),
 )
 
 export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatMap(decode(Page)))

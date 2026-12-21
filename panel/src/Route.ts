@@ -6,6 +6,7 @@ import { useMemo, useSyncExternalStore } from "react"
 export type Route =
   | { readonly kind: "home" }
   | { readonly kind: "page"; readonly id: string }
+  | { readonly kind: "new" }
   | { readonly kind: "accounts" }
   | { readonly kind: "welcome"; readonly token: string }
 
@@ -17,7 +18,7 @@ export const parse = (hash: string): Route => {
   if (id !== undefined) return { kind: "page", id }
   const token = welcome.exec(hash)?.[1]
   if (token !== undefined) return { kind: "welcome", token }
-  return hash === "#/konten" ? { kind: "accounts" } : { kind: "home" }
+  return hash === "#/konten" ? { kind: "accounts" } : hash === "#/seiten/neu" ? { kind: "new" } : { kind: "home" }
 }
 
 /** The link an admin hands a person, built from the panel's own address. */
