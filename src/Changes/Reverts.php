@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Changes;
+
+use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
+use Leporello\Schema\Site;
+use Leporello\TestHooks;
+
+/**
+ * "Rückgängig" after a Publish: a new Change set that `reverts` one in the log, by the person who
+ * asked, published at once. Its `before` values are the `after` values it undoes, so when a colleague
+ * changed one of those Fields since, Publish finds it conflicted and nothing is overwritten. The
+ * conflicted revert stays pending for its author, who resolves it Field by Field: keeping theirs
+ * drops the Field, keeping mine takes the live value as its new `before`. Then it is approved again
+ * and published.
+ *
+ * @phpstan-import-type Answer from Publish
+ * @phpstan-import-type Resolution from EditingChangeSets
+ * @phpstan-type Refused array{result: 'unknown'|'cannot'|'nothing', id: string}
+ *     |array{result: 'alreadyReverted', id: string, seq: int}
+ */
+final readonly class Reverts
+{
+    private string $changes;
+
+    /** @param string $content the Site's `content/` folder */
+    public function __construct(private string $content, private Site $schema, private Publish $publish, private EditingChangeSets $sets)
+    {
+        $this->changes = "$content/.changes";
+    }
+
+    /**
+     * Reverts the Change set $id on the Page $page for $author, or resolves and publishes again the
+     * revert of it that conflicted. A revert of a set that touches other Pages, or a migration, `cannot` be.
+     *
+     * @param ?list<Resolution> $resolutions how $author resolves each Field that conflicts, if they did
+     * @return Answer|Refused
+     */
+    public function revert(string $author, string $page, string $id, ?array $resolutions): array
+    {
+        return $this->publish->write(function () use ($author, $page, $id, $resolutions): ChangeSet|array {
+            $set = $this->pending($author, $id) ?? $this->fromLog($author, $page, $id);
+            if (!$set instanceof ChangeSet) {
+                return $set;
+            }
+            if ($resolutions !== null) {
+                [$set] = $set->resolved($this->sets->moved($set), $resolutions, $this->schema->sourceLanguage());
+            }
+            if ($set->changes === []) {
+                if (is_file("$this->changes/pending/$set->id.json") && !unlink("$this->changes/pending/$set->id.json")) {
+                    throw new \RuntimeException("Could not delete pending/$set->id.json.");
+                }
+
+                return ['result' => 'nothing', 'id' => $id];
+            }
+
+            return $set->approved($author);
+        });
+    }
+
+    /** Drops $author's conflicted revert of $id, under the Site lock. Nothing on the live Site changes. */
+    public function cancel(string $author, string $id): bool
+    {
+        return $this->publish->hold(function () use ($author, $id): bool {
+            $set = $this->pending($author, $id);
+            if ($set === null) {
+                return false;
+            }
+            if (!unlink("$this->changes/pending/$set->id.json")) {
+                throw new \RuntimeException("Could not delete pending/$set->id.json.");
+            }
+
+            return true;
+        });
+    }
+
+    /** $author's pending revert of the Change set $id: one that conflicted. */
+    public function pending(string $author, string $id): ?ChangeSet
+    {
+        foreach ($this->sets->pending() as $set) {
+            if ($set->isRevertBy($author, $id)) {
+                return $set;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * $author's pending reverts of Change sets on the Page $page.
+     *
+     * @return list<ChangeSet>
+     */
+    public function on(string $author, string $page): array
+    {
+        $reverts = [];
+        foreach ($this->sets->pending() as $set) {
+            if ($set->reverts() !== null && $set->isRevertBy($author, $set->reverts()) && $set->touchesOnly($page)) {
+                $reverts[] = $set;
+            }
+        }
+
+        return $reverts;
+    }
+
+    /** @return ChangeSet|Refused a fresh revert of the set $id in the log */
+    private function fromLog(string $author, string $page, string $id): ChangeSet|array
+    {
+        $log = new ChangeLog("$this->changes/log", new AtomicFiles("$this->changes/tmp"));
+        $seq = $log->seqOf($id);
+        $live = $seq === null ? null : $log->changeSet($seq);
+        if ($seq === null || $live === null) {
+            return ['result' => 'unknown', 'id' => $id];
+        }
+        $pageOnly = array_filter($live->changes, static fn (FieldChange $change) => $change->page !== $page || str_starts_with($change->field, '$')) === [];
+        if ($live->migratesTo() !== null || !$pageOnly || $live->changes === []) {
+            return ['result' => 'cannot', 'id' => $id];
+        }
+        for ($later = $log->head(); $later > $seq; $later--) {
+            if ($log->changeSet($later)?->reverts() === $id) {
+                return ['result' => 'alreadyReverted', 'id' => $id, 'seq' => $later];
+            }
+        }
+
+        return ChangeSet::revertOf($live, Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now());
+    }
+}

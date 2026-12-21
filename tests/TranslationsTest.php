@@ -160,7 +160,7 @@ final class TranslationsTest extends TestCase
         self::assertSame(1, $exitCode);
         self::assertSame(['result' => 'invalid', 'id' => self::FIRST, 'problems' => [[
             'page' => self::PAGE, 'field' => $field, 'lang' => 'en',
-            'message' => 'is not a Translation path: it names a Field, and inside sections and lists a Section or list item by its se_ or it_ ID',
+            'message' => 'is not a Translation path: it names a Field, and inside sections and lists a Section or list item by its se_ or it_ ID', 'code' => 'invalidValue',
         ]]], self::decode($stdout));
     }
 
@@ -173,7 +173,7 @@ final class TranslationsTest extends TestCase
 
         self::assertSame(1, $exitCode);
         self::assertSame(['result' => 'invalid', 'id' => self::FIRST, 'problems' => [
-            ['page' => self::KURS, 'field' => 'raum', 'lang' => 'en', 'message' => 'is not translatable'],
+            ['page' => self::KURS, 'field' => 'raum', 'lang' => 'en', 'message' => 'is not translatable', 'code' => 'invalidValue'],
         ]], self::decode($stdout));
         self::assertSame($original, $this->read(self::KURS_FILE));
     }
@@ -228,7 +228,7 @@ final class TranslationsTest extends TestCase
 
         self::assertSame(1, $exitCode);
         self::assertSame(['result' => 'invalid', 'id' => self::SECOND, 'problems' => [
-            ['page' => self::PAGE, 'field' => $field, 'lang' => 'en', 'message' => 'has nothing to translate: inhalt has no Section ' . self::HER],
+            ['page' => self::PAGE, 'field' => $field, 'lang' => 'en', 'message' => 'has nothing to translate: inhalt has no Section ' . self::HER, 'code' => 'invalidValue'],
         ]], self::decode($stdout));
 
         $this->writePending(self::SECOND, [...$removal, [self::PAGE, $field, 'en', $english, null]]);
@@ -320,8 +320,8 @@ final class TranslationsTest extends TestCase
 
         self::assertSame(1, $exitCode);
         self::assertSame(['result' => 'invalid', 'id' => self::FIRST, 'problems' => [
-            ['page' => 'pg_01JFQ9FRAGEN00000000000000', 'field' => $field, 'lang' => 'en', 'message' => 'antwort: is required'],
-            ['page' => 'pg_01JFQ9FRAGEN00000000000000', 'field' => 'zeitraum', 'lang' => 'en', 'message' => 'is not translatable'],
+            ['page' => 'pg_01JFQ9FRAGEN00000000000000', 'field' => $field, 'lang' => 'en', 'message' => 'antwort: is required', 'code' => 'invalidValue'],
+            ['page' => 'pg_01JFQ9FRAGEN00000000000000', 'field' => 'zeitraum', 'lang' => 'en', 'message' => 'is not translatable', 'code' => 'invalidValue'],
         ]], self::decode($stdout));
 
         $english = ['value' => ['frage' => 'When?', 'antwort' => 'In the morning'], 'source' => self::source($frage)];

@@ -49,7 +49,7 @@ final class EmptyFieldTest extends TestCase
         self::assertSame([
             'result' => 'invalid',
             'id' => self::CLEAR,
-            'problems' => [['page' => self::PAGE, 'field' => 'title', 'message' => 'is required']],
+            'problems' => [['page' => self::PAGE, 'field' => 'title', 'message' => 'is required', 'code' => 'invalidValue']],
         ], self::decode($stdout));
         self::assertSame($original, $this->read(self::FILE));
         self::assertSame($pending, $this->read('content/.changes/pending/' . self::CLEAR . '.json'));

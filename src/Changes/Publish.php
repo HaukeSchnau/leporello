@@ -40,7 +40,7 @@ use Leporello\TestHooks;
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
  *     |array{result: 'stale', id: string, rev: ?int}
  *     |array{result: 'format-mismatch', id: string, needs: int, site: int, changeSet: int}
- * @phpstan-type Problem array{page: string, field?: string, lang?: string, message: string, uses?: list<Use>}
+ * @phpstan-type Problem array{page: string, field?: string, lang?: string, code: string, message: string, uses?: list<Use>}
  */
 final readonly class Publish
 {
@@ -103,6 +103,33 @@ final readonly class Publish
             $answer = $this->locked($id);
             if ($answer['result'] !== 'live' && is_file($pending) && !unlink($pending)) {
                 throw new \RuntimeException("Could not delete pending/$id.json.");
+            }
+
+            return $answer;
+        });
+    }
+
+    /**
+     * Writes the Change set $make returns to `pending/` and publishes it, in one hold of the Site lock,
+     * which $make runs under too. A set that conflicts stays pending as `conflicted`, for a person to
+     * resolve; one that cannot go live for any other reason leaves no pending file behind.
+     *
+     * @template T
+     * @param \Closure(): (ChangeSet|T) $make the set, or what to answer instead of publishing anything
+     * @return Answer|T
+     */
+    public function write(\Closure $make): mixed
+    {
+        return $this->hold(function () use ($make): mixed {
+            $set = $make();
+            if (!$set instanceof ChangeSet) {
+                return $set;
+            }
+            $pending = "$this->changes/pending/$set->id.json";
+            $this->files->replace($pending, $set->toJson());
+            $answer = $this->locked($set->id);
+            if (!in_array($answer['result'], ['live', 'conflicted'], true) && is_file($pending) && !unlink($pending)) {
+                throw new \RuntimeException("Could not delete pending/$set->id.json.");
             }
 
             return $answer;
@@ -239,6 +266,42 @@ final readonly class Publish
         return [...$problems, ...$this->valueProblems(array_values($sound))];
     }
 
+    /**
+     * The approved Change sets whose `publishAt` has passed but that `due` cannot publish, with why:
+     * they hold the wake-up in the past, so every visit reaches PHP until someone fixes or rejects
+     * them. A set `due` can publish is not among them, even while no one has run `due` yet. It writes
+     * nothing.
+     *
+     * @return list<array{id: string, file: string, publishAt: string, code: 'formatMismatch'|'invalid', message: string}>
+     */
+    public function overdue(): array
+    {
+        $needs = Migrations::shipped()->format();
+        $site = ChangeSet::siteFormat($this->changes);
+        $overdue = [];
+        foreach ($this->schedule->sets() as [$time, $id]) {
+            $json = $time > TestHooks::time() ? false : @file_get_contents("$this->changes/pending/$id.json");
+            if ($json === false) {
+                continue;
+            }
+            $set = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+            $problems = $site !== $needs || $set->format !== $needs ? [] : [
+                ...$this->problemsOf($set->changes),
+                ...$this->clashesAfter($set->changes),
+            ];
+            $why = match (true) {
+                $site !== $needs || $set->format !== $needs => ['formatMismatch', "is written for content format $set->format, but the Site is at $site and this release needs $needs; run leporello migrate"],
+                $problems !== [] => ['invalid', implode('; ', array_map(static fn (array $problem) => trim(($problem['field'] ?? '') . ' ' . $problem['message']), $problems))],
+                default => null,
+            };
+            if ($why !== null) {
+                $overdue[] = ['id' => $id, 'file' => "pending/$id.json", 'publishAt' => (string) $set->publishAt(), 'code' => $why[0], 'message' => "was due at {$set->publishAt()}, but due cannot publish it: $why[1]"];
+            }
+        }
+
+        return $overdue;
+    }
+
     /** @return Answer */
     private function locked(string $id, ?int $rev = null): array
     {
@@ -290,7 +353,7 @@ final readonly class Publish
             ...$this->valueProblems($changeSet->changes),
             ...$this->media->valueProblems($mediaChanges),
             ...$this->stillUsed($changeSet->changes),
-            ...UrlState::of($this->content, $this->schema)->clashesAfter($changeSet->changes),
+            ...$this->clashesAfter($changeSet->changes),
         ];
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
@@ -303,6 +366,17 @@ final readonly class Publish
         $this->finish($changeSet);
 
         return ['result' => 'live', 'id' => $id, 'seq' => $seq];
+    }
+
+    /**
+     * The URLs two Pages would share once $changes apply.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<Problem>
+     */
+    private function clashesAfter(array $changes): array
+    {
+        return array_map(static fn (array $clash) => $clash + ['code' => 'urlClash'], UrlState::of($this->content, $this->schema)->clashesAfter($changes));
     }
 
     /** Step 2: finish the head if its pending file still exists. Recovery only ever rolls forward. */
@@ -383,7 +457,7 @@ final readonly class Publish
             if ($change->field === '$path') {
                 $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->translationLanguages()) : null;
                 if ($unreachable !== null) {
-                    $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable];
+                    $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable, 'code' => 'reservedPath'];
                 }
                 continue;
             }
@@ -396,7 +470,7 @@ final readonly class Publish
             if ($change->lang !== null && $change->translates($this->schema->sourceLanguage())) {
                 // Its path is held against the Page once the set applies, which may add the Section it names.
                 if (!in_array($change->lang, $this->schema->translationLanguages(), true)) {
-                    $problems[] = ['page' => $change->page, 'field' => $change->field, 'lang' => $change->lang, 'message' => "the Site does not translate into $change->lang"];
+                    $problems[] = ['page' => $change->page, 'field' => $change->field, 'lang' => $change->lang, 'message' => "the Site does not translate into $change->lang", 'code' => 'unknownLanguage'];
                 }
                 continue;
             }
@@ -411,11 +485,11 @@ final readonly class Publish
             }
             $template = $this->schema->template($page->template);
             $found = match (true) {
-                $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare"]],
-                $change->field === '$page' => [
+                $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare", 'code' => 'unknownTemplate']],
+                $change->field === '$page' => array_map(static fn (array $problem) => [...$problem, 'code' => 'invalidValue'], [
                     ...$template->pageProblems((object) $page->fields(), $this->schema),
                     ...Translations::check($page, $template, $this->schema)[0],
-                ],
+                ]),
                 default => self::pathProblems($change->field, $template),
             };
             foreach ($found as $problem) {
@@ -529,7 +603,7 @@ final readonly class Publish
             $count = count($uses[$media] ?? []);
             if ($count > 0) {
                 $places = $count === 1 ? 'one place' : "$count places";
-                $problems[] = ['page' => $media, 'field' => '$media', 'message' => "is still used in $places; remove every reference first", 'uses' => $uses[$media]];
+                $problems[] = ['page' => $media, 'field' => '$media', 'message' => "is still used in $places; remove every reference first", 'code' => 'stillUsed', 'uses' => $uses[$media]];
             }
         }
 
@@ -539,14 +613,14 @@ final readonly class Publish
     /**
      * A change addresses a path its Page's Template has: a Field, or a place inside a sections Field.
      *
-     * @return list<array{field: string, message: string}>
+     * @return list<array{field: string, message: string, code: string}>
      */
     private static function pathProblems(string $field, Template $template): array
     {
         try {
             $path = FieldPath::parse($field);
         } catch (ContentError $e) {
-            return [['field' => $field, 'message' => $e->getMessage()]];
+            return [['field' => $field, 'message' => $e->getMessage(), 'code' => 'unknownField']];
         }
         $declared = $template->field($path->field);
         $message = match (true) {
@@ -555,7 +629,7 @@ final readonly class Publish
             default => null,
         };
 
-        return $message === null ? [] : [['field' => $field, 'message' => $message]];
+        return $message === null ? [] : [['field' => $field, 'message' => $message, 'code' => 'unknownField']];
     }
 
     /**
@@ -579,7 +653,7 @@ final readonly class Publish
                 foreach ($template->problems($field, $after->field($field), $this->schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
                     if ($changed !== [] || !in_array($problem, $had, true)) {
-                        $problems[] = ['page' => $id] + $problem;
+                        $problems[] = ['page' => $id] + $problem + ['code' => 'invalidValue'];
                     }
                 }
             }
@@ -589,7 +663,7 @@ final readonly class Publish
                 $changed = array_filter($translationChanges, static fn (array $change) => $change[0] === $problem['lang']
                     && $at !== null && ($at === $change[1]->field || str_starts_with($at, "{$change[1]->field}/")));
                 if ($changed !== [] || !in_array($problem, $had, true)) {
-                    $problems[] = ['page' => $id] + $problem;
+                    $problems[] = ['page' => $id] + $problem + ['code' => 'invalidValue'];
                 }
             }
         }
@@ -645,7 +719,7 @@ final readonly class Publish
             try {
                 $page = $page->withField($path->field, $path->write($value, $change->after));
             } catch (ContentError $e) {
-                $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => $e->getMessage()];
+                $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => $e->getMessage(), 'code' => 'invalidValue'];
             }
         }
         foreach ($translations as [$lang, $change]) {

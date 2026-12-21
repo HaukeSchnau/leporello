@@ -53,7 +53,7 @@ final class LanguageRoutingTest extends TestCase
         self::assertSame(1, $exitCode);
         self::assertSame(['result' => 'invalid', 'id' => self::FIRST, 'problems' => [[
             'page' => self::TERMINE, 'field' => '$slug', 'lang' => 'en',
-            'message' => 'a slug is lower-case letters and digits joined by single hyphens, got "Our Events"',
+            'message' => 'a slug is lower-case letters and digits joined by single hyphens, got "Our Events"', 'code' => 'invalidValue',
         ]]], self::decode($stdout));
     }
 
@@ -179,7 +179,7 @@ final class LanguageRoutingTest extends TestCase
         self::assertSame(1, $exitCode, $stdout);
         $result = self::decode($stdout);
         self::assertSame('invalid', $result['result']);
-        self::assertSame([['page' => self::KONTAKT, 'field' => '$path', 'message' => self::reservedMessage($path)]], $result['problems']);
+        self::assertSame([['page' => self::KONTAKT, 'field' => '$path', 'message' => self::reservedMessage($path), 'code' => 'reservedPath']], $result['problems']);
         self::assertSame($original, $this->read('content/kontakt/page.json'));
     }
 

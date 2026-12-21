@@ -1,0 +1,251 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Seam 2: "Rückgängig" after a Publish, conflicts resolved Field by Field, and the editing Change set
+ * once the live Site moved under it.
+ */
+final class RevertTest extends TestCase
+{
+    use FirstAdmin;
+    use PanelClient;
+    use Webspace {
+        setUp as private setUpWebspace;
+    }
+
+    protected function setUp(): void
+    {
+        $this->setUpWebspace();
+        $this->createFirstAdmin(self::EMAIL, self::PASSWORD);
+        $this->anna = $this->logIn();
+    }
+
+    public function testRueckgaengigPutsThePageBackThroughANewChangeSetThatRevertsThePublishedOne(): void
+    {
+        $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher']);
+
+        $revert = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id]);
+
+        self::assertSame(200, $revert['status'], $revert['body']);
+        self::assertSame(['live', 2], [self::body($revert)['result'], self::body($revert)['seq']]);
+        self::assertSame(['Brotbackkurs', 'Backstube'], [$this->live('title'), $this->live('raum')]);
+        $entry = $this->logEntry(2);
+        self::assertIsArray($entry);
+        self::assertSame($id, $entry['reverts']);
+        self::assertSame($entry['author'], $entry['approvedBy']);
+        self::assertStringStartsWith('user:us_', self::string($entry['author']));
+        self::assertSame([
+            ['page' => self::KURS, 'field' => 'title', 'before' => 'Brotbackkurs am Hafen', 'after' => 'Brotbackkurs'],
+            ['page' => self::KURS, 'field' => 'raum', 'before' => 'Hafenspeicher', 'after' => 'Backstube'],
+        ], $entry['changes']);
+        self::assertSame([], $this->pendingFiles());
+        self::assertStringContainsString('>Brotbackkurs</h1>', $this->get('/termine/brotbackkurs/')['body'], 'The cached page is the earlier one again.');
+
+        $again = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id]);
+        self::assertSame([409, 'alreadyReverted'], [$again['status'], self::body($again)['code']], $again['body']);
+    }
+
+    public function testRueckgaengigAfterAColleagueEditedAFieldShowsAConflictAndOverwritesNothing(): void
+    {
+        $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs am Hafen', 'Brotbackkurs (ausgebucht)']]);
+
+        $revert = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id]);
+
+        self::assertSame([409, 'conflicted'], [$revert['status'], self::body($revert)['code']], $revert['body']);
+        $view = self::body($revert)['revert'];
+        self::assertIsArray($view);
+        self::assertSame($id, $view['reverts']);
+        self::assertSame([['field' => 'title', 'now' => 'Brotbackkurs (ausgebucht)']], $view['conflicts']);
+        self::assertSame(['Brotbackkurs (ausgebucht)', 'Hafenspeicher'], [$this->live('title'), $this->live('raum')], 'Nothing is overwritten, not even the Field without a conflict.');
+        self::assertNull($this->logEntry(3));
+
+        $page = self::body($this->api('GET', 'pages/' . self::KURS));
+        self::assertSame($view, $page['revert'], 'The conflicted revert stays the editor\'s, across a reload.');
+        self::assertNull($page['changeSet'], 'It is not the editing Change set.');
+
+        $unresolved = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id, 'resolutions' => []]);
+        self::assertSame([409, 'conflicted'], [$unresolved['status'], self::body($unresolved)['code']], 'Every conflicting Field needs a decision first.');
+        self::assertNull($this->logEntry(3));
+    }
+
+    public function testKeepingMineRevertsTheConflictingFieldToo(): void
+    {
+        $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs am Hafen', 'Brotbackkurs (ausgebucht)']]);
+        self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id])['status']);
+
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id, 'resolutions' => [['field' => 'title', 'keep' => 'mine']]]);
+
+        self::assertSame(200, $resolved['status'], $resolved['body']);
+        self::assertSame(['Brotbackkurs', 'Backstube'], [$this->live('title'), $this->live('raum')]);
+        $entry = $this->logEntry(3);
+        self::assertIsArray($entry);
+        self::assertSame($id, $entry['reverts']);
+        self::assertSame(['page' => self::KURS, 'field' => 'title', 'before' => 'Brotbackkurs (ausgebucht)', 'after' => 'Brotbackkurs'], self::array($entry['changes'])[0], 'Keeping mine rebases before onto the live value.');
+        self::assertSame([], $this->pendingFiles());
+    }
+
+    public function testKeepingTheirsRevertsOnlyTheOtherFields(): void
+    {
+        $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs am Hafen', 'Brotbackkurs (ausgebucht)']]);
+        self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id])['status']);
+
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id, 'resolutions' => [['field' => 'title', 'keep' => 'theirs']]]);
+
+        self::assertSame(200, $resolved['status'], $resolved['body']);
+        self::assertSame(['Brotbackkurs (ausgebucht)', 'Backstube'], [$this->live('title'), $this->live('raum')]);
+    }
+
+    public function testAConflictedRevertCanBeCancelled(): void
+    {
+        $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs am Hafen', 'Brotbackkurs (ausgebucht)']]);
+        self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id])['status']);
+
+        $cancelled = $this->api('POST', 'pages/' . self::KURS . '/revert/cancel', ['id' => $id]);
+
+        self::assertSame(200, $cancelled['status'], $cancelled['body']);
+        self::assertSame([], $this->pendingFiles());
+        self::assertNull(self::body($this->api('GET', 'pages/' . self::KURS))['revert']);
+        self::assertSame('Brotbackkurs (ausgebucht)', $this->live('title'));
+    }
+
+    public function testOnlyAPublishedChangeSetOnThisPageIsReverted(): void
+    {
+        $unknown = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => 'cs_01JFQC0000000000000000000Z']);
+        self::assertSame([404, 'unknown'], [$unknown['status'], self::body($unknown)['code']], $unknown['body']);
+
+        $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen']);
+        $elsewhere = $this->api('POST', 'pages/pg_01JFQ9K0NTAKT0000000000000/revert', ['id' => $id]);
+        self::assertSame([422, 'cannot'], [$elsewhere['status'], self::body($elsewhere)['code']], $elsewhere['body']);
+        self::assertSame('Brotbackkurs am Hafen', $this->live('title'));
+    }
+
+    public function testTheEditingSetListsTheFieldsThatMovedUnderItAndOnlyThose(): void
+    {
+        self::assertSame(200, $this->autosave(0, ['title' => 'Brotbackkurs am Hafen'])['status']);
+        $this->publishAsColleague(['raum' => ['Backstube', 'Keller']], 'cs_01JFQC011EGE00000000000001');
+
+        $unmoved = self::body($this->api('GET', 'pages/' . self::KURS . '/change-set'))['changeSet'];
+        self::assertIsArray($unmoved);
+        self::assertSame([[], 1, 0], [$unmoved['moved'], $unmoved['head'], $unmoved['baseSeq']], 'The head moved, but not under the draft\'s Fields.');
+
+        $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
+        $moved = self::body($this->api('GET', 'pages/' . self::KURS . '/change-set'))['changeSet'];
+        self::assertIsArray($moved);
+        self::assertSame([['field' => 'title', 'now' => 'Brotbackkurs (ausgebucht)']], $moved['moved']);
+    }
+
+    public function testKeepingMineRebasesTheEditingSetSoItPublishes(): void
+    {
+        self::assertSame(200, $this->autosave(0, ['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher'])['status']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
+
+        $stale = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 0, 'resolutions' => [['field' => 'title', 'keep' => 'mine']]]);
+        self::assertSame([409, 'stale'], [$stale['status'], self::body($stale)['code']]);
+
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => 'title', 'keep' => 'mine']]]);
+
+        self::assertSame(200, $resolved['status'], $resolved['body']);
+        $set = self::body($resolved)['changeSet'];
+        self::assertIsArray($set);
+        self::assertSame([2, []], [$set['rev'], $set['moved']]);
+        self::assertSame(['field' => 'title', 'before' => 'Brotbackkurs (ausgebucht)', 'after' => 'Brotbackkurs am Hafen'], self::array($set['changes'])[0]);
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2])['status']);
+        self::assertSame(['Brotbackkurs am Hafen', 'Hafenspeicher'], [$this->live('title'), $this->live('raum')]);
+    }
+
+    public function testKeepingTheirsDropsTheFieldFromTheEditingSet(): void
+    {
+        self::assertSame(200, $this->autosave(0, ['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher'])['status']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
+        self::assertSame([409, 'conflicted'], (function (): array {
+            $publish = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1]);
+
+            return [$publish['status'], self::body($publish)['code']];
+        })());
+
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => 'title', 'keep' => 'theirs']]]);
+
+        self::assertSame(200, $resolved['status'], $resolved['body']);
+        $set = self::body($resolved)['changeSet'];
+        self::assertIsArray($set);
+        self::assertSame(['editing', [['field' => 'raum', 'before' => 'Backstube', 'after' => 'Hafenspeicher']]], [$set['status'], $set['changes']]);
+    }
+
+    public function testAnUnreadablePendingFileOfAnotherEditorDoesNotBreakThePage(): void
+    {
+        file_put_contents("$this->site/content/.changes/pending/cs_01JFQC0BR0KEN000000000000Z.json", '{"id": "cs_01JFQC0BR0KEN000000000000Z", "status": ');
+
+        $page = $this->api('GET', 'pages/' . self::KURS);
+        $saved = $this->autosave(0, ['title' => 'Brotbackkurs am Hafen']);
+
+        self::assertSame(200, $page['status'], $page['body']);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame(200, $this->api('GET', 'pages')['status']);
+    }
+
+    public function testAnExitSaveSentWhileAnAutosaveIsInFlightKeepsTheLastEditWhicheverArrivesFirst(): void
+    {
+        self::assertSame(200, $this->autosave(0, ['title' => 'Brotbackkurs am'])['status']);
+
+        // The exit save arrives first, the autosave in flight second.
+        $exit = $this->autosave(1, ['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher'], inFlight: ['title' => 'Brotbackkurs am Ha']);
+        $late = $this->autosave(1, ['title' => 'Brotbackkurs am Ha']);
+        self::assertSame(200, $exit['status'], $exit['body']);
+        self::assertSame(409, $late['status'], 'The autosave that arrives second is stale.');
+        $set = self::body($this->api('GET', 'pages/' . self::KURS . '/change-set'))['changeSet'];
+        self::assertIsArray($set);
+        self::assertSame(['Brotbackkurs am Hafen', 'Hafenspeicher'], array_column(self::array($set['changes']), 'after'));
+
+        // The autosave in flight arrives first, the exit save second.
+        self::assertSame(200, $this->autosave(2, ['title' => 'Brotbackkurs am Deich'])['status']);
+        $exit = $this->autosave(2, ['title' => 'Brotbackkurs am Deich', 'raum' => 'Deichhaus'], inFlight: ['title' => 'Brotbackkurs am Deich']);
+        self::assertSame(200, $exit['status'], $exit['body']);
+        $set = self::body($exit)['changeSet'];
+        self::assertIsArray($set);
+        self::assertSame([4, ['Brotbackkurs am Deich', 'Deichhaus']], [$set['rev'], array_column(self::array($set['changes']), 'after')]);
+
+        // An autosave in flight that empties the set, then the exit save.
+        self::assertSame(200, $this->autosave(4, [])['status']);
+        $exit = $this->autosave(4, ['plaetze' => 10], inFlight: []);
+        self::assertSame(200, $exit['status'], $exit['body']);
+
+        // Another tab's save in between is still refused.
+        $other = $this->autosave(7, ['plaetze' => 9], inFlight: ['title' => 'Brotbackkurs am Ha']);
+        self::assertSame([409, 'stale'], [$other['status'], self::body($other)['code']]);
+    }
+
+    public function testRefusalsNameAStableCode(): void
+    {
+        $invalid = $this->autosave(0, ['title' => str_repeat('x', 71)]);
+        self::assertSame([422, 'invalid'], [$invalid['status'], self::body($invalid)['code']], $invalid['body']);
+        self::assertSame(['invalidValue'], array_column(self::array(self::body($invalid)['problems']), 'code'));
+        self::assertIsString(self::array(self::array(self::body($invalid)['problems'])[0])['message'], 'The English message stays.');
+
+        $stale = $this->autosave(3, ['title' => 'Brotbackkurs am Hafen']);
+        self::assertSame([409, 'stale'], [$stale['status'], self::body($stale)['code']]);
+    }
+
+    private static function string(mixed $value): string
+    {
+        self::assertIsString($value);
+
+        return $value;
+    }
+
+    /** @return array<mixed> */
+    private static function array(mixed $value): array
+    {
+        self::assertIsArray($value);
+
+        return $value;
+    }
+}

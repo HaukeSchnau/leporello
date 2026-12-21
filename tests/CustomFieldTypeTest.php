@@ -77,7 +77,7 @@ final class CustomFieldTypeTest extends TestCase
         self::assertSame([
             'result' => 'invalid',
             'id' => self::CHANGE,
-            'problems' => [['page' => self::WINTER, 'field' => 'gilt', 'message' => 'ends before it starts']],
+            'problems' => [['page' => self::WINTER, 'field' => 'gilt', 'message' => 'ends before it starts', 'code' => 'invalidValue']],
         ], self::decode($stdout));
         self::assertSame($original, $this->read('content/winter/page.json'));
     }

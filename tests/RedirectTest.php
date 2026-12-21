@@ -142,7 +142,7 @@ final class RedirectTest extends TestCase
         self::assertSame(1, $exitCode, $stdout);
         self::assertSame(['result' => 'invalid', 'id' => self::LAST, 'problems' => [[
             'page' => self::KONTAKT, 'field' => '$slug', 'lang' => 'en',
-            'message' => 'its URL /en/events/ is the URL of pg_01JFQ9TERM0000000000000000 too',
+            'message' => 'its URL /en/events/ is the URL of pg_01JFQ9TERM0000000000000000 too', 'code' => 'urlClash',
         ]]], self::decode($stdout));
         self::assertSame($original, $this->read('content/kontakt/page.json'));
     }

@@ -58,7 +58,7 @@ final readonly class MediaChanges
                 default => null,
             };
             if ($message !== null) {
-                $problems[] = ['page' => $change->page, 'field' => $change->field] + ($change->lang === null ? [] : ['lang' => $change->lang]) + ['message' => $message];
+                $problems[] = ['page' => $change->page, 'field' => $change->field] + ($change->lang === null ? [] : ['lang' => $change->lang]) + ['message' => $message, 'code' => 'invalidValue'];
             }
         }
 
@@ -139,7 +139,7 @@ final readonly class MediaChanges
             foreach ($found as $problem) {
                 $key = isset($problem['field']) ? self::key($problem['field'], $problem['lang'] ?? null) : null;
                 if ($key !== null && isset($fileChanges[$key])) {
-                    $problems[] = ['page' => $id] + $problem;
+                    $problems[] = ['page' => $id] + $problem + ['code' => 'invalidValue'];
                 }
             }
         }
