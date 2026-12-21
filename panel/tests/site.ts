@@ -22,6 +22,7 @@ export const KURS = "pg_01JFQ9BR0T0000000000000000"
 export const KONTAKT = "pg_01JFQ9K0NTAKT0000000000000"
 export const ABLAUF = ["it_01JFQ9AB1A0000000000000001", "it_01JFQ9AB1A0000000000000002"] as const
 export const ARTIKEL = "pg_01JFQ9NEWS0000000000000000"
+export const STOLLEN = "pg_01JFQ9STE11EN0000000000000"
 
 const MAILBOX_USER = "website@backstube-moewe.test"
 const MAILBOX_PASSWORD = "Postfach-Passwort 1"
@@ -229,6 +230,52 @@ const withArticle = async (root: string) => {
   await writeFile(join(root, "content/aktuelles/page.json"), `${JSON.stringify(page, null, 4)}\n`)
 }
 
+// Two more custom Field types for the Angebot Template: a delivery, whose shape uses every kind of part
+// the generated form edits, and free extras, an object without properties, which it cannot edit.
+// The Stollen Page uses the Template.
+const withCustomTypes = async (root: string) => {
+  const schema = join(root, "site/schema.php")
+  await writeFile(
+    schema,
+    (await readFile(schema, "utf8"))
+      .replace(
+        "    ->fieldTypes(\n",
+        // A function, so the pattern's "$'" stays as written.
+        () => `    ->fieldTypes(
+        FieldType::make('lieferung', 'Lieferung')
+            ->shape([
+                'type' => 'object',
+                'properties' => [
+                    'art' => ['type' => 'string', 'title' => 'Art', 'enum' => ['abholen', 'bringen']],
+                    'tage' => ['type' => 'array', 'title' => 'Tage', 'minItems' => 1, 'maxItems' => 3, 'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'tag' => ['type' => 'string', 'title' => 'Tag', 'pattern' => '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'],
+                            'stueck' => ['type' => 'integer', 'title' => 'Stück', 'minimum' => 1, 'maximum' => 50],
+                        ],
+                        'required' => ['tag', 'stueck'],
+                        'additionalProperties' => false,
+                    ]],
+                    'gekuehlt' => ['type' => 'boolean', 'title' => 'Gekühlt'],
+                    'notiz' => ['type' => 'string', 'title' => 'Notiz', 'maxLength' => 20, 'description' => 'Kurz, für den Fahrer.'],
+                ],
+                'required' => ['art', 'tage'],
+                'additionalProperties' => false,
+            ])
+            ->validate(static fn (\\stdClass $lieferung): array => $lieferung->art === 'bringen' && !isset($lieferung->notiz) ? ['notiz: is needed for a delivery'] : []),
+        FieldType::make('frei', 'Frei')->shape(['type' => 'object']),
+`,
+      )
+      .replace(
+        "Custom::make('gilt', 'Gilt')->of('zeitraum')->required(),",
+        "Custom::make('gilt', 'Gilt')->of('zeitraum')->required(),\n            Custom::make('lieferung', 'Lieferung')->of('lieferung'),\n            Custom::make('extras', 'Extras')->of('frei'),",
+      ),
+  )
+  await mkdir(join(root, "content/stollen"))
+  const page = { format: 1, id: STOLLEN, template: "angebot", status: "listed", fields: { title: "Stollen", gilt: { von: "2027-12-01", bis: "2027-12-24" }, lieferung: null, extras: null } }
+  await writeFile(join(root, "content/stollen/page.json"), `${JSON.stringify(page, null, 4)}\n`)
+}
+
 /** The Site a test runs against: the test fixture, or the starter Site every client Site begins from. */
 export type Fixture = "site" | "starter"
 
@@ -238,6 +285,7 @@ const layOut = async (root: string, smtpPort: number, fixture: Fixture) => {
   if (fixture === "site") {
     await withList(root)
     await withArticle(root)
+    await withCustomTypes(root)
   }
   // A Deploy uploads the release with what `leporello build` wrote.
   await leporello(root, ["build"])

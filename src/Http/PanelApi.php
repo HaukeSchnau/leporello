@@ -191,6 +191,7 @@ final readonly class PanelApi
             ['POST', 'passkeys'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->addPasskey($request, $account, $session, $id), $enrolling),
             ['DELETE', 'passkeys/{passkey}'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removePasskey($account->id, (string) $passkey))),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
+            ['GET', 'editors'] => $read(fn (): array => self::json(200, ['editors' => (object) EditorModules::of($this->site)->urls()])),
             ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
             ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
             // The first run comes from the first Deploy, before the first admin has a second factor
@@ -1637,6 +1638,22 @@ final readonly class PanelApi
         }
 
         return [200, (new Kit($this->site))->html(), $private];
+    }
+
+    /**
+     * A Site's editor module for a custom Field type, for people who are logged in. The panel loads
+     * it as a script, which sends the session cookie like any other same-origin request.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function editorModule(Request $request): array
+    {
+        $session = $this->session($request);
+        if ($session === null || $session[1]->stage !== Stage::Full) {
+            return [401, '', ['Cache-Control' => 'no-store']];
+        }
+
+        return EditorModules::of($this->site)->answer($request->path);
     }
 
     /**

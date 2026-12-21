@@ -12,6 +12,7 @@ import { FieldPath } from "./FieldPath.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
+import { ValueShape } from "./ValueShape.ts"
 
 // The open record, a Page or a media file: its Fields, the draft, and what the server refused. One
 // atom per Field path reads and writes its value, so typing re-renders only that Field, inside a list
@@ -22,6 +23,8 @@ import { Sections } from "./Sections.ts"
 interface Refusal {
   readonly value: unknown
   readonly message: string
+  /** The problem as the server sent it. */
+  readonly problem: Api.Problem
 }
 
 /** What the editor's last act on the live Site did: published the draft as `id`, or reverted that. */
@@ -152,15 +155,23 @@ const isValid = (open: Editing, field: string, value: unknown) => {
   )
 }
 
+const fieldOf = (open: Editing, path: string) => Dump.fieldAt(open.fields, path, { value: valueAt(open, FieldPath.field(path)), embeds: open.embeds, kit: open.kit })
+
+/** A server problem with a part of a custom value, which the server names at the start of its message. */
+const refusedPart = (field: Dump.CustomField, refusal: Refusal | undefined): ValueShape.Problem | undefined => {
+  if (refusal === undefined) return undefined
+  const part = ValueShape.locate(field.shape, refusal.problem.message)
+  return part === undefined ? undefined : { path: part.path, message: Api.problemText({ ...refusal.problem, message: part.message }) }
+}
+
 /** What is wrong at a Field path. A list's or a rich text's own problem leaves out those of its items and Embeds, which show at their Fields. */
 const problemOf = (open: Editing, path: string, value: unknown) => {
   // The server words these refusals for the person.
   if (isPageKey(path)) return pageKeyProblem(path, value) ?? refusalAt(open, path, value)?.message
-  const name = FieldPath.field(path)
-  const field = Dump.fieldAt(open.fields, path, { value: valueAt(open, name), embeds: open.embeds, kit: open.kit })
+  const field = fieldOf(open, path)
   if (field === undefined) return undefined
   const refusal = refusalAt(open, path, value)
-  const refused = refusal?.message
+  const refused = field.type === "custom" && refusedPart(field, refusal) !== undefined ? undefined : refusal?.message
   // An image the Formular picks has no schema here; the server's word on it still shows.
   if (!Dump.isEditable(field)) return refused
   const { schema } = ownSchemaOf(open, field)
@@ -172,6 +183,19 @@ export const problemAtom = Atom.family((path: string) =>
   Atom.make((get) => {
     const open = editing(get(openAtom))
     return open === undefined ? undefined : problemOf(open, path, valueAt(open, path))
+  }),
+)
+
+/** The problems with the parts of a custom Field's value, each at its part; the Field's own problem is its problemAtom's. */
+export const partProblemsAtom = Atom.family((path: string) =>
+  Atom.make((get): ReadonlyArray<ValueShape.Problem> => {
+    const open = editing(get(openAtom))
+    const field = open === undefined ? undefined : fieldOf(open, path)
+    if (open === undefined || field?.type !== "custom") return []
+    const value = valueAt(open, path)
+    const refused = refusedPart(field, refusalAt(open, path, value))
+    const own = value === null ? [] : ValueShape.problems(field.shape, value).filter((problem) => problem.path.length > 0)
+    return refused === undefined ? own : [...own, refused]
   }),
 )
 
@@ -248,7 +272,7 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
       // A stack goes out path by path, so the value sent at a path inside it is the draft's there.
       const stack = key in open.draft.stacks
       if ((sent === undefined && !stack) || key === "$page" || !(key in open.draft.before)) return []
-      return [[path, { value: FieldPath.read(stack ? open.draft.values[key] : sent?.after, path), message: Api.problemText(problem) }]]
+      return [[path, { value: FieldPath.read(stack ? open.draft.values[key] : sent?.after, path), message: Api.problemText(problem), problem }]]
     }),
   )
 
