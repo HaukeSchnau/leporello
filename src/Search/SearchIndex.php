@@ -6,6 +6,7 @@ namespace Leporello\Search;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
+use Leporello\Media\Library;
 use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
@@ -26,14 +27,15 @@ use Leporello\TestHooks;
  * until the next switch, for visitors whose page loaded the old manifest.
  *
  * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept
- * out of the menus and out of search.
+ * out of the menus and out of search. A PDF is searched in a language while a listed Page in that
+ * language links it (PageText), after the Pages, by its URL in the library.
  */
 final readonly class SearchIndex
 {
     public const string FOLDER = 'search';
 
     /** Goes up when the index's layout or its terms change, so every Site builds its index again. */
-    private const int FORMAT = 1;
+    private const int FORMAT = 2;
 
     private string $folder;
     /** The Content's temp folder, which sits on the same file system as `search/`. */
@@ -54,7 +56,7 @@ final readonly class SearchIndex
     public function refresh(int $seq): void
     {
         $dump = self::dump($this->site);
-        $schema = self::hash($dump);
+        $schema = self::hash($dump, $this->site);
         $stale = array_filter(self::languages($dump), fn (string $lang) => !$this->isCurrent($lang, $seq, $schema));
         if ($stale === []) {
             return;
@@ -74,6 +76,7 @@ final readonly class SearchIndex
         $languages = self::languages($dump);
         $text = new PageText($dump);
         $pages = array_fill_keys($languages, []);
+        $linked = array_fill_keys($languages, []);
         foreach (UrlTree::of($site)->pages() as [$page, $urls]) {
             if ($page->status !== 'listed') {
                 continue;
@@ -82,7 +85,20 @@ final readonly class SearchIndex
                 $found = $text->of($page, $lang === $languages[0] ? null : $lang);
                 if ($found !== null) {
                     $pages[$lang][] = ['url' => $url, 'title' => $found[0], 'text' => $found[1]];
+                    $linked[$lang] += array_fill_keys($found[2], true);
                 }
+            }
+        }
+        $library = Library::of($site);
+        foreach ($linked as $lang => $ids) {
+            ksort($ids, SORT_STRING);
+            foreach (array_keys($ids) as $id) {
+                $file = $library->get((string) $id);
+                if ($file === null || $file->file()['type'] !== 'application/pdf') {
+                    continue;
+                }
+                $fields = PageText::pdf($file, $lang === $languages[0] ? null : $lang, $library->text($file->id));
+                $pages[$lang][] = ['url' => "/media/$file->id/{$file->file()['name']}", 'title' => $fields['title'] ?? '', 'text' => implode("\n", array_diff_key($fields, ['title' => true]))];
             }
         }
         $indexes = [];
@@ -94,13 +110,16 @@ final readonly class SearchIndex
     }
 
     /**
-     * What decides what the index holds besides Content: the Schema, and the index's own format.
+     * What decides what the index holds besides Content: the Schema, the index's own format, and
+     * which PDFs have their text read, since reading one is no entry in the Change log.
      *
      * @param array<mixed> $dump
      */
-    private static function hash(array $dump): string
+    private static function hash(array $dump, SiteFiles $site): string
     {
-        return substr(hash('sha256', self::FORMAT . "\n" . json_encode($dump, JSON_THROW_ON_ERROR)), 0, 16);
+        $texts = implode("\n", Library::of($site)->texts());
+
+        return substr(hash('sha256', self::FORMAT . "\n" . json_encode($dump, JSON_THROW_ON_ERROR) . "\n$texts"), 0, 16);
     }
 
     /**
@@ -124,7 +143,7 @@ final readonly class SearchIndex
     public static function exported(SiteFiles $site, string $public): array
     {
         $dump = self::dump($site);
-        $schema = self::hash($dump);
+        $schema = self::hash($dump, $site);
         $indexes = self::indexes($site, $dump);
         $seq = (new ChangeLog("$site->content/.changes/log", new AtomicFiles("$site->content/.changes/tmp")))->head();
         $files = [];

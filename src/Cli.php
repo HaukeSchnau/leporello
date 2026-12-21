@@ -27,6 +27,7 @@ use Leporello\Mcp\Markdown;
 use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
+use Leporello\Media\PdfText;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\Render\ClockReads;
@@ -40,7 +41,11 @@ use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
 use Leporello\Users\SnapshotTokens;
 
-/** The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON. */
+/**
+ * The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON.
+ *
+ * @phpstan-import-type Version from Upload
+ */
 final class Cli
 {
     public const string VERSION = '0.0.0';
@@ -561,7 +566,7 @@ final class Cli
         Library::of($site)->store($id, $files);
         $record = MediaFile::new(ChangeSet::siteFormat("$site->content/.changes"), $id, $version)->decoded();
 
-        return self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id);
+        return self::withText($site, $id, $version, $bytes, self::published($publish->now([new FieldChange($id, '$media', null, null, $record)], self::AUTHOR), $id));
     }
 
     /** @return array{int, array<string, mixed>} */
@@ -583,7 +588,33 @@ final class Cli
         $library->store($id, $files);
         $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
 
-        return self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id);
+        return self::withText($site, $id, $version, $bytes, self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id));
+    }
+
+    /**
+     * Reads a PDF's text once its version is live, so a PDF whose text can't be read, even one that
+     * runs PHP out of memory, is still in the library and found by its title and caption. The search
+     * index then takes the text in. The answer says whether the text was read.
+     *
+     * @param Version $version
+     * @param array{int, array<string, mixed>} $published
+     * @return array{int, array<string, mixed>}
+     */
+    private static function withText(SiteFiles $site, string $id, array $version, string $bytes, array $published): array
+    {
+        [$exitCode, $answer] = $published;
+        if ($exitCode !== 0 || $version['type'] !== 'application/pdf') {
+            return $published;
+        }
+        $text = PdfText::store(Library::of($site), $id, $version, $bytes, static function () use ($answer): never {
+            fwrite(STDOUT, Json::encode($answer + ['text' => false]));
+            exit(0);
+        });
+        if ($text) {
+            Publish::of($site, $site->schema())->hold(static fn () => null);
+        }
+
+        return [0, $answer + ['text' => $text]];
     }
 
     /** @return array{int, array<string, mixed>} */

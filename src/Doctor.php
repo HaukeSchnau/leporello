@@ -7,6 +7,8 @@ namespace Leporello;
 use Leporello\Changes\SiteLock;
 use Leporello\Http\Request;
 use Leporello\Media\ImagePipeline;
+use Leporello\Media\Library;
+use Leporello\Media\MediaFile;
 use Leporello\OAuth\ClientMetadata;
 use Leporello\Render\HtmlCache;
 
@@ -139,7 +141,24 @@ final readonly class Doctor
             'apacheZone' => $this->apacheZone($time['ok'] !== null),
             'authorization' => $this->authorization(),
             'outboundHttps' => self::outboundHttps(),
+            'pdfText' => $this->pdfText(),
         ];
+    }
+
+    /**
+     * The PDFs whose text could not be read when they were uploaded, so search finds them only by
+     * their title and caption.
+     *
+     * @return HostCheck
+     */
+    private function pdfText(): array
+    {
+        $fallback = array_map(static fn (MediaFile $file) => ['id' => $file->id, 'title' => $file->field('title')], Library::of($this->site)->withoutText());
+        $names = implode(', ', array_map(static fn (array $file) => is_string($file['title']) ? "{$file['title']} ({$file['id']})" : $file['id'], $fallback));
+
+        return self::check($fallback === [], ['fallback' => $fallback], count($fallback) === 1
+            ? "Aus einer PDF-Datei ließ sich kein Text lesen, deshalb findet die Suche sie nur über Titel und Bildunterschrift: $names."
+            : 'Aus ' . count($fallback) . " PDF-Dateien ließ sich kein Text lesen, deshalb findet die Suche sie nur über Titel und Bildunterschrift: $names.");
     }
 
     /**
