@@ -1,68 +1,114 @@
-import { useAtomValue } from "@effect/atom-react"
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { RegistryContext, useAtomValue } from "@effect/atom-react"
+import * as Effect from "effect/Effect"
+import * as Result from "effect/Result"
+import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { Api } from "./Api.ts"
+import { Canvas } from "./Canvas.ts"
+import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
+import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 
-// The page preview: the Site's own render of the Page with the saved draft applied
-// (GET pages/<id>/preview). It is read-only until phase 4 makes it the Auf der Seite Surface. The
-// frame runs no script, and the panel reaches into it only to select and mark Sections.
+// Auf der Seite: the page canvas, the Site's own render of the Page with the saved draft applied. A
+// click selects the Section and the Field it hits, for the outline rail and the fields card too, and
+// a text is edited right there. Canvas.ts reaches into the frame, CanvasEditor.tsx edits in it.
 
-/** Marks drawn into the preview: the panel's ink outline, never the Site's colours. */
-const MARKS = `
-[data-section] { cursor: pointer; }
-[data-section]:hover { outline: 1px dashed #5f6267; outline-offset: -1px; }
-[data-section][data-selected] { outline: 2px solid #18191b; outline-offset: -2px; }
-`
+const NO_EMBEDS: ReadonlyMap<string, ReadonlyArray<Node>> = new Map()
 
-/** The path of the Section a click landed in, or null outside every Section. The frame's nodes are of its own window. */
-const sectionOf = (view: Window & typeof globalThis, target: EventTarget | null): string | null =>
-  target instanceof view.Element ? (target.closest("[data-section]")?.getAttribute("data-section") ?? null) : null
+/** Where a focus or a press keeps the text on the page open: the canvas itself, its toolbar and dialogs, and the bar with "Schritt zurück". */
+const KEEPS_EDITING = ".seite-frame, .canvas-tools, .bar"
 
 export function Seite(props: {
   readonly page: string
   readonly controller: Editor.Controller
+  /** Whether the fields card is docked beside the page, so the page may scroll to what is selected in it. */
+  readonly docked: boolean
   /** The card to open in the flow under the selected Section, on a narrow screen. */
   readonly anchored?: ReactNode
   /** What sits above the page, such as sharing it. */
   readonly header?: ReactNode
 }) {
+  const { controller, page, docked } = props
+  const registry = useContext(RegistryContext)
   const saves = useAtomValue(Editor.savesAtom)
+  const saving = useAtomValue(Editor.savingAtom)
   const selected = useAtomValue(Editor.selectedAtom)
+  const field = useAtomValue(Editor.selectedFieldAtom)
   const frame = useRef<HTMLIFrameElement>(null)
   const card = useRef<HTMLDivElement>(null)
   // The frame's document once it is parsed. A click must select before images finish loading.
   const [document, setDocument] = useState<Document | null>(null)
   const [anchor, setAnchor] = useState<number | null>(null)
-  // The first render's URL stays until a save asks for another, so a re-render never reloads the frame.
-  const [src, setSrc] = useState(() => `/panel/api/pages/${props.page}/preview`)
-  const { controller } = props
+  const [session, setSession] = useState<Session | null>(null)
+  // The render the canvas took over last, with the Embeds it shows in the edited text. Marks and measures are set again after each.
+  const [render, setRender] = useState({ embeds: NO_EMBEDS })
+  const [src] = useState(() => `/panel/api/pages/${page}/preview`)
+  const host = useRef<HTMLElement | null>(null)
+  // What a click on the page selected last: the person is looking at it, so nothing scrolls to it.
+  const clicked = useRef<string | null | undefined>(undefined)
+  // What was clicked and where it stood in the window, until the card has moved to its new place.
+  const held = useRef<{ readonly element: Element; readonly top: number } | null>(null)
+  const topOf = (element: Element) => element.getBoundingClientRect().top + (frame.current?.getBoundingClientRect().top ?? 0)
 
-  useEffect(() => {
-    if (saves > 0) setSrc(`/panel/api/pages/${props.page}/preview?v=${saves}`)
-  }, [saves, props.page])
-
-  // A frame fires no event when its document is parsed, so the panel looks each frame until it is. A
-  // load that a newer save cut short can leave a document without a head, which is no preview.
+  // A frame fires no event when its document is parsed, so the panel looks each frame until it is.
   useEffect(() => {
     let next = 0
     const look = () => {
       const parsed = frame.current?.contentDocument
-      if (parsed !== null && parsed !== undefined && parsed.readyState !== "loading" && parsed.URL.endsWith(src) && parsed.querySelector("head") !== null) setDocument(parsed)
-      else next = requestAnimationFrame(look)
+      if (parsed !== null && parsed !== undefined && parsed.readyState !== "loading" && parsed.URL.endsWith(src) && parsed.head !== null) {
+        Canvas.dress(parsed)
+        setDocument(parsed)
+      } else next = requestAnimationFrame(look)
     }
     look()
     return () => cancelAnimationFrame(next)
   }, [src])
 
-  // Each document: fit the frame to the page, so the panel scrolls one page, and take clicks for selection.
+  // Takes over what the Site renders for the saved draft. Only the newest answer counts, and one that a
+  // save is about to outdate waits for that save, so the page never steps back to an older text.
+  const asked = useRef(0)
+  const stale = useRef(false)
+  const refresh = useCallback(async () => {
+    if (document === null) return
+    const ask = ++asked.current
+    stale.current = false
+    const result = await Effect.runPromise(Effect.result(Api.preview(page)))
+    if (ask !== asked.current || Result.isFailure(result) || result.success === null) return
+    if (registry.get(Editor.savingAtom) === "saving") {
+      stale.current = true
+      return
+    }
+    const active = host.current
+    const rendered = Canvas.patch(document, result.success, active)
+    if (rendered === null) return
+    const path = active?.getAttribute(Canvas.FIELD)
+    const now = path === null || path === undefined ? undefined : Canvas.fieldElements(rendered, path)[0]
+    setRender({ embeds: now === undefined ? NO_EMBEDS : Canvas.embedsIn(now) })
+  }, [document, page, registry])
+
+  const seen = useRef(saves)
+  useEffect(() => {
+    if (saves === seen.current || document === null) return
+    seen.current = saves
+    void refresh()
+  }, [saves, document, refresh])
+  useEffect(() => {
+    if (saving !== "saving" && stale.current) void refresh()
+  }, [saving, refresh])
+
+  const onHost = useCallback(
+    (element: HTMLElement | null) => {
+      host.current = element
+      // The page skipped what the edited element shows, and has the Site's own render again after the save.
+      if (element === null) void controller.flush().then(refresh)
+    },
+    [controller, refresh],
+  )
+  const done = useCallback(() => setSession(null), [])
+
+  // The document: fit the frame to the page, so the panel scrolls one page, and take clicks and the undo keys.
   useEffect(() => {
     const element = frame.current
-    const view = document?.defaultView
-    const head = document?.querySelector("head")
-    // By now the frame may have moved on to a newer preview, which the next look picks up.
-    if (element === null || document === null || element.contentDocument !== document || head === null || head === undefined || view === null || view === undefined) return
-    const style = document.createElement("style")
-    style.textContent = MARKS
-    head.append(style)
+    if (element === null || document === null) return
     const fit = () => {
       element.style.height = `${document.documentElement.scrollHeight}px`
     }
@@ -70,57 +116,172 @@ export function Seite(props: {
     const observer = new ResizeObserver(fit)
     observer.observe(document.documentElement)
     const onClick = (event: MouseEvent) => {
-      // Links and forms stay inert: the preview is not the live Site.
+      // Links and forms stay inert: the preview is not the live Site. A key press in a link or a
+      // <summary> that is being edited arrives as a click too, one without a count.
       event.preventDefault()
-      controller.select(sectionOf(view, event.target))
+      if (event.detail === 0) return
+      const summary = Canvas.elementOf(event.target)?.closest("summary")
+      summary?.parentElement?.setAttribute("open", "")
+      const open = registry.get(Editor.openAtom)
+      const definitionOf = (path: string) => (open.kind !== "editing" || Draft.deletes(open.draft) ? undefined : Editor.fieldOf(open, path))
+      let hit = Canvas.fieldAt(event.target)
+      let definition = hit === null ? undefined : definitionOf(hit.path)
+      // What an Embed shows besides texts, such as an image, belongs to the rich text around it.
+      while (hit !== null && (definition === undefined || !isText(definition))) {
+        const around = Canvas.fieldAt(hit.element.parentElement)
+        if (around === null) break
+        hit = around
+        definition = definitionOf(hit.path)
+      }
+      if (hit !== null && hit.element === host.current) return
+      const target = hit?.element ?? Canvas.elementOf(event.target)
+      held.current = target === null ? null : { element: target, top: topOf(target) }
+      if (hit === null || definition === undefined) {
+        const section = Canvas.sectionAt(event.target)
+        clicked.current = section
+        setSession(null)
+        controller.select(section)
+        return
+      }
+      clicked.current = Canvas.sectionAt(event.target)
+      controller.selectField(hit.path)
+      setSession(isText(definition) ? { path: hit.path, element: hit.element, at: { left: event.clientX, top: event.clientY } } : null)
     }
     document.addEventListener("click", onClick, { capture: true })
+    document.addEventListener("keydown", controller.onHistoryKey, { capture: true })
     return () => {
       observer.disconnect()
       document.removeEventListener("click", onClick, { capture: true })
+      document.removeEventListener("keydown", controller.onHistoryKey, { capture: true })
     }
-  }, [document, controller])
+  }, [document, controller, registry])
 
-  // Marks the selected Section and keeps it in view.
+  // The text on the page closes when the person goes on elsewhere in the panel, or selects something else.
   useEffect(() => {
+    if (session === null) return
+    const onElsewhere = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest(KEEPS_EDITING) === null) setSession(null)
+    }
+    window.document.addEventListener("focusin", onElsewhere)
+    window.document.addEventListener("pointerdown", onElsewhere)
+    return () => {
+      window.document.removeEventListener("focusin", onElsewhere)
+      window.document.removeEventListener("pointerdown", onElsewhere)
+    }
+  }, [session])
+  useEffect(() => {
+    // An Embed's Fields, in the dialog over the page, lie inside the text that holds the Embed.
+    if (session !== null && field !== session.path && field?.startsWith(`${session.path}/`) !== true) setSession(null)
+  }, [session, field])
+
+  // Marks the selected Section and Field.
+  useLayoutEffect(() => {
     if (document === null) return
-    for (const marked of document.querySelectorAll("[data-selected]")) marked.removeAttribute("data-selected")
-    const element = selected === null ? null : document.querySelector(`[data-section="${CSS.escape(selected)}"]`)
-    element?.setAttribute("data-selected", "")
-    element?.scrollIntoView({ block: "nearest" })
+    for (const name of [Canvas.SELECTED, Canvas.CURRENT]) for (const marked of document.querySelectorAll(`[${name}]`)) marked.removeAttribute(name)
+    if (selected !== null) Canvas.sectionElement(document, selected)?.setAttribute(Canvas.SELECTED, "")
+    if (field !== null) for (const shown of Canvas.fieldElements(document, field)) shown.setAttribute(Canvas.CURRENT, "")
+  }, [selected, field, document, render])
+
+  // Keeps what is selected elsewhere in view.
+  useEffect(() => {
+    if (document === null || selected === null) return
+    const here = clicked.current === selected
+    clicked.current = undefined
+    if (!here) Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" })
   }, [selected, document])
+  useEffect(() => {
+    if (document === null || field === null || !docked || host.current !== null) return
+    Canvas.fieldElements(document, field)[0]?.scrollIntoView({ block: "nearest" })
+  }, [field, document, docked])
 
   // On a narrow screen the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null
   useLayoutEffect(() => {
-    const element = !anchored || selected === null || document === null ? null : document.querySelector<HTMLElement>(`[data-section="${CSS.escape(selected)}"]`)
-    if (element === null || card.current === null) {
+    const element = !anchored || selected === null || document === null ? null : Canvas.sectionElement(document, selected)
+    if (element === null || selected === null || document === null || card.current === null) {
       setAnchor(null)
       return
     }
     const place = () => {
-      element.style.marginBottom = `${card.current?.getBoundingClientRect().height ?? 0}px`
+      Canvas.keepRoom(document, { section: selected, height: card.current?.getBoundingClientRect().height ?? 0 })
       // The frame is as tall as its page and never scrolls, so its viewport is the page; the header sits above it.
       setAnchor(element.getBoundingClientRect().bottom + (frame.current?.offsetTop ?? 0))
     }
     place()
     const observer = new ResizeObserver(place)
     observer.observe(card.current)
+    observer.observe(element)
     return () => {
       observer.disconnect()
-      element.style.marginBottom = ""
+      Canvas.keepRoom(document, null)
     }
-  }, [anchored, selected, document])
+  }, [anchored, selected, document, render])
+
+  // The card leaves one Section and opens under another, which moves the page: what was clicked stays under the finger.
+  useLayoutEffect(() => {
+    const now = held.current
+    held.current = null
+    if (now === null || document === null || frame.current === null || !now.element.isConnected) return
+    frame.current.style.height = `${document.documentElement.scrollHeight}px`
+    window.scrollBy({ top: topOf(now.element) - now.top, behavior: "instant" })
+  }, [document, selected, anchored, session])
+
+  const open = registry.get(Editor.openAtom)
+  const editable = session === null || open.kind !== "editing" ? undefined : Editor.fieldOf(open, session.path)
 
   return (
     <div className="seite">
       {props.header}
-      <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox="allow-same-origin" />
+      <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox={Canvas.sandbox()} />
+      {session !== null && editable !== undefined && isText(editable) && (
+        <CanvasEditor
+          key={session.path}
+          session={session}
+          field={editable}
+          controller={controller}
+          embeds={render.embeds}
+          onHost={onHost}
+          onDone={done}
+          place={(element, tools) => (
+            <Tools host={element} frame={frame}>
+              {tools}
+            </Tools>
+          )}
+        />
+      )}
       {anchored && (
         <div ref={card} className="seite-card" style={{ top: anchor ?? 0, visibility: anchor === null ? "hidden" : undefined }}>
           {props.anchored}
         </div>
       )}
+    </div>
+  )
+}
+
+/** The toolbar over the text it formats. It stays in view while a long text scrolls under it. */
+function Tools(props: { readonly host: HTMLElement; readonly frame: { readonly current: HTMLIFrameElement | null }; readonly children: ReactNode }) {
+  const { host, frame } = props
+  const bar = useRef<HTMLDivElement>(null)
+  const [box, setBox] = useState<{ readonly top: number; readonly left: number; readonly height: number } | null>(null)
+  useLayoutEffect(() => {
+    const place = () => {
+      const text = host.getBoundingClientRect()
+      const height = (bar.current?.offsetHeight ?? 0) + 8
+      const room = (frame.current?.clientWidth ?? 0) - (bar.current?.offsetWidth ?? 0) - 8
+      setBox({ top: (frame.current?.offsetTop ?? 0) + text.top - height, left: Math.max(8, Math.min(text.left, room)), height: height + text.height })
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(host)
+    observer.observe(host.ownerDocument.documentElement)
+    if (bar.current !== null) observer.observe(bar.current)
+    return () => observer.disconnect()
+  }, [host, frame])
+  return (
+    <div className="canvas-tools" style={box === null ? { visibility: "hidden" } : { top: box.top, height: box.height }}>
+      <div ref={bar} className="canvas-bar" style={{ marginLeft: box?.left }}>
+        {props.children}
+      </div>
     </div>
   )
 }

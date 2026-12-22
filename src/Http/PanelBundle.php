@@ -29,9 +29,10 @@ final readonly class PanelBundle
 
     /**
      * @param string $path the URL path, at or below `/panel`
+     * @param string $host the Site's allowlisted host the browser asked, with its port
      * @return array{int, string, array<string, string>} status, body and headers
      */
-    public function answer(string $path): array
+    public function answer(string $path, string $host): array
     {
         if ($path === rtrim(self::PREFIX, '/')) {
             return [301, '', ['Location' => self::PREFIX]];
@@ -43,7 +44,9 @@ final readonly class PanelBundle
                 'Content-Type' => 'text/html; charset=utf-8',
                 // The page names the hashed assets of this release, so it is fetched again every time.
                 'Cache-Control' => 'no-cache',
-                'Content-Security-Policy' => "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                // A frame shows nothing but Page previews, whose own policy lets no script run: neither a
+                // template's `<meta http-equiv="refresh">` nor a link leads it to a page that has scripts.
+                'Content-Security-Policy' => "default-src 'self'; frame-src $host/panel/api/pages/; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                 'Referrer-Policy' => 'same-origin',
                 'X-Content-Type-Options' => 'nosniff',
             ]];

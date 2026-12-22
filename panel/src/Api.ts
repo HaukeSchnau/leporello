@@ -349,6 +349,16 @@ export const schema = Effect.all(
 
 export const pages = send("GET", "pages").pipe(Effect.flatMap(decode(Pages)))
 
+/** The Page as the Site renders it with the editor's saved draft, or null while a template can't show the draft. */
+export const preview = (page: string) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const response = await fetch(`/panel/api/pages/${page}/preview`, { signal, credentials: "same-origin" })
+      return response.ok ? await response.text() : null
+    },
+    catch: (cause) => new Offline({ cause }),
+  })
+
 /** Starts the editor's editing Change set that creates a Page; the server mints its ID. */
 export const createPage = (options: { readonly csrf: string; readonly template: string; readonly path: string; readonly fields: Readonly<Record<string, unknown>> }) =>
   send("POST", "pages", { csrf: options.csrf, body: { template: options.template, path: options.path, fields: options.fields } }).pipe(

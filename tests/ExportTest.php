@@ -30,6 +30,7 @@ final class ExportTest extends TestCase
         self::assertStringContainsString('<html lang="de">', $this->read('public/termine/brotbackkurs/index.html'));
         self::assertStringContainsString('<html lang="en">', $this->read('public/en/dates/bread-class/index.html'));
         self::assertStringContainsString('<h1 data-field="title">Bread baking class</h1>', $this->read('public/en/dates/bread-class/index.html'));
+        self::assertDoesNotMatchRegularExpression('/leporello-field|leporello:|\xEF\xB7[\x90-\xAF]/', $this->read('public/backstube/index.html'), 'Only the panel\'s preview tags Fields.');
         self::assertStringContainsString('<loc>https://backstube-moewe.test/en/dates/bread-class/</loc>', $this->read('public/sitemap.xml'));
         self::assertFileDoesNotExist("$this->site/public/aktion/index.html", 'A deleted Page is not exported.');
     }

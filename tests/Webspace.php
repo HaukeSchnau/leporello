@@ -20,6 +20,9 @@ trait Webspace
 
     private const string RELEASE = 'test';
 
+    /** Tests edit the Site's code while the server runs. OPcache would serve the old code for up to 2 s. */
+    private const array FRESH_CODE = ['-d', 'opcache.revalidate_freq=0'];
+
     /** The host the fixture's config allows. */
     private const string HOST = 'backstube-moewe.test';
 
@@ -170,7 +173,7 @@ trait Webspace
     {
         $this->address = self::freeAddress();
         $log = $this->serverLogFile();
-        $this->spawn([PHP_BINARY, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $log);
+        $this->spawn([PHP_BINARY, ...self::FRESH_CODE, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $log);
         $this->awaitServer();
     }
 
@@ -190,7 +193,7 @@ trait Webspace
         $this->servers = [];
         $this->serverEnv = $env;
         $this->address = self::freeAddress();
-        $this->spawn([PHP_BINARY, ...$php, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
+        $this->spawn([PHP_BINARY, ...self::FRESH_CODE, ...$php, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
         $this->awaitServer();
     }
 

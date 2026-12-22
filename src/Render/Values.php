@@ -30,8 +30,8 @@ final readonly class Values
         private Page $page,
         private ?string $translation,
         private Dates $dates,
-        /** Whether each Section's `<section>` names its path in `data-section`, as the panel's preview needs. */
-        private bool $tagged = false,
+        /** For the panel's preview: tags what shows a Field, and each Section's `<section>` names its path in `data-section`. */
+        private ?FieldTags $tags = null,
         private Forms $forms = new Forms(),
     ) {}
 
@@ -58,11 +58,11 @@ final readonly class Values
         $id = $this->page->id;
 
         return match (true) {
-            in_array($type, ['text', 'tel', 'email', 'time'], true) && ($value === null || is_string($value)) => new Text($id, $path, $value),
-            $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($id, $path, $value, $this),
+            in_array($type, ['text', 'tel', 'email', 'time'], true) && ($value === null || is_string($value)) => new Text($id, $path, $value, $this->tags),
+            $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($id, $path, $value, $this, $this->tags),
             $type === 'link' && ($value === null || is_string($value)) => new Url($id, $path, $this->links->href($value)),
             $type === 'image' && ($value === null || is_string($value)) => is_string($value)
-                ? new Image($id, $path, $value, $this->links->media($value), $this->links->picture($value))
+                ? new Image($id, $path, $value, $this->links->media($value), $this->links->picture($value), $this->tags)
                 : new Image($id, $path, null, null, null),
             $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $value,
             $type === 'toggle' && ($value === null || is_bool($value)) => $value === true,
@@ -86,7 +86,7 @@ final readonly class Values
         }
         $lang = $this->translation ?? $this->schema->sourceLanguage();
 
-        return new (TemplateClasses::custom($type))($this->page->id, $path, $value, static fn (): string => $fieldType->text($value, $lang));
+        return new (TemplateClasses::custom($type))($this->page->id, $path, $value, static fn (): string => $fieldType->text($value, $lang), $this->tags);
     }
 
     /** @param class-string<\BackedEnum> $enum */
@@ -116,7 +116,7 @@ final readonly class Values
             throw new SectionError($path, $e);
         }
 
-        $tag = $this->tagged ? sprintf(' data-section="%s"', self::escape($path)) : '';
+        $tag = $this->tags !== null ? sprintf(' data-section="%s"', self::escape($path)) : '';
 
         return sprintf('<section class="%s" data-variant="%s" data-tone="%s"%s>%s</section>', self::escape($type), self::escape($variant), self::escape($tone), $tag, $html);
     }
@@ -141,9 +141,11 @@ final readonly class Values
         }
         $fields = $attrs->fields ?? null;
 
-        return Renderer::include($file, [
+        $html = Renderer::include($file, [
             'embed' => new (TemplateClasses::embed((string) $type))($this, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), self::fields($embed), (string) $type, $id),
         ]);
+
+        return $this->tags?->embed($id, $html) ?? $html;
     }
 
     /**

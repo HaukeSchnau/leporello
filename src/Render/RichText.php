@@ -21,11 +21,14 @@ final readonly class RichText implements \Stringable
         public string $field,
         private ?\stdClass $document,
         private Values $values,
+        private ?FieldTags $tags = null,
     ) {}
 
     public function __toString(): string
     {
-        return $this->blocks($this->document->content ?? null);
+        $html = $this->blocks($this->document->content ?? null);
+
+        return $this->tags?->mark($this->field, $html, blocks: true) ?? $html;
     }
 
     private function blocks(mixed $nodes): string

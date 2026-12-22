@@ -18,11 +18,14 @@ abstract readonly class Custom implements \Stringable
         public string $field,
         private mixed $value,
         private \Closure $text,
+        private ?FieldTags $tags = null,
     ) {}
 
     public function __toString(): string
     {
-        return $this->value === null ? '' : htmlspecialchars(($this->text)(), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+        $html = $this->value === null ? '' : htmlspecialchars(($this->text)(), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+
+        return $this->tags?->mark($this->field, $html) ?? $html;
     }
 
     /** The value as stored, decoded as in `page.json` (objects as `stdClass`), or null when it is empty. */

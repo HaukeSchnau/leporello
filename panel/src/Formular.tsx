@@ -3,7 +3,7 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities"
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { type ReactNode, useContext, useEffect, useId, useState } from "react"
+import { type ReactNode, useContext, useEffect, useId, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { CustomInput } from "./CustomField.tsx"
 import type { Dump } from "./Dump.ts"
@@ -86,7 +86,39 @@ interface EditorProps<F extends Dump.Field> {
   readonly controller: Editor.Controller
 }
 
-export function FieldEditor({ field, path, controller }: EditorProps<Dump.Field>) {
+/** A Field's editor. It marks the selected Field and brings it into view in the docked card, and focusing it selects the Field. */
+export function FieldEditor(props: EditorProps<Dump.Field>) {
+  const { path, controller } = props
+  const at = useAtomValue(Editor.selectedFieldAtom)
+  // An Embed's Fields have no inputs in the card but in the dialog of the rich text that holds it.
+  const selected = at === path || (props.field.type === "richtext" && at?.startsWith(`${path}/`) === true)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const field = ref.current
+    const card = field?.closest(".ws-card")
+    // The person is already in the Field: scrolling now would move a button from under the press that focused it.
+    if (!selected || field === null || card === null || card === undefined || field.contains(document.activeElement)) return
+    const [top, bottom] = [field.getBoundingClientRect().top - card.getBoundingClientRect().top, field.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom]
+    // Only the card scrolls, so the page beside it stays where the person clicked.
+    if (top < 0 || bottom > 0) card.scrollTop += top - 24
+  }, [selected])
+  if (props.field.type === "sections") return null
+  return (
+    <div
+      ref={ref}
+      className="fe"
+      data-selected={selected ? "" : undefined}
+      onFocus={(event) => {
+        // A list's item and an Embed hold Field editors of their own.
+        if (event.target.closest(".fe") === event.currentTarget) controller.selectField(path)
+      }}
+    >
+      <FieldInput {...props} />
+    </div>
+  )
+}
+
+function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
   switch (field.type) {
     case "text":
       return <TextInput field={field} path={path} controller={controller} />

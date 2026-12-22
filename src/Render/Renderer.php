@@ -48,14 +48,17 @@ final readonly class Renderer
 
     /**
      * $page in the source language as the panel previews it, whether or not it is live yet. Each
-     * Section's `<section>` names its path in `data-section`.
+     * Section's `<section>` names its path in `data-section`, and each element that shows a Field's
+     * value names that Field in `data-leporello-field` (FieldTags).
      */
     public function preview(Page $page): string
     {
         $tree = $this->tree();
         $schema = $this->site->schema();
 
-        return $this->page($tree, $schema, self::dump($schema), $page, $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), tagged: true);
+        $tags = new FieldTags();
+
+        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), $tags));
     }
 
     /**
@@ -91,7 +94,7 @@ final readonly class Renderer
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      * @param array<string, string> $urls the Page's URL in each language it exists in
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, bool $tagged = false, Forms $forms = new Forms()): string
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms()): string
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -100,7 +103,7 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $values = new Values(new Links($tree, $lang, $this->library ?? Library::of($this->site)), $dump, $schema, $this->site->code, $page, $translation, $dates, $tagged, $forms);
+        $values = new Values(new Links($tree, $lang, $this->library ?? Library::of($this->site)), $dump, $schema, $this->site->code, $page, $translation, $dates, $tags, $forms);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);

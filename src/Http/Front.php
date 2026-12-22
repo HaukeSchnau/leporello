@@ -115,7 +115,7 @@ final class Front
             return (new PanelApi($site))->kit(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
-            return PanelBundle::packaged()->answer($path);
+            return PanelBundle::packaged()->answer($path, strtolower(self::server('HTTP_HOST')));
         }
         $previewCookie = self::cookie(Preview::COOKIE);
         if ($path === Server::PATH) {
