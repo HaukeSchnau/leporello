@@ -294,8 +294,9 @@ test.describe("on a phone", () => {
       Object.defineProperty(window, "visualViewport", { value: screen })
     })
     await open(page, site)
-    await shows(page, `${TEXT}/text`).tap()
-    await expect(edited(page)).toBeFocused()
+    await canvas(page).getByText("Sauerteig").tap()
+    const bold = page.locator(".bar").getByRole("button", { name: "Fett" })
+    await expect(bold).toBeVisible()
     await page.evaluate(() => window.scrollBy({ top: 400, behavior: "instant" }))
     const pan = (offsetTop: number, height: number, scale = 1) =>
       page.evaluate((now) => {
@@ -306,7 +307,6 @@ test.describe("on a phone", () => {
     const top = async () => (await box(publish)).y
     await expect.poll(top).toBeLessThan(20)
     const before = await top()
-    const bold = page.locator(".bar").getByRole("button", { name: "Fett" })
     const toolbar = (await box(bold)).y
 
     await pan(77, 480)
