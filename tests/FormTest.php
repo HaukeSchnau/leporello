@@ -230,6 +230,27 @@ final class FormTest extends TestCase
         self::assertSame(429, $this->sendForm('/', $form + self::MESSAGE, ['X-Forwarded-For' => '198.51.100.1, 203.0.113.6'])['status'], 'An address the client put in front changes nothing.');
     }
 
+    public function testOneAddressSendsTenMessagesADay(): void
+    {
+        $this->clockAt(self::SHOWN_AT);
+        $form = $this->showForm('/', self::KONTAKT);
+        for ($i = 0; $i < 10; $i++) {
+            $this->clockAt(self::SHOWN_AT + 20 + 60 * intdiv($i, 5));
+            self::assertSame(200, $this->sendForm('/', $form + self::MESSAGE)['status'], "Message $i");
+        }
+
+        $this->clockAt(self::SHOWN_AT + 20 + 120);
+        self::assertSame(422, $this->sendForm('/', ['name' => ''] + $form + self::MESSAGE)['status'], 'What is not stored does not count.');
+        self::assertSame(429, $this->sendForm('/', $form + self::MESSAGE)['status']);
+        self::assertSame(200, $this->sendForm('/', $form + self::MESSAGE, from: '127.0.0.2')['status'], 'The form stays open for everyone else.');
+        self::assertCount(11, $this->submissions('kontakt'));
+
+        $this->clockAt(self::SHOWN_AT + 86400);
+        $form = $this->showForm('/', self::KONTAKT);
+        $this->clockAt(self::SHOWN_AT + 86400 + 20);
+        self::assertSame(200, $this->sendForm('/', $form + self::MESSAGE)['status'], 'A day later the address sends again.');
+    }
+
     public function testTheSiteTakes100SubmissionsADay(): void
     {
         $this->clockAt(self::SHOWN_AT);

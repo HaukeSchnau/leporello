@@ -10,15 +10,17 @@ use Leporello\Users\Throttle;
 /**
  * How many form posts the Site takes: 5 a minute from one client address, whatever they hold, and
  * 100 stored submissions a day for the whole Site, so a flood neither fills `storage/` nor the
- * client's inbox. Both counters live in one file, `storage/forms/.limits.json`, which holds only
- * the times of the last day and hashes of the addresses of the last minute.
+ * client's inbox. One address may send 10 of those, so nobody closes the form for everyone alone.
+ * The counters live in one file, `storage/forms/.limits.json`, which holds only the times of the
+ * last day by a hash of their address.
  *
- * @phpstan-type Counts array{addresses: array<string, list<int>>, received: list<int>}
+ * @phpstan-type Counts array{addresses: array<string, list<int>>, received: array<string, list<int>>}
  */
 final readonly class Limits
 {
     public const int PER_ADDRESS = 5;
     public const int ADDRESS_WINDOW = 60;
+    public const int PER_ADDRESS_AND_DAY = 10;
     public const int PER_DAY = 100;
     private const int DAY = 86400;
 
@@ -27,7 +29,7 @@ final readonly class Limits
     /** Counts a post from $address, and says whether it is within the limit. */
     public function attempt(string $address): bool
     {
-        $key = hash('sha256', Throttle::addressKey($address));
+        $key = self::key($address);
 
         return $this->counted(static function (array $counts, int $now) use ($key): ?array {
             $times = $counts['addresses'][$key] ?? [];
@@ -40,14 +42,17 @@ final readonly class Limits
         });
     }
 
-    /** Counts a submission the Site is about to store, and says whether the day has room for it. */
-    public function receive(): bool
+    /** Counts a submission from $address that the Site is about to store, and says whether the day has room for it. */
+    public function receive(string $address): bool
     {
-        return $this->counted(static function (array $counts, int $now): ?array {
-            if (count($counts['received']) >= self::PER_DAY) {
+        $key = self::key($address);
+
+        return $this->counted(static function (array $counts, int $now) use ($key): ?array {
+            $times = $counts['received'][$key] ?? [];
+            if (count($times) >= self::PER_ADDRESS_AND_DAY || array_sum(array_map(count(...), $counts['received'])) >= self::PER_DAY) {
                 return null;
             }
-            $counts['received'][] = $now;
+            $counts['received'][$key] = [...$times, $now];
 
             return $counts;
         });
@@ -69,19 +74,16 @@ final readonly class Limits
             $now = TestHooks::time();
             $stored = json_decode((string) stream_get_contents($handle), true);
             $stored = is_array($stored) ? $stored : [];
-            $counts = ['addresses' => [], 'received' => self::since($stored['received'] ?? null, $now - self::DAY)];
-            foreach (is_array($stored['addresses'] ?? null) ? $stored['addresses'] : [] as $key => $times) {
-                $recent = self::since($times, $now - self::ADDRESS_WINDOW);
-                if ($recent !== []) {
-                    $counts['addresses'][(string) $key] = $recent;
-                }
-            }
+            $counts = [
+                'addresses' => self::since($stored['addresses'] ?? null, $now - self::ADDRESS_WINDOW),
+                'received' => self::since($stored['received'] ?? null, $now - self::DAY),
+            ];
             $counted = $count($counts, $now);
             // Rewritten in place: a rename would leave the lock on the old file.
             ftruncate($handle, 0);
             rewind($handle);
             $counts = $counted ?? $counts;
-            fwrite($handle, (string) json_encode(['addresses' => (object) $counts['addresses'], 'received' => $counts['received']]));
+            fwrite($handle, (string) json_encode($counts));
             fflush($handle);
 
             return $counted !== null;
@@ -91,9 +93,19 @@ final readonly class Limits
         }
     }
 
-    /** @return list<int> the times in $times after $after */
-    private static function since(mixed $times, int $after): array
+    private static function key(string $address): string
     {
-        return array_values(array_filter(is_array($times) ? $times : [], static fn (mixed $time): bool => is_int($time) && $time > $after));
+        return hash('sha256', Throttle::addressKey($address));
+    }
+
+    /** @return array<string, list<int>> the times after $after by address, without the addresses that have none */
+    private static function since(mixed $stored, int $after): array
+    {
+        $recent = [];
+        foreach (is_array($stored) ? $stored : [] as $key => $times) {
+            $recent[(string) $key] = array_values(array_filter(is_array($times) ? $times : [], static fn (mixed $time): bool => is_int($time) && $time > $after));
+        }
+
+        return array_filter($recent);
     }
 }

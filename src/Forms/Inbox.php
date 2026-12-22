@@ -95,7 +95,7 @@ final readonly class Inbox
         if ($errors !== []) {
             return new Outcome($instance, Status::Invalid, $values, $errors);
         }
-        if (!$this->limits()->receive()) {
+        if (!$this->limits()->receive($address)) {
             return new Outcome($instance, Status::Limited, $values);
         }
 
