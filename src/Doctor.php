@@ -421,7 +421,7 @@ final readonly class Doctor
     {
         $byName = (string) preg_replace('~//.*(?=:\d+\z)~', '//' . preg_replace('/:\d+\z/', '', $host), $server);
         foreach ([$server, $byName] as $candidate) {
-            $socket = self::connect($candidate);
+            $socket = self::connect($candidate, $host);
             if ($socket !== false) {
                 fclose($socket);
 
@@ -434,13 +434,15 @@ final readonly class Doctor
 
     /**
      * Over TLS the certificate is not checked: the address came from the server or the config, and the
-     * requests carry nothing but this run's key.
+     * requests carry nothing but this run's key. The handshake names the Site, since a server with many
+     * Sites picks the one that answers by that name before it reads the Host header.
      *
      * @return resource|false
      */
-    private static function connect(string $server): mixed
+    private static function connect(string $server, string $host): mixed
     {
-        $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+        $name = (string) preg_replace('/:\d+\z/', '', $host);
+        $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false, 'peer_name' => $name]]);
 
         return @stream_socket_client($server, $errorCode, $error, self::TIMEOUT, STREAM_CLIENT_CONNECT, $context);
     }
@@ -453,7 +455,7 @@ final readonly class Doctor
      */
     private function get(string $path, array $headers = []): ?array
     {
-        $socket = self::connect($this->server);
+        $socket = self::connect($this->server, $this->host);
         if ($socket === false) {
             return null;
         }

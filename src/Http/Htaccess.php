@@ -64,7 +64,9 @@ final readonly class Htaccess
             RewriteRule ^ - [R=421,L]
 
             # mod_dir runs after these rules and would redirect a folder to its slash, which reveals
-            # that the folder exists. So a folder without its slash is not found.
+            # that the folder exists. So a folder without its slash is not found, and PHP writes that
+            # answer, as it does for a path that doesn't exist.
+            ErrorDocument 404 /index.php
             RewriteCond %{REQUEST_FILENAME} -d
             RewriteCond %{REQUEST_URI} !/$
             RewriteRule ^ - [R=404,L]

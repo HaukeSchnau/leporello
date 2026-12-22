@@ -132,6 +132,23 @@ final class MediaApacheTest extends TestCase
         self::assertStringNotContainsString('"format"', $response['body']);
     }
 
+    public function testAFolderAnswersLikeAPathThatDoesNotExist(): void
+    {
+        [$id] = $this->import('foto.jpg');
+        self::assertDirectoryExists("$this->site/content/home");
+
+        foreach (["/media/$id" => '/media/nichtda', '/content/home' => '/content/nichtda', '/storage' => '/nichtda'] as $folder => $missing) {
+            $answers = [];
+            foreach ([$folder, $missing] as $path) {
+                $response = $this->get($path);
+                unset($response['headers']['date']);
+                $answers[] = $response;
+            }
+            self::assertSame(404, $answers[0]['status'], $folder);
+            self::assertEquals($answers[1], $answers[0], $folder);
+        }
+    }
+
     public function testADeletedFileIsNoLongerServed(): void
     {
         [$id, $name] = $this->import('foto.jpg');

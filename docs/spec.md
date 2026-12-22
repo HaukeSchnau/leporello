@@ -868,7 +868,7 @@ The v1 checklist from the security research, ordered by impact. Every module abo
 9. **CSRF** token in a custom header plus SameSite cookies.
 10. **No outbound fetch of user-supplied URLs.** The OAuth client allowlist is the one exception, and it is an allowlist.
 11. **Image limits** by pixel budget, and no anonymous resizing.
-12. **No leaks:** no system paths or versions in errors, HTML or JS globals, and `hash_equals` for every token compare.
+12. **No leaks:** no system paths or versions in errors, HTML or JS globals, and `hash_equals` for every token compare. A logged trace names the failed calls without their arguments, since a login's hold the password. A folder in the webspace answers like a path that doesn't exist.
 
 A security review comes before the first client goes live, with OAuth as its focus, since auth is where the baseline found critical CVEs.
 
@@ -877,7 +877,7 @@ A security review comes before the first client goes live, with OAuth as its foc
 ### What makes a good test
 
 - **Tests assert behaviour, never internals.** They drive a public seam and check what a user, an agent or a client would observe: files on disk, JSON output, HTTP responses and what a browser shows.
-- **Fewer seams are better.** v1 has three, confirmed with Hauke. No test reaches into a PHP class or a React component.
+- **Fewer seams are better.** v1 has three, confirmed with Hauke. No test reaches into a PHP class or a React component, with two exceptions: the stemmers' conformance to Snowball's word lists, and unit tests of the panel's pure functions.
 - **Every test runs against a fixture Site** built from the starter Site and the bake-off fixture, and resets it per test.
 - **Spike results are the bar.** Where a spike measured something, the test reproduces that measurement against the real code.
 
@@ -906,7 +906,7 @@ PHP's built-in server runs the Site for most tests. Apache runs in CI for every 
 - **Simulated clock:** the Christmas hours switch on and revert on their dates.
 - **Language routing:** `/en/` paths, the redirect for missing Translations, 301 after a slug change, hreflang and the sitemap.
 - **Panel JSON API:** login, uniform failures, throttling, session rotation and revocation, CSRF refusal, schema validation, the editing Change set's `rev` refusal, accept refusing a revised Proposal.
-- **MCP:** the official MCP TypeScript client connects in modern, auto and legacy modes on PHP 8.3 and 8.5; the MCP Inspector's strict check finds nothing; every HTTP status and error code from the spike's HTTP checks; tool list per token; publish refused without the switch and idempotent with it; rate limit; OAuth with CIMD end to end against the allowlist. Prior art: the MCP spike's client runner, Inspector runs and HTTP checks.
+- **MCP:** the official MCP TypeScript client connects in modern, auto and legacy modes on PHP 8.3 and the newest PHP; the MCP Inspector's strict check finds nothing; every HTTP status and error code from the spike's HTTP checks; tool list per token; publish refused without the switch and idempotent with it; rate limit; OAuth with CIMD end to end against the allowlist. Prior art: the MCP spike's client runner, Inspector runs and HTTP checks.
 - **Forms:** delivery through an SMTP test server, honeypot, minimum fill time, rate limit, hourly cap, Reply-To, 30-day deletion.
 - **Preview links:** render the Change set, carry noindex and no-store headers, never come from the cache, expire, can be revoked, and die on Publish.
 - **Doctor check:** reports a broken `flock`, a missing `%{TIME}`, a dropped `Authorization` header and low memory, each simulated on the test server.

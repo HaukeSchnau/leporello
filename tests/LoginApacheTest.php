@@ -54,6 +54,17 @@ final class LoginApacheTest extends TestCase
         self::assertStringNotContainsString(substr($cookie, strpos($cookie, '=') + 1), $cached);
     }
 
+    public function testALoginThatFailsInTheServerKeepsThePasswordOutOfItsLog(): void
+    {
+        file_put_contents("$this->site/storage/accounts/$this->accountId.json", '{');
+
+        self::assertSame(500, $this->login()['status']);
+
+        $log = $this->serverLog();
+        self::assertStringContainsString('Leporello\\Users\\Accounts->logIn(', $log, 'The log still says where it failed.');
+        self::assertStringNotContainsString(substr(self::PASSWORD, 0, 8), $log);
+    }
+
     public function testEveryFileInTheStorageFolderIsDenied(): void
     {
         $this->login();
