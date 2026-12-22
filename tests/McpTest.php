@@ -53,7 +53,7 @@ final class McpTest extends TestCase
         self::assertMatchesRegularExpression('/\Alep_[A-Za-z0-9_-]{43}\z/', $secret, 'lep_ and 256 random bits in base64url');
         $token = self::at($body, 'token');
         self::assertIsArray($token);
-        self::assertSame(['id', 'name', 'publish', 'createdAt', 'lastUsedAt', 'revokedAt'], array_keys($token));
+        self::assertSame(['id', 'name', 'kind', 'state', 'publish', 'createdAt', 'expiresAt', 'lastUsedAt', 'revokedAt'], array_keys($token));
         self::assertMatchesRegularExpression('/\Atk_[0-9A-Z]{26}\z/', self::string($token['id']));
         self::assertSame(['Claude auf dem Laptop', false, null, null], [$token['name'], $token['publish'], $token['lastUsedAt'], $token['revokedAt']], 'Propose-only unless switched on.');
 
@@ -955,7 +955,8 @@ final class McpTest extends TestCase
      */
     private function createToken(string $account, bool $publish = false): array
     {
-        $response = $this->panel('POST', "accounts/$account/tokens", ['name' => 'Claude', 'publish' => $publish]);
+        $proof = $publish ? ['password' => self::PASSWORD, 'code' => $this->nextCode(self::EMAIL)] : [];
+        $response = $this->panel('POST', "accounts/$account/tokens", ['name' => 'Claude', 'publish' => $publish] + $proof);
         self::assertSame(201, $response['status'], $response['body']);
         $body = self::decode($response['body']);
         self::assertIsArray(self::at($body, 'token'));

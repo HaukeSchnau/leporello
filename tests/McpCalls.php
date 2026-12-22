@@ -8,7 +8,7 @@ use PHPUnit\Framework\Assert;
 
 /**
  * Calls to `/mcp` as an Assistant with a personal header token, which the first admin creates
- * through the panel's API. Needs Webspace and FirstAdmin.
+ * through the panel's API. Needs Webspace, FirstAdmin and SecondFactorLogin.
  */
 trait McpCalls
 {
@@ -18,7 +18,7 @@ trait McpCalls
     /** The token's `tk_` ID, which the Change sets it writes name as `mcp:<tk_>`. */
     private string $tokenId;
 
-    /** @var array{account: string, cookie: string, csrf: string} the panel session of the token's account */
+    /** @var array{account: string, cookie: string, csrf: string, email: string, password: string} the panel session of the token's account */
     private array $owner;
 
     private function connectAssistant(string $email, string $password): void
@@ -28,7 +28,7 @@ trait McpCalls
         [$this->token, $this->tokenId] = $this->createToken();
     }
 
-    /** @return array{account: string, cookie: string, csrf: string} the panel session of a login */
+    /** @return array{account: string, cookie: string, csrf: string, email: string, password: string} the panel session of a login, and what it logged in with */
     private function login(string $email, string $password): array
     {
         $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password])), $email);
@@ -40,23 +40,25 @@ trait McpCalls
         $account = $session['account'] ?? null;
         Assert::assertIsArray($account);
 
-        return ['account' => self::str($account['id'] ?? null), 'cookie' => "leporello_session=$cookie[1]", 'csrf' => self::str($session['csrf'] ?? null)];
+        return ['account' => self::str($account['id'] ?? null), 'cookie' => "leporello_session=$cookie[1]", 'csrf' => self::str($session['csrf'] ?? null), 'email' => $email, 'password' => $password];
     }
 
     /**
      * A token for the account of $as, the token's own account unless given, through the panel's API.
+     * One that may publish takes the account's password again, and its code if it has an authenticator app.
      *
-     * @param ?array{account: string, cookie: string, csrf: string} $as
+     * @param ?array{account: string, cookie: string, csrf: string, email: string, password: string} $as
      * @return array{string, string} the token and its `tk_` ID
      */
     private function createToken(bool $publish = false, ?array $as = null): array
     {
         $as ??= $this->owner;
+        $proof = $publish ? ['password' => $as['password'], ...(isset($this->totpSecrets[$as['email']]) ? ['code' => $this->nextCode($as['email'])] : [])] : [];
         $created = $this->request('POST', "/panel/api/accounts/{$as['account']}/tokens", [
             'Cookie' => $as['cookie'],
             'X-Leporello-Csrf' => $as['csrf'],
             'Content-Type' => 'application/json',
-        ], (string) json_encode(['name' => 'Claude', 'publish' => $publish]));
+        ], (string) json_encode(['name' => 'Claude', 'publish' => $publish] + $proof));
         Assert::assertSame(201, $created['status'], $created['body']);
         $body = self::decode($created['body']);
         $token = $body['token'] ?? null;

@@ -3,6 +3,7 @@ import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import type { Api } from "./Api.ts"
+import { Assistenten } from "./Assistenten.tsx"
 import { ChangePassword } from "./ChangePassword.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
@@ -64,6 +65,7 @@ function Shell(props: {
   const creating = props.route.kind === "new"
   const password = props.route.kind === "password"
   const security = props.route.kind === "security"
+  const assistants = props.route.kind === "assistants"
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
     () =>
@@ -125,7 +127,7 @@ function Shell(props: {
   }, [controller])
 
   const title = open.kind === "editing" && open.media !== null ? null : (props.pages.find((summary) => summary.id === page)?.title ?? null)
-  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library
+  const nothing = page === null && !accounts && !server && !creating && !password && !security && !assistants && !library
 
   return (
     <div className="panel" data-page={nothing ? "none" : "open"}>
@@ -190,6 +192,9 @@ function Shell(props: {
               </ul>
             </>
           )}
+          <a className="ri ri-pw" href="#/assistenten" aria-current={assistants ? "page" : undefined}>
+            Assistenten
+          </a>
           <a className="ri ri-pw" href="#/anmeldung" aria-current={security ? "page" : undefined}>
             Anmeldung
           </a>
@@ -208,6 +213,7 @@ function Shell(props: {
           {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
           {password && <ChangePassword session={props.session} />}
           {security && <Security session={props.session} />}
+          {assistants && <Assistenten session={props.session} />}
           {library && <Mediathek controller={controller} />}
           {open.kind === "none" && nothing && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && (

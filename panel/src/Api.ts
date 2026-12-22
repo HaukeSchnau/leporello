@@ -567,4 +567,54 @@ export const cancelRevert = (options: { readonly csrf: string; readonly page: st
     Effect.asVoid,
   )
 
+const AssistantToken = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  /** A connection came through OAuth, from Claude or ChatGPT; a personal token was made in the panel. */
+  kind: Schema.Literals(["connection", "personal"]),
+  /** A blocked token's account is disabled; it works again once the account is enabled. */
+  state: Schema.Literals(["active", "blocked", "expired", "revoked"]),
+  publish: Schema.Boolean,
+  createdAt: Schema.String,
+  /** When a connection ends unless its client renews it first; null for a personal token. */
+  expiresAt: Schema.NullOr(Schema.String),
+  lastUsedAt: Schema.NullOr(Schema.String),
+  revokedAt: Schema.NullOr(Schema.String),
+})
+/** An Assistant's credential, as the Assistenten screen lists it: never its secret. */
+export interface AssistantToken extends Schema.Schema.Type<typeof AssistantToken> {}
+
+const NewAssistantToken = Schema.Struct({ token: AssistantToken, secret: Schema.String })
+/** A new Assistant token: its secret appears in this answer and nowhere else. */
+export interface NewAssistantToken extends Schema.Schema.Type<typeof NewAssistantToken> {}
+
+const tokenBody = decode(Schema.Struct({ token: AssistantToken }))
+
+export const assistantTokens = (account: string) =>
+  send("GET", `accounts/${account}/tokens`).pipe(
+    Effect.flatMap(decode(Schema.Struct({ tokens: Schema.Array(AssistantToken) }))),
+    Effect.map((answer) => answer.tokens),
+  )
+
+export const createAssistantToken = (options: { readonly csrf: string; readonly account: string; readonly name: string }) =>
+  send("POST", `accounts/${options.account}/tokens`, { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(NewAssistantToken)))
+
+/** Switching publishing on takes proof of who asks: the password with the code, if the account has one, or a passkey. */
+export type PublishSwitch =
+  | { readonly publish: false }
+  | { readonly publish: true; readonly password: string; readonly code?: string }
+  | { readonly publish: true; readonly credential: unknown }
+
+export const switchPublish = (options: { readonly csrf: string; readonly account: string; readonly id: string; readonly change: PublishSwitch }) =>
+  send("PUT", `accounts/${options.account}/tokens/${options.id}`, { csrf: options.csrf, body: options.change }).pipe(
+    Effect.flatMap(tokenBody),
+    Effect.map((answer) => answer.token),
+  )
+
+export const revokeAssistantToken = (options: { readonly csrf: string; readonly account: string; readonly id: string }) =>
+  send("DELETE", `accounts/${options.account}/tokens/${options.id}`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(tokenBody),
+    Effect.map((answer) => answer.token),
+  )
+
 export * as Api from "./Api.ts"

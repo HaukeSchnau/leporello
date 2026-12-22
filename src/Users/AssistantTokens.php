@@ -116,6 +116,23 @@ final readonly class AssistantTokens
         });
     }
 
+    /** Sets the publish switch of the account's token $id, or returns null when the account has no such token or it is revoked. */
+    public function setPublish(string $accountId, string $id, bool $publish): ?AssistantToken
+    {
+        return $this->locked(function () use ($accountId, $id, $publish): ?AssistantToken {
+            foreach ($this->all() as $hash => $token) {
+                if ($token->id === $id && $token->accountId === $accountId && $token->revokedAt === null) {
+                    $switched = new AssistantToken($token->id, $token->accountId, $token->name, $publish, $token->createdAt, null, $token->expiresAt);
+                    $this->write($hash, $switched);
+
+                    return $switched;
+                }
+            }
+
+            return null;
+        });
+    }
+
     /**
      * Counts one call against the token's limit of CALLS_PER_MINUTE. A refused call does not count,
      * so a client that waits as told gets through.
