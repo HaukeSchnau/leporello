@@ -1,4 +1,4 @@
-import { Extension, Node } from "@tiptap/core"
+import { Extension, Node, type NodeViewRenderer } from "@tiptap/core"
 import Bold from "@tiptap/extension-bold"
 import Document from "@tiptap/extension-document"
 import Heading, { type Level } from "@tiptap/extension-heading"
@@ -24,9 +24,9 @@ import { RichText } from "./RichText.ts"
 // the Draft before ProseMirror sees them.
 
 /** Marks a transaction that brings the editor up to the Draft, so it isn't written back. */
-const SYNC = "leporello.sync"
+export const SYNC = "leporello.sync"
 
-interface Hooks {
+export interface Hooks {
   readonly openLink: () => void
   readonly editEmbed: (id: string) => void
 }
@@ -58,8 +58,11 @@ function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: 
   )
 }
 
-/** The editor's extensions for one Field: its nodes, marks and heading levels, its Embeds, and the panel's keys. */
-const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { current: Hooks }) => {
+/**
+ * The editor's extensions for one Field: its nodes, marks and heading levels, its Embeds, and the
+ * panel's keys. `embedView` shows an Embed between the text.
+ */
+export const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { current: Hooks }, embedView: NodeViewRenderer) => {
   const nodes = new Set(field.nodes)
   const marks = new Set(field.marks ?? [])
   const lists = (["bulletList", "orderedList"] as const).filter((list) => nodes.has(list))
@@ -105,7 +108,7 @@ const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { 
             // Never parsed from a paste: a copy would carry its original's ID.
             parseHTML: () => [],
             renderHTML: () => ["div", { class: "embed" }],
-            addNodeView: () => ReactNodeViewRenderer((view: ReactNodeViewProps) => <EmbedCard view={view} embeds={embeds} hooks={hooks} />),
+            addNodeView: () => embedView,
           }),
         ]),
     Extension.create({
@@ -120,7 +123,7 @@ const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { 
 }
 
 /** Brings the editor to `value` by replacing only the range that differs, so the cursor stays where it was. */
-const sync = (editor: TipTap, value: unknown) => {
+export const sync = (editor: TipTap, value: unknown) => {
   if (Draft.equal(RichText.fromEditor(editor.getJSON()), value)) return
   const { doc, tr } = editor.state
   const next = editor.schema.nodeFromJSON(RichText.toEditor(value))
@@ -225,32 +228,32 @@ function LinkDialog(props: { readonly href: string | null; readonly onSet: (href
   )
 }
 
-export function RichTextInput(props: {
+interface ToolsProps {
   readonly field: Dump.RichTextField
   readonly embeds: Dump.Embeds
   readonly value: unknown
-  readonly labelledBy: string
-  readonly describedBy: string
-  readonly invalid: boolean
-  readonly onChange: (value: RichText.Doc | null) => void
   /** Closes the open undo step, so the next edit starts its own. */
   readonly onSettle: () => void
   /** The inputs for an Embed's Fields; an Embed the Schema no longer declares has none. */
   readonly embedFields: (id: string, embed: Dump.Embed | undefined) => ReactNode
-}) {
-  const { field } = props
-  const [link, setLink] = useState<{ readonly href: string | null } | null>(null)
-  const [editing, setEditing] = useState<string | null>(null)
-  // The Embed whose dialog just closed. The editor takes the focus once the modal dialog is gone, since it makes the page inert.
-  const [closed, setClosed] = useState<string | null>(null)
-  const [inserting, setInserting] = useState(false)
+}
+
+export function RichTextInput(
+  props: ToolsProps & {
+    readonly labelledBy: string
+    readonly describedBy: string
+    readonly invalid: boolean
+    readonly onChange: (value: RichText.Doc | null) => void
+  },
+) {
+  const { field, embeds } = props
   const hooks = useRef<Hooks>({ openLink: () => {}, editEmbed: () => {} })
   const changed = useRef(props.onChange)
   changed.current = props.onChange
 
   const editor = useEditor(
     {
-      extensions: extensionsFor(field, props.embeds, hooks),
+      extensions: extensionsFor(field, embeds, hooks, ReactNodeViewRenderer((view: ReactNodeViewProps) => <EmbedCard view={view} embeds={embeds} hooks={hooks} />)),
       content: RichText.toEditor(props.value),
       shouldRerenderOnTransaction: false,
       // useEditor hands these options to the editor on every render, so the attributes stay current.
@@ -271,13 +274,39 @@ export function RichTextInput(props: {
     },
     [],
   )
+  useEffect(() => sync(editor, props.value), [editor, props.value])
 
+  return (
+    <div className={props.invalid ? "rt bad" : "rt"}>
+      <RichTextTools {...props} editor={editor} hooks={hooks} />
+      <EditorContent editor={editor} />
+    </div>
+  )
+}
+
+/**
+ * The toolbar of a rich text editor with its dialogs. It offers only what the Field allows. The card
+ * shows it above the editor, and the page canvas above the text it edits.
+ */
+export function RichTextTools(
+  props: ToolsProps & {
+    readonly editor: TipTap
+    readonly hooks: { current: Hooks }
+    /** Whether the toolbar offers to edit the selected Embed, where the Embed itself has no button. */
+    readonly editsEmbeds?: boolean
+  },
+) {
+  const { editor, field, hooks } = props
+  const [link, setLink] = useState<{ readonly href: string | null } | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  // The Embed whose dialog just closed. The editor takes the focus once the modal dialog is gone, since it makes the page inert.
+  const [closed, setClosed] = useState<string | null>(null)
+  const [inserting, setInserting] = useState(false)
   hooks.current = {
     openLink: () => setLink({ href: editor.isActive("link") ? String(editor.getAttributes("link")["href"]) : null }),
     editEmbed: setEditing,
   }
 
-  useEffect(() => sync(editor, props.value), [editor, props.value])
   useEffect(() => {
     if (closed === null) return
     focusAfter(editor, closed)
@@ -293,6 +322,7 @@ export function RichTextInput(props: {
       bulletList: editor.isActive("bulletList"),
       orderedList: editor.isActive("orderedList"),
       block: editor.isActive("heading") ? String(editor.getAttributes("heading")["level"]) : "p",
+      embed: editor.isActive("embed") ? String(editor.getAttributes("embed")["id"]) : null,
     }),
   })
 
@@ -326,7 +356,7 @@ export function RichTextInput(props: {
   }
 
   return (
-    <div className={props.invalid ? "rt bad" : "rt"}>
+    <>
       <div className="rt-tools" role="toolbar" aria-label={`${field.label} formatieren`}>
         {levels.length > 0 && (
           <select
@@ -352,6 +382,7 @@ export function RichTextInput(props: {
         {marks.has("link") && tool("Link", state.link, () => hooks.current.openLink())}
         {nodes.has("bulletList") && tool("Liste", state.bulletList, () => editor.chain().focus().toggleBulletList().run())}
         {nodes.has("orderedList") && tool("Nummeriert", state.orderedList, () => editor.chain().focus().toggleOrderedList().run())}
+        {props.editsEmbeds === true && state.embed !== null && tool("Bearbeiten", false, () => hooks.current.editEmbed(state.embed ?? ""))}
         {insertable.length > 0 && (
           <span className="rt-ins">
             <button className="tool" type="button" aria-haspopup="menu" aria-expanded={inserting} onClick={() => setInserting(!inserting)}>
@@ -376,7 +407,6 @@ export function RichTextInput(props: {
           </span>
         )}
       </div>
-      <EditorContent editor={editor} />
       {link !== null && (
         <LinkDialog
           href={link.href}
@@ -416,7 +446,7 @@ export function RichTextInput(props: {
           {props.embedFields(editingNode.attrs.id, props.embeds[editingNode.attrs.type])}
         </EmbedDialog>
       )}
-    </div>
+    </>
   )
 }
 

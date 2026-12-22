@@ -1,0 +1,135 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Render;
+
+/**
+ * Tags each element of a rendered Page that shows a Field's value with that Field's path, in
+ * `data-leporello-field`. Only the panel's preview renders with one, so visitors, the HTML cache,
+ * an Export and a preview link never see a tag.
+ *
+ * A value can't write the tag itself: the template prints it into an element or an attribute, and the
+ * value doesn't know which. So it prints markers around itself, and `apply()` reads them once the
+ * whole Page is there. A marker is made of Unicode noncharacters, which survive what a template does
+ * to a string. Every marker goes, and it leaves a tag only where an element shows the value as it is.
+ */
+final class FieldTags
+{
+    // U+FDE0, the value's index with U+FDD0 to U+FDD9 as its digits, U+FDE1; and U+FDE2 in place of U+FDE0 after the value.
+    private const string MARKER = '\xEF\xB7([\xA0\xA2])((?:\xEF\xB7[\x90-\x99])++)\xEF\xB7\xA1';
+    private const string NONCHARACTER = '/\xEF\xB7[\x90-\xAF]/';
+
+    // A marker, or markup that is no text: a comment, an element whose content is text alone, or a tag.
+    private const string TOKEN = '~' . self::MARKER
+        . '|<!--.*?-->'
+        . '|<(?:script|style|title|textarea|template)\b.*?</(?:script|style|title|textarea|template)\s*+>'
+        . '|<(/?+)([a-zA-Z][^\s/>]*+)(?:[^"\'>]++|"[^"]*+"|\'[^\']*+\')*+>~is';
+
+    /** @var list<array{string, string, bool}> each marked value's Field path, its HTML, and whether it is made of blocks */
+    private array $values = [];
+
+    /**
+     * $html, what a Field's value prints, between its markers. An empty value stays '', so a
+     * template that compares it still sees that.
+     *
+     * @param bool $blocks whether it holds elements such as paragraphs, as rich text does
+     */
+    public function mark(string $field, string $html, bool $blocks = false): string
+    {
+        if ($html === '') {
+            return '';
+        }
+        $this->values[] = [$field, $html, $blocks];
+        $index = '';
+        foreach (str_split((string) (count($this->values) - 1)) as $digit) {
+            $index .= "\xEF\xB7" . chr(0x90 + (int) $digit);
+        }
+
+        return "\xEF\xB7\xA0$index\xEF\xB7\xA1$html\xEF\xB7\xA2$index\xEF\xB7\xA1";
+    }
+
+    /** An Embed's HTML between comments that name it, since its template may print any number of elements. */
+    public function embed(string $id, string $html): string
+    {
+        return "<!--leporello:$id-->$html<!--/leporello:$id-->";
+    }
+
+    /**
+     * The Page's $html with its markers turned into tags. An element that shows one value and
+     * nothing else gets the tag; a value beside other content gets an element of its own. An image is
+     * an element already.
+     */
+    public function apply(string $html): string
+    {
+        preg_match_all(self::TOKEN, $html, $tokens, PREG_SET_ORDER | PREG_OFFSET_CAPTURE | PREG_UNMATCHED_AS_NULL);
+        $opened = [];
+        /** @var array<int, string> $inserts what to insert into $html, by offset */
+        $inserts = [];
+        foreach ($tokens as $at => $token) {
+            if ($token[2][0] === null) {
+                continue;
+            }
+            $index = (int) implode('', array_map(static fn (string $digit): string => (string) (ord($digit[2]) - 0x90), str_split($token[2][0], 3)));
+            if ($token[1][0] === "\xA0") {
+                $opened[$index] = $at;
+                continue;
+            }
+            $open = $opened[$index] ?? null;
+            if ($open === null || !isset($this->values[$index])) {
+                continue;
+            }
+            unset($opened[$index]);
+            [$field, $value, $blocks] = $this->values[$index];
+            $from = $tokens[$open][0][1] + strlen((string) $tokens[$open][0][0]);
+            if (!self::same($value, substr($html, $from, $token[0][1] - $from))) {
+                continue;
+            }
+            $tag = sprintf(' data-leporello-field="%s"', htmlspecialchars($field, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8'));
+            if (str_starts_with($value, '<picture>')) {
+                $inserts[$from + strlen('<picture')] = $tag;
+                continue;
+            }
+            $holder = self::holder($html, $tokens, $open, $at);
+            if ($holder !== null && !isset($inserts[$holder])) {
+                $inserts[$holder] = $tag;
+                continue;
+            }
+            [$name, $style] = $blocks ? ['div', ' style="display:contents"'] : ['span', ''];
+            $inserts[$tokens[$open][0][1]] = "<$name$tag$style>";
+            $inserts[$token[0][1]] = "</$name>";
+        }
+        krsort($inserts);
+        foreach ($inserts as $offset => $insert) {
+            $html = substr_replace($html, $insert, $offset, 0);
+        }
+
+        return preg_replace(self::NONCHARACTER, '', $html) ?? '';
+    }
+
+    /** Whether a template printed the value as it is, or only broke its lines with `nl2br`. */
+    private static function same(string $value, string $shown): bool
+    {
+        return $shown === $value || preg_replace('~<br\s*/?>~', '', $shown) === $value;
+    }
+
+    /**
+     * Where the start tag of the element that holds the tokens $open to $close and nothing else
+     * takes one more attribute, or null when there is no such element.
+     *
+     * @param list<array<array{?string, int}>> $tokens
+     */
+    private static function holder(string $html, array $tokens, int $open, int $close): ?int
+    {
+        $start = $tokens[$open - 1] ?? null;
+        $end = $tokens[$close + 1] ?? null;
+        if ($start === null || $end === null || ($start[3][0] ?? null) !== '' || ($end[3][0] ?? null) !== '/' || strcasecmp((string) $start[4][0], (string) $end[4][0]) !== 0) {
+            return null;
+        }
+        $after = $start[0][1] + strlen((string) $start[0][0]);
+        $before = $tokens[$close][0][1] + strlen((string) $tokens[$close][0][0]);
+        $beside = substr($html, $after, $tokens[$open][0][1] - $after) . substr($html, $before, $end[0][1] - $before);
+
+        return trim($beside) === '' ? $after - 1 : null;
+    }
+}

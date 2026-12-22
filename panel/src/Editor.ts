@@ -77,6 +77,8 @@ export const noticeAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
  * The page preview, the outline rail and the fields card share it.
  */
 export const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** The Field the person works on, by its path. The card and the page canvas share it. */
+export const fieldAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 /** Counts the autosaves the server took, so the page preview renders the set again after each. */
 export const savesAtom = Atom.make(0).pipe(Atom.keepAlive)
 
@@ -155,7 +157,8 @@ const isValid = (open: Editing, field: string, value: unknown) => {
   )
 }
 
-const fieldOf = (open: Editing, path: string) => Dump.fieldAt(open.fields, path, { value: valueAt(open, FieldPath.field(path)), embeds: open.embeds, kit: open.kit })
+/** The Field a path names on the open record, or undefined when the draft holds none there. */
+export const fieldOf = (open: Editing, path: string) => Dump.fieldAt(open.fields, path, { value: valueAt(open, FieldPath.field(path)), embeds: open.embeds, kit: open.kit })
 
 /** A server problem with a part of a custom value, which the server names at the start of its message. */
 const refusedPart = (field: Dump.CustomField, refusal: Refusal | undefined): ValueShape.Problem | undefined => {
@@ -208,6 +211,19 @@ export const selectedAtom = Atom.make((get) => {
   if (open === undefined || path === null) return null
   const field = FieldPath.field(path)
   return Sections.read(field, open.draft.values[field], path) === null ? null : path
+})
+
+/** The Section a Field path lies in, or null for a Field of the Page itself. */
+const sectionOf = (open: Editing, path: string) => {
+  const [field, section] = path.split("/")
+  return section !== undefined && open.fields.some((candidate) => candidate.name === field && candidate.type === "sections") ? `${field}/${section}` : null
+}
+
+/** The selected Field's path while it belongs to what is selected, else null. */
+export const selectedFieldAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  const path = get(fieldAtom)
+  return open !== undefined && path !== null && sectionOf(open, path) === get(selectedAtom) && fieldOf(open, path) !== undefined ? path : null
 })
 
 export const countAtom = Atom.make((get) => {
@@ -732,7 +748,18 @@ export const make = (options: {
     void flush()
   }
 
-  const select = (path: string | null) => registry.set(selectionAtom, path)
+  const select = (path: string | null) => {
+    registry.set(selectionAtom, path)
+    registry.set(fieldAtom, null)
+  }
+
+  /** Selects a Field, and with it its Section or the Page. */
+  const selectField = (path: string) => {
+    const open = current()
+    if (open === undefined) return
+    registry.set(selectionAtom, sectionOf(open, path))
+    registry.set(fieldAtom, path)
+  }
 
   const undo = () => {
     registry.update(openAtom, (open) => updateDraft(open, Draft.undo))
@@ -742,6 +769,18 @@ export const make = (options: {
   const redo = () => {
     registry.update(openAtom, (open) => updateDraft(open, Draft.redo))
     schedule()
+  }
+
+  /**
+   * Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the panel's one undo history wherever the focus is, inside
+   * an input and on the page canvas too, so typing a whole session in one Field stays one step.
+   */
+  const onHistoryKey = (event: KeyboardEvent) => {
+    const key = event.key.toLowerCase()
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== "z" && key !== "y") || current() === undefined) return
+    event.preventDefault()
+    if (key === "y" || event.shiftKey) redo()
+    else undo()
   }
 
   const settle = () => {
@@ -893,8 +932,10 @@ export const make = (options: {
     changeItems,
     changeSections,
     select,
+    selectField,
     undo,
     redo,
+    onHistoryKey,
     settle,
     deletePage,
     deleteWithPage,

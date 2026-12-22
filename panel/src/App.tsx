@@ -98,19 +98,9 @@ function Shell(props: {
   }, [registry, controller, page])
 
   useEffect(() => {
-    // One undo history for the whole panel: Ctrl+Z inside an input steps back through the draft too,
-    // so typing a whole session in one Field stays one step.
-    const onKey = (event: KeyboardEvent) => {
-      const key = event.key.toLowerCase()
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== "z" && key !== "y")) return
-      if (registry.get(Editor.openAtom).kind !== "editing") return
-      event.preventDefault()
-      if (key === "y" || event.shiftKey) controller.redo()
-      else controller.undo()
-    }
-    window.addEventListener("keydown", onKey, { capture: true })
-    return () => window.removeEventListener("keydown", onKey, { capture: true })
-  }, [registry, controller])
+    window.addEventListener("keydown", controller.onHistoryKey, { capture: true })
+    return () => window.removeEventListener("keydown", controller.onHistoryKey, { capture: true })
+  }, [controller])
 
 
   useEffect(() => {
@@ -266,6 +256,7 @@ function Workspace(props: {
       <Seite
         page={props.editing.page}
         controller={props.controller}
+        docked={!narrow}
         anchored={anchored ? card : undefined}
         header={<Teilen page={props.editing.page} csrf={props.csrf} />}
       />

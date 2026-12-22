@@ -11,11 +11,14 @@ final readonly class Text implements \Stringable
         public string $page,
         public string $field,
         private ?string $value,
+        private ?FieldTags $tags = null,
     ) {}
 
     public function __toString(): string
     {
-        return htmlspecialchars($this->raw(), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+        $html = htmlspecialchars($this->raw(), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+
+        return $this->tags?->mark($this->field, $html) ?? $html;
     }
 
     /** The unescaped value, for code that escapes it itself. An empty value is ''. */

@@ -26,6 +26,7 @@ final readonly class Image implements \Stringable
         private ?string $media,
         private ?string $url,
         private ?Picture $picture,
+        private ?FieldTags $tags = null,
     ) {}
 
     public function __toString(): string
@@ -76,10 +77,12 @@ final readonly class Image implements \Stringable
             }
         }
 
-        return '<picture>'
+        $html = '<picture>'
             . ($picture->webp === [] ? '' : '<source type="image/webp"' . self::srcset($picture->webp, $sizes) . '>')
             . sprintf('<img src="%s"%s width="%d" height="%d" alt="%s">', self::escaped($src), self::srcset($picture->fallback, $sizes), $picture->width, $picture->height, self::escaped($alt))
             . '</picture>';
+
+        return $this->tags?->mark($this->field, $html) ?? $html;
     }
 
     /** @param Source $files */

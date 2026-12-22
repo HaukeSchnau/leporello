@@ -1722,3 +1722,50 @@ fieldset.img > legend {
     grid-template-areas: "seite" "card";
   }
 }
+
+/* ---------- canvas: a text edited on the page, and the selected Field in the card ---------- */
+
+.fe[data-selected] > .fld {
+  position: relative;
+}
+
+.fe[data-selected] > .fld::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 -10px;
+  width: 2px;
+  background: var(--c-ink);
+}
+
+.fe[data-selected] > .fld > .fld-l {
+  color: var(--c-ink);
+  font-weight: 600;
+}
+
+/* As tall as the text it belongs to, so the bar inside can stay in view beside it. Clicks go through to the page. */
+.canvas-tools {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.canvas-bar {
+  position: sticky;
+  top: 12px;
+  width: fit-content;
+  max-width: calc(100% - 16px);
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--c-surf);
+  color: var(--c-ink);
+  box-shadow:
+    inset 0 0 0 1px var(--c-line),
+    0 6px 18px rgb(0 0 0 / 0.12);
+  pointer-events: auto;
+}
+
+.canvas-bar .rt-tools {
+  padding: 5px 0;
+}
