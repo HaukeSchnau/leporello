@@ -57,6 +57,12 @@ final readonly class Page
         return new self($page->format, $page->id, $page->template, $page->status, $page->fields, $translations);
     }
 
+    /** Names the Page as it is, so that a reader can say later which state they read. Any change to it gives another. */
+    public function version(): string
+    {
+        return substr(hash('sha256', $this->toJson()), 0, 12);
+    }
+
     public function field(string $name): mixed
     {
         return $this->fields->{$name} ?? null;

@@ -24,8 +24,9 @@ use Leporello\Schema\Template;
 
 /**
  * The Field changes that the operations of one `propose_change` call ask for, read against the live
- * Site, and every problem with the argument it sits at. The Assistant says what to change. The server
- * reads each `before` from the live Page, mints the IDs of new Pages, Sections, list items and Embeds,
+ * Site, and every problem with the argument it sits at. The Assistant says what to change, and which
+ * version of the Page it read: a Page that changed since is read again first, so no Proposal replaces a
+ * value its Assistant never saw. The server reads each `before` from the live Page, mints the IDs of new Pages, Sections, list items and Embeds,
  * turns Markdown into rich text, and stamps each Translation's `source` with the hash of the source
  * value this Proposal publishes. A Section or list item that goes takes its Translations along.
  *
@@ -40,10 +41,10 @@ final class Proposal
 {
     /** The arguments each operation takes. */
     public const array OPERATIONS = [
-        'set' => ['op', 'page', 'field', 'lang', 'value'],
-        'add_section' => ['op', 'page', 'field', 'type', 'variant', 'tone', 'fields', 'after'],
-        'remove_section' => ['op', 'page', 'field', 'section'],
-        'move_section' => ['op', 'page', 'field', 'section', 'after'],
+        'set' => ['op', 'page', 'version', 'field', 'lang', 'value'],
+        'add_section' => ['op', 'page', 'version', 'field', 'type', 'variant', 'tone', 'fields', 'after'],
+        'remove_section' => ['op', 'page', 'version', 'field', 'section'],
+        'move_section' => ['op', 'page', 'version', 'field', 'section', 'after'],
         'create_page' => ['op', 'template', 'path', 'fields', 'translations'],
     ];
 
@@ -70,6 +71,9 @@ final class Proposal
 
     /** @var array<string, Page> */
     private array $read = [];
+
+    /** @var array<string, true> the Pages an operation named another version of than the live one */
+    private array $outdated = [];
 
     /** @var list<string> the paths of the Pages this Proposal creates */
     private array $creates = [];
@@ -523,7 +527,7 @@ final class Proposal
     }
 
     /**
-     * The live Page an operation names by ID or path, and its Template.
+     * The live Page an operation names by ID or path, as its Assistant read it, and its Template.
      *
      * @return array{?Page, ?Template}
      */
@@ -541,6 +545,20 @@ final class Proposal
             $page = $this->read[$id] ??= $this->pages->get($id);
         } catch (ContentError $e) {
             $this->problem("changes[$i].page", "the page {$paths[$id]} cannot be read: {$e->getMessage()}");
+
+            return [null, null];
+        }
+        $version = $op->version ?? null;
+        if (!is_string($version)) {
+            $this->problem("changes[$i].version", 'the version get_page gave with the page');
+
+            return [null, null];
+        }
+        if ($version !== $page->version()) {
+            if (!isset($this->outdated[$id])) {
+                $this->problem("changes[$i].version", "the page {$paths[$id]} changed since you read it; call get_page again and propose on what it says now");
+            }
+            $this->outdated[$id] = true;
 
             return [null, null];
         }

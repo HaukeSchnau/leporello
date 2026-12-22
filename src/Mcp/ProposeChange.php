@@ -39,6 +39,7 @@ final readonly class ProposeChange implements Tool
         $dump = $schema->toDump();
         $string = ['type' => 'string'];
         $page = ['type' => 'string', 'description' => 'The page\'s id (pg_…) or path, from get_site'];
+        $version = ['type' => 'string', 'description' => 'The version get_page gave with the page'];
         $sections = ['type' => 'string', 'description' => 'The sections field, such as inhalt; leave it out when the page has one'];
         $after = ['type' => 'string', 'description' => 'The id of the section to place it after, $start for the top or $end for the bottom'];
         $fields = ['type' => 'object', 'description' => 'Field values by name, as get_schema describes them. Rich text is Markdown. Leave out ids of new list items and embeds'];
@@ -49,7 +50,7 @@ final readonly class ProposeChange implements Tool
             'title' => 'Propose a change',
             'description' => 'Proposes changes to the website as one Proposal, which a person reviews and accepts or rejects; nothing goes live before that. '
                 . 'Hand the user the message from the result: it holds the reviewUrl. Make one Proposal per coherent edit, with a short German note for the reviewer. '
-                . 'Each change is one operation. set changes a field by the path get_page shows; with lang it sets that translation. A list is set as one value: keep each item\'s id. '
+                . 'Read a page with get_page first and give its version with each change of it; when the page changed since, nothing is proposed. Each change is one operation. set changes a field by the path get_page shows; with lang it sets that translation. A list is set as one value: keep each item\'s id. '
                 . 'add_section, remove_section and move_section change the sections of a page, and create_page adds a page. Rich text is Markdown, limited to what the field allows. '
                 . 'Every problem comes back in one list; fix them all and call again.',
             'inputSchema' => JsonSchema::object([
@@ -57,12 +58,14 @@ final readonly class ProposeChange implements Tool
                 'changes' => ['type' => 'array', 'minItems' => 1, 'maxItems' => self::MAX_OPERATIONS, 'items' => ['anyOf' => [
                     self::operation('set', [
                         'page' => $page,
+                        'version' => $version,
                         'field' => ['type' => 'string', 'description' => 'A field path from get_page, such as title, inhalt/se_…/titel or inhalt/se_…/$variant'],
                         'lang' => ['type' => 'string', 'enum' => [$schema->sourceLanguage(), ...$schema->translationLanguages()], 'description' => 'Leave it out for the source language'],
                         'value' => ['description' => 'The new value; null empties the field'] + JsonSchema::any(),
                     ], ['lang']),
                     self::operation('add_section', [
                         'page' => $page,
+                        'version' => $version,
                         'field' => $sections,
                         'type' => ['type' => 'string', 'enum' => self::names($dump['sectionTypes'])],
                         'variant' => $string,
@@ -70,8 +73,8 @@ final readonly class ProposeChange implements Tool
                         'fields' => $fields,
                         'after' => $after + ['default' => '$end'],
                     ], ['field', 'after']),
-                    self::operation('remove_section', ['page' => $page, 'field' => $sections, 'section' => $string], ['field']),
-                    self::operation('move_section', ['page' => $page, 'field' => $sections, 'section' => $string, 'after' => $after], ['field']),
+                    self::operation('remove_section', ['page' => $page, 'version' => $version, 'field' => $sections, 'section' => $string], ['field']),
+                    self::operation('move_section', ['page' => $page, 'version' => $version, 'field' => $sections, 'section' => $string, 'after' => $after], ['field']),
                     self::operation('create_page', [
                         'template' => ['type' => 'string', 'enum' => self::names($dump['templates'])],
                         'path' => ['type' => 'string', 'description' => 'Where the page goes, such as termine/osterbacken'],

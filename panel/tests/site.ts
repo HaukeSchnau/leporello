@@ -133,6 +133,17 @@ const callTool = async (url: string, token: string, name: string, args: unknown)
   return result.structuredContent
 }
 
+const Proposing = Schema.Struct({ changes: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) })
+const Versioned = Schema.Struct({ version: Schema.String })
+
+/** A `propose_change` that names each page's version, as an Assistant that just read it does. */
+const asRead = async (args: unknown, read: (page: string) => Promise<unknown>) => {
+  const changes = await Promise.all(
+    Schema.decodeUnknownSync(Proposing)(args).changes.map(async (change) => (typeof change.page === "string" ? { ...change, version: Schema.decodeUnknownSync(Versioned)(await read(change.page)).version } : change)),
+  )
+  return Object.assign({}, args, { changes })
+}
+
 /** A panel API client with one session, as the panel's own fetches carry it. */
 const apiClient = (url: string) => {
   let session = { cookie: "", csrf: "" }
@@ -433,7 +444,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
             const { account } = Schema.decodeUnknownSync(SessionAccount)(await anna.api("GET", "session"))
             assistantToken = Schema.decodeUnknownSync(TokenAnswer)(await anna.api("POST", `accounts/${account.id}/tokens`, { name: "claude.ai (Claude)" })).secret
           }
-          return callTool(url, assistantToken, tool, args)
+          return callTool(url, assistantToken, tool, tool === "propose_change" ? await asRead(args, async (page) => callTool(url, assistantToken ?? "", "get_page", { page })) : args)
         },
         createEditor: async (email, password) => {
           if (anna === null) throw new Error("Only an enrolled admin creates accounts.")
