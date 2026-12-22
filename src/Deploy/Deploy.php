@@ -29,7 +29,8 @@ use Leporello\Users\Accounts;
  *    same endpoint, if the preflight found a step.
  * 4. Health check: a request with a query string, so it reaches PHP past the HTML cache, must come
  *    from the new release by its `X-Leporello-Release`. It is the release's first PHP request,
- *    which clears the cache the release before rendered. Then `/` must answer without one, too. When it fails, or the migration did, the
+ *    which clears the cache the release before rendered. Then `/` must answer without one, too. When
+ *    either fails, or the migration did, the
  *    Deploy rolls back to the release before.
  * 5. Keep the newest 3 releases, and the live one, and the snapshots of those.
  *

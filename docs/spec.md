@@ -477,15 +477,18 @@ RewriteCond %{REQUEST_METHOD} =GET
 RewriteCond %{QUERY_STRING} =""
 # wake-up at 2026-12-20 21:00:00 UTC, written in zone Europe/Berlin
 RewriteCond %{TIME} <20261220220000
-RewriteCond %{DOCUMENT_ROOT}/cache%{REQUEST_URI}index.html -f
-RewriteRule ^ cache%{REQUEST_URI}index.html [END]
-RewriteRule ^ index.php [END,E=LEP_TIME:%{TIME}]
+RewriteRule ^(?:[a-z0-9-]+/)*$ cache/$0index.html [DPI,E=LEP_CACHE:1]
+RewriteCond %{ENV:LEP_CACHE} =1
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^cache/ - [L]
+RewriteRule ^ index.php [L]
 ```
 
+- **Rules a shared host needs,** learned from the first real deploy, to a host that maps the domain with rewrite rules of its own and runs PHP through suexec. Rules end with `[L]`, never `[END]`, which gave a 404 there; they run again on the rewritten path, so a variable only the first pass sets lets the second serve from `cache/`, and no visitor reaches a file there by name. They never read `%{DOCUMENT_ROOT}`, which names another folder there. What PHP must know, `Authorization` and `%{TIME}`, is set on the second pass under `HTTP_` names, the only ones suexec passes, and a client that sends the clock's header gets no clock. The Apache tests run a stand-in for such a host, the doctor probes all three, and a failed first deploy says when the release answers at `/index.php` but not at `/`.
 - **Compare with `<`, never `-lt`.** mod_rewrite's `-lt` uses `atoi()`, which overflows on 14 digits, so the Site never wakes.
 - **Times are stored in UTC.** `publishAt` and `revertAt` are RFC 3339 with seconds; anything looser is reported by `check` under `pending` and skipped by `due`. Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first. The Site's zone is `zone` in `site/config.php` (UTC if unset).
 - **The `%{TIME}` string is written in Apache's own zone, by name.** Never PHP's `date.timezone`, never a fixed offset. A fixed offset goes live an hour late after the autumn change.
-- **PHP learns Apache's zone** from `LEP_TIME` on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result in `cache/.zone` (a full clear keeps it) for Exports and CLI runs. If neither matches, the last zone that matched stays in use, never a fixed offset, and `GET /panel/api/warnings` reports `{code: "apacheZone", offset, siteZone}` so the panel warns. The first request after a Deploy carries no `LEP_TIME`, so the zone is learned on the next one.
+- **PHP learns Apache's zone** from the time the rules pass on, on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result in `cache/.zone` (a full clear keeps it) for Exports and CLI runs. If neither matches, the last zone that matched stays in use, never a fixed offset, and `GET /panel/api/warnings` reports `{code: "apacheZone", offset, siteZone}` so the panel warns. The first request after a Deploy carries no `LEP_TIME`, so the zone is learned on the next one.
 - **Late arrivals block on the Site lock** until the render ends, then get the new page.
 
 **How late a change goes live:** on Apache, at the first visit after the deadline. On nginx, at the first PHP request after it. With a ping, within a minute.
@@ -941,7 +944,7 @@ The phase 3 and 4 proofs add a human session on a real shared host and on a phon
 
 ### Assumptions that are local-only and untested
 
-No real shared host was probed. Hauke dropped the probe ticket, and every spike ran on Hauke's own machines.
+The spikes ran on Hauke's own machines. One real shared host has since been deployed to (Strato, Apache with PHP 8.3 as CGI); others are unknown.
 
 - **Locking:** the change-log spikes ran on local btrfs. Whether `flock` excludes across web nodes and NFS on real hosts is unknown. The doctor check and the `mkdir` fallback cover it.
 - **Deploy:** the pointer-file switch ran on PHP's built-in server with OpenSSH. Real hosts' SFTP servers and OPcache settings are unknown.
