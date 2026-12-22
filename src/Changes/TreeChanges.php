@@ -18,8 +18,9 @@ use Leporello\Json;
  * their own.
  *
  * The apply order comes from the changes alone, so recovery replays a log entry exactly as Publish ran it:
- * creates and moves first, shallowest target first, then deletes, deepest first. Each step is one `rename`,
- * and a step whose Page is already where it should be is skipped.
+ * creates and moves first, shallowest target first, then deletes, deepest first. Each step is one `rename`.
+ * A step whose Page is already where it should be is skipped, and so is one whose Page is not as the Change
+ * set found it: someone edited it by hand between a crash and its recovery, and that edit stays.
  *
  * @phpstan-type Conflict array{page: string, field: string, now: mixed, reason?: string}
  */
@@ -29,11 +30,15 @@ final readonly class TreeChanges
      * @param list<array{string, string}> $placements page ID and `$path` after, in apply order
      * @param list<string> $deletions page IDs, in apply order
      * @param array<string, Page> $created page ID => the Page its `$page` creates
+     * @param array<string, ?string> $from page ID => `$path` before
+     * @param array<string, mixed> $deleted page ID => the Page its `$page` deletes, as `page.json` decodes
      */
     private function __construct(
         private array $placements,
         private array $deletions,
         private array $created,
+        private array $from,
+        private array $deleted,
     ) {}
 
     /** @param list<FieldChange> $changes */
@@ -54,7 +59,7 @@ final readonly class TreeChanges
             }
         }
 
-        $created = [];
+        $created = $deleted = [];
         foreach ($pages as $id => $change) {
             if (($change->before === null) === ($change->after === null)) {
                 throw new ContentError("$id \$page: a \$page change creates a Page (before null) or deletes one (after null).");
@@ -68,10 +73,12 @@ final readonly class TreeChanges
             }
             if ($change->before === null) {
                 $created[$id] = $page;
+            } else {
+                $deleted[$id] = $change->before;
             }
         }
 
-        $placements = $deletions = [];
+        $placements = $deletions = $from = [];
         foreach ($paths as $id => $change) {
             foreach ([$change->before, $change->after] as $path) {
                 if (!($path === null || (is_string($path) && Pages::isPath($path)))) {
@@ -88,6 +95,7 @@ final readonly class TreeChanges
             if (!$paired) {
                 throw new ContentError("$id: a Change set that creates or deletes a Page changes its \$page and its \$path together.");
             }
+            $from[$id] = is_string($change->before) ? $change->before : null;
             if (is_string($change->after)) {
                 $placements[] = [$id, $change->after];
             } elseif (is_string($change->before)) {
@@ -98,7 +106,7 @@ final readonly class TreeChanges
         usort($placements, static fn (array $a, array $b) => [self::depth($a[1]), $a[1]] <=> [self::depth($b[1]), $b[1]]);
         usort($deletions, static fn (array $a, array $b) => [self::depth($b[1]), $a[1]] <=> [self::depth($a[1]), $b[1]]);
 
-        return new self($placements, array_column($deletions, 0), $created);
+        return new self($placements, array_column($deletions, 0), $created, $from, $deleted);
     }
 
     /** Whether this Change set creates or deletes the Page, which leaves no place for a Field change on it. */
@@ -170,8 +178,8 @@ final readonly class TreeChanges
      * The Pages as the steps would leave them, worked out in memory for a preview. A move carries the
      * Page's child Pages along, as apply() does; nothing checks for conflicts, which Publish still does.
      *
-     * @param array<string, Page> $pages by path in `content/`
-     * @return array<string, Page> by path in `content/`, in path order
+     * @param array<int|string, Page> $pages by path in `content/`
+     * @return array<int|string, Page> by path in `content/`, in path order
      */
     public function after(array $pages): array
     {
@@ -206,19 +214,33 @@ final readonly class TreeChanges
         return $after;
     }
 
-    /** Idempotent per step: a Page already at its target, or already gone, is done. */
+    /**
+     * Idempotent per step: a Page already at its target, or already gone, is done. A step runs only on
+     * what conflicts() let through: a Page where the set found it, or where an earlier step carried it,
+     * onto a free place, and to delete, one that is unchanged and has no child Pages.
+     */
     public function apply(Pages $pages): void
     {
+        $from = $this->from;
         foreach ($this->placements as [$id, $after]) {
             $now = $pages->pathOf($id);
-            if ($now === $after) {
-                continue;
+            if ($now !== $after) {
+                $parent = self::parent($after);
+                if ($now !== $from[$id] || $pages->occupied($after) || ($parent !== null && !$pages->occupied($parent))) {
+                    continue;
+                }
+                $now === null ? $pages->create($after, $this->created[$id]) : $pages->move($now, $after);
             }
-            $now === null ? $pages->create($after, $this->created[$id]) : $pages->move($now, $after);
+            foreach ($from as $child => $path) {
+                if ($path !== null && $from[$id] !== null && str_starts_with($path, "$from[$id]/")) {
+                    $from[$child] = $after . substr($path, strlen($from[$id]));
+                }
+            }
         }
         foreach ($this->deletions as $id) {
             $now = $pages->pathOf($id);
-            if ($now !== null) {
+            $hasChildren = array_filter($pages->paths(), static fn (string $path): bool => str_starts_with($path, "$now/")) !== [];
+            if ($now !== null && $now === $from[$id] && !$hasChildren && Json::equal($pages->decoded($id), $this->deleted[$id])) {
                 $pages->delete($now);
             }
         }

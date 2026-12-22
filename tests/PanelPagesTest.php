@@ -145,6 +145,36 @@ final class PanelPagesTest extends TestCase
         self::assertSame(200, $this->get('/veranstaltungen/brotbackkurs/')['status']);
     }
 
+    /** PHP turns `2027` into an integer as an array key, so every map keyed by a path must take one back. */
+    public function testASlugOfDigitsOnlyWorksForTheEditorAndForVisitors(): void
+    {
+        $this->publish(self::translateTermine());
+        $renamed = $this->autosave(self::TERMINE, 0, ['$path' => '2027']);
+        self::assertSame(200, $renamed['status'], $renamed['body']);
+        self::assertSame(200, $this->publishDraft(self::TERMINE, $renamed)['status']);
+
+        $home = $this->get('/');
+        self::assertSame(200, $home['status'], $this->serverLog());
+        self::assertStringContainsString('<a href="/2027/">Termine</a>', $home['body'], 'The menu links it.');
+        self::assertStringContainsString('<h1 data-field="title">Termine</h1>', $this->get('/2027/')['body']);
+        self::assertSame(200, $this->get('/2027/brotbackkurs/')['status']);
+        self::assertRedirect(301, '/2027/', $this->get('/termine/'));
+        self::assertRedirect(301, '/2027/brotbackkurs/', $this->get('/termine/brotbackkurs/'));
+        self::assertStringContainsString('<loc>https://backstube-moewe.test/2027/</loc>', $this->get('/sitemap.xml')['body']);
+        self::assertContains('2027', array_column($this->pages(), 'path'));
+
+        $under = $this->autosave(self::KONTAKT, 0, ['$path' => '2027/2028']);
+        self::assertSame(200, $this->publishDraft(self::KONTAKT, $under)['status'], $under['body']);
+        self::assertSame(200, $this->get('/2027/2028/')['status']);
+        $back = $this->autosave(self::TERMINE, 0, ['$path' => 'termine']);
+        self::assertSame(200, $this->publishDraft(self::TERMINE, $back)['status'], $back['body']);
+        self::assertRedirect(301, '/termine/', $this->get('/2027/'));
+        self::assertRedirect(301, '/termine/2028/', $this->get('/2027/2028/'));
+
+        $taken = $this->autosave(self::KONTAKT, 0, ['$path' => 'termine/brotbackkurs']);
+        self::assertSame(['taken'], array_column(self::problems($taken), 'code'), $taken['body']);
+    }
+
     public function testAnEnglishSlugAutosavesWithItsSourceStampedAndAChangeRedirects(): void
     {
         $this->publish(self::translateTermine());
@@ -251,6 +281,19 @@ final class PanelPagesTest extends TestCase
         $changes = array_map(static fn (string $field, mixed $value) => ['field' => $field, 'after' => $value], array_keys($after), $after);
 
         return $this->api('PUT', "pages/$page/change-set", ['rev' => $rev, 'changes' => $changes]);
+    }
+
+    /**
+     * Publishes the draft an autosave answered with.
+     *
+     * @param array{status: int, headers: array<string, string>, body: string} $saved
+     * @return array{status: int, headers: array<string, string>, body: string}
+     */
+    private function publishDraft(string $page, array $saved): array
+    {
+        $set = self::changeSet($saved);
+
+        return $this->api('POST', "pages/$page/change-set/publish", ['changeSet' => $set['id'], 'rev' => $set['rev']]);
     }
 
     /** @return list<array<mixed>> */

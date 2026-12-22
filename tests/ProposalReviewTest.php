@@ -52,6 +52,14 @@ final class ProposalReviewTest extends TestCase
         self::assertSame([$id], array_column(self::array(self::decode($this->api('GET', 'proposals')['body'])['proposals'] ?? null), 'id'));
     }
 
+    public function testTheReviewNamesThePathOfAPageWhoseSlugIsDigitsOnly(): void
+    {
+        rename("$this->site/content/backstube", "$this->site/content/2027");
+        $id = self::str($this->tool('propose_change', ['note' => 'Neuer Titel', 'changes' => [['op' => 'set', 'page' => '2027', 'field' => 'title', 'value' => 'Unsere Backstube']]])['id']);
+
+        self::assertSame(['2027'], array_column(self::array($this->review($id)['pages']), 'path'));
+    }
+
     public function testAcceptingAppliesExactlyWhatWasReviewedAndTheLogNamesThePerson(): void
     {
         $id = $this->propose('Unsere Backstube');

@@ -156,6 +156,37 @@ final class CrashTest extends TestCase
         self::assertSame([1], array_column($this->log(), 'seq'));
     }
 
+    public function testRecoveryKeepsAFieldEditedByHandSinceTheCrashAndAdoptRecordsIt(): void
+    {
+        $id = 'cs_01JFZ000000000000000000005';
+        $this->writePending($id, [[self::HOME, self::FIRST_TITLE, 'A'], [self::KONTAKT, 'Kontakt', 'A']]);
+        $this->killOnceLive($id);
+        $kontakt = $this->site . '/content/kontakt/page.json';
+        file_put_contents($kontakt, str_replace('"Kontakt"', '"Von Hand"', (string) file_get_contents($kontakt)));
+
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+
+        self::assertSame([0, 'live', 2], [$exitCode, self::decode($stdout)['result'], self::decode($stdout)['seq'] ?? null], $stdout);
+        self::assertSame([self::HOME => 'A', self::KONTAKT => 'Von Hand'], $this->titles($this->site));
+        self::assertSame([['page' => self::KONTAKT, 'field' => 'title', 'lang' => 'de', 'before' => 'A', 'after' => 'Von Hand']], $this->log()[1]['changes']);
+        self::assertFileDoesNotExist($this->pendingPath($id));
+        self::assertSame(['result' => 'clean'], self::decode($this->leporello(['adopt'])[1]));
+    }
+
+    public function testRecoveryFinishesWhenAPageOfTheChangeSetWasDeletedByHand(): void
+    {
+        $id = 'cs_01JFZ000000000000000000005';
+        $this->writePending($id, [[self::HOME, self::FIRST_TITLE, 'A'], [self::KONTAKT, 'Kontakt', 'A']]);
+        $this->killOnceLive($id);
+        self::removeTree($this->site . '/content/kontakt');
+
+        [$exitCode, $stdout] = $this->leporello(['publish', self::UNKNOWN]);
+
+        self::assertSame([1, 'missing'], [$exitCode, self::decode($stdout)['result']], $stdout);
+        self::assertStringContainsString('"title": "A"', $this->read('content/home/page.json'));
+        self::assertFileDoesNotExist($this->pendingPath($id));
+    }
+
     public function testTheNextLockHolderDeletesTempFilesOlderThanADay(): void
     {
         $tmp = $this->site . '/content/.changes/tmp';

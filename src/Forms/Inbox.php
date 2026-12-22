@@ -5,12 +5,11 @@ declare(strict_types=1);
 namespace Leporello\Forms;
 
 use Leporello\AtomicFiles;
-use Leporello\Changes\SiteLock;
+use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Json;
 use Leporello\Mail\Mailer;
 use Leporello\Mail\Message;
-use Leporello\Render\HtmlCache;
 use Leporello\Render\Renderer;
 use Leporello\Schema\Form;
 use Leporello\SiteFiles;
@@ -120,9 +119,8 @@ final readonly class Inbox
         $submission = ['id' => $id, 'form' => $name, 'path' => $path, 'receivedAt' => gmdate('Y-m-d\TH:i:s\Z', $now), 'fields' => (object) $values, 'notified' => false];
         $files->replace($file, Json::encode($submission));
         // The end of its retention period becomes a wake-up, before a slow mailbox can cut the request short.
-        $cache = HtmlCache::of($this->site);
-        if ($cache !== null) {
-            SiteLock::of($this->site)->hold($cache->refresh(...));
+        if ($this->site->webspace !== null) {
+            Publish::of($this->site, $this->site->schema())->onceCaughtUp(static fn () => null);
         }
 
         try {

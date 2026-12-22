@@ -52,7 +52,9 @@ final readonly class Migration
 
     /**
      * Applies the step once it is live, and finishes with the Site's format, so the format moves on
-     * only after every Page and pending Change set has. Safe to repeat. The cached HTML stays until
+     * only after every Page and pending Change set has. Safe to repeat. A Page someone edited by hand
+     * between a crash and its recovery migrates as it is now, or stays when it is at the new format
+     * already, and `check` and `adopt` find the edit as drift. The cached HTML stays until
      * the cache catches up with the log: a format step changes how Content is stored, not what a
      * visitor sees.
      */
@@ -62,9 +64,10 @@ final readonly class Migration
             if ($pages->pathOf($change->page) === null) {
                 continue;
             }
-            [, $now] = $pages->value($change, '');
-            if (!Json::equal($now, $change->after)) {
-                $pages->write(Page::fromDecoded($change->after, "$live->id $change->page"));
+            $now = $pages->decoded($change->page);
+            if ($now instanceof \stdClass && ($now->format ?? null) === $this->from) {
+                $after = Json::equal($now, $change->before) ? $change->after : $this->migrated($now);
+                $pages->write(Page::fromDecoded($after, "$live->id $change->page"));
             }
         }
         foreach ($this->pending($changes) as $file => $set) {

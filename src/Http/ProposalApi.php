@@ -301,8 +301,8 @@ final readonly class ProposalApi
     /**
      * The Pages the Proposal touches, in its order, as it leaves them.
      *
-     * @param array<string, Page> $live
-     * @param array<string, Page> $after
+     * @param array<int|string, Page> $live
+     * @param array<int|string, Page> $after
      * @return list<array{id: string, title: ?string, path: ?string, template: ?string, created: bool}>
      */
     private function pages(ChangeSet $set, array $live, array $after): array
@@ -317,7 +317,7 @@ final readonly class ProposalApi
             $list[] = [
                 'id' => $id,
                 'title' => is_string($title) ? $title : null,
-                'path' => is_string($path) ? $path : null,
+                'path' => $path === false ? null : (string) $path,
                 'template' => $page?->template,
                 'created' => isset($created[$id]),
             ];
@@ -330,7 +330,7 @@ final readonly class ProposalApi
      * Why the Proposal can't go live whatever a person chooses per Field: its Page is gone, or its
      * place in the URL tree is taken since.
      *
-     * @param array<string, Page> $live
+     * @param array<int|string, Page> $live
      * @return list<string>
      */
     private function obstacles(ChangeSet $set, array $live): array
@@ -384,15 +384,15 @@ final readonly class ProposalApi
         return AssistantTokens::of($this->site)->nameOf($set->author);
     }
 
-    /** @return array<string, Page> every live Page by path */
+    /** @return array<int|string, Page> every live Page by path */
     private function live(): array
     {
         return UrlState::pagesIn($this->site->content, $this->schema->translationLanguages());
     }
 
     /**
-     * @param array<string, Page> $pages
-     * @return array<string, Page>
+     * @param array<int|string, Page> $pages
+     * @return array<int|string, Page>
      */
     private function byId(array $pages): array
     {

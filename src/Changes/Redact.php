@@ -18,9 +18,9 @@ use Leporello\TestHooks;
 /**
  * Erases what one Field of one Page or media file held before, for an erasure request: the one
  * exception to a log entry never changing. Every value of the Field in the Change log that is not its
- * value now becomes `null`, in every language, also inside a created or deleted Page, a whole Section
- * or a media file's record. For a media file's `$file`, it deletes the bytes of every version but the
- * current one instead.
+ * value now becomes `null`, in every language, also inside a created or deleted Page, a sections Field
+ * set whole, a whole Section or a media file's record. For a media file's `$file`, it deletes the bytes
+ * of every version but the current one instead.
  *
  * The live value stays, so `page.json` does not change and the newest entry for each Field still ends
  * on it: `check` finds no drift. A value maps to the same `null` wherever it appears, so each `before`
@@ -120,7 +120,7 @@ final readonly class Redact
 
     /**
      * A pending Change set that holds an old value would bring it back into the log when it goes live,
-     * so it goes first: published, or deleted.
+     * so it goes first: published, or deleted. A conflicted one also holds what it found live.
      */
     private function refusePending(): void
     {
@@ -131,23 +131,42 @@ final readonly class Redact
             if (!$set instanceof \stdClass || !is_array($set->changes ?? null)) {
                 throw new ContentError('pending/' . basename($file) . ' is not a Change set.');
             }
-            // A copy, since redacting changes the objects it is given.
-            $copy = Json::decode(Json::encode($set->changes));
-            foreach (is_array($copy) ? $copy : [] as $change) {
-                if (!$change instanceof \stdClass) {
-                    continue;
-                }
-                $before = Json::encode($change);
-                $media = $field === '$file' && ($change->page ?? null) === $record && in_array($change->field ?? null, ['$file', '$media'], true);
-                if ($media || Json::encode($this->redactedChange($change)) !== $before) {
-                    $holding[] = 'pending/' . basename($file);
-                    break;
-                }
+            $changes = array_filter($set->changes, static fn (mixed $change): bool => $change instanceof \stdClass);
+            $conflicts = array_filter(is_array($set->conflicts ?? null) ? $set->conflicts : [], static fn (mixed $conflict): bool => $conflict instanceof \stdClass);
+            if (array_filter($changes, $this->holdsOldValue(...)) !== [] || array_filter($conflicts, fn (\stdClass $conflict): bool => $this->conflictHoldsOldValue($conflict, $changes)) !== []) {
+                $holding[] = 'pending/' . basename($file);
             }
         }
         if ($holding !== []) {
             throw new ContentError(implode(', ', $holding) . " still holds a value of $record $field that is not live. Publish or delete it, then redact.");
         }
+    }
+
+    private function holdsOldValue(\stdClass $change): bool
+    {
+        if ($this->field === '$file') {
+            return ($change->page ?? null) === $this->record && in_array($change->field ?? null, ['$file', '$media'], true);
+        }
+        $json = Json::encode($change);
+        // A copy, since redacting changes the objects it is given.
+        $copy = Json::decode($json);
+
+        return $copy instanceof \stdClass && Json::encode($this->redactedChange($copy)) !== $json;
+    }
+
+    /**
+     * Whether the value a conflict found live is an old one by now. A conflict names no language, so its
+     * value counts as live while it is in the language of any change it can be about.
+     *
+     * @param array<\stdClass> $changes the conflicted set's
+     */
+    private function conflictHoldsOldValue(\stdClass $conflict, array $changes): bool
+    {
+        $address = static fn (\stdClass $at): array => [$at->page ?? null, $at->field ?? null];
+        $about = array_filter($changes, static fn (\stdClass $change): bool => $address($change) === $address($conflict));
+        $live = array_filter($about, fn (\stdClass $change): bool => !$this->holdsOldValue((object) (['before' => $conflict->now ?? null, 'after' => null] + (array) $change)));
+
+        return $about !== [] && $live === [];
     }
 
     /** The entry with the Field's old values redacted, on a copy: the stored entry is left as it is. */
@@ -191,6 +210,7 @@ final readonly class Redact
                 ? fn (mixed $value) => $this->redacted($value, $path, $lang)
                 : throw self::holdsSections($field),
             $path === '$page' || $path === '$media' => fn (mixed $value) => $this->inRecord($value),
+            count($parts) === 3 && $path === $parts[0] => fn (mixed $value) => $this->inField($value),
             count($parts) === 3 && $path === "$parts[0]/$parts[1]" => fn (mixed $value) => $this->inSection($value),
             default => null,
         };
@@ -209,12 +229,9 @@ final readonly class Redact
         if (!$record instanceof \stdClass || !($record->fields ?? null) instanceof \stdClass) {
             return $record;
         }
-        $path = FieldPath::parse($field);
-        $top = $record->fields->{$path->field} ?? null;
-        [$there, $value] = $path->read($top);
-        $redacted = $this->redacted($value, $field, null);
-        if ($there && $redacted !== $value) {
-            $record->fields->{$path->field} = $path->write($top, $redacted);
+        $name = FieldPath::parse($field)->field;
+        if (property_exists($record->fields, $name)) {
+            $record->fields->{$name} = $this->inField($record->fields->{$name});
         }
         $translations = $record->translations ?? null;
         foreach ($translations instanceof \stdClass ? get_object_vars($translations) : [] as $lang => $byPath) {
@@ -234,6 +251,16 @@ final readonly class Redact
         }
 
         return $record;
+    }
+
+    /** A top-level Field's whole value with the Field redacted: that value itself, or one inside a Section of it. */
+    private function inField(mixed $value): mixed
+    {
+        $path = FieldPath::parse($this->field);
+        [$there, $held] = $path->read($value);
+        $redacted = $this->redacted($held, $this->field, null);
+
+        return $there && $redacted !== $held ? $path->write($value, $redacted) : $value;
     }
 
     /** A whole Section, as a change on `<field>/se_…` holds it, with the Field inside it redacted. */

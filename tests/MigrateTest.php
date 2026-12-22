@@ -165,6 +165,27 @@ final class MigrateTest extends TestCase
         self::assertGreaterThan(15, count($points));
     }
 
+    public function testAPageEditedByHandAfterACrashMigratesWithTheEditAndAdoptRecordsIt(): void
+    {
+        $start = $this->snapshot();
+        [, , $trace] = $this->leporello(['migrate'], $this->release('rename') + ['LEPORELLO_TEST_TRACE' => '1']);
+        $linked = array_search('linked', self::crashPoints($trace), true);
+        self::assertIsInt($linked);
+        $this->restore($start);
+        self::assertSame(9, $this->leporello(['migrate'], $this->release('rename') + ['LEPORELLO_TEST_CRASH_AT' => (string) $linked])[0]);
+        file_put_contents("$this->site/content/backstube/page.json", str_replace('"Brot vom Hafen"', '"Von Hand"', $this->read('content/backstube/page.json')));
+
+        [$exitCode, $stdout] = $this->migrate('rename');
+
+        self::assertSame(0, $exitCode, $stdout);
+        $page = $this->page('backstube');
+        self::assertSame([2, 'Von Hand'], [$page['format'], self::at($page, 'fields', 'inhalt', 0, 'fields', 'ueberschrift')]);
+        $this->renameInSchema();
+        [$exitCode, $stdout] = $this->leporello(['adopt'], $this->release('rename'));
+        self::assertSame([0, 'live'], [$exitCode, self::decode($stdout)['result'] ?? null], $stdout);
+        self::assertSame($page, $this->page('backstube'));
+    }
+
     public function testKillsFromOutsideAtRandomMomentsConverge(): void
     {
         $this->publishAnEditAtFormat1();
