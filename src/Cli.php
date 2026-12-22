@@ -102,11 +102,12 @@ final class Cli
                          LEPORELLO_SFTP_KNOWN_HOSTS_FILE name, the deploy secret from
                          LEPORELLO_DEPLOY_SECRET_FILE, and on the first Deploy
                          LEPORELLO_ADMIN_EMAIL and LEPORELLO_ADMIN_PASSWORD_FILE
-          rollback <sftp-url>
-                         point the webspace at sftp://user@host/path back at the release before the
-                         live one; when that release reads an older content format, the live release
-                         first migrates the Content down, or restores the snapshot taken before a
-                         step that cannot be reversed; reads the credentials as deploy does
+          rollback <sftp-url> [--to <release>]
+                         point the webspace at sftp://user@host/path back at the last release before
+                         the live one that was live and passed its health check, or at <release>; when
+                         that release reads an older content format, the live release first migrates
+                         the Content down, or restores the snapshot taken before a step that cannot be
+                         reversed; reads the credentials as deploy does
           preflight      on a webspace, as php releases/<ID>/vendor/bin/leporello preflight: check
                          that release <ID> can take over, as a Deploy does before its switch
           pull <url>     replace this repository's Content and media records with the Site's at <url>;
@@ -156,7 +157,8 @@ final class Cli
                 $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'deploy' => self::deploy($site, $arguments[1]),
-                count($arguments) === 2 && $arguments[0] === 'rollback' => self::rollback($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'rollback' => self::rollback($site, $arguments[1], null),
+                count($arguments) === 4 && $arguments[0] === 'rollback' && $arguments[2] === '--to' => self::rollback($site, $arguments[1], $arguments[3]),
                 $arguments === ['preflight'] => self::preflight($site),
                 count($arguments) === 2 && $arguments[0] === 'backup' => self::backup($site, $arguments[1]),
                 in_array(count($arguments), [1, 2], true) && $arguments[0] === 'restore' => self::restore($site, $arguments[1] ?? 'latest'),
@@ -450,12 +452,12 @@ final class Cli
     }
 
     /**
-     * Points the webspace back at the release before the live one, from the Site's repository with
-     * the credentials of a Deploy.
+     * Points the webspace back at the last healthy release before the live one, or at $to, from the
+     * Site's repository with the credentials of a Deploy.
      *
      * @return array{int, array<string, mixed>}
      */
-    private static function rollback(SiteFiles $site, string $url): array
+    private static function rollback(SiteFiles $site, string $url, ?string $to): array
     {
         if ($site->webspace !== null) {
             throw new DeployError('rollback runs in the Site\'s repository, as deploy does, not on a webspace.');
@@ -463,7 +465,7 @@ final class Cli
         $scratch = sys_get_temp_dir() . '/leporello-rollback-' . bin2hex(random_bytes(8));
         mkdir($scratch, 0700);
         try {
-            return [0, (new Deploy($site, Sftp::open($url, $scratch), dirname(__DIR__), $scratch))->rollback()];
+            return [0, (new Deploy($site, Sftp::open($url, $scratch), dirname(__DIR__), $scratch))->rollback($to)];
         } finally {
             self::removeTree($scratch);
         }
@@ -483,7 +485,8 @@ final class Cli
 
     /**
      * Restores a restic snapshot into the Site's repository, where a first Deploy uploads it to an
-     * empty webspace, then runs recovery and check. Its exit code is check's.
+     * empty webspace, then runs recovery and check. Its exit code is check's, or 1 when a media file
+     * was damaged in the backup.
      *
      * @return array{int, array<string, mixed>}
      */
@@ -505,7 +508,7 @@ final class Cli
         $publish->hold(static fn (): null => null);
         [$exitCode, $check] = self::check($site);
 
-        return [$exitCode, $answer + ['check' => $check]];
+        return [$answer['damaged'] === [] ? $exitCode : 1, $answer + ['check' => $check]];
     }
 
     /**

@@ -7,7 +7,6 @@ namespace Leporello\Forms;
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\Json;
-use Leporello\Schema\Form;
 use Leporello\SiteFiles;
 
 /**
@@ -19,8 +18,9 @@ use Leporello\SiteFiles;
  * `receivedAt`. Its end is one of the Site's wake-ups (see HtmlCache), so the first visit after it
  * deletes the submission, as does a cron tick.
  *
- * A form the Schema dropped keeps its folder. Its submissions are still listed and still expire,
- * so no personal data stays behind.
+ * A form the Schema dropped or renamed keeps its folder. Its submissions are still listed and still
+ * expire, so no personal data stays behind. Their period stays what the Schema last gave the form,
+ * which `.schema-retention.json`, `{days}`, holds from the first submission on.
  *
  * @phpstan-type Submission array{id: string, path: string, receivedAt: int, fields: array<string, mixed>, notified: bool}
  */
@@ -28,6 +28,12 @@ final readonly class Submissions
 {
     public const int MAX_DAYS = 3650;
     private const int DAY = 86400;
+
+    /** The period a client chose. */
+    private const string CHOSEN = '.retention.json';
+
+    /** The period the Schema last gave the form. */
+    private const string FROM_SCHEMA = '.schema-retention.json';
 
     /** When to try again to delete a submission the host would not let go of. */
     private const int RETRY = 3600;
@@ -60,27 +66,54 @@ final readonly class Submissions
     /** How many days the Site keeps a submission of $form. */
     public function retentionDays(string $form): int
     {
-        $json = @file_get_contents($this->retentionFile($form));
-        if ($json === false) {
-            $schema = $this->site->schema();
+        // With no record, a dropped form's period is unknown, and a deletion may come late but never early.
+        return $this->storedDays($form, self::CHOSEN) ?? $this->schemaDays($form) ?? $this->storedDays($form, self::FROM_SCHEMA) ?? self::MAX_DAYS;
+    }
 
-            return $schema->hasForm($form) ? $schema->form($form)->toDump()['retentionDays'] : Form::RETENTION_DAYS;
+    /** The period the Schema gives $form, or null for a form it does not declare. */
+    private function schemaDays(string $form): ?int
+    {
+        $schema = $this->site->schema();
+
+        return $schema->hasForm($form) ? $schema->form($form)->toDump()['retentionDays'] : null;
+    }
+
+    /** The period in $file beside the submissions of $form, or null when there is no such file. */
+    private function storedDays(string $form, string $file): ?int
+    {
+        $json = @file_get_contents($this->site->storagePath("forms/$form/$file"));
+        if ($json === false) {
+            return null;
         }
         $stored = json_decode($json);
         $days = $stored instanceof \stdClass ? $stored->days ?? null : null;
         if (!is_int($days) || $days < 1) {
-            // Falling back to the Schema's period could delete what the client chose to keep.
-            throw new \RuntimeException("storage/forms/$form/.retention.json holds no number of days.");
+            // Falling back to another period could delete what this one keeps.
+            throw new \RuntimeException("storage/forms/$form/$file holds no number of days.");
         }
 
         return $days;
     }
 
+    /** Remembers the period the Schema gives $form, for when a later release drops or renames it. */
+    private function rememberSchemaDays(string $form): void
+    {
+        $days = $this->schemaDays($form);
+        $file = $this->site->storagePath("forms/$form/" . self::FROM_SCHEMA);
+        if ($days !== null && @file_get_contents($file) !== Json::encode(['days' => $days])) {
+            $this->store($file, $days);
+        }
+    }
+
+    private function store(string $file, int $days): void
+    {
+        (new AtomicFiles($this->site->storage('tmp')))->replace($file, Json::encode(['days' => $days]));
+    }
+
     /** Keeps the submissions of $form for $days days from now on. The caller then refreshes the HTML cache, which deletes what is older. */
     public function keepFor(string $form, int $days): void
     {
-        $this->site->storage("forms/$form");
-        (new AtomicFiles($this->site->storage('tmp')))->replace($this->retentionFile($form), Json::encode(['days' => $days]));
+        $this->store($this->site->storage("forms/$form") . '/' . self::CHOSEN, $days);
     }
 
     /** Deletes one submission for good, unless it is already gone. */
@@ -117,7 +150,11 @@ final readonly class Submissions
     private function deleteExpiredOf(string $form, int $now): ?int
     {
         $files = $this->files($form);
-        $keep = $files === [] ? 0 : $this->retentionDays($form) * self::DAY;
+        if ($files === []) {
+            return null;
+        }
+        $this->rememberSchemaDays($form);
+        $keep = $this->retentionDays($form) * self::DAY;
         foreach ($files as $file) {
             $submission = self::read($file);
             if ($submission === null) {
@@ -167,10 +204,5 @@ final readonly class Submissions
             'fields' => $fields,
             'notified' => ($stored->notified ?? null) === true,
         ];
-    }
-
-    private function retentionFile(string $form): string
-    {
-        return $this->site->storagePath("forms/$form") . '/.retention.json';
     }
 }

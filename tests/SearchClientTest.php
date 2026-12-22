@@ -48,6 +48,16 @@ final class SearchClientTest extends TestCase
         'Februar Hafen', '-', 'Schulb Mens',
     ];
 
+    /** @var array<string, string> words whose accents the German stemmer does not fold => the same without them, as a slug */
+    private const array ACCENTED = [
+        'Café' => 'cafe',
+        'Ragoût' => 'ragout',
+        'Señor' => 'senor',
+        'Façade' => 'facade',
+        'Dvořák' => 'dvorak',
+        'Việt' => 'viet',
+    ];
+
     private const string NOW = '2027-12-20T08:00:00Z';
 
     protected function setUp(): void
@@ -83,6 +93,31 @@ final class SearchClientTest extends TestCase
         $this->assertClientMatchesCli('en', ['registering', 'registrations', 'regist', 'lunch', 'children', 'child', 'admission', 'e-mail', 'cafe', 'canteen chip', 'Mittagessen', 'canteen\'s']);
     }
 
+    /** A host may lack PHP's intl extension, while every browser has its own normaliser. */
+    public function testAnIndexBuiltWithoutIntlIsTheSameAndTheClientFindsItsAccentedWords(): void
+    {
+        foreach (self::ACCENTED as $word => $plain) {
+            $this->writePage($plain, 'artikel', 'listed', ['title' => "Seite $plain", 'text' => self::doc("Hier steht $word im Text.")]);
+        }
+        $this->publishIndex();
+        $withIntl = $this->read('search/de/manifest.json');
+        self::removeTree("$this->site/search");
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => self::NOW], binary: self::phpWithoutIntl());
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        self::assertSame($withIntl, $this->read('search/de/manifest.json'), 'The version is a hash of every term, so both hosts wrote the same ones.');
+        $queries = array_map(strval(...), [...array_keys(self::ACCENTED), ...array_values(self::ACCENTED)]);
+        $answers = $this->client('de', array_map(static fn (string $query): array => ['query' => $query, 'typing' => false], $queries));
+        foreach ($queries as $i => $query) {
+            self::assertIsArray($answers[$i]);
+            self::assertSame(1, $answers[$i]['total'], "The client finds \"$query\".");
+            [$exitCode, $stdout, $stderr] = $this->leporello(['search', '--lang', 'de', $query], binary: self::phpWithoutIntl());
+            self::assertSame(0, $exitCode, $stdout . $stderr);
+            self::assertSame(1, self::decode($stdout)['total'], "leporello search finds \"$query\".");
+        }
+    }
+
     /** The spike's own corpus, 310 Pages, when LEPORELLO_TEST_SEARCH_CORPUS points at its `docs.json`. SearchCorpusTest says more. */
     public function testOnTheSpikeCorpusTheClientFindsWhatLeporelloSearchFinds(): void
     {
@@ -101,6 +136,17 @@ final class SearchClientTest extends TestCase
         $this->publishIndex();
 
         $this->assertClientMatchesCli('de', self::QUERIES);
+    }
+
+    /** The flake's PHP without intl, or the test is skipped where the flake did not build it. */
+    private static function phpWithoutIntl(): string
+    {
+        $php = getenv('LEPORELLO_TEST_PHP_NO_INTL');
+        if ($php === false || !is_executable($php)) {
+            self::markTestSkipped('LEPORELLO_TEST_PHP_NO_INTL names no PHP; the flake\'s checks build it.');
+        }
+
+        return $php;
     }
 
     private function publishIndex(): void

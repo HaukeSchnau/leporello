@@ -27,6 +27,8 @@ final class BackupTest extends TestCase
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
     private const string PUBLISHED = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A';
     private const string PROPOSAL = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+    /** The fixture's PDF, in `media/`. */
+    private const string PDF = 'md_01JFQD00000000000000000000/0c57c5334ee55103.pdf';
     private const string RESTIC_PASSWORD = 'restic-Passwort-der-Backstube';
     private const string NOW = '2027-03-31T02:00:00Z';
 
@@ -137,7 +139,7 @@ final class BackupTest extends TestCase
 
         self::assertSame(0, $exitCode, $stdout . $stderr);
         $answer = self::decode($stdout);
-        self::assertSame(['snapshot', 'time', 'restored', 'copied', 'replaced', 'check'], array_keys($answer));
+        self::assertSame(['snapshot', 'time', 'restored', 'copied', 'damaged', 'replaced', 'check'], array_keys($answer));
         self::assertSame(['format' => 1, 'pages' => 5, 'pending' => 1, 'log' => 2, 'media' => 3], $answer['restored']);
         self::assertSame(self::NOW, $answer['time']);
         self::assertIsString($answer['snapshot']);
@@ -159,6 +161,63 @@ final class BackupTest extends TestCase
         self::assertSame(array_keys($before), array_keys($this->tree($this->repository)), 'Restoring again adds and removes no file.');
         self::assertSame($before, $this->tree($this->repository), 'Restoring again changes no file.');
         $this->assertNoSecretIn($stdout . $stderr . $again);
+    }
+
+    public function testRestoringReplacesDamagedMediaAndLeavesTheRestAlone(): void
+    {
+        $photo = $this->importPhoto();
+        self::assertSame(0, $this->backup()[0]);
+        self::assertSame(0, $this->inRepository(['restore'])[0]);
+        $media = $this->mediaFiles($this->repository);
+        $width = current(preg_grep('~\\A' . $photo . '/[0-9a-f]{16}-\\d+\\.webp\\z~', array_keys($media)) ?: []);
+        self::assertIsString($width);
+        // A copy cut short, and one of the same size with a byte flipped.
+        file_put_contents("$this->repository/media/" . self::PDF, '');
+        $bytes = (string) file_get_contents("$this->repository/media/$width");
+        $middle = intdiv(strlen($bytes), 2);
+        $bytes[$middle] = chr(ord($bytes[$middle]) ^ 1);
+        file_put_contents("$this->repository/media/$width", $bytes);
+        // Imported here since the backup, which knows nothing of it.
+        file_put_contents("$this->repository/media/" . dirname(self::PDF) . '/ffffffffffffffff.pdf', 'neu');
+
+        [$exitCode, $stdout, $stderr] = $this->inRepository(['restore']);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        self::assertSame([2, []], [self::decode($stdout)['copied'], self::decode($stdout)['damaged']]);
+        $new = dirname(self::PDF) . '/ffffffffffffffff.pdf';
+        self::assertSame(hash('sha256', 'neu'), $this->mediaFiles($this->repository)[$new]);
+        self::assertSame($media, array_diff_key($this->mediaFiles($this->repository), [$new => true]));
+        self::assertSame([], array_diff(scandir("$this->repository/storage/tmp") ?: [], ['.', '..']));
+    }
+
+    public function testMediaDamagedInTheBackupIsNamedAndNeverReplacesGoodBytes(): void
+    {
+        $before = $this->mediaFiles($this->repository);
+        file_put_contents("$this->site/media/" . self::PDF, 'halb');
+        self::assertSame(0, $this->backup()[0]);
+
+        [$exitCode, $stdout, $stderr] = $this->inRepository(['restore']);
+
+        self::assertSame(1, $exitCode, $stdout . $stderr);
+        self::assertSame(['media/' . self::PDF], self::decode($stdout)['damaged']);
+        self::assertSame($before, $this->mediaFiles($this->repository));
+    }
+
+    public function testRestoringMediaTakesLittleMemoryWhateverItsSize(): void
+    {
+        $large = "$this->site/media/" . dirname(self::PDF) . '/film.bin';
+        $handle = fopen($large, 'w');
+        self::assertIsResource($handle);
+        for ($i = 0; $i < 64; $i++) {
+            fwrite($handle, str_repeat(chr($i), 1 << 20));
+        }
+        fclose($handle);
+        self::assertSame(0, $this->backup()[0]);
+
+        [$exitCode, $stdout, $stderr] = $this->inRepository(['restore'], php: ['-d', 'memory_limit=48M']);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        self::assertSame(hash_file('sha256', $large), hash_file('sha256', "$this->repository/media/" . dirname(self::PDF) . '/film.bin'));
     }
 
     public function testARedactionLeavesTheNextNightsBackupWithoutTheOldValuesAndOlderSnapshotsKeepThemUntilTheyExpire(): void
@@ -275,12 +334,13 @@ final class BackupTest extends TestCase
      *
      * @param list<string> $arguments
      * @param array<string, string> $env
+     * @param list<string> $php options for the PHP binary
      * @return array{int, string, string}
      */
-    private function inRepository(array $arguments, array $env = []): array
+    private function inRepository(array $arguments, array $env = [], array $php = []): array
     {
         $environment = $env + $this->resticEnv() + ['LEPORELLO_TEST_PHPSTAN' => 'skip'] + getenv();
-        $process = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->repository, $environment);
+        $process = proc_open([PHP_BINARY, ...$php, dirname(__DIR__) . '/bin/leporello', ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->repository, $environment);
         self::assertIsResource($process);
         $stdout = (string) stream_get_contents($pipes[1]);
         $stderr = (string) stream_get_contents($pipes[2]);

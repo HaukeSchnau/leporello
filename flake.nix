@@ -112,7 +112,7 @@
             version = "0.0.0";
             inherit src;
             composerNoDev = false;
-            vendorHash = "sha256-p9HK1PpQteXvAtb2vSCFDf6L7rIE2aWbm9jNFi+6eHU=";
+            vendorHash = "sha256-Eiu2shTzVQJpKn5lD9EYZpWAvF56KphieaRX5Ef/e9s=";
           };
 
           # The sources with the dev dependencies and Composer's autoloader, as `composer install` leaves them.
@@ -161,6 +161,10 @@
               }))
             ]
           );
+          # SearchClientTest builds the search index on a host without intl.
+          phpNoIntl = floor.withExtensions (
+            { enabled, ... }: builtins.filter (e: e.extensionName != "intl") enabled
+          );
           # DeployTest's SFTP server runs as the build user, which has no PAM, so sshd must check a
           # password itself. Nixpkgs' sshd leaves passwords to PAM, so this one is built without it.
           sshd = pkgs.openssh.override {
@@ -179,6 +183,7 @@
             export LEPORELLO_TEST_PHP_IMAGICK=${phpImagick}/bin/php
             export LEPORELLO_TEST_PHP_GD_NO_WEBP=${phpGdNoWebp}/bin/php
             export LEPORELLO_TEST_IMAGE_PHPS=required
+            export LEPORELLO_TEST_PHP_NO_INTL=${phpNoIntl}/bin/php
             # StaticHostTest serves the Export from Python's file server, which runs no PHP.
             export LEPORELLO_TEST_PYTHON=${pkgs.python3}/bin/python3
             php vendor/phpunit/phpunit/phpunit --exclude-group apache --exclude-group nginx --exclude-group release

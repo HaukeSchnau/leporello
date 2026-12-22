@@ -536,6 +536,192 @@ final class DeployTest extends TestCase
         self::assertStringContainsString('Ausgabe 1', $page['body']);
     }
 
+    public function testARollbackWhoseStepDownFailsStopsAndKeepsTheEditsMadeSinceTheDeploy(): void
+    {
+        $first = $this->deployRelease();
+        $this->nextEdition();
+        $this->shipMigrations('fails-down');
+        $second = $this->deployRelease();
+        $this->publishOnRelease($second, 3, self::EDIT, self::HOME_TITLE, 'Seit dem Deploy geändert');
+        // The disk is full for a while: the step from 3 to 2 goes through, and the one from 2 to 1 fails.
+        touch("$this->site/storage/full");
+
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('no space left on the webspace', self::error($stdout));
+        self::assertStringContainsString("Release $second keeps serving", self::error($stdout));
+        self::assertSame(["00000002-$second"], self::names("$this->site/pointers"));
+        self::assertSame([], self::names("$this->site/candidates"));
+        self::assertSame(["$second.zip"], self::names("$this->site/storage/snapshots"), 'No snapshot was restored.');
+        $this->assertServes($second, 'Seit dem Deploy geändert');
+        self::assertSame(3, self::decode((string) file_get_contents("$this->site/content/.changes/format.json"))['format']);
+
+        unlink("$this->site/storage/full");
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertNull(self::decode($stdout)['restored']);
+        $this->assertServes($first, 'Seit dem Deploy geändert');
+    }
+
+    public function testARestoreThatFailsHalfwayPutsTheContentBack(): void
+    {
+        $first = $this->deployRelease();
+        $this->nextEdition();
+        $this->shipMigrations('one-way');
+        $second = $this->deployRelease();
+        $this->publishOnRelease($second, 2, self::EDIT, self::HOME_TITLE, 'Seit dem Deploy geändert');
+        $content = $this->contentTree();
+        // The host refuses to write one Page of several.
+        chmod("$this->site/content/kontakt", 0555);
+
+        [$exitCode, $stdout] = $this->rollback();
+        chmod("$this->site/content/kontakt", 0755);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString("Release $second keeps serving", self::error($stdout));
+        self::assertSame($content, $this->contentTree());
+        $this->assertServes($second, 'Seit dem Deploy geändert');
+
+        // Whatever is published until the next try is what that one keeps.
+        $this->publishOnRelease($second, 2, self::DRAFT, 'Seit dem Deploy geändert', 'Zwischen den Versuchen geändert');
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame($first, self::decode($stdout)['release']);
+        $zip = new \ZipArchive();
+        self::assertTrue($zip->open("$this->site/storage/snapshots/$second.replaced.zip"));
+        self::assertStringContainsString('Zwischen den Versuchen geändert', (string) $zip->getFromName('content/home/page.json'));
+        $zip->close();
+    }
+
+    public function testRollbackRestoresTheSnapshotOfTheReleaseItLeavesNotOneOfAnEarlierFailedDeploy(): void
+    {
+        $first = $this->deployRelease();
+        $this->nextEdition();
+        $this->breakOnTheHost();
+        $this->shipMigrations('one-way');
+        self::assertSame(1, $this->deploy()[0]);
+        self::assertCount(2, self::names("$this->site/storage/snapshots"), 'The failed Deploy left its snapshot and what the rollback replaced.');
+        // The Site goes on at format 1 until a Deploy of the fix.
+        $this->publishOnRelease($first, 1, self::EDIT, self::HOME_TITLE, 'Zwischen den Deploys geändert');
+        $this->nextEdition();
+        $this->repairOnTheHost();
+        $third = $this->deployRelease();
+
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame("storage/snapshots/$third.zip", self::decode($stdout)['restored']);
+        $this->assertServes($first, 'Zwischen den Deploys geändert');
+    }
+
+    public function testRollbackSkipsReleasesThatFailedAndTheyPushNoHealthyOneOut(): void
+    {
+        $first = $this->deployRelease();
+        $this->breakOnTheHost();
+        for ($i = 0; $i < 3; $i++) {
+            $this->nextEdition();
+            self::assertSame(1, $this->deploy()[0]);
+        }
+        $this->nextEdition();
+        $this->repairOnTheHost();
+        $fixed = $this->deployRelease();
+        $releases = self::names("$this->site/releases");
+        self::assertCount(3, $releases);
+        self::assertSame([$first, $fixed], [$releases[0], $releases[2]]);
+
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame($first, self::decode($stdout)['release']);
+        $this->assertServes($first, 'Ausgabe 1');
+    }
+
+    public function testAReleaseARollbackLeftIsNoTargetOfTheNextOne(): void
+    {
+        $first = $this->deployRelease();
+        $this->nextEdition();
+        $this->deployRelease();
+        self::assertSame(0, $this->rollback()[0]);
+        $this->nextEdition();
+        $this->deployRelease();
+
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame($first, self::decode($stdout)['release']);
+        $this->assertServes($first, 'Ausgabe 1');
+    }
+
+    public function testAFailedDeployGoesBackToTheLastHealthyReleaseWhenABrokenOneIsLive(): void
+    {
+        $first = $this->deployRelease();
+        $this->nextEdition();
+        $this->breakOnTheHost();
+        $this->shipMigrations('fails-down');
+        // The rollback of this Deploy fails too, so its broken release stays live.
+        touch("$this->site/storage/full");
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertMatchesRegularExpression('/Release \S+ is still live, but its health check got 500\./', self::error($stdout));
+        unlink("$this->site/storage/full");
+        $this->nextEdition();
+
+        [$exitCode, $stdout] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString("back on release $first", self::error($stdout));
+        $this->assertServes($first, 'Ausgabe 1');
+    }
+
+    public function testAWebspaceWithoutARecordOfHealthyReleasesIsAskedWhichOneWorked(): void
+    {
+        $first = $this->deployRelease();
+        $this->nextEdition();
+        $second = $this->deployRelease();
+        $this->nextEdition();
+        $third = $this->deployRelease();
+        $this->forgetWhichReleasesWereHealthy();
+
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString("$first, $second", self::error($stdout));
+        self::assertStringContainsString('--to <release>', self::error($stdout));
+        self::assertSame(["00000003-$third"], self::names("$this->site/pointers"));
+        $this->assertServes($third, 'Ausgabe 3');
+
+        [$exitCode, $stdout] = $this->rollback('gibt-es-nicht');
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('gibt-es-nicht is no release before', self::error($stdout));
+
+        [$exitCode, $stdout] = $this->rollback($first);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame($first, self::decode($stdout)['release']);
+        $this->assertServes($first, 'Ausgabe 1');
+    }
+
+    public function testTheNextDeployRecordsAWorkingLiveReleaseSoARollbackFindsIt(): void
+    {
+        $first = $this->deployRelease();
+        $this->breakOnTheHost();
+        $this->nextEdition();
+        self::assertSame(1, $this->deploy()[0]);
+        $this->forgetWhichReleasesWereHealthy();
+        $this->nextEdition();
+        $this->repairOnTheHost();
+        $this->deployRelease();
+
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame($first, self::decode($stdout)['release']);
+        $this->assertServes($first, 'Ausgabe 1');
+    }
+
     public function testOnceARollbackTookTheContentDownTheLiveReleaseLeavesItThere(): void
     {
         [$exitCode, $stdout] = $this->deploy();
@@ -735,11 +921,62 @@ final class DeployTest extends TestCase
     /**
      * `vendor/bin/leporello rollback <target>` in the repository, with the credentials of a Deploy.
      *
+     * @param ?string $to the release to go back to, or null to let Leporello find it
      * @return array{int, string, string}
      */
-    private function rollback(): array
+    private function rollback(?string $to = null): array
     {
-        return self::finish($this->startDeploy([], 'rollback'));
+        return self::finish($this->startDeploy([], 'rollback', $to === null ? [] : ['--to', $to]));
+    }
+
+    /** @return string the release of a Deploy that must succeed */
+    private function deployRelease(): string
+    {
+        [$exitCode, $stdout, $stderr] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+
+        return self::deployed($stdout)['release'];
+    }
+
+    /** From the next Deploy on, the Site renders in CI but not on the host, where a release has no `.git`. A preflight renders nothing, so it passes. */
+    private function breakOnTheHost(): void
+    {
+        $this->edit('site/layout.php', '<main>', '<main><?php if (!is_dir(dirname(__DIR__) . "/.git")) { throw new \RuntimeException("Nur auf dem Host"); } ?>');
+    }
+
+    private function repairOnTheHost(): void
+    {
+        $this->edit('site/layout.php', 'if (!is_dir(dirname(__DIR__) . "/.git"))', 'if (false)');
+    }
+
+    /** Leaves the webspace as a Leporello before the record of healthy releases left it. */
+    private function forgetWhichReleasesWereHealthy(): void
+    {
+        foreach (glob("$this->site/releases/*/.healthy") ?: [] as $record) {
+            unlink($record);
+        }
+    }
+
+    /** A client changes the home Page's title on the live release $release, whose content format is $format. */
+    private function publishOnRelease(string $release, int $format, string $id, string $before, string $after): void
+    {
+        $this->pendingOnTheWebspace($id, 'approved', $format, ['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after]);
+        [$exitCode, $stdout, $stderr] = $this->onRelease($release, ['publish', $id]);
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+    }
+
+    /** A visitor's home Page comes from $release and shows $text. */
+    private function assertServes(string $release, string $text): void
+    {
+        $home = $this->get('/?fresh');
+        self::assertSame([200, $release], [$home['status'], $home['headers']['x-leporello-release'] ?? null], $home['body']);
+        self::assertStringContainsString($text, $home['body']);
+    }
+
+    /** @return array<string, string> the hash of each Page on the webspace */
+    private function contentTree(): array
+    {
+        return array_filter($this->tree("$this->site/content"), static fn (string $path): bool => str_ends_with($path, '/page.json'), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -795,9 +1032,10 @@ final class DeployTest extends TestCase
      * them over: in files whose paths the environment names.
      *
      * @param array<string, string|null> $env
+     * @param list<string> $options after the target
      * @return array{process: resource, pipes: array<int, resource>}
      */
-    private function startDeploy(array $env = [], string $command = 'deploy'): array
+    private function startDeploy(array $env = [], string $command = 'deploy', array $options = []): array
     {
         $environment = array_filter($env + [
             'LEPORELLO_SFTP_KEY_FILE' => "$this->sftpRun/client_key",
@@ -808,7 +1046,7 @@ final class DeployTest extends TestCase
             'LEPORELLO_DEPLOY_SECRET_FILE' => "$this->secrets/deploy-secret",
             'LEPORELLO_TEST_SITE_ADDRESS' => $this->address,
         ] + getenv(), static fn (?string $value): bool => $value !== null);
-        $process = proc_open([PHP_BINARY, "$this->repo/vendor/bin/leporello", $command, $this->sftpTarget()], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->repo, $environment);
+        $process = proc_open([PHP_BINARY, "$this->repo/vendor/bin/leporello", $command, $this->sftpTarget(), ...$options], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->repo, $environment);
         self::assertIsResource($process);
 
         return ['process' => $process, 'pipes' => $pipes];

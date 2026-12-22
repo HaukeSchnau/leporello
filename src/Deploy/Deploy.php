@@ -31,16 +31,19 @@ use Leporello\Users\Accounts;
  *    from the new release by its `X-Leporello-Release`. It is the release's first PHP request,
  *    which clears the cache the release before rendered. Then `/` must answer without one, too. When
  *    either fails, or the migration did, the
- *    Deploy rolls back to the release before.
- * 5. Keep the newest 3 releases, and the live one, and the snapshots of those.
+ *    Deploy rolls back. When both pass, the release gets the empty file `.healthy`, the record that
+ *    it was live and worked. A live release without one, from before Deploys kept this record, gets
+ *    it before the switch if it passes the same check.
+ * 5. Keep 3 releases and the snapshots of those: the healthy ones first, then the newest.
  *
  * A rollback, by `leporello rollback` or by a Deploy that failed after its switch, goes back to the
- * newest release older than the live one. It asks that release's preflight first, whose format check
- * names the format it reads. When the Content is newer, the live release migrates it down while it is
- * still live, since only the newer code knows every step, even of a migration cut short. When a step
- * cannot be reversed, the live release restores the snapshot a Deploy took before the first step past
- * that format instead. Then the release before passes its preflight again, and a higher pointer names
- * it. A rollback leaves the releases and their snapshots where they are.
+ * newest healthy release older than the live one. It asks that release's preflight first, whose
+ * format check names the format it reads. When the Content is newer, the live release migrates it down
+ * while it is still live, since only the newer code knows every step, even of a migration cut short.
+ * Only when a step cannot be reversed does the live release restore the newest snapshot of that format
+ * instead, which drops the edits since. Any other failure stops the rollback, and the live release
+ * stays. Then the release before passes its preflight again, and a higher pointer names it. The
+ * release the rollback left is healthy no more, but it and its snapshot stay where they are.
  *
  * A Deploy never writes `content/`, `media/`, `storage/` or `cache/`, with one exception: the first
  * Deploy to an empty docroot installs the Site. It uploads the shim, the repository's Content and
@@ -55,8 +58,11 @@ use Leporello\Users\Accounts;
  */
 final readonly class Deploy
 {
-    /** The releases kept on the webspace, the live one aside. */
+    /** The releases kept on the webspace, the live one among them. */
     private const int KEEP = 3;
+
+    /** In a release's folder: it was live and passed its health check, and no rollback has left it since. */
+    private const string HEALTHY = '.healthy';
 
     private const int HEALTH_TRIES = 10;
 
@@ -91,6 +97,11 @@ final readonly class Deploy
         $this->sendSecret($secret);
         [$preflight, $migrates] = $live === null ? [null, false] : $this->preflight($id, $live, $secret);
         $snapshot = $migrates && $live !== null ? $this->snapshot($id, $live, $secret) : null;
+        $healthy = $this->healthy($remote['releases'] ?? []);
+        if ($live !== null && !in_array($live, $healthy, true) && $this->healthCheck($live, 1) === 200) {
+            $this->markHealthy($live);
+            $healthy[] = $live;
+        }
         $pointer = sprintf('%08d', ($pointers === [] ? 0 : (int) substr(end($pointers), 0, 8)) + 1) . "-$id";
         $this->switch($pointer, $pointers, $installs, $live === null ? null : $id);
         [$migrated, $migration] = $migrates ? $this->deployStep($id, 'migrate', $secret) : [200, null];
@@ -101,14 +112,17 @@ final readonly class Deploy
             if ($live === null) {
                 throw new DeployError("$failure No release was live before, so none is now.");
             }
+            // Without a healthy one, the release that was live is the best known.
+            $target = self::lastBefore($id, $healthy) ?? $live;
             try {
-                $rollback = $this->backTo($live, $id, $pointer, $secret);
+                $rollback = $this->backTo($target, $id, $pointer, $secret, $healthy);
             } catch (DeployError $e) {
-                throw new DeployError("$failure Rolling back to release $live failed too: {$e->getMessage()}", ['migration' => $migration] + $e->details);
+                throw new DeployError("$failure Rolling back to release $target failed too: {$e->getMessage()}", ['migration' => $migration] + $e->details);
             }
 
-            throw new DeployError("$failure The Site is back on release $live.", ['migration' => $migration, 'rollback' => $rollback]);
+            throw new DeployError("$failure The Site is back on release $target.", ['migration' => $migration, 'rollback' => $rollback]);
         }
+        $this->markHealthy($id);
         $doctor = null;
         if ($installs) {
             if (!in_array('.htaccess', $this->sftp->list(['.'])['.'] ?? [], true)) {
@@ -116,7 +130,7 @@ final readonly class Deploy
             }
             $doctor = $admin === null ? null : $this->doctor($admin);
         }
-        [$kept, $pruned] = $this->prune($id, [...($remote['releases'] ?? []), $id]);
+        [$kept, $pruned] = $this->prune([...($remote['releases'] ?? []), $id], [...$healthy, $id]);
 
         return [
             'release' => $id,
@@ -135,11 +149,12 @@ final readonly class Deploy
     }
 
     /**
-     * Points the Site back at the newest release older than the live one, as `leporello rollback`.
+     * Points the Site back at the newest healthy release older than the live one, as `leporello rollback`.
      *
+     * @param ?string $to an older release to go back to instead, which may have no record of its health
      * @return Rollback
      */
-    public function rollback(): array
+    public function rollback(?string $to = null): array
     {
         $secret = $this->deploySecret();
         $remote = $this->sftp->list(['pointers', 'releases']);
@@ -149,14 +164,73 @@ final readonly class Deploy
         }
         $pointer = end($pointers);
         $live = substr($pointer, 9);
-        $before = array_values(array_filter($remote['releases'] ?? [], static fn (string $name): bool => preg_match('/\A[0-9A-Za-z][0-9A-Za-z-]*\z/', $name) === 1 && strcmp($name, $live) < 0));
-        sort($before, SORT_STRING);
+        $before = array_values(array_filter(self::complete($remote['releases'] ?? []), static fn (string $name): bool => strcmp($name, $live) < 0));
         if ($before === []) {
             throw new DeployError("There is no release before $live on the webspace to roll back to.");
         }
+        $held = 'The webspace holds ' . implode(', ', $before) . '.';
+        if ($to !== null && !in_array($to, $before, true)) {
+            throw new DeployError("$to is no release before $live on the webspace. $held");
+        }
+        $healthy = $this->healthy($remote['releases'] ?? []);
+        $target = $to ?? self::lastBefore($live, $healthy) ?? throw new DeployError("The webspace has no record that a release before $live was live and healthy, so nothing changed. $held Name the one that worked with --to <release>.");
         $this->sendSecret($secret);
 
-        return $this->backTo(end($before), $live, $pointer, $secret);
+        return $this->backTo($target, $live, $pointer, $secret, $healthy);
+    }
+
+    /**
+     * The releases with the record that they were live and healthy, oldest first.
+     *
+     * @param list<string> $releases what `releases/` holds
+     * @return list<string>
+     */
+    private function healthy(array $releases): array
+    {
+        $complete = self::complete($releases);
+        $held = $complete === [] ? [] : $this->sftp->list(array_map(static fn (string $name): string => "releases/$name", $complete));
+
+        return array_values(array_filter($complete, static fn (string $name): bool => in_array(self::HEALTHY, $held["releases/$name"] ?? [], true)));
+    }
+
+    /** Records that $id is live and passed its health check. */
+    private function markHealthy(string $id): void
+    {
+        $empty = "$this->scratch/empty";
+        touch($empty);
+        $this->sftp->run(['put ' . Sftp::quote($empty) . ' ' . Sftp::quote("releases/$id/" . self::HEALTHY)]);
+    }
+
+    /**
+     * @param list<string> $releases
+     * @return list<string> the sftp commands that take back the record of each release's health
+     */
+    private static function unmark(array $releases): array
+    {
+        return array_map(static fn (string $name): string => '-rm ' . Sftp::quote("releases/$name/" . self::HEALTHY), $releases);
+    }
+
+    /**
+     * @param list<string> $releases sorted
+     * @return ?string the newest of $releases older than $release
+     */
+    private static function lastBefore(string $release, array $releases): ?string
+    {
+        $older = array_filter($releases, static fn (string $name): bool => strcmp($name, $release) < 0);
+
+        return $older === [] ? null : end($older);
+    }
+
+    /**
+     * @param list<string> $releases what `releases/` holds
+     * @return list<string> the names of the releases that finished uploading, oldest first
+     */
+    private static function complete(array $releases): array
+    {
+        $complete = array_values(array_filter(array_unique($releases), static fn (string $name): bool => preg_match('/\A[0-9A-Za-z][0-9A-Za-z-]*\z/', $name) === 1));
+        sort($complete, SORT_STRING);
+
+        return $complete;
     }
 
     /**
@@ -164,9 +238,10 @@ final readonly class Deploy
      * older format, then the pointer.
      *
      * @param string $pointer the live release's pointer
+     * @param list<string> $healthy the releases recorded as healthy, of which those after $target lose the record
      * @return Rollback
      */
-    private function backTo(string $target, string $live, string $pointer, string $secret): array
+    private function backTo(string $target, string $live, string $pointer, string $secret, array $healthy): array
     {
         [$status, $report] = $this->askCandidate($target, $secret);
         $checks = is_array($report) && is_array($report['checks'] ?? null) ? $report['checks'] : null;
@@ -182,15 +257,14 @@ final readonly class Deploy
             }
             [$status, $migration] = $this->deployStep($live, 'migrate', $secret, ['to' => $format['release']]);
             if ($status !== 200) {
-                // 500 is a step that cannot be reversed or that throws; anything else did not reach a migration.
-                $snapshot = $status === 500 ? $this->snapshotAfter($target, $live) : null;
-                if ($snapshot === null) {
-                    $error = is_array($migration) && is_string($migration['error'] ?? null) ? $migration['error'] : "it answered $status";
-                    throw $this->stopRollback("Release $live could not take the Content back to format {$format['release']}: $error" . ($status === 500 ? ', and no snapshot reaches back that far.' : '.'), $target, $live, ['migration' => $migration]);
+                // The snapshot drops what was published since, so only a step with no way down is worth that.
+                if (!is_array($migration) || ($migration['irreversible'] ?? null) !== true) {
+                    throw $this->stopRollback("Release $live could not take the Content back to format {$format['release']}: " . self::why($status, $migration) . '.', $target, $live, ['migration' => $migration]);
                 }
-                [$status, $answer] = $this->deployStep($live, 'restore', $secret, ['snapshot' => $snapshot]);
+                $cause = self::why($status, $migration);
+                [$status, $answer] = $this->deployStep($live, 'restore', $secret, ['to' => $format['release']]);
                 if ($status !== 200 || !is_array($answer) || !is_string($answer['restored'] ?? null) || !is_string($answer['replaced'] ?? null)) {
-                    throw $this->stopRollback("Release $live could not restore the snapshot of release $snapshot: it answered $status.", $target, $live, ['migration' => $migration, 'restore' => $answer]);
+                    throw $this->stopRollback("Release $live could not take the Content back to format {$format['release']}: $cause. It could not restore a snapshot from before that step either: " . self::why($status, $answer) . '.', $target, $live, ['migration' => $migration, 'restore' => $answer]);
                 }
                 [$restored, $replaced] = [$answer['restored'], $answer['replaced']];
             }
@@ -202,11 +276,12 @@ final readonly class Deploy
         }
 
         $back = sprintf('%08d', (int) substr($pointer, 0, 8) + 1) . "-$target";
-        $this->switch($back, [$pointer], false, $target);
+        $this->switch($back, [$pointer], false, $target, array_values(array_filter($healthy, static fn (string $name): bool => strcmp($name, $target) > 0)));
         $health = $this->healthCheck($target);
         if ($health !== 200) {
             throw new DeployError("Release $target is live again, but its health check got $health.", ['migration' => $migration, 'restored' => $restored]);
         }
+        $this->markHealthy($target);
 
         return [
             'release' => $target,
@@ -222,7 +297,7 @@ final readonly class Deploy
 
     /**
      * Ends a rollback that did not switch: $target is no candidate, and the live release may migrate
-     * the Content up again, so it keeps serving.
+     * the Content up again. The request that checks on it makes it do so, if a step down went through.
      *
      * @param array<string, mixed> $details
      */
@@ -230,24 +305,15 @@ final readonly class Deploy
     {
         $this->sftp->run(['-rm ' . Sftp::quote("candidates/$target"), '-rm ' . Sftp::quote('storage/' . Migrate::ROLLBACK_FILE)]);
 
-        return new DeployError("$message Release $live keeps serving.", $details);
+        $health = $this->healthCheck($live, 1);
+
+        return new DeployError($message . ($health === 200 ? " Release $live keeps serving." : " Release $live is still live, but its health check got $health."), $details);
     }
 
-    /**
-     * The release whose snapshot holds the Content from before the first format step past $target:
-     * the oldest snapshot of a release after it, up to the live one.
-     */
-    private function snapshotAfter(string $target, string $live): ?string
+    /** Why a deploy step failed, without a full stop: its own error, or the status when it gave none. */
+    private static function why(int $status, mixed $answer): string
     {
-        $releases = [];
-        foreach ($this->sftp->list(['storage/snapshots'])['storage/snapshots'] ?? [] as $name) {
-            if (preg_match('/\A([0-9A-Za-z][0-9A-Za-z-]*)\.zip\z/', $name, $match) === 1 && strcmp($match[1], $target) > 0 && strcmp($match[1], $live) <= 0) {
-                $releases[] = $match[1];
-            }
-        }
-        sort($releases, SORT_STRING);
-
-        return $releases[0] ?? null;
+        return is_array($answer) && is_string($answer['error'] ?? null) ? rtrim($answer['error'], '.') : "it answered $status";
     }
 
     /**
@@ -398,12 +464,15 @@ final readonly class Deploy
      * after the first pointer, so it never runs without one.
      *
      * @param list<string> $old
+     * @param list<string> $left the releases a rollback leaves, which are healthy no more
      */
-    private function switch(string $pointer, array $old, bool $installs, ?string $candidate): void
+    private function switch(string $pointer, array $old, bool $installs, ?string $candidate, array $left = []): void
     {
         $empty = "$this->scratch/empty";
         touch($empty);
         $this->sftp->run([
+            // First, so a rollback cut short never leaves one recorded that the Site has left.
+            ...self::unmark($left),
             'put ' . Sftp::quote($empty) . ' ' . Sftp::quote("pointers/$pointer"),
             ...($installs ? ['put ' . Sftp::quote("$this->package/webspace/index.php") . ' index.php'] : []),
             ...array_map(static fn (string $name): string => 'rm ' . Sftp::quote("pointers/$name"), $old),
@@ -412,10 +481,10 @@ final readonly class Deploy
     }
 
     /** @return int the status of the last try: 200 once the release $id answered */
-    private function healthCheck(string $id): int
+    private function healthCheck(string $id, int $tries = self::HEALTH_TRIES): int
     {
         $status = 0;
-        for ($try = 1; $try <= self::HEALTH_TRIES; $try++) {
+        for ($try = 1; $try <= $tries; $try++) {
             [$status, $headers] = SiteRequest::send($this->site, 'GET', '/?release=' . rawurlencode($id));
             if ($status === 200 && ($headers['x-leporello-release'] ?? null) === $id) {
                 // A visitor sends no query string, and the HTML cache's rules see only such a request.
@@ -426,7 +495,9 @@ final readonly class Deploy
             } elseif ($status === 200) {
                 $status = 409;
             }
-            usleep(500_000);
+            if ($try < $tries) {
+                usleep(500_000);
+            }
         }
 
         return $status;
@@ -476,17 +547,18 @@ final readonly class Deploy
     }
 
     /**
-     * Deletes every release but the newest 3 and the live one, and uploads that never finished.
+     * Deletes every release but 3, and uploads that never finished. A healthy release is kept before
+     * any other, so failed ones never push out what a rollback goes back to.
      *
      * @param list<string> $releases what `releases/` holds
+     * @param list<string> $healthy oldest first, the live one last
      * @return array{list<string>, list<string>} the releases kept and the ones deleted
      */
-    private function prune(string $live, array $releases): array
+    private function prune(array $releases, array $healthy): array
     {
         $releases = array_values(array_unique($releases));
         sort($releases, SORT_STRING);
-        $complete = array_values(array_filter($releases, static fn (string $name): bool => !str_ends_with($name, '.part')));
-        $kept = array_values(array_unique([...array_slice($complete, -self::KEEP), $live]));
+        $kept = array_slice([...array_reverse($healthy), ...array_reverse(array_diff(self::complete($releases), $healthy))], 0, self::KEEP);
         sort($kept, SORT_STRING);
         $doomed = array_values(array_diff($releases, $kept));
         if ($doomed === []) {
@@ -509,6 +581,7 @@ final readonly class Deploy
                 ...array_map(static fn (string $path): string => '-rm ' . Sftp::quote("releases/$name/$path"), array_diff($listed, $folders)),
                 ...array_map(static fn (string $path): string => '-rmdir ' . Sftp::quote("releases/$name/" . rtrim($path, '/')), $folders),
                 '-rm ' . Sftp::quote("releases/$name/.files"),
+                ...self::unmark([$name]),
                 '-rmdir ' . Sftp::quote("releases/$name"),
             ];
         }
