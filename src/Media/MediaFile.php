@@ -35,9 +35,9 @@ final readonly class MediaFile
     {
         return [
             'title' => Text::make('title', 'Titel'),
-            'alt' => Text::make('alt', 'Alternativtext'),
+            'alt' => Text::make('alt', 'Beschreibung'),
             'caption' => Text::make('caption', 'Bildunterschrift')->multiline(),
-            'credit' => Text::make('credit', 'Bildnachweis'),
+            'credit' => Text::make('credit', 'Foto oder Grafik von'),
         ];
     }
 

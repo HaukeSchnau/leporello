@@ -76,7 +76,7 @@ for (const width of [1440, 390]) {
       await rail(page).getByRole("button", { name: "Abmelden" }).click()
       await expect(page.getByLabel("Passwort")).toHaveValue("")
       const login = page.waitForRequest((request) => request.url().endsWith("/panel/api/login/passkey"))
-      await page.getByRole("button", { name: "Passkey verwenden" }).click()
+      await page.getByRole("button", { name: "Passkey statt Passwort" }).click()
       expect((await login).postData()).not.toContain(BENS_PASSWORD)
       await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
       const session = await (await page.request.get(`${site.url}/panel/api/session`)).json()

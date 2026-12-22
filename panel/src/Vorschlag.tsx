@@ -10,6 +10,7 @@ import { Api } from "./Api.ts"
 import { Conflicts } from "./Conflicts.tsx"
 import type { Dump } from "./Dump.ts"
 import { Library } from "./Library.ts"
+import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Sections } from "./Sections.ts"
 import { PreviewLinks } from "./Teilen.tsx"
@@ -274,7 +275,7 @@ function Seitenteil(props: { readonly page: Api.ProposalPage; readonly proposal:
       <h2 className="vs-page-t">
         {page.title ?? page.path ?? page.id} {page.created && <small>Neue Seite</small>}
       </h2>
-      {page.path !== null && <p className="vs-path">/{page.path}/</p>}
+      {page.path !== null && <p className="vs-path">{PageTree.url(page.path)}</p>}
       {changes.map((change) => (
         <Aenderung key={`${change.lang ?? ""} ${change.field}`} change={change} proposal={proposal} context={context} />
       ))}

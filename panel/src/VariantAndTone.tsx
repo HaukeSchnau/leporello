@@ -21,10 +21,10 @@ export function VariantAndTone(props: {
   return (
     <>
       <Choice
-        legend="Variante"
+        legend="Darstellung"
         path={`${props.path}/$variant`}
         options={Object.entries(type.variants).map(([name, label]) => ({ name, label }))}
-        gone={(name) => (name === null ? "Wähl eine Variante." : `Die Variante „${name}“ gibt es für diesen Abschnitt nicht mehr. Wähl eine andere.`)}
+        gone={(name) => (name === null ? "Wähl eine Darstellung." : `Die Darstellung „${name}“ gibt es für diesen Abschnitt nicht mehr. Wähl eine andere.`)}
         controller={controller}
       />
       <Choice
@@ -106,7 +106,7 @@ export const choiceAt = (editing: Editor.Editing, path: string): { readonly labe
   const type = section === undefined ? undefined : editing.kit[section.type]
   const labelled = (name: string) => (part === "$variant" ? type?.variants[name] : editing.tones[name]?.label) ?? name
   return {
-    label: `${type?.label ?? "Abschnitt"}: ${part === "$variant" ? "Variante" : "Hintergrund"}`,
+    label: `${type?.label ?? "Abschnitt"}: ${part === "$variant" ? "Darstellung" : "Hintergrund"}`,
     shown: (value) => (Predicate.isString(value) ? labelled(value) : value),
   }
 }

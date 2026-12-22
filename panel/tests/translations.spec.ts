@@ -60,7 +60,7 @@ for (const width of [1440, 390]) {
 
     test("each English Field shows whether it is current, stale or missing, and the Page lists what is left", async ({ page, site }) => {
       await open(page, site, "Brotbackkurs")
-      await expect(language(page, "Englisch")).toContainText(/\d+ fehlen/)
+      await expect(language(page, "Englisch")).toContainText(/\d+ nicht übersetzt/)
       await language(page, "Englisch").click()
 
       // Nothing is translated yet: every Field with German text is missing and listed.

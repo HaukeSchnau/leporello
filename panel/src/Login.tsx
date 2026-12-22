@@ -43,9 +43,10 @@ export function Login({ message }: { readonly message: string | null }) {
         </button>
         {Passkey.supported() && (
           <button className="btn-sec" type="button" disabled={busy} onClick={() => void passkey()}>
-            Passkey verwenden
+            Passkey statt Passwort
           </button>
         )}
+        {Passkey.supported() && <p className="hint login-pk">Damit meldest du dich mit Fingerabdruck, Gesicht oder PIN an. Das geht nur, wenn du es vorher eingerichtet hast.</p>}
         <a className="login-x" href="#/passwort-vergessen">
           Passwort vergessen?
         </a>

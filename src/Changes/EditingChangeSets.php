@@ -410,7 +410,7 @@ final readonly class EditingChangeSets
     {
         $held = $set->changes ?? [];
         $new = self::newPageIn($held, $page);
-        [$changes, $problems] = $new === null ? $this->stamped($page, $held, $inFlight) : $this->folded($page, $new, $inFlight);
+        [$changes, $problems] = $new === null ? $this->stamped($page, $held, $inFlight) : $this->folded($page, $new, $held, $inFlight);
         if ($set === null || $problems !== []) {
             return $set === null && $changes === [];
         }
@@ -470,7 +470,7 @@ final readonly class EditingChangeSets
     private function saved(string $author, string $page, ?ChangeSet $set, array $held, array $edits): array
     {
         $new = self::newPageIn($held, $page);
-        [$changes, $problems] = $new === null ? $this->stamped($page, $held, $edits) : $this->folded($page, $new, $edits);
+        [$changes, $problems] = $new === null ? $this->stamped($page, $held, $edits) : $this->folded($page, $new, $held, $edits);
         // The set's own record comes first: it names the record the set edits.
         usort($changes, static fn (FieldChange $a, FieldChange $b): int => ($a->page !== $page) <=> ($b->page !== $page));
         if ($problems === [] && $changes !== [] && $changes[0]->page !== $page) {
@@ -650,11 +650,13 @@ final readonly class EditingChangeSets
     /**
      * $edits on a Page the set creates, folded into its `$page` change: each Field and Translation is
      * set on the Page with every Field empty, and `$path` places it. No edits left discard the new Page.
+     * An edit of a media file, such as its alt text, stays a change of its own.
      *
+     * @param list<FieldChange> $held
      * @param list<Edit> $edits
      * @return array{list<FieldChange>, list<Problem>}
      */
-    private function folded(string $page, Page $new, array $edits): array
+    private function folded(string $page, Page $new, array $held, array $edits): array
     {
         if ($edits === []) {
             return [[], []];
@@ -667,13 +669,13 @@ final readonly class EditingChangeSets
         }
         $translations = new \stdClass();
         [$path, $problems] = [null, self::twice($page, $edits, $source)];
-        $translated = [];
+        [$translated, $onFiles] = [[], []];
         foreach ($problems === [] ? $edits : [] as $edit) {
             ['field' => $field, 'lang' => $lang, 'after' => $after] = $edit;
             $at = ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]);
             $on = $edit['page'] ?? $page;
             if ($on !== $page) {
-                $problems[] = ['page' => $on] + $at + ['code' => 'otherRecord', 'message' => 'is on another record; a new Page changes no media file until it is live'];
+                $onFiles[] = $edit;
                 continue;
             }
             if ($field === '$path' && $lang === null) {
@@ -709,6 +711,8 @@ final readonly class EditingChangeSets
             $translations->{$lang} ??= new \stdClass();
             $translations->{$lang}->{$field} = $field === UrlTree::SLUG ? self::slugWithSource($after, null, $slug) : $after;
         }
+        [$fileChanges, $fileProblems] = $this->stamped($page, $held, $onFiles);
+        array_push($problems, ...$fileProblems);
         if ($problems !== []) {
             return [[], $problems];
         }
@@ -725,7 +729,7 @@ final readonly class EditingChangeSets
             $after->translations = $translations;
         }
 
-        return [[new FieldChange($page, '$page', null, null, $after), new FieldChange($page, '$path', null, null, $path)], []];
+        return [[new FieldChange($page, '$page', null, null, $after), new FieldChange($page, '$path', null, null, $path), ...$fileChanges], []];
     }
 
     /**

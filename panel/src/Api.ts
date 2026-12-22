@@ -107,6 +107,8 @@ const PageSummary = Schema.Struct({
   template: Schema.String,
   status: Schema.String,
   title: Schema.NullOr(Schema.String),
+  /** Where visitors find the Page, by language, the source language first; empty while they can't. */
+  urls: Schema.Record(Schema.String, Schema.String),
   /** How many of the Page's Translations are in each state, by language. */
   translations: Schema.Record(Schema.String, Schema.Record(TranslationState, Schema.Number)),
   /** The editor's draft of the Page, if there is one. */

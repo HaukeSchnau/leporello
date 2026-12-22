@@ -97,12 +97,6 @@ const toJSON = (node: Node): JSONContent => ({
 export const toEditor = (value: unknown): JSONContent =>
   isDoc(value) && value.content.length > 0 ? { type: "doc", content: value.content.map(toJSON) } : { type: "doc", content: [{ type: "paragraph" }] }
 
-// The links a person may set in the link dialog. The server also takes tel: and Page or media IDs,
-// which the dialog leaves alone when it finds them.
-const LINK = /^(?:https?:\/\/[^\s/?#]+|mailto:[^\s@]+@[^\s@])[^\s\x00-\x1f\x7f]*$/i
-
-export const isLinkHref = (href: string): boolean => LINK.test(href)
-
 /** The allowed heading level nearest to `level`, preferring the larger heading, so a pasted h1 stays a heading. */
 export const nearestLevel = (level: number, levels: ReadonlyArray<number>): number | undefined =>
   [...levels].sort((a, b) => Math.abs(a - level) - Math.abs(b - level) || a - b)[0]

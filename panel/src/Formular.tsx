@@ -10,13 +10,16 @@ import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
+import { ImageDescription } from "./ImageDescription.tsx"
 import { Library } from "./Library.ts"
+import { LinkPicker } from "./LinkPicker.tsx"
 import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { Sections } from "./Sections.ts"
 import { TranslationCard } from "./Uebersetzung.tsx"
 import { VariantAndTone } from "./VariantAndTone.tsx"
+import { Address } from "./Website.tsx"
 
 /**
  * The Formular Surface, the fields card: one editor per Field of what is selected, the selected
@@ -38,7 +41,7 @@ export function Formular(props: {
     <section className="card formular" aria-label="Formular">
       <header className="card-h">
         <h1 className="card-t">{props.title ?? editing.path}</h1>
-        <span className="card-sub">{editing.created ? "Neue Seite, noch nicht online" : `/${editing.path}/`}</span>
+        {editing.created ? <span className="card-sub">Neue Seite, noch nicht online</span> : <Address page={props.pages.find((page) => page.id === editing.page)} path={editing.path} />}
       </header>
       {pageChange === "delete" ? (
         <Deleting editing={editing} controller={controller} />
@@ -128,7 +131,7 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
     case "text":
       return <TextInput field={field} path={path} controller={controller} />
     case "link":
-      return <StringInput field={field} path={path} controller={controller} type="text" inputMode="url" />
+      return <LinkInput field={field} path={path} controller={controller} />
     case "tel":
       return <StringInput field={field} path={path} controller={controller} type="tel" />
     case "email":
@@ -237,18 +240,42 @@ function TextInput({ field, path, controller }: EditorProps<Dump.TextField>) {
   )
 }
 
-function StringInput(props: EditorProps<Dump.EditableField> & { readonly type: string; readonly inputMode?: "url" }) {
+function StringInput(props: EditorProps<Dump.EditableField> & { readonly type: string }) {
   const { value, props: input, write } = useInput(props.path, props.controller)
   return (
     <Labeled id={input.id} field={props.field} path={props.path}>
       <input
         type={props.type}
-        inputMode={props.inputMode}
         {...input}
         value={Predicate.isString(value) ? value : ""}
         onChange={(event) => write(event.currentTarget.value)}
       />
     </Labeled>
+  )
+}
+
+/** A link Field: where it leads, picked by name or typed, never as an ID. */
+function LinkInput({ field, path, controller }: EditorProps<Dump.PlainField>) {
+  const [value, setValue] = useAtom(Editor.valueAtom(path))
+  const problem = useAtomValue(Editor.problemAtom(path))
+  return (
+    <fieldset className="fld lk-f">
+      <legend className="fld-l">
+        {field.label}
+        {field.required === true && <span className="req"> (Pflichtfeld)</span>}
+      </legend>
+      <LinkPicker
+        value={Predicate.isString(value) ? value : null}
+        none={field.required === true ? undefined : "Kein Link"}
+        problem={problem}
+        help={field.help}
+        onChange={(next) => {
+          setValue(next)
+          controller.schedule()
+        }}
+        onSettle={controller.settle}
+      />
+    </fieldset>
   )
 }
 
@@ -505,9 +532,10 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
     choose(answer.media.id)
   }
   const shown = chosen === undefined ? null : nameOf(chosen)
-  // The server refuses a file without alt text here; the library is where it gets one.
-  const needsAlt = field.requireAlt === true && chosen !== undefined && chosen.alt === null ? chosen.id : null
-  const message = sending.kind === "failed" ? sending.message : needsAlt === null ? problem : undefined
+  const alt = useAtomValue(Editor.altAtom(chosen?.id ?? ""))
+  // The server refuses a file without alt text here, and the description below it says so.
+  const needsAlt = field.requireAlt === true && chosen !== undefined && alt === null
+  const message = sending.kind === "failed" ? sending.message : needsAlt ? undefined : problem
 
   return (
     <fieldset className="fld img" aria-describedby={`${id}-about`}>
@@ -521,6 +549,7 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
           {shown ?? (Predicate.isString(value) ? (library.kind === "loaded" ? "Dieses Bild ist nicht mehr in der Mediathek." : "") : "Kein Bild")}
         </span>
       </div>
+      {field.requireAlt === true && chosen !== undefined && <ImageDescription key={chosen.id} file={chosen} controller={controller} />}
       <div className="img-acts">
         <label className="btn-sm img-up" data-busy={sending.kind === "sending" ? "" : undefined}>
           <input
@@ -565,10 +594,6 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
         ) : message !== undefined ? (
           <span className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {message}
-          </span>
-        ) : needsAlt !== null ? (
-          <span className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> Dieses Bild braucht hier einen Alternativtext. <a href={`#/medien/${needsAlt}`}>In der Mediathek ergänzen</a>
           </span>
         ) : (
           library.kind === "failed" && <span className="hint">Die Mediathek ließ sich gerade nicht laden.</span>

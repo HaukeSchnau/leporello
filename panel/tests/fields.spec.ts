@@ -53,7 +53,9 @@ for (const width of [1440, 390]) {
 
       await field("Titel (Pflichtfeld)").fill("Brotbackkurs am Abend")
       await field("Untertitel").fill("Sauerteig\nfür Einsteiger")
-      await field("Anmeldung").fill("https://example.org/anmeldung")
+      const anmeldung = page.getByRole("group", { name: "Anmeldung", exact: true })
+      await anmeldung.getByRole("combobox", { name: "Der Link führt zu" }).selectOption("Andere Website")
+      await anmeldung.getByRole("textbox", { name: "Andere Website" }).fill("https://example.org/anmeldung")
       await field("Beginn (Pflichtfeld)").fill("2027-03-01T18:30")
       await field("Ende").fill("2027-03-01")
       await field("Einlass").fill("18:00")
@@ -166,7 +168,7 @@ for (const width of [1440, 390]) {
       await expect(email).toHaveAccessibleDescription(/Der Server nimmt das nicht an: must be an email address/)
       await formular.getByLabel("Raum", { exact: true }).fill("Keller")
       await formular.getByLabel("Raum", { exact: true }).blur()
-      await saved(page)
+      await expect(status(page)).toContainText("Noch nicht alles gespeichert")
       expect(await changes(page)).toEqual([{ field: "raum", before: "Backstube", after: "Keller" }])
       await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
 

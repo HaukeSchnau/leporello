@@ -64,10 +64,23 @@ final class PanelApiTest extends TestCase
         $pages = self::decode($response['body'])['pages'];
         self::assertIsArray($pages);
         self::assertContains(
-            ['id' => self::KURS, 'path' => 'termine/brotbackkurs', 'template' => 'termin', 'status' => 'listed', 'title' => 'Brotbackkurs', 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 3]]],
+            ['id' => self::KURS, 'path' => 'termine/brotbackkurs', 'template' => 'termin', 'status' => 'listed', 'title' => 'Brotbackkurs', 'urls' => ['de' => '/termine/brotbackkurs/'], 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 3]]],
             $pages,
         );
         self::assertCount(5, $pages);
+        self::assertSame(['de' => '/'], array_column($pages, 'urls', 'path')['home'] ?? null, 'The start page is /, not /home/.');
+    }
+
+    public function testAPageNoVisitorCanSeeHasNoAddress(): void
+    {
+        $file = "$this->site/content/kontakt/page.json";
+        file_put_contents($file, str_replace('"status": "listed"', '"status": "draft"', (string) file_get_contents($file)));
+
+        $pages = self::decode($this->api('GET', 'pages')['body'])['pages'];
+
+        self::assertIsArray($pages);
+        self::assertSame([], array_column($pages, 'urls', 'path')['kontakt'] ?? null);
+        self::assertSame(404, $this->get('/kontakt/')['status']);
     }
 
     public function testAnAutosaveWritesTheEditorsEditingChangeSetWithRev(): void

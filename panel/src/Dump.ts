@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
 import { FieldPath } from "./FieldPath.ts"
+import { Link } from "./Link.ts"
 import { RichText } from "./RichText.ts"
 import { Sections } from "./Sections.ts"
 import { ValueShape } from "./ValueShape.ts"
@@ -242,9 +243,6 @@ export const allowedEmbeds = (field: RichTextField, embeds: Embeds): ReadonlyArr
 export type ValueSchema = Schema.Codec<unknown>
 
 const ULID = "[0-9A-HJKMNP-TV-Z]{26}"
-// Link.php's rules: external http, https, mailto and tel links, or a Page or media ID with an optional fragment.
-const EXTERNAL = /^(?:(?:https?:\/\/[^\s/?#]+|mailto:[^\s@]+@)[^\s\x00-\x1f\x7f]*|tel:\+?[0-9][0-9().-]{2,29})$/i
-const REFERENCE = new RegExp(`^(?:pg|md)_${ULID}(?:#[A-Za-z0-9._~=-]+)?$`)
 const ITEM_ID = new RegExp(`^it_${ULID}$`)
 const SECTION_ID = new RegExp(`^se_${ULID}$`)
 
@@ -362,7 +360,7 @@ const valueOf = (field: EditableField, embeds: Embeds, kit: Kit): Schema.Codec<u
     case "text":
       return textValue(field)
     case "link":
-      return string(check((href) => EXTERNAL.test(href) || REFERENCE.test(href), "Erlaubt sind Links mit https://, http://, mailto: oder tel:."))
+      return string(check(Link.isHref, "Erlaubt sind Links mit https://, http://, mailto: oder tel:."))
     case "date":
       return string(check((text) => isDate(text, field.withTime === true), field.withTime === true ? "Bitte gib Datum und Uhrzeit an." : "Bitte gib ein Datum an."))
     case "time":

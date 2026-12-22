@@ -104,7 +104,7 @@ test("the panel never autosaves a value its own schema rejects", async ({ page, 
   await expect(page.getByRole("alert")).toHaveText("! Höchstens 70 Zeichen, jetzt 71.")
   await raum(page).fill("Keller")
   await raum(page).blur()
-  await saved(page)
+  await expect(status(page)).toContainText("Noch nicht alles gespeichert")
 
   await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
   expect((await changeSet(page))?.changes).toEqual([{ field: "raum", before: "Backstube", after: "Keller" }])

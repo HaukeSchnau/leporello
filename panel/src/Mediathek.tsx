@@ -6,6 +6,7 @@ import { Editor } from "./Editor.ts"
 import { FieldEditor } from "./Formular.tsx"
 import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
+import { PageTree } from "./PageTree.ts"
 import { TranslationInput } from "./Uebersetzung.tsx"
 
 // The media library: every file with the Pages that use it, and one file opened in the Editor like a
@@ -18,7 +19,7 @@ const isPdf = (type: string) => type === "application/pdf"
 const nameOf = (file: { readonly title: string | null; readonly alt: string | null; readonly type: string }) =>
   file.title ?? file.alt ?? (isPdf(file.type) ? "PDF ohne Titel" : "Bild ohne Titel")
 
-const pagesText = (uses: ReadonlyArray<Api.UsedOn>) => uses.map((use) => use.title ?? `/${use.path}/`).join(", ")
+const pagesText = (uses: ReadonlyArray<Api.UsedOn>) => uses.map((use) => use.title ?? PageTree.url(use.path)).join(", ")
 
 const sizeOf = (version: Api.Version) =>
   version.width === undefined || version.height === undefined
@@ -241,7 +242,7 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
         <ul className="media-uses" aria-label="Verwendet auf">
           {media.uses.map((use) => (
             <li key={use.page}>
-              <a href={`#/seiten/${use.page}`}>{use.title ?? `/${use.path}/`}</a> <small className="hint">/{use.path}/</small>
+              <a href={`#/seiten/${use.page}`}>{use.title ?? PageTree.url(use.path)}</a> <small className="hint">{PageTree.url(use.path)}</small>
             </li>
           ))}
         </ul>

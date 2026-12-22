@@ -15,6 +15,9 @@ export const entries = (pages: ReadonlyArray<Api.PageSummary>): ReadonlyArray<En
     .sort((a, b) => (a.path === "home" ? -1 : b.path === "home" ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     .map((page) => ({ page, depth: page.path.split("/").length - 1 }))
 
+/** The German URL of the Page at a path, as visitors see it: the start page is `/`. */
+export const url = (path: string): string => (path === "home" ? "/" : `/${path}/`)
+
 /** The path of the Page a path sits under, or null at the top. */
 export const parent = (path: string): string | null => {
   const slash = path.lastIndexOf("/")
