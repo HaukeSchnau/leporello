@@ -214,7 +214,12 @@ test("rich text is translated whole, and an unpublished Translation is there aft
   await outline(page).getByRole("button", { name: /^Abschnitt 1:/ }).click()
   await expect(text).toHaveText("Two days of sourdough.")
   // Emptied, the Translation is gone and nothing is left to publish.
-  await text.fill("")
+  // The editor puts its own cursor in just after it gets the focus, so select once it is there, as a person does.
+  await text.click()
+  await expect(text).toBeFocused()
+  await page.keyboard.press("ControlOrMeta+a")
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("Two days of sourdough.")
+  await page.keyboard.press("Delete")
   await expect(field(page, "Text")).toContainText("Fehlt")
   await expect(status(page)).toContainText("Alles ist veröffentlicht")
 })
