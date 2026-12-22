@@ -129,10 +129,7 @@ final readonly class GetSite implements Tool
                 'template' => $page->template,
                 'status' => $page->status,
                 'title' => is_string($title) ? $title : null,
-                'translations' => (object) array_map(
-                    static fn (array $states): array => ['current' => 0, 'stale' => 0, 'missing' => 0, ...array_count_values($states)],
-                    $template === null ? [] : Translations::states($page, $template, $schema),
-                ),
+                'translations' => (object) ($template === null ? [] : Translations::counts(Translations::states($page, $template, $schema))),
             ];
         }
 

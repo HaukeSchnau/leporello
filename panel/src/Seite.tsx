@@ -27,6 +27,7 @@ export function Seite(props: {
 }) {
   const saves = useAtomValue(Editor.savesAtom)
   const selected = useAtomValue(Editor.selectedAtom)
+  const lang = useAtomValue(Editor.languageAtom)
   const frame = useRef<HTMLIFrameElement>(null)
   const card = useRef<HTMLDivElement>(null)
   // The frame's document once it is parsed. A click must select before images finish loading.
@@ -37,8 +38,9 @@ export function Seite(props: {
   const { controller } = props
 
   useEffect(() => {
-    if (saves > 0) setSrc(`/panel/api/pages/${props.page}/preview?v=${saves}`)
-  }, [saves, props.page])
+    const query = [...(lang === null ? [] : [`lang=${lang}`]), ...(saves === 0 ? [] : [`v=${saves}`])]
+    setSrc(`/panel/api/pages/${props.page}/preview${query.length === 0 ? "" : `?${query.join("&")}`}`)
+  }, [saves, props.page, lang])
 
   // A frame fires no event when its document is parsed, so the panel looks each frame until it is. A
   // load that a newer save cut short can leave a document without a head, which is no preview.

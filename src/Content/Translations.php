@@ -86,8 +86,9 @@ final class Translations
 
     /**
      * The state of every Translation the Page needs: each non-empty source value of a translatable Field, in
-     * each translation language, is `current`, `stale` or `missing`. A slug is not counted: it names the Page
-     * rather than saying something.
+     * each translation language, is `current`, `stale` or `missing`. A Translation whose source value was
+     * emptied is stale too: it still shows. A slug is not counted: it names the Page rather than saying
+     * something.
      *
      * @return array<string, array<string, 'current'|'stale'|'missing'>> by language, then path
      */
@@ -111,9 +112,34 @@ final class Translations
                     default => 'stale',
                 };
             }
+            $byPath = $page->translations()[$lang] ?? null;
+            foreach ($byPath instanceof \stdClass ? array_keys(get_object_vars($byPath)) : [] as $path) {
+                $path = (string) $path;
+                if (!isset($sources[$path]) && self::sourceOf($path, $page, $template, $site) !== null) {
+                    $states[$lang][$path] = 'stale';
+                }
+            }
         }
 
         return $states;
+    }
+
+    /**
+     * How many of a Page's Translations are in each state, by language.
+     *
+     * @param array<string, array<string, 'current'|'stale'|'missing'>> $states
+     * @return array<string, array{current: int, stale: int, missing: int}>
+     */
+    public static function counts(array $states): array
+    {
+        return array_map(static function (array $byPath): array {
+            $counts = ['current' => 0, 'stale' => 0, 'missing' => 0];
+            foreach ($byPath as $state) {
+                $counts[$state]++;
+            }
+
+            return $counts;
+        }, $states);
     }
 
     /**

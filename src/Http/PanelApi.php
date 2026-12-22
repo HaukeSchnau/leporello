@@ -16,6 +16,7 @@ use Leporello\Changes\Reverts;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Doctor;
 use Leporello\Json;
@@ -210,7 +211,7 @@ final readonly class PanelApi
             ['PUT', 'media'] => $write(fn (Account $account): array => $this->upload($request, $account)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
             ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $media)),
-            ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($account, (string) $page)),
+            ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($request, $account, (string) $page)),
             ['GET', 'pages/{page}/preview-links'] => $read(fn (Account $account): array => $this->previewLinks($account, (string) $page)),
             ['POST', 'pages/{page}/preview-links'] => $write(fn (Account $account): array => $this->createPreviewLink($account, (string) $page)),
             ['DELETE', 'pages/{page}/preview-links/{link}'] => $write(fn (Account $account): array => $this->revokePreviewLink($account, (string) $page, (string) $previewLink)),
@@ -600,12 +601,15 @@ final readonly class PanelApi
 
             return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null];
         };
+        // How much there is to translate on each Page, once the editor's draft of it is published.
+        $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
         $list = [];
         foreach ($pages->paths() as $id => $path) {
-            $list[] = $summary($id, $path, $pages->get($id)) + $this->draft($sets, $drafts[$id] ?? null);
+            $page = $pages->get($id);
+            $list[] = $summary($id, $path, $page) + $translations($page, $drafts[$id] ?? null) + $this->draft($sets, $drafts[$id] ?? null);
         }
         foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
-            $list[] = $summary($id, $path, $page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
+            $list[] = $summary($id, $path, $page) + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
         }
         $discarded = array_map(fn (ChangeSet $set): array => [
             'id' => $set->id,
@@ -628,6 +632,7 @@ final readonly class PanelApi
         $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
         $editing = [
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
+            ...$this->translations($sets, $account, $id),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
         ];
         $path = $pages->pathOf($id);
@@ -643,13 +648,33 @@ final readonly class PanelApi
     }
 
     /**
+     * The state of each Translation the Page needs, by language and Field path, once the editor's set
+     * is published: what the panel marks and lists. A media file has none here.
+     *
+     * @return array{translations?: \stdClass}
+     */
+    private function translations(EditingChangeSets $sets, Account $account, string $record): array
+    {
+        $page = Ids::isMedia($record) ? null : $sets->preview(self::author($account), $record);
+
+        return $page === null ? [] : ['translations' => (object) array_map(static fn (array $states): \stdClass => (object) $states, $sets->translationStates($page))];
+    }
+
+    /**
      * The Page as the editor's editing set would publish it, rendered by the Site's own Renderer, with
      * each Section tagged by its path. The panel shows it in a frame of its own and never runs its scripts.
+     * `?lang=en` renders it in a language the Site translates into. A value without a Translation shows
+     * the source language there, as on the live Site, even on a Page that has no Translation yet.
      *
      * @return array{int, string, array<string, string>}
      */
-    private function preview(Account $account, string $id): array
+    private function preview(Request $request, Account $account, string $id): array
     {
+        parse_str($request->query, $query);
+        $lang = $query['lang'] ?? null;
+        if ($lang !== null && !in_array($lang, $this->site->schema()->translationLanguages(), true)) {
+            return self::json(400, ['error' => 'In diese Sprache wird die Website nicht übersetzt.']);
+        }
         $sets = $this->editingSets();
         $page = $sets->preview(self::author($account), $id);
         $changes = $sets->of(self::author($account), $id)->changes ?? [];
@@ -666,7 +691,7 @@ final readonly class PanelApi
         try {
             $library = Publish::of($this->site, $this->site->schema())->media()->library($changes);
 
-            return [200, (new Renderer($this->site, library: $library))->preview($page), $headers];
+            return [200, (new Renderer($this->site, library: $library))->preview($page, $lang), $headers];
         } catch (\Throwable $e) {
             // A draft can hold what a template cannot render yet; the panel keeps showing the last preview.
             return [422, '<!doctype html><meta charset="utf-8"><p>Die Vorschau lässt sich gerade nicht zeigen: ' . htmlspecialchars($e->getMessage()) . '</p>', $headers];
@@ -1067,7 +1092,7 @@ final readonly class PanelApi
     {
         $sets = $this->editingSets();
 
-        return self::json(200, ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]);
+        return self::json(200, ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))] + $this->translations($sets, $account, $page));
     }
 
     /**
@@ -1098,7 +1123,7 @@ final readonly class PanelApi
         $saved = $sets->save(self::author($account), $page, $rev, $edits, $inFlight);
 
         return match ($saved['result']) {
-            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
+            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])] + $this->translations($sets, $account, $page)),
             // The tab reloads from what the other tab saved.
             'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
             'invalid' => self::invalid($saved['problems']),
@@ -1185,7 +1210,7 @@ final readonly class PanelApi
         $resolved = $sets->resolve(self::author($account), $page, $rev, $resolutions);
 
         return $resolved['result'] === 'saved'
-            ? self::json(200, ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])])
+            ? self::json(200, ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])] + $this->translations($sets, $account, $page))
             : self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $resolved['changeSet'])]);
     }
 

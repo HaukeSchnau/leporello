@@ -64,7 +64,7 @@ final class PanelApiTest extends TestCase
         $pages = self::decode($response['body'])['pages'];
         self::assertIsArray($pages);
         self::assertContains(
-            ['id' => self::KURS, 'path' => 'termine/brotbackkurs', 'template' => 'termin', 'status' => 'listed', 'title' => 'Brotbackkurs'],
+            ['id' => self::KURS, 'path' => 'termine/brotbackkurs', 'template' => 'termin', 'status' => 'listed', 'title' => 'Brotbackkurs', 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 3]]],
             $pages,
         );
         self::assertCount(5, $pages);
@@ -447,7 +447,7 @@ final class PanelApiTest extends TestCase
         );
 
         $french = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'fr', 'after' => $english]]]);
-        $broken = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'en', 'after' => ['value' => 'Bread']]]]);
+        $broken = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'en', 'after' => ['value' => 'Bread', 'source' => 'kein-hash']]]]);
         $undone = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'lang' => 'en', 'after' => $live]]]);
 
         self::assertSame([422, ['fr']], [$french['status'], self::problemLangs($french)], $french['body']);

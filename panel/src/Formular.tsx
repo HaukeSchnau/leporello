@@ -15,6 +15,7 @@ import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { Sections } from "./Sections.ts"
+import { TranslationCard } from "./Uebersetzung.tsx"
 
 /**
  * The Formular Surface, the fields card: one editor per Field of what is selected, the selected
@@ -29,6 +30,8 @@ export function Formular(props: {
   const { editing, controller } = props
   const pageChange = useAtomValue(Editor.pageChangeAtom)
   const selected = useAtomValue(Editor.selectedAtom)
+  const lang = useAtomValue(Editor.languageAtom)
+  if (lang !== null && pageChange !== "delete") return <TranslationCard editing={editing} controller={controller} lang={lang} title={props.title} />
   if (selected !== null && pageChange !== "delete") return <SectionCard editing={editing} controller={controller} path={selected} />
   return (
     <section className="card formular" aria-label="Formular">

@@ -1722,3 +1722,146 @@ fieldset.img > legend {
     grid-template-areas: "seite" "card";
   }
 }
+
+/* ---------- translating a Page ---------- */
+
+.ws:has(> .ue-bar) {
+  grid-template-areas: "lang lang" "seite card";
+}
+.ws[data-outline]:has(> .ue-bar) {
+  grid-template-areas: "lang lang lang" "outline seite card";
+}
+@media (max-width: 899px) {
+  .ws:has(> .ue-bar),
+  .ws[data-outline]:has(> .ue-bar) {
+    grid-template-areas: "lang" "outline" "card" "seite";
+  }
+}
+.ue-bar {
+  grid-area: lang;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+.ue-langs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.ue-langs > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  color: var(--c-mute);
+  box-shadow: inset 0 -1px 0 var(--c-line);
+}
+.ue-langs > button:hover,
+.ue-langs > button[aria-pressed="true"] {
+  color: var(--c-ink);
+}
+.ue-langs > button[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--c-ink);
+}
+.ue-bar > .hint {
+  flex: 1 1 260px;
+}
+.ue-state,
+.ue-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--c-mute);
+  white-space: nowrap;
+}
+/* Three shapes: a filled dot, a half-filled one and an empty ring. */
+.ue-mk {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--c-mute);
+}
+[data-state="current"] > .ue-mk {
+  box-shadow: none;
+  background: var(--c-ok);
+}
+[data-state="stale"] > .ue-mk,
+.ue-mk[data-state="stale"] {
+  box-shadow: inset 0 0 0 1.5px var(--c-edit);
+  background: linear-gradient(90deg, var(--c-edit) 50%, transparent 50%);
+}
+.ue-page {
+  display: flex;
+  margin: -5px 0 4px;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+.ue-f {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin-bottom: 18px;
+}
+.ue-f > .fld {
+  margin-bottom: 0;
+}
+/* On the label's line, at its end. */
+.ue-f > .ue-state {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.ol-t .ue-open {
+  display: flex;
+}
+.ue-stale,
+.ue-de {
+  margin: 0;
+  font-size: 12.5px;
+}
+.ue-de {
+  padding-left: 10px;
+  border-left: 1px solid var(--c-line);
+  color: var(--c-mute);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.ue-de > .fld-l {
+  display: block;
+}
+.ue-list {
+  border-top: 1px solid var(--c-line);
+  padding-top: 14px;
+}
+.ue-list h3 {
+  font-weight: 400;
+  margin: 10px 0 0;
+}
+.ue-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ue-list button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--c-line);
+}
+.ue-list button:hover {
+  border-bottom-color: var(--c-ink);
+}
+.ol-row [hidden] {
+  display: none;
+}

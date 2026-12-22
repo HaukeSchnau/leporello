@@ -169,9 +169,10 @@ describe("Draft", () => {
     const hero = { id: "se_01JFQA0HER0000000000000000", type: "hero", variant: "geteilt", tone: "dunkel", fields: { titel: "Brot vom Hafen", bild: null } }
     const zeiten = { id: "se_01JFQA0ZTS0000000000000000", type: "oeffnungszeiten", variant: "tabelle", tone: "hell", fields: { titel: "Öffnungszeiten", zeiten: null } }
     const neu = { id: "se_01JFQZNEW00000000000000000", type: "text", variant: "normal", tone: "hell", fields: { text: null } }
-    const translations = [{ field: `inhalt/${zeiten.id}/titel`, lang: "en" }]
+    const english = { value: "Opening hours", source: "x" }
+    const titel = `en:inhalt/${zeiten.id}/titel`
     const stack = (changeSet: Draft.ChangeSet | null = null) =>
-      Draft.make({ keys: ["title", "inhalt"], live: { title: "Über die Backstube", inhalt: [hero, zeiten] }, changeSet, stacks: ["inhalt"], translations })
+      Draft.make({ keys: ["title", "inhalt", titel], live: { title: "Über die Backstube", inhalt: [hero, zeiten], [titel]: english }, changeSet, stacks: ["inhalt"] })
     const sent = (draft: Draft) => Draft.request(draft, valid)?.changes
 
     it("adds a Section last as the whole Section alone, as propose_change does, and anywhere else with the order", () => {
@@ -201,11 +202,39 @@ describe("Draft", () => {
         rev: 1,
         changes: [
           { field: `inhalt/${zeiten.id}`, before: zeiten, after: null },
-          { field: `inhalt/${zeiten.id}/titel`, lang: "en", before: { value: "Opening hours", source: "x" }, after: null },
+          { field: `inhalt/${zeiten.id}/titel`, lang: "en", before: english, after: null },
         ],
       })
       expect(Draft.request(answered, valid)).toBeNull()
+      expect(Draft.unsaved(answered)).toEqual({})
       expect(sent(Draft.undo(answered))).toEqual([])
+    })
+
+    it("takes the Translations inside a list item along when it goes, live and drafted, also after the Page opens again", () => {
+      const item = { id: "it_01JFQA0Z1T0000000000000000", fields: { tage: "Mo–Fr" } }
+      const [live, drafted] = [`en:ablauf/${item.id}/tage`, `en:ablauf/${item.id}/zeit`]
+      const open = (changeSet: Draft.ChangeSet | null) => Draft.make({ keys: ["ablauf", live, drafted], live: { ablauf: [item], [live]: { value: "Mon–Fri", source: "x" } }, changeSet })
+      const translated = Draft.settle(Draft.edit(open(null), drafted, { value: "7am" }))
+      const removed = Draft.settle(Draft.edit(translated, "ablauf", null))
+
+      expect(sent(removed)).toEqual([
+        { field: "ablauf", after: null },
+        { field: `ablauf/${item.id}/tage`, lang: "en", after: null },
+      ])
+      expect(sent(Draft.undo(removed))).toEqual([{ field: `ablauf/${item.id}/zeit`, lang: "en", after: { value: "7am" } }])
+
+      const reopened = open({
+        rev: 1,
+        changes: [
+          { field: "ablauf", before: [item], after: null },
+          { field: `ablauf/${item.id}/tage`, lang: "en", before: { value: "Mon–Fri", source: "x" }, after: null },
+        ],
+      })
+      expect(Draft.request(reopened, valid)).toBeNull()
+      expect(Draft.unsaved(reopened)).toEqual({})
+      // Keeping a colleague's list brings the item back, and its English with it.
+      const kept = Draft.resolved(reopened, [{ key: "ablauf", keep: "theirs", now: [item] }])
+      expect(Draft.count(kept)).toBe(0)
     })
 
     it("composes the set's paths into the stack when the Page opens again", () => {

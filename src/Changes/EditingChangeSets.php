@@ -103,6 +103,20 @@ final readonly class EditingChangeSets
     }
 
     /**
+     * The state of every Translation $page needs once $set, an editing set for it, is published: a
+     * Translation the set changes together with its German is current, as Publish leaves it.
+     *
+     * @return array<string, array<string, 'current'|'stale'|'missing'>> by language, then path
+     */
+    public function translationStates(Page $page, ?ChangeSet $set = null): array
+    {
+        $after = $set === null ? $page : $this->publish->preview($page, $set->changes);
+        $template = $this->schema->template($after->template);
+
+        return $template === null ? [] : Translations::states($after, $template, $this->schema);
+    }
+
+    /**
      * Every pending Change set that reads. A file that does not is left out, so one broken set never
      * keeps the panel from every Page; `check` reports it.
      *
@@ -500,6 +514,7 @@ final readonly class EditingChangeSets
         $whole = $media ? '$media' : '$page';
         $deletes = array_filter($edits, static fn (array $edit) => ($edit['page'] ?? $record) === $record && $edit['field'] === $whole && $edit['after'] === null) !== [];
         $pages = $this->pages();
+        $german = null;
         [$changes, $problems] = [[], self::twice($record, $edits, $source)];
         foreach ($problems === [] ? $edits : [] as $edit) {
             ['field' => $field, 'lang' => $lang, 'after' => $after] = $edit;
@@ -533,9 +548,11 @@ final readonly class EditingChangeSets
                 }
             }
             if ($field === UrlTree::SLUG) {
-                $after = self::withSource($after, $before, $this->slugOf($record, $edits));
-            } elseif (Ids::isMedia($on) && $lang !== null && $lang !== $source) {
-                $after = self::withSource($after, $before, $this->sourceOf($record, $on, $field, $edits));
+                $after = self::slugWithSource($after, $before, $this->slugOf($record, $edits));
+            } elseif ($lang !== null && $lang !== $source && self::lacksSource($after)) {
+                $after = self::madeFrom($after, Ids::isMedia($on)
+                    ? Translations::source($this->sourceOf($record, $on, $field, $edits))
+                    : $this->sourceHash($field, $german ??= $this->withSourceEdits($record, $edits)));
             }
             if (!Json::equal($before, $after)) {
                 $changes[] = new FieldChange($on, $field, $lang, $before, $after);
@@ -577,6 +594,37 @@ final readonly class EditingChangeSets
         }
 
         return $this->publish->media()->now(new FieldChange($media, $field, null, null, null))[1];
+    }
+
+    /**
+     * The live Page once the source-language Field changes among $edits apply, which its Translations
+     * are made from. An edit that names no Field changes nothing here; it is refused at its own place.
+     *
+     * @param list<Edit> $edits
+     */
+    private function withSourceEdits(string $record, array $edits): Page
+    {
+        $source = $this->schema->sourceLanguage();
+        $page = $this->pages()->get($record);
+        $changes = [];
+        foreach ($edits as $edit) {
+            if (($edit['page'] ?? $record) === $record && ($edit['lang'] ?? $source) === $source && !str_starts_with($edit['field'], '$')) {
+                $changes[] = new FieldChange($record, $edit['field'], null, null, $edit['after']);
+            }
+        }
+        try {
+            return $this->publish->preview($page, $changes);
+        } catch (ContentError) {
+            return $page;
+        }
+    }
+
+    /** The hash of $page's source value at a Translation path. A path that names no translatable Field gets the hash of nothing, and Publish's rules refuse it. */
+    private function sourceHash(string $path, Page $page): string
+    {
+        $template = $this->schema->template($page->template);
+
+        return ($template === null ? null : Translations::sourceOf($path, $page, $template, $this->schema)) ?? Translations::source(null);
     }
 
     /**
@@ -639,12 +687,20 @@ final readonly class EditingChangeSets
                 continue;
             }
             $translations->{$lang} ??= new \stdClass();
-            $translations->{$lang}->{$field} = $field === UrlTree::SLUG ? self::withSource($after, null, $slug) : $after;
+            $translations->{$lang}->{$field} = $field === UrlTree::SLUG ? self::slugWithSource($after, null, $slug) : $after;
         }
         if ($problems !== []) {
             return [[], $problems];
         }
         $after = (object) ['format' => $new->format, 'id' => $page, 'template' => $new->template, 'status' => $new->status, 'fields' => $fields];
+        $german = Page::fromDecoded($after, "$page \$page");
+        foreach (get_object_vars($translations) as $byPath) {
+            foreach ($byPath instanceof \stdClass ? get_object_vars($byPath) : [] as $field => $translation) {
+                if (self::lacksSource($translation)) {
+                    $byPath->{$field} = self::madeFrom($translation, $this->sourceHash((string) $field, $german));
+                }
+            }
+        }
         if (get_object_vars($translations) !== []) {
             $after->translations = $translations;
         }
@@ -704,19 +760,28 @@ final readonly class EditingChangeSets
         return $problems;
     }
 
+    /** Whether a Translation is sent as `{value}` alone, which says it is made from the source value it is saved with. */
+    private static function lacksSource(mixed $translation): bool
+    {
+        return $translation instanceof \stdClass && array_keys(get_object_vars($translation)) === ['value'];
+    }
+
+    private static function madeFrom(mixed $translation, string $source): \stdClass
+    {
+        return (object) ['value' => $translation instanceof \stdClass ? $translation->value ?? null : null, 'source' => $source];
+    }
+
     /**
-     * A Translation with a `source`: the one it is sent with, else the one it had, else the hash of
-     * the source-language value. A slug names a Page, so its source is never compared; a media file's
-     * Translation sent without one is made from the source value it is saved with.
+     * A slug with a `source`: the one it is sent with, else the one it had, else the hash of the
+     * source-language slug. A slug names a Page, so its source is never compared.
      */
-    private static function withSource(mixed $after, mixed $before, mixed $value): mixed
+    private static function slugWithSource(mixed $after, mixed $before, ?string $slug): mixed
     {
         if (!$after instanceof \stdClass || property_exists($after, 'source')) {
             return $after;
         }
-        $source = $before instanceof \stdClass && is_string($before->source ?? null) ? $before->source : Translations::source($value);
 
-        return (object) ['value' => $after->value ?? null, 'source' => $source];
+        return self::madeFrom($after, $before instanceof \stdClass && is_string($before->source ?? null) ? $before->source : Translations::source($slug));
     }
 
     /**

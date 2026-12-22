@@ -1,3 +1,4 @@
+import * as Predicate from "effect/Predicate"
 import { useState } from "react"
 import type { Api } from "./Api.ts"
 
@@ -19,6 +20,8 @@ export const shown = (value: unknown): string => {
   if (value === null || value === "") return "(leer)"
   if (typeof value === "string") return value
   if (typeof value === "number" || typeof value === "boolean") return String(value)
+  // A Translation shows as its text; the source it was made from says nothing to a person.
+  if (Predicate.hasProperty(value, "value") && Predicate.hasProperty(value, "source")) return shown(value.value)
   if (Array.isArray(value)) return value.length === 1 ? "1 Eintrag" : `${value.length} Einträge`
   return JSON.stringify(value)
 }

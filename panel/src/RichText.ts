@@ -42,6 +42,11 @@ const characters = (node: Node): number => (node.text === undefined ? (node.cont
 /** The number of characters of a rich text value's text, in code points like the server's mb_strlen. */
 export const length = (value: unknown): number => (isDoc(value) ? value.content.reduce((sum, node) => sum + characters(node), 0) : 0)
 
+const textOf = (node: Node): string => node.text ?? (node.content ?? []).map(textOf).join(node.type === "paragraph" || node.type === "heading" ? "" : "\n")
+
+/** A rich text value's text alone, each paragraph on its own line, for reading beside another. */
+export const plain = (value: unknown): string => (isDoc(value) ? value.content.map(textOf).filter((line) => line !== "").join("\n") : "")
+
 const rank = (mark: Mark): number => MARKS.findIndex((name) => name === mark.type)
 
 const canonicalMark = (mark: Mark): Mark => (mark.type === "link" ? { type: "link", attrs: { href: mark.attrs?.["href"] } } : { type: mark.type })

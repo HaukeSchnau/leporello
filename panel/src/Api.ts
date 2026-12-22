@@ -93,12 +93,22 @@ const AccountWithLink = Schema.Struct({ account: AccountEntry, link: Link })
 /** A new account or a new link: the link's token appears in this answer and nowhere else. */
 export interface AccountWithLink extends Schema.Schema.Type<typeof AccountWithLink> {}
 
+/** Whether a Translation was made from the German the Page has now, from an older one, or is not there. */
+const TranslationState = Schema.Literals(["current", "stale", "missing"])
+export type TranslationState = typeof TranslationState.Type
+
+/** The state of each Translation a Page needs, by language and Field path, once the editor's draft is published. */
+const TranslationStates = Schema.Record(Schema.String, Schema.Record(Schema.String, TranslationState))
+export interface TranslationStates extends Schema.Schema.Type<typeof TranslationStates> {}
+
 const PageSummary = Schema.Struct({
   id: Schema.String,
   path: Schema.String,
   template: Schema.String,
   status: Schema.String,
   title: Schema.NullOr(Schema.String),
+  /** How many of the Page's Translations are in each state, by language. */
+  translations: Schema.Record(Schema.String, Schema.Record(TranslationState, Schema.Number)),
   /** The editor's draft of the Page, if there is one. */
   draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
   /** A Page the editor creates, which is not live yet. */
@@ -130,6 +140,7 @@ const Page = Schema.Struct({
     translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
   }),
   changeSet: Schema.NullOr(ChangeSet),
+  translations: TranslationStates,
   revert: Schema.NullOr(Revert),
   /** The editor's set creates the Page, and `page` is how it would go live. */
   created: Schema.optionalKey(Schema.Boolean),
@@ -491,17 +502,16 @@ export const revokePreviewLink = (options: { readonly csrf: string; readonly pag
     Effect.map((answer) => answer.links),
   )
 
-const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet) })
+const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet), translations: Schema.optionalKey(TranslationStates) })
+/** The editing set as the server holds it, and for a Page what is left to translate. */
+export interface Saved extends Schema.Schema.Type<typeof ChangeSetBody> {}
 
 /** Where a record's editing set lives: a Page's under pages/, a media file's under media/. */
 const at = (record: string) => (record.startsWith("md_") ? `media/${record}` : `pages/${record}`)
 
 /** The editor's editing Change set alone, to see which of its Fields moved on the live Site. */
 export const changeSet = (page: string) =>
-  send("GET", `${at(page)}/change-set`).pipe(
-    Effect.flatMap(decode(ChangeSetBody)),
-    Effect.map((answer) => answer.changeSet),
-  )
+  send("GET", `${at(page)}/change-set`).pipe(Effect.flatMap(decode(ChangeSetBody)))
 
 /**
  * Saves the whole editing Change set. An empty one deletes it, and the answer's changeSet is null.
@@ -518,10 +528,7 @@ export const save = (options: {
     csrf: options.csrf,
     body: options.inFlight === undefined ? options.request : { ...options.request, inFlight: options.inFlight },
     keepalive: options.keepalive ?? false,
-  }).pipe(
-    Effect.flatMap(decode(ChangeSetBody)),
-    Effect.map((answer) => answer.changeSet),
-  )
+  }).pipe(Effect.flatMap(decode(ChangeSetBody)))
 
 const Published = Schema.Struct({ result: Schema.Literals(["live", "already"]), id: Schema.String })
 
@@ -544,7 +551,6 @@ export interface Resolution {
 export const resolve = (options: { readonly csrf: string; readonly page: string; readonly rev: number; readonly resolutions: ReadonlyArray<Resolution> }) =>
   send("POST", `${at(options.page)}/change-set/resolve`, { csrf: options.csrf, body: { rev: options.rev, resolutions: options.resolutions } }).pipe(
     Effect.flatMap(decode(ChangeSetBody)),
-    Effect.map((answer) => answer.changeSet),
   )
 
 /**
