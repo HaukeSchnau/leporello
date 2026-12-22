@@ -193,3 +193,21 @@ test("a press on a photo's button counts, though its description arrives in the 
   await page.mouse.up()
   await expect(bild(page).getByRole("radiogroup", { name: "Mediathek" })).toBeVisible()
 })
+
+test("a press on a photo's button counts, though the page beside it arrives in the middle of it", async ({ page, site }) => {
+  await logIn(page, site)
+  let arrive = () => {}
+  const arrived = new Promise<void>((resolve) => (arrive = resolve))
+  await page.route(/\/panel\/api\/pages\/[^/]+\/preview/, async (route) => {
+    await arrived
+    await route.continue()
+  })
+  await openTitelbild(page)
+  await expect(bild(page)).toContainText("Beschreibung: „")
+  await bild(page).getByRole("button", { name: "Aus der Mediathek" }).hover()
+  await page.mouse.down()
+  arrive()
+  await expect(page.frameLocator('iframe[title="Vorschau der Seite"]').locator("[data-selected]").first()).toBeVisible()
+  await page.mouse.up()
+  await expect(bild(page).getByRole("radiogroup", { name: "Mediathek" })).toBeVisible()
+})

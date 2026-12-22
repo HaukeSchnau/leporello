@@ -222,17 +222,23 @@ export function Seite(props: {
     if (field !== null) for (const shown of Canvas.fieldElements(document, field)) shown.setAttribute(Canvas.CURRENT, "")
   }, [selected, field, document, render])
 
-  // Keeps what is selected elsewhere in view.
+  // Keeps what is selected elsewhere in view. A page that arrives after the selection does not scroll once
+  // the person is busy in the card, because that would move the card's buttons away under a press.
+  const arrived = useRef<Document | null>(null)
+  const interrupts = () => arrived.current !== document && window.document.querySelector(".ws-card:is(:hover, :focus-within)") !== null
   useEffect(() => {
     if (document === null || selected === null) return
     const here = clicked.current === selected
     clicked.current = undefined
-    if (!here) Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" })
+    if (!here && !interrupts()) Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" })
   }, [selected, document])
   useEffect(() => {
-    if (document === null || field === null || !docked || host.current !== null) return
+    if (document === null || field === null || !docked || host.current !== null || interrupts()) return
     Canvas.fieldElements(document, field)[0]?.scrollIntoView({ block: "nearest" })
   }, [field, document, docked])
+  useEffect(() => {
+    arrived.current = document
+  }, [document])
 
   // In the flow the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null
