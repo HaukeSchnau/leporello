@@ -43,6 +43,20 @@ trait WakeUpHarness
         return ['Cookie' => $cookie[0], 'X-Leporello-Csrf' => $csrf, 'Content-Type' => 'application/json'];
     }
 
+    /**
+     * The ID of the editing Change set an autosave answered with.
+     *
+     * @param array{status: int, headers: array<string, string>, body: string} $saved
+     */
+    private static function changeSetId(array $saved): string
+    {
+        $set = self::decode($saved['body'])['changeSet'];
+        Assert::assertIsArray($set);
+        Assert::assertIsString($set['id']);
+
+        return $set['id'];
+    }
+
     /** @return list<int> the seqs in the Change log */
     private function logged(): array
     {

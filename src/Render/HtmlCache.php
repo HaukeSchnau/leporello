@@ -23,8 +23,9 @@ use Leporello\TestHooks;
  *   cached page older than the file it came from.
  * - `cache/.seq` holds the seq the cache was last rendered at. While it is below the log's head,
  *   refresh() re-renders the Pages the newer entries touched, in every language they exist in.
- *   Publish and every PHP request run it, so a re-render a crash cut short finishes on the next
- *   one. Some entries clear the rest of the cache too, because other Pages show what they change:
+ *   Only Publish runs it, once the head is applied in full, for itself and for every PHP request
+ *   that finds the cache behind, so a re-render a crash cut short finishes on the next one. Some
+ *   entries clear the rest of the cache too, because other Pages show what they change:
  *   - creating, moving or deleting a Page, or replacing it whole, and changing its slug
  *     Translation, change its URL, and any Page may link to it
  *   - adding or removing a Translation can make a Page exist in a language or stop, which changes
@@ -263,19 +264,21 @@ final readonly class HtmlCache
         return $rerendered;
     }
 
-    /** Re-renders the cached Pages whose boundary has come, and forgets boundaries of paths no longer cached. */
+    /**
+     * Re-renders the cached Pages whose boundary has come, and forgets boundaries of paths no longer
+     * cached. A path keeps its passed boundary until it is rendered again, so a run cut short leaves
+     * the rest for the next one.
+     */
     private function rerenderPassedBoundaries(int $now): void
     {
         $boundaries = $this->boundaries();
-        $kept = array_filter($boundaries, fn (int $at, string $path): bool => $at > $now && is_file("$this->folder{$path}index.html"), ARRAY_FILTER_USE_BOTH);
-        if ($kept === $boundaries) {
-            return;
+        $passed = array_keys(array_filter($boundaries, static fn (int $at): bool => $at <= $now));
+        foreach ($passed as $path) {
+            $this->rerenderPath($path);
         }
-        $this->writeBoundaries($kept);
-        foreach (array_keys(array_diff_key($boundaries, $kept)) as $path) {
-            if ($boundaries[$path] <= $now) {
-                $this->rerenderPath($path);
-            }
+        $kept = array_filter($this->boundaries(), fn (int $at, string $path): bool => $at > $now && is_file("$this->folder{$path}index.html"), ARRAY_FILTER_USE_BOTH);
+        if ($kept !== $boundaries) {
+            $this->writeBoundaries($kept);
         }
     }
 

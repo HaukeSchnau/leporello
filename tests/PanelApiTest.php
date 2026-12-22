@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 /** Seam 2: the panel's JSON API reads Pages and the dump and keeps each editor's editing Change set. */
 final class PanelApiTest extends TestCase
 {
+    use EditingTab;
     use SecondFactorLogin;
     use Editors;
     use FirstAdmin;
@@ -177,6 +178,34 @@ final class PanelApiTest extends TestCase
             self::assertSame([['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs im Hafen']], $set['changes']);
         }
         self::assertSame($saved, $this->read(self::string($this->pendingFile())), 'A refused autosave writes nothing.');
+    }
+
+    /** Every set counts its `rev` from 1, so a tab names the set too. */
+    public function testATabFromBeforeAPublishNeverTouchesTheNextDraftAtTheSameRev(): void
+    {
+        $route = 'pages/' . self::KURS . '/change-set';
+        $first = self::string(self::changeSet($this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']))['id']);
+        self::assertSame(200, $this->api('POST', "$route/publish", ['rev' => 1])['status']);
+        $next = self::changeSet($this->autosave(self::KURS, 0, ['raum' => 'Keller']));
+        self::assertSame(1, $next['rev']);
+        $saved = $this->read(self::string($this->pendingFile()));
+        $title = [['field' => 'title', 'after' => 'Aus dem alten Tab']];
+
+        $old = [
+            'autosave' => ['PUT', $route, ['changes' => $title]],
+            'exit save' => ['PUT', $route, ['changes' => $title, 'inFlight' => [['field' => 'raum', 'after' => 'Keller']]]],
+            'publish' => ['POST', "$route/publish", []],
+            'schedule' => ['POST', "$route/schedule", ['start' => '2099-12-20T00:00', 'end' => null]],
+            'resolve' => ['POST', "$route/resolve", ['resolutions' => []]],
+        ];
+        foreach ($old as $kind => [$method, $path, $body]) {
+            $stale = $this->api($method, $path, ['changeSet' => $first, 'rev' => 1] + $body);
+            self::assertSame([409, 'stale'], [$stale['status'], self::decode($stale['body'])['code'] ?? null], "$kind: {$stale['body']}");
+            $nameless = $this->api($method, $path, ['changeSet' => null, 'rev' => 1] + $body);
+            self::assertSame(400, $nameless['status'], "$kind: a rev without its set says too little.");
+        }
+        self::assertSame($saved, $this->read(self::string($this->pendingFile())));
+        self::assertNull($this->logEntry(2));
     }
 
     public function testAFieldBackAtItsBeforeDropsOutAndAnEmptySetIsGone(): void
@@ -592,6 +621,8 @@ final class PanelApiTest extends TestCase
         $as ??= $this->anna;
         $headers = ['Cookie' => $as['cookie'], ...($method === 'GET' ? [] : ['X-Leporello-Csrf' => $as['csrf'], 'Content-Type' => 'application/json']), ...$headers];
 
-        return $this->request($method, "/panel/api/$path", $headers, $body === null ? '' : (string) json_encode($body, JSON_UNESCAPED_UNICODE));
+        $body = $this->namingItsSet($as['cookie'], $path, $body);
+
+        return $this->seeing($as['cookie'], $path, $this->request($method, "/panel/api/$path", $headers, $body === null ? '' : (string) json_encode($body, JSON_UNESCAPED_UNICODE)));
     }
 }

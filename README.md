@@ -4,7 +4,7 @@ Leporello is a flat-file PHP CMS for small-business websites. It keeps the schem
 
 ## Status
 
-Pre-alpha. Phase 0 of the [v1 spec](docs/spec.md) is in place: the Composer package `leporello/cms`, its checks and CI. Phase 1 has begun: `leporello build` writes the Schema dump, and `leporello publish <id>` publishes a pending Change set into the Change log. Nothing is released on Packagist. The name may still change before the first release.
+Pre-alpha. Every phase of the [v1 spec](docs/spec.md) is built, and the starter Site in `starter/` runs on a real shared host. Nothing is released on Packagist. The name may still change before the first release.
 
 - [v1 spec](docs/spec.md): what v1 builds, phase by phase, and every decision behind it.
 - [Glossary](docs/GLOSSARY.md): the domain terms the code and docs use.
@@ -42,7 +42,7 @@ composer install --no-dev --classmap-authoritative --no-interaction
 vendor/bin/leporello deploy sftp://user@host/~/html
 ```
 
-`leporello deploy` refuses a `vendor/` with dev packages, builds the Site, renders every Page, and uploads over SFTP into `releases/<UTC time>-<commit>.part`, then renames it. It switches by writing a higher pointer file, checks that the Site answers from the new release (`X-Leporello-Release`), points back to the release before if it doesn't, and keeps the newest 3 releases. It never writes `content/`, `media/` or `storage/` on a Site that is already installed. The first deploy into an empty docroot installs the Site: the shim, the repository's Content and media, the first admin and the SMTP password, then runs the doctor check as that admin.
+`leporello deploy` refuses a `vendor/` with dev packages, builds the Site, renders every Page, and uploads over SFTP into `releases/<UTC time>-<commit>.part`, then renames it. It switches by writing a higher pointer file, checks that the Site answers from the new release (`X-Leporello-Release`), points back to the release before if it doesn't, and keeps the newest 3 releases. Before it switches, the new release checks on the host whether it can take over (preflight), and when it ships a content format step, it takes a snapshot of the Content first. On a Site that is already installed, a deploy leaves `media/`, accounts and submissions alone. It writes `content/` only through such a step, and in `storage/` only the deploy secret, the snapshot, and the first admin or SMTP password when the Site has none. The first deploy into an empty docroot installs the Site: the shim, the repository's Content and media, the first admin and the SMTP password, then runs the doctor check as that admin.
 
 The host needs an SFTP account and nothing else. CI needs PHP, Composer, git and OpenSSH's `sftp`, and hands every credential over as a file, as Calder's `Secret.file` does. Nothing secret goes on the command line, and nothing is printed.
 
@@ -51,6 +51,7 @@ The host needs an SFTP account and nothing else. CI needs PHP, Composer, git and
 | `LEPORELLO_SFTP_KNOWN_HOSTS_FILE` | the SFTP server's host key, as a `known_hosts` line; required |
 | `LEPORELLO_SFTP_KEY_FILE` | the SFTP private key, or else |
 | `LEPORELLO_SFTP_PASSWORD_FILE` | the SFTP password |
+| `LEPORELLO_DEPLOY_SECRET_FILE` | a random secret of at least 32 characters, the same for every deploy of the Site; it signs the preflight, snapshot and migration requests; required |
 | `LEPORELLO_ADMIN_EMAIL` | the first admin's address, for the first deploy |
 | `LEPORELLO_ADMIN_PASSWORD_FILE` | the first admin's password, for the first deploy |
 | `LEPORELLO_SMTP_PASSWORD_FILE` | the password of the mailbox `site/config.php` names, for the first deploy |

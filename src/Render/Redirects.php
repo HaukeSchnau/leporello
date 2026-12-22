@@ -148,7 +148,7 @@ final readonly class Redirects
             $state = $before;
             foreach ($state->urls() as $path => $byLang) {
                 foreach ($byLang as $lang => $url) {
-                    $old[$url] ??= [(string) $state->id($path), $lang, $seq];
+                    $old[$url] ??= [(string) $state->id((string) $path), $lang, $seq];
                 }
             }
         }

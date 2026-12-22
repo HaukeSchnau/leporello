@@ -197,7 +197,9 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
             theirs={{ label: "Jetzt online", cta: "Diese Fassung behalten" }}
             mine={{ label: "Vorschlag", cta: "Vorschlag übernehmen" }}
             confirm="Übernehmen"
-            onConfirm={(resolutions) => decide(Api.resolveProposal({ csrf, id, hash: proposal.hash, resolutions }))}
+            onConfirm={(choices) =>
+              decide(Api.resolveProposal({ csrf, id, hash: proposal.hash, resolutions: Api.resolutions(choices, moved.map((change) => ({ ...change, now: change.before }))) }))
+            }
           />
         )}
         {refusal !== null && <Problem alert>{refusal}</Problem>}

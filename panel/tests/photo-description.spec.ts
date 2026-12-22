@@ -204,6 +204,8 @@ test("a press on a photo's button counts, though the page beside it arrives in t
   })
   await openTitelbild(page)
   await expect(bild(page)).toContainText("Beschreibung: „")
+  // As far down as the panel goes without its page, where the card had no room to be pinned.
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }))
   await bild(page).getByRole("button", { name: "Aus der Mediathek" }).hover()
   await page.mouse.down()
   arrive()

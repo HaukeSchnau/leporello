@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 /** Seam 1: Change sets that create, move and delete Pages (`$page`, `$path`) through `leporello publish`. */
 final class PageChangeTest extends TestCase
 {
+    use CrashHarness;
     use FixtureSite;
 
     private const string TERMINE = 'pg_01JFQ9TERM0000000000000000';
@@ -233,6 +234,55 @@ final class PageChangeTest extends TestCase
             ]],
             self::decode($stdout)['drift'],
         );
+    }
+
+    /**
+     * What someone does by hand between a crash and its recovery stays, and `adopt` records it.
+     *
+     * @return iterable<string, array{string, \Closure(string): mixed, list<string>, list<string>}> the case,
+     *     the hand edit in the Site's folder, the paths there after recovery, and the Fields `adopt` records
+     */
+    public static function handEdits(): iterable
+    {
+        $write = static fn (string $file, string $from, string $to): \Closure => static fn (string $site) => file_put_contents("$site/$file", str_replace($from, $to, (string) file_get_contents("$site/$file")));
+        yield 'a Page to delete was edited' => ['delete', $write('content/kontakt/page.json', '"Kontakt"', '"Von Hand"'), ['kontakt/page.json'], ['$page', '$path']];
+        yield 'a Page to delete got a child Page' => ['delete', static function (string $site): void {
+            mkdir("$site/content/kontakt/anfahrt");
+            file_put_contents("$site/content/kontakt/anfahrt/page.json", self::NEW_PAGE_JSON);
+        }, ['kontakt/page.json', 'kontakt/anfahrt/page.json'], ['$page', '$path']];
+        yield 'a Page to move was moved elsewhere' => ['move', static fn (string $site) => rename("$site/content/termine", "$site/content/kalender"), ['kalender/page.json', 'kalender/brotbackkurs/page.json'], ['$path']];
+        yield 'another Page sits where one is to be created' => ['create', static function (string $site): void {
+            mkdir("$site/content/termine/oeffnungszeiten");
+            file_put_contents("$site/content/termine/oeffnungszeiten/page.json", str_replace(self::NEW, 'pg_01JFQ9HAND0000000000000000', self::NEW_PAGE_JSON));
+        }, ['termine/oeffnungszeiten/page.json'], ['$path', '$page']];
+    }
+
+    /**
+     * @param \Closure(string): mixed $edit
+     * @param list<string> $there
+     * @param list<string> $adopted
+     */
+    #[DataProvider('handEdits')]
+    public function testRecoveryKeepsWhatWasChangedByHandSinceTheCrash(string $case, \Closure $edit, array $there, array $adopted): void
+    {
+        $this->writeChangeSet(self::FIRST, match ($case) {
+            'create' => $this->create(),
+            'move' => [$this->path(self::TERMINE, 'termine', 'veranstaltungen')],
+            default => $this->delete(self::KONTAKT, 'kontakt'),
+        });
+        $this->killOnceLive(self::FIRST);
+        $edit($this->site);
+        $byHand = array_map(fn (string $path): string => $this->read("content/$path"), $there);
+
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+
+        self::assertSame([0, 'live'], [$exitCode, self::decode($stdout)['result'] ?? null], $stdout);
+        self::assertSame($byHand, array_map(fn (string $path): string => $this->read("content/$path"), $there));
+        self::assertFileDoesNotExist("$this->site/content/.changes/pending/" . self::FIRST . '.json');
+        $changes = self::decode($this->read('content/.changes/log/0000/00000002.json'))['changes'];
+        self::assertIsArray($changes);
+        self::assertEqualsCanonicalizing($adopted, array_column($changes, 'field'));
+        self::assertSame(['result' => 'clean'], self::decode($this->leporello(['adopt'])[1]));
     }
 
     /** @return iterable<string, array{string}> */

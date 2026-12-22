@@ -249,6 +249,27 @@ final readonly class Publish
     }
 
     /**
+     * Runs $work under the Site lock, once the head is finished and the HTML cache is up to date, for a
+     * visitor's request and whatever else only renders. Refreshing the cache without finishing the head
+     * would render the Content from before a Publish that died and call it up to date with the log.
+     *
+     * @template T
+     * @param \Closure(): T $work
+     * @return T
+     */
+    public function onceCaughtUp(\Closure $work): mixed
+    {
+        return $this->lock->hold(function () use ($work): mixed {
+            if ($this->recover()) {
+                $this->search?->refresh($this->log->head());
+            }
+            $this->cache?->refresh();
+
+            return $work();
+        });
+    }
+
+    /**
      * Writes a Change set that needs no checks to the log and applies it: a content format step,
      * which Migrate plans under the lock it holds through hold().
      *
@@ -453,12 +474,14 @@ final readonly class Publish
         if ($changeSet->reverts() === null) {
             $changeSet = $changeSet->withChanges($this->media->stamped($this->stamped($changeSet->changes)));
         }
-        $uses = $this->uses->refresh()['uses'];
+        $this->uses->refresh();
+        // A hand edit leaves no log entry for refresh() to follow, so what a file's deletion depends on is read from every Page.
+        $uses = fn (): array => $this->uses->rebuild()['uses'];
         $problems = [
             ...$this->valueProblems($changeSet->changes, $schema),
             ...$this->media->valueProblems($mediaChanges),
             ...$this->missingMedia($changeSet->changes),
-            ...$this->altRequired($changeSet->changes, static fn (): array => $uses),
+            ...$this->altRequired($changeSet->changes, $uses),
             ...$this->stillUsed($changeSet->changes, $uses),
             ...$this->clashesAfter($changeSet->changes),
         ];
@@ -480,22 +503,29 @@ final readonly class Publish
         return array_map(static fn (array $clash) => $clash + ['code' => 'urlClash'], UrlState::of($this->content, $this->schema)->clashesAfter($changes));
     }
 
-    /** Step 2: finish the head if its pending file still exists. Recovery only ever rolls forward. */
-    private function recover(): void
+    /**
+     * Step 2: finish the head if its pending file still exists. Recovery only ever rolls forward.
+     *
+     * @return bool whether there was one to finish
+     */
+    private function recover(): bool
     {
         $head = $this->log->head();
         if ($head === 0) {
-            return;
+            return false;
         }
         $live = $this->log->changeSet($head);
         if ($live === null) {
             $this->log->dropUnreadableHead($head);
 
-            return;
+            return false;
         }
-        if (is_file("$this->changes/pending/$live->id.json")) {
-            $this->finish($live);
+        if (!is_file("$this->changes/pending/$live->id.json")) {
+            return false;
         }
+        $this->finish($live);
+
+        return true;
     }
 
     /** Steps 7 to 9 for a Change set that is live. Safe to repeat. */
@@ -680,16 +710,16 @@ final readonly class Publish
      * the references away itself, as when a Page goes together with the files only it used.
      *
      * @param list<FieldChange> $changes
-     * @param array<string, list<Use>> $live where each file is used on the live Site
+     * @param \Closure(): array<string, list<Use>> $live where each file is used on the live Site, read only when a file goes
      * @return list<Problem>
      */
-    private function stillUsed(array $changes, array $live): array
+    private function stillUsed(array $changes, \Closure $live): array
     {
         $deleted = MediaChanges::deletes($changes);
         if ($deleted === []) {
             return [];
         }
-        $uses = $this->usesAfter($changes, $live);
+        $uses = $this->usesAfter($changes, $live());
 
         $problems = [];
         foreach ($deleted as $media) {
@@ -894,14 +924,18 @@ final readonly class Publish
 
     /**
      * Pages are created, moved and deleted first, then Fields change in path order. Each step is
-     * idempotent: a value equal to `after` is done, and any other gets `after`. A Page's cached HTML
-     * goes before its file changes, and a Page that moves, goes or changes a slug takes the cache
-     * below it along.
+     * idempotent: a value equal to `after` is done, and one equal to `before` gets `after`. When a
+     * recovery finds any other value, someone edited it by hand since the crash. That value stays, and
+     * `check` and `adopt` find it as drift, because the log says `after`. A Page's cached HTML goes
+     * before its file changes, and a Page that moves, goes or changes a slug takes the cache below it
+     * along.
      *
      * @param list<FieldChange> $changes
      */
     private function apply(array $changes): void
     {
+        // Held against the Pages as they are now: a change can alter what another one of the set reads.
+        $changes = array_values(array_filter($changes, $this->isUntouched(...)));
         foreach ($changes as $change) {
             $tree = in_array($change->field, ['$page', '$path', UrlTree::SLUG], true) ? $this->pages->pathOf($change->page) : null;
             if ($tree !== null) {
@@ -918,7 +952,27 @@ final readonly class Publish
                 $this->pages->write($page);
             }
         }
+        $deleted = MediaChanges::deletes($changes);
+        if ($deleted !== []) {
+            // A Page may use the file by now, through a hand edit or because it stayed itself. Then the file stays too.
+            $used = Uses::merged($this->uses->now());
+            $changes = array_values(array_filter($changes, static fn (FieldChange $change): bool => !in_array($change->page, $deleted, true) || !isset($used[$change->page])));
+        }
         $this->media->apply($changes);
+    }
+
+    /** Whether the Field or Translation $change addresses still holds its `before` or its `after`. Pages as a whole and media files are held against theirs where they apply. */
+    private function isUntouched(FieldChange $change): bool
+    {
+        if ($change->field === '$page' || $change->field === '$path' || MediaChanges::addresses($change)) {
+            return true;
+        }
+        if ($this->pages->pathOf($change->page) === null) {
+            return false;
+        }
+        [$there, $now] = $this->pages->value($change, $this->schema->sourceLanguage());
+
+        return $there && (Json::equal($now, $change->before) || Json::equal($now, $change->after));
     }
 
     /**
@@ -940,9 +994,9 @@ final readonly class Publish
      * Every Page as $changes would leave it, applied in memory the way Publish applies them: Pages
      * created, moved and deleted first, then each Page's Field changes and Translations.
      *
-     * @param array<string, Page> $pages by path in `content/`
+     * @param array<int|string, Page> $pages by path in `content/`
      * @param list<FieldChange> $changes
-     * @return array<string, Page> by path in `content/`
+     * @return array<int|string, Page> by path in `content/`
      */
     public function previewAll(array $pages, array $changes): array
     {

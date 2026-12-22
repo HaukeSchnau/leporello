@@ -52,7 +52,7 @@ final class ChristmasHoursTest extends TestCase
         ]]));
         self::assertSame(200, $saved['status'], $saved['body']);
         // Midnight on the client's clock in Berlin is 23:00 UTC, where Apache runs.
-        $scheduled = $this->request('POST', "$url/schedule", $anna, (string) json_encode(['rev' => 1, 'start' => '2027-12-20T00:00', 'end' => '2028-01-02T00:00']));
+        $scheduled = $this->request('POST', "$url/schedule", $anna, (string) json_encode(['changeSet' => self::changeSetId($saved), 'rev' => 1, 'start' => '2027-12-20T00:00', 'end' => '2028-01-02T00:00']));
         self::assertSame(200, $scheduled['status'], $scheduled['body']);
         self::assertSame(['RewriteCond %{TIME} <20271219230000'], $this->wakeUpConditions());
 

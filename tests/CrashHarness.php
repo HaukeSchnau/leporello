@@ -22,6 +22,23 @@ trait CrashHarness
         }
     }
 
+    /**
+     * Publishes the pending Change set $id and kills it the moment its log entry exists: it is live, and
+     * no Page has changed yet.
+     */
+    private function killOnceLive(string $id): void
+    {
+        $before = $this->snapshot();
+        [, , $trace] = $this->leporello(['publish', $id], ['LEPORELLO_TEST_TRACE' => '1']);
+        $this->restore($before);
+        self::removeTree((string) array_pop($this->snapshots));
+        $linked = array_search('linked', self::crashPoints($trace), true);
+        Assert::assertIsInt($linked, $trace);
+
+        Assert::assertSame(9, $this->leporello(['publish', $id], ['LEPORELLO_TEST_CRASH_AT' => (string) $linked])[0]);
+        Assert::assertFileExists("$this->site/content/.changes/pending/$id.json");
+    }
+
     /** @return array<int, string> crash point names by number, from a run with `LEPORELLO_TEST_TRACE` */
     private static function crashPoints(string $trace): array
     {

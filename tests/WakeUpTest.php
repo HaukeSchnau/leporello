@@ -185,6 +185,35 @@ final class WakeUpTest extends TestCase
         self::assertSame('cache/termine/index.html', $this->lastServed());
     }
 
+    public function testAKillAtAnyCrashPointWhileDatedContentEndsLeavesNoPageBehind(): void
+    {
+        $this->offerUntil(['Kontakt' => '2027-12-20', 'Termine' => '2027-12-20']);
+        $this->clockAt('2027-12-19T12:00:00Z');
+        $kept = [];
+        foreach (['/kontakt/', '/termine/'] as $path) {
+            self::assertStringContainsString('Angebot', $this->get($path)['body']);
+        }
+        foreach (['.boundaries', '.wake', 'kontakt/index.html', 'termine/index.html'] as $file) {
+            $kept["cache/$file"] = $this->read("cache/$file");
+        }
+        $kept['.htaccess'] = $this->read('.htaccess');
+        $this->clockAt('2027-12-19T23:00:00Z');
+
+        for ($n = 1; ; $n++) {
+            foreach ($kept as $file => $bytes) {
+                file_put_contents("$this->site/$file", $bytes);
+            }
+            [$exitCode] = $this->leporello(['due'], $this->serverEnvironment + ['LEPORELLO_TEST_CRASH_AT' => (string) $n]);
+            foreach (['/kontakt/', '/termine/'] as $path) {
+                self::assertStringNotContainsString('Angebot', $this->get($path)['body'], "$path after a kill at crash point $n");
+            }
+            if ($exitCode !== 9) {
+                break;
+            }
+        }
+        self::assertGreaterThan(5, $n, 'The run should pass several crash points.');
+    }
+
     public function testRewritingHtaccessUnderLoadGivesNoFailedResponses(): void
     {
         $this->clockAt('2027-12-19T12:00:00Z');
@@ -303,7 +332,7 @@ final class WakeUpTest extends TestCase
 
         $autosave = $this->request('PUT', '/panel/api/pages/' . self::TERMINE . '/change-set', $anna, (string) json_encode(['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Termine im Advent']]]));
         self::assertSame(200, $autosave['status'], $autosave['body']);
-        $publish = $this->request('POST', '/panel/api/pages/' . self::TERMINE . '/change-set/publish', $anna, (string) json_encode(['rev' => 1]));
+        $publish = $this->request('POST', '/panel/api/pages/' . self::TERMINE . '/change-set/publish', $anna, (string) json_encode(['changeSet' => self::changeSetId($autosave), 'rev' => 1]));
         self::assertSame(200, $publish['status'], $publish['body']);
 
         self::assertStringContainsString("RewriteCond %{TIME} <20271219230000\n", $this->read('.htaccess'));

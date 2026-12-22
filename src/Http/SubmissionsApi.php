@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
-use Leporello\Changes\SiteLock;
+use Leporello\Changes\Publish;
 use Leporello\Forms\Answers;
 use Leporello\Forms\Submissions;
-use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -104,9 +103,8 @@ final readonly class SubmissionsApi
             return self::json(400, ['error' => 'Nachrichten lassen sich zwischen 1 und ' . Submissions::MAX_DAYS . ' Tagen aufbewahren.']);
         }
         $this->submissions->keepFor($form, $days);
-        $cache = HtmlCache::of($this->site);
-        if ($cache !== null) {
-            SiteLock::of($this->site)->hold($cache->refresh(...));
+        if ($this->site->webspace !== null) {
+            Publish::of($this->site, $this->site->schema())->onceCaughtUp(static fn () => null);
         }
 
         return $this->list();

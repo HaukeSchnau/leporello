@@ -231,12 +231,14 @@ test("a save that arrives after the person left the Page leaves nothing behind t
     return body.csrf
   })
   await page.evaluate(
-    async ([id, token]) =>
-      fetch(`/panel/api/pages/${id}/change-set`, {
+    async ([id, token]) => {
+      const { changeSet }: { changeSet: { id: string; rev: number } } = await (await fetch(`/panel/api/pages/${id}/change-set`)).json()
+      await fetch(`/panel/api/pages/${id}/change-set`, {
         method: "PUT",
         headers: { "Content-Type": "application/json", "X-Leporello-Csrf": token ?? "" },
-        body: JSON.stringify({ rev: 1, changes: [{ field: "title", after: "Brotbackkurs im Winter" }] }),
-      }),
+        body: JSON.stringify({ changeSet: changeSet.id, rev: changeSet.rev, changes: [{ field: "title", after: "Brotbackkurs im Winter" }] }),
+      })
+    },
     [KURS, csrf],
   )
 

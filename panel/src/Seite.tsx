@@ -27,11 +27,10 @@ const bringIntoView = (element: Element) => {
 }
 
 /**
- * Runs what scrolls the panel. During a press it waits until the press is over: scrolling moves the card
- * until it is pinned, and a button that moves away under the pointer gets no click. What waits runs in
- * the order it came, so the scroll to a Section never follows the one to its card.
+ * Runs a scroll of the panel, during a press once it is over: scrolling moves the card until it is
+ * pinned, and a button that moves away under the pointer gets no click. Scrolls keep their order.
  */
-const useAfterPress = () => {
+const useScrollAfterPress = () => {
   const pressed = useRef(false)
   const waiting = useRef<Array<() => void>>([])
   useEffect(() => {
@@ -260,18 +259,17 @@ export function Seite(props: {
   }, [selected, field, document, render])
 
   // Keeps what is selected elsewhere in view.
-  const afterPress = useAfterPress()
-  const reveal = useCallback((element: Element | null) => afterPress(() => element?.scrollIntoView({ block: "nearest" })), [afterPress])
+  const afterPress = useScrollAfterPress()
   useEffect(() => {
     if (document === null || selected === null) return
     const here = clicked.current === selected
     clicked.current = undefined
-    if (!here) reveal(Canvas.sectionElement(document, selected))
-  }, [selected, document, reveal])
+    if (!here) afterPress(() => Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" }))
+  }, [selected, document, afterPress])
   useEffect(() => {
     if (document === null || field === null || !docked || host.current !== null) return
-    reveal(Canvas.fieldElements(document, field)[0] ?? null)
-  }, [field, document, docked, reveal])
+    afterPress(() => Canvas.fieldElements(document, field)[0]?.scrollIntoView({ block: "nearest" }))
+  }, [field, document, docked, afterPress])
 
   // In the flow the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null
@@ -326,7 +324,7 @@ export function Seite(props: {
   const editable = session === null || open.kind !== "editing" ? undefined : Editor.fieldOf(open, session.path)
 
   return (
-    <div className="seite">
+    <div className="seite" data-loading={document === null ? "" : undefined}>
       {props.header}
       <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox={Canvas.sandbox()} />
       {document !== null && <SectionControls document={document} frame={frame} controller={controller} />}

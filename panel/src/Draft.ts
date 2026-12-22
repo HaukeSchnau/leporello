@@ -31,6 +31,7 @@ export interface Change {
 
 /** The editing Change set from the API, as far as the draft needs it. */
 export interface ChangeSet {
+  readonly id: string
   readonly rev: number
   readonly changes: ReadonlyArray<Change>
 }
@@ -51,6 +52,8 @@ export interface Draft {
   readonly undone: ReadonlyArray<Step>
   /** The Field path whose step is still open: typing on in it adds to that step. */
   readonly typing: string | null
+  /** The server's set as the draft last saw it: its ID, null for none, and its `rev`. */
+  readonly changeSet: string | null
   readonly rev: number
   /** The `after` of each key the server's set holds. */
   readonly saved: Values
@@ -60,7 +63,9 @@ export interface Draft {
   readonly stacks: Values
 }
 
+/** An autosave. It names the set it builds on, because each set counts its `rev` from 1. */
 export interface Request {
+  readonly changeSet: string | null
   readonly rev: number
   readonly changes: ReadonlyArray<Sent>
 }
@@ -105,7 +110,7 @@ export const make = (options: {
 }): Draft => {
   const before = Object.fromEntries(options.keys.map((key) => [key, options.live[key] ?? null]))
   const stacks = Object.fromEntries((options.stacks ?? []).map((key) => [key, options.live[key] ?? null]))
-  const draft = { before, values: before, steps: [], undone: [], typing: null, rev: 0, saved: {}, kept: [], stacks }
+  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], stacks }
   return synced(draft, options.changeSet, true)
 }
 
@@ -155,6 +160,7 @@ const synced = (draft: Draft, changeSet: ChangeSet | null, adopt: boolean): Draf
       ...Object.fromEntries(stacks.map(({ stack, before }) => [stack, before])),
     },
     values: adopt ? { ...adopted, ...Object.fromEntries(along.map((change) => [keyOf(change), change.before])) } : draft.values,
+    changeSet: changeSet?.id ?? null,
     rev: changeSet?.rev ?? 0,
     saved,
     kept: changes.filter((change) => !(keyOf(change) in draft.before) && stackOf(draft, change) === undefined),
@@ -351,6 +357,9 @@ export const count = (draft: Draft): number => changesOf(draft).length
 export const sameChanges = (a: ReadonlyArray<Sent>, b: ReadonlyArray<Sent>) =>
   a.length === b.length && a.every((change) => b.some((other) => keyOf(other) === keyOf(change) && equal(other.after, change.after)))
 
+/** The server's set as the draft last saw it, as every request that builds on it names it. */
+export const seen = ({ changeSet, rev }: Draft): Pick<Request, "changeSet" | "rev"> => ({ changeSet, rev })
+
 /**
  * The autosave for the draft, or null when the server already holds it. A key whose value its
  * schema rejects sends what the server last saved for it, because the server refuses an invalid set.
@@ -360,7 +369,7 @@ export const request = (draft: Draft, isValid: (key: string, value: unknown) => 
   const changes = changesOf(draft, (key) => (isValid(key, draft.values[key]) ? draft.values[key] : held(key)))
   // Deleting drops the changes the draft has no key for, so the server must hear of it.
   if (sameChanges(changes, changesOf(draft, held)) && !(deletes(draft) && draft.kept.length > 0)) return null
-  return { rev: draft.rev, changes }
+  return { ...seen(draft), changes }
 }
 
 export * as Draft from "./Draft.ts"

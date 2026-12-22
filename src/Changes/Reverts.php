@@ -15,7 +15,8 @@ use Leporello\TestHooks;
  * changed one of those Fields since, Publish finds it conflicted and nothing is overwritten. The
  * conflicted revert stays pending for its author, who resolves it Field by Field: keeping theirs
  * drops the Field, keeping mine takes the live value as its new `before`. Then it is approved again
- * and published.
+ * and published. A choice counts only against the live value its author saw: when that moved again,
+ * the revert stays conflicted and shows what is live now.
  *
  * @phpstan-import-type Answer from Publish
  * @phpstan-import-type Resolution from EditingChangeSets
@@ -25,11 +26,13 @@ use Leporello\TestHooks;
 final readonly class Reverts
 {
     private string $changes;
+    private AtomicFiles $files;
 
     /** @param string $content the Site's `content/` folder */
     public function __construct(private string $content, private Site $schema, private Publish $publish, private EditingChangeSets $sets)
     {
         $this->changes = "$content/.changes";
+        $this->files = new AtomicFiles("$this->changes/tmp");
     }
 
     /**
@@ -48,7 +51,15 @@ final readonly class Reverts
                 return $set;
             }
             if ($resolutions !== null) {
-                [$set] = $set->resolved($this->sets->moved($set), $resolutions, $this->schema->sourceLanguage());
+                $moved = $this->sets->moved($set);
+                $resolved = $set->resolved($moved, $resolutions, $this->schema->sourceLanguage());
+                if ($resolved === null) {
+                    $conflicts = array_map(static fn (array $change): array => ['page' => $change['page'] ?? $page, 'field' => $change['field'], 'now' => $change['now']], $moved);
+                    $this->files->replace("$this->changes/pending/$set->id.json", $set->conflicted($conflicts)->toJson());
+
+                    return ['result' => 'conflicted', 'id' => $set->id, 'conflicts' => $conflicts];
+                }
+                $set = $resolved;
             }
             if ($set->changes === []) {
                 if (is_file("$this->changes/pending/$set->id.json") && !unlink("$this->changes/pending/$set->id.json")) {
@@ -110,7 +121,7 @@ final readonly class Reverts
     /** @return ChangeSet|Refused a fresh revert of the set $id in the log */
     private function fromLog(string $author, string $page, string $id): ChangeSet|array
     {
-        $log = new ChangeLog("$this->changes/log", new AtomicFiles("$this->changes/tmp"));
+        $log = new ChangeLog("$this->changes/log", $this->files);
         $seq = $log->seqOf($id);
         $live = $seq === null ? null : $log->changeSet($seq);
         if ($seq === null || $live === null) {

@@ -22,7 +22,7 @@ use Leporello\Schema\Site;
 final readonly class UrlState
 {
     /**
-     * @param array<string, Entry> $pages by path in `content/`, in path order
+     * @param array<int|string, Entry> $pages by path in `content/`, in path order; PHP turns a path of digits only, such as `2027`, into an integer key
      * @param list<string> $languages the source language first
      */
     private function __construct(
@@ -36,7 +36,7 @@ final readonly class UrlState
     }
 
     /**
-     * @param array<string, Page> $pages by path in `content/`
+     * @param array<int|string, Page> $pages by path in `content/`
      * @param list<string> $languages the source language first
      */
     public static function fromPages(array $pages, array $languages): self
@@ -49,7 +49,7 @@ final readonly class UrlState
      * parse is left out: `check` reports it, and one broken file must not take every other Page down with it.
      *
      * @param list<string> $translationLanguages
-     * @return array<string, Page>
+     * @return array<int|string, Page>
      */
     public static function pagesIn(string $content, array $translationLanguages): array
     {
@@ -86,7 +86,7 @@ final readonly class UrlState
         $side = static fn (FieldChange $change): mixed => $forward ? $change->after : $change->before;
         $index = [];
         foreach ($this->pages as $path => $entry) {
-            $index[$entry['id']] ??= $path;
+            $index[$entry['id']] ??= (string) $path;
         }
         $placed = [];
         foreach ($changes as $change) {
@@ -113,7 +113,7 @@ final readonly class UrlState
         };
         $pages = [];
         foreach ($this->pages as $path => $entry) {
-            $at = $resolve($path);
+            $at = $resolve((string) $path);
             if ($at !== null) {
                 $pages[$at] ??= $entry;
             }
@@ -166,12 +166,13 @@ final readonly class UrlState
      * language, and in another once it holds a Translation into it. Its URL there is its path with each
      * segment replaced by that Page's slug Translation, where it has one.
      *
-     * @return array<string, array<string, string>> path => language => URL
+     * @return array<int|string, array<string, string>> path => language => URL
      */
     public function urls(): array
     {
         $urls = [];
         foreach ($this->pages as $path => $entry) {
+            $path = (string) $path;
             if (UrlTree::unreachable($path, array_slice($this->languages, 1)) !== null) {
                 continue;
             }
@@ -196,7 +197,7 @@ final readonly class UrlState
         foreach ($this->urls() as $path => $byLang) {
             foreach ($byLang as $lang => $url) {
                 $byUrl[$url] ??= [$lang, []];
-                $byUrl[$url][1][] = $path;
+                $byUrl[$url][1][] = (string) $path;
             }
         }
 
@@ -287,8 +288,8 @@ final readonly class UrlState
     }
 
     /**
-     * @param array<string, Entry> $pages
-     * @return array<string, Entry>
+     * @param array<int|string, Entry> $pages
+     * @return array<int|string, Entry>
      */
     private static function sorted(array $pages): array
     {

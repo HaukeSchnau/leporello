@@ -118,13 +118,22 @@ for (const width of [390, 1440]) {
       await expect(change(page, "Titel")).toContainText("inzwischen online geändert")
       await expect(accept(page)).toBeDisabled()
 
-      await page.getByRole("radiogroup", { name: "Titel" }).getByRole("radio", { name: /Diese Fassung behalten/ }).click()
+      const keepLive = page.getByRole("radiogroup", { name: "Titel" }).getByRole("radio", { name: /Diese Fassung behalten/ })
+      await keepLive.click()
+      await site.publishAsColleague(KURS, { title: ["Brotbackkurs für alle", "Brotbackkurs für Kinder"] })
+      await page.getByRole("button", { name: "Übernehmen", exact: true }).click()
+
+      // Someone published once more meanwhile, so the choice counts for nothing yet.
+      await expect(page.getByRole("alert")).toContainText("Es wurde nichts übernommen.")
+      await expect(keepLive).toContainText("Brotbackkurs für Kinder")
+      await expect(keepLive).not.toBeChecked()
+      await keepLive.click()
       await page.getByRole("button", { name: "Übernehmen", exact: true }).click()
 
       await expect(change(page, "Titel")).toHaveCount(0)
       await accept(page).click()
       await expect(review(page)).toContainText("Online")
-      expect(await live(site)).toMatchObject({ title: "Brotbackkurs für alle", raum: "Pier 3" })
+      expect(await live(site)).toMatchObject({ title: "Brotbackkurs für Kinder", raum: "Pier 3" })
     })
 
     test("an editor shares a preview link for a Proposal they found in the rail", async ({ page, site, browser }) => {

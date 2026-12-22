@@ -443,42 +443,54 @@ final readonly class ChangeSet
      * keeping theirs drops the change, keeping mine takes the live value as its new `before`. A change
      * whose `before` then equals its `after` drops out too.
      *
+     * Each resolution names the live value its person chose against, as `now`. When the live value is
+     * another one by now, or the change's `before` again, the choice says nothing about it, so none of
+     * them is applied. JSON.stringify writes 1.0 as 1, so the two compare in canonical JSON.
+     *
      * A move or a resolution names its `page` when it is not the record the set edits, such as a file
      * that a Page's set deletes with it.
      *
      * @param list<array{page?: string, field: string, lang?: string, now: mixed}> $moved
-     * @param list<array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine'}> $resolutions
-     * @return array{self, list<array{page?: string, field: string, lang?: string, now: mixed}>} the set, and the moved changes no resolution names
+     * @param list<array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}> $resolutions
+     * @return ?self null when a resolution was made against another live value
      */
-    public function resolved(array $moved, array $resolutions, string $sourceLanguage): array
+    public function resolved(array $moved, array $resolutions, string $sourceLanguage): ?self
     {
         $record = $this->changes[0]->page ?? null;
         $key = static fn (?string $page, string $field, ?string $lang): string => ($page ?? $record) . ' ' . ($lang ?? $sourceLanguage) . " $field";
+        $now = [];
+        foreach ($moved as $change) {
+            $now[$key($change['page'] ?? null, $change['field'], $change['lang'] ?? null)] = $change['now'];
+        }
         $keep = [];
         foreach ($resolutions as $resolution) {
-            $keep[$key($resolution['page'] ?? null, $resolution['field'], $resolution['lang'])] = $resolution['keep'];
-        }
-        $now = [];
-        $unresolved = [];
-        foreach ($moved as $change) {
-            $at = $key($change['page'] ?? null, $change['field'], $change['lang'] ?? null);
-            if (isset($keep[$at])) {
-                $now[$at] = $change['now'];
-            } else {
-                $unresolved[] = $change;
+            $at = $key($resolution['page'] ?? null, $resolution['field'], $resolution['lang']);
+            if (!array_key_exists($at, $now) || Json::canonical($now[$at]) !== Json::canonical($resolution['now'])) {
+                return null;
             }
+            $keep[$at] = $resolution['keep'];
         }
         $changes = [];
         foreach ($this->changes as $change) {
             $at = $key($change->page, $change->field, $change->lang);
-            if (!array_key_exists($at, $now)) {
+            if (!isset($keep[$at])) {
                 $changes[] = $change;
             } elseif ($keep[$at] === 'mine' && !Json::equal($now[$at], $change->after)) {
                 $changes[] = new FieldChange($change->page, $change->field, $change->lang, $now[$at], $change->after);
             }
         }
 
-        return [$this->withChanges($changes), $unresolved];
+        return $this->withChanges($changes);
+    }
+
+    /**
+     * Whether $set, null for none, is still as a tab last saw it: the set $id at $rev, or no set, which
+     * is null at 0. Every set counts its `rev` from 1, so a `rev` alone does not tell a draft from the
+     * one that was published before it.
+     */
+    public static function isAsSeen(?self $set, ?string $id, int $rev): bool
+    {
+        return $set?->id === $id && ($set->rev ?? 0) === $rev;
     }
 
     /**

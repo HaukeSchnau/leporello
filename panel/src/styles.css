@@ -1290,6 +1290,11 @@ fieldset.img > legend {
   min-width: 0;
 }
 
+/* The card beside a page still loading is pinned as it will be, so it doesn't jump when the page arrives. */
+.seite[data-loading] {
+  min-height: 200dvh;
+}
+
 /* Sharing the page sits above it, quiet like the card's own controls. */
 .teilen {
   display: grid;
