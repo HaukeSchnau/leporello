@@ -112,14 +112,56 @@ final readonly class Restic
         if ($snapshot !== 'latest' && preg_match('/\A[0-9a-f]{8,64}\z/', $snapshot) !== 1) {
             throw new ContentError("$snapshot is no snapshot: name one by its ID, as leporello backup printed it, or restore the latest.");
         }
-        $found = json_decode($this->run(['snapshots', '--json', ...$this->filter(), ...($snapshot === 'latest' ? ['--latest', '1'] : [$snapshot])]), true);
-        $found = is_array($found) && count($found) === 1 && is_array($found[0]) ? $found[0] : null;
-        if (!is_string($found['id'] ?? null) || !is_string($found['time'] ?? null)) {
+        $found = $this->snapshots($snapshot === 'latest' ? [] : [$snapshot])[0] ?? null;
+        if ($found === null) {
             throw new ContentError($snapshot === 'latest' ? "The backup repository holds no snapshot of $this->host." : "The backup repository holds no snapshot $snapshot of $this->host.");
         }
         $this->run(['restore', $found['id'], '--target', $folder]);
 
-        return ['id' => substr($found['id'], 0, 8), 'time' => (new \DateTimeImmutable($found['time']))->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z')];
+        return ['id' => substr($found['id'], 0, 8), 'time' => gmdate('Y-m-d\TH:i:s\Z', $found['time'])];
+    }
+
+    /**
+     * The newest copy of one stored file that $isGood accepts, or null when no snapshot holds one.
+     *
+     * @param string $file its path in the snapshot, such as `media/md_…/….jpg`
+     * @param \Closure(string): bool $isGood given the file's bytes
+     * @return ?array{string, string} the snapshot's short ID and the bytes
+     */
+    public function newest(string $file, \Closure $isGood): ?array
+    {
+        // One line per snapshot with the file in it, or nothing.
+        $matches = json_decode($this->run(['find', '--json', ...$this->filter(), "/$file"]), true);
+        $holding = array_map(static fn (mixed $match): mixed => is_array($match) ? $match['snapshot'] ?? null : null, is_array($matches) ? $matches : []);
+        foreach ($holding === [] ? [] : $this->snapshots() as ['id' => $id]) {
+            $bytes = in_array($id, $holding, true) ? $this->run(['dump', $id, "/$file"]) : null;
+            if ($bytes !== null && $isGood($bytes)) {
+                return [substr($id, 0, 8), $bytes];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The Site's snapshots, the newest first. restic's own `--latest` counts per folder backed up, and
+     * each night's is another.
+     *
+     * @param list<string> $ids only these, or all
+     * @return list<array{id: string, time: int}> each one's full ID and Unix time
+     */
+    private function snapshots(array $ids = []): array
+    {
+        $snapshots = json_decode($this->run(['snapshots', '--json', ...$this->filter(), ...$ids]), true);
+        $found = [];
+        foreach (is_array($snapshots) ? $snapshots : [] as $snapshot) {
+            if (is_array($snapshot) && is_string($snapshot['id'] ?? null) && is_string($snapshot['time'] ?? null)) {
+                $found[] = ['id' => $snapshot['id'], 'time' => (new \DateTimeImmutable($snapshot['time']))->getTimestamp()];
+            }
+        }
+        usort($found, static fn (array $a, array $b): int => $b['time'] <=> $a['time']);
+
+        return $found;
     }
 
     /** @return list<string> the options that select this Site's snapshots */

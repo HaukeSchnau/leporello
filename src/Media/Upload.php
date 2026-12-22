@@ -32,6 +32,18 @@ final class Upload
     /** A stored file's name: the start of its bytes' SHA-256, so a version never changes under its name. */
     public const string STORED_NAME = '/\A[0-9a-f]{16}\.(?:jpg|png|webp|pdf)\z/';
 
+    /** Whether the stored name $name stands for bytes with the SHA-256 $sha256. */
+    public static function names(string $name, string $sha256): bool
+    {
+        return pathinfo($name, PATHINFO_FILENAME) === substr($sha256, 0, 16);
+    }
+
+    /** Whether $file is named as a version, but its bytes are not that version. Widths and texts carry no hash of their own. */
+    public static function isDamaged(string $file): bool
+    {
+        return preg_match(self::STORED_NAME, basename($file)) === 1 && !self::names(basename($file), (string) hash_file('sha256', $file));
+    }
+
     /**
      * The version the bytes become, or a ContentError that names the file and what is wrong with it.
      *

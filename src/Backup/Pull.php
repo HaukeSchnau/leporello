@@ -9,6 +9,7 @@ use Leporello\ContentError;
 use Leporello\Http\SnapshotEndpoint;
 use Leporello\Media\ImagePipeline;
 use Leporello\Media\MediaFile;
+use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\SiteFiles;
 
@@ -125,7 +126,7 @@ final readonly class Pull
         $fetched = 0;
         foreach ($names as $name => $isVersion) {
             $path = "$this->media/$id/$name";
-            if (is_file($path) && (!$isVersion || self::isVersion($name, (string) hash_file('sha256', $path)))) {
+            if (is_file($path) && (!$isVersion || !Upload::isDamaged($path))) {
                 continue;
             }
             [$status, $bytes] = self::request('GET', $this->url . "/media/$id/$name", []);
@@ -135,7 +136,7 @@ final readonly class Pull
             if ($status !== 200) {
                 throw new ContentError("The Site answered $status for media/$id/$name.");
             }
-            if ($isVersion && !self::isVersion($name, hash('sha256', $bytes))) {
+            if ($isVersion && !Upload::names($name, hash('sha256', $bytes))) {
                 throw new ContentError("The bytes the Site sent for media/$id/$name are not the version that name stands for.");
             }
             self::folder("$this->media/$id");
@@ -144,12 +145,6 @@ final readonly class Pull
         }
 
         return $fetched;
-    }
-
-    /** Whether a version's $name stands for bytes with this SHA-256. */
-    private static function isVersion(string $name, string $hash): bool
-    {
-        return substr($hash, 0, 16) === pathinfo($name, PATHINFO_FILENAME);
     }
 
     /**

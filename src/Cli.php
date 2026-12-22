@@ -78,7 +78,9 @@ final class Cli
                          and the media bytes that only they name
           redact <id> <field> <reason>
                          erase every old value of a Page's or media file's Field from the Change log,
-                         or with $file a media file's old bytes, and record that it ran
+                         or with $file a media file's old bytes, with every copy on the webspace, and
+                         record that it ran; deletes the snapshots a rollback may need, and names the
+                         copies out of its reach, such as the backups
           media:import <file>
                          add a file to the media library
           media:replace <md_id> <file>
@@ -115,7 +117,8 @@ final class Cli
           backup <sftp-url>
                          the nightly backup: store the Site's snapshot and a mirror of the webspace's
                          media/ at sftp://user@host/path as one restic snapshot, then keep 30 daily
-                         and 12 monthly ones; reads the snapshot token from the file
+                         and 12 monthly ones; fails after that when a media file is damaged on the
+                         webspace, and names it; reads the snapshot token from the file
                          LEPORELLO_SNAPSHOT_TOKEN_FILE names, the SFTP credentials as deploy does, and
                          the backup repository from RESTIC_REPOSITORY_FILE and RESTIC_PASSWORD_FILE
           restore [<snapshot>]
@@ -477,7 +480,9 @@ final class Cli
         $scratch = sys_get_temp_dir() . '/leporello-backup-' . bin2hex(random_bytes(8));
         mkdir($scratch, 0700);
         try {
-            return [0, NightlyBackup::run($site, $url, $scratch)];
+            $answer = NightlyBackup::run($site, $url, $scratch);
+
+            return [$answer['damaged'] === [] ? 0 : 1, $answer];
         } finally {
             self::removeTree($scratch);
         }

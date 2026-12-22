@@ -82,7 +82,8 @@ final class BackupTest extends TestCase
 
         self::assertSame(0, $exitCode, $stdout . $stderr . $this->sftpLog());
         $answer = self::decode($stdout);
-        self::assertSame(['snapshot', 'host', 'time', 'head', 'mirrored', 'kept', 'forgotten'], array_keys($answer));
+        self::assertSame(['snapshot', 'host', 'time', 'head', 'mirrored', 'damaged', 'kept', 'forgotten'], array_keys($answer));
+        self::assertSame([], $answer['damaged']);
         self::assertSame(['backstube-moewe.test', self::NOW, 2, 1, []], [$answer['host'], $answer['time'], $answer['head'], $answer['kept'], $answer['forgotten']]);
         $snapshots = $this->snapshots();
         self::assertCount(1, $snapshots);
@@ -190,16 +191,69 @@ final class BackupTest extends TestCase
         self::assertSame([], array_diff(scandir("$this->repository/storage/tmp") ?: [], ['.', '..']));
     }
 
+    public function testAVersionDamagedOnTheWebspaceKeepsItsGoodCopyInTheBackupAndFailsTheJobOnceTheRestIsStored(): void
+    {
+        [$exitCode, $stdout] = $this->backup('2027-03-29T02:00:00Z');
+        self::assertSame(0, $exitCode, $stdout);
+        $good = self::decode($stdout)['snapshot'];
+        $before = $this->mediaFiles($this->site);
+        file_put_contents("$this->site/media/" . self::PDF, 'halb');
+        $photo = $this->importPhoto();
+
+        // Two nights in a row: the second takes the good copy from the first, which carried it on.
+        [$exitCode, $stdout] = $this->backup('2027-03-30T02:00:00Z');
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([['file' => 'media/' . self::PDF, 'goodCopy' => $good]], self::decode($stdout)['damaged']);
+        $carried = self::decode($stdout)['snapshot'];
+        [$exitCode, $stdout, $stderr] = $this->backup();
+
+        self::assertSame(1, $exitCode, $stdout . $stderr);
+        $answer = self::decode($stdout);
+        self::assertIsString($answer['error']);
+        self::assertStringContainsString('media/' . self::PDF, $answer['error']);
+        self::assertSame([['file' => 'media/' . self::PDF, 'goodCopy' => $carried]], $answer['damaged']);
+        self::assertSame(3, $answer['kept'], 'The retention ran.');
+        $stored = $this->restored('latest');
+        self::assertSame($before[self::PDF], $this->mediaFiles($stored)[self::PDF], 'The mirror keeps the good copy.');
+        self::assertNotSame([], preg_grep("~\\A$photo/~", array_keys($this->mediaFiles($stored))), 'Everything else is stored.');
+        self::assertSame($this->snapshotFiles($this->site), self::zipEntries("$stored/snapshot.zip"));
+        self::assertSame(count($this->mediaFiles($stored)), $answer['mirrored']);
+        $this->assertNoSecretIn($stdout . $stderr);
+
+        // The repair the error names: the latest of several nights' backups comes home whole.
+        file_put_contents("$this->repository/media/" . self::PDF, 'halb');
+        [$exitCode, $stdout] = $this->inRepository(['restore']);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame([$answer['snapshot'], []], [self::decode($stdout)['snapshot'], self::decode($stdout)['damaged']]);
+        self::assertSame($before[self::PDF], $this->mediaFiles($this->repository)[self::PDF]);
+    }
+
+    public function testAVersionDamagedBeforeItsFirstBackupIsNamedAndNeverStored(): void
+    {
+        file_put_contents("$this->site/media/" . self::PDF, 'halb');
+
+        [$exitCode, $stdout, $stderr] = $this->backup();
+
+        self::assertSame(1, $exitCode, $stdout . $stderr);
+        self::assertSame([['file' => 'media/' . self::PDF, 'goodCopy' => null]], self::decode($stdout)['damaged']);
+        $stored = $this->restored('latest');
+        self::assertArrayNotHasKey(self::PDF, $this->mediaFiles($stored));
+        self::assertSame($this->snapshotFiles($this->site), self::zipEntries("$stored/snapshot.zip"));
+    }
+
+    /** Backups from before the nightly job compared hashes may hold damaged bytes. */
     public function testMediaDamagedInTheBackupIsNamedAndNeverReplacesGoodBytes(): void
     {
         $before = $this->mediaFiles($this->repository);
-        file_put_contents("$this->site/media/" . self::PDF, 'halb');
-        self::assertSame(0, $this->backup()[0]);
+        self::assertSame(0, $this->backup('2027-03-30T02:00:00Z')[0]);
+        $damaged = $this->restored('latest');
+        file_put_contents("$damaged/media/" . self::PDF, 'halb');
+        $this->restic(['backup', '-q', '--host', 'backstube-moewe.test', '--tag', 'leporello', '--time', '2027-03-31 02:00:00', 'snapshot.zip', 'media'], $damaged);
 
         [$exitCode, $stdout, $stderr] = $this->inRepository(['restore']);
 
         self::assertSame(1, $exitCode, $stdout . $stderr);
-        self::assertSame(['media/' . self::PDF], self::decode($stdout)['damaged']);
+        self::assertSame(['media/' . self::PDF], self::decode($stdout)['damaged'] ?? null, $stdout);
         self::assertSame($before, $this->mediaFiles($this->repository));
     }
 

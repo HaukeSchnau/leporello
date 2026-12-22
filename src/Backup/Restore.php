@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\Publish;
 use Leporello\ContentError;
 use Leporello\Content\Ids;
+use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\SiteFiles;
 
@@ -131,8 +132,7 @@ final readonly class Restore
         [$copied, $damaged] = [0, []];
         foreach ($mirror as $name) {
             $hash = hash_file('sha256', "$scratch/media/$name");
-            // A version is named after its own bytes. Its widths and its text are not.
-            if (preg_match('~/([0-9a-f]{16})\.(?!txt\z)[0-9a-z]+\z~', $name, $match) === 1 && !str_starts_with((string) $hash, $match[1])) {
+            if (Upload::isDamaged("$scratch/media/$name")) {
                 $damaged[] = "media/$name";
             } elseif (!is_file("$media/$name") || hash_file('sha256', "$media/$name") !== $hash) {
                 self::folder(dirname("$media/$name"));

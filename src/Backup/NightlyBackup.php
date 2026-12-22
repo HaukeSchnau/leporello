@@ -9,6 +9,7 @@ use Leporello\Deploy\SiteRequest;
 use Leporello\Deploy\Sftp;
 use Leporello\Http\SnapshotEndpoint;
 use Leporello\Media\MediaFile;
+use Leporello\Media\Upload;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -25,13 +26,20 @@ use Leporello\TestHooks;
  * seqs its record lists are fetched again with the rest. Earlier snapshots keep the old values until
  * the retention forgets them: 30 days, or 12 months for a month's last snapshot.
  *
- * @phpstan-type Answer array{snapshot: string, host: string, time: string, head: int, mirrored: int, kept: int, forgotten: list<string>}
+ * A version is named by the hash of its bytes, so one whose bytes on the webspace no longer match its
+ * name is damaged there, and its bytes are never stored. The newest backup that holds it whole gives
+ * the mirror its good copy, so the retention never forgets the last one. The backup saves everything
+ * else, then fails with the damaged files' names.
+ *
+ * @phpstan-type Answer array{error?: string, snapshot: string, host: string, time: string, head: int, mirrored: int, damaged: list<array{file: string, goodCopy: ?string}>, kept: int, forgotten: list<string>}
  */
 final readonly class NightlyBackup
 {
     /**
      * @param string $scratch a private folder for this run: the credentials' copies and what restic stores
-     * @return Answer the restic snapshot, the newest seq it holds, how many media files it mirrored, and the retention's result
+     * @return Answer the restic snapshot, the newest seq it holds, how many media files it mirrored, the
+     *     ones damaged on the webspace, each with the restic snapshot its good copy came from, and the
+     *     retention's result; `error` when any is damaged
      */
     public static function run(SiteFiles $site, string $sftpUrl, string $scratch): array
     {
@@ -48,15 +56,16 @@ final readonly class NightlyBackup
 
         // The Snapshot first: a file uploaded while the mirror runs is then only extra bytes, never a record without its bytes.
         $entries = self::takeSnapshot($site, $token, "$folder/snapshot.zip");
-        $mirrored = self::mirrorMedia($sftp, "$folder/media", $entries);
+        [$mirrored, $damaged] = self::mirrorMedia($sftp, "$folder/media", $entries, $restic);
         $id = $restic->store($folder, $time);
 
-        return [
+        return ($damaged === [] ? [] : ['error' => self::damage($damaged)]) + [
             'snapshot' => $id,
             'host' => $restic->host,
             'time' => $time->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d\TH:i:s\Z'),
             'head' => self::head($entries),
             'mirrored' => $mirrored,
+            'damaged' => $damaged,
             ...$restic->forget(),
         ];
     }
@@ -97,12 +106,13 @@ final readonly class NightlyBackup
 
     /**
      * Copies the webspace's `media/` into $folder, every file but the records, which the Snapshot holds
-     * as they were under the Site lock.
+     * as they were under the Site lock, and with the good copy of a damaged version from an earlier
+     * backup, or without the version when there is none.
      *
      * @param array<string, string> $entries the Snapshot's
-     * @return int how many files the mirror holds
+     * @return array{int, list<array{file: string, goodCopy: ?string}>} how many files the mirror holds, and the damaged ones
      */
-    private static function mirrorMedia(Sftp $sftp, string $folder, array $entries): int
+    private static function mirrorMedia(Sftp $sftp, string $folder, array $entries, Restic $restic): array
     {
         if ($sftp->list(['media'])['media'] === null) {
             mkdir($folder);
@@ -110,13 +120,21 @@ final readonly class NightlyBackup
             $sftp->run(['get -R media ' . Sftp::quote($folder)]);
         }
         $files = 0;
+        $suspects = [];
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($folder, \FilesystemIterator::SKIP_DOTS)) as $file) {
-            if ($file instanceof \SplFileInfo && $file->getFilename() === 'media.json') {
+            if (!$file instanceof \SplFileInfo) {
+                continue;
+            }
+            if ($file->getFilename() === 'media.json') {
                 unlink($file->getPathname());
-            } else {
-                $files++;
+                continue;
+            }
+            $files++;
+            if (Upload::isDamaged($file->getPathname())) {
+                $suspects[] = 'media' . substr($file->getPathname(), strlen($folder));
             }
         }
+        sort($suspects, SORT_STRING);
         foreach ($entries as $name => $bytes) {
             if (str_starts_with($name, 'media/')) {
                 $version = MediaFile::fromJson($bytes, $name)->file()['name'];
@@ -125,8 +143,31 @@ final readonly class NightlyBackup
                 }
             }
         }
+        $damaged = [];
+        foreach ($suspects as $file) {
+            $path = dirname($folder) . "/$file";
+            [$goodCopy, $bytes] = $restic->newest($file, static fn (string $bytes): bool => Upload::names(basename($file), hash('sha256', $bytes))) ?? [null, null];
+            unlink($path);
+            if ($bytes === null) {
+                $files--;
+            } else {
+                file_put_contents($path, $bytes);
+            }
+            $damaged[] = ['file' => $file, 'goodCopy' => $goodCopy];
+        }
 
-        return $files;
+        return [$files, $damaged];
+    }
+
+    /** @param list<array{file: string, goodCopy: ?string}> $damaged */
+    private static function damage(array $damaged): string
+    {
+        $files = array_map(static fn (array $file): string => $file['file'] . ($file['goodCopy'] === null
+            ? ' (no backup holds a good copy: replace the file in the panel)'
+            : " (good copy in this backup, from {$file['goodCopy']})"), $damaged);
+
+        return 'Everything else is stored, but these files are damaged on the webspace, so their bytes there were not: ' . implode(', ', $files)
+            . '. To repair one with a good copy, run leporello restore in a checkout of the Site, then upload the file over SFTP.';
     }
 
     /** @param array<string, string> $entries */
