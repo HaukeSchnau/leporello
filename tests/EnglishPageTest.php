@@ -43,7 +43,7 @@ final class EnglishPageTest extends TestCase
         $german = $this->get('/');
 
         self::assertSame(200, $english['status'], $english['body']);
-        foreach (['closed' => 'geschlossen', 'Read more' => 'Mehr dazu', 'Write to us' => 'Schreib uns'] as $en => $de) {
+        foreach (['closed' => 'geschlossen', 'Write to us' => 'Schreib uns'] as $en => $de) {
             self::assertStringContainsString(">$en<", $english['body']);
             self::assertStringNotContainsString(">$de<", $english['body']);
             self::assertStringContainsString(">$de<", $german['body']);

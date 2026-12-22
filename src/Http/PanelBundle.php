@@ -46,9 +46,9 @@ final readonly class PanelBundle
                 'Content-Type' => 'text/html; charset=utf-8',
                 // The page names the hashed assets of this release, so it is fetched again every time.
                 'Cache-Control' => 'no-cache',
-                // A frame shows nothing but Page previews, whose own policy lets no script run: neither a
+                // A frame shows nothing but previews of Pages and Proposals, whose own policy lets no script run: neither a
                 // template's `<meta http-equiv="refresh">` nor a link leads it to a page that has scripts.
-                'Content-Security-Policy' => "default-src 'self'; frame-src $host/panel/api/pages/; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                'Content-Security-Policy' => "default-src 'self'; frame-src $host/panel/api/pages/ $host/panel/api/proposals/; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                 'Referrer-Policy' => 'same-origin',
                 'X-Content-Type-Options' => 'nosniff',
             ]];

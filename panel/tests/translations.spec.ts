@@ -146,6 +146,23 @@ for (const width of [1440, 390]) {
       expect((await english(site, HOME))[`inhalt/${ZEITEN}/hinweis`]?.value).toBe("Closed on public holidays.")
       expect(await site.check()).toEqual([])
     })
+
+    test("in English, a click on a text on the page opens its Translation in the card and never edits the German", async ({ page, site }) => {
+      await open(page, site, "Backstube Möwe")
+      await language(page, "Englisch").click()
+      const shown = preview(page).locator(`[data-leporello-field="inhalt/${ZEITEN}/hinweis"]`)
+      const german = await shown.innerText()
+      await shown.click()
+
+      const hinweis = field(page, "Hinweis").getByLabel("Hinweis (Englisch)")
+      await expect(hinweis).toBeFocused()
+      await expect(preview(page).locator("[contenteditable]")).toHaveCount(0)
+      await page.keyboard.type("Closed on public holidays.")
+      await expect(shown).toHaveText("Closed on public holidays.")
+      await language(page, "Deutsch").click()
+      await expect(shown).toHaveText(german)
+      await expect(card(page).getByLabel("Hinweis", { exact: true })).toHaveValue(german)
+    })
   })
 }
 

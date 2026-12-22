@@ -879,8 +879,10 @@ export const make = (options: {
   const selectField = (path: string) => {
     const open = current()
     if (open === undefined) return
-    registry.set(selectionAtom, sectionOf(open, path))
-    registry.set(fieldAtom, path)
+    // A Translation lies where the Field it translates does, and that Field is what the page shows.
+    const at = FieldPath.translation(path)?.field ?? path
+    registry.set(selectionAtom, sectionOf(open, at))
+    registry.set(fieldAtom, at)
   }
 
   /** Says a stale Translation still fits: it counts as made from the German it is saved with, as one undo step. */

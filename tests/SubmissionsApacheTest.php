@@ -51,6 +51,10 @@ final class SubmissionsApacheTest extends TestCase
         $this->get(self::CACHED);
         self::assertSame('cache' . self::CACHED . 'index.html', $this->lastServed());
 
+        // The footer's year is a wake-up of its own.
+        $this->clockAt('2028-01-02T12:00:00Z');
+        $this->get(self::CACHED);
+
         $this->clockAt('2028-01-19T07:59:59Z');
         $this->get(self::CACHED);
         self::assertSame('cache' . self::CACHED . 'index.html', $this->lastServed(), 'Until then the cache answers.');
