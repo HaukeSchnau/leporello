@@ -165,7 +165,8 @@ final class SnapshotTest extends TestCase
 
     public function testNoOtherCredentialOpensTheSnapshot(): void
     {
-        $assistant = $this->panel($this->logIn(self::EMAIL, self::PASSWORD), 'POST', "accounts/$this->accountId/tokens", ['name' => 'Claude', 'publish' => true]);
+        $anna = $this->logIn(self::EMAIL, self::PASSWORD);
+        $assistant = $this->panel($anna, 'POST', "accounts/$this->accountId/tokens", ['name' => 'Claude', 'publish' => true, 'password' => self::PASSWORD, 'code' => $this->nextCode(self::EMAIL)]);
         $lep = self::decode($assistant['body'])['secret'] ?? null;
         self::assertIsString($lep);
         $snapshotToken = $this->createSnapshotToken();

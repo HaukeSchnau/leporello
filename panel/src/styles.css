@@ -244,7 +244,8 @@ a {
   font-size: 12.5px;
 }
 
-/* The two sit together at the rail's foot. */
+/* They sit together at the rail's foot. */
+.ri-pw + .ri-pw,
 .ri-pw + .ri-out {
   margin-top: 0;
 }
@@ -2448,4 +2449,107 @@ dl.vs-times dd {
 }
 .sbm-days .in {
   width: 72px;
+}
+
+/* ---------- Assistenten ---------- */
+
+.ast-code {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  color: var(--c-ink);
+}
+.ast-done {
+  margin: 0 0 14px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--c-ink);
+}
+.ast-none {
+  margin: 0 0 20px;
+}
+.ast-list {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+}
+.ast {
+  display: grid;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--c-line);
+}
+.ast-about {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+}
+.ast-name {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ast-facts {
+  flex: 1 1 100%;
+  color: var(--c-mute);
+  font-size: 12px;
+}
+.ast-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* Ringed when active, a hollow ring when blocked, a filled square when over: the shape tells them apart too. */
+.ast-state[data-state="active"] .dot {
+  background: var(--c-ok);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--c-ok) 25%, transparent);
+}
+.ast-state[data-state="expired"] .dot,
+.ast-state[data-state="revoked"] .dot {
+  background: var(--c-mute);
+  border-radius: 0;
+}
+.ast-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.ast-sw {
+  font-size: 13px;
+}
+.ast .tgl:has(input:disabled) {
+  opacity: 0.5;
+}
+.ast .tgl,
+.ast .tgl input:disabled {
+  cursor: default;
+}
+.ast-confirm {
+  padding: 12px 14px;
+  border-left: 2px solid var(--c-ink);
+  background: var(--c-bg);
+  animation: fade-in var(--fade);
+}
+.ast-confirm .problem {
+  margin: 0 0 12px;
+}
+.ast-confirm .ast-acts {
+  justify-content: flex-start;
+}
+.ast-others {
+  margin-top: 28px;
+}
+.ast-owner {
+  font-size: 12.5px;
+  font-weight: 600;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ast-gone {
+  margin-top: 28px;
+  color: var(--c-mute);
+}
+.ast-gone > summary {
+  cursor: pointer;
 }

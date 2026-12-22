@@ -208,6 +208,47 @@ final class OAuthTest extends TestCase
         self::assertSame('invalid_grant', self::at(self::decode($refresh['body']), 'error'));
     }
 
+    public function testTheListShowsAConnectionAndWhenItRunsOutUnused(): void
+    {
+        $this->connect();
+        [$fresh] = $this->tokens();
+
+        self::assertSame(['claude.ai (Claude)', 'connection', 'active'], [$fresh['name'], $fresh['kind'], $fresh['state']]);
+        self::assertEqualsWithDelta(time() + 30 * 86400, strtotime(self::string($fresh['expiresAt'])), 60, 'Its refresh token lasts 30 days, not the hour of its access token.');
+
+        $this->age(30 * 86400 + 60);
+        [$idle] = $this->tokens();
+        self::assertSame(['expired', null], [$idle['state'], $idle['revokedAt']], 'After 30 idle days nothing renews the connection.');
+    }
+
+    public function testAnHourOldConnectionIsStillActiveUntilAPasswordChangeEndsItsRefresh(): void
+    {
+        $tokens = $this->connect();
+        $this->tokens();
+        $this->age(2 * 3600);
+        self::assertSame(401, $this->mcp($tokens['access_token'])['status']);
+        self::assertSame('active', $this->tokens()[0]['state'], 'The client renews it with its refresh token.');
+
+        $changed = $this->panel('POST', 'password/change', ['Content-Type' => 'application/json'], (string) json_encode(['current' => self::PASSWORD, 'password' => 'Dinkelbrot am Morgen']));
+        self::assertSame(200, $changed['status'], $changed['body']);
+        $this->anna = ['cookie' => explode(';', $changed['headers']['set-cookie'])[0], 'csrf' => self::string(self::at(self::decode($changed['body']), 'csrf'))];
+
+        self::assertSame('expired', $this->tokens()[0]['state']);
+    }
+
+    public function testAConnectionThatMayPublishKeepsThatThroughARefresh(): void
+    {
+        $tokens = $this->connect();
+        [$token] = $this->tokens();
+        $allowed = $this->panel('PUT', "accounts/$this->accountId/tokens/" . self::string($token['id']), ['Content-Type' => 'application/json'], (string) json_encode(['publish' => true, 'password' => self::PASSWORD, 'code' => $this->nextCode(self::EMAIL)]));
+        self::assertSame(200, $allowed['status'], $allowed['body']);
+
+        $refreshed = self::decode($this->token(['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token'], 'client_id' => self::CLAUDE])['body']);
+
+        self::assertSame('propose publish', $refreshed['scope']);
+        self::assertSame([true, 'active'], [$this->tokens()[0]['publish'], $this->tokens()[0]['state']]);
+    }
+
     public function testRefreshRotatesAndTheOldRefreshTokenIsRefused(): void
     {
         $first = $this->connect();
@@ -399,6 +440,21 @@ final class OAuthTest extends TestCase
         }
         foreach ($secrets as $secret) {
             self::assertStringNotContainsString($secret, $stored, 'Only hashes are stored.');
+        }
+    }
+
+    /** Moves the expiry of every access and refresh token $seconds back, as if that long had passed. */
+    private function age(int $seconds): void
+    {
+        foreach (['tokens', 'oauth-refresh'] as $folder) {
+            $files = glob("$this->site/storage/$folder/*.json") ?: [];
+            self::assertNotSame([], $files);
+            foreach ($files as $file) {
+                $record = self::decode((string) file_get_contents($file));
+                $expiresAt = $record['expiresAt'];
+                $record['expiresAt'] = is_int($expiresAt) ? $expiresAt - $seconds : gmdate('Y-m-d\TH:i:s\Z', (int) strtotime(self::string($expiresAt)) - $seconds);
+                file_put_contents($file, (string) json_encode($record));
+            }
         }
     }
 

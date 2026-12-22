@@ -144,8 +144,8 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
         </label>
         <p className="card-lead">
           {role === "admin"
-            ? "Ein Admin verwaltet auch Konten, Einstellungen und Tokens. Bei der ersten Anmeldung richtet er einen zweiten Faktor ein."
-            : "Das Konto darf Seiten bearbeiten und veröffentlichen, aber keine Konten, Einstellungen oder Tokens verwalten."}
+            ? "Ein Admin verwaltet auch Konten, Einstellungen und die Zugänge aller Assistenten. Bei der ersten Anmeldung richtet er einen zweiten Faktor ein."
+            : "Das Konto darf Seiten bearbeiten und veröffentlichen, aber keine Konten oder Einstellungen verwalten. Seine eigenen Assistenten verbindet es selbst."}
         </p>
         <button className="btn-pri" type="submit" disabled={busy}>
           Konto anlegen

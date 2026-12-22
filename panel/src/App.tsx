@@ -3,6 +3,7 @@ import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import type { Api } from "./Api.ts"
+import { Assistenten } from "./Assistenten.tsx"
 import { ChangePassword } from "./ChangePassword.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
@@ -73,6 +74,7 @@ function Shell(props: {
   const security = props.route.kind === "security"
   const proposal = props.route.kind === "proposal" ? props.route.id : null
   const scheduled = props.route.kind === "scheduled"
+  const assistants = props.route.kind === "assistants"
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
     () =>
@@ -127,7 +129,7 @@ function Shell(props: {
   }, [controller])
 
   const title = open.kind === "editing" && open.media !== null ? null : (props.pages.find((summary) => summary.id === page)?.title ?? null)
-  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library && proposal === null && !scheduled && !submissions
+  const nothing = page === null && !accounts && !server && !creating && !password && !security && !assistants && !library && proposal === null && !scheduled && !submissions
 
   return (
     <div className="panel" data-page={nothing ? "none" : "open"}>
@@ -203,6 +205,9 @@ function Shell(props: {
               </ul>
             </>
           )}
+          <a className="ri ri-pw" href="#/assistenten" aria-current={assistants ? "page" : undefined}>
+            Assistenten
+          </a>
           <a className="ri ri-pw" href="#/anmeldung" aria-current={security ? "page" : undefined}>
             Anmeldung
           </a>
@@ -224,6 +229,7 @@ function Shell(props: {
           {security && <Security session={props.session} />}
           {scheduled && <Geplant controller={controller} csrf={props.session.csrf} />}
           {submissions && <Nachrichten session={props.session} />}
+          {assistants && <Assistenten session={props.session} />}
           {library && <Mediathek controller={controller} />}
           {proposal !== null && <Vorschlag key={proposal} id={proposal} session={props.session} dump={props.dump} pages={props.pages} />}
           {open.kind === "none" && nothing && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}

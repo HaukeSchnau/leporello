@@ -20,6 +20,7 @@ export type Route =
   | { readonly kind: "password" }
   | { readonly kind: "security" }
   | { readonly kind: "scheduled" }
+  | { readonly kind: "assistants" }
 
 const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
 const media = /^#\/medien\/(md_[0-9A-HJKMNP-TV-Z]{26})$/
@@ -59,6 +60,8 @@ export const parse = (hash: string): Route => {
       return { kind: "scheduled" }
     case "#/anmeldung":
       return { kind: "security" }
+    case "#/assistenten":
+      return { kind: "assistants" }
     default:
       return { kind: "home" }
   }

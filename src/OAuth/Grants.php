@@ -145,6 +145,20 @@ final readonly class Grants
         }
     }
 
+    /** @return array<string, int> until when a client can still renew each connection, in Unix seconds by the Assistant token's ID */
+    public function renewableUntil(): array
+    {
+        $until = [];
+        foreach (glob("$this->refreshes/*.json") ?: [] as $file) {
+            $record = json_decode((string) @file_get_contents($file), true);
+            if (is_array($record) && is_string($record['token'] ?? null) && is_int($record['expiresAt'] ?? null) && ($record['usedAt'] ?? null) === null) {
+                $until[$record['token']] = $record['expiresAt'];
+            }
+        }
+
+        return $until;
+    }
+
     /** Ends every refresh token of the account, as a password change does. */
     public function endAllOf(string $accountId): void
     {

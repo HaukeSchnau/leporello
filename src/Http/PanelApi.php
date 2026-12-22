@@ -257,6 +257,7 @@ final readonly class PanelApi
             ['POST', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->newLink((string) $account))),
             ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
             ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
+            ['PUT', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->switchToken($request, $caller, (string) $account, (string) $token)),
             ['DELETE', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->revokeToken($caller, (string) $account, (string) $token)),
             ['GET', 'snapshot-tokens'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['tokens' => SnapshotTokens::of($this->site)->list()]))),
             ['POST', 'snapshot-tokens'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createSnapshotToken($request))),
@@ -510,24 +511,44 @@ final readonly class PanelApi
     private function tokens(Account $caller, string $accountId): array
     {
         $owner = $this->tokenOwner($caller, $accountId);
-        if (!$owner instanceof Account) {
+        if (!$owner instanceof AccountEntry) {
             return $owner;
         }
-        $tokens = AssistantTokens::of($this->site);
 
-        return self::json(200, ['tokens' => array_map(static fn (AssistantToken $token): array => $token->toJson($tokens->lastUsedAt($token)), $tokens->ofAccount($owner->id))]);
+        return self::json(200, ['tokens' => $this->describeTokens($owner, AssistantTokens::of($this->site)->ofAccount($accountId))]);
     }
 
     /**
-     * Creates an Assistant token from `{name, publish?}`. The answer is the only place the token ever appears.
+     * @param list<AssistantToken> $tokens of the account $owner
+     * @return list<array<string, mixed>> the tokens as the panel shows them
+     */
+    private function describeTokens(AccountEntry $owner, array $tokens): array
+    {
+        $uses = AssistantTokens::of($this->site);
+        $renewable = Grants::of($this->site)->renewableUntil();
+
+        return array_map(static function (AssistantToken $token) use ($owner, $uses, $renewable): array {
+            // An access token lasts an hour, but the connection as long as its client can renew it.
+            $renews = isset($renewable[$token->id]) ? gmdate('Y-m-d\TH:i:s\Z', $renewable[$token->id]) : null;
+
+            return $token->toJson($uses->lastUsedAt($token), max($token->expiresAt, $renews), $owner->status === 'disabled');
+        }, $tokens);
+    }
+
+    /**
+     * Creates an Assistant token from `{name, publish?}`. One that may publish also takes what
+     * refusePublishing() asks for. The answer is the only place the token ever appears.
      *
      * @return array{int, string, array<string, string>}
      */
     private function createToken(Request $request, Account $caller, string $accountId): array
     {
         $owner = $this->tokenOwner($caller, $accountId);
-        if (!$owner instanceof Account) {
+        if (!$owner instanceof AccountEntry) {
             return $owner;
+        }
+        if ($owner->status !== 'active') {
+            return self::json(409, ['error' => 'Einen Zugang bekommt nur ein aktives Konto.']);
         }
         $input = self::input($request);
         if (!$input instanceof \stdClass) {
@@ -538,9 +559,76 @@ final readonly class PanelApi
         if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 80 || !is_bool($publish)) {
             return self::json(400, ['error' => 'Ein Token braucht einen Namen mit bis zu 80 Zeichen, und publish ist true oder false.']);
         }
-        [$secret, $token] = AssistantTokens::of($this->site)->create($owner, trim($name), $publish);
+        $refused = $publish ? $this->refusePublishing($request, $input, $caller, $accountId) : null;
+        if ($refused !== null) {
+            return $refused;
+        }
+        [$secret, $token] = AssistantTokens::of($this->site)->create($owner->account, trim($name), $publish);
 
-        return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
+        return self::json(201, ['token' => $this->describeTokens($owner, [$token])[0], 'secret' => $secret]);
+    }
+
+    /**
+     * Sets a token's publish switch from `{publish}`. Switching it off takes nothing more; switching
+     * it on also takes what refusePublishing() asks for.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function switchToken(Request $request, Account $caller, string $accountId, string $id): array
+    {
+        $owner = $this->tokenOwner($caller, $accountId);
+        if (!$owner instanceof AccountEntry) {
+            return $owner;
+        }
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $publish = $input->publish ?? null;
+        if (!is_bool($publish)) {
+            return self::json(400, ['error' => 'publish ist true oder false.']);
+        }
+        $refused = $publish ? $this->refusePublishing($request, $input, $caller, $accountId) : null;
+        if ($refused !== null) {
+            return $refused;
+        }
+        $token = AssistantTokens::of($this->site)->setPublish($accountId, $id, $publish);
+
+        return $token === null ? self::json(404, ['error' => 'Diesen Zugang gibt es nicht mehr.']) : self::json(200, ['token' => $this->describeTokens($owner, [$token])[0]]);
+    }
+
+    /**
+     * Whether $caller may let an Assistant publish in the name of the account. Only the account's own
+     * person may, and they prove again who they are, so a session left open is not enough: with
+     * `password`, and `code` when the account has a second factor, or with a passkey's `credential`.
+     *
+     * @return ?array{int, string, array<string, string>} the answer that refuses, or null when they may
+     */
+    private function refusePublishing(Request $request, \stdClass $input, Account $caller, string $accountId): ?array
+    {
+        if ($caller->id !== $accountId) {
+            return self::json(403, ['error' => 'Das Veröffentlichen erlaubt nur die Person, der der Zugang gehört.']);
+        }
+        if (isset($input->credential)) {
+            return Passkeys::of($this->site)->logIn($input->credential)?->id === $caller->id ? null : self::json(403, ['error' => 'Mit diesem Passkey klappt die Bestätigung nicht.']);
+        }
+        $password = is_string($input->password ?? null) ? $input->password : '';
+        $code = is_string($input->code ?? null) ? $input->code : '';
+        $factor = SecondFactor::of($this->site);
+        $accounts = Accounts::of($this->site);
+        try {
+            // On the login's counters: guessing the password here is guessing a login.
+            if (Throttle::of($this->site)->attempt($caller->email, $request->address, static fn (): ?Account => $accounts->logIn($caller->email, $password)) === null) {
+                return self::json(403, ['error' => 'Dein Passwort stimmt nicht.']);
+            }
+            if ($factor->afterPassword($caller) !== Stage::Full && !$factor->code($caller, $code, $request->address)) {
+                return self::json(403, ['error' => self::CODE_FAILED]);
+            }
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+
+        return null;
     }
 
     /**
@@ -575,30 +663,30 @@ final readonly class PanelApi
     private function revokeToken(Account $caller, string $accountId, string $id): array
     {
         $owner = $this->tokenOwner($caller, $accountId);
-        if (!$owner instanceof Account) {
+        if (!$owner instanceof AccountEntry) {
             return $owner;
         }
-        $tokens = AssistantTokens::of($this->site);
-        $token = $tokens->revoke($owner->id, $id);
+        $token = AssistantTokens::of($this->site)->revoke($accountId, $id);
 
         return $token === null
             ? self::json(404, ['error' => 'Dieses Token gibt es nicht.'])
-            : self::json(200, ['token' => $token->toJson($tokens->lastUsedAt($token))]);
+            : self::json(200, ['token' => $this->describeTokens($owner, [$token])[0]]);
     }
 
     /**
-     * The account whose tokens the caller manages: an admin manages everyone's, anyone else only their own.
+     * The account whose tokens the caller manages: an admin manages everyone's, a disabled account's
+     * too, and anyone else only their own.
      *
-     * @return Account|array{int, string, array<string, string>} the account, or the answer that refuses
+     * @return AccountEntry|array{int, string, array<string, string>} the account, or the answer that refuses
      */
-    private function tokenOwner(Account $caller, string $accountId): Account|array
+    private function tokenOwner(Account $caller, string $accountId): AccountEntry|array
     {
         // Before the lookup, so an editor cannot tell which account IDs exist.
         if ($caller->role !== 'admin' && $caller->id !== $accountId) {
             return self::json(403, ['error' => 'Du verwaltest nur deine eigenen Tokens.']);
         }
 
-        return Accounts::of($this->site)->find($accountId) ?? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);
+        return Accounts::of($this->site)->entryOf($accountId) ?? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);
     }
 
     /**

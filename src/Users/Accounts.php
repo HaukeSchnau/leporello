@@ -274,6 +274,14 @@ final readonly class Accounts
         return $verified && $found !== null && self::status($found) === 'active' ? self::account($found) : null;
     }
 
+    /** The account by its ID whatever its status, as an admin manages it. */
+    public function entryOf(string $id): ?AccountEntry
+    {
+        $record = $this->record($id);
+
+        return $record === null ? null : self::entry($record);
+    }
+
     /** The account by its ID while it is active; an invited or disabled account acts on nothing. */
     public function find(string $id): ?Account
     {
