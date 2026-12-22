@@ -31,11 +31,15 @@ export function Bar(props: { readonly children: ReactNode }) {
   )
 
   // `--bar` is what the bar covers once it is stuck: the outline rail and whatever scrolls into view stay below it.
+  // `--pan` is how far iOS has moved what the screen shows down the window, which it does for the on-screen
+  // keyboard and which nothing sticky follows. A zoomed-in page moves it too, and there the bar stays with the page.
   useLayoutEffect(() => {
     const element = bar.current
     if (element === null) return
     const root = document.documentElement
+    const screen = window.visualViewport
     const measure = () => {
+      root.style.setProperty("--pan", `${screen === null || screen.scale > 1 ? 0 : screen.offsetTop}px`)
       const { position, top } = getComputedStyle(element)
       const height = position === "sticky" ? element.offsetHeight + Number.parseFloat(top) + (tools.current?.offsetHeight ?? 0) : 0
       root.style.setProperty("--bar", `${height}px`)
@@ -44,8 +48,11 @@ export function Bar(props: { readonly children: ReactNode }) {
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     if (tools.current !== null) observer.observe(tools.current)
+    screen?.addEventListener("scroll", measure)
     return () => {
       observer.disconnect()
+      screen?.removeEventListener("scroll", measure)
+      root.style.removeProperty("--pan")
       root.style.removeProperty("--bar")
     }
   }, [narrow])

@@ -3020,7 +3020,7 @@ html {
   .bar:has(.bar-acts) {
     --names: 46px;
     position: sticky;
-    top: calc(6px - var(--names));
+    top: calc(6px - var(--names) + var(--pan, 0px));
     z-index: 5;
     flex-wrap: wrap;
     gap: 0 8px;

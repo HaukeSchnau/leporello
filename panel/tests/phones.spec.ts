@@ -271,6 +271,37 @@ test.describe("on a phone", () => {
     await expect.poll(() => framed(page)).toEqual([2])
   })
 
+  test("the bar and the format toolbar stay on the screen when iOS moves it down the window for its keyboard", async ({ page, site }) => {
+    // Playwright's browsers have no on-screen keyboard, so this one says what Safari says.
+    await page.addInitScript(() => {
+      const screen = Object.assign(new EventTarget(), { offsetTop: 0, height: window.innerHeight, scale: 1 })
+      Object.defineProperty(window, "visualViewport", { value: screen })
+    })
+    await open(page, site)
+    await shows(page, `${TEXT}/text`).tap()
+    await expect(edited(page)).toBeFocused()
+    await page.evaluate(() => window.scrollBy({ top: 400, behavior: "instant" }))
+    const pan = (offsetTop: number, height: number, scale = 1) =>
+      page.evaluate((now) => {
+        Object.assign(window.visualViewport ?? {}, now)
+        window.visualViewport?.dispatchEvent(new Event("scroll"))
+      }, { offsetTop, height, scale })
+    const publish = page.getByRole("button", { name: "Veröffentlichen" })
+    const top = async () => (await box(publish)).y
+    await expect.poll(top).toBeLessThan(20)
+    const before = await top()
+    const bold = page.getByRole("button", { name: "Fett" })
+    const toolbar = (await box(bold)).y
+
+    await pan(77, 480)
+    await expect.poll(top).toBe(before + 77)
+    expect((await box(bold)).y).toBe(toolbar + 77)
+    await pan(77, 480, 2)
+    await expect.poll(top, "A page someone zoomed into keeps its bar in place.").toBe(before)
+    await pan(0, 844)
+    await expect.poll(top).toBe(before)
+  })
+
   test("a small text on the page has 16 px while it takes the focus, so iOS does not zoom in, and its own size before and after", async ({ page, site }) => {
     const file = "releases/test/site/layout.php"
     await site.write(file, (await site.read(file)).replace("<?= $stylesheet ?>", "<?= $stylesheet ?><style>[data-section] :is(h2, p, div) { font-size: 12px }</style>"))
