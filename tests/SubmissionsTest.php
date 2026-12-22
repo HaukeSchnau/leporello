@@ -265,6 +265,37 @@ final class SubmissionsTest extends TestCase
         self::assertSame([], $this->submissions('anfrage'));
     }
 
+    public function testSubmissionsOfARenamedFormKeepThePeriodTheSchemaGaveIt(): void
+    {
+        $this->changeSchema(['->retention(30)' => '->retention(60)']);
+        $this->receive(self::RECEIVED_AT);
+        $this->renameForm();
+
+        $this->dueAt(self::RECEIVED_AT + 60 * self::DAY - 1);
+        self::assertCount(1, $this->submissions('kontakt'), 'A second short of its 60 days, it stays.');
+
+        $this->dueAt(self::RECEIVED_AT + 60 * self::DAY);
+        self::assertSame([], $this->submissions('kontakt'));
+    }
+
+    public function testSubmissionsOfARenamedFormWhosePeriodNothingRecordsWaitForAnEditor(): void
+    {
+        $this->receive(self::RECEIVED_AT);
+        // A webspace whose Leporello did not remember the period yet, and whose update renames the form too.
+        unlink("$this->site/storage/forms/kontakt/.schema-retention.json");
+        $this->renameForm();
+
+        $this->dueAt(self::RECEIVED_AT + 31 * self::DAY);
+
+        self::assertCount(1, $this->submissions('kontakt'), 'It may be late to delete it, but not early.');
+        $this->clockAt(self::RECEIVED_AT + 31 * self::DAY);
+        $this->logInAsEditor();
+        $forms = self::listAt(self::body($this->api('GET', 'forms')), 'forms');
+        self::assertSame(['anfrage' => 30, 'kontakt' => 3650], array_column($forms, 'retentionDays', 'name'));
+        self::assertSame(200, $this->api('PUT', 'forms/kontakt/retention', ['days' => 30])['status']);
+        self::assertSame([], $this->submissions('kontakt'));
+    }
+
     /**
      * A visitor's message that arrives at $time. No mailbox takes its notification unless a test starts one.
      *
@@ -277,6 +308,31 @@ final class SubmissionsTest extends TestCase
         $this->clockAt($time);
         $sent = $this->sendForm('/', ['name' => $name] + $fields + $form + self::MESSAGE);
         self::assertSame(200, $sent['status'], $sent['body']);
+    }
+
+    /** @param array<string, string> $replace what the live release's Schema says instead */
+    private function changeSchema(array $replace): void
+    {
+        $file = $this->release() . '/site/schema.php';
+        $schema = (string) file_get_contents($file);
+        foreach ($replace as $search => $by) {
+            self::assertStringContainsString($search, $schema);
+            $schema = str_replace($search, $by, $schema);
+        }
+        file_put_contents($file, $schema);
+    }
+
+    /** The Schema calls the kontakt form anfrage from now on. */
+    private function renameForm(): void
+    {
+        $this->changeSchema(["Form::make('kontakt'" => "Form::make('anfrage'", "->form('kontakt')" => "->form('anfrage')"]);
+    }
+
+    /** Runs the cron tick's command with the clock at $time. */
+    private function dueAt(int $time): void
+    {
+        [$exitCode, $stdout, $stderr] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => gmdate('c', $time)]);
+        self::assertSame(0, $exitCode, $stdout . $stderr);
     }
 
     /** @param array<string, ?string> $fields */
@@ -335,20 +391,5 @@ final class SubmissionsTest extends TestCase
     private function names(): array
     {
         return array_map(static fn (array $submission): mixed => is_array($submission['fields']) ? $submission['fields']['name'] : null, $this->submissions('kontakt'));
-    }
-    public function testReviewRetentionWhenRenamed(): void
-    {
-        $path=$this->release().'/site/schema.php';
-        file_put_contents($path,str_replace('->retention(30)','->retention(60)',file_get_contents($path)));
-        $this->receive(self::RECEIVED_AT);
-        $this->logInAsEditor();
-        self::assertSame(60,$this->kontakt()['retentionDays']);
-        file_put_contents($path,str_replace(["Form::make('kontakt'", "->form('kontakt')"], ["Form::make('anfrage'", "->form('anfrage')"],file_get_contents($path)));
-        $this->clockAt(self::RECEIVED_AT + 30 * self::DAY);
-        self::assertSame(200, $this->get('/termine/')['status']);
-        [$code,$out] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => gmdate('c', self::RECEIVED_AT + 30 * self::DAY)]);
-        fwrite(STDERR,$out);
-        self::assertSame(0,$code);
-        self::assertCount(1, $this->submissions('kontakt'));
     }
 }
