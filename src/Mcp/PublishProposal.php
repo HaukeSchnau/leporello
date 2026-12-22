@@ -58,7 +58,7 @@ final readonly class PublishProposal implements Tool
             'conflicted' => 'someone changed the same fields since it was proposed, so it is now in conflict. A person resolves the conflict in the panel; get_proposal lists the fields.',
             'invalid' => "it no longer fits the site:\n" . implode("\n", array_map(static fn (array $problem): string => "- {$problem['page']} " . ($problem['field'] ?? '') . ": {$problem['message']}", $answer['problems'])),
             'format-mismatch' => 'Leporello was updated since it was proposed. Propose it again.',
-            'missing', 'stale' => 'it is gone.',
+            'missing', 'stale', 'revised' => 'it is gone.',
         };
         if ($problem !== null) {
             throw new ToolError("Nothing was published: $problem");

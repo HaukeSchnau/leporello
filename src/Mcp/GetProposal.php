@@ -5,11 +5,10 @@ declare(strict_types=1);
 namespace Leporello\Mcp;
 
 use Leporello\AtomicFiles;
-use Leporello\Changes\ChangeLog;
 use Leporello\Changes\ChangeSet;
+use Leporello\Changes\Proposals;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
-use Leporello\ContentError;
 use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
 use Leporello\Users\AssistantToken;
@@ -82,19 +81,7 @@ final readonly class GetProposal implements Tool
         if (!is_string($id) || !Ids::isChangeSet($id)) {
             throw new ToolError('id is the id of a proposal, cs_ and 26 characters, as propose_change returned it.');
         }
-        $changes = "{$this->site->content}/.changes";
-        $json = @file_get_contents("$changes/pending/$id.json");
-        $log = new ChangeLog("$changes/log", new AtomicFiles("$changes/tmp"));
-        $seq = $json === false ? $log->seqOf($id) : null;
-        try {
-            $set = match (true) {
-                $json !== false => ChangeSet::fromJson($json, "pending/$id.json", $this->site->schema()->sourceLanguage()),
-                $seq !== null => $log->changeSet($seq),
-                default => null,
-            };
-        } catch (ContentError) {
-            $set = null;
-        }
+        [$set, $seq] = Proposals::of($this->site)->find($id) ?? [null, null];
         $authors = array_map(static fn (AssistantToken $token): string => $token->author(), AssistantTokens::of($this->site)->ofAccount($caller->accountId));
         if ($set === null || !in_array($set->author, $authors, true)) {
             throw new ToolError("No Proposal $id of yours.");

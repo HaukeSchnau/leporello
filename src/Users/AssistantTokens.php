@@ -96,6 +96,18 @@ final readonly class AssistantTokens
         return $tokens;
     }
 
+    /** The name of the token a Change set names as its $author, revoked or not, or null when there is none. */
+    public function nameOf(string $author): ?string
+    {
+        foreach ($this->all() as $token) {
+            if ($token->author() === $author) {
+                return $token->name;
+            }
+        }
+
+        return null;
+    }
+
     /** Revokes the account's token $id for good, or returns null when the account has no such token. */
     public function revoke(string $accountId, string $id): ?AssistantToken
     {

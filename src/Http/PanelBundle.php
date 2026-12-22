@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Content\Ids;
+
 /**
  * The prebuilt panel under `/panel/`: its `index.html` and the hashed files in `assets/`. CI builds
  * the bundle into `panel/dist/` of the package, so a host serves it without running Node. Only a
@@ -50,6 +52,11 @@ final readonly class PanelBundle
                 'Referrer-Policy' => 'same-origin',
                 'X-Content-Type-Options' => 'nosniff',
             ]];
+        }
+        // The review URL an Assistant hands out (ProposeChange::REVIEW_PATH). The panel routes by the hash,
+        // which stays while a person logs in first.
+        if (preg_match('~\A/panel/vorschlaege/(cs_' . Ids::ULID . ')/?\z~', $path, $match) === 1) {
+            return [302, '', ['Location' => self::PREFIX . "#/vorschlaege/$match[1]"]];
         }
         if (preg_match('~\A/panel/assets/([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)\.(js|css|woff2)\z~', $path, $match) !== 1) {
             return self::missing();

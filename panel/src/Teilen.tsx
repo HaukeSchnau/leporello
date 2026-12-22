@@ -9,20 +9,45 @@ import { Panel } from "./Panel.ts"
 const when = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" })
 const at = (time: string) => when.format(new Date(time))
 
-/**
- * Preview links to the editor's draft of the open Page: whoever has one sees the whole Site with the
- * draft applied, without logging in, for 7 days, until it is revoked or the draft is published.
- */
+/** Preview links to the editor's draft of the open Page. */
 export function Teilen(props: { readonly page: string; readonly csrf: string }) {
-  const registry = useContext(RegistryContext)
   // Only a draft the server holds can be shared; the first autosave may still be on its way.
   const hasDraft = useAtomValue(Editor.heldAtom)
+  return (
+    <PreviewLinks
+      record={props.page}
+      csrf={props.csrf}
+      shareable={hasDraft}
+      hint={hasDraft ? "Zeigt die ganze Website mit deinen Änderungen, ohne Anmeldung." : "Sobald du etwas änderst, kannst du eine Vorschau teilen."}
+      shows="die Website mit deinen Änderungen"
+      ends="oder bis du veröffentlichst"
+    />
+  )
+}
+
+/**
+ * Preview links to an unpublished Change set, a Page's draft or a Proposal: whoever has one sees the
+ * whole Site with the set applied, without logging in, for 7 days, until it is revoked or the set is
+ * published or dropped.
+ */
+export function PreviewLinks(props: {
+  /** The Page whose draft it is, or the Proposal. */
+  readonly record: string
+  readonly csrf: string
+  /** Whether there is something to share now. */
+  readonly shareable: boolean
+  readonly hint: string
+  /** What the link shows, and what ends it early, in the sentence that hands it over. */
+  readonly shows: string
+  readonly ends: string
+}) {
+  const registry = useContext(RegistryContext)
   const [links, setLinks] = useState<ReadonlyArray<Api.PreviewLink>>([])
   const [handed, setHanded] = useState<Api.NewPreviewLink | null>(null)
   const [copied, setCopied] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const { page, csrf } = props
+  const { record: page, csrf, shareable: hasDraft } = props
 
   const run = useCallback(
     async <A,>(effect: Effect.Effect<A, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline>, then: (value: A) => void) => {
@@ -79,7 +104,7 @@ export function Teilen(props: { readonly page: string; readonly csrf: string }) 
           Vorschau-Link erstellen
         </button>
         <span className="teilen-hint">
-          {hasDraft ? "Zeigt die ganze Website mit deinen Änderungen, ohne Anmeldung." : "Sobald du etwas änderst, kannst du eine Vorschau teilen."}
+          {props.hint}
         </span>
       </div>
       {problem !== null && (
@@ -94,7 +119,7 @@ export function Teilen(props: { readonly page: string; readonly csrf: string }) 
             <input className="in" readOnly value={handed.url} onFocus={(event) => event.currentTarget.select()} />
           </label>
           <p className="card-lead">
-            Wer den Link hat, sieht die Website mit deinen Änderungen bis {at(handed.expiresAt)}, oder bis du veröffentlichst. Du siehst den Link nur jetzt.
+            Wer den Link hat, sieht {props.shows} bis {at(handed.expiresAt)}, {props.ends}. Du siehst den Link nur jetzt.
           </p>
           <button className="btn-sm" type="button" onClick={() => void copy(handed.url)}>
             {copied ? "Kopiert" : "Link kopieren"}

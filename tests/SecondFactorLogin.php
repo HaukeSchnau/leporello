@@ -55,7 +55,9 @@ trait SecondFactorLogin
         $secret = $this->totpSecrets[$email] ?? Assert::fail("No TOTP secret for $email.");
         $fixed = $this->fixedClock();
         $now = intdiv($fixed ?? time(), 30);
-        $step = max($now - 1, ($this->usedSteps[$email] ?? PHP_INT_MIN) + 1);
+        // The server stops taking the step before when this one ends, so its code needs time to get there.
+        $oldest = $fixed === null && time() % 30 >= 20 ? $now : $now - 1;
+        $step = max($oldest, ($this->usedSteps[$email] ?? PHP_INT_MIN) + 1);
         if ($step > $now + 1) {
             Assert::assertNull($fixed, "$email used every code around the server's fixed clock.");
             // Logging in again so soon is rare: wait for the next step.

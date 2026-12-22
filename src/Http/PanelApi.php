@@ -76,7 +76,7 @@ final readonly class PanelApi
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
 
     /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
-    private const array GERMAN = [
+    public const array GERMAN = [
         'slug' => 'Eine Adresse besteht aus Kleinbuchstaben, Ziffern und einzelnen Bindestrichen.',
         'reservedPath' => 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.',
         'underHome' => 'Unter der Startseite liegen keine Seiten.',
@@ -143,6 +143,13 @@ final readonly class PanelApi
         }
         $read = fn (\Closure $then): array => $this->withSession($request, write: false, then: $then);
         $write = fn (\Closure $then): array => $this->withSession($request, write: true, then: $then);
+        if ($parts[0] === 'proposals') {
+            $proposals = new ProposalApi($this->site);
+
+            return $request->method === 'GET'
+                ? $read(static fn (): array => $proposals->read(array_slice($parts, 1)))
+                : $write(static fn (Account $account): array => $proposals->write($request, array_slice($parts, 1), self::author($account)));
+        }
         // The routes that finish a login, which a session reaches before it is done.
         $any = [Stage::Full, Stage::SecondFactor, Stage::Enrol];
         $enrolling = [Stage::Full, Stage::Enrol];
@@ -1068,7 +1075,7 @@ final readonly class PanelApi
      * @param list<array{page?: string, field?: string, lang?: string, code: string, message: string, uses?: list<array<string, string>>}> $problems
      * @return array{int, string, array<string, string>}
      */
-    private static function invalid(array $problems): array
+    public static function invalid(array $problems): array
     {
         $worded = array_map(static function (array $problem): array {
             $german = self::GERMAN[$problem['code']] ?? null;
@@ -1289,7 +1296,7 @@ final readonly class PanelApi
      *
      * @return list<array{page: ?string, field: string, lang: ?string, keep: 'theirs'|'mine'}>|string the resolutions, or why they are refused
      */
-    private static function resolutions(mixed $resolutions): array|string
+    public static function resolutions(mixed $resolutions): array|string
     {
         if (!is_array($resolutions)) {
             return 'resolutions ist eine Liste.';
@@ -1387,7 +1394,7 @@ final readonly class PanelApi
      *
      * @return \stdClass|array{int, string, array<string, string>}
      */
-    private static function input(Request $request): \stdClass|array
+    public static function input(Request $request): \stdClass|array
     {
         if ($request->body === null) {
             return self::json(413, ['error' => 'Die Anfrage ist zu groß.']);
@@ -1402,7 +1409,7 @@ final readonly class PanelApi
     }
 
     /** Who a Change set names as its author: the account by its ID, which never changes, unlike an address. */
-    private static function author(Account $account): string
+    public static function author(Account $account): string
     {
         return "user:$account->id";
     }
@@ -1747,7 +1754,7 @@ final readonly class PanelApi
      * @param array<string, string> $headers
      * @return array{int, string, array<string, string>}
      */
-    private static function json(int $status, array $body, array $headers = []): array
+    public static function json(int $status, array $body, array $headers = []): array
     {
         return [$status, json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR), [
             'Content-Type' => 'application/json; charset=utf-8',

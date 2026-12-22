@@ -1994,3 +1994,231 @@ fieldset.img > legend {
 .ol-row [hidden] {
   display: none;
 }
+
+/* ---------- reviewing an Assistant's Proposal ---------- */
+
+.vs {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  max-width: 640px;
+  margin: 0 auto;
+}
+.vs[data-open] {
+  max-width: none;
+  grid-template-columns: minmax(340px, 460px) minmax(0, 1fr);
+}
+.vs-main {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.vs-main .card {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+.vs-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.vs-state .mk-gone {
+  flex: none;
+}
+.vs-head {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+}
+.vs-t {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.vs-by,
+.vs-path {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--c-mute);
+  overflow-wrap: anywhere;
+}
+.vs-times {
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+}
+dl.vs-times {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+}
+dl.vs-times dt {
+  color: var(--c-mute);
+}
+dl.vs-times dd {
+  margin: 0;
+}
+.vs-problem {
+  margin-top: 12px;
+}
+.vs-main > .vs-problem {
+  margin-top: 0;
+}
+.vs-page {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--c-line);
+}
+.vs-page-t {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.vs-page-t small {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--c-mute);
+}
+.vs-ch {
+  margin-top: 14px;
+}
+.vs-l {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.vs-moved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--c-bad);
+}
+.vs-sides {
+  display: grid;
+  gap: 8px;
+}
+.vs-side {
+  padding-left: 10px;
+  border-left: 2px solid var(--c-line);
+  min-width: 0;
+}
+.vs-after {
+  border-left-color: var(--c-ink);
+}
+.vs-side-l {
+  font-size: 12px;
+  color: var(--c-mute);
+}
+.vs-v {
+  overflow-wrap: anywhere;
+}
+.vs-visible {
+  margin: 0 0 6px;
+}
+.vs-decide {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0;
+  background: var(--c-bg);
+}
+.vs-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vs-preview {
+  min-width: 0;
+}
+.vs-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.vs-tabs .btn-sm[aria-pressed="true"] {
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px var(--c-ink);
+}
+
+/* A stored value, read rather than edited. */
+.wt-none,
+.wt-part-h small,
+.wt-text small {
+  color: var(--c-mute);
+}
+.wt-plain {
+  white-space: pre-line;
+}
+.wt-list {
+  margin: 0;
+  padding-left: 20px;
+}
+.wt-fields {
+  margin: 0;
+}
+.wt-fields dt {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+.wt-fields dt:first-child {
+  margin-top: 0;
+}
+.wt-fields dd {
+  margin: 0;
+}
+.wt-text > * {
+  margin: 0 0 6px;
+}
+.wt-text > :last-child {
+  margin-bottom: 0;
+}
+.wt-text ul,
+.wt-text ol {
+  padding-left: 20px;
+}
+.wt-text li > p {
+  margin: 0;
+}
+.wt-h {
+  font-weight: 600;
+}
+.wt-h[data-level="1"],
+.wt-h[data-level="2"] {
+  font-size: 15px;
+}
+.wt-link {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.wt-part {
+  padding: 8px 10px;
+  margin-top: 6px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  border-radius: 3px;
+}
+.wt-part-h {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.wt-part-h small {
+  font-weight: 400;
+}
+.wt-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 899px) {
+  .vs[data-open] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

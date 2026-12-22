@@ -55,6 +55,8 @@ export interface Site {
   readonly code: (secret?: string) => Promise<string>
   /** Types Anna's code where the login asks for it after her password. */
   readonly secondFactor: (page: Page) => Promise<void>
+  /** Calls a tool over `/mcp` as an Assistant of Anna's that may propose and not publish, and gives its structured result. */
+  readonly assistant: (tool: string, args: unknown) => Promise<unknown>
   /** An editor's account, created by Anna and with its password set, as the Konten screen and the link do it. */
   readonly createEditor: (email: string, password: string) => Promise<void>
   /**
@@ -99,6 +101,35 @@ const codes = () => {
 const SessionAnswer = Schema.fromJsonString(Schema.Struct({ csrf: Schema.String, stage: Schema.String }))
 const TotpAnswer = Schema.fromJsonString(Schema.Struct({ secret: Schema.String }))
 const LinkAnswer = Schema.fromJsonString(Schema.Struct({ link: Schema.Struct({ token: Schema.String }) }))
+
+const TokenAnswer = Schema.fromJsonString(Schema.Struct({ secret: Schema.String }))
+const SessionAccount = Schema.fromJsonString(Schema.Struct({ account: Schema.Struct({ id: Schema.String }) }))
+const ToolAnswer = Schema.fromJsonString(Schema.Struct({ result: Schema.Struct({ isError: Schema.optionalKey(Schema.Boolean), structuredContent: Schema.optionalKey(Schema.Unknown) }) }))
+
+/** One modern `tools/call`, as tests/McpCalls.php sends it. */
+const callTool = async (url: string, token: string, name: string, args: unknown) => {
+  const response = await fetch(`${url}/mcp`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${token}`,
+      "MCP-Protocol-Version": "2026-07-28",
+      "Mcp-Method": "tools/call",
+      "Mcp-Name": name,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name, arguments: args, _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} } },
+    }),
+  })
+  const text = await response.text()
+  const { result } = Schema.decodeUnknownSync(ToolAnswer)(text)
+  if (result.isError === true) throw new Error(`${name} failed: ${text}`)
+  return result.structuredContent
+}
 
 /** A panel API client with one session, as the panel's own fetches carry it. */
 const apiClient = (url: string) => {
@@ -380,6 +411,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
     const next = codes()
     const anna = enrolled ? await enrolAnna(url) : null
     if (anna !== null) await anna.api("POST", "totp/confirm", { code: await next(anna.secret) })
+    let assistantToken: string | null = null
     const code = (secret?: string) => {
       const from = secret ?? anna?.secret
       if (from === undefined) throw new Error("Anna has no authenticator app in this test.")
@@ -392,6 +424,14 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
         secondFactor: async (page) => {
           await page.getByLabel("Code aus der Authenticator-App").fill(await code())
           await page.getByRole("button", { name: "Bestätigen" }).click()
+        },
+        assistant: async (tool, args) => {
+          if (anna === null) throw new Error("Only an enrolled admin has an Assistant.")
+          if (assistantToken === null) {
+            const { account } = Schema.decodeUnknownSync(SessionAccount)(await anna.api("GET", "session"))
+            assistantToken = Schema.decodeUnknownSync(TokenAnswer)(await anna.api("POST", `accounts/${account.id}/tokens`, { name: "claude.ai (Claude)" })).secret
+          }
+          return callTool(url, assistantToken, tool, args)
         },
         createEditor: async (email, password) => {
           if (anna === null) throw new Error("Only an enrolled admin creates accounts.")

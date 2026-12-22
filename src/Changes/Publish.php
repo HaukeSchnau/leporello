@@ -100,28 +100,34 @@ final readonly class Publish
      * Accepts the Proposal $id on behalf of $by: approves it, so its log entry names who did, then
      * publishes it, unless its `publishAt` is still to come and the schedule publishes it then. A
      * Proposal that is invalid, or of another content format, stays as it was. A conflicted one stays
-     * conflicted, for a person to resolve. Accepting it again as the same $by changes nothing.
+     * conflicted, for a person to resolve, and one with a `publishAt` to come is found conflicted now
+     * rather than then. Accepting it again as the same $by changes nothing.
      *
-     * @return Answer|array{result: 'approved', id: string}|array{result: 'not-proposed', id: string, status: string}
+     * A person accepts with the $hash of what they reviewed (ChangeSet::hash()). The set it is checked
+     * against is the very one approved, under one hold of the Site lock, so a Proposal revised since is
+     * `revised` and stays as it is. A person may also accept a conflicted one, which checks it again.
+     *
+     * @return Answer|array{result: 'approved', id: string}|array{result: 'not-proposed', id: string, status: string}|array{result: 'revised', id: string}
      */
-    public function accept(string $id, string $by): array
+    public function accept(string $id, string $by, ?string $hash = null): array
     {
-        return $this->hold(function () use ($id, $by): array {
+        return $this->hold(function () use ($id, $by, $hash): array {
             $pending = "$this->changes/pending/$id.json";
             $json = @file_get_contents($pending);
             if ($json === false) {
                 return $this->locked($id);
             }
             $proposal = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
-            if ($proposal->status !== 'proposed' && !($proposal->status === 'approved' && $proposal->approvedBy() === $by)) {
+            if ($hash !== null && !hash_equals($proposal->hash(), $hash)) {
+                return ['result' => 'revised', 'id' => $id];
+            }
+            $waits = $proposal->status === 'proposed' || ($hash !== null && $proposal->status === 'conflicted');
+            if (!$waits && !($proposal->status === 'approved' && $proposal->approvedBy() === $by)) {
                 return ['result' => 'not-proposed', 'id' => $id, 'status' => $proposal->status];
             }
             $this->files->replace($pending, $proposal->approved($by)->toJson());
             $publishAt = $proposal->publishAt();
-            if ($publishAt !== null && strtotime($publishAt) > TestHooks::time()) {
-                return ['result' => 'approved', 'id' => $id];
-            }
-            $answer = $this->locked($id);
+            $answer = $this->locked($id, checkOnly: $publishAt !== null && strtotime($publishAt) > TestHooks::time());
             if ($answer['result'] === 'invalid' || $answer['result'] === 'format-mismatch') {
                 $this->files->replace($pending, $json);
             }
@@ -358,8 +364,11 @@ final readonly class Publish
         return $overdue;
     }
 
-    /** @return Answer */
-    private function locked(string $id, ?int $rev = null): array
+    /**
+     * @param bool $checkOnly checks the set as if it went live now, and answers `approved` in place of publishing it
+     * @return ($checkOnly is true ? Answer|array{result: 'approved', id: string} : Answer)
+     */
+    private function locked(string $id, ?int $rev = null, bool $checkOnly = false): array
     {
         $pending = "$this->changes/pending/$id.json";
         $json = @file_get_contents($pending);
@@ -416,6 +425,9 @@ final readonly class Publish
         ];
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
+        }
+        if ($checkOnly) {
+            return ['result' => 'approved', 'id' => $id];
         }
 
         $seq = $this->log->head() + 1;

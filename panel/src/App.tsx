@@ -23,6 +23,7 @@ import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
 import { labelAt, LanguageSwitch, PageOpen } from "./Uebersetzung.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
+import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { Welcome } from "./Welcome.tsx"
 
 export function App() {
@@ -66,6 +67,7 @@ function Shell(props: {
   const creating = props.route.kind === "new"
   const password = props.route.kind === "password"
   const security = props.route.kind === "security"
+  const proposal = props.route.kind === "proposal" ? props.route.id : null
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
     () =>
@@ -117,7 +119,7 @@ function Shell(props: {
   }, [controller])
 
   const title = open.kind === "editing" && open.media !== null ? null : (props.pages.find((summary) => summary.id === page)?.title ?? null)
-  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library
+  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library && proposal === null
 
   return (
     <div className="panel" data-page={nothing ? "none" : "open"}>
@@ -131,6 +133,7 @@ function Shell(props: {
       </header>
       <div className="body">
         <nav className="rail" aria-label="Seiten">
+          <VorschlagRail current={proposal} />
           <h2 className="rail-h">Seiten</h2>
           <ul>
             {PageTree.entries(props.pages).map(({ page: summary, depth }) => (
@@ -202,6 +205,7 @@ function Shell(props: {
           {password && <ChangePassword session={props.session} />}
           {security && <Security session={props.session} />}
           {library && <Mediathek controller={controller} />}
+          {proposal !== null && <Vorschlag key={proposal} id={proposal} session={props.session} dump={props.dump} pages={props.pages} />}
           {open.kind === "none" && nothing && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && (
             <p className="mat-empty" aria-busy="true">

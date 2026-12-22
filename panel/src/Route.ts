@@ -10,6 +10,7 @@ export type Route =
   | { readonly kind: "library" }
   | { readonly kind: "media"; readonly id: string }
   | { readonly kind: "new" }
+  | { readonly kind: "proposal"; readonly id: string }
   | { readonly kind: "accounts" }
   | { readonly kind: "server" }
   | { readonly kind: "welcome"; readonly token: string }
@@ -20,6 +21,8 @@ export type Route =
 
 const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
 const media = /^#\/medien\/(md_[0-9A-HJKMNP-TV-Z]{26})$/
+// The server sends the review URL an Assistant hands out here (src/Http/PanelBundle.php).
+const proposal = /^#\/vorschlaege\/(cs_[0-9A-HJKMNP-TV-Z]{26})$/
 const welcome = /^#\/willkommen\/([A-Za-z0-9_-]{43})$/
 const reset = /^#\/neues-passwort\/([A-Za-z0-9_-]{43})$/
 
@@ -28,6 +31,8 @@ export const parse = (hash: string): Route => {
   if (id !== undefined) return { kind: "page", id }
   const file = media.exec(hash)?.[1]
   if (file !== undefined) return { kind: "media", id: file }
+  const proposed = proposal.exec(hash)?.[1]
+  if (proposed !== undefined) return { kind: "proposal", id: proposed }
   const token = welcome.exec(hash)?.[1]
   if (token !== undefined) return { kind: "welcome", token }
   const resetToken = reset.exec(hash)?.[1]

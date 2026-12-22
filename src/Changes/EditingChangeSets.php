@@ -337,8 +337,8 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * Discards every draft no one saved for 90 days, and deletes the records of discards older than
-     * 30 days. It takes the Site lock only when there is something to do.
+     * Discards every draft no one saved for 90 days, and deletes the records of discarded drafts and
+     * rejected Proposals older than 30 days. It takes the Site lock only when there is something to do.
      */
     public function discardOld(): void
     {
@@ -369,7 +369,7 @@ final readonly class EditingChangeSets
     {
         $at = self::time($set->rejectedAt());
 
-        return $set->status === 'rejected' && $set->rejectedBy() === ChangeSet::DISCARD && $at !== null && $now - $at >= self::RECORD_DAYS * 86400;
+        return $set->status === 'rejected' && $at !== null && $now - $at >= self::RECORD_DAYS * 86400;
     }
 
     /** Whole days from $time until now, for a draft's age. */

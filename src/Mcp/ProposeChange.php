@@ -25,7 +25,7 @@ final readonly class ProposeChange implements Tool
 {
     public const int MAX_OPERATIONS = 50;
 
-    /** The panel page where a person reviews a Proposal (#75). */
+    /** The panel page where a person reviews a Proposal, which PanelBundle opens. */
     public const string REVIEW_PATH = '/panel/vorschlaege/';
 
     private const array ARGUMENTS = ['note', 'changes', 'publishAt', 'revertAt'];
