@@ -7,6 +7,7 @@ import { Canvas } from "./Canvas.ts"
 import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
+import { useAboveKeyboard } from "./Keyboard.ts"
 
 // Auf der Seite: the page canvas, the Site's own render of the Page with the saved draft applied. A
 // click selects the Section and the Field it hits, for the outline rail and the fields card too, and
@@ -17,17 +18,26 @@ const NO_EMBEDS: ReadonlyMap<string, ReadonlyArray<Node>> = new Map()
 /** Where a focus or a press keeps the text on the page open: the canvas itself, its toolbar and dialogs, and the bar with "Schritt zurück". */
 const KEEPS_EDITING = ".seite-frame, .canvas-tools, .bar"
 
+/** Scrolls the panel so that `element` starts in the lower half of the screen, unless its start shows already. */
+const bringIntoView = (element: Element) => {
+  const { top } = element.getBoundingClientRect()
+  if (top >= 0 && top <= window.innerHeight * 0.75) return
+  window.scrollBy({ top: top - window.innerHeight * 0.55, behavior: "instant" })
+}
+
 export function Seite(props: {
   readonly page: string
   readonly controller: Editor.Controller
   /** Whether the fields card is docked beside the page, so the page may scroll to what is selected in it. */
   readonly docked: boolean
-  /** The card to open in the flow under the selected Section, on a narrow screen. */
+  /** The card to open in the flow under the selected Section, on a narrow screen or undocked. */
   readonly anchored?: ReactNode
+  /** Hears of the frame's document once it is parsed, for the minimap. */
+  readonly onShown: (shown: Document | null) => void
   /** What sits above the page, such as sharing it. */
   readonly header?: ReactNode
 }) {
-  const { controller, page, docked } = props
+  const { controller, page, docked, onShown } = props
   const registry = useContext(RegistryContext)
   const saves = useAtomValue(Editor.savesAtom)
   const saving = useAtomValue(Editor.savingAtom)
@@ -49,6 +59,8 @@ export function Seite(props: {
   const clicked = useRef<string | null | undefined>(undefined)
   // What was clicked and where it stood in the window, until the card has moved to its new place.
   const held = useRef<{ readonly element: Element; readonly top: number } | null>(null)
+  // Counts the clicks on the page, so one on what is selected already brings its card into view again too.
+  const [clicks, setClicks] = useState(0)
   const topOf = (element: Element) => element.getBoundingClientRect().top + (frame.current?.getBoundingClientRect().top ?? 0)
 
   // A frame fires no event when its document is parsed, so the panel looks each frame until it is.
@@ -64,6 +76,11 @@ export function Seite(props: {
     look()
     return () => cancelAnimationFrame(next)
   }, [src])
+
+  useEffect(() => {
+    onShown(document)
+    return () => onShown(null)
+  }, [document, onShown])
 
   // Takes over what the Site renders for the saved draft. Only the newest answer counts, and one that a
   // save is about to outdate waits for that save, so the page never steps back to an older text.
@@ -127,6 +144,7 @@ export function Seite(props: {
       // <summary> that is being edited arrives as a click too, one without a count.
       event.preventDefault()
       if (event.detail === 0) return
+      setClicks((count) => count + 1)
       const summary = Canvas.elementOf(event.target)?.closest("summary")
       summary?.parentElement?.setAttribute("open", "")
       const open = registry.get(Editor.openAtom)
@@ -175,6 +193,8 @@ export function Seite(props: {
     }
   }, [document, controller, registry, lang])
 
+  useAboveKeyboard(frame, session !== null)
+
   // The text on the page closes when the person goes on elsewhere in the panel, or selects something else.
   useEffect(() => {
     if (session === null) return
@@ -213,7 +233,7 @@ export function Seite(props: {
     Canvas.fieldElements(document, field)[0]?.scrollIntoView({ block: "nearest" })
   }, [field, document, docked])
 
-  // On a narrow screen the card sits under its Section, and the Section makes room for it.
+  // In the flow the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null
   useLayoutEffect(() => {
     if (!anchored || document === null || card.current === null) {
@@ -249,6 +269,16 @@ export function Seite(props: {
     frame.current.style.height = `${document.documentElement.scrollHeight}px`
     window.scrollBy({ top: topOf(now.element) - now.top, behavior: "instant" })
   }, [document, selected, anchored, session])
+
+  // What is edited in the card and not on the page needs its card on the screen, which a tall Section keeps below it.
+  useEffect(() => {
+    if (!anchored) return
+    // The card shows once its place is measured.
+    const next = requestAnimationFrame(() => {
+      if (host.current === null && card.current?.contains(window.document.activeElement) === false) bringIntoView(card.current.querySelector(".fe[data-selected]") ?? card.current)
+    })
+    return () => cancelAnimationFrame(next)
+  }, [anchored, selected, field, clicks])
 
   const open = registry.get(Editor.openAtom)
   const editable = session === null || open.kind !== "editing" ? undefined : Editor.fieldOf(open, session.path)

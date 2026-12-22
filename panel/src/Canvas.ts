@@ -104,6 +104,10 @@ export const fieldAt = (target: EventTarget | null): { readonly element: HTMLEle
 
 export const sectionElement = (page: Document, path: string): HTMLElement | null => page.querySelector(`[${SECTION}="${CSS.escape(path)}"]`)
 
+/** Every Section on the page with its path, in the page's order. */
+export const sections = (page: Document): ReadonlyArray<{ readonly path: string; readonly element: Element }> =>
+  [...page.querySelectorAll(`[${SECTION}]`)].map((element) => ({ path: element.getAttribute(SECTION) ?? "", element }))
+
 export const fieldElements = (page: Document, path: string): ReadonlyArray<HTMLElement> => [...page.querySelectorAll<HTMLElement>(`[${FIELD}="${CSS.escape(path)}"]`)]
 
 /** Each Embed's rendered nodes inside `root`, by the Embed's ID. */

@@ -2553,3 +2553,218 @@ dl.vs-times dd {
 .ast-gone > summary {
   cursor: pointer;
 }
+
+/* ---------- where the card sits, and the minimap rail on a narrow screen ---------- */
+
+.dock {
+  position: relative;
+}
+.dock-btn {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+.dock-btn:hover {
+  color: var(--c-ink);
+}
+.dock-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.dock .card-h {
+  padding-right: 150px;
+}
+@media (min-width: 900px) {
+  .ws[data-flow],
+  .ws[data-flow]:has(> .ue-bar) {
+    grid-template-columns: 196px minmax(0, 1fr);
+    grid-template-areas: "lang lang" "outline card" "outline seite";
+  }
+  /* In the flow the page scrolls, not the card. */
+  .ws[data-flow] > .ws-card {
+    position: static;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    margin: 0;
+  }
+  .ws[data-flow] .dock {
+    max-width: 640px;
+    margin: 0 auto;
+  }
+}
+@media (max-width: 899px) {
+  /* The rail takes the mat's margin, so the page keeps its width. */
+  .ws[data-outline],
+  .ws[data-outline]:has(> .ue-bar) {
+    grid-template-columns: 44px minmax(0, 1fr);
+    grid-template-areas: "lang lang" "mm card" "mm seite";
+    gap: 8px 4px;
+    margin-inline: -8px;
+  }
+  .ws[data-outline] > .ue-bar {
+    padding-inline: 8px;
+  }
+  .ws[data-outline] > .ws-card,
+  .ws[data-outline] .teilen {
+    padding-right: 8px;
+  }
+  .ws[data-outline] .seite-card {
+    left: 4px;
+    right: 4px;
+  }
+}
+.mm {
+  grid-area: mm;
+  position: sticky;
+  top: 8px;
+  max-height: calc(100dvh - 16px);
+  display: flex;
+  flex-direction: column;
+}
+.mm-all,
+.mm-page {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  color: var(--c-mute);
+}
+.mm-all svg {
+  width: 18px;
+  height: 18px;
+}
+.mm-map {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.mm-b {
+  flex: 0 1 auto;
+  min-height: 44px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 0 4px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--c-mute);
+  background: var(--c-surf);
+  background-clip: padding-box;
+  border: 0 solid transparent;
+  border-width: 1px 6px;
+  container-type: size;
+}
+.mm-t {
+  display: none;
+  min-height: 0;
+  writing-mode: vertical-rl;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A tall block has room for its name as well. */
+@container (min-height: 48px) {
+  .mm-t {
+    display: block;
+  }
+}
+.mm-page[aria-current="true"],
+.mm-b[aria-current="true"] {
+  color: var(--c-ink);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--c-ink);
+}
+.mm-b:focus-visible,
+.mm-page:focus-visible,
+.mm-all:focus-visible {
+  outline-offset: -2px;
+}
+.mm-view {
+  position: absolute;
+  inset-inline: 2px;
+  border: 1.5px solid var(--c-mute);
+  border-radius: 3px;
+  pointer-events: none;
+}
+.mm-outline {
+  width: min(320px, calc(100vw - 48px));
+  height: 100dvh;
+  max-height: none;
+  margin: 0 auto 0 0;
+  padding: 0;
+  border: 0;
+  overflow: auto;
+  color: var(--c-ink);
+  background: var(--c-bg);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+}
+/* The page behind it stays where it is, also when a finger scrolls the outline to its end. */
+html:has(.mm-outline) {
+  overflow: hidden;
+}
+.mm-outline::backdrop {
+  background: rgb(0 0 0 / 0.3);
+}
+.mm-sheet {
+  min-height: 100%;
+  padding: 8px 8px 24px;
+}
+/* Under a finger every control in the workspace is a fingertip high, and an input's font is large
+   enough that iOS does not zoom into it. */
+@media (pointer: coarse) {
+  .in,
+  .addr-pre,
+  .tool-sel,
+  .rt-body {
+    font-size: 16px;
+  }
+  .in:not(textarea),
+  .bar button,
+  .bar-site,
+  .ws :is(.btn-sm, .btn-sec, .btn-pri, .btn-pub, .chipbtn, .li-x, .tool, .tool-sel, .img-up, .tgl, .ue-langs > button, .ue-list button),
+  .mm-outline :is(.btn-sm, .ol-page, .ol-pick, .ol-type) {
+    min-height: 44px;
+  }
+  .img-up {
+    display: flex;
+    align-items: center;
+  }
+  .addr {
+    align-items: stretch;
+  }
+  .addr-pre {
+    display: flex;
+    align-items: center;
+  }
+  .tool {
+    min-width: 44px;
+  }
+  .handle,
+  .ol-act {
+    width: 44px;
+    height: 44px;
+  }
+  .dock-btn {
+    top: 4px;
+    min-height: 44px;
+  }
+  .ol-page,
+  .ol-pick {
+    align-items: center;
+  }
+}
