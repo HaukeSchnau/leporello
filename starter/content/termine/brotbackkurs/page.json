@@ -6,6 +6,8 @@
     "fields": {
         "title": "Brotbackkurs für Einsteiger",
         "start": "2027-03-13T10:00",
+        "ende": null,
+        "kurztext": "In drei Stunden backst du dein eigenes Sauerteigbrot. Noch vier Plätze frei.",
         "kategorie": "kurs",
         "ausgebucht": false,
         "inhalt": [

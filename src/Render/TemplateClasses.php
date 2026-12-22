@@ -19,7 +19,7 @@ use Leporello\ContentError;
  */
 final class TemplateClasses
 {
-    /** The PHPDoc type of each Field type a template can read. A type not listed here cannot be read yet: `mixed`. */
+    /** The PHPDoc type of each core Field type whose class needs nothing from the Schema. */
     private const array TYPES = [
         'text' => '\\' . Text::class,
         'richtext' => '\\' . RichText::class,
@@ -28,6 +28,7 @@ final class TemplateClasses
         'tel' => '\\' . Text::class,
         'email' => '\\' . Text::class,
         'time' => '\\' . Text::class,
+        'date' => '\\' . Date::class,
         'number' => 'int|float|null',
         'toggle' => 'bool',
     ];
@@ -47,9 +48,6 @@ final class TemplateClasses
 
     /** @var array<string, string> class or enum name => its code */
     private array $code = [];
-
-    /** @var list<string> the names of the Site's custom Field types */
-    private array $customTypes = [];
 
     /**
      * The PHP file that declares every class. The same dump always gives the same bytes.
@@ -156,7 +154,6 @@ final class TemplateClasses
      */
     private function customType(string $name, array $shape): void
     {
-        $this->customTypes[] = $name;
         $properties = [];
         foreach ($shape['type'] === 'object' && is_array($shape['properties'] ?? null) ? $shape['properties'] : [] as $property => $inner) {
             $type = is_array($inner) && is_string($inner['type'] ?? null) ? self::SHAPE_TYPES[$inner['type']] ?? 'mixed' : 'mixed';
@@ -204,7 +201,7 @@ final class TemplateClasses
                 'select' => "?{$nested}Option",
                 'list' => "list<{$nested}Item>",
                 'sections' => 'list<' . implode('|', array_map(static fn (mixed $type): string => self::studly(self::string($type)) . 'Section', self::list($field['allow']))) . '>',
-                default => self::TYPES[$fieldType] ?? (in_array($fieldType, $this->customTypes, true) ? self::studly($fieldType) . 'Value' : 'mixed'),
+                default => self::TYPES[$fieldType] ?? self::studly($fieldType) . 'Value',
             };
             if ($fieldType === 'select') {
                 $options = [];

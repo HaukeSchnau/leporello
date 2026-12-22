@@ -1,0 +1,294 @@
+{
+    "seq": 10,
+    "id": "cs_01MAEM9P07HE7YKVQZ78CJ11MV",
+    "format": 1,
+    "author": "system:cli",
+    "appliedAt": "2026-12-22T10:21:05Z",
+    "changes": [
+        {
+            "page": "pg_01MAC74CGM9KQD1MBMR9VNNMZP",
+            "field": "kurztext",
+            "before": null,
+            "after": "In drei Stunden backst du dein eigenes Sauerteigbrot. Noch vier Plätze frei."
+        },
+        {
+            "page": "pg_01MAEM9P07YGBKZN6527ZPZJY1",
+            "field": "$page",
+            "before": null,
+            "after": {
+                "format": 1,
+                "id": "pg_01MAEM9P07YGBKZN6527ZPZJY1",
+                "template": "termin",
+                "status": "listed",
+                "fields": {
+                    "title": "Hoffest zum Frühlingsanfang",
+                    "start": "2027-03-20T14:00",
+                    "ende": null,
+                    "kurztext": "Brot aus dem Holzofen, Butterkuchen und Musik im Hof.",
+                    "kategorie": "fest",
+                    "ausgebucht": false,
+                    "inhalt": null
+                }
+            }
+        },
+        {
+            "page": "pg_01MAEM9P07YGBKZN6527ZPZJY1",
+            "field": "$path",
+            "before": null,
+            "after": "termine/hoffest"
+        },
+        {
+            "page": "pg_01MAEM9P07GZATQWKGCVBK211R",
+            "field": "$page",
+            "before": null,
+            "after": {
+                "format": 1,
+                "id": "pg_01MAEM9P07GZATQWKGCVBK211R",
+                "template": "termin",
+                "status": "listed",
+                "fields": {
+                    "title": "Wochenmarkt Westerland",
+                    "start": "2027-04-03T08:00",
+                    "ende": "2027-10-30",
+                    "kurztext": "Jeden Samstag von 8 bis 13 Uhr an unserem Stand.",
+                    "kategorie": "markt",
+                    "ausgebucht": false,
+                    "inhalt": null
+                }
+            }
+        },
+        {
+            "page": "pg_01MAEM9P07GZATQWKGCVBK211R",
+            "field": "$path",
+            "before": null,
+            "after": "termine/wochenmarkt"
+        },
+        {
+            "page": "pg_01MAEM9P07JX6ST0DNP5439SHF",
+            "field": "$page",
+            "before": null,
+            "after": {
+                "format": 1,
+                "id": "pg_01MAEM9P07JX6ST0DNP5439SHF",
+                "template": "seite",
+                "status": "listed",
+                "fields": {
+                    "title": "Aktuelles",
+                    "inhalt": [
+                        {
+                            "id": "se_01MAEM9P07NJ532MPG2404377M",
+                            "type": "aktuelles",
+                            "variant": "liste",
+                            "tone": "hell",
+                            "fields": {
+                                "titel": null,
+                                "anzahl": null,
+                                "leer": "Gerade gibt es nichts Neues. Schau bald wieder vorbei."
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "page": "pg_01MAEM9P07JX6ST0DNP5439SHF",
+            "field": "$path",
+            "before": null,
+            "after": "aktuelles"
+        },
+        {
+            "page": "pg_01MAEM9P0756WHF36WH2F8K580",
+            "field": "$page",
+            "before": null,
+            "after": {
+                "format": 1,
+                "id": "pg_01MAEM9P0756WHF36WH2F8K580",
+                "template": "neuigkeit",
+                "status": "listed",
+                "fields": {
+                    "title": "Stollen vorbestellen",
+                    "datum": "2026-11-16",
+                    "bis": "2026-12-23",
+                    "kurztext": "Unseren Butterstollen gibt es nur auf Bestellung. Sag uns bis zum 23. Dezember Bescheid.",
+                    "inhalt": null
+                }
+            }
+        },
+        {
+            "page": "pg_01MAEM9P0756WHF36WH2F8K580",
+            "field": "$path",
+            "before": null,
+            "after": "aktuelles/stollen-vorbestellen"
+        },
+        {
+            "page": "pg_01MAEM9P0731Y5JQ29J7GNV9D4",
+            "field": "$page",
+            "before": null,
+            "after": {
+                "format": 1,
+                "id": "pg_01MAEM9P0731Y5JQ29J7GNV9D4",
+                "template": "neuigkeit",
+                "status": "listed",
+                "fields": {
+                    "title": "Neu: Möwenkruste",
+                    "datum": "2026-12-01",
+                    "bis": null,
+                    "kurztext": "Ein Roggenmischbrot mit Kümmel und einer extra dunklen Kruste.",
+                    "inhalt": null
+                }
+            }
+        },
+        {
+            "page": "pg_01MAEM9P0731Y5JQ29J7GNV9D4",
+            "field": "$path",
+            "before": null,
+            "after": "aktuelles/moewenkruste"
+        },
+        {
+            "page": "pg_01MAC74CGMC8CQ4X2HYD3WR07T",
+            "field": "inhalt/se_01MACDHR1WDQKRBYRBYMA9421W",
+            "before": {
+                "id": "se_01MACDHR1WDQKRBYRBYMA9421W",
+                "type": "aktuelles",
+                "variant": "karten",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Aktuelles",
+                    "eintraege": [
+                        {
+                            "id": "it_01MACDHR1WEFN9Z64BJGKJTAA9",
+                            "fields": {
+                                "titel": "Stollen vorbestellen",
+                                "zeitraum": {
+                                    "von": "2026-11-16",
+                                    "bis": "2026-12-23"
+                                },
+                                "text": "Unseren Butterstollen gibt es nur auf Bestellung. Sag uns bis zum 23. Dezember Bescheid.",
+                                "ziel": null
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR1W68WPEN02HFPY1XA3",
+                            "fields": {
+                                "titel": "Brotbackkurs im Februar",
+                                "zeitraum": {
+                                    "von": "2027-02-20",
+                                    "bis": "2027-02-21"
+                                },
+                                "text": "Zwei Tage Sauerteig, Kneten und Steinofen. Noch vier Plätze frei.",
+                                "ziel": "pg_01MAC74CGM9KQD1MBMR9VNNMZP"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR1WGH9P0B0HP1Z5AGP3",
+                            "fields": {
+                                "titel": "Neu: Möwenkruste",
+                                "zeitraum": {
+                                    "von": "2026-12-01",
+                                    "bis": "2027-01-31"
+                                },
+                                "text": "Ein Roggenmischbrot mit Kümmel und einer extra dunklen Kruste.",
+                                "ziel": null
+                            }
+                        }
+                    ],
+                    "leer": "Gerade steht nichts an. Schau bald wieder vorbei."
+                }
+            },
+            "after": {
+                "id": "se_01MACDHR1WDQKRBYRBYMA9421W",
+                "type": "aktuelles",
+                "variant": "karten",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Aktuelles",
+                    "anzahl": 3,
+                    "leer": "Gerade steht nichts an. Schau bald wieder vorbei."
+                }
+            }
+        },
+        {
+            "page": "pg_01MACDHR2TK6HD5G510KVG53DK",
+            "field": "inhalt/se_01MACDHR2T2QTJ7Z8B2CZBR3KR",
+            "before": {
+                "id": "se_01MACDHR2T2QTJ7Z8B2CZBR3KR",
+                "type": "aktuelles",
+                "variant": "liste",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Demnächst",
+                    "leer": "Gerade steht kein Termin an. Schau bald wieder vorbei.",
+                    "eintraege": [
+                        {
+                            "id": "it_01MACDHR2TZNYR44Q1R4Q2YG05",
+                            "fields": {
+                                "titel": "Brotbackkurs für Einsteiger",
+                                "zeitraum": {
+                                    "von": "2027-02-20",
+                                    "bis": "2027-02-21"
+                                },
+                                "text": "Zwei Tage Sauerteig, Kneten und Steinofen. Noch vier Plätze frei.",
+                                "ziel": "pg_01MAC74CGM9KQD1MBMR9VNNMZP"
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2TP0MHDP4DWEBX0W7X",
+                            "fields": {
+                                "titel": "Hoffest zum Frühlingsanfang",
+                                "zeitraum": {
+                                    "von": "2027-03-20",
+                                    "bis": "2027-03-20"
+                                },
+                                "text": "Brot aus dem Holzofen, Butterkuchen und Musik im Hof.",
+                                "ziel": null
+                            }
+                        },
+                        {
+                            "id": "it_01MACDHR2TBWNJ78V44QP14MWJ",
+                            "fields": {
+                                "titel": "Wochenmarkt Westerland",
+                                "zeitraum": {
+                                    "von": "2027-04-03",
+                                    "bis": "2027-10-30"
+                                },
+                                "text": "Jeden Samstag von 8 bis 13 Uhr an unserem Stand.",
+                                "ziel": null
+                            }
+                        }
+                    ]
+                }
+            },
+            "after": null
+        },
+        {
+            "page": "pg_01MACDHR2TK6HD5G510KVG53DK",
+            "field": "inhalt/se_01MAEM9P07JKVZNKQAXNC77WGY",
+            "before": null,
+            "after": {
+                "id": "se_01MAEM9P07JKVZNKQAXNC77WGY",
+                "type": "termine",
+                "variant": "liste",
+                "tone": "hell",
+                "fields": {
+                    "titel": "Demnächst",
+                    "anzahl": null,
+                    "leer": "Gerade steht kein Termin an. Schau bald wieder vorbei."
+                }
+            }
+        },
+        {
+            "page": "pg_01MACDHR2TK6HD5G510KVG53DK",
+            "field": "inhalt/$order",
+            "before": [
+                "se_01MACDHR2T2V82P66X9N20C1KQ",
+                "se_01MACDHR2T2QTJ7Z8B2CZBR3KR",
+                "se_01MACDHR30B3D3EZRP4D433J8S"
+            ],
+            "after": [
+                "se_01MACDHR2T2V82P66X9N20C1KQ",
+                "se_01MAEM9P07JKVZNKQAXNC77WGY",
+                "se_01MACDHR30B3D3EZRP4D433J8S"
+            ]
+        }
+    ]
+}

@@ -1,0 +1,15 @@
+{
+    "format": 1,
+    "id": "pg_01MAEM9P07YGBKZN6527ZPZJY1",
+    "template": "termin",
+    "status": "listed",
+    "fields": {
+        "title": "Hoffest zum Frühlingsanfang",
+        "start": "2027-03-20T14:00",
+        "ende": null,
+        "kurztext": "Brot aus dem Holzofen, Butterkuchen und Musik im Hof.",
+        "kategorie": "fest",
+        "ausgebucht": false,
+        "inhalt": null
+    }
+}

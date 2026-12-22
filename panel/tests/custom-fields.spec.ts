@@ -39,12 +39,12 @@ for (const width of [1440, 390]) {
         const shots = `/srv/agent-share/leporello-shots/37`
         await logIn(page, site)
         const formular = await open(page, "Backstube Möwe")
-        await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt \d+: Aktuelles/ }).click()
-        const zeitraum = formular.getByRole("group", { name: "Eintrag 1" }).getByRole("group", { name: "Zeitraum (Pflichtfeld)" })
+        await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt \d+: Öffnungszeiten/ }).click()
+        const zeitraum = formular.getByRole("group", { name: "Sonderzeiten" }).getByRole("group", { name: "Eintrag 1" }).getByRole("group", { name: "Zeitraum (Pflichtfeld)" })
         const von = zeitraum.getByLabel("Von (Pflichtfeld)")
         const bis = zeitraum.getByLabel("Bis (Pflichtfeld)")
-        await expect(von).toHaveValue("2026-11-16")
-        await expect(bis).toHaveValue("2026-12-23")
+        await expect(von).toHaveValue("2026-12-24")
+        await expect(bis).toHaveValue("2026-12-26")
 
         // A day the shape requires, left empty, shows at that day.
         await von.fill("")
@@ -65,10 +65,10 @@ for (const width of [1440, 390]) {
         await expect(zeitraum).toHaveAccessibleDescription("")
         await saved(page)
         await publish(page)
-        const aktuelles = ((await liveFields(site, "home")).inhalt as ReadonlyArray<{ type: string; fields: { eintraege: ReadonlyArray<{ fields: { zeitraum: unknown } }> } }>).find(
-          (section) => section.type === "aktuelles",
+        const zeiten = ((await liveFields(site, "home")).inhalt as ReadonlyArray<{ type: string; fields: { sonderzeiten: ReadonlyArray<{ fields: { zeitraum: unknown } }> } }>).find(
+          (section) => section.type === "oeffnungszeiten",
         )
-        expect(aktuelles?.fields.eintraege[0]?.fields.zeitraum).toEqual({ von: "2027-01-10", bis: "2027-01-12" })
+        expect(zeiten?.fields.sonderzeiten[0]?.fields.zeitraum).toEqual({ von: "2027-01-10", bis: "2027-01-12" })
         expect(await site.check()).toEqual([])
       })
     })

@@ -1,4 +1,4 @@
-<?php /** @var \Leporello\Render\PageView $page */ /** @var string $body */ /** @var string $stylesheet */ /** @var string $search */ /** @var list<\Leporello\Render\MenuItem> $menu */ ?>
+<?php /** @var \Leporello\Render\PageView $page */ /** @var string $body */ /** @var string $stylesheet */ /** @var string $search */ /** @var list<\Leporello\Render\MenuItem> $menu */ /** @var \Leporello\Render\Dates $dates */ ?>
 <!doctype html>
 <html lang="<?= $page->lang() ?>">
 <head>
@@ -29,7 +29,7 @@
 </main>
 <footer class="fuss" data-tone="dunkel">
 <div class="fuss-inner">
-<address>Backstube Möwe · Hafenstraße 12 · 25980 Sylt</address>
+<address>© <?= $dates->year() ?> Backstube Möwe · Hafenstraße 12 · 25980 Sylt</address>
 <p><a href="tel:+494651000000">04651 000000</a></p>
 </div>
 </footer>

@@ -20,6 +20,7 @@ final class TemplateTypesTest extends TestCase
         <?php foreach ($other->inhalt as $section): ?>
           <?php if ($section instanceof \Site\TextSection && $section->tone === \Site\Tone::Dunkel): ?>dark<?php endif ?>
         <?php endforeach ?>
+        <p><?= $page->start->format('d.m.Y') ?></p>
 
         PHP;
 
@@ -41,9 +42,12 @@ final class TemplateTypesTest extends TestCase
 
     /** The same reads, written correctly, each in the template of the Page it reads. */
     private const string CORRECT = <<<'PHP'
-        <?php /** @var \Site\TerminPage $page */ ?>
+        <?php /** @var \Site\TerminPage $page */ /** @var \Leporello\Render\Dates $dates */ ?>
         <h1 data-field="<?= $page->title->field ?>"><?= $page->title ?></h1>
         <p><?= $page->kategorie?->label() ?><?= $page->ausgebucht ? ' · Ausgebucht' : '' ?></p>
+        <?php if (!$dates->dayHasPassed($page->start)): ?>
+          <time datetime="<?= $page->start->raw() ?>"><?= $page->start ?></time>
+        <?php endif ?>
 
         PHP;
 
@@ -79,6 +83,7 @@ final class TemplateTypesTest extends TestCase
         }
         self::assertContains('site/templates/termin.php:2: Access to an undefined property Site\TerminPage::$strat.', $found);
         self::assertContains('site/templates/termin.php:3: Cannot call method label() on Site\TerminPageKategorieOption|null.', $found);
+        self::assertContains('site/templates/termin.php:8: Call to an undefined method Leporello\Render\Date::format().', $found);
         self::assertContains('site/templates/angebot.php:2: Access to an undefined property Site\\ZeitraumValue::$bsi.', $found);
         self::assertContains('site/templates/angebot.php:3: Parameter #1 $string of function strlen expects string, string|null given.', $found);
         self::assertContains('site/templates/termin.php:6: Strict comparison using === between Site\Tone::Hell and Site\Tone::Dunkel will always evaluate to false.', $found);

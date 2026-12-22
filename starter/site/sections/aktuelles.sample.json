@@ -1,42 +1,47 @@
 {
-    "titel": "Aktuelles",
-    "eintraege": [
+    "$now": "2026-12-21T10:00",
+    "$pages": [
         {
-            "id": "it_01MACD8PK9T9J7ZBBAWW0CVSEH",
+            "format": 1,
+            "id": "pg_01MACD8PK90000000000000001",
+            "template": "neuigkeit",
+            "status": "listed",
             "fields": {
-                "titel": "Stollen vorbestellen",
-                "zeitraum": {
-                    "von": "2026-11-16",
-                    "bis": "2026-12-23"
-                },
-                "text": "Unseren Butterstollen gibt es nur auf Bestellung. Sag uns bis zum 23. Dezember Bescheid.",
-                "ziel": null
+                "title": "Stollen vorbestellen",
+                "datum": "2026-11-16",
+                "bis": "2026-12-23",
+                "kurztext": "Unseren Butterstollen gibt es nur auf Bestellung. Sag uns bis zum 23. Dezember Bescheid.",
+                "inhalt": null
             }
         },
         {
-            "id": "it_01MACD8PK9K5PEARS6DHXVS3AS",
+            "format": 1,
+            "id": "pg_01MACD8PK90000000000000002",
+            "template": "neuigkeit",
+            "status": "listed",
             "fields": {
-                "titel": "Brotbackkurs im Februar",
-                "zeitraum": {
-                    "von": "2027-02-20",
-                    "bis": "2027-02-21"
-                },
-                "text": "Zwei Tage Sauerteig, Kneten und Steinofen. Noch vier Plätze frei.",
-                "ziel": "pg_01MAC74CGM9KQD1MBMR9VNNMZP"
+                "title": "Neu: Möwenkruste",
+                "datum": "2026-12-01",
+                "bis": null,
+                "kurztext": "Ein Roggenmischbrot mit Kümmel und einer extra dunklen Kruste.",
+                "inhalt": null
             }
         },
         {
-            "id": "it_01MACD8PK9K0YWWV7F5CVFH8YT",
+            "format": 1,
+            "id": "pg_01MACD8PK90000000000000003",
+            "template": "neuigkeit",
+            "status": "listed",
             "fields": {
-                "titel": "Neu: Möwenkruste",
-                "zeitraum": {
-                    "von": "2026-12-01",
-                    "bis": "2027-01-31"
-                },
-                "text": "Ein Roggenmischbrot mit Kümmel und einer extra dunklen Kruste.",
-                "ziel": null
+                "title": "Der Steinofen ist wieder in Betrieb",
+                "datum": "2026-12-14",
+                "bis": null,
+                "kurztext": null,
+                "inhalt": null
             }
         }
     ],
-    "leer": "Gerade steht nichts an. Schau bald wieder vorbei."
+    "titel": "Aktuelles",
+    "anzahl": 3,
+    "leer": "Gerade gibt es nichts Neues. Schau bald wieder vorbei."
 }

@@ -38,8 +38,7 @@
 	font-weight: 600;
 }
 
-.aktuelles .aktuelles-mehr {
-	font-weight: 600;
+.aktuelles .aktuelles-eintrag a {
 	text-decoration-color: var(--accent);
 }
 

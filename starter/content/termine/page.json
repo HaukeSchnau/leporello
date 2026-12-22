@@ -30,51 +30,14 @@
                 }
             },
             {
-                "id": "se_01MACDHR2T2QTJ7Z8B2CZBR3KR",
-                "type": "aktuelles",
+                "id": "se_01MAEM9P07JKVZNKQAXNC77WGY",
+                "type": "termine",
                 "variant": "liste",
                 "tone": "hell",
                 "fields": {
                     "titel": "Demnächst",
-                    "leer": "Gerade steht kein Termin an. Schau bald wieder vorbei.",
-                    "eintraege": [
-                        {
-                            "id": "it_01MACDHR2TZNYR44Q1R4Q2YG05",
-                            "fields": {
-                                "titel": "Brotbackkurs für Einsteiger",
-                                "zeitraum": {
-                                    "von": "2027-02-20",
-                                    "bis": "2027-02-21"
-                                },
-                                "text": "Zwei Tage Sauerteig, Kneten und Steinofen. Noch vier Plätze frei.",
-                                "ziel": "pg_01MAC74CGM9KQD1MBMR9VNNMZP"
-                            }
-                        },
-                        {
-                            "id": "it_01MACDHR2TP0MHDP4DWEBX0W7X",
-                            "fields": {
-                                "titel": "Hoffest zum Frühlingsanfang",
-                                "zeitraum": {
-                                    "von": "2027-03-20",
-                                    "bis": "2027-03-20"
-                                },
-                                "text": "Brot aus dem Holzofen, Butterkuchen und Musik im Hof.",
-                                "ziel": null
-                            }
-                        },
-                        {
-                            "id": "it_01MACDHR2TBWNJ78V44QP14MWJ",
-                            "fields": {
-                                "titel": "Wochenmarkt Westerland",
-                                "zeitraum": {
-                                    "von": "2027-04-03",
-                                    "bis": "2027-10-30"
-                                },
-                                "text": "Jeden Samstag von 8 bis 13 Uhr an unserem Stand.",
-                                "ziel": null
-                            }
-                        }
-                    ]
+                    "anzahl": null,
+                    "leer": "Gerade steht kein Termin an. Schau bald wieder vorbei."
                 }
             },
             {

@@ -73,6 +73,17 @@ final class PreviewLinkTest extends TestCase
         self::assertStringContainsString('<a href="/kontakt/">Kontakt</a>', $this->get('/')['body']);
     }
 
+    public function testAListOfPagesShowsTheDraftInThePreviewOnly(): void
+    {
+        file_put_contents($this->release() . '/site/templates/seite.php', '<?php foreach ($pages->of(\Site\TerminPage::class) as $termin): ?><li><?= $termin->title ?></li><?php endforeach ?>');
+        self::assertSame(200, $this->autosave(0, ['title' => 'Brotbackkurs am Hafen'])['status']);
+
+        $preview = $this->get('/termine/', ['Cookie' => self::previewCookie($this->get(self::pathOf($this->createLink()['url'])))]);
+
+        self::assertStringContainsString('<li>Brotbackkurs am Hafen</li>', $preview['body']);
+        self::assertStringContainsString('<li>Brotbackkurs</li>', $this->get('/termine/')['body']);
+    }
+
     public function testAPageTheDraftCreatesIsThereInThePreviewOnly(): void
     {
         $created = $this->api('POST', 'pages', ['template' => 'termin', 'path' => 'termine/osterbacken', 'fields' => ['title' => 'Osterbacken']]);

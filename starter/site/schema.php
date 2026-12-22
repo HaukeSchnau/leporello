@@ -25,6 +25,9 @@ use Leporello\Schema\Tone;
 // Presets: a configured Field under a name, reused across the Schema.
 $titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);
 $ueberschrift = static fn () => Text::make('titel', 'Überschrift')->maxLength(70);
+$kurztext = static fn () => Text::make('kurztext', 'Kurztext')->multiline()->maxLength(200)->help('Steht in der Liste unter dem Titel.');
+$hoechstens = static fn () => Number::make('anzahl', 'Höchstens so viele')->help('Leer heißt alle.');
+$leer = static fn () => Text::make('leer', 'Wenn nichts ansteht')->maxLength(120);
 $zeit = static fn () => Text::make('zeit', 'Uhrzeit')->maxLength(40)->help('Leer heißt geschlossen.');
 
 // The custom Field type: a range of whole days, both ends included, such as a holiday closure.
@@ -111,19 +114,15 @@ return Site::make()
                     $zeit(),
                 ),
             ),
-        SectionType::make('aktuelles', 'Aktuelles')->description('Neuigkeiten, die nach ihrem letzten Tag von selbst verschwinden')
+        // Each lists the Pages of its Template, so their Content lives there and not in the Section.
+        SectionType::make('aktuelles', 'Aktuelles')->description('Deine Neuigkeiten, die neueste zuerst')
             ->variants(karten: 'Karten', liste: 'Liste')
             ->tones('hell', 'dunkel')
-            ->fields(
-                $ueberschrift(),
-                Items::make('eintraege', 'Einträge')->fields(
-                    Text::make('titel', 'Titel')->required()->maxLength(80),
-                    Custom::make('zeitraum', 'Zeitraum')->of('zeitraum')->required(),
-                    Text::make('text', 'Text')->multiline()->maxLength(300),
-                    Link::make('ziel', 'Mehr dazu'),
-                ),
-                Text::make('leer', 'Wenn nichts ansteht')->maxLength(120),
-            ),
+            ->fields($ueberschrift(), $hoechstens(), $leer()),
+        SectionType::make('termine', 'Termine')->description('Kommende Termine, die nach ihrem letzten Tag von selbst verschwinden')
+            ->variants(liste: 'Liste', karten: 'Karten')
+            ->tones('hell', 'dunkel')
+            ->fields($ueberschrift(), $hoechstens(), $leer()),
         SectionType::make('karte', 'Sortiment')->description('Brote und Kuchen mit Preisen')
             ->variants(liste: 'Liste', kacheln: 'Kacheln')
             ->tones('hell', 'dunkel')
@@ -205,18 +204,27 @@ return Site::make()
         Template::make('home', 'Startseite')->fields(
             $titel(),
             Sections::make('inhalt', 'Inhalt')->required()
-                ->allow('hero', 'oeffnungszeiten', 'aktuelles', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
+                ->allow('hero', 'oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
         ),
         Template::make('seite', 'Seite')->fields(
             $titel(),
             Sections::make('inhalt', 'Inhalt')->required()
-                ->allow('oeffnungszeiten', 'aktuelles', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
+                ->allow('oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
         ),
         Template::make('termin', 'Termin')->fields(
             $titel(),
             Date::make('start', 'Beginn')->required()->withTime(),
+            Date::make('ende', 'Letzter Tag')->help('Nur wenn der Termin mehrere Tage dauert. Danach verschwindet er aus der Liste.'),
+            $kurztext(),
             Select::make('kategorie', 'Kategorie')->options(kurs: 'Kurs', fest: 'Fest', markt: 'Markt'),
             Toggle::make('ausgebucht', 'Ausgebucht'),
+            Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq'),
+        ),
+        Template::make('neuigkeit', 'Neuigkeit')->fields(
+            $titel(),
+            Date::make('datum', 'Datum')->required(),
+            Date::make('bis', 'Zeigen bis')->help('Nach diesem Tag verschwindet die Neuigkeit aus der Liste. Leer heißt, sie bleibt.'),
+            $kurztext(),
             Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq'),
         ),
     );
