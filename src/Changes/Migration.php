@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
@@ -75,6 +76,28 @@ final readonly class Migration
         }
         $files->replace("$changes/format.json", Json::encode(['format' => $this->to]));
         TestHooks::crashPoint('formatWritten');
+    }
+
+    /**
+     * The Fields at `from` that this step gives the path $path, of a Page as it was before the step.
+     * More than one when the step merged them, and $path itself when the step leaves that path alone,
+     * such as for a Section that was removed before it.
+     *
+     * @return list<string>
+     */
+    public function fieldsBecoming(string $path, \stdClass $before): array
+    {
+        $paths = [$path];
+        foreach ($before->fields instanceof \stdClass ? get_object_vars($before->fields) : [] as $name => $value) {
+            $paths[] = (string) $name;
+            foreach (is_array($value) ? $value : [] as $section) {
+                if ($section instanceof \stdClass && Ids::is('se', $section->id ?? null) && ($section->fields ?? null) instanceof \stdClass) {
+                    array_push($paths, ...array_map(static fn (int|string $field): string => "$name/$section->id/$field", array_keys(get_object_vars($section->fields))));
+                }
+            }
+        }
+
+        return array_values(array_filter(array_unique($paths), fn (string $old): bool => $this->rewrittenPath($old, $before) === $path));
     }
 
     /**

@@ -8,8 +8,8 @@ use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Seam 2 on Apache: `redact` rewrites only values that are no longer live, so the HTML cache, which
- * holds the live Site, stays as it is and keeps being served without PHP.
+ * Seam 2 on Apache: `redact` drops the HTML cache, which Apache serves without asking PHP. It follows
+ * the Change log, so after a hand edit it can still show the value from before.
  */
 #[Group('apache')]
 final class RedactCacheTest extends TestCase
@@ -19,20 +19,23 @@ final class RedactCacheTest extends TestCase
 
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
 
-    public function testAfterRedactTheCachedPageIsStillServedWithoutIndexPhp(): void
+    public function testRedactDropsACachedPageThatStillShowsTheOldValueAndTheNextVisitCachesItAgain(): void
     {
         $this->publishChanges('cs_01JFQ8000000000000000000C1', [['page' => self::HOME, 'field' => 'title', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Backstube von Anna Müller']]);
-        $this->publishChanges('cs_01JFQ8000000000000000000C2', [['page' => self::HOME, 'field' => 'title', 'before' => 'Backstube von Anna Müller', 'after' => 'Backstube Möwe']]);
         $this->get('/');
-        $cached = $this->get('/');
+        self::assertStringContainsString('Anna Müller', $this->get('/')['body']);
         self::assertSame('cache/index.html', $this->lastServed());
+        // By hand, so no log entry tells the cache.
+        file_put_contents("$this->site/content/home/page.json", str_replace('Backstube von Anna Müller', 'Backstube Möwe', $this->read('content/home/page.json')));
 
         [$exitCode, $stdout] = $this->leporello(['redact', self::HOME, 'title', 'Löschantrag']);
         self::assertSame(0, $exitCode, $stdout);
-        $response = $this->get('/');
 
-        self::assertSame('cache/index.html', $this->lastServed());
-        self::assertSame($cached['body'], $response['body']);
-        self::assertStringContainsString('<h1 data-field="title">Backstube Möwe</h1>', $response['body']);
+        foreach (['index.php', 'cache/index.html'] as $served) {
+            $response = $this->get('/');
+            self::assertSame($served, $this->lastServed());
+            self::assertStringContainsString('<h1 data-field="title">Backstube Möwe</h1>', $response['body']);
+            self::assertStringNotContainsString('Anna Müller', $response['body']);
+        }
     }
 }

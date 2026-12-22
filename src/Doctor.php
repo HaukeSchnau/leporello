@@ -81,7 +81,7 @@ final readonly class Doctor
             'lock' => self::lockMode($site) === 'mkdir' || $checks['flock']['ok'] === false ? 'mkdir' : 'flock',
             'checks' => $checks,
         ];
-        $files->replace(self::reportFile($site), json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR) . "\n");
+        self::keep($site, $report);
 
         return $report;
     }
@@ -97,6 +97,22 @@ final readonly class Doctor
 
         /** @var array<string, mixed> $report the file only ever holds what run() wrote */
         return $report;
+    }
+
+    /** Writes the kept report's PDF titles again as the library has them now, so it holds none that `redact` erased. */
+    public static function refreshPdfTitles(SiteFiles $site): void
+    {
+        $report = self::report($site);
+        if (is_array($report['checks'] ?? null) && isset($report['checks']['pdfText'])) {
+            $report['checks']['pdfText'] = self::pdfText($site);
+            self::keep($site, $report);
+        }
+    }
+
+    /** @param array<string, mixed> $report */
+    private static function keep(SiteFiles $site, array $report): void
+    {
+        (new AtomicFiles($site->storage('tmp')))->replace(self::reportFile($site), json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR) . "\n");
     }
 
     /** @return 'flock'|'mkdir' the Site lock's mode the doctor check chose, `flock` until it ran */
@@ -148,7 +164,7 @@ final readonly class Doctor
             'apacheZone' => $this->apacheZone($apacheTime),
             'authorization' => $this->authorization(),
             'outboundHttps' => self::outboundHttps(),
-            'pdfText' => $this->pdfText(),
+            'pdfText' => self::pdfText($this->site),
         ];
     }
 
@@ -158,9 +174,9 @@ final readonly class Doctor
      *
      * @return HostCheck
      */
-    private function pdfText(): array
+    private static function pdfText(SiteFiles $site): array
     {
-        $fallback = array_map(static fn (MediaFile $file) => ['id' => $file->id, 'title' => $file->field('title')], Library::of($this->site)->withoutText());
+        $fallback = array_map(static fn (MediaFile $file) => ['id' => $file->id, 'title' => $file->field('title')], Library::of($site)->withoutText());
         $names = implode(', ', array_map(static fn (array $file) => is_string($file['title']) ? "{$file['title']} ({$file['id']})" : $file['id'], $fallback));
 
         return self::check($fallback === [], ['fallback' => $fallback], count($fallback) === 1

@@ -93,6 +93,35 @@ final class SearchClientTest extends TestCase
         $this->assertClientMatchesCli('en', ['registering', 'registrations', 'regist', 'lunch', 'children', 'child', 'admission', 'e-mail', 'cafe', 'canteen chip', 'Mittagessen', 'canteen\'s']);
     }
 
+    /** A redaction deletes the version before at once, while a page left open still holds the old manifest. */
+    public function testAClientWhoseIndexVersionIsGoneSearchesTheNewOne(): void
+    {
+        $id = $this->writePage('anfahrt', 'artikel', 'listed', ['title' => 'Anfahrt', 'text' => self::doc('Mit dem Bus zum Hafen.')]);
+        $this->writePage('mensa', 'artikel', 'listed', ['title' => 'Mensa', 'text' => self::doc('Am Hafen kocht die Mensa.')]);
+        $this->publishIndex();
+        $old = "$this->site.manifest.json";
+        copy("$this->site/search/de/manifest.json", $old);
+        $version = self::decode((string) file_get_contents($old))['version'];
+        self::assertIsString($version);
+        @mkdir("$this->site/content/.changes/pending");
+        file_put_contents("$this->site/content/.changes/pending/cs_01JFQ8000000000000000000S1.json", json_encode([
+            'id' => 'cs_01JFQ8000000000000000000S1', 'status' => 'approved', 'format' => 1, 'author' => 'user:anna',
+            'changes' => [['page' => $id, 'field' => 'title', 'before' => 'Anfahrt', 'after' => 'Weg zum Hafen']],
+        ], JSON_THROW_ON_ERROR));
+        self::assertSame(0, $this->leporello(['publish', 'cs_01JFQ8000000000000000000S1'])[0]);
+        self::assertSame(0, $this->leporello(['redact', $id, 'title', 'Löschantrag'])[0]);
+        self::assertDirectoryDoesNotExist("$this->site/search/de/$version");
+
+        $answers = $this->client('de', [['query' => 'Hafen', 'typing' => false]], $old);
+        unlink($old);
+
+        $expected = $this->searchWithTerms('Hafen', 'de', false);
+        self::assertSame(2, $expected['total']);
+        self::assertIsArray($answers[0]);
+        self::assertIsArray($answers[0]['hits']);
+        self::assertSame(array_column($expected['hits'], 'title'), array_column($answers[0]['hits'], 'title'));
+    }
+
     /** A host may lack PHP's intl extension, while every browser has its own normaliser. */
     public function testAnIndexBuiltWithoutIntlIsTheSameAndTheClientFindsItsAccentedWords(): void
     {
@@ -201,12 +230,13 @@ final class SearchClientTest extends TestCase
 
     /**
      * @param list<array{query: string, typing: bool}> $runs
+     * @param ?string $manifest the older manifest the page loaded, if not the current one
      * @return list<mixed> what the client answers to each
      */
-    private function client(string $lang, array $runs): array
+    private function client(string $lang, array $runs, ?string $manifest = null): array
     {
         $process = proc_open(
-            ['node', __DIR__ . '/searchclient.mjs', "$this->site/search/$lang", $lang],
+            ['node', __DIR__ . '/searchclient.mjs', "$this->site/search/$lang", $lang, ...($manifest === null ? [] : [$manifest])],
             [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
         );

@@ -54,9 +54,10 @@ final readonly class Export
     /**
      * Writes the Export to `public/`, or nothing when a Page fails or links to a path only PHP serves.
      *
+     * @param bool $keepsPreviousIndex false after a redaction, whose old value the last search index may hold
      * @return array{manifest: Manifest}|array{error: string, problems: list<Problem>}
      */
-    public function __invoke(): array
+    public function __invoke(bool $keepsPreviousIndex = true): array
     {
         $schema = $this->site->schema();
         $tree = UrlTree::of($this->site);
@@ -99,7 +100,7 @@ final readonly class Export
             $files["{$prefix}404.html"] = $renderer->missing($prefix, false);
             $files["{$prefix}410.html"] = $renderer->missing($prefix, true);
         }
-        [$index, $previousIndex] = SearchIndex::exported($this->site, "$this->root/public");
+        [$index, $previousIndex] = SearchIndex::exported($this->site, $keepsPreviousIndex ? "$this->root/public" : null);
         $files += $index;
         $copies += $previousIndex;
         $files['/sitemap.xml'] = $renderer->sitemap();
@@ -121,6 +122,12 @@ final readonly class Export
         $this->write($files, $copies);
 
         return ['manifest' => $manifest];
+    }
+
+    /** Whether the Site has an Export, or what is left of one that was cut short. */
+    public function exists(): bool
+    {
+        return is_dir("$this->root/public") || is_dir("$this->root/public.part") || is_dir("$this->root/public.old");
     }
 
     /**

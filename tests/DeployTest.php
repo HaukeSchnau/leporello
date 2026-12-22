@@ -536,6 +536,28 @@ final class DeployTest extends TestCase
         self::assertStringContainsString('Ausgabe 1', $page['body']);
     }
 
+    public function testAfterARedactionARollbackThatNeedsTheSnapshotRefusesAndTheLiveReleaseKeepsServing(): void
+    {
+        $this->deployRelease();
+        $this->nextEdition();
+        $this->shipMigrations('one-way');
+        $second = $this->deployRelease();
+        $this->publishOnRelease($second, 2, self::EDIT, self::HOME_TITLE, 'Seit dem Deploy geändert');
+        $content = $this->contentTree();
+
+        [$exitCode, $stdout] = $this->onRelease($second, ['redact', self::HOME, 'title', 'Löschantrag']);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(["storage/snapshots/$second.zip"], self::decode($stdout)['deleted'], $stdout);
+        self::assertStringContainsString('refuses to go back past a step that cannot be reversed', (string) json_encode(self::decode($stdout)['warnings']));
+
+        [$exitCode, $stdout] = $this->rollback();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString("Release $second keeps serving", self::error($stdout));
+        $this->assertServes($second, 'Seit dem Deploy geändert');
+        self::assertSame($content['/home/page.json'] ?? null, $this->contentTree()['/home/page.json'] ?? null);
+    }
+
     public function testARollbackWhoseStepDownFailsStopsAndKeepsTheEditsMadeSinceTheDeploy(): void
     {
         $first = $this->deployRelease();

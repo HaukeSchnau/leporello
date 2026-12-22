@@ -44,9 +44,23 @@ const inflate = async (response) =>
   new Response(response.body.pipeThrough(new DecompressionStream("gzip"))).text()
 
 /**
+ * Runs `work`, and once more when the index version it read is gone: a redaction deletes the one before
+ * at once, and a page left open still holds the old manifest. The second run loads the new one.
+ */
+const onceMoreWhenGone = async (work) => {
+  try {
+    return await work()
+  } catch (error) {
+    if (error.versionGone !== true) throw error
+    return work()
+  }
+}
+
+/**
  * One language's index under `base`, such as `/search/de`. It loads the manifest once, then only
  * the files a query needs: the shards of its words, and for each hit a visitor sees, the bucket
- * with its URL and title and the fragment with its text.
+ * with its URL and title and the fragment with its text. A hit belongs to the version that was
+ * searched, since another one numbers its Pages differently.
  */
 export function searchIndex({ base, lang, fetch: get = globalThis.fetch }) {
   const stemmer = STEMMERS[lang] === undefined ? null : new STEMMERS[lang]()
@@ -72,7 +86,7 @@ export function searchIndex({ base, lang, fetch: get = globalThis.fetch }) {
   const load = (path, read) => {
     if (!files.has(path)) {
       const loading = get(`${base}/${path}`).then((response) => {
-        if (!response.ok) throw new Error(`${base}/${path} answered ${response.status}`)
+        if (!response.ok) throw Object.assign(new Error(`${base}/${path} answered ${response.status}`), { status: response.status })
         return read(response)
       })
       // A failed fetch is tried again by the next query.
@@ -82,11 +96,16 @@ export function searchIndex({ base, lang, fetch: get = globalThis.fetch }) {
     return files.get(path)
   }
   const manifest = () => load("manifest.json", (response) => response.json())
-  const inVersion = async (path, read) => load(`${(await manifest()).version}/${path}`, read)
+  const inVersion = (index, path, read) =>
+    load(`${index.version}/${path}`, read).catch((error) => {
+      if (error.status !== 404 && error.status !== 410) throw error
+      files.delete("manifest.json")
+      throw Object.assign(error, { versionGone: true })
+    })
   const json = async (response) => JSON.parse(await inflate(response))
   // Sorted as PHP lists the terms, which decides which longer terms make the cut on a tie.
-  const shard = (key) =>
-    inVersion(`t/${hex(key)}.gz`, async (response) => {
+  const shard = (index, key) =>
+    inVersion(index, `t/${hex(key)}.gz`, async (response) => {
       const parsed = await json(response)
       return new Map(Object.keys(parsed).sort(byCodePoint).map((term) => [term, parsed[term]]))
     })
@@ -114,62 +133,63 @@ export function searchIndex({ base, lang, fetch: get = globalThis.fetch }) {
     return byDoc
   }
 
+  const searchOnce = async (query, typing) => {
+    const index = await manifest()
+    const shards = new Set(index.shards)
+    const queryWords = words(query).map((word) => {
+      const typed = word.replaceAll("-", "")
+      return [typed, stem(typed)]
+    })
+    let found = null
+    const matched = []
+    for (const [i, [typed, wordStem]] of queryWords.entries()) {
+      const key = [...wordStem].slice(0, 2).join("")
+      const shardTerms = shards.has(key) ? await shard(index, key) : new Map()
+      const prefixes = [wordStem]
+      if (typing && i === queryWords.length - 1) prefixes.push(lang === "de" ? fold(typed) : typed)
+      const longer = [...shardTerms.keys()].filter(
+        (term) => term !== wordStem && prefixes.some((prefix) => length(prefix) >= MIN_PREFIX && term.startsWith(prefix)),
+      )
+      longer.sort((a, b) => shardTerms.get(b).length - shardTerms.get(a).length)
+      const matches = [
+        ...(shardTerms.has(wordStem) ? [[wordStem, 1]] : []),
+        ...longer.slice(0, MAX_EXPANSIONS).map((term) => [term, PREFIX_WEIGHT]),
+      ]
+      matched.push(...matches.map(([term]) => term))
+      const wordScores = scores(matches, shardTerms, index)
+      if (found === null) {
+        found = wordScores
+      } else {
+        for (const [doc, score] of found) {
+          if (wordScores.has(doc)) found.set(doc, score + wordScores.get(doc))
+          else found.delete(doc)
+        }
+      }
+    }
+    const hits = [...(found ?? [])].map(([doc, score]) => ({ index, doc, score }))
+    hits.sort((a, b) => b.score - a.score || a.doc - b.doc)
+    return { total: hits.length, hits, terms: [...new Set(matched)] }
+  }
+
   return {
     /**
      * Every Page that holds every word of `query`, the best first, and the indexed terms the words
      * matched. With `typing`, the last word as typed is a prefix too.
      *
-     * @returns {Promise<{total: number, hits: Array<{doc: number, score: number}>, terms: string[]}>}
+     * @returns {Promise<{total: number, hits: Array<{index: object, doc: number, score: number}>, terms: string[]}>}
      */
-    async search(query, { typing = false } = {}) {
-      const index = await manifest()
-      const shards = new Set(index.shards)
-      const queryWords = words(query).map((word) => {
-        const typed = word.replaceAll("-", "")
-        return [typed, stem(typed)]
-      })
-      let found = null
-      const matched = []
-      for (const [i, [typed, wordStem]] of queryWords.entries()) {
-        const key = [...wordStem].slice(0, 2).join("")
-        const shardTerms = shards.has(key) ? await shard(key) : new Map()
-        const prefixes = [wordStem]
-        if (typing && i === queryWords.length - 1) prefixes.push(lang === "de" ? fold(typed) : typed)
-        const longer = [...shardTerms.keys()].filter(
-          (term) => term !== wordStem && prefixes.some((prefix) => length(prefix) >= MIN_PREFIX && term.startsWith(prefix)),
-        )
-        longer.sort((a, b) => shardTerms.get(b).length - shardTerms.get(a).length)
-        const matches = [
-          ...(shardTerms.has(wordStem) ? [[wordStem, 1]] : []),
-          ...longer.slice(0, MAX_EXPANSIONS).map((term) => [term, PREFIX_WEIGHT]),
-        ]
-        matched.push(...matches.map(([term]) => term))
-        const wordScores = scores(matches, shardTerms, index)
-        if (found === null) {
-          found = wordScores
-        } else {
-          for (const [doc, score] of found) {
-            if (wordScores.has(doc)) found.set(doc, score + wordScores.get(doc))
-            else found.delete(doc)
-          }
-        }
-      }
-      const hits = [...(found ?? [])].map(([doc, score]) => ({ doc, score }))
-      hits.sort((a, b) => b.score - a.score || a.doc - b.doc)
-      return { total: hits.length, hits, terms: [...new Set(matched)] }
-    },
+    search: (query, { typing = false } = {}) => onceMoreWhenGone(() => searchOnce(query, typing)),
 
-    /** The URL and title of the Page or PDF numbered `doc`. */
-    async page(doc) {
-      const { bucket } = await manifest()
-      const size = Math.max(1, bucket)
-      const rows = await inVersion(`m/${Math.floor(doc / size)}.gz`, json)
+    /** The URL and title of a hit's Page or PDF. */
+    async page({ index, doc }) {
+      const size = Math.max(1, index.bucket)
+      const rows = await inVersion(index, `m/${Math.floor(doc / size)}.gz`, json)
       const [url, title] = rows[doc % size]
       return { url, title }
     },
 
-    /** The text of the Page or PDF numbered `doc`, as its fragment holds it. */
-    text: (doc) => inVersion(`f/${doc}.gz`, inflate),
+    /** The text of a hit's Page or PDF, as its fragment holds it. */
+    text: ({ index, doc }) => inVersion(index, `f/${doc}.gz`, inflate),
 
     /**
      * At most 160 characters around the words with one of `matchedTerms`, cut at spaces, as parts that

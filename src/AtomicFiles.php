@@ -67,15 +67,27 @@ final readonly class AtomicFiles
         return $created;
     }
 
-    /** Deletes what dead writers left in the temp folder more than a day ago. */
-    public function deleteOldTemps(): void
+    /**
+     * Deletes what dead writers left in the temp folder more than $lifetime seconds ago, a day by
+     * default. A claim to the Site lock holds no Content, and its writer may wait long, so it always
+     * gets the day.
+     *
+     * @return list<string> the names of what is left and may hold Content
+     */
+    public function deleteOldTemps(int $lifetime = self::TEMP_LIFETIME): array
     {
-        foreach (array_diff(scandir($this->tmp) ?: [], ['.', '..']) as $entry) {
+        $left = [];
+        foreach (array_diff(@scandir($this->tmp) ?: [], ['.', '..']) as $entry) {
+            $isClaim = str_starts_with($entry, 'lock-');
             $mtime = @filemtime("$this->tmp/$entry");
-            if ($mtime !== false && time() - $mtime > self::TEMP_LIFETIME) {
+            if ($mtime !== false && time() - $mtime > ($isClaim ? self::TEMP_LIFETIME : $lifetime)) {
                 self::removeTree("$this->tmp/$entry");
+            } elseif ($mtime !== false && !$isClaim) {
+                $left[] = $entry;
             }
         }
+
+        return $left;
     }
 
     /** Creates the folder $path holding one file, by one `rename` of a finished temp folder. */

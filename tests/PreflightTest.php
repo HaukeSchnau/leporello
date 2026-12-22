@@ -162,6 +162,46 @@ final class PreflightTest extends TestCase
         $zip->close();
     }
 
+    public function testASnapshotEndsTheOlderOnesNoRollbackRestoresAnyMore(): void
+    {
+        $folder = "$this->site/storage/snapshots";
+        self::assertSame(200, $this->request('POST', '/_leporello/deploy/snapshot', $this->token())['status']);
+        $own = (string) file_get_contents("$folder/" . self::RELEASE . '.zip');
+        // Older releases' names sort before this one's. One of them read an older format than the Site's.
+        foreach (['20260101-000000-aaaaaaa' => 2, '20260201-000000-bbbbbbb' => 1, '20260301-000000-ccccccc' => 2] as $release => $format) {
+            file_put_contents("$folder/$release.zip", $own);
+            $zip = new \ZipArchive();
+            self::assertTrue($zip->open("$folder/$release.zip"));
+            $zip->addFromString('content/.changes/format.json', "{\"format\": $format}\n");
+            $zip->close();
+        }
+        file_put_contents("$folder/20260401-000000-ddddddd.zip", 'broken');
+        file_put_contents("$folder/20260301-000000-ccccccc.replaced.zip", $own);
+        file_put_contents("$this->site/content/.changes/format.json", "{\n    \"format\": 2\n}\n");
+        $this->restartServer(['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/identity']);
+
+        $answer = $this->request('POST', '/_leporello/deploy/snapshot', $this->token());
+
+        self::assertSame(200, $answer['status'], $answer['body'] . $this->serverLog());
+        self::assertSame(['20260201-000000-bbbbbbb.zip', '20260301-000000-ccccccc.replaced.zip', self::RELEASE . '.zip'], array_values(array_diff(scandir($folder) ?: [], ['.', '..'])), 'Only the one at an older format can still be the newest that fits.');
+    }
+
+    public function testTheContentARestoreReplacedIsKeptFor30Days(): void
+    {
+        $folder = "$this->site/storage/snapshots";
+        mkdir($folder);
+        mkdir("$this->site/storage/tmp");
+        foreach (["$folder/alt.replaced.zip" => 31, "$folder/neu.replaced.zip" => 29, "$folder/alt.zip" => 31, "$this->site/storage/tmp/snapshot-0123456789abcdef.zip" => 2] as $file => $days) {
+            file_put_contents($file, 'zip');
+            touch($file, time() - $days * 86400);
+        }
+
+        self::assertSame(0, $this->leporello(['due'])[0]);
+
+        self::assertSame(['alt.zip', 'neu.replaced.zip'], array_values(array_diff(scandir($folder) ?: [], ['.', '..'])));
+        self::assertFileDoesNotExist("$this->site/storage/tmp/snapshot-0123456789abcdef.zip", 'What a dead process left goes after a day.');
+    }
+
     /** @return array<string, string> the X-Leporello-Deploy header a Deploy sends */
     private function token(string $secret = self::SECRET, string $release = self::RELEASE, ?int $at = null): array
     {

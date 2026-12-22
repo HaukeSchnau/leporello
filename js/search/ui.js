@@ -32,8 +32,8 @@ export function mount(form) {
   // Each search counts up, so an answer to an older one, which can arrive later, is dropped.
   let latest = 0
 
-  const hitItem = async ({ doc }, terms) => {
-    const [{ url, title }, text] = await Promise.all([index.page(doc), index.text(doc)])
+  const hitItem = async (hit, terms) => {
+    const [{ url, title }, text] = await Promise.all([index.page(hit), index.text(hit)])
     const isPdf = url.startsWith("/media/")
     const link = element("a", { href: url }, title || url.split("/").at(-1))
     if (isPdf) link.prepend(element("span", { "data-search-kind": "pdf" }, words.pdf), " ")
@@ -43,8 +43,19 @@ export function mount(form) {
     return element("li", {}, link, excerpt)
   }
 
-  const show = async (query, typing) => {
+  // Hits of an index version that is gone by now have no text to fetch, so the search starts over on
+  // the new one, unless the visitor has typed on since.
+  const show = async (query, typing, again = true) => {
     const run = ++latest
+    const startOver = (error) => {
+      if (run !== latest) return
+      if (!again || error.versionGone !== true) throw error
+      return show(query, typing, false)
+    }
+    await fill(run, query, typing, startOver).catch(startOver)
+  }
+
+  const fill = async (run, query, typing, startOver) => {
     if (query.trim() === "") {
       results.replaceChildren()
       results.hidden = true
@@ -62,7 +73,7 @@ export function mount(form) {
       list.append(...items)
       more.hidden = list.children.length >= total
     }
-    more.addEventListener("click", next)
+    more.addEventListener("click", () => next().catch(startOver))
     await next()
     if (run !== latest) return
     results.replaceChildren(status, ...(total === 0 ? [] : [list, more]))

@@ -7,6 +7,8 @@ namespace Leporello\Http;
 use Leporello\AtomicFiles;
 use Leporello\Backup\Restore;
 use Leporello\Backup\Snapshot;
+use Leporello\Backup\Snapshots;
+use Leporello\Changes\ChangeSet;
 use Leporello\Changes\IrreversibleMigration;
 use Leporello\Changes\Migrate;
 use Leporello\Changes\Migrations;
@@ -79,12 +81,14 @@ final readonly class DeployEndpoint
     /** @return string where the snapshot is, from the docroot */
     private function snapshot(string $release): string
     {
-        // Without the cache, so a candidate renders nothing the live release serves.
-        $zip = Snapshot::take($this->site, $this->withoutCache());
-        $path = "snapshots/$release.zip";
-        (new AtomicFiles($this->site->storage('tmp')))->replace($this->site->storage('snapshots') . "/$release.zip", $zip);
+        // Without the cache, so a candidate renders nothing the live release serves. Written under the
+        // lock too, so a redaction that waits for it deletes this copy with the others.
+        $this->withoutCache()->hold(function () use ($release): void {
+            (new AtomicFiles($this->site->storage('tmp')))->replace($this->site->storage('snapshots') . "/$release.zip", Snapshot::zip($this->site, Snapshot::read($this->site)));
+            (new Snapshots($this->site->content))->supersede($release, ChangeSet::siteFormat("{$this->site->content}/.changes"));
+        });
 
-        return "storage/$path";
+        return "storage/snapshots/$release.zip";
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -119,7 +123,7 @@ final readonly class DeployEndpoint
             return self::json(400, ['error' => 'to is the content format the restored snapshot may have at most.']);
         }
         try {
-            $snapshot = $this->newestSnapshot($release, $to);
+            $snapshot = (new Snapshots($this->site->content))->newest($release, $to);
             if ($snapshot === null) {
                 return self::json(404, ['error' => "No snapshot in storage/snapshots/ is at format $to or older."]);
             }
@@ -131,22 +135,6 @@ final readonly class DeployEndpoint
         }
 
         return self::json(200, ['restored' => 'storage/snapshots/' . basename($snapshot), 'replaced' => "storage/snapshots/$release.replaced.zip"] + $answer);
-    }
-
-    /**
-     * The newest snapshot a Deploy up to $release took that a release of $format reads. An older one
-     * may be left from a Deploy that was rolled back, and edits were published since.
-     */
-    private function newestSnapshot(string $release, int $format): ?string
-    {
-        $folder = $this->site->storagePath('snapshots');
-        foreach (@scandir($folder, SCANDIR_SORT_DESCENDING) ?: [] as $name) {
-            if (preg_match('/\A([0-9A-Za-z][0-9A-Za-z-]*)\.zip\z/', $name, $match) === 1 && strcmp($match[1], $release) <= 0 && Snapshot::format("$folder/$name") <= $format) {
-                return "$folder/$name";
-            }
-        }
-
-        return null;
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\Backup\Snapshots;
 use Leporello\Content\FieldPath;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
@@ -221,7 +222,7 @@ final readonly class Publish
     }
 
     /**
-     * Runs $work under the Site lock, once the head is finished and old temp files are gone, and
+     * Runs $work under the Site lock, once the head is finished and old temp files and replaced Content are gone, and
      * brings the HTML cache and the search index up to the log's head after it. Every writer of
      * `page.json`, the log or an existing pending file goes through here.
      *
@@ -311,6 +312,8 @@ final readonly class Publish
     {
         return function () use ($work): array {
             $this->files->deleteOldTemps();
+            (new AtomicFiles(dirname($this->content) . '/storage/tmp'))->deleteOldTemps();
+            (new Snapshots($this->content))->deleteOldReplaced();
             $this->recover();
             $result = $work();
             $wakeUp = $this->cache?->refresh();

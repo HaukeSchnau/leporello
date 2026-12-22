@@ -150,7 +150,13 @@ final class RetentionTest extends TestCase
         $answer = self::decode($stdout);
         // seq 1 creates the Page with the name in it, seq 2 shortens it and translates it, seq 3
         // replaces it. seq 4 changes another Page.
-        self::assertSame(['result' => 'redacted', 'seq' => 5, 'seqs' => [1, 2, 3], 'purged' => []], array_diff_key($answer, ['id' => true]));
+        self::assertSame(['result' => 'redacted', 'seq' => 5, 'seqs' => [1, 2, 3], 'purged' => [], 'deleted' => [], 'warnings' => []], array_diff_key($answer, ['id' => true, 'left' => true]));
+        self::assertIsArray($answer['left']);
+        self::assertSame(
+            ['the backup repository', 'copies of the Site made by leporello pull, restore or git', 'the host\'s own backups and logs, search engines and browser caches'],
+            array_column($answer['left'], 'where'),
+            'what it cannot reach, whatever the Site is like',
+        );
         self::assertSame($live, $this->siteTree(), 'redact leaves live Content alone');
         self::assertSame([1, 2, 3, 4, 5], $this->assertContiguousLog());
 
@@ -247,6 +253,87 @@ final class RetentionTest extends TestCase
         self::assertSame(1, $exitCode);
         self::assertStringContainsString('pending/cs_01JFQ8000000000000000000P1.json', self::error($stdout));
         self::assertEquals($log, $this->logEntries());
+    }
+
+    public function testRedactDeletesARejectedChangeSetThatHoldsAnOldValueAndTheNoteOnAnEntryThatDid(): void
+    {
+        $set = static fn (string $id, array $more): string => json_encode(['id' => $id, 'format' => 1, 'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000'] + $more, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $change = static fn (string $before, string $after): array => ['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => $before, 'after' => $after];
+        $this->publishChanges('cs_01JFQ8000000000000000000N0', [$change('Kontakt', 'Anfahrt')]);
+        $pending = "$this->site/content/.changes/pending";
+        file_put_contents("$pending/cs_01JFQ8000000000000000000N1.json", $set('cs_01JFQ8000000000000000000N1', ['status' => 'approved', 'note' => 'Anna Müller ist die Ansprechpartnerin', 'changes' => [$change('Anfahrt', 'Anna Müller')]]));
+        self::assertSame(0, $this->leporello(['publish', 'cs_01JFQ8000000000000000000N1'])[0]);
+        $this->publishChanges('cs_01JFQ8000000000000000000N2', [$change('Anna Müller', 'Kontakt')]);
+        file_put_contents("$pending/cs_01JFQ8000000000000000000N3.json", $set('cs_01JFQ8000000000000000000N3', ['status' => 'rejected', 'rejectedBy' => 'user:anna', 'rejectedAt' => '2026-12-20T10:00:00Z', 'changes' => [$change('Kontakt', 'Bei Anna Müller')]]));
+        file_put_contents("$pending/cs_01JFQ8000000000000000000N4.json", $other = $set('cs_01JFQ8000000000000000000N4', ['status' => 'rejected', 'rejectedBy' => 'user:anna', 'rejectedAt' => '2026-12-20T10:00:00Z', 'changes' => [['page' => self::KURS, 'field' => 'raum', 'before' => 'Backstube', 'after' => 'Laden']]]));
+
+        [$exitCode, $stdout] = $this->leporello(['redact', self::KONTAKT_PAGE, 'title', 'Löschantrag']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(['content/.changes/pending/cs_01JFQ8000000000000000000N3.json'], self::decode($stdout)['deleted']);
+        self::assertSame(["$pending/cs_01JFQ8000000000000000000N4.json"], glob("$pending/*") ?: []);
+        self::assertSame($other, $this->read('content/.changes/pending/cs_01JFQ8000000000000000000N4.json'), 'a rejected set about another Field stays');
+        self::assertObjectNotHasProperty('note', $this->logEntries()[2]);
+        self::assertStringNotContainsString('Anna Müller', (string) json_encode($this->logEntries(), JSON_UNESCAPED_UNICODE));
+    }
+
+    public function testRedactFollowsAFieldBackThroughAFormatStepThatRenamedIt(): void
+    {
+        $hero = 'inhalt/' . self::HERO;
+        $publish = fn (string $id, string $field, string $before, string $after) => $this->publishChanges($id, [['page' => self::BACKSTUBE, 'field' => $field, 'before' => $before, 'after' => $after]]);
+        $publish('cs_01JFQ8000000000000000000G1', "$hero/titel", 'Brot vom Hafen', 'Brot von Anna Müller');
+        $publish('cs_01JFQ8000000000000000000G2', "$hero/titel", 'Brot von Anna Müller', 'Brot von Anna M.');
+        $publish('cs_01JFQ8000000000000000000G3', 'inhalt/' . self::HOURS . '/titel', 'Öffnungszeiten', 'Zeiten');
+        $step = ['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/rename'];
+        self::assertSame(0, $this->leporello(['migrate'], $step)[0]);                       // seq 4
+        file_put_contents("$this->site/site/schema.php", preg_replace("/Text::make\\('titel', 'Überschrift'\\)->required\\(\\)/", "Text::make('ueberschrift', 'Überschrift')->required()", $this->read('site/schema.php'), 1));
+        file_put_contents("$this->site/content/.changes/pending/cs_01JFQ8000000000000000000G5.json", json_encode([
+            'id' => 'cs_01JFQ8000000000000000000G5', 'status' => 'approved', 'format' => 2, 'author' => 'user:anna',
+            'changes' => [['page' => self::BACKSTUBE, 'field' => "$hero/ueberschrift", 'before' => 'Brot von Anna M.', 'after' => 'Brot vom Hafen']],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        [$exitCode, $stdout] = $this->leporello(['publish', 'cs_01JFQ8000000000000000000G5'], $step);
+        self::assertSame(0, $exitCode, $stdout);
+        $log = $this->logEntries();
+
+        [$exitCode, $stdout] = $this->leporello(['redact', self::BACKSTUBE, "$hero/ueberschrift", 'Löschantrag'], $step);
+
+        self::assertSame(0, $exitCode, $stdout);
+        $answer = self::decode($stdout);
+        self::assertSame([[1, 2, 4, 5], []], [$answer['seqs'], $answer['warnings']]);
+        $entries = $this->logEntries();
+        self::assertStringNotContainsString('Anna M', (string) json_encode($entries, JSON_UNESCAPED_UNICODE));
+        self::assertSame('Brot vom Hafen', self::change($entries[1], 0)->before, 'the live value stays under its old name too');
+        self::assertEquals($log[3], $entries[3], 'another Section\'s titel keeps its history');
+        self::assertSame([], self::decode($this->leporello(['check'], $step)[1])['drift']);
+    }
+
+    public function testRedactNamesTheFormatStepItCouldNotSeeThrough(): void
+    {
+        $this->publishChanges('cs_01JFQ8000000000000000000H1', [['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Anna Müller']]);
+        self::assertSame(0, $this->leporello(['migrate'], ['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/title'])[0]);
+
+        // This release ships no such step any more, so nothing says that `name` was called `title`.
+        [$exitCode, $stdout] = $this->leporello(['redact', self::KONTAKT_PAGE, 'name', 'Löschantrag']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('no old value', self::error($stdout));
+        self::assertStringContainsString('0002-title-name from format 1 to 2: the log entries up to seq 1 may hold an old value under another name', self::error($stdout));
+    }
+
+    public function testRedactSaysThatALiveTranslationOfTheErasedTextStays(): void
+    {
+        $this->publishChanges('cs_01JFQ8000000000000000000T1', [
+            ['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Fragen an Anna Müller'],
+            ['page' => self::KONTAKT_PAGE, 'field' => 'title', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'Ask Anna Müller', 'source' => self::source('Fragen an Anna Müller')]],
+        ]);
+        $this->publishChanges('cs_01JFQ8000000000000000000T2', [['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => 'Fragen an Anna Müller', 'after' => 'Kontakt']]);
+
+        [$exitCode, $stdout] = $this->leporello(['redact', self::KONTAKT_PAGE, 'title', 'Löschantrag']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        $left = self::decode($stdout)['left'];
+        self::assertIsArray($left);
+        self::assertContains('the en Translation of title', array_column($left, 'where'));
     }
 
     public function testRedactAddressesAFieldNotAPagesStructure(): void

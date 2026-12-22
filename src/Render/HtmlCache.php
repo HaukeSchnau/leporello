@@ -196,6 +196,15 @@ final readonly class HtmlCache
         $this->writeWakeUp(TestHooks::time());
     }
 
+    /** Makes the next refresh() drop all cached HTML, as it does for a cache whose seq it does not know. */
+    public function expire(): void
+    {
+        $file = "$this->folder/.seq";
+        if (!@unlink($file) && is_file($file)) {
+            throw new \RuntimeException('Could not delete cache/.seq.');
+        }
+    }
+
     /** Deletes the cached HTML of the Page at $tree in `content/`, in every language. Call it before its page.json changes. */
     public function forget(string $tree): void
     {

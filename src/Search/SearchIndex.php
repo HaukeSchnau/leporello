@@ -24,7 +24,8 @@ use Leporello\TestHooks;
  * into the temp folder and renamed into place, then the manifest switches to it in one `rename`.
  * A crash before that leaves the old manifest serving the old version, and the next lock holder
  * sees the index behind the head and builds it again. The version before the current one stays
- * until the next switch, for visitors whose page loaded the old manifest.
+ * until the next switch, for visitors whose page loaded the old manifest. A redaction deletes it at
+ * once (dropPrevious()).
  *
  * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept
  * out of the menus and out of search. A PDF is searched in a language while a listed Page in that
@@ -64,6 +65,30 @@ final readonly class SearchIndex
         $indexes = self::indexes($this->site, $dump);
         foreach ($stale as $lang) {
             $this->switchTo($lang, $indexes[$lang], $seq, $schema);
+        }
+    }
+
+    /**
+     * Builds the index at $seq as refresh() does, then deletes every version but the current one: a
+     * version is public, so the one before would keep an erased text for anyone to download. A visitor
+     * whose page loaded the old manifest finds it gone, and the search client loads the new one. The
+     * caller holds the Site lock. Safe to repeat and to cut short.
+     */
+    public function dropPrevious(int $seq): void
+    {
+        $this->refresh($seq);
+        $languages = self::languages(self::dump($this->site));
+        foreach (glob("$this->folder/*", GLOB_ONLYDIR) ?: [] as $dir) {
+            if (!in_array(basename($dir), $languages, true)) {
+                // The Schema dropped this language, so nothing brings its index up to date.
+                $this->files->removeFolder($dir);
+                continue;
+            }
+            $json = json_decode((string) @file_get_contents("$dir/manifest.json"), true);
+            if (is_array($json) && ($json['previous'] ?? null) !== null) {
+                $this->files->replace("$dir/manifest.json", json_encode(['previous' => null] + $json, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR) . "\n");
+            }
+            $this->removeAllBut($dir, [is_array($json) ? $json['version'] ?? null : null]);
         }
     }
 
@@ -137,10 +162,10 @@ final readonly class SearchIndex
      * The index for the Export, under `/search/`: each language's current version and its manifest,
      * and the version the last Export served, copied from it.
      *
-     * @param string $public the last Export
+     * @param ?string $public the last Export, or null to keep no version from before
      * @return array{array<string, string>, array<string, string>} bytes by path, and the files to copy by path
      */
-    public static function exported(SiteFiles $site, string $public): array
+    public static function exported(SiteFiles $site, ?string $public): array
     {
         $dump = self::dump($site);
         $schema = self::hash($dump, $site);
@@ -150,7 +175,7 @@ final readonly class SearchIndex
         $copies = [];
         foreach ($indexes as $lang => $index) {
             $last = "$public/" . self::FOLDER . "/$lang";
-            $previous = self::previous(self::manifestIn($last), $index->version, $last);
+            $previous = $public === null ? null : self::previous(self::manifestIn($last), $index->version, $last);
             $prefix = '/' . self::FOLDER . "/$lang";
             $files["$prefix/manifest.json"] = $index->manifest($seq, $schema, $previous);
             foreach ($index->files as $path => $bytes) {
@@ -201,7 +226,13 @@ final readonly class SearchIndex
         TestHooks::crashPoint('indexWritten');
         $this->files->replace("$dir/manifest.json", $index->manifest($seq, $schema, $previous));
         TestHooks::crashPoint('indexSwitched');
-        foreach (array_diff(scandir($dir) ?: [], ['.', '..', 'manifest.json', $index->version, (string) $previous]) as $entry) {
+        $this->removeAllBut($dir, [$index->version, $previous]);
+    }
+
+    /** @param list<mixed> $versions the version folders of $dir that stay */
+    private function removeAllBut(string $dir, array $versions): void
+    {
+        foreach (array_diff(scandir($dir) ?: [], ['.', '..', ...array_filter($versions, is_string(...))]) as $entry) {
             if (is_dir("$dir/$entry")) {
                 $this->files->removeFolder("$dir/$entry");
             }
