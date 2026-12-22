@@ -485,13 +485,35 @@ final class CacheTest extends TestCase
         self::assertSame('cache/termine/index.html', $this->lastServed());
     }
 
+    public function testAVisitBetweenAKillAndItsRecoveryLeavesNoStaleMenuBehind(): void
+    {
+        $this->get('/');
+        self::assertStringContainsString('<a href="/kontakt/">Kontakt</a>', $this->read('cache/index.html'));
+        self::assertSame(0, $this->leporello(['media:uses'])[0]);
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+
+        [$exitCode] = $this->publish($id, [self::title('pg_01JFQ9K0NTAKT0000000000000', 'Kontakt', 'So finden Sie uns')], ['LEPORELLO_TEST_CRASH_AT' => '3']);
+
+        self::assertSame(9, $exitCode);
+        self::assertFileExists("$this->site/content/.changes/log/0000/00000001.json", 'Live, but on no Page yet.');
+        self::assertStringContainsString('"Kontakt"', $this->read('content/kontakt/page.json'));
+
+        $termine = $this->get('/termine/');
+        self::assertSame('index.php', $this->lastServed());
+        $menu = '<a href="/kontakt/">So finden Sie uns</a>';
+        self::assertStringContainsString($menu, $termine['body'], 'The visit finishes the Publish before it renders.');
+        self::assertStringContainsString($menu, $this->get('/')['body']);
+        self::assertFileDoesNotExist("$this->site/content/.changes/pending/$id.json");
+    }
+
     /**
      * Writes a pending Change set and publishes it with the CLI in the docroot.
      *
      * @param list<array<string, mixed>> $changes
+     * @param array<string, string> $env
      * @return array{int, string, string}
      */
-    private function publish(string $id, array $changes): array
+    private function publish(string $id, array $changes, array $env = []): array
     {
         $this->plant("content/.changes/pending/$id.json", json_encode([
             'id' => $id,
@@ -501,7 +523,7 @@ final class CacheTest extends TestCase
             'changes' => $changes,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
 
-        return $this->leporello(['publish', $id]);
+        return $this->leporello(['publish', $id], $env);
     }
 
     /**

@@ -16,7 +16,8 @@ use Leporello\Schema\Link;
  * Where each media file is used: every Field of every Page that references it, by ID or in a link.
  * It is derived from `content/`, so it can always be rebuilt. `storage/state/media-uses.json` holds it
  * with the seq it is true at, and refresh() brings it up to the log's head by reading again only the
- * Pages the newer entries touched, as the HTML cache does.
+ * Pages the newer entries touched, as the HTML cache does. A hand edit has no entry until something
+ * records it, so before a file goes, Publish calls rebuild() instead.
  *
  * A reference inside a sections Field or a list names its Section or list item by ID. Rich text is
  * one value, so a reference inside it, or inside one of its Embeds, names the rich text Field.
@@ -27,14 +28,12 @@ use Leporello\Schema\Link;
 final readonly class Uses
 {
     private string $file;
-    private Pages $pages;
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private AtomicFiles $files)
+    public function __construct(private string $content, private AtomicFiles $files)
     {
         $this->file = dirname($content) . '/storage/state/media-uses.json';
-        $this->pages = new Pages($content, $files);
         $this->log = new ChangeLog("$content/.changes/log", $files);
     }
 
@@ -70,10 +69,11 @@ final readonly class Uses
             }
         }
         $byPage = self::byPage($index['uses']);
+        $pages = $this->pages();
         foreach (array_keys($touched) as $id) {
             unset($byPage[$id]);
-            if ($this->pages->pathOf($id) !== null) {
-                $byPage[$id] = self::inPage($this->pages->get($id));
+            if ($pages->pathOf($id) !== null) {
+                $byPage[$id] = self::inPage($pages->get($id));
             }
         }
 
@@ -99,11 +99,18 @@ final readonly class Uses
     public function now(): array
     {
         $byPage = [];
-        foreach (array_keys($this->pages->paths()) as $id) {
-            $byPage[$id] = self::inPage($this->pages->get($id));
+        $pages = $this->pages();
+        foreach (array_keys($pages->paths()) as $id) {
+            $byPage[$id] = self::inPage($pages->get($id));
         }
 
         return $byPage;
+    }
+
+    /** The Pages as they are now: a Publish creates, moves and deletes some between two calls. */
+    private function pages(): Pages
+    {
+        return new Pages($this->content, $this->files);
     }
 
     /**

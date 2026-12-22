@@ -103,6 +103,47 @@ for (const width of [1440, 390]) {
       expect(revert.changes).toEqual([{ page: KURS, field: "title", before: "Brotbackkurs (ausgebucht)", after: "Brotbackkurs" }])
     })
 
+    test("a colleague who publishes while the editor decides a conflict is not overwritten: the editor sees the new version and decides again", async ({ page, site }) => {
+      await openKurs(page, site)
+      await titel(page).fill("Brotbackkurs am Hafen")
+      await publish(page)
+      await site.publishAsColleague(KURS, { title: ["Brotbackkurs am Hafen", "Brotbackkurs (ausgebucht)"] })
+      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
+      const conflict = page.getByRole("region", { name: "Rückgängig: inzwischen geändert" })
+      const confirm = conflict.getByRole("button", { name: "Freigeben und veröffentlichen" })
+      await choose(page, "Titel", "Frühere Fassung zurückholen").click()
+
+      await site.publishAsColleague(KURS, { title: ["Brotbackkurs (ausgebucht)", "Brotbackkurs (verschoben)"] })
+      await confirm.click()
+
+      await expect(page.getByText("Online hat sich inzwischen noch einmal etwas geändert.")).toBeVisible()
+      await expect(choose(page, "Titel", "Fassung von jetzt behalten")).toContainText("Brotbackkurs (verschoben)")
+      await expect(confirm).toBeDisabled()
+      expect((await live(site)).title).toBe("Brotbackkurs (verschoben)")
+      await choose(page, "Titel", "Frühere Fassung zurückholen").click()
+      await confirm.click()
+      await expect(status(page)).toContainText("Rückgängig gemacht.")
+      expect((await live(site)).title).toBe("Brotbackkurs")
+
+      // A draft's conflict asks again too.
+      await titel(page).fill("Brotbackkurs am Deich")
+      await titel(page).blur()
+      await saved(page)
+      await site.publishAsColleague(KURS, { title: ["Brotbackkurs", "Brotbackkurs für alle"] })
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      const warning = page.getByRole("region", { name: "Inzwischen online geändert" })
+      await choose(page, "Titel", "Meine Fassung behalten").click()
+      await site.publishAsColleague(KURS, { title: ["Brotbackkurs für alle", "Brotbackkurs für Kinder"] })
+      await warning.getByRole("button", { name: "Übernehmen" }).click()
+      await expect(choose(page, "Titel", "Diese Fassung behalten")).toContainText("Brotbackkurs für Kinder")
+      await expect(choose(page, "Titel", "Meine Fassung behalten")).not.toBeChecked()
+      await choose(page, "Titel", "Diese Fassung behalten").click()
+      await warning.getByRole("button", { name: "Übernehmen" }).click()
+      await expect(warning).toHaveCount(0)
+      await expect(titel(page)).toHaveValue("Brotbackkurs für Kinder")
+    })
+
     test("Rückgängig after deleting a Page brings the Page back and opens it", async ({ page, site }) => {
       await logIn(page, site)
       const rail = page.getByRole("navigation", { name: "Seiten" })

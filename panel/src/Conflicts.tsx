@@ -39,7 +39,7 @@ export function Conflicts(props: {
   /** What happens anyway, such as the Fields a revert resets without asking. */
   readonly footnote?: string | undefined
   readonly confirm: string
-  readonly onConfirm: (resolutions: ReadonlyArray<Api.Resolution>) => Promise<void>
+  readonly onConfirm: (choices: ReadonlyArray<Api.Choice>) => Promise<void>
   readonly onCancel?: (() => void) | undefined
 }) {
   const [choices, setChoices] = useState<Readonly<Record<string, "theirs" | "mine">>>({})
@@ -48,11 +48,11 @@ export function Conflicts(props: {
 
   const confirm = () => {
     setBusy(true)
-    const resolutions = props.rows.flatMap((row) => {
+    const picked = props.rows.flatMap((row) => {
       const keep = choices[keyOf(row)]
       return keep === undefined ? [] : [{ ...(row.page === undefined ? {} : { page: row.page }), field: row.field, ...(row.lang === undefined ? {} : { lang: row.lang }), keep }]
     })
-    void props.onConfirm(resolutions).finally(() => setBusy(false))
+    void props.onConfirm(picked).finally(() => setBusy(false))
   }
 
   return (

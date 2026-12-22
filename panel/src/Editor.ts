@@ -346,7 +346,7 @@ export const outcomeAtom = Atom.make((get) => editing(get(openAtom))?.outcome ??
 export const daysAtom = Atom.make((get) => editing(get(openAtom))?.days ?? null)
 
 /** Whether the server holds the editor's set for the open Page: an autosave took it, and it is not published or emptied since. */
-export const heldAtom = Atom.make((get) => (editing(get(openAtom))?.draft.rev ?? 0) > 0)
+export const heldAtom = Atom.make((get) => (editing(get(openAtom))?.draft.changeSet ?? null) !== null)
 
 export const hasProblemsAtom = Atom.make((get) => {
   const open = editing(get(openAtom))
@@ -394,6 +394,9 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
     }),
   )
 
+/** Someone published over a conflict while the person decided it. */
+const MOVED_AGAIN = "Online hat sich inzwischen noch einmal etwas geändert. Schau dir die neue Fassung an und entscheide noch einmal."
+
 const Unsaved = Schema.Record(Schema.String, Schema.Unknown)
 
 /** Every few seconds while a draft is open, the panel asks whether the live Site moved under it. */
@@ -401,7 +404,7 @@ const RECHECK_MS = 30_000
 
 /**
  * Opens Pages, autosaves the open one, publishes it and takes a Publish back ("Rückgängig"). At most
- * one autosave is in flight; edits made meanwhile go out right after it, with the `rev` it returned.
+ * one autosave is in flight; edits made meanwhile go out right after it, on top of the set it returned.
  * What the server doesn't hold yet is kept in the browser too, so an expired session or a lost save
  * loses nothing: opening the Page again brings it back.
  */
@@ -756,7 +759,7 @@ export const make = (options: {
     if (target === undefined || Draft.count(target.draft) === 0 || registry.get(hasProblemsAtom)) return
     // The live Site may have moved under the draft since the last look: then the editor decides first.
     if ((await recheck()).length > 0) return
-    const result = await run(Api.publish({ csrf, page: target.page, rev: target.draft.rev }))
+    const result = await run(Api.publish({ csrf, page: target.page, seen: Draft.seen(target.draft) }))
     if (Result.isSuccess(result) && Draft.deletes(target.draft)) {
       registry.set(openAtom, { kind: "none" })
       options.onPublished()
@@ -801,7 +804,7 @@ export const make = (options: {
     if (target === undefined || Draft.count(target.draft) === 0) return null
     const moved = "Jemand hat inzwischen Felder deines Entwurfs geändert. Entscheide zuerst, welche Fassung gilt."
     if ((await recheck()).length > 0) return moved
-    const result = await run(Api.schedulePublish({ csrf, page: target.page, rev: target.draft.rev, start, end }))
+    const result = await run(Api.schedulePublish({ csrf, page: target.page, seen: Draft.seen(target.draft), start, end }))
     if (Result.isSuccess(result)) {
       options.onPublished()
       const notice = "Eingeplant. Deine Änderungen gehen von selbst online."
@@ -835,17 +838,18 @@ export const make = (options: {
   }
 
   /** Resolves each Field of the draft that moved: keep the live value, or keep the editor's. */
-  const resolveMoved = async (resolutions: ReadonlyArray<Api.Resolution>) => {
+  const resolveMoved = async (choices: ReadonlyArray<Api.Choice>) => {
+    // The live values the person chose against, before the flush brings newer ones.
+    const resolutions = Api.resolutions(choices, current()?.moved ?? [])
     await flush()
     const target = current()
     if (target === undefined) return
-    const result = await run(Api.resolve({ csrf, page: target.page, rev: target.draft.rev, resolutions }))
+    const result = await run(Api.resolve({ csrf, page: target.page, seen: Draft.seen(target.draft), resolutions }))
     if (Result.isSuccess(result)) {
       const rebased = resolutions.flatMap((resolution) => {
         const key = Draft.keyOf(resolution)
-        const moved = target.moved.find((entry) => Draft.keyOf(entry) === key)
         // A change the draft has no key for, such as a list item's Translation, comes back from the server as it is.
-        return Draft.holds(target.draft, key) && moved !== undefined ? [{ key, keep: resolution.keep, now: moved.now }] : []
+        return Draft.holds(target.draft, key) ? [{ key, keep: resolution.keep, now: resolution.now }] : []
       })
       applied = ++sent
       const { changeSet, translations } = result.success
@@ -864,7 +868,11 @@ export const make = (options: {
         return reloadAfterStale(target.page)
       case "Api.Unauthorized":
         return unauthorized()
-      case "Api.Conflicted":
+      case "Api.Conflicted": {
+        const moved = result.failure.changeSet?.moved ?? []
+        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved })))
+        return registry.set(noticeAtom, MOVED_AGAIN)
+      }
       case "Api.Invalid":
       case "Api.Refused":
       case "Api.Offline":
@@ -876,11 +884,11 @@ export const make = (options: {
    * "Rückgängig": takes the last Publish back through a Change set that reverts it, or resolves and
    * publishes the revert that conflicted.
    */
-  const revert = async (resolutions?: ReadonlyArray<Api.Resolution>) => {
+  const revert = async (choices?: ReadonlyArray<Api.Choice>) => {
     const target = current()
     const id = target?.revert?.reverts ?? (target?.outcome?.kind === "published" ? target.outcome.id : undefined)
     if (target === undefined || id === undefined) return
-    const result = await run(Api.revert({ csrf, page: target.page, id, ...(resolutions === undefined ? {} : { resolutions }) }))
+    const result = await run(Api.revert({ csrf, page: target.page, id, ...(choices === undefined ? {} : { resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) }) }))
     if (Result.isSuccess(result)) {
       if (target.outcome?.kind === "published" && target.outcome.draft.created) {
         registry.set(openAtom, { kind: "none" })
@@ -894,6 +902,7 @@ export const make = (options: {
     switch (result.failure._tag) {
       case "Api.Conflicted": {
         const conflicted = result.failure.revert
+        if (choices !== undefined) registry.set(noticeAtom, MOVED_AGAIN)
         return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, revert: conflicted })))
       }
       case "Api.Unauthorized":
@@ -1056,7 +1065,7 @@ export const make = (options: {
     await running
     const target = current()
     if (target === undefined || !target.created) return
-    const result = await run(Api.save({ csrf, page: target.page, request: { rev: target.draft.rev, changes: [] } }))
+    const result = await run(Api.save({ csrf, page: target.page, request: { ...Draft.seen(target.draft), changes: [] } }))
     if (Result.isFailure(result)) {
       if (result.failure._tag === "Api.Unauthorized") return unauthorized()
       return registry.set(noticeAtom, "Verwerfen hat nicht geklappt. Versuch es gleich noch einmal.")

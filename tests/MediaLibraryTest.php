@@ -94,6 +94,19 @@ final class MediaLibraryTest extends TestCase
         self::assertSame($before, $this->read('media/' . self::BROT . '/media.json'));
     }
 
+    public function testATabFromBeforeAPublishNeverTouchesTheFilesNextDraft(): void
+    {
+        $route = 'media/' . self::BROT . '/change-set';
+        $first = self::body($this->api('PUT', $route, ['rev' => 0, 'changes' => [['field' => 'credit', 'after' => 'Foto: Anna']]]))['changeSet'];
+        self::assertIsArray($first);
+        self::assertSame(200, $this->api('POST', "$route/publish", ['rev' => 1])['status']);
+        self::assertSame(200, $this->api('PUT', $route, ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Brot']]])['status']);
+
+        $stale = $this->api('PUT', $route, ['changeSet' => $first['id'], 'rev' => 1, 'changes' => [['field' => 'credit', 'after' => 'Aus dem alten Tab']]]);
+
+        self::assertSame([409, 'stale'], [$stale['status'], self::body($stale)['code']], $stale['body']);
+    }
+
     public function testAltTextAPageRequiresCannotBeEmptiedAndTheFileSaysSo(): void
     {
         $this->requireAltOnTheKurs();

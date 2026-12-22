@@ -53,7 +53,7 @@ final readonly class ScheduleApi
     }
 
     /**
-     * Schedules the editor's draft of $record from `{rev, start, end}`.
+     * Schedules the editor's draft of $record from `{changeSet, rev, start, end}`.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -63,11 +63,11 @@ final readonly class ScheduleApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        $rev = $input->rev ?? null;
-        if (!is_int($rev)) {
-            return PanelApi::json(400, ['error' => 'Das Einplanen braucht rev, start und end.']);
+        $seen = PanelApi::seen($input);
+        if ($seen === null) {
+            return PanelApi::json(400, ['error' => 'Das Einplanen braucht changeSet, rev, start und end. Lade das Panel neu.']);
         }
-        $answer = $this->scheduled->approve(PanelApi::author($account), $record, $rev, $input->start ?? null, $input->end ?? null);
+        $answer = $this->scheduled->approve(PanelApi::author($account), $record, $seen[0], $seen[1], $input->start ?? null, $input->end ?? null);
 
         return match ($answer['result']) {
             'approved' => PanelApi::json(200, $answer),

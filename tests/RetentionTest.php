@@ -178,6 +178,47 @@ final class RetentionTest extends TestCase
         $this->assertKeptLogReplays($beforeHistory);
     }
 
+    public function testRedactReachesAFieldInsideASectionsFieldThatWasSetWhole(): void
+    {
+        $titel = 'inhalt/' . self::HERO . '/titel';
+        $old = $this->inhalt();
+        $next = json_decode(str_replace(['"Brot vom Hafen"', '"geteilt"'], ['"Brot von Anna Müller"', '"schlicht"'], (string) json_encode($old, JSON_UNESCAPED_UNICODE)));
+        $this->publishChanges('cs_01JFQ8000000000000000000W1', [['page' => self::BACKSTUBE, 'field' => 'inhalt', 'before' => $old, 'after' => $next]]);
+        $this->publishChanges('cs_01JFQ8000000000000000000W2', [['page' => self::BACKSTUBE, 'field' => $titel, 'before' => 'Brot von Anna Müller', 'after' => 'Brot aus dem Ofen']]);
+        $live = $this->siteTree();
+
+        [$exitCode, $stdout] = $this->leporello(['redact', self::BACKSTUBE, $titel, 'Löschantrag']);
+
+        self::assertSame([0, [1, 2]], [$exitCode, self::decode($stdout)['seqs'] ?? null], $stdout);
+        $change = self::change($this->logEntries()[1], 0);
+        foreach ([[$change->before, 'geteilt'], [$change->after, 'schlicht']] as [$stack, $variant]) {
+            $redacted = json_decode(str_replace(['"Brot vom Hafen"', '"geteilt"'], ['null', "\"$variant\""], (string) json_encode($old, JSON_UNESCAPED_UNICODE)));
+            self::assertEquals($redacted, $stack, 'Only the Field goes.');
+        }
+        self::assertSame($live, $this->siteTree());
+        self::assertSame([], self::decode($this->leporello(['check'])[1])['drift']);
+    }
+
+    public function testRedactWaitsForAConflictedChangeSetThatFoundAnOldValueLive(): void
+    {
+        $this->publishHistoryNamingAnna();
+        $id = 'cs_01JFQ8000000000000000000P2';
+        $change = ['page' => self::NEW, 'field' => 'untertitel', 'before' => null, 'after' => 'Mit unserer Bäckerin'];
+        $write = fn (string $now) => file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
+            'id' => $id, 'status' => 'conflicted', 'format' => 1, 'author' => 'user:anna',
+            'conflicts' => [['page' => self::NEW, 'field' => 'untertitel', 'now' => $now]], 'changes' => [$change],
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+
+        $write('Mit Anna Müller');
+        [$exitCode, $stdout] = $this->leporello(['redact', self::NEW, 'untertitel', 'Löschantrag']);
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString("pending/$id.json", self::error($stdout));
+
+        $write('Mit unserer Bäckerin');
+        [$exitCode, $stdout] = $this->leporello(['redact', self::NEW, 'untertitel', 'Löschantrag']);
+        self::assertSame(0, $exitCode, $stdout);
+    }
+
     public function testRedactingTwiceFindsNothingLeftToRedact(): void
     {
         $this->publishHistoryNamingAnna();
@@ -296,6 +337,16 @@ final class RetentionTest extends TestCase
         self::assertInstanceOf(\stdClass::class, $entry->changes[$i] ?? null);
 
         return $entry->changes[$i];
+    }
+
+    /** The Backstube's Sections as they are live. */
+    private function inhalt(): mixed
+    {
+        $page = json_decode($this->read('content/backstube/page.json'));
+        self::assertInstanceOf(\stdClass::class, $page);
+        self::assertInstanceOf(\stdClass::class, $page->fields);
+
+        return $page->fields->inhalt;
     }
 
     private static function error(string $stdout): string

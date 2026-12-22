@@ -77,7 +77,7 @@ final readonly class Renderer
                 try {
                     $this->page($tree, $schema, $dump, $page, $lang, $urls, $this->dates());
                 } catch (\Throwable $e) {
-                    $failures[] = [$at, $page, $lang, $e];
+                    $failures[] = [(string) $at, $page, $lang, $e];
                 }
             }
         }

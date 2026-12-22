@@ -3,6 +3,7 @@ import { Draft } from "./Draft.ts"
 
 const fresh = () => Draft.make({ keys: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null })
 const valid = () => true
+const SET = "cs_01JFQC0A1T0000000000000001"
 
 describe("Draft", () => {
   it("counts Field changes, not edits, and steps back through them", () => {
@@ -36,18 +37,18 @@ describe("Draft", () => {
     expect(Draft.request(draft, valid)).toBeNull()
   })
 
-  it("sends every Field change with the rev it last saw, and nothing once saved", () => {
+  it("sends every Field change with the set and rev it last saw, and nothing once saved", () => {
     const draft = Draft.edit(fresh(), "raum", "Backstube")
-    expect(Draft.request(draft, valid)).toEqual({ rev: 0, changes: [{ field: "raum", after: "Backstube" }] })
+    expect(Draft.request(draft, valid)).toEqual({ changeSet: null, rev: 0, changes: [{ field: "raum", after: "Backstube" }] })
 
-    const saved = Draft.saved(draft, { rev: 1, changes: [{ field: "raum", before: null, after: "Backstube" }] })
+    const saved = Draft.saved(draft, { id: SET, rev: 1, changes: [{ field: "raum", before: null, after: "Backstube" }] })
     expect(Draft.request(saved, valid)).toBeNull()
-    expect(Draft.request(Draft.undo(saved), valid)).toEqual({ rev: 1, changes: [] })
+    expect(Draft.request(Draft.undo(saved), valid)).toEqual({ changeSet: SET, rev: 1, changes: [] })
   })
 
   it("never sends a value its schema rejects, but keeps the last one the server saved", () => {
     let draft = Draft.edit(fresh(), "title", "Brotbackkurs am Hafen")
-    draft = Draft.saved(draft, { rev: 1, changes: [{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }] })
+    draft = Draft.saved(draft, { id: SET, rev: 1, changes: [{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }] })
     draft = Draft.edit(Draft.edit(draft, "title", "x".repeat(71)), "raum", "Backstube")
     const isValid = (path: string, value: unknown) => !(path === "title" && value === "x".repeat(71))
 
@@ -59,6 +60,7 @@ describe("Draft", () => {
 
   it("opens a saved set with its values and sends back the changes it doesn't edit", () => {
     const changeSet = {
+      id: SET,
       rev: 3,
       changes: [
         { field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" },
@@ -71,6 +73,7 @@ describe("Draft", () => {
     expect(Draft.count(draft)).toBe(2)
     expect(Draft.request(Draft.undo(Draft.edit(draft, "raum", "x")), valid)).toBeNull()
     expect(Draft.request(Draft.edit(draft, "raum", "Backstube"), valid)).toEqual({
+      changeSet: SET,
       rev: 3,
       changes: [
         { field: "title", after: "Brotbackkurs am Hafen" },
@@ -112,7 +115,7 @@ describe("Draft", () => {
 
   it("keeps what the server doesn't hold yet, and restores it as one undo step", () => {
     let draft = Draft.edit(fresh(), "title", "Brotbackkurs am Hafen")
-    draft = Draft.saved(draft, { rev: 1, changes: [{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }] })
+    draft = Draft.saved(draft, { id: SET, rev: 1, changes: [{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }] })
     expect(Draft.unsaved(draft)).toEqual({})
     draft = Draft.edit(draft, "raum", "Hafenspeicher")
     expect(Draft.unsaved(draft)).toEqual({ raum: "Hafenspeicher" })
@@ -144,7 +147,7 @@ describe("Draft", () => {
     const sent = Draft.request(draft, valid)
     expect(sent?.changes).toEqual([{ field: "$slug", lang: "en", after: { value: "contact" } }])
 
-    draft = Draft.saved(draft, { rev: 1, changes: [{ field: "$slug", lang: "en", before: null, after: { value: "contact", source: "0123456789abcdef" } }] }, sent ?? undefined)
+    draft = Draft.saved(draft, { id: SET, rev: 1, changes: [{ field: "$slug", lang: "en", before: null, after: { value: "contact", source: "0123456789abcdef" } }] }, sent ?? undefined)
     expect(draft.values["en:$slug"]).toEqual({ value: "contact", source: "0123456789abcdef" })
     expect(Draft.request(draft, valid)).toBeNull()
   })
@@ -199,6 +202,7 @@ describe("Draft", () => {
         { field: `inhalt/${zeiten.id}/titel`, lang: "en", after: null },
       ])
       const answered = Draft.saved(removed, {
+        id: SET,
         rev: 1,
         changes: [
           { field: `inhalt/${zeiten.id}`, before: zeiten, after: null },
@@ -224,6 +228,7 @@ describe("Draft", () => {
       expect(sent(Draft.undo(removed))).toEqual([{ field: `ablauf/${item.id}/zeit`, lang: "en", after: { value: "7am" } }])
 
       const reopened = open({
+        id: SET,
         rev: 1,
         changes: [
           { field: "ablauf", before: [item], after: null },
@@ -239,6 +244,7 @@ describe("Draft", () => {
 
     it("composes the set's paths into the stack when the Page opens again", () => {
       const draft = stack({
+        id: SET,
         rev: 3,
         changes: [
           { field: "inhalt/$order", before: [hero.id, zeiten.id], after: [neu.id, zeiten.id, hero.id] },

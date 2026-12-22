@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 /** Seam 1: the media library through `leporello media:*`, `publish` and `check`. */
 final class MediaTest extends TestCase
 {
+    use CrashHarness;
     use FixtureSite;
 
     private const string FIXTURES = __DIR__ . '/fixtures/media';
@@ -159,6 +160,20 @@ final class MediaTest extends TestCase
         self::assertFileExists("$this->site/media/$id/$name", 'The bytes stay until history is pruned.');
     }
 
+    public function testAReferenceMadeByHandBlocksTheDeleteToo(): void
+    {
+        $id = $this->import('foto.jpg');
+        self::assertSame(0, $this->leporello(['media:uses'])[0]);
+        $file = 'content/termine/brotbackkurs/page.json';
+        file_put_contents("$this->site/$file", str_replace(self::OLD_IMAGE, $id, $this->read($file)));
+
+        [$exitCode, $stdout] = $this->leporello(['media:delete', $id]);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([['page' => self::KURS, 'field' => 'bild']], self::at(self::decode($stdout), 'problems', 0, 'uses'));
+        self::assertFileExists("$this->site/media/$id/media.json");
+    }
+
     public function testAReferenceInRichTextOrATranslationAlsoBlocksTheDelete(): void
     {
         $id = $this->import('flyer.pdf');
@@ -192,6 +207,40 @@ final class MediaTest extends TestCase
 
         self::assertDirectoryDoesNotExist("$this->site/content/termine/brotbackkurs");
         self::assertFileDoesNotExist("$this->site/media/$id/media.json");
+    }
+
+    public function testRecoveryKeepsAFileThatAPageUsesByHandSinceTheCrash(): void
+    {
+        $id = $this->import('foto.jpg');
+        $record = $this->read("media/$id/media.json");
+        $this->writePending(self::FIRST, [['page' => $id, 'field' => '$media', 'before' => json_decode($record), 'after' => null]]);
+        $this->killOnceLive(self::FIRST);
+        $file = 'content/termine/brotbackkurs/page.json';
+        file_put_contents("$this->site/$file", str_replace(self::OLD_IMAGE, $id, $this->read($file)));
+
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+
+        self::assertSame([0, 'live'], [$exitCode, self::decode($stdout)['result'] ?? null], $stdout);
+        self::assertSame($record, $this->read("media/$id/media.json"));
+        $this->assertCheckIsClean();
+    }
+
+    public function testRecoveryKeepsAMetadataFieldEditedByHandSinceTheCrash(): void
+    {
+        $id = $this->import('foto.jpg');
+        $this->writePending(self::FIRST, [
+            ['page' => $id, 'field' => 'alt', 'before' => null, 'after' => 'Ein Brot'],
+            ['page' => $id, 'field' => 'credit', 'before' => null, 'after' => 'Foto: Anna'],
+        ]);
+        $this->killOnceLive(self::FIRST);
+        file_put_contents("$this->site/media/$id/media.json", str_replace('"alt": null', '"alt": "Von Hand"', $this->read("media/$id/media.json")));
+
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+
+        self::assertSame([0, 'live'], [$exitCode, self::decode($stdout)['result'] ?? null], $stdout);
+        $fields = self::at(self::decode($this->read("media/$id/media.json")), 'fields');
+        self::assertSame(['Von Hand', 'Foto: Anna'], [self::at($fields, 'alt'), self::at($fields, 'credit')]);
+        self::assertSame([['page' => $id, 'field' => 'alt', 'lang' => 'de', 'before' => 'Ein Brot', 'after' => 'Von Hand']], self::decode($this->read('content/.changes/log/0000/00000003.json'))['changes']);
     }
 
     public function testReplacingAFileKeepsItsIdAndTheOldBytes(): void

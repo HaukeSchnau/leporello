@@ -192,7 +192,8 @@ final readonly class MediaChanges
 
     /**
      * Writes each file's `media.json` as the changes leave it. Idempotent: a record already as the
-     * changes leave it is not written.
+     * changes leave it is not written. A value that is neither a change's `before` nor its `after` was
+     * edited by hand between a crash and its recovery, and stays (see Publish::apply()).
      *
      * @param list<FieldChange> $changes the whole Change set
      */
@@ -200,15 +201,19 @@ final readonly class MediaChanges
     {
         foreach ($this->byFile(array_values(array_filter($changes, self::addresses(...)))) as $id => $fileChanges) {
             $whole = $fileChanges['$media'] ?? null;
-            if ($whole !== null && $whole->after === null) {
-                $this->library->remove($id);
+            if ($whole !== null) {
+                if (!Json::equal($this->library->decoded($id), $whole->before)) {
+                    continue;
+                }
+                $whole->after === null ? $this->library->remove($id) : $this->library->write(MediaFile::fromDecoded($whole->after, "$id \$media"));
                 continue;
             }
             $now = $this->library->get($id);
-            $after = $whole !== null
-                ? MediaFile::fromDecoded($whole->after, "$id \$media")
-                : $this->applied($now ?? throw new \LogicException("$id has no media.json, though its changes are live."), $fileChanges);
-            if ($now === null || $now->toJson() !== $after->toJson()) {
+            if ($now === null) {
+                continue;
+            }
+            $after = $this->applied($now, array_filter($fileChanges, fn (FieldChange $change): bool => Json::equal($this->value($now, $change), $change->before)));
+            if ($now->toJson() !== $after->toJson()) {
                 $this->library->write($after);
             }
         }

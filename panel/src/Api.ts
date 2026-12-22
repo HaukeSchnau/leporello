@@ -547,14 +547,18 @@ export const save = (options: {
 
 const Published = Schema.Struct({ result: Schema.Literals(["live", "already"]), id: Schema.String })
 
+/** The editing Change set as the panel last saw it. The server takes any other for another tab's. */
+type Seen = Pick<Draft.Request, "changeSet" | "rev">
+
 /** Publishes the editing Change set, and answers the ID it went live with. */
-export const publish = (options: { readonly csrf: string; readonly page: string; readonly rev: number }) =>
-  send("POST", `${at(options.page)}/change-set/publish`, { csrf: options.csrf, body: { rev: options.rev } }).pipe(
+export const publish = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen }) =>
+  send("POST", `${at(options.page)}/change-set/publish`, { csrf: options.csrf, body: options.seen }).pipe(
     Effect.flatMap(decode(Published)),
     Effect.map((answer) => answer.id),
   )
 
-export interface Resolution {
+/** What the person picked for a Field that conflicts. */
+export interface Choice {
   /** The media file the Field is on, when it is not the record the set edits. */
   readonly page?: string | undefined
   readonly field: string
@@ -562,9 +566,18 @@ export interface Resolution {
   readonly keep: "theirs" | "mine"
 }
 
-/** Resolves each Field of the editing set that moved on the live Site. */
-export const resolve = (options: { readonly csrf: string; readonly page: string; readonly rev: number; readonly resolutions: ReadonlyArray<Resolution> }) =>
-  send("POST", `${at(options.page)}/change-set/resolve`, { csrf: options.csrf, body: { rev: options.rev, resolutions: options.resolutions } }).pipe(
+/** A choice with the live value it was made against. The server resolves nothing once that moved again. */
+export interface Resolution extends Choice {
+  readonly now: unknown
+}
+
+/** Each choice with the live value `shown` beside it. */
+export const resolutions = (choices: ReadonlyArray<Choice>, shown: ReadonlyArray<Moved>): ReadonlyArray<Resolution> =>
+  choices.map((choice) => ({ ...choice, now: shown.find((moved) => moved.page === choice.page && moved.field === choice.field && moved.lang === choice.lang)?.now ?? null }))
+
+/** Resolves each Field of the editing set that moved on the live Site. It fails with Conflicted when one moved again since the person chose. */
+export const resolve = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen; readonly resolutions: ReadonlyArray<Resolution> }) =>
+  send("POST", `${at(options.page)}/change-set/resolve`, { csrf: options.csrf, body: { ...options.seen, resolutions: options.resolutions } }).pipe(
     Effect.flatMap(decode(ChangeSetBody)),
   )
 
@@ -707,8 +720,8 @@ export interface Schedule extends Schema.Schema.Type<typeof Schedule> {}
 export const scheduled = send("GET", "scheduled").pipe(Effect.flatMap(decode(Schedule)))
 
 /** Schedules the draft on the Site's wall clock. It fails with Conflicted when a Field changed since. */
-export const schedulePublish = (options: { readonly csrf: string; readonly page: string; readonly rev: number; readonly start: string | null; readonly end: string | null }) =>
-  send("POST", `${at(options.page)}/change-set/schedule`, { csrf: options.csrf, body: { rev: options.rev, start: options.start, end: options.end } }).pipe(
+export const schedulePublish = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen; readonly start: string | null; readonly end: string | null }) =>
+  send("POST", `${at(options.page)}/change-set/schedule`, { csrf: options.csrf, body: { ...options.seen, start: options.start, end: options.end } }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("approved") }))),
     Effect.asVoid,
   )

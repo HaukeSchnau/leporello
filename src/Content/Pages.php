@@ -51,9 +51,7 @@ final class Pages
             return [true, $this->pathOf($change->page)];
         }
         if ($change->field === '$page') {
-            $path = $this->pathOf($change->page);
-
-            return [true, $path === null ? null : Json::decode($this->read($path))];
+            return [true, $this->decoded($change->page)];
         }
         if ($change->lang !== null && $change->translates($sourceLanguage)) {
             return [true, $this->get($change->page)->translation($change->lang, $change->field)];
@@ -61,6 +59,14 @@ final class Pages
         $path = FieldPath::parse($change->field);
 
         return $path->read($this->get($change->page)->field($path->field));
+    }
+
+    /** A whole Page as its `page.json` decodes, or null when no Page has the ID. */
+    public function decoded(string $id): mixed
+    {
+        $path = $this->pathOf($id);
+
+        return $path === null ? null : Json::decode($this->read($path));
     }
 
     public function pathOf(string $id): ?string

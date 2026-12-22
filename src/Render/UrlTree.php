@@ -28,7 +28,7 @@ final readonly class UrlTree
     private const array RESERVED = ['content', 'storage', 'media', 'cache', 'pointers', 'releases', 'panel', 'mcp', 'assets', 'search'];
 
     /**
-     * @param array<string, array{Page, array<string, string>}> $pages by path in `content/`, in path order: the Page and its URL by language
+     * @param array<int|string, array{Page, array<string, string>}> $pages by path in `content/`, in path order: the Page and its URL by language
      * @param array<string, array{string, string}> $routes public URL => path in `content/` and language
      * @param list<string> $languages the source language first
      */
@@ -39,7 +39,7 @@ final readonly class UrlTree
         public string $origin,
     ) {}
 
-    /** @param ?array<string, Page> $pages by path in `content/`, in path order, in place of the Pages there now: a preview's */
+    /** @param ?array<int|string, Page> $pages by path in `content/`, in path order, in place of the Pages there now: a preview's */
     public static function of(SiteFiles $site, ?array $pages = null): self
     {
         $schema = $site->schema();
@@ -53,7 +53,7 @@ final readonly class UrlTree
             $withUrls[$tree] = [$page, $urls[$tree]];
             foreach ($page->status === 'draft' ? [] : $urls[$tree] as $lang => $url) {
                 // Of two Pages with one URL, the first in path order wins. Publish refuses a second one, and `check` reports it.
-                $routes[$url] ??= [$tree, $lang];
+                $routes[$url] ??= [(string) $tree, $lang];
             }
         }
 
@@ -147,7 +147,7 @@ final readonly class UrlTree
     /**
      * Every Page a URL may reach, drafts included, and its URL in each language it exists in.
      *
-     * @return array<string, array{Page, array<string, string>}> by path in `content/`, in path order
+     * @return array<int|string, array{Page, array<string, string>}> by path in `content/`, in path order
      */
     public function pages(): array
     {
@@ -174,7 +174,7 @@ final readonly class UrlTree
         $home = [];
         $menu = [];
         foreach ($this->pages as $tree => [$page, $urls]) {
-            if (!str_contains($tree, '/') && $page->status === 'listed' && isset($urls[$lang])) {
+            if (!str_contains((string) $tree, '/') && $page->status === 'listed' && isset($urls[$lang])) {
                 if ($tree === 'home') {
                     $home[] = [$page, $urls[$lang]];
                 } else {

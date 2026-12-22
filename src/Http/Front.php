@@ -6,6 +6,7 @@ namespace Leporello\Http;
 
 use Leporello\Changes\DueRun;
 use Leporello\Changes\Migrate;
+use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Doctor;
 use Leporello\Forms\Inbox;
@@ -75,11 +76,10 @@ final class Front
                 : [200, json_encode($answer, JSON_THROW_ON_ERROR), ['Content-Type' => 'application/json', 'Cache-Control' => 'no-store']];
         }
         $cache = HtmlCache::of($site);
-        $lock = SiteLock::of($site);
         $zone = $cache?->zoneLearnedFrom($apacheTime);
         if ($cache !== null && $zone !== null) {
             // Rare: once when the zone is first learned, and when the host's zone changes.
-            $lock->hold(static fn () => $cache->storeApacheZone($zone));
+            SiteLock::of($site)->hold(static fn () => $cache->storeApacheZone($zone));
         }
         if ($cache !== null && $path === Tick::PATH) {
             // Before the wake-up below, so a refused tick does nothing.
@@ -127,7 +127,7 @@ final class Front
 
             return (new Server($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
-        $page = static fn (Renderer $renderer, ?Outcome $outcome = null): array => self::page($path, $renderer, $cache, $lock, $outcome);
+        $page = static fn (Renderer $renderer, ?Outcome $outcome = null): array => self::page($site, $path, $renderer, $cache, $outcome);
         if ($previewCookie === '') {
             // A preview answers a post with 405 below, so only the live Site takes form posts, and only at a Page.
             $renderer = new Renderer($site);
@@ -157,7 +157,7 @@ final class Front
      * @param ?Outcome $outcome what became of this request's form post
      * @return array{int, string, array<string, string>}
      */
-    private static function page(string $path, Renderer $renderer, ?HtmlCache $cache, SiteLock $lock, ?Outcome $outcome = null): array
+    private static function page(SiteFiles $site, string $path, Renderer $renderer, ?HtmlCache $cache, ?Outcome $outcome = null): array
     {
         $query = self::server('QUERY_STRING');
         $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
@@ -175,8 +175,7 @@ final class Front
 
         if ($cache !== null && self::isAnonymousGet($query)) {
             // Under the lock, so a Publish cannot re-render this Page between our read and our store.
-            $rendered = $lock->hold(static function () use ($cache, $renderer, $path): ?Rendered {
-                $cache->refresh();
+            $rendered = Publish::of($site, $site->schema())->onceCaughtUp(static function () use ($cache, $renderer, $path): ?Rendered {
                 $dates = $renderer->dates();
                 $rendered = $renderer->render($path, $dates);
                 if ($rendered !== null) {
@@ -187,7 +186,7 @@ final class Front
             });
         } else {
             if ($cache?->isStale() === true) {
-                $lock->hold($cache->refresh(...));
+                Publish::of($site, $site->schema())->onceCaughtUp(static fn () => null);
             }
             $rendered = $renderer->render($path, outcome: $outcome);
         }

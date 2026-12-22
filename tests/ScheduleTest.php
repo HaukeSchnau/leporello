@@ -296,7 +296,7 @@ final class ScheduleTest extends TestCase
         self::assertSame(['editing', 2, "user:$this->annaId"], [$draft['status'], $draft['rev'], $draft['author']]);
         self::assertSame([], array_intersect_key($draft, ['publishAt' => 1, 'revertAt' => 1, 'approvedBy' => 1]));
         self::assertSame(409, $this->autosave(1, ['title' => 'Aus einem alten Tab'])['status'], 'A tab from before is stale.');
-        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/schedule', ['rev' => 2, 'start' => self::START, 'end' => null])['status']);
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/schedule', ['changeSet' => $id, 'rev' => 2, 'start' => self::START, 'end' => null])['status']);
 
         $admin = $this->anna;
         $ben = $this->createEditor($admin, self::BEN, self::BENS_PASSWORD);
