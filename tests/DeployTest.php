@@ -266,6 +266,39 @@ final class DeployTest extends TestCase
         self::assertStringContainsString('Ausgabe 1', $home['body']);
     }
 
+    public function testAFirstDeployWhoseHostDoesNotApplyTheRulesSaysThatTheRulesAreTheProblem(): void
+    {
+        // A host that never reads `.htaccess`, so only /index.php reaches the release.
+        $this->restartApacheWith("DirectoryIndex disabled\n<Directory $this->site>\nAllowOverride None\n</Directory>");
+
+        [$exitCode, $stdout] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertMatchesRegularExpression('/The health check got 40[34] .* The release does answer at \/index\.php, .*the host\'s rewrite rules are the problem/', self::error($stdout));
+    }
+
+    public function testADeployThatAnswersOnlyRequestsWithAQueryStringFailsItsHealthCheck(): void
+    {
+        // Such as rules that lose a visitor's request on the way through the HTML cache.
+        $this->restartApacheWith('<If "%{QUERY_STRING} == \'\' && %{REQUEST_URI} == \'/\'">' . "\nRequire all denied\n</If>");
+
+        [$exitCode, $stdout] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('The health check got 403', self::error($stdout));
+    }
+
+    public function testAFirstDeployOfASiteThatFailsOnTheHostDoesNotBlameTheRules(): void
+    {
+        $this->edit('site/layout.php', '<main>', '<main><?php if (!is_dir(dirname(__DIR__) . "/.git")) { throw new \RuntimeException("Nur auf dem Host"); } ?>');
+
+        [$exitCode, $stdout] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('The health check got 500', self::error($stdout));
+        self::assertStringNotContainsString('rewrite rules', self::error($stdout));
+    }
+
     public function testAReleaseTheHostRefusesStopsAtItsPreflight(): void
     {
         self::assertSame(0, $this->deploy()[0]);
@@ -840,10 +873,22 @@ final class DeployTest extends TestCase
         if ($httpd === false || !is_executable($httpd)) {
             self::markTestSkipped('Set LEPORELLO_TEST_HTTPD to an Apache httpd binary.');
         }
-        $fastCgi = $this->startFpm();
+        $fastCgi = $this->startHostFpm();
         $this->address = self::freeAddress();
         file_put_contents($this->serverRun() . '/httpd.conf', $this->httpdConf(dirname($httpd, 2), $this->serverRun(), $fastCgi));
         $this->spawn([$httpd, '-f', $this->serverRun() . '/httpd.conf', '-DFOREGROUND'], $this->serverRun() . '/server.out');
+        $this->awaitServer();
+    }
+
+    /** Restarts Apache with $directives at the end of its config. It is the last server the set-up started. */
+    private function restartApacheWith(string $directives): void
+    {
+        $apache = array_pop($this->servers);
+        self::assertNotNull($apache);
+        proc_terminate($apache);
+        proc_close($apache);
+        file_put_contents($this->serverRun() . '/httpd.conf', "$directives\n", FILE_APPEND);
+        $this->spawn([(string) getenv('LEPORELLO_TEST_HTTPD'), '-f', $this->serverRun() . '/httpd.conf', '-DFOREGROUND'], $this->serverRun() . '/server.out');
         $this->awaitServer();
     }
 

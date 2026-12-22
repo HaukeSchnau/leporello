@@ -13,9 +13,27 @@ use Leporello\Doctor;
  * HTML cache, and send every other request to PHP. Only a media file or a file of the search index
  * is served by its own name, and only under a name Leporello chose with an allowlisted extension,
  * so the web root is default-deny and nothing in `media/` or `search/` ever runs.
+ *
+ * Four things keep the rules working on shared hosts that map the domain to the webspace with
+ * rewrite rules of their own and run PHP through suexec:
+ *
+ * - They end with `[L]`, never `[END]`, which would stop the host's rules too, so the visitor would get a
+ *   404. After `[L]` the rules run again on the rewritten path, so some rules are for that second pass.
+ * - They never read `%{DOCUMENT_ROOT}`, which may name another folder there.
+ * - What PHP must know is set on the second pass, under names that start with `HTTP_`: suexec passes no
+ *   others, and it drops the `REDIRECT_` copies of what the first pass set.
+ * - A request reaches `index.php` in one rewrite. After a second one, PHP there takes the path in between
+ *   for the visitor's. So the first pass checks whether a cached file exists.
  */
 final readonly class Htaccess
 {
+    /**
+     * Apache's `%{TIME}` for PHP. No client can send it: a header reaches PHP under a name in capitals.
+     * Apache's own tables ignore case, though, and there the header `Leporello-Time` would replace the
+     * value, so the rule sets it only on a request without that header.
+     */
+    public const string TIME_VARIABLE = 'HTTP_leporello_time';
+
     /**
      * @param list<string> $hosts the host names the config allows
      * @param int|null $wakeUp the next wake-up as a Unix time, or null with nothing ahead
@@ -31,7 +49,7 @@ final readonly class Htaccess
     {
         $hosts = implode('|', array_map(static fn (string $host): string => str_replace('.', '\.', $host), $this->hosts));
         $cacheConditions = implode("\n", $this->cacheConditions());
-        $phpFlags = implode(',', ['END', ...$this->phpEnvironment()]);
+        $time = self::TIME_VARIABLE;
         $timeProbe = Doctor::TIME_PROBE_FILE;
         $timeProbePath = ltrim(Doctor::PROBES, '/') . 'time';
 
@@ -51,28 +69,43 @@ final readonly class Htaccess
             RewriteCond %{REQUEST_URI} !/$
             RewriteRule ^ - [R=404,L]
 
-            # A media file of the library, or one of the widths written beside an image, by the name it
-            # was stored under, while its record exists.
-            RewriteCond %{DOCUMENT_ROOT}/media/$1/media.json -f
+            # The second pass of a request the rules below sent to cache/. Only they set the variable, so
+            # no visitor reaches a file in cache/ by its own name.
+            RewriteCond %{ENV:REDIRECT_LEP_CACHE} =1
             RewriteCond %{REQUEST_FILENAME} -f
-            RewriteRule ^media/(md_[0-9A-HJKMNP-TV-Z]{26})/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\\.(?:jpg|png|webp|pdf)$ - [END]
+            RewriteRule ^cache/ - [L]
+
+            # A media file of the library, or one of the widths written beside an image, by the name it
+            # was stored under, while its record exists beside it.
+            RewriteCond %{REQUEST_FILENAME} -f
+            RewriteCond %{REQUEST_FILENAME} ^(.+/)[^/]+$
+            RewriteCond %1media.json -f
+            RewriteRule ^media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\\.(?:jpg|png|webp|pdf)$ - [L]
 
             # The search index: each language's manifest, and the gzip files of its versions.
             RewriteCond %{REQUEST_FILENAME} -f
-            RewriteRule ^search/[a-z]+(?:-[a-z]+)*/(?:manifest\\.json|[0-9a-f]{16}/(?:t/[0-9a-f]+|[mf]/[0-9]+)\\.gz)$ - [END]
+            RewriteRule ^search/[a-z]+(?:-[a-z]+)*/(?:manifest\\.json|[0-9a-f]{16}/(?:t/[0-9a-f]+|[mf]/[0-9]+)\\.gz)$ - [L]
 
             # The doctor check's %{TIME} probe. Its deadline has long passed, so a host that honours
             # %{TIME}, as the wake-up needs, hands the probe to PHP.
             RewriteCond %{TIME} <20000101000000
-            RewriteRule ^$timeProbePath$ $timeProbe [END]
+            RewriteRule ^$timeProbePath$ $timeProbe [L,E=LEP_CACHE:1]
 
-            # The HTML cache: anonymous, cookie-free GETs without a query string.
+            # The HTML cache: anonymous, cookie-free GETs without a query string, for a path a Page can
+            # have. The first rule names the file, the second serves it if it exists.
             $cacheConditions
-            RewriteCond %{DOCUMENT_ROOT}/cache%{REQUEST_URI}index.html -f
-            RewriteRule ^ cache%{REQUEST_URI}index.html [END]
+            RewriteRule ^(?:[a-z0-9-]+/)*$ cache/$0index.html [DPI,E=LEP_CACHE:1]
+            RewriteCond %{ENV:LEP_CACHE} =1
+            RewriteCond %{REQUEST_FILENAME} -f
+            RewriteRule ^cache/ - [L]
 
-            # Everything else goes to PHP, which answers only for Pages.
-            RewriteRule ^ index.php [$phpFlags]
+            # Everything else goes to PHP, which answers only for Pages. The second pass gives PHP the
+            # Authorization header, which it never sees otherwise, and what Apache's clock says.
+            # A client that sends a header of the clock's name gets no clock instead of its own.
+            RewriteCond %{HTTP:Leporello-Time} =""
+            RewriteRule ^index\\.php(?:/|$) - [E=$time:%{TIME}]
+            RewriteRule ^index\\.php(?:/|$) - [L,E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+            RewriteRule ^ index.php [L]
 
             AddType "text/html; charset=utf-8" .html
             AddType image/jpeg .jpg
@@ -109,18 +142,6 @@ final readonly class Htaccess
     public function writeTo(string $docroot, AtomicFiles $files): void
     {
         $files->replace("$docroot/.htaccess", $this->bytes());
-    }
-
-    /**
-     * Variables for PHP, as `E=` flags. Apache prefixes them with `REDIRECT_` after the rewrite.
-     *
-     * @return list<string>
-     */
-    private function phpEnvironment(): array
-    {
-        // PHP-FPM never sees the Authorization header otherwise, and PHP must know what Apache knew,
-        // including its clock, from which PHP learns Apache's zone.
-        return ['E=HTTP_AUTHORIZATION:%{HTTP:Authorization}', 'E=LEP_TIME:%{TIME}'];
     }
 
     /** @return list<string> the conditions every cache hit must meet */

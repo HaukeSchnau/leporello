@@ -17,6 +17,7 @@ final class DoctorTest extends TestCase
 {
     use SecondFactorLogin;
     use FirstAdmin;
+    use SiteConfig;
     use TestPdfs;
     use ApacheWebspace {
         startServer as private startApache;
@@ -25,7 +26,7 @@ final class DoctorTest extends TestCase
 
     private const string EMAIL = 'anna@backstube-moewe.test';
     private const string PASSWORD = 'Sauerteig seit 1987';
-    private const string CHECKS = 'php extensions memory webp flock link htaccessDeny time apacheZone authorization outboundHttps pdfText';
+    private const string CHECKS = 'php extensions memory webp flock link htaccessDeny cache time apacheZone authorization outboundHttps pdfText';
 
     /** @var resource|null the local HTTPS server */
     private $https = null;
@@ -48,6 +49,9 @@ final class DoctorTest extends TestCase
         self::assertSame(['ok' => true, 'zone' => 'UTC'], $doctor['checks']['apacheZone']);
         self::assertSame(['ok' => true, 'fallback' => []], $doctor['checks']['pdfText'], 'The fixture\'s PDF has its text.');
         self::assertContains('GET /_leporello/doctor/time 200 index.php', $this->accessLog(), 'PHP answered the probe whose deadline has passed.');
+        self::assertContains('GET /-doctor/ 200 cache/-doctor/index.html', $this->accessLog(), 'Apache answered the cache probe.');
+        self::assertDirectoryDoesNotExist("$this->site/cache/-doctor");
+        self::assertSame(404, $this->get('/-doctor/')['status'], 'The probe is gone after the run.');
 
         $kept = $this->request('GET', '/panel/api/doctor', $this->admin());
         self::assertSame(200, $kept['status'], $kept['body']);
@@ -98,6 +102,60 @@ final class DoctorTest extends TestCase
         self::assertContains('GET /_leporello/doctor/time 200 cache/.time-probe', $this->accessLog());
         self::assertTrue($doctor['checks']['flock']['ok']);
         self::assertSame('flock', $doctor['lock']);
+    }
+
+    public function testWhereTheServersAddressRefusesTheProbesTheyGoToTheSitesHostName(): void
+    {
+        // PHP gets an address nothing listens on, and the host name leads to the server.
+        $this->configure(['hosts' => [self::HOST, 'localhost']]);
+        $this->serve(directives: 'ProxyFCGISetEnvIf "true" SERVER_ADDR "127.0.0.9"');
+
+        $doctor = $this->runDoctor(['Host' => str_replace('127.0.0.1', 'localhost', $this->address)]);
+
+        foreach ($doctor['checks'] as $name => $check) {
+            self::assertTrue($check['ok'], "$name: " . json_encode($check));
+        }
+    }
+
+    public function testAServerThatCannotReachItselfLeavesWhatNeedsASecondRequestUnknown(): void
+    {
+        // Neither the address nor the name, which resolves nowhere, leads to the server.
+        $this->serve(directives: 'ProxyFCGISetEnvIf "true" SERVER_ADDR "127.0.0.9"');
+
+        $doctor = $this->runDoctor();
+
+        foreach (['flock', 'htaccessDeny', 'cache', 'time', 'authorization'] as $name) {
+            self::assertSame(['ok' => null, 'message' => 'Der Server hat sich unter seiner eigenen Adresse nicht erreicht, deshalb ist das unbekannt.'], $doctor['checks'][$name], $name);
+        }
+    }
+
+    public function testAHostThatNeverServesTheHtmlCacheIsReported(): void
+    {
+        // Something in front of the Site gives every request a cookie, so the cache's conditions never match.
+        $this->serve(directives: 'RequestHeader setifempty Cookie "lb=1" early');
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame([
+            'ok' => false,
+            'message' => 'Der Webserver liefert keine Seiten aus dem HTML-Cache. Jeder Aufruf läuft über PHP, deshalb laden die Seiten langsamer.',
+        ], $doctor['checks']['cache']);
+        self::assertTrue($doctor['checks']['time']['ok']);
+    }
+
+    public function testAHostThatDropsApachesClockIsReportedAndIsNotTakenForOneWithoutHtaccess(): void
+    {
+        $this->serve(directives: 'ProxyFCGISetEnvIf "true" "!HTTP_leporello_time"');
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame([
+            'ok' => false,
+            'zone' => 'UTC',
+            'message' => 'Der Webserver gibt seine Uhrzeit nicht an PHP weiter. Leporello nimmt deshalb an, dass er in der Zeitzone UTC läuft. Stimmt das nicht, gehen geplante Änderungen zu früh oder zu spät live.',
+        ], $doctor['checks']['apacheZone']);
+        self::assertTrue($doctor['checks']['time']['ok'], 'The deadline itself works.');
+        self::assertTrue($doctor['checks']['cache']['ok']);
     }
 
     public function testADroppedAuthorizationHeaderIsReportedWithTheXApiKeyFallback(): void
@@ -209,11 +267,12 @@ final class DoctorTest extends TestCase
     /**
      * Runs the doctor check as the admin.
      *
+     * @param array<string, string> $headers added to the request
      * @return array{report: array<mixed>, lock: mixed, checks: array<string, array<mixed>>} the report, its lock and its checks by name
      */
-    private function runDoctor(): array
+    private function runDoctor(array $headers = []): array
     {
-        $response = $this->request('POST', '/panel/api/doctor', $this->admin());
+        $response = $this->request('POST', '/panel/api/doctor', $headers + $this->admin());
         self::assertSame(200, $response['status'], $response['body'] . $this->serverLog());
         self::assertSame('no-store', $response['headers']['cache-control']);
         $report = self::decode($response['body']);

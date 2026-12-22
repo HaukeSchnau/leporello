@@ -13,6 +13,12 @@ use PHPUnit\Framework\Assert;
  *
  * `LEPORELLO_TEST_HTTPD` names the httpd binary, whose `modules/` sit next to its `bin/`. Without
  * it the test is skipped, and the Apache check fails on skips.
+ *
+ * With `LEPORELLO_TEST_HOST=suexec`, Apache stands in for a shared host that behaves in four ways a
+ * plain one does not: it maps the domain to the webspace with a rewrite rule of its own, which an
+ * `[END]` in `.htaccess` stops on the internal redirect, so the visitor gets a 404. `%{DOCUMENT_ROOT}`
+ * in rules is the server's own folder, not the webspace. PHP gets only the variables suexec lets
+ * through. And after two rewrites, PHP's `REQUEST_URI` is no longer what the visitor asked for. The Apache checks run every test against both hosts.
  */
 trait ApacheWebspace
 {
@@ -30,15 +36,36 @@ trait ApacheWebspace
         if ($httpd === false || !is_executable($httpd)) {
             Assert::markTestSkipped('Set LEPORELLO_TEST_HTTPD to an Apache httpd binary.');
         }
-        $fastCgi = $this->startFpm();
+        $fastCgi = $this->startHostFpm();
         $this->address = self::freeAddress();
         $run = $this->serverRun();
         file_put_contents("$run/httpd.conf", $this->httpdConf(dirname($httpd, 2), $run, $fastCgi));
         $this->startWebServer([$httpd, '-f', "$run/httpd.conf", '-DFOREGROUND'], $this->httpdEnvironment);
     }
 
+    /** PHP-FPM as the host runs it: behind suexec, PHP starts by dropping the variables suexec would. */
+    private function startHostFpm(): string
+    {
+        if (self::isSuexecHost()) {
+            $this->fpmSettings['auto_prepend_file'] = __DIR__ . '/fixtures/hosts/suexec-environment.php';
+        }
+
+        return $this->startFpm();
+    }
+
+    private static function isSuexecHost(): bool
+    {
+        return getenv('LEPORELLO_TEST_HOST') === 'suexec';
+    }
+
     private function httpdConf(string $root, string $run, string $fastCgi): string
     {
+        $documentRoot = "DocumentRoot $this->site";
+        if (self::isSuexecHost()) {
+            is_dir("$run/htdocs") || mkdir("$run/htdocs");
+            $documentRoot = "DocumentRoot $run/htdocs\nRewriteEngine On\nRewriteRule ^/(.*)$ $this->site/$1 [L]\n<Directory $run/htdocs>\nRequire all granted\n</Directory>";
+        }
+
         return <<<CONF
             ServerRoot $root
             ServerName localhost
@@ -60,7 +87,7 @@ trait ApacheWebspace
             CustomLog $run/access.log served
             TypesConfig /dev/null
             DirectoryIndex index.php
-            DocumentRoot $this->site
+            $documentRoot
             <Directory />
                 AllowOverride None
                 Require all denied

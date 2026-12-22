@@ -49,7 +49,7 @@ final readonly class Request
                 $headers[strtolower(str_replace('_', '-', $match[1]))] = $value;
             }
         }
-        // Apache with PHP-FPM drops this header. `.htaccess` passes it on, and Apache prefixes the copy after the rewrite.
+        // Apache drops this header. `.htaccess` passes it on, and Apache prefixes the copy where the host redirects to PHP once more.
         $redirected = $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? null;
         if (!isset($headers['authorization']) && is_string($redirected) && $redirected !== '') {
             $headers['authorization'] = $redirected;

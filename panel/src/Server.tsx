@@ -18,6 +18,7 @@ const checkLabels: Readonly<Record<string, string>> = {
   flock: "Dateisperre",
   link: "Sicheres Speichern",
   htaccessDeny: "Geschützte Ordner",
+  cache: "Schnelle Auslieferung",
   time: "Geplante Änderungen",
   apacheZone: "Zeitzone des Servers",
   authorization: "Zugang für Assistenten",

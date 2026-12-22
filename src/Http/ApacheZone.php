@@ -6,7 +6,7 @@ namespace Leporello\Http;
 
 /**
  * The zone of Apache's local time, which `%{TIME}` gives, so the wake-up is written on Apache's
- * wall clock. PHP learns it from `LEP_TIME` on every request Apache hands over, and HtmlCache keeps
+ * wall clock. PHP learns it from Htaccess::TIME_VARIABLE on every request Apache hands over, and HtmlCache keeps
  * it for the CLI and Exports, which have no Apache in front of them. UTC until learned.
  */
 final readonly class ApacheZone

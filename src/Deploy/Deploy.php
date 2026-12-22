@@ -29,7 +29,7 @@ use Leporello\Users\Accounts;
  *    same endpoint, if the preflight found a step.
  * 4. Health check: a request with a query string, so it reaches PHP past the HTML cache, must come
  *    from the new release by its `X-Leporello-Release`. It is the release's first PHP request,
- *    which clears the cache the release before rendered. When it fails, or the migration did, the
+ *    which clears the cache the release before rendered. Then `/` must answer without one, too. When it fails, or the migration did, the
  *    Deploy rolls back to the release before.
  * 5. Keep the newest 3 releases, and the live one, and the snapshots of those.
  *
@@ -96,7 +96,7 @@ final readonly class Deploy
         $status = $migrated === 200 ? $this->healthCheck($id) : 0;
         if ($migrated !== 200 || $status !== 200) {
             $error = is_array($migration) && is_string($migration['error'] ?? null) ? $migration['error'] : "it answered $migrated";
-            $failure = $migrated !== 200 ? "Release $id went live, but migrating the Content failed: $error." : "The health check got $status instead of a page from release $id.";
+            $failure = $migrated !== 200 ? "Release $id went live, but migrating the Content failed: $error." : "The health check got $status instead of a page from release $id." . $this->rulesHint($id);
             if ($live === null) {
                 throw new DeployError("$failure No release was live before, so none is now.");
             }
@@ -417,13 +417,35 @@ final readonly class Deploy
         for ($try = 1; $try <= self::HEALTH_TRIES; $try++) {
             [$status, $headers] = SiteRequest::send($this->site, 'GET', '/?release=' . rawurlencode($id));
             if ($status === 200 && ($headers['x-leporello-release'] ?? null) === $id) {
-                return 200;
+                // A visitor sends no query string, and the HTML cache's rules see only such a request.
+                [$status] = SiteRequest::send($this->site, 'GET', '/');
+                if ($status === 200) {
+                    return 200;
+                }
+            } elseif ($status === 200) {
+                $status = 409;
             }
-            $status = $status === 200 ? 409 : $status;
             usleep(500_000);
         }
 
         return $status;
+    }
+
+    /**
+     * What to add to a failed health check when the release answers at `/index.php` but the request for
+     * `/` never reached it: only the host's rewriting stands between the two.
+     */
+    private function rulesHint(string $id): string
+    {
+        $answers = function (string $path) use ($id): bool {
+            [, $headers] = SiteRequest::send($this->site, 'GET', "$path?release=" . rawurlencode($id));
+
+            return ($headers['x-leporello-release'] ?? null) === $id;
+        };
+
+        return !$answers('/') && $answers('/index.php')
+            ? ' The release does answer at /index.php, so the upload and PHP work, and the host\'s rewrite rules are the problem: a request for / does not reach index.php. Check that the host applies the rewrite rules in .htaccess.'
+            : '';
     }
 
     /**

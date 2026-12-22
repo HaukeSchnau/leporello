@@ -46,6 +46,25 @@ final class WakeUpZoneTest extends TestCase
         );
     }
 
+    public function testNoRequestHeaderTellsPhpAnotherApacheClock(): void
+    {
+        $learned = $this->read('cache/.zone');
+        self::assertSame('Europe/Berlin', self::decode($learned)['zone']);
+
+        // Apache's wall clock says 13:00 in Berlin. 12:00 would teach PHP that Apache runs in UTC.
+        foreach (['Leporello-Time', 'leporello-time', 'leporello_time', 'HTTP_leporello_time', 'Redirect-HTTP-leporello-time', 'LEP_TIME', 'Lep-Time'] as $name) {
+            self::assertSame(200, $this->get('/?forged', [$name => '20271219120000'])['status']);
+            self::assertSame($learned, $this->read('cache/.zone'), $name);
+        }
+
+        // Nor where PHP has learned nothing yet.
+        unlink("$this->site/cache/.zone");
+        $this->get('/?forged', ['Leporello-Time' => '20271219010000']);
+        self::assertStringNotContainsString('unmatchedOffset":-', (string) @file_get_contents("$this->site/cache/.zone"));
+        $this->get('/?visit');
+        self::assertSame($learned, $this->read('cache/.zone'));
+    }
+
     public function testInSpringTheDeadlineAfterTheClocksJumpGoesLiveOnTime(): void
     {
         // 2027-03-28 02:00 CET jumps to 03:00 CEST. The deadline is 03:00:05 CEST.

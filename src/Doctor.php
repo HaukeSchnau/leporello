@@ -17,7 +17,8 @@ use Leporello\Render\HtmlCache;
  * is the one whose limits and extensions count, and many shared hosts have no shell. Where a
  * capability is missing, the Site degrades instead of breaking, and the report says how.
  *
- * The probes that need a second request go to this server's own address under PROBES. They answer
+ * The probes that need a second request go to this server under PROBES: to the address it answered at,
+ * or to the Site's own host name where that address is missing or refuses the connection. They answer
  * only to the one-time key a run keeps in `storage/doctor/probe` while it lasts. The report is kept
  * in `storage/doctor/report.json`, and its `lock` is the mode of the Site lock.
  *
@@ -31,6 +32,9 @@ final readonly class Doctor
     /** The file `.htaccess` serves for the `%{TIME}` probe while the host ignores its long-past deadline. */
     public const string TIME_PROBE_FILE = 'cache/.time-probe';
 
+    /** The page the HTML cache probe asks for. No Page's slug starts with a hyphen. */
+    private const string CACHE_PROBE = '/-doctor/';
+
     /** The extensions Leporello needs. A preflight refuses a release where one is missing. */
     public const array EXTENSIONS = ['mbstring', 'json', 'zlib', 'ctype', 'tokenizer', 'zip'];
     private const int MEMORY_FLOOR_MB = 128;
@@ -39,10 +43,12 @@ final readonly class Doctor
     /** A probe key older than this opens nothing, even if a run died before deleting it. */
     private const int KEY_LIFETIME = 60;
 
+    private const string NO_HTACCESS = 'Vor PHP läuft keine .htaccess, etwa bei nginx. ';
+
     private const string UNREACHABLE = 'Der Server hat sich unter seiner eigenen Adresse nicht erreicht, deshalb ist das unbekannt.';
 
     /**
-     * @param string $server where this server answered, as a socket URL
+     * @param string $server where the probes go, as a socket URL
      * @param string $host the Host header this server answered to
      */
     private function __construct(
@@ -63,7 +69,7 @@ final readonly class Doctor
     {
         $files = new AtomicFiles($site->storage('tmp'));
         $keyFile = $site->storage('doctor') . '/probe';
-        $doctor = new self($site, bin2hex(random_bytes(16)), $request->server, $request->header('Host'));
+        $doctor = new self($site, bin2hex(random_bytes(16)), self::reachable($request->server, $request->header('Host')), $request->header('Host'));
         $files->replace($keyFile, $doctor->key);
         try {
             $checks = $doctor->checks();
@@ -103,10 +109,11 @@ final readonly class Doctor
      * What a probe answers, or null for a request without the running check's key. Answered before
      * anything takes the Site lock, which the check holds while it waits for the `flock` probe.
      *
-     * @param bool $throughHtaccess whether `.htaccess` handed the request to PHP
+     * @param bool $apacheTime whether Apache's `%{TIME}` arrived with the request
+     * @param bool $rewritten whether Apache rewrote the request before PHP got it, as `.htaccess` does
      * @return array<string, bool>|null
      */
-    public static function answerProbe(SiteFiles $site, string $path, Request $request, bool $throughHtaccess): ?array
+    public static function answerProbe(SiteFiles $site, string $path, Request $request, bool $apacheTime, bool $rewritten): ?array
     {
         $keyFile = $site->storagePath('doctor/probe');
         $key = @file_get_contents($keyFile);
@@ -117,7 +124,7 @@ final readonly class Doctor
 
         return match (substr($path, strlen(self::PROBES))) {
             'flock' => ['excluded' => SiteLock::flock("$site->content/.changes")->holdIfFree(static fn (): bool => true) === null],
-            'time' => ['apacheTime' => $throughHtaccess],
+            'time' => ['apacheTime' => $apacheTime, 'htaccess' => $apacheTime || $rewritten],
             'authorization' => ['authorization' => hash_equals("Bearer $key", $request->header('Authorization'))],
             default => null,
         };
@@ -126,7 +133,7 @@ final readonly class Doctor
     /** @return array<string, HostCheck> */
     private function checks(): array
     {
-        $time = $this->time();
+        [$time, $apacheTime] = $this->time();
 
         return [
             'php' => self::php(),
@@ -136,9 +143,9 @@ final readonly class Doctor
             'flock' => $this->flock(),
             'link' => $this->link(),
             'htaccessDeny' => $this->htaccessDeny(),
+            'cache' => $this->cache($apacheTime !== null),
             'time' => $time,
-            // A time probe that came back, from PHP or from the cache, went through `.htaccess`.
-            'apacheZone' => $this->apacheZone($time['ok'] !== null),
+            'apacheZone' => $this->apacheZone($apacheTime),
             'authorization' => $this->authorization(),
             'outboundHttps' => self::outboundHttps(),
             'pdfText' => $this->pdfText(),
@@ -261,9 +268,44 @@ final readonly class Doctor
     }
 
     /**
-     * Whether a cache rule whose deadline has passed hands the request to PHP, as the wake-up needs.
+     * Whether the web server answers a cached page itself. Where it doesn't, visitors still get every
+     * page, only slower, so nothing else would show it.
      *
      * @return HostCheck
+     */
+    private function cache(bool $throughHtaccess): array
+    {
+        if ($this->site->webspace === null) {
+            return self::unknown(self::NO_HTACCESS . 'Jede Seite kommt aus PHP.');
+        }
+        $folder = "{$this->site->webspace}/cache" . rtrim(self::CACHE_PROBE, '/');
+        $page = hash('sha256', $this->key);
+        // Under the Site lock, because clearing the cache deletes folders. Not during the request, whose PHP may take it.
+        $lock = SiteLock::of($this->site);
+        $lock->hold(static function () use ($folder, $page): void {
+            is_dir($folder) || mkdir($folder, 0777, true);
+            file_put_contents("$folder/index.html", $page);
+        });
+        try {
+            $response = $this->get(self::CACHE_PROBE);
+        } finally {
+            $lock->hold(static function () use ($folder): void {
+                @unlink("$folder/index.html");
+                @rmdir($folder);
+            });
+        }
+
+        return match (true) {
+            $response === null => self::unknown(self::UNREACHABLE),
+            !$throughHtaccess => self::unknown(self::NO_HTACCESS . 'Jede Seite kommt aus PHP.'),
+            default => self::check($response === [200, $page], [], 'Der Webserver liefert keine Seiten aus dem HTML-Cache. Jeder Aufruf läuft über PHP, deshalb laden die Seiten langsamer.'),
+        };
+    }
+
+    /**
+     * Whether a cache rule whose deadline has passed hands the request to PHP, as the wake-up needs.
+     *
+     * @return array{HostCheck, ?bool} the check, and whether Apache's clock reaches PHP: null without a `.htaccess` in front of PHP
      */
     private function time(): array
     {
@@ -272,26 +314,34 @@ final readonly class Doctor
         }
         $response = $this->get(self::PROBES . 'time', ['X-Leporello-Probe' => $this->key]);
         if ($response === null) {
-            return self::unknown(self::UNREACHABLE);
+            return [self::unknown(self::UNREACHABLE), null];
         }
         $answer = self::answer($response);
-        if ($answer !== null && ($answer['apacheTime'] ?? null) === false) {
-            return self::unknown('Vor PHP läuft keine .htaccess, etwa bei nginx. Geplante Änderungen gehen beim nächsten Aufruf über PHP live.');
+        if ($answer !== null && ($answer['htaccess'] ?? null) !== true) {
+            return [self::unknown(self::NO_HTACCESS . 'Geplante Änderungen gehen beim nächsten Aufruf über PHP live.'), null];
         }
+        $check = self::check($answer !== null, [], 'Der Webserver beachtet %{TIME} nicht und liefert Seiten nach ihrer Frist weiter aus dem Cache. Geplante Änderungen gehen erst beim nächsten Aufruf über PHP live, etwa durch einen Cron-Aufruf von /_leporello/tick.');
 
-        return self::check($answer !== null, [], 'Der Webserver beachtet %{TIME} nicht und liefert Seiten nach ihrer Frist weiter aus dem Cache. Geplante Änderungen gehen erst beim nächsten Aufruf über PHP live, etwa durch einen Cron-Aufruf von /_leporello/tick.');
+        // An answer from the cache went through `.htaccess` too, and says nothing against the clock.
+        return [$check, $answer === null || ($answer['apacheTime'] ?? null) === true];
     }
 
     /**
      * The zone PHP learned from Apache's `%{TIME}`, and whether it is the Site's zone or UTC.
      *
+     * @param ?bool $apacheTime whether Apache's clock reaches PHP, from time()
      * @return HostCheck
      */
-    private function apacheZone(bool $throughHtaccess): array
+    private function apacheZone(?bool $apacheTime): array
     {
         $zone = HtmlCache::of($this->site)?->apacheZone();
-        if (!$throughHtaccess || $zone === null) {
+        if ($apacheTime === null || $zone === null) {
             return self::unknown('Vor PHP läuft keine .htaccess, deshalb gibt es keine Zeitzone von Apache zu prüfen.');
+        }
+        if (!$apacheTime) {
+            $name = $zone->zone->getName();
+
+            return self::check(false, ['zone' => $name], "Der Webserver gibt seine Uhrzeit nicht an PHP weiter. Leporello nimmt deshalb an, dass er in der Zeitzone $name läuft. Stimmt das nicht, gehen geplante Änderungen zu früh oder zu spät live.");
         }
         $warning = $zone->warning($this->site->config()->zone);
         if ($warning === null) {
@@ -362,16 +412,48 @@ final readonly class Doctor
     }
 
     /**
-     * A GET to this server's own address. Over TLS the certificate is not checked: the address
-     * came from the server, and the request carries nothing but this run's key.
+     * Where the probes reach this server: $server, or the same port at the Site's host name. Some shared
+     * hosts tell PHP no address, and their loopback refuses the connection.
+     *
+     * @param string $host the Host header, which the front controller checked against the config
+     */
+    private static function reachable(string $server, string $host): string
+    {
+        $byName = (string) preg_replace('~//.*(?=:\d+\z)~', '//' . preg_replace('/:\d+\z/', '', $host), $server);
+        foreach ([$server, $byName] as $candidate) {
+            $socket = self::connect($candidate);
+            if ($socket !== false) {
+                fclose($socket);
+
+                return $candidate;
+            }
+        }
+
+        return $server;
+    }
+
+    /**
+     * Over TLS the certificate is not checked: the address came from the server or the config, and the
+     * requests carry nothing but this run's key.
+     *
+     * @return resource|false
+     */
+    private static function connect(string $server): mixed
+    {
+        $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+
+        return @stream_socket_client($server, $errorCode, $error, self::TIMEOUT, STREAM_CLIENT_CONNECT, $context);
+    }
+
+    /**
+     * A GET to this server.
      *
      * @param array<string, string> $headers
      * @return array{int, string}|null the status and body, or null without an answer
      */
     private function get(string $path, array $headers = []): ?array
     {
-        $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
-        $socket = @stream_socket_client($this->server, $errorCode, $error, self::TIMEOUT, STREAM_CLIENT_CONNECT, $context);
+        $socket = self::connect($this->server);
         if ($socket === false) {
             return null;
         }
