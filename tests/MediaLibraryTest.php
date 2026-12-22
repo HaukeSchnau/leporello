@@ -280,6 +280,8 @@ final class MediaLibraryTest extends TestCase
     {
         $schema = $this->release() . '/site/schema.php';
         file_put_contents($schema, str_replace("Image::make('bild', 'Bild')->required(),", "Image::make('bild', 'Bild')->required()->requireAlt(),", (string) file_get_contents($schema)));
+        // PHP's server keeps a compiled file for two seconds before it looks for a change.
+        $this->restartServer([]);
     }
 
     /** @param array<mixed> $version */
