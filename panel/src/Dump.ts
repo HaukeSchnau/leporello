@@ -15,6 +15,8 @@ const common = {
   label: Schema.String,
   help: Schema.optionalKey(Schema.String),
   required: Schema.optionalKey(Schema.Boolean),
+  /** Whether its value differs per language, so it holds Translations. */
+  translatable: Schema.optionalKey(Schema.Boolean),
 }
 
 const TextField = Schema.Struct({
@@ -89,6 +91,7 @@ export interface OtherField {
   readonly required?: boolean
   /** An image Field whose file must have alt text. */
   readonly requireAlt?: boolean
+  readonly translatable?: boolean
   /** Why the panel cannot edit a Field of a custom type the Site declares. */
   readonly refused?: string
 }
@@ -102,6 +105,7 @@ export interface CustomField {
   readonly label: string
   readonly help?: string
   readonly required?: boolean
+  readonly translatable?: boolean
   readonly type: "custom"
   /** The custom type's name. */
   readonly of: string
@@ -121,6 +125,7 @@ const otherCommon = {
   help: Schema.optionalKey(Schema.String),
   required: Schema.optionalKey(Schema.Boolean),
   requireAlt: Schema.optionalKey(Schema.Boolean),
+  translatable: Schema.optionalKey(Schema.Boolean),
 }
 
 const OtherField = Schema.Struct({ ...otherCommon, type: Schema.String }).pipe(

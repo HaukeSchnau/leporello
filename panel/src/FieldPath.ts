@@ -54,6 +54,14 @@ export const read = (value: unknown, path: string): unknown => {
   return fields === undefined ? null : read(fields[field(step.rest)], step.rest)
 }
 
+/** Whether the value of `path`'s Field holds every Section and list item `path` goes through. */
+export const has = (value: unknown, path: string): boolean => {
+  const step = descend(path)
+  if (step === undefined) return true
+  const item = items(value).find((candidate) => candidate.id === step.id)
+  return item !== undefined && has(item.fields[field(step.rest)], step.rest)
+}
+
 /** The value of `path`'s Field with `next` at `path`. */
 export const write = (value: unknown, path: string, next: unknown): unknown => {
   const step = descend(path)
@@ -92,6 +100,29 @@ export const newEmbed = (name: string, embed: Dump.Embed): EmbedNode => ({
 export const changeItems = (value: unknown, change: (items: ReadonlyArray<Item>) => ReadonlyArray<Item>): ReadonlyArray<Item> | null => {
   const next = change(items(value))
   return next.length === 0 ? null : next
+}
+
+/** A path in another language, such as `en:inhalt/se_…/titel`. */
+export interface Translation {
+  /** The Draft key of the whole Translation, which is the path itself but for one inside an Embed. */
+  readonly key: string
+  readonly lang: string
+  /** The path of the Field it translates. */
+  readonly field: string
+  /** The path inside the Translation's own value: rich text is translated whole, so its Embeds are its own. */
+  readonly inner: string
+}
+
+/** What the first segment of a path inside a Translation's value is called. */
+export const VALUE = "value"
+
+/** `path` as a path in another language, or undefined for any other. A slug in another language is none: it names the Page. */
+export const translation = (path: string): Translation | undefined => {
+  const colon = path.indexOf(":")
+  if (colon === -1 || path.endsWith(":$slug") || path.startsWith("md_")) return undefined
+  const embed = path.indexOf("/em_")
+  const key = embed === -1 ? path : path.slice(0, embed)
+  return { key, lang: path.slice(0, colon), field: key.slice(colon + 1), inner: embed === -1 ? VALUE : `${VALUE}${path.slice(embed)}` }
 }
 
 export * as FieldPath from "./FieldPath.ts"

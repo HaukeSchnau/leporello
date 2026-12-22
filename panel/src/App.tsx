@@ -6,7 +6,7 @@ import type { Api } from "./Api.ts"
 import { ChangePassword } from "./ChangePassword.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
-import { Dump } from "./Dump.ts"
+import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
@@ -21,6 +21,7 @@ import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
+import { labelAt, LanguageSwitch, PageOpen } from "./Uebersetzung.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { Welcome } from "./Welcome.tsx"
 
@@ -148,6 +149,7 @@ function Shell(props: {
                     </small>
                   )}
                 </a>
+                <PageOpen page={summary} indent={depth * 14} />
               </li>
             ))}
             <li>
@@ -252,6 +254,7 @@ function Workspace(props: {
   const anchored = narrow && selected !== null
   return (
     <div className="ws" data-outline={hasSections ? "" : undefined}>
+      <LanguageSwitch editing={props.editing} />
       {hasSections && <Abschnitte editing={props.editing} controller={props.controller} />}
       {!anchored && <div className="ws-card">{card}</div>}
       <Seite
@@ -320,7 +323,7 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
 /** A Field's label in the Formular, with its language when it is a Translation. */
 const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $slug: "Adresse", $file: "Fassung", $media: "Datei" }
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
-  page !== undefined ? `Datei ${page}` : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? Dump.fieldAt(editing.fields, field)?.label ?? field}${lang === undefined ? "" : ` (${lang})`}`
+  page !== undefined ? `Datei ${page}` : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? labelAt(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
 
 /** A value as a conflict shows it: a Variant or Tone by its label. */
 const conflictValue = (editing: Editor.Editing, field: string, value: unknown) => choiceAt(editing, field)?.shown(value) ?? value

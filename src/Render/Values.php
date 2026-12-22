@@ -42,6 +42,12 @@ final readonly class Values
         return $this->page->id;
     }
 
+    /** The language being rendered. */
+    public function lang(): string
+    {
+        return $this->translation ?? $this->schema->sourceLanguage();
+    }
+
     /**
      * What a template reads the Page through: an instance of its Template's typed class.
      *
@@ -54,8 +60,7 @@ final readonly class Values
             $this,
             (object) $this->page->fields(),
             self::fields($this->entry('templates', $this->page->template) ?? []),
-            $this->language(),
-            $urls[$this->language()] ?? null,
+            $urls[$this->lang()] ?? null,
             new Hreflang(array_map(static fn (string $url) => $origin . $url, $urls)),
         );
     }
@@ -78,7 +83,7 @@ final readonly class Values
 
         return match (true) {
             in_array($type, ['text', 'tel', 'email', 'time'], true) && ($value === null || is_string($value)) => new Text($id, $path, $value, $this->tags),
-            $type === 'date' && ($value === null || (is_string($value) && preg_match(Date::STORED, $value) === 1)) => new Date($id, $path, $value, $this->language(), $this->tags),
+            $type === 'date' && ($value === null || (is_string($value) && preg_match(Date::STORED, $value) === 1)) => new Date($id, $path, $value, $this->lang(), $this->tags),
             $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($id, $path, $value, $this, $this->tags),
             $type === 'link' && ($value === null || is_string($value)) => new Url($id, $path, $this->links->href($value)),
             $type === 'image' && ($value === null || is_string($value)) => is_string($value)
@@ -102,15 +107,9 @@ final readonly class Values
         if ($problems !== []) {
             throw new ContentError("{$this->page->id} $path: " . implode('; ', $problems) . '.');
         }
-        $lang = $this->language();
+        $lang = $this->lang();
 
         return new (TemplateClasses::custom($type))($this->page->id, $path, $value, static fn (): string => $fieldType->text($value, $lang), $this->tags);
-    }
-
-    /** The language being rendered. */
-    private function language(): string
-    {
-        return $this->translation ?? $this->schema->sourceLanguage();
     }
 
     /** @param class-string<\BackedEnum> $enum */
@@ -187,7 +186,7 @@ final readonly class Values
             throw new \LogicException("The $kind entry $type places no form.");
         }
 
-        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id));
+        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id), $this->lang());
     }
 
     /**

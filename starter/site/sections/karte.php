@@ -8,7 +8,7 @@
 <li class="karte-sorte">
 <span class="karte-name" data-field="<?= $sorte->name->field ?>"><?= $sorte->name ?></span>
 <?php if ($sorte->preis !== null): ?>
-<span class="karte-preis"><?= number_format($sorte->preis, 2, ',', '.') ?> €</span>
+<span class="karte-preis"><?= $section->lang() === 'de' ? number_format($sorte->preis, 2, ',', '.') . ' €' : '€' . number_format($sorte->preis, 2) ?></span>
 <?php endif ?>
 <?php if ($sorte->info->raw() !== ''): ?>
 <span class="karte-info" data-field="<?= $sorte->info->field ?>"><?= $sorte->info ?></span>

@@ -46,18 +46,18 @@ final readonly class Renderer
     }
 
     /**
-     * $page in the source language as the panel previews it, whether or not it is live yet. Each
-     * Section's `<section>` names its path in `data-section`, and each element that shows a Field's
-     * value names that Field in `data-leporello-field` (FieldTags).
+     * $page as the panel previews it, whether or not it is live yet, in the source language or in
+     * $translation. Each Section's `<section>` names its path in `data-section`, and each element that
+     * shows a Field's value names that Field in `data-leporello-field` (FieldTags).
      */
-    public function preview(Page $page): string
+    public function preview(Page $page, ?string $translation = null): string
     {
         $tree = $this->tree();
         $schema = $this->site->schema();
 
         $tags = new FieldTags();
 
-        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), $tags)->html);
+        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), $tags)->html);
     }
 
     /**

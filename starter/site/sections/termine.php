@@ -16,13 +16,13 @@ $termine = $section->anzahl > 0 ? array_slice($termine, 0, (int) $section->anzah
 <ul class="termine-liste">
 <?php foreach ($termine as $termin): ?>
 <li class="termine-eintrag">
-<p class="termine-wann"><time datetime="<?= $termin->start->raw() ?>"><?= $termin->start ?></time><?php if ($termin->ende->raw() !== ''): ?> bis <time datetime="<?= $termin->ende->raw() ?>"><?= $termin->ende ?></time><?php endif ?></p>
+<p class="termine-wann"><time datetime="<?= $termin->start->raw() ?>"><?= $termin->start ?></time><?php if ($termin->ende->raw() !== ''): ?> <?= $section->lang() === 'de' ? 'bis' : 'to' ?> <time datetime="<?= $termin->ende->raw() ?>"><?= $termin->ende ?></time><?php endif ?></p>
 <h3><a href="<?= $termin->url() ?>"><?= $termin->title ?></a></h3>
 <?php if ($termin->kurztext->raw() !== ''): ?>
 <p><?= $termin->kurztext ?></p>
 <?php endif ?>
 <?php if ($termin->ausgebucht): ?>
-<p class="termine-voll">ausgebucht</p>
+<p class="termine-voll"><?= $section->lang() === 'de' ? 'ausgebucht' : 'fully booked' ?></p>
 <?php endif ?>
 </li>
 <?php endforeach ?>

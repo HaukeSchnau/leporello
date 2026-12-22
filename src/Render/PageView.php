@@ -9,18 +9,11 @@ abstract readonly class PageView extends View
 {
     /**
      * @param array<string, array<mixed>> $fields
-     * @param string $lang the language being rendered
-     * @param ?string $url the Page's URL in that language, or null for one no URL serves, such as a new Page in the panel's preview
+     * @param ?string $url the Page's URL in the language being rendered, or null for one no URL serves, such as a new Page in the panel's preview
      */
-    final public function __construct(Values $values, \stdClass $stored, array $fields, private string $lang, private ?string $url, private Hreflang $hreflang)
+    final public function __construct(Values $values, \stdClass $stored, array $fields, private ?string $url, private Hreflang $hreflang)
     {
         parent::__construct($values, '', $stored, $fields);
-    }
-
-    /** The language being rendered, for `<html lang>`. */
-    public function lang(): string
-    {
-        return $this->lang;
     }
 
     /** Where the Page is, for a link to it from a list. */

@@ -9,6 +9,7 @@ use Leporello\Content\Ids;
 use Leporello\Json;
 use Leporello\Mail\Mailer;
 use Leporello\Mail\Message;
+use Leporello\Render\Renderer;
 use Leporello\Schema\Form;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
@@ -88,7 +89,8 @@ final readonly class Inbox
         if ($now - $shownAt < self::MIN_SECONDS) {
             return new Outcome($instance, Status::TooFast, $values);
         }
-        $errors = self::errors($entry['fields'], $values, $form->problems($values, $schema));
+        $lang = Renderer::language($path, $schema->sourceLanguage(), $schema->translationLanguages());
+        $errors = self::errors($entry['fields'], $values, $form->problems($values, $schema), $lang);
         if ($errors !== []) {
             return new Outcome($instance, Status::Invalid, $values, $errors);
         }
@@ -186,15 +188,16 @@ final readonly class Inbox
     }
 
     /**
-     * What the visitor must fix, by Field name, in their words.
+     * What the visitor must fix, by Field name, in the language of the Page they sent it from.
      *
      * @param list<array<string, mixed>> $fields
      * @param array<string, string|bool|null> $values
      * @param list<array{field: string, message: string}> $problems
      * @return array<string, string>
      */
-    private static function errors(array $fields, array $values, array $problems): array
+    private static function errors(array $fields, array $values, array $problems, string $lang): array
     {
+        $say = static fn (string $german, string $english): string => $lang === 'de' ? $german : $english;
         $wrong = array_flip(array_column($problems, 'field'));
         $errors = [];
         foreach ($fields as $field) {
@@ -203,12 +206,12 @@ final readonly class Inbox
             $max = is_int($field['maxLength'] ?? null) ? $field['maxLength'] : self::MAX_CHARACTERS;
             $error = match (true) {
                 !isset($wrong[$name]) && !(is_string($value) && mb_strlen($value) > $max) => null,
-                $value === null => $field['type'] === 'toggle' ? 'Bitte bestätigen.' : 'Bitte ausfüllen.',
-                is_string($value) && mb_strlen($value) > $max => "Bitte höchstens $max Zeichen.",
-                $field['type'] === 'email' => 'Bitte eine E-Mail-Adresse angeben, etwa name@beispiel.de.',
-                $field['type'] === 'tel' => 'Bitte eine Telefonnummer angeben: Ziffern, Leerzeichen und + ( ) / -.',
-                $field['type'] === 'select' => 'Bitte eine der Möglichkeiten wählen.',
-                default => 'Bitte in einer Zeile.',
+                $value === null => $field['type'] === 'toggle' ? $say('Bitte bestätigen.', 'Please confirm this.') : $say('Bitte ausfüllen.', 'Please fill this in.'),
+                is_string($value) && mb_strlen($value) > $max => $say("Bitte höchstens $max Zeichen.", "Please use at most $max characters."),
+                $field['type'] === 'email' => $say('Bitte eine E-Mail-Adresse angeben, etwa name@beispiel.de.', 'Please enter an email address, such as name@example.com.'),
+                $field['type'] === 'tel' => $say('Bitte eine Telefonnummer angeben: Ziffern, Leerzeichen und + ( ) / -.', 'Please enter a phone number: digits, spaces and + ( ) / -.'),
+                $field['type'] === 'select' => $say('Bitte eine der Möglichkeiten wählen.', 'Please choose one of the options.'),
+                default => $say('Bitte in einer Zeile.', 'Please keep this on one line.'),
             };
             if ($error !== null) {
                 $errors[$name] = $error;

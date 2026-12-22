@@ -111,12 +111,6 @@ export const changes = (field: string, before: unknown, after: unknown, equal: (
 /** Whether `path` names something inside the sections Field `field`, rather than the Field itself. */
 export const isInside = (field: string, path: string): boolean => path.startsWith(`${field}/`)
 
-/** Whether `path` names a whole Section of the sections Field `field`. */
-export const isWhole = (field: string, path: string): boolean => {
-  const rest = path.slice(field.length + 1)
-  return isInside(field, path) && rest !== ORDER && !rest.includes("/")
-}
-
 // Publish's order (FieldPath::rank): whole Sections, then what is inside them, then the order.
 const rank = (path: ReadonlyArray<string>) => (path[0] === ORDER ? 3 : path.length === 1 ? 1 : 2)
 

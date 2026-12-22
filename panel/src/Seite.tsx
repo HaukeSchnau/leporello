@@ -33,6 +33,7 @@ export function Seite(props: {
   const saving = useAtomValue(Editor.savingAtom)
   const selected = useAtomValue(Editor.selectedAtom)
   const field = useAtomValue(Editor.selectedFieldAtom)
+  const lang = useAtomValue(Editor.languageAtom)
   const frame = useRef<HTMLIFrameElement>(null)
   const card = useRef<HTMLDivElement>(null)
   // The frame's document once it is parsed. A click must select before images finish loading.
@@ -41,7 +42,8 @@ export function Seite(props: {
   const [session, setSession] = useState<Session | null>(null)
   // The render the canvas took over last, with the Embeds it shows in the edited text. Marks and measures are set again after each.
   const [render, setRender] = useState({ embeds: NO_EMBEDS })
-  const [src] = useState(() => `/panel/api/pages/${page}/preview`)
+  // Another language is another document. A save never changes this URL, so it never reloads the frame.
+  const src = Api.previewUrl(page, lang)
   const host = useRef<HTMLElement | null>(null)
   // What a click on the page selected last: the person is looking at it, so nothing scrolls to it.
   const clicked = useRef<string | null | undefined>(undefined)
@@ -71,7 +73,7 @@ export function Seite(props: {
     if (document === null) return
     const ask = ++asked.current
     stale.current = false
-    const result = await Effect.runPromise(Effect.result(Api.preview(page)))
+    const result = await Effect.runPromise(Effect.result(Api.preview(page, lang)))
     if (ask !== asked.current || Result.isFailure(result) || result.success === null) return
     if (registry.get(Editor.savingAtom) === "saving") {
       stale.current = true
@@ -83,7 +85,7 @@ export function Seite(props: {
     const path = active?.getAttribute(Canvas.FIELD)
     const now = path === null || path === undefined ? undefined : Canvas.fieldElements(rendered, path)[0]
     setRender({ embeds: now === undefined ? NO_EMBEDS : Canvas.embedsIn(now) })
-  }, [document, page, registry])
+  }, [document, page, lang, registry])
 
   const seen = useRef(saves)
   useEffect(() => {
@@ -104,6 +106,11 @@ export function Seite(props: {
     [controller, refresh],
   )
   const done = useCallback(() => setSession(null), [])
+  // A render still on its way is of the language the person just left.
+  useEffect(() => {
+    asked.current++
+    setSession(null)
+  }, [lang])
 
   // The document: fit the frame to the page, so the panel scrolls one page, and take clicks and the undo keys.
   useEffect(() => {
@@ -124,6 +131,18 @@ export function Seite(props: {
       summary?.parentElement?.setAttribute("open", "")
       const open = registry.get(Editor.openAtom)
       const definitionOf = (path: string) => (open.kind !== "editing" || Draft.deletes(open.draft) ? undefined : Editor.fieldOf(open, path))
+      if (lang !== null) {
+        // In another language the page shows Translations, and German where there is none. Its texts are
+        // edited in the card alone, so a click never edits the German by mistake.
+        const states = open.kind === "editing" ? (open.translations[lang] ?? {}) : {}
+        let shown = Canvas.fieldAt(event.target)
+        while (shown !== null && !Object.hasOwn(states, shown.path)) shown = Canvas.fieldAt(shown.element.parentElement)
+        const section = Canvas.sectionAt(event.target)
+        clicked.current = section
+        if (shown === null) controller.select(section)
+        else controller.goTo(Draft.key(shown.path, lang))
+        return
+      }
       let hit = Canvas.fieldAt(event.target)
       let definition = hit === null ? undefined : definitionOf(hit.path)
       // What an Embed shows besides texts, such as an image, belongs to the rich text around it.
@@ -154,7 +173,7 @@ export function Seite(props: {
       document.removeEventListener("click", onClick, { capture: true })
       document.removeEventListener("keydown", controller.onHistoryKey, { capture: true })
     }
-  }, [document, controller, registry])
+  }, [document, controller, registry, lang])
 
   // The text on the page closes when the person goes on elsewhere in the panel, or selects something else.
   useEffect(() => {

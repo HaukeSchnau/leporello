@@ -20,7 +20,7 @@
 <?php endif ?>
 </div>
 <div class="kontakt-formular">
-<h3>Schreib uns</h3>
+<h3><?= $section->lang() === 'de' ? 'Schreib uns' : 'Write to us' ?></h3>
 <?= $section->form ?>
 </div>
 </div>

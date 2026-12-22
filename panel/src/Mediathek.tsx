@@ -1,18 +1,16 @@
-import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
+import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { useContext, useEffect, useId, useState } from "react"
 import type { Api } from "./Api.ts"
-import { Draft } from "./Draft.ts"
-import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldEditor } from "./Formular.tsx"
+import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
+import { TranslationInput } from "./Uebersetzung.tsx"
 
 // The media library: every file with the Pages that use it, and one file opened in the Editor like a
 // Page, so its metadata, a new version and its deletion are an editing Change set that autosave,
 // Schritt zurück, Publish and Rückgängig treat as they treat a Page's.
-
-const LANGUAGES: Readonly<Record<string, string>> = { de: "Deutsch", en: "Englisch", fr: "Französisch", nl: "Niederländisch", da: "Dänisch", pl: "Polnisch" }
 
 const isPdf = (type: string) => type === "application/pdf"
 
@@ -129,9 +127,9 @@ export function MediaWorkspace({ editing, controller }: { readonly editing: Edit
               </fieldset>
               {editing.languages.map((lang) => (
                 <fieldset className="lang-set" key={lang}>
-                  <legend className="card-t">{LANGUAGES[lang] ?? lang}</legend>
+                  <legend className="card-t">{Language.name(lang)}</legend>
                   {editing.fields.map((field) => (
-                    <TranslationInput key={field.name} field={field} lang={lang} controller={controller} />
+                    <TranslationInput key={field.name} field={field} path={field.name} lang={lang} controller={controller} />
                   ))}
                 </fieldset>
               ))}
@@ -262,46 +260,5 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
         </div>
       )}
     </section>
-  )
-}
-
-/**
- * A metadata Field in a language the Site translates into. Its value is a Translation, `{value}` as
- * the panel sends it; the server gives it the `source` it is made from. Emptied, it is removed.
- */
-function TranslationInput(props: { readonly field: Dump.Field; readonly lang: string; readonly controller: Editor.Controller }) {
-  const id = useId()
-  const key = Draft.key(props.field.name, props.lang)
-  const [value, setValue] = useAtom(Editor.valueAtom(key))
-  const problem = useAtomValue(Editor.problemAtom(key))
-  const text = Predicate.hasProperty(value, "value") && Predicate.isString(value.value) ? value.value : ""
-  const multiline = props.field.type === "text" && props.field.multiline === true
-  const input = {
-    id,
-    className: problem === undefined ? "in" : "in bad",
-    "aria-invalid": problem !== undefined,
-    "aria-describedby": `${id}-about`,
-    value: text,
-    onBlur: props.controller.settle,
-    onChange: (event: { readonly currentTarget: { readonly value: string } }) => {
-      const next = event.currentTarget.value
-      setValue(next === "" ? null : { value: next })
-      props.controller.schedule()
-    },
-  }
-  return (
-    <div className="fld">
-      <label className="fld-l" htmlFor={id}>
-        {props.field.label} ({LANGUAGES[props.lang] ?? props.lang})
-      </label>
-      {multiline ? <textarea rows={3} {...input} /> : <input type="text" {...input} />}
-      <div className="fld-about" id={`${id}-about`}>
-        {problem !== undefined && (
-          <span className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {problem}
-          </span>
-        )}
-      </div>
-    </div>
   )
 }

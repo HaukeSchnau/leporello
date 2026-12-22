@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Sections } from "./Sections.ts"
+import { SectionOpen } from "./Uebersetzung.tsx"
 
 /**
  * The Abschnitte Surface: the outline rail. It lists the Page and each Section of its sections
@@ -31,6 +32,7 @@ const sectionLabel = (position: number) => `Abschnitt ${position}`
 function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly showLabel: boolean }) {
   const { field, controller } = props
   const sections = Sections.of(useAtomValue(Editor.valueAtom(field.name)))
+  const lang = useAtomValue(Editor.languageAtom)
   const ids = sections.map((section) => section.id)
   const position = (id: UniqueIdentifier) => ids.indexOf(String(id)) + 1
   const sensors = useSensors(
@@ -79,7 +81,7 @@ function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Ed
           </ol>
         </SortableContext>
       </DndContext>
-      <Kit field={field} kit={props.editing.kit} onAdd={add} />
+      {lang === null && <Kit field={field} kit={props.editing.kit} onAdd={add} />}
     </div>
   )
 }
@@ -94,6 +96,8 @@ function Row(props: {
   const { section, controller } = props
   const path = `${props.field}/${section.id}`
   const selected = useAtomValue(Editor.selectedAtom) === path
+  // The Sections are the same in every language, so they are added, moved and removed in German.
+  const lang = useAtomValue(Editor.languageAtom)
   const sortable = useSortable({ id: section.id })
   const type = props.editing.kit[section.type]
   const name = type?.label ?? section.type
@@ -105,7 +109,7 @@ function Row(props: {
       className={sortable.isDragging ? "ol-row dragging" : "ol-row"}
       style={{ transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }}
     >
-      <button className="handle" type="button" aria-label={`${label} verschieben`} {...sortable.attributes} {...sortable.listeners}>
+      <button className="handle" type="button" hidden={lang !== null} aria-label={`${label} verschieben`} {...sortable.attributes} {...sortable.listeners}>
         <svg viewBox="0 0 10 16" aria-hidden="true">
           <path d="M3 3h.01M7 3h.01M3 8h.01M7 8h.01M3 13h.01M7 13h.01" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
         </svg>
@@ -121,9 +125,10 @@ function Row(props: {
         <span className="ol-t">
           {name}
           {variant !== undefined && <small>{variant}</small>}
+          {lang !== null && <SectionOpen editing={props.editing} lang={lang} path={path} />}
         </span>
       </button>
-      <span className="ol-acts">
+      <span className="ol-acts" hidden={lang !== null}>
         <button
           className="ol-act"
           type="button"

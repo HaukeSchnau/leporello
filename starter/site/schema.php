@@ -198,7 +198,8 @@ return Site::make()
                 Email::make('email', 'E-Mail')->required()->help('Dorthin geht unsere Antwort.'),
                 Tel::make('telefon', 'Telefon'),
                 Text::make('nachricht', 'Nachricht')->required()->multiline()->maxLength(2000),
-            ),
+            )
+            ->translate('en', labels: ['name' => 'Name', 'email' => 'Email', 'telefon' => 'Phone', 'nachricht' => 'Message'], help: ['email' => 'We reply to this address.']),
     )
     ->templates(
         Template::make('home', 'Startseite')->fields(

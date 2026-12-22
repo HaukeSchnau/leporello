@@ -4,11 +4,10 @@ import { useContext, useEffect, useId } from "react"
 import type { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
+import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
 import { ParentSelect } from "./NewPage.tsx"
 import { PageTree } from "./PageTree.ts"
-
-const LANGUAGES: Readonly<Record<string, string>> = { en: "Englisch", fr: "Französisch", nl: "Niederländisch", da: "Dänisch", pl: "Polnisch" }
 
 /**
  * The open Page itself rather than its Fields: where it sits, its address in each language, and
@@ -148,18 +147,17 @@ function Place(props: { readonly editing: Editor.Editing; readonly controller: E
 }
 
 /** The Page's slug in a language the Site translates into. Empty, the URL takes the German slug. */
-function ForeignSlug(props: { readonly lang: string; readonly controller: Editor.Controller }) {
+export function ForeignSlug(props: { readonly lang: string; readonly controller: Editor.Controller }) {
   const id = useId()
   const key = Draft.key("$slug", props.lang)
   const [value, setValue] = useAtom(Editor.valueAtom(key))
   const [path] = useAtom(Editor.valueAtom("$path"))
   const problem = useAtomValue(Editor.problemAtom(key))
   const text = Predicate.hasProperty(value, "value") && Predicate.isString(value.value) ? value.value : ""
-  const language = LANGUAGES[props.lang] ?? props.lang
   return (
     <div className="fld">
       <label className="fld-l" htmlFor={id}>
-        Adresse auf {language}
+        Adresse auf {Language.name(props.lang)}
       </label>
       <span className="addr">
         <span className="addr-pre">/{props.lang}/…/</span>

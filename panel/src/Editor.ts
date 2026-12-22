@@ -56,6 +56,8 @@ export interface Editing {
   /** A "Rückgängig" that conflicted, which waits for the editor to resolve it. */
   readonly revert: Api.Revert | null
   readonly outcome: Outcome | null
+  /** What is translated on the Page and what is not, as the server last answered. Empty for a media file. */
+  readonly translations: Api.TranslationStates
   /** The open media file as the library shows it, or null for a Page. */
   readonly media: Api.MediaDetail | null
 }
@@ -79,6 +81,10 @@ export const noticeAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 export const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 /** The Field the person works on, by its path. The card and the page canvas share it. */
 export const fieldAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** The language the person works in on every Surface: one the Site translates into, or null for German. */
+export const languageAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** The path of the Field to put the cursor in once it shows, such as one picked from the list of what to translate. */
+export const focusAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 /** Counts the autosaves the server took, so the page preview renders the set again after each. */
 export const savesAtom = Atom.make(0).pipe(Atom.keepAlive)
 
@@ -94,13 +100,32 @@ const updateEditing = (open: Open, page: string, f: (editing: Editing) => Editin
   return current?.page === page ? f(current) : open
 }
 
+/** The value of a Translation, stored as `{value, source}`, or null when there is none. */
+const translatedValue = (stored: unknown): unknown => (Predicate.hasProperty(stored, "value") ? stored.value : null)
+
+/** The value at a path; in another language, the Translation's own value, without its source. */
 const valueAt = (open: Editing, path: string) => {
+  const translation = FieldPath.translation(path)
+  if (translation !== undefined) return FieldPath.read(translatedValue(open.draft.values[translation.key]), translation.inner)
   const field = FieldPath.field(path)
   return FieldPath.read(field in open.draft.values ? open.draft.values[field] : open.content[field], path)
 }
 
+/**
+ * Writes a Translation's value. Without a source, the server takes it as made from the German it is
+ * saved with. Back at the live value it is the live Translation again, with the German that was made from.
+ */
+const writeTranslation = (draft: Draft, path: string, { key, inner }: FieldPath.Translation, value: unknown) => {
+  const held = Draft.withKeys(draft, { [key]: null })
+  const before = held.before[key]
+  const next = FieldPath.write(translatedValue(held.values[key]), inner, value)
+  return Draft.edit(held, key, next === null ? null : Draft.equal(next, translatedValue(before)) ? before : { value: next }, path)
+}
+
 /** Writes a Field's value at `path`: in a list item, the list's value changes. */
 const writeAt = (draft: Draft, path: string, value: unknown) => {
+  const translation = FieldPath.translation(path)
+  if (translation !== undefined) return writeTranslation(draft, path, translation, value)
   const field = FieldPath.field(path)
   return Draft.edit(draft, field, FieldPath.write(draft.values[field], path, value), path)
 }
@@ -136,8 +161,8 @@ const refusalAt = (open: Editing, path: string, value: unknown) => {
 }
 
 // The draft keys for the record itself rather than one of its Fields: `$path`, `$page`, `$media`, `$file`,
-// a value in another language, and a change on a media file a Page's set holds besides.
-const isPageKey = (key: string) => key.startsWith("$") || key.includes(":") || key.startsWith("md_")
+// a slug in another language, and a change on a media file a Page's set holds besides.
+const isPageKey = (key: string) => key.startsWith("$") || key.endsWith(":$slug") || key.startsWith("md_")
 
 /** What is wrong with a `$path` or a slug before the server sees it. */
 const pageKeyProblem = (key: string, value: unknown) => {
@@ -147,9 +172,24 @@ const pageKeyProblem = (key: string, value: unknown) => {
   return undefined
 }
 
+/** Whether autosave may send a Translation's value. No Translation is always fine, and one whose Section or list item is gone goes with it. */
+const isValidTranslation = (open: Editing, { key, field }: FieldPath.Translation, value: unknown) => {
+  if (value === null || !FieldPath.has(open.draft.values[FieldPath.field(field)], field)) return true
+  const definition = fieldOf(open, key)
+  return (
+    (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(open, definition), value) === undefined) &&
+    Object.keys(open.refused).every((path) => {
+      const refused = FieldPath.translation(path)
+      return refused?.key !== key || refusalAt(open, path, FieldPath.read(value, refused.inner)) === undefined
+    })
+  )
+}
+
 /** Whether autosave may send a Field's value: its schema accepts it, and the server refused none of it. */
 const isValid = (open: Editing, field: string, value: unknown) => {
   if (isPageKey(field)) return pageKeyProblem(field, value) === undefined && refusalAt(open, field, value) === undefined
+  const translation = FieldPath.translation(field)
+  if (translation !== undefined) return isValidTranslation(open, translation, translatedValue(value))
   const definition = Dump.fieldAt(open.fields, field)
   return (
     (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(open, definition), value) === undefined) &&
@@ -158,7 +198,15 @@ const isValid = (open: Editing, field: string, value: unknown) => {
 }
 
 /** The Field a path names on the open record, or undefined when the draft holds none there. */
-export const fieldOf = (open: Editing, path: string) => Dump.fieldAt(open.fields, path, { value: valueAt(open, FieldPath.field(path)), embeds: open.embeds, kit: open.kit })
+export const fieldOf = (open: Editing, path: string): Dump.Field | undefined => {
+  const translation = FieldPath.translation(path)
+  const at = translation?.field ?? path
+  const field = Dump.fieldAt(open.fields, at, { value: valueAt(open, FieldPath.field(at)), embeds: open.embeds, kit: open.kit })
+  // An Embed inside a Translation is the Translation's own.
+  return field === undefined || translation === undefined || translation.inner === FieldPath.VALUE
+    ? field
+    : Dump.fieldAt([{ ...field, name: FieldPath.VALUE }], translation.inner, { value: valueAt(open, translation.key), embeds: open.embeds })
+}
 
 /** A server problem with a part of a custom value, which the server names at the start of its message. */
 const refusedPart = (field: Dump.CustomField, refusal: Refusal | undefined): ValueShape.Problem | undefined => {
@@ -178,6 +226,8 @@ const problemOf = (open: Editing, path: string, value: unknown) => {
   const refused = field.type === "custom" && refusedPart(field, refusal) !== undefined ? undefined : refusal?.message
   // An image the Formular picks has no schema here; the server's word on it still shows.
   if (!Dump.isEditable(field)) return refused
+  // Emptying a Translation removes it, also of a required Field.
+  if (value === null && FieldPath.translation(path)?.inner === FieldPath.VALUE) return refused
   const { schema } = ownSchemaOf(open, field)
   const own = schema === undefined ? undefined : Dump.problem(schema, value)
   return own ?? refused
@@ -226,6 +276,14 @@ export const selectedFieldAtom = Atom.make((get) => {
   const path = get(fieldAtom)
   return open !== undefined && path !== null && sectionOf(open, path) === get(selectedAtom) && fieldOf(open, path) !== undefined ? path : null
 })
+
+/** The state of the Translation at a path in another language, or undefined when its German is empty and so is it. */
+export const translationStateAtom = Atom.family((path: string) =>
+  Atom.make((get) => {
+    const translation = FieldPath.translation(path)
+    return translation === undefined ? undefined : editing(get(openAtom))?.translations[translation.lang]?.[translation.field]
+  }),
+)
 
 export const countAtom = Atom.make((get) => {
   const open = editing(get(openAtom))
@@ -284,6 +342,12 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
     problems.flatMap((problem) => {
       const key =
         problem.page !== undefined ? Draft.otherKey(problem.page, problem.field) : problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
+      const translation = FieldPath.translation(key)
+      if (translation !== undefined) {
+        const sent = request.changes.find((change) => Draft.keyOf(change) === translation.key)
+        const value = FieldPath.read(translatedValue(sent?.after), translation.inner)
+        return sent === undefined ? [] : [[key, { value, message: Api.problemText(problem), problem }]]
+      }
       const path = problem.lang === undefined && problem.page === undefined ? problem.field : key
       const sent = request.changes.find((change) => Draft.keyOf(change) === key)
       // A stack goes out path by path, so the value sent at a path inside it is the draft's there.
@@ -378,8 +442,11 @@ export const make = (options: {
   }
 
   /** Shows the record as loaded, with what an earlier session could not save brought back. */
-  const opened = (loaded: Omit<Editing, "draft">, draft: Draft, notice: string | null) => {
-    const lost = Object.fromEntries(Object.entries(readBackup(loaded.page)).filter(([key, value]) => key in draft.before && !Draft.equal(draft.values[key], value)))
+  const opened = (loaded: Omit<Editing, "draft">, live: Draft, notice: string | null) => {
+    const backup = readBackup(loaded.page)
+    // A Translation the live Page and the set lack has no key yet.
+    const draft = Draft.withKeys(live, Object.fromEntries(Object.keys(backup).flatMap((key) => (FieldPath.translation(key) === undefined ? [] : [[key, null]]))))
+    const lost = Object.fromEntries(Object.entries(backup).filter(([key, value]) => key in draft.before && !Draft.equal(draft.values[key], value)))
     const restored = Object.keys(lost).length > 0
     registry.set(openAtom, { ...loaded, draft: restored ? Draft.restored(draft, lost) : draft })
     registry.set(savingAtom, "saved")
@@ -415,6 +482,7 @@ export const make = (options: {
         days: changeSet?.days ?? null,
         revert: detail.revert,
         outcome: null,
+        translations: {},
         media: detail,
       },
       Draft.make({ keys, live, changeSet }),
@@ -430,24 +498,29 @@ export const make = (options: {
     if (page.startsWith("md_")) return openMedia(page, notice)
     const result = await run(Api.page(page))
     if (Result.isFailure(result)) return failedToLoad(page, result.failure)
-    const { path, page: content, changeSet, revert } = result.success
+    const { path, page: content, changeSet, translations, revert } = result.success
     const created = result.success.created === true
     const fields = options.dump.templates[content.template]?.fields ?? []
     const languages = options.dump.languages.filter((lang) => lang !== options.dump.sourceLanguage)
     const slugs = Object.fromEntries(languages.map((lang) => [Draft.key("$slug", lang), content.translations?.[lang]?.$slug ?? null]))
     // A new Page is not live: its place and its Fields all change from nothing, and it cannot be deleted, only discarded.
     // The files the set deletes with the Page are keys of their own, as the set holds them.
+    const english = Object.entries(content.translations ?? {}).flatMap(([lang, byPath]) =>
+      Object.entries(byPath).flatMap(([field, translation]) => (field === "$slug" ? [] : [[Draft.key(field, lang), translation] as const])),
+    )
+    // The set may hold Translations the live Page lacks.
+    const held = (changeSet?.changes ?? []).filter((change) => change.lang !== undefined && change.page === undefined).map(Draft.keyOf)
     const others = (changeSet?.changes ?? []).filter((change) => change.page !== undefined)
     const live = {
       ...content.fields,
       ...slugs,
+      ...(created ? {} : Object.fromEntries(english)),
       $path: created ? null : path,
       ...(created ? {} : { $page: content }),
       ...Object.fromEntries(others.map((change) => [Draft.keyOf(change), change.before])),
     }
-    const keys = [...fields.filter(isDrafted).map((field) => field.name), ...Object.keys(slugs), "$path", ...(created ? [] : ["$page"]), ...others.map(Draft.keyOf)]
+    const keys = [...fields.filter(isDrafted).map((field) => field.name), ...new Set([...Object.keys(slugs), ...english.map(([key]) => key), ...held]), "$path", ...(created ? [] : ["$page"]), ...others.map(Draft.keyOf)]
     const stacks = fields.filter((field) => field.type === "sections").map((field) => field.name)
-    const translations = Object.entries(content.translations ?? {}).flatMap(([lang, byPath]) => Object.keys(byPath).map((field) => ({ field, lang })))
     opened(
       {
         kind: "editing",
@@ -465,9 +538,10 @@ export const make = (options: {
         days: changeSet?.days ?? null,
         revert,
         outcome: null,
+        translations,
         media: null,
       },
-      Draft.make({ keys, live, changeSet, stacks, translations }),
+      Draft.make({ keys, live, changeSet, stacks }),
       notice,
     )
   }
@@ -479,7 +553,7 @@ export const make = (options: {
   }
 
   /** Applies a saved set the server answered, unless a newer answer was applied already. */
-  const apply = (page: string, number: number, changeSet: Api.ChangeSet | null, sent?: Draft.Request) => {
+  const apply = (page: string, number: number, { changeSet, translations }: Api.Saved, sent?: Draft.Request) => {
     if (number < applied) return
     applied = number
     registry.update(savesAtom, (saves) => saves + 1)
@@ -489,6 +563,7 @@ export const make = (options: {
         draft: Draft.saved(editing.draft, changeSet, sent),
         moved: changeSet?.moved ?? [],
         days: changeSet?.days ?? null,
+        translations: translations ?? {},
       })),
     )
   }
@@ -591,8 +666,9 @@ export const make = (options: {
       if (result.failure._tag === "Api.Unauthorized") unauthorized()
       return target.moved
     }
-    const moved = result.success?.moved ?? []
-    registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, days: result.success?.days ?? editing.days })))
+    const { changeSet, translations } = result.success
+    const moved = changeSet?.moved ?? []
+    registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, days: changeSet?.days ?? editing.days, translations: translations ?? {} })))
     return moved
   }
 
@@ -649,12 +725,14 @@ export const make = (options: {
         return Draft.holds(target.draft, key) && moved !== undefined ? [{ key, keep: resolution.keep, now: moved.now }] : []
       })
       applied = ++sent
+      const { changeSet, translations } = result.success
       return registry.update(openAtom, (now) =>
         updateEditing(now, target.page, (editing) => ({
           ...editing,
-          draft: Draft.saved(Draft.resolved(editing.draft, rebased), result.success),
-          moved: result.success?.moved ?? [],
-          days: result.success?.days ?? null,
+          draft: Draft.saved(Draft.resolved(editing.draft, rebased), changeSet),
+          moved: changeSet?.moved ?? [],
+          days: changeSet?.days ?? null,
+          translations: translations ?? {},
         })),
       )
     }
@@ -760,6 +838,22 @@ export const make = (options: {
     if (open === undefined) return
     registry.set(selectionAtom, sectionOf(open, path))
     registry.set(fieldAtom, path)
+  }
+
+  /** Says a stale Translation still fits: it counts as made from the German it is saved with, as one undo step. */
+  const confirmTranslation = (path: string) => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), path, { value: translatedValue(draft.values[path]) }))))
+    void flush()
+  }
+
+  /** Shows the Field a path in another language names, and puts the cursor in it. */
+  const goTo = (path: string) => {
+    const translation = FieldPath.translation(path)
+    if (translation === undefined) return
+    const [stack, section] = translation.field.split("/")
+    registry.set(languageAtom, translation.lang)
+    registry.set(selectionAtom, section?.startsWith("se_") === true ? `${stack}/${section}` : null)
+    registry.set(focusAtom, path)
   }
 
   const undo = () => {
@@ -934,6 +1028,8 @@ export const make = (options: {
     changeSections,
     select,
     selectField,
+    confirmTranslation,
+    goTo,
     undo,
     redo,
     onHistoryKey,

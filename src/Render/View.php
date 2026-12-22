@@ -29,6 +29,12 @@ abstract readonly class View
         return $this->read($name);
     }
 
+    /** The language being rendered, for `<html lang>` and for the words a template says itself. */
+    public function lang(): string
+    {
+        return $this->values->lang();
+    }
+
     protected function declares(string $name): bool
     {
         return isset($this->fields[$name]);

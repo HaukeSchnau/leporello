@@ -1,4 +1,5 @@
 import * as Predicate from "effect/Predicate"
+import { FieldPath } from "./FieldPath.ts"
 import { Sections } from "./Sections.ts"
 
 // The editor's draft of one record, a Page or a media file: the values in the Formular, what each was
@@ -7,13 +8,16 @@ import { Sections } from "./Sections.ts"
 //
 // The draft holds one value per key. A key is a top-level Field, `$path` for the Page's place in the
 // URL tree, `$page` for the whole Page or `$media` for the whole file (null deletes it), `$file` for a
-// file's version, `<lang>:<field>` for a value in another language, such as `en:$slug` for the
-// English slug, or `<md_ ID>/<field>` for a change on a media file the Page's set changes too, such
+// file's version, `<lang>:<path>` for a Translation, such as `en:inhalt/se_…/titel`, or for a slug in
+// another language (`en:$slug`), or `<md_ ID>/<field>` for a change on a media file the Page's set changes too, such
 // as `md_…/$media` for deleting a file only that Page used.
 //
 // A sections Field is a stack: the draft holds its Sections as one value, as it holds a list, while
 // the Change set holds it path by path (Sections.ts). The draft composes those paths into the value
 // when the server answers and takes them apart again for each autosave.
+//
+// A Translation belongs to the Section and the list item its path goes through. While the draft holds
+// them not, the Translation counts as removed, whatever its key says, so it goes and comes back with them.
 
 /** A Field change as the API sends it: `before` is the live value when the Field entered the set. */
 export interface Change {
@@ -54,14 +58,6 @@ export interface Draft {
   readonly kept: ReadonlyArray<Change>
   /** The keys that are sections Fields, each with its live value, which the set's paths compose onto. */
   readonly stacks: Values
-  /** The Translations the live Page holds, which go with a Section the draft removes. */
-  readonly translations: ReadonlyArray<Address>
-}
-
-/** Where a Translation sits: a Field path in another language. */
-export interface Address {
-  readonly field: string
-  readonly lang: string
 }
 
 export interface Request {
@@ -99,11 +95,10 @@ export const make = (options: {
   readonly changeSet: ChangeSet | null
   /** The keys among `keys` that are sections Fields. */
   readonly stacks?: ReadonlyArray<string>
-  readonly translations?: ReadonlyArray<Address>
 }): Draft => {
   const before = Object.fromEntries(options.keys.map((key) => [key, options.live[key] ?? null]))
   const stacks = Object.fromEntries((options.stacks ?? []).map((key) => [key, options.live[key] ?? null]))
-  const draft = { before, values: before, steps: [], undone: [], typing: null, rev: 0, saved: {}, kept: [], stacks, translations: options.translations ?? [] }
+  const draft = { before, values: before, steps: [], undone: [], typing: null, rev: 0, saved: {}, kept: [], stacks }
   return synced(draft, options.changeSet, true)
 }
 
@@ -121,6 +116,14 @@ export const saved = (draft: Draft, changeSet: ChangeSet | null, sent?: Request)
   return normalised.length === 0 ? next : { ...next, values: { ...next.values, ...Object.fromEntries(normalised) } }
 }
 
+/** The value at a key once each Translation goes along with the Section or list item around it, given what each key holds. */
+const following =
+  (value: (key: string) => unknown) =>
+  (key: string): unknown => {
+    const translation = FieldPath.translation(key)
+    return translation !== undefined && !FieldPath.has(value(FieldPath.field(translation.field)), translation.field) ? null : value(key)
+  }
+
 const synced = (draft: Draft, changeSet: ChangeSet | null, adopt: boolean): Draft => {
   const changes = changeSet?.changes ?? []
   const held = changes.filter((change) => keyOf(change) in draft.before)
@@ -134,6 +137,9 @@ const synced = (draft: Draft, changeSet: ChangeSet | null, adopt: boolean): Draf
     ...Object.fromEntries(held.map((change) => [keyOf(change), change.after])),
     ...Object.fromEntries(stacks.flatMap(({ stack, after }) => (after === undefined ? [] : [[stack, after]]))),
   }
+  // A Translation the set removes only because its Section or list item goes keeps its live value here, so it is back when they are.
+  const adopted: Values = { ...draft.values, ...saved }
+  const along = held.filter((change) => change.after === null && FieldPath.translation(keyOf(change)) !== undefined && following((key) => (key === keyOf(change) ? change.before : adopted[key]))(keyOf(change)) === null)
   return {
     ...draft,
     before: {
@@ -141,7 +147,7 @@ const synced = (draft: Draft, changeSet: ChangeSet | null, adopt: boolean): Draf
       ...Object.fromEntries(held.map((change) => [keyOf(change), change.before])),
       ...Object.fromEntries(stacks.map(({ stack, before }) => [stack, before])),
     },
-    values: adopt ? { ...draft.values, ...saved } : draft.values,
+    values: adopt ? { ...adopted, ...Object.fromEntries(along.map((change) => [keyOf(change), change.before])) } : draft.values,
     rev: changeSet?.rev ?? 0,
     saved,
     kept: changes.filter((change) => !(keyOf(change) in draft.before) && stackOf(draft, change) === undefined),
@@ -258,8 +264,10 @@ export const valueAt = (draft: Draft, field: string, lang?: string, page?: strin
 }
 
 /** The values the server doesn't hold yet: each key whose value differs from what it last saved. */
-export const unsaved = (draft: Draft): Values =>
-  Object.fromEntries(Object.entries(draft.values).filter(([key, value]) => !equal(value, key in draft.saved ? draft.saved[key] : draft.before[key])))
+export const unsaved = (draft: Draft): Values => {
+  const at = following((key) => draft.values[key])
+  return Object.fromEntries(Object.entries(draft.values).filter(([key]) => !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key])))
+}
 
 /** The draft with values an earlier session could not save, as one undo step. */
 export const restored = (draft: Draft, values: Values): Draft => {
@@ -290,7 +298,7 @@ export interface Sent {
 
 /**
  * The changes the set holds when each key has `value(key)`: a key back at its `before` drops out, a
- * stack is taken apart path by path, and a Section that goes takes its Translations along.
+ * stack is taken apart path by path, and a Section or list item that goes takes its Translations along.
  */
 const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draft.values[key]): ReadonlyArray<Sent> => {
   // A deleted record changes no Field: only its `$page` and `$path`, or `$media`, go out, and the files deleted with a Page.
@@ -298,17 +306,13 @@ const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draf
     return Object.keys(draft.before)
       .filter((key) => (key === "$page" || key === "$path" || key === "$media" || isOther(key)) && !equal(value(key), draft.before[key]))
       .map((key) => ({ ...target(key), after: value(key) }))
-  const plain = Object.keys(draft.before)
-    .filter((key) => !(key in draft.stacks) && !equal(value(key), draft.before[key]))
-    .map((key) => ({ ...target(key), after: value(key) }))
+  const at = following(value)
+  const changed = Object.keys(draft.before)
+    .filter((key) => !(key in draft.stacks) && !equal(at(key), draft.before[key]))
+    .map((key) => ({ ...target(key), after: at(key) }))
   const paths = Object.keys(draft.stacks).flatMap((stack) => Sections.changes(stack, draft.before[stack], value(stack), equal))
-  const gone = paths.filter((change) => change.after === null && Object.keys(draft.stacks).some((stack) => Sections.isWhole(stack, change.field))).map((change) => change.field)
-  const inGone = (field: string) => gone.some((section) => field.startsWith(`${section}/`))
-  const orphaned = draft.translations.filter((address) => inGone(address.field)).map((address) => ({ ...address, after: null }))
-  // The set's removals of Translations inside a Section are the draft's own doing: they follow the Section, whether it goes or stays.
-  const isInStack = (change: Change) => change.lang !== undefined && Object.keys(draft.stacks).some((stack) => Sections.isInside(stack, change.field))
-  const kept = draft.kept.filter((change) => !isInStack(change) || (!inGone(change.field) && change.after !== null))
-  return [...plain, ...paths, ...orphaned, ...kept.map(({ page, field, lang, after }) => ({ page, field, lang, after }))]
+  const isPlain = (change: Sent) => change.lang === undefined
+  return [...changed.filter(isPlain), ...paths, ...changed.filter((change) => !isPlain(change)), ...draft.kept.map(({ page, field, lang, after }) => ({ page, field, lang, after }))]
 }
 
 /** The number of Field changes. */
