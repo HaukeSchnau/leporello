@@ -224,7 +224,7 @@ function Shell(props: {
           <a className="ri ri-pw" href="#/passwort" aria-current={password ? "page" : undefined}>
             Passwort ändern
           </a>
-          <button className="ri ri-out" type="button" onClick={() => void Panel.logOut(registry, props.session.csrf)}>
+          <button className="ri ri-out" type="button" onClick={() => void controller.end().then(() => Panel.logOut(registry, props.session.csrf))}>
             Abmelden
           </button>
         </nav>
@@ -313,6 +313,8 @@ function Workspace(props: {
   )
 }
 
+const SAVING = { saving: "Wird gespeichert …", failed: "Nicht gespeichert, neuer Versuch gleich", incomplete: "Noch nicht alles gespeichert", saved: "Gespeichert" } as const
+
 const plural = (n: number) => `${n} ${n === 1 ? "Änderung" : "Änderungen"}`
 
 function Status({ controller, title, page }: { readonly controller: Editor.Controller; readonly title: string | null; readonly page: Api.PageSummary | undefined }) {
@@ -321,7 +323,7 @@ function Status({ controller, title, page }: { readonly controller: Editor.Contr
   const moved = useAtomValue(Editor.movedAtom)
   const revert = useAtomValue(Editor.revertAtom)
   const days = useAtomValue(Editor.daysAtom)
-  const saving = useAtomValue(Editor.savingAtom)
+  const saving = useAtomValue(Editor.statusAtom)
   const canUndo = useAtomValue(Editor.canUndoAtom)
   const hasProblems = useAtomValue(Editor.hasProblemsAtom)
   const pageChange = useAtomValue(Editor.pageChangeAtom)
@@ -339,7 +341,7 @@ function Status({ controller, title, page }: { readonly controller: Editor.Contr
     if (scheduled) return ["clean", "Kein Entwurf, Änderung geplant"]
     return ["clean", "Alles ist veröffentlicht"]
   })()
-  const saved = saving === "saving" ? "Wird gespeichert …" : saving === "failed" ? "Nicht gespeichert, neuer Versuch gleich" : hasProblems ? "Noch nicht alles gespeichert" : "Gespeichert"
+  const saved = SAVING[saving]
   // Undo before Publish steps back through the draft; after it, "Rückgängig" takes the Publish back.
   const published = count === 0 && outcome?.kind === "published" && revert === null ? outcome : null
 

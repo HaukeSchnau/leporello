@@ -136,3 +136,30 @@ for (const width of [1440, 390]) {
     })
   })
 }
+
+test("a new Page that is made slowly takes nobody away from the Page they opened since", async ({ page, site }) => {
+  await logIn(page, site)
+  const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  await page.route("**/panel/api/pages", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    asked.resolve()
+    await held.promise
+    await route.continue()
+  })
+  await page.getByRole("link", { name: "+ Neue Seite" }).click()
+  await page.getByRole("textbox", { name: "Titel" }).fill("Osterbacken")
+  await page.getByRole("button", { name: "Anlegen" }).click()
+  await asked.promise
+  const rail = page.getByRole("navigation", { name: "Seiten" })
+  await rail.getByRole("link", { name: "Kontakt" }).click()
+  const titel = page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
+  await expect(titel).toHaveValue("Kontakt")
+  await titel.fill("Schreib uns")
+  held.resolve()
+
+  // The rail has the new Page as soon as the panel would have opened it.
+  await expect(rail.getByRole("link", { name: "Osterbacken" })).toBeVisible()
+  await expect(titel).toHaveValue("Schreib uns")
+  await expect(rail.getByRole("link", { name: "Kontakt" })).toHaveAttribute("aria-current", "page")
+  await expect(page).toHaveURL(/#\/seiten\/pg_01JFQ9K0NTAKT0000000000000$/)
+})

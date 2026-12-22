@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -31,6 +31,31 @@ const changeSet = (page: Page) =>
 for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } })
+
+    test("a slow answer for the Page opened before leaves the Page opened now alone", async ({ page, site }) => {
+      await logIn(page, site)
+      const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+      await page.route(`**/panel/api/pages/${KURS}`, async (route) => {
+        asked.resolve()
+        await held.promise
+        await route.continue()
+      })
+      const rail = page.getByRole("navigation", { name: "Seiten" })
+      await rail.getByRole("link", { name: "Brotbackkurs" }).click()
+      await asked.promise
+      await page.getByRole("link", { name: "Leporello" }).click()
+      await rail.getByRole("link", { name: "Kontakt" }).click()
+      await expect(titel(page)).toHaveValue("Kontakt")
+      const answered = page.waitForResponse((response) => response.url().endsWith(`/panel/api/pages/${KURS}`))
+      held.resolve()
+      await (await answered).finished()
+
+      await titel(page).fill("Schreib uns")
+      const saving = page.waitForRequest((request) => request.method() === "PUT")
+      await titel(page).blur()
+      expect((await saving).url()).toContain(`/pages/${KONTAKT}/`)
+      await expect(page.getByRole("banner")).toContainText("Kontakt")
+    })
 
     test("a client changes a text Field, reloads, keeps the edit and publishes it to the live page", async ({ page, site }) => {
       // The page's timers stand still, so the autosave's pause never ends: only the closing tab can save the edit.

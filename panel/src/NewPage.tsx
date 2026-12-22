@@ -6,6 +6,7 @@ import { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Route } from "./Route.ts"
 
 /** Where a problem shows: at the Template, the title, the address, or above the buttons. */
 type Place = "template" | "title" | "path" | "form"
@@ -26,6 +27,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
   const [typed, setTyped] = useState<string | null>(null)
   const [problems, setProblems] = useState<ReadonlyArray<Api.Problem>>([])
   const [busy, setBusy] = useState(false)
+  const showing = Route.useShowing()
   // The address follows the title until the person types one of their own.
   const slug = typed ?? PageTree.slugFor(title)
   const hasTitle = props.dump.templates[template]?.fields.some((field) => field.name === "title") ?? false
@@ -49,7 +51,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
     setBusy(false)
     if (Result.isSuccess(result)) {
       await Panel.refreshPages(registry)
-      window.location.hash = `#/seiten/${result.success}`
+      if (showing.current) window.location.hash = `#/seiten/${result.success}`
       return
     }
     switch (result.failure._tag) {

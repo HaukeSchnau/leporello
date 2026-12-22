@@ -156,7 +156,7 @@ function Outline(props: { readonly editing: Editor.Editing; readonly controller:
       onClick={(event) => {
         // A click on the dialog itself, outside what it holds, is one on the page behind it.
         if ((event.target as Element).closest(".ol-page") !== null) props.onPage()
-        if (event.target === dialog.current || (event.target as Element).closest(".ol-page, .ol-pick, .ol-type") !== null) dialog.current?.close()
+        if (event.target === dialog.current || (event.target as Element).closest(".ol-page, .ol-pick, .menu-i") !== null) dialog.current?.close()
       }}
     >
       <div className="mm-sheet">

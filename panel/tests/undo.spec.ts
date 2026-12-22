@@ -20,6 +20,9 @@ const openKurs = async (page: Page, site: Site) => {
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
 
+const BACKSTUBE = "pg_01JFQ9ABSCHN1TTE0000000000"
+const HERO = "se_01JFQA0HER0000000000000000"
+
 const titel = (page: Page) => page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
 const raum = (page: Page) => page.getByRole("textbox", { name: "Raum", exact: true })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
@@ -200,6 +203,46 @@ for (const width of [1440, 390]) {
       await publish(page)
       expect(await live(site)).toMatchObject({ title: "Brotbackkurs am Hafen", raum: "Keller" })
     })
+
+    for (const [cta, decided] of [
+      ["Diese Fassung behalten", "Brot vom Deich"],
+      ["Meine Fassung behalten", "Brot vom Watt"],
+    ] as const) {
+      test(`after "${cta}", undoing and redoing other edits leaves the decided heading alone`, async ({ page, site }) => {
+        await logIn(page, site, `#/seiten/${BACKSTUBE}`)
+        await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 1:/ }).click()
+        const card = page.getByRole("region", { name: "Formular" })
+        const ueberschrift = card.getByRole("textbox", { name: "Überschrift (Pflichtfeld)", exact: true })
+        const tone = card.getByRole("radiogroup", { name: "Hintergrund" })
+        await tone.getByRole("radio", { name: "Hell" }).check()
+        await ueberschrift.fill("Brot vom Watt")
+        await ueberschrift.blur()
+        await card.getByRole("radiogroup", { name: "Darstellung" }).getByRole("radio", { name: "Nur Text" }).check()
+        await saved(page)
+        await site.publishAsColleague(BACKSTUBE, { [`inhalt/${HERO}/titel`]: ["Brot vom Hafen", "Brot vom Deich"] })
+        await page.getByRole("button", { name: "Veröffentlichen" }).click()
+        await page.getByRole("radio", { name: cta }).click()
+        await page.getByRole("button", { name: "Übernehmen", exact: true }).click()
+        await expect(page.getByRole("region", { name: "Inzwischen online geändert" })).toHaveCount(0)
+        await expect(ueberschrift).toHaveValue(decided)
+
+        // The Variant, then the Tone: the heading's own step went with the decision.
+        const back = page.getByRole("button", { name: "Schritt zurück" })
+        await back.click()
+        await expect(card.getByRole("radio", { name: "Bild daneben" })).toBeChecked()
+        await expect(ueberschrift).toHaveValue(decided)
+        await back.click()
+        await expect(tone.getByRole("radio", { name: "Dunkel" })).toBeChecked()
+        await expect(ueberschrift).toHaveValue(decided)
+        await expect(back).toBeDisabled()
+        await page.keyboard.press("ControlOrMeta+Shift+z")
+        await expect(tone.getByRole("radio", { name: "Hell" })).toBeChecked()
+        await expect(ueberschrift).toHaveValue(decided)
+
+        await publish(page)
+        expect(JSON.parse(await site.read("content/backstube/page.json")).fields.inhalt[0]).toMatchObject({ variant: "geteilt", tone: "hell", fields: { titel: decided } })
+      })
+    }
 
     test("a draft untouched for 90 days is gone with a notice to its author, and other drafts show their age", async ({ page, site }) => {
       await logIn(page, site)

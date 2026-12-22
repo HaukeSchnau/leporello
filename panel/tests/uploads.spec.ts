@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
 
 // Uploads: the browser shrinks a photo, fixes its orientation and drops its metadata before the
 // server makes the library's master from it. The fixture's "Über die Backstube" starts with a
@@ -169,4 +169,43 @@ test.describe("on a host with 64 MB", () => {
       expect(await uploaded(site)).toEqual([])
     })
   }
+})
+
+test("an image that arrives after the person opened another Page stays out of that Page's image Field", async ({ page, site }) => {
+  await logIn(page, site)
+  await openPage(page, "Brotbackkurs")
+  // Another Termin, whose image Field has the same path.
+  const other = await page.evaluate(async () => {
+    const { csrf }: { csrf: string } = await (await fetch("/panel/api/session")).json()
+    const answer = await fetch("/panel/api/pages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Leporello-Csrf": csrf },
+      body: JSON.stringify({ template: "termin", path: "termine/osterbacken", fields: { title: "Osterbacken" } }),
+    })
+    const { id }: { id: string } = await answer.json()
+    return id
+  })
+  const image = page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Bild" })
+  const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  await page.route("**/panel/api/media", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback()
+    asked.resolve()
+    await held.promise
+    await route.continue()
+  })
+  await image.getByLabel("Bild hochladen").setInputFiles(await site.photo("Brotkorb.jpg", 1600, 1200))
+  await asked.promise
+  await page.evaluate((id) => {
+    window.location.hash = `#/seiten/${id}`
+  }, other)
+  await expect(page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })).toHaveValue("Osterbacken")
+  held.resolve()
+
+  await expect(page.getByText("Die Datei ist hochgeladen. Du findest sie in der Mediathek.")).toBeVisible()
+  await expect(image).toContainText("Kein Bild")
+  expect(await uploaded(site)).toHaveLength(1)
+  await page.evaluate((id) => {
+    window.location.hash = `#/seiten/${id}`
+  }, KURS)
+  await expect(image).toContainText("Ein Laib Brot")
 })

@@ -4,6 +4,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import * as Result from "effect/Result"
 import { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
+import { Latest } from "./Latest.ts"
 import { Passkey } from "./Passkey.ts"
 
 // Who is logged in, and what the panel loaded for them: the dump and the list of Pages.
@@ -26,6 +27,8 @@ export type Auth =
 
 export const authAtom = Atom.make<Auth>({ kind: "checking" }).pipe(Atom.keepAlive)
 
+const askPages = Latest.make()
+
 const enter = (session: Api.Session): Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline> => {
   switch (session.stage) {
     case "secondFactor":
@@ -33,6 +36,8 @@ const enter = (session: Api.Session): Effect.Effect<Auth, Api.Unauthorized | Api
     case "enrol":
       return Effect.succeed({ kind: "enrol", session })
     case "full":
+      // A list asked for in an earlier session names that person's drafts.
+      askPages()
       return Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(
         Effect.map(([dump, { pages, discarded }]) => ({ kind: "in", session, dump, pages, discarded }) as const),
       )
@@ -87,8 +92,9 @@ export const logOut = async (registry: AtomRegistry.AtomRegistry, csrf: string) 
 
 /** Reads the list of Pages again, whose titles a Publish may have changed, with the editor's drafts. */
 export const refreshPages = async (registry: AtomRegistry.AtomRegistry) => {
+  const isNewest = askPages()
   const result = await Effect.runPromise(Effect.result(Api.pages))
-  if (Result.isSuccess(result)) registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, ...result.success } : auth))
+  if (Result.isSuccess(result) && isNewest()) registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, ...result.success } : auth))
 }
 
 export const signedOut = (registry: AtomRegistry.AtomRegistry) =>

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { ARTIKEL, EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
 
 // Where the fields card sits, and what the outline rail is on a narrow screen. Below 900 px the card
 // opens in the flow under its Section and the outline is a minimap; on a wide screen the dock button
@@ -100,6 +100,22 @@ test.describe("on a phone", () => {
     await expect(shows(page, `${HERO}/titel`)).toHaveText("Frisch vom Deich")
     await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
     await expect(status(page)).toContainText("Gespeichert")
+  })
+
+  test("what a rich text can insert is a fingertip high and lies in the window", async ({ page, site }) => {
+    await open(page, site, ARTIKEL)
+    await card(page).getByRole("button", { name: "Einfügen" }).tap()
+    const items = card(page).getByRole("menu", { name: "Einfügen" }).getByRole("menuitem")
+    await expect(items).toHaveCount(4)
+    for (const item of await items.all()) {
+      await expect(item).toBeInViewport({ ratio: 1 })
+      expect(Math.round((await box(item)).height)).toBeGreaterThanOrEqual(44)
+    }
+    const shots = process.env.LEPORELLO_SHOTS
+    if (shots !== undefined) await page.screenshot({ path: `${shots}/einfuegen-390.png`, animations: "disabled" })
+
+    await items.filter({ hasText: "Hinweis" }).tap()
+    await expect(page.getByRole("dialog", { name: "Hinweis" })).toBeVisible()
   })
 
   test("what a finger works in the workspace is at least 44 px high and wide, and no input makes iOS zoom in", async ({ page, site }) => {

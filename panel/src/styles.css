@@ -821,36 +821,6 @@ p.hint {
   font-style: italic;
 }
 
-.rt-ins {
-  position: relative;
-}
-
-.menu {
-  position: absolute;
-  z-index: 3;
-  top: calc(100% + 4px);
-  left: 0;
-  display: flex;
-  flex-direction: column;
-  min-width: 140px;
-  padding: 4px;
-  border-radius: 8px;
-  background: var(--c-surf);
-  box-shadow:
-    inset 0 0 0 1px var(--c-line),
-    0 6px 18px rgb(0 0 0 / 0.12);
-}
-
-.menu-i {
-  padding: 6px 10px;
-  border-radius: 6px;
-}
-
-.menu-i:hover,
-.menu-i:focus-visible {
-  background: var(--c-bg);
-}
-
 .rt-body {
   min-height: 4.5em;
   padding: 4px 0 8px;
@@ -1281,7 +1251,7 @@ fieldset.img > legend {
 }
 
 /* Placed in the window by useFitsWindow. */
-.ol-menu {
+.menu {
   position: fixed;
   inset: auto;
   width: min(280px, calc(100vw - 16px));
@@ -1299,23 +1269,23 @@ fieldset.img > legend {
   animation: fade-in var(--fade);
 }
 
-.ol-type {
+.menu-i {
   display: block;
   width: 100%;
   padding: 8px 12px;
   border-bottom: 1px solid var(--c-line);
 }
 
-.ol-type:last-child {
+.menu-i:last-child {
   border-bottom: 0;
 }
 
-.ol-type:hover,
-.ol-type:focus-visible {
+.menu-i:hover,
+.menu-i:focus-visible {
   background: var(--c-bg);
 }
 
-.ol-type small {
+.menu-i small {
   display: block;
   font-size: calc(12px + var(--up));
   color: var(--c-mute);
@@ -2692,7 +2662,7 @@ dl.vs-times dd {
   inset: 0;
   pointer-events: auto;
 }
-.sc-insert .ol-menu {
+.sc-insert .menu {
   pointer-events: auto;
 }
 /* Nothing hovers on a touch screen: every "+" shows, and the selected Section's handle. */
@@ -2900,7 +2870,8 @@ html:has(.mm-outline) {
   .bar-tools .tool-sel,
   .ue-pages,
   .ws :is(.btn-sm, .btn-sec, .btn-pri, .btn-pub, .chipbtn, .li-x, .tool, .tool-sel, .img-up, .tgl, .ue-langs > button, .ue-list button),
-  .mm-outline :is(.btn-sm, .ol-page, .ol-pick, .ol-type) {
+  .mm-outline :is(.btn-sm, .ol-page, .ol-pick),
+  .menu-i {
     min-height: 44px;
   }
   .img-up {

@@ -188,6 +188,30 @@ for (const width of [1440, 390]) {
       expect(await site.check()).toEqual([])
     })
 
+    test("the insert menu is worked with the keyboard alone, as the Kit's is", async ({ page, site }) => {
+      const formular = await open(page, site, "Neu in der Backstube")
+      const button = formular.getByRole("button", { name: "Einfügen" })
+      await button.focus()
+      await page.keyboard.press("Enter")
+      const menu = formular.getByRole("menu", { name: "Einfügen" })
+      const item = (name: string) => menu.getByRole("menuitem", { name })
+      await expect(item("Hinweis")).toBeFocused()
+      await page.keyboard.press("ArrowDown")
+      await expect(item("Bild")).toBeFocused()
+      await page.keyboard.press("ArrowUp")
+      await page.keyboard.press("ArrowUp")
+      await expect(item("Download")).toBeFocused()
+
+      await page.keyboard.press("Escape")
+      await expect(menu).toHaveCount(0)
+      await expect(button).toBeFocused()
+
+      await page.keyboard.press("Enter")
+      await expect(item("Hinweis")).toBeFocused()
+      await page.keyboard.press("Enter")
+      await expect(page.getByRole("dialog", { name: "Hinweis" })).toBeVisible()
+    })
+
     test("an inserted notice Embed is stored as an em_ node with a ULID, and the published page renders it", async ({ page, site }) => {
       const formular = await open(page, site, "Neu in der Backstube")
       const editor = formular.getByRole("textbox", { name: "Text" })

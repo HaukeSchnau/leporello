@@ -116,8 +116,8 @@ const rank = (path: ReadonlyArray<string>) => (path[0] === ORDER ? 3 : path.leng
 
 /**
  * The value of the sections Field `field` with each value written at its path, in the order Publish
- * applies them. A value that cannot go there, such as an order that names other Sections, is left
- * out, as the server refuses it.
+ * applies them. A value that cannot go there is left out, as the server refuses it. An order leaves a
+ * Section it doesn't name where it stands, such as one the draft added since.
  */
 export const applied = (
   field: string,
@@ -132,7 +132,9 @@ export const applied = (
     if (id === ORDER) {
       const ids = Array.isArray(written) ? written.filter(Predicate.isString) : []
       const byId = new Map(sections.map((section) => [section.id, section]))
-      if (ids.length === sections.length && new Set(ids).size === ids.length && ids.every((candidate) => byId.has(candidate))) sections = ids.flatMap((candidate) => byId.get(candidate) ?? [])
+      const named = new Set(ids)
+      const ordered = [...named].flatMap((candidate) => byId.get(candidate) ?? []).values()
+      sections = sections.map((section) => (named.has(section.id) ? (ordered.next().value ?? section) : section))
     } else if (part === undefined) {
       if (written === null) sections = sections.filter((section) => section.id !== id)
       else if (isSection(written) && written.id === id)
@@ -145,6 +147,19 @@ export const applied = (
         return { ...section, fields: { ...section.fields, [part]: written } }
       })
     }
+  }
+  return stack(sections)
+}
+
+/** The stack `after`, with each Section that `before` lacks moved to where the live stack has it: right after the Section it follows there. */
+export const placed = (after: unknown, before: unknown, live: unknown): ReadonlyArray<Section> | null => {
+  const had = new Set(of(before).map((section) => section.id))
+  const order = of(live).map((section) => section.id)
+  const back = of(after).filter((section) => !had.has(section.id) && order.includes(section.id))
+  let sections = of(after).filter((section) => !back.includes(section))
+  for (const section of back.toSorted((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) {
+    const above = order.slice(0, order.indexOf(section.id))
+    sections = sections.toSpliced(sections.findLastIndex((candidate) => above.includes(candidate.id)) + 1, 0, section)
   }
   return stack(sections)
 }

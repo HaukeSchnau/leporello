@@ -94,6 +94,17 @@ for (const width of [1440, 390]) {
       expect((await pending(site))[0]).toMatchObject({ status: "editing" })
     })
 
+    test("nothing is scheduled while the last edit is not saved, and the form says why", async ({ page, site }) => {
+      await rename(page, site, "Brotbackkurs im Advent")
+      await page.route("**/panel/api/pages/*/change-set", (route) => (route.request().method() === "PUT" ? route.abort("failed") : route.fallback()))
+      await titel(page).fill("Brotbackkurs im Winter")
+      await schedule(page, START, END)
+
+      await expect(planning(page).getByRole("alert")).toContainText("Noch nicht eingeplant. Deine letzten Änderungen ließen sich gerade nicht speichern.")
+      expect(await pending(site)).toEqual([expect.objectContaining({ status: "editing" })])
+      await shot(page, "einplanen-nicht-gespeichert")
+    })
+
     test("scheduling over a Field that changed since warns at approval and schedules nothing", async ({ page, site }) => {
       await rename(page, site, "Brotbackkurs im Advent")
       await site.publishAsColleague(KURS, { title: [TITLE, "Ausgebucht"] })

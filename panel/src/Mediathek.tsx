@@ -7,6 +7,7 @@ import { FieldEditor } from "./Formular.tsx"
 import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
+import { Route } from "./Route.ts"
 import { TranslationInput } from "./Uebersetzung.tsx"
 
 // The media library: every file with the Pages that use it, and one file opened in the Editor like a
@@ -34,12 +35,14 @@ export function Mediathek({ controller }: { readonly controller: Editor.Controll
   const library = useAtomValue(Library.libraryAtom)
   const [sending, setSending] = useState<Sending>({ kind: "idle" })
   useEffect(() => Library.refresh(registry), [registry])
+  const showing = Route.useShowing()
 
   const send = async (file: File) => {
     setSending({ kind: "sending" })
     const answer = await controller.upload(file)
     if (typeof answer === "string") return setSending({ kind: "failed", message: answer })
     setSending({ kind: "idle" })
+    if (!showing.current) return registry.set(Editor.noticeAtom, Editor.IN_LIBRARY)
     controller.arrive(answer.text === false ? Editor.PDF_UNREAD : null)
     window.location.hash = `#/medien/${answer.media.id}`
   }

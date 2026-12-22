@@ -8,7 +8,7 @@ namespace Leporello\Design;
  * One CSS file read just far enough for the design checks: its style rules, declarations and
  * at-rules, each with its line, and the context it sits in. It doesn't validate CSS; the browser does.
  *
- * @phpstan-type Rule array{selector: string, line: int, within: list<string>}
+ * @phpstan-type Rule array{selector: string, line: int, within: list<string>, nesting: list<string>}
  * @phpstan-type Declaration array{property: string, value: string, line: int}
  * @phpstan-type AtRule array{name: string, prelude: string, line: int}
  * @phpstan-type UrlUse array{url: string, line: int, offset: int, length: int}
@@ -17,7 +17,8 @@ final readonly class Stylesheet
 {
     /**
      * @param list<Rule> $rules each style rule; `within` lists what encloses it, outermost first:
-     *     an at-rule's name such as `@media`, or `rule` for a nested rule
+     *     an at-rule's name such as `@media`, or `rule` for a nested rule; `nesting` lists the
+     *     selectors of the rules around it, outermost first
      * @param list<Declaration> $declarations
      * @param list<AtRule> $atRules
      * @param list<UrlUse> $urls each `url()` with where its whole `url(…)` sits in the source
@@ -38,6 +39,7 @@ final readonly class Stylesheet
         $line = static fn (int $offset): int => substr_count($masked, "\n", 0, $offset) + 1;
         [$rules, $declarations, $atRules] = [[], [], []];
         $within = [];
+        $nesting = [];
         $unbalancedAt = null;
         $start = 0;
         $parens = 0;
@@ -64,8 +66,9 @@ final readonly class Stylesheet
                     $atRules[] = self::atRule($trimmed, $at);
                     $within[] = $atRules[array_key_last($atRules)]['name'];
                 } else {
-                    $rules[] = ['selector' => $trimmed, 'line' => $at, 'within' => $within];
+                    $rules[] = ['selector' => $trimmed, 'line' => $at, 'within' => $within, 'nesting' => $nesting];
                     $within[] = 'rule';
+                    $nesting[] = $trimmed;
                 }
                 continue;
             }
@@ -79,7 +82,9 @@ final readonly class Stylesheet
                 if ($within === []) {
                     $unbalancedAt ??= $line($i);
                 }
-                array_pop($within);
+                if (array_pop($within) === 'rule') {
+                    array_pop($nesting);
+                }
             }
         }
         if ($within !== []) {
