@@ -62,6 +62,9 @@ for (const width of [1440, 390]) {
       await field("Preis").fill("12,345")
       await expect(field("Preis")).toHaveAccessibleDescription("Höchstens 2 Nachkommastellen.")
       await field("Preis").fill("55,5")
+      // JavaScript would round this one, so it is refused rather than stored as another number.
+      await field("Plätze").fill("9007199254740993")
+      await expect(field("Plätze")).toHaveAccessibleDescription("Bitte gib eine Zahl ein.")
       await field("Plätze").fill("10")
       await formular.getByRole("combobox", { name: "Kategorie" }).selectOption({ label: "Fest" })
       await formular.getByRole("switch", { name: "Ausgebucht" }).check()

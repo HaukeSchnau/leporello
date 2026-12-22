@@ -35,6 +35,10 @@ final class SchemaCheckTest extends TestCase
             ["Text::make('raum', 'Raum')" => "Text::make('raum-nr', 'Raum')"],
             [['path' => 'templates/termin/raum-nr', 'message' => 'is not a valid Field name: use letters and digits, starting with a lower-case letter']],
         ];
+        yield 'more decimals than a number can hold' => [
+            ["Number::make('preis', 'Preis')->unit('€')->decimals(2)" => "Number::make('preis', 'Preis')->unit('€')->decimals(101)"],
+            [['path' => 'templates/termin/preis', 'message' => 'takes 1 to 10 decimals, got 101']],
+        ];
         yield 'an invalid preset, used in every Template' => [
             ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],
             [

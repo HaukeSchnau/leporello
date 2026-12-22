@@ -337,11 +337,6 @@ export const canUndoAtom = Atom.make((get) => {
   return open !== undefined && Draft.canUndo(open.draft)
 })
 
-export const canRedoAtom = Atom.make((get) => {
-  const open = editing(get(openAtom))
-  return open !== undefined && Draft.canRedo(open.draft)
-})
-
 export const movedAtom = Atom.make((get) => editing(get(openAtom))?.moved ?? [])
 
 export const revertAtom = Atom.make((get) => editing(get(openAtom))?.revert ?? null)

@@ -165,23 +165,6 @@ final readonly class UrlTree
     }
 
     /**
-     * The URL of every Page at $tree or below it, in every language.
-     *
-     * @return list<string>
-     */
-    public function urlsUnder(string $tree): array
-    {
-        $urls = [];
-        foreach ($this->pages as $at => [, $byLang]) {
-            if ($at === $tree || str_starts_with($at, "$tree/")) {
-                array_push($urls, ...array_values($byLang));
-            }
-        }
-
-        return $urls;
-    }
-
-    /**
      * The menu in $lang: the listed Pages at the top of the URL tree that exist in it, the home Page first.
      *
      * @return list<array{Page, string}> each Page and its URL in $lang

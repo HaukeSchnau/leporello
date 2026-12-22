@@ -4,9 +4,18 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
-/** A whole number, or one with up to `decimals` places. The unit is shown beside it. */
+/**
+ * A whole number, or one with up to `decimals` places. The unit is shown beside it. The panel holds a
+ * value as a JavaScript number, so one that JavaScript would round is refused.
+ */
 final class Number extends Field
 {
+    /** JavaScript's Number.MAX_SAFE_INTEGER. */
+    private const int LARGEST = 9_007_199_254_740_991;
+
+    /** A double keeps 15 digits, so more places would leave none before the comma. */
+    private const int MOST_DECIMALS = 10;
+
     private ?int $decimals = null;
     private ?string $unit = null;
 
@@ -24,6 +33,13 @@ final class Number extends Field
         return $this;
     }
 
+    protected function ruleProblems(string $path, Site $site): array
+    {
+        return $this->decimals === null || ($this->decimals >= 1 && $this->decimals <= self::MOST_DECIMALS)
+            ? []
+            : [['path' => $path, 'message' => 'takes 1 to ' . self::MOST_DECIMALS . " decimals, got $this->decimals"]];
+    }
+
     protected function type(): string
     {
         return 'number';
@@ -39,6 +55,9 @@ final class Number extends Field
     {
         if (!is_int($value) && !is_float($value)) {
             return ['must be a number, got ' . self::show($value)];
+        }
+        if (abs($value) > self::LARGEST) {
+            return ['is too large, got ' . self::show($value)];
         }
         if ($this->decimals === null) {
             return is_int($value) ? [] : ['must be a whole number, got ' . self::show($value)];
