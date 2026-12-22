@@ -294,7 +294,13 @@ export const session = send("GET", "session").pipe(Effect.flatMap(decode(Session
 export const logIn = (credentials: { readonly email: string; readonly password: string }) =>
   send("POST", "login", { body: credentials }).pipe(Effect.flatMap(decode(Session)))
 
-export const logOut = (csrf: string) => send("POST", "logout", { csrf }).pipe(Effect.asVoid)
+/** Ends the session on the server. It succeeds only when the session is gone, also when it was before. */
+export const logOut = (csrf: string) =>
+  send("POST", "logout", { csrf }).pipe(
+    Effect.flatMap(decode(Schema.Null)),
+    Effect.catchTag("Api.Unauthorized", () => Effect.void),
+    Effect.asVoid,
+  )
 
 /** Finishes a login that is at the second factor with the authenticator app's code. */
 export const logInWithCode = (options: { readonly csrf: string; readonly code: string }) =>

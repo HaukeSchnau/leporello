@@ -12,6 +12,8 @@ import { Passkey } from "./Passkey.ts"
 export type Auth =
   | { readonly kind: "checking" }
   | { readonly kind: "out"; readonly message: string | null }
+  /** The person logged out, but the server did not hear of it: the session is still alive there. */
+  | { readonly kind: "leaving" }
   /** The password was right; the code or the passkey is still to come. */
   | { readonly kind: "secondFactor"; readonly session: Api.Session }
   /** An admin's password was right, and they have no second factor yet: they set one up first. */
@@ -29,7 +31,28 @@ export const authAtom = Atom.make<Auth>({ kind: "checking" }).pipe(Atom.keepAliv
 
 const askPages = Latest.make()
 
+// The session cookie is out of a script's reach, so a logout the server did not hear of leaves a mark:
+// whoever loads the panel next in this browser finishes it instead of getting in.
+const LEAVING = "leporello.leaving"
+const markLeaving = (leaving: boolean) => {
+  try {
+    if (leaving) localStorage.setItem(LEAVING, "1")
+    else localStorage.removeItem(LEAVING)
+  } catch {
+    // Without storage the open tab still says the session is alive.
+  }
+}
+const isLeaving = () => {
+  try {
+    return localStorage.getItem(LEAVING) !== null
+  } catch {
+    return false
+  }
+}
+
 const enter = (session: Api.Session): Effect.Effect<Auth, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline> => {
+  // Someone logged in since, so an earlier logout is not theirs to finish.
+  markLeaving(false)
   switch (session.stage) {
     case "secondFactor":
       return Effect.succeed({ kind: "secondFactor", session })
@@ -70,10 +93,18 @@ export const boot = (registry: AtomRegistry.AtomRegistry) =>
   settle(
     registry,
     Api.session.pipe(
-      Effect.flatMap(enter),
-      Effect.catchTag("Api.Unauthorized", () => Effect.succeed({ kind: "out", message: null } as const)),
+      Effect.flatMap((session) => (isLeaving() ? leave(session.csrf) : enter(session))),
+      Effect.catchTag("Api.Unauthorized", () => Effect.sync((): Auth => gone())),
+      // Whether the session still lives is unknown, so the person hears that it may.
+      Effect.catch((failure) => (isLeaving() ? Effect.succeed<Auth>({ kind: "leaving" }) : Effect.fail(failure))),
     ),
   )
+
+/** The login, once the session is gone from the server. */
+const gone = (): Auth => {
+  markLeaving(false)
+  return { kind: "out", message: null }
+}
 
 /** Opens the panel for a session the server just started, such as after setting a password. */
 export const entered = (registry: AtomRegistry.AtomRegistry, session: Api.Session) => settle(registry, enter(session))
@@ -85,10 +116,17 @@ export const logIn = (registry: AtomRegistry.AtomRegistry, credentials: { readon
 export const logInWithPasskey = (registry: AtomRegistry.AtomRegistry) =>
   settle(registry, Api.passkeyLoginOptions.pipe(Effect.flatMap(Passkey.get), Effect.flatMap(Api.logInWithPasskey), Effect.flatMap(enter)))
 
-export const logOut = async (registry: AtomRegistry.AtomRegistry, csrf: string) => {
-  await Effect.runPromise(Effect.result(Api.logOut(csrf)))
-  registry.set(authAtom, { kind: "out", message: null })
+const leave = (csrf: string): Effect.Effect<Auth> => {
+  // Marked before the request, so closing the tab while it is on its way leaves the mark too.
+  markLeaving(true)
+  return Api.logOut(csrf).pipe(
+    Effect.map(gone),
+    Effect.catch(() => Effect.succeed<Auth>({ kind: "leaving" })),
+  )
 }
+
+/** Ends the session, or says that it is still alive when the server did not hear of it. */
+export const logOut = async (registry: AtomRegistry.AtomRegistry, csrf: string) => registry.set(authAtom, await Effect.runPromise(leave(csrf)))
 
 /** Reads the list of Pages again, whose titles a Publish may have changed, with the editor's drafts. */
 export const refreshPages = async (registry: AtomRegistry.AtomRegistry) => {

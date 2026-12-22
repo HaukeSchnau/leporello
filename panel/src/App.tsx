@@ -16,6 +16,7 @@ import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage, PlanButton } from "./Geplant.tsx"
 import { Login } from "./Login.tsx"
+import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
 import { NewPage } from "./NewPage.tsx"
 import { PageTree } from "./PageTree.ts"
@@ -49,6 +50,8 @@ export function App() {
       return <main className="mat" aria-busy="true" />
     case "out":
       return <Login message={auth.message} />
+    case "leaving":
+      return <LogoutFailed />
     case "secondFactor":
       return <SecondFactor session={auth.session} />
     case "enrol":

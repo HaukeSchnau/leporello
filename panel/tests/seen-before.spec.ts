@@ -3,7 +3,8 @@ import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
 
 // Two people on one Page: Anna's tab shows what was live when she opened it, and Jonas publishes in the
 // meantime. Whatever she then edits, moves or deletes, she sees his version beside hers before either
-// goes, also when her edits come back from the browser's copy days later. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
+// goes, also when her edits come back from the browser's copy days later. And a logout the server did
+// not hear of is said and finished. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
 
 const JONAS = "jonas@backstube-moewe.test"
 const JONAS_PASSWORD = "Roggen und Dinkel 42"
@@ -226,6 +227,43 @@ for (const width of [1440, 390]) {
       await entry(page).getByRole("button", { name: "Zeiten speichern" }).click()
       await expect(entry(page)).toContainText(`24.12.${year}, 00:00 Uhr`)
       await colleague.context.close()
+    })
+
+    test("a logout the server did not hear of says so, lets no one back in, and is finished by the next try", async ({ page, site }) => {
+      await logIn(page, site)
+      const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("leporello.unsaved.")))
+      const session = () => page.evaluate(async () => (await fetch("/panel/api/session")).status)
+      await openPage(page, "Brotbackkurs")
+      // A required title can't be empty, so only the browser has this.
+      await titel(page).fill("")
+      await expect.poll(kept).toHaveLength(1)
+      await page.getByRole("link", { name: "Leporello" }).click()
+      const logout = "**/panel/api/logout"
+      await page.route(logout, (route) => route.abort("failed"))
+      await page.getByRole("button", { name: "Abmelden" }).click()
+
+      const still = page.getByRole("heading", { name: "Du bist noch angemeldet" })
+      await expect(still).toBeVisible()
+      await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toHaveCount(0)
+      await expect(rail(page)).toHaveCount(0)
+      expect(await kept()).toEqual([])
+      expect(await session()).toBe(200)
+      const shots = process.env.LEPORELLO_SHOTS
+      if (shots !== undefined) await page.screenshot({ path: `${shots}/abmelden-${width}.png`, animations: "disabled" })
+
+      // The next person reloads: they are not in.
+      await page.reload()
+      await expect(still).toBeVisible()
+      await page.getByRole("button", { name: "Noch einmal abmelden" }).click()
+      await expect(page.getByRole("alert")).toContainText("immer noch nicht")
+
+      await page.unroute(logout)
+      await page.reload()
+      await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
+      expect(await session()).toBe(401)
+      await logIn(page, site)
+      await page.reload()
+      await expect(rail(page), "Whoever logs in next stays in.").toBeVisible()
     })
   })
 }
