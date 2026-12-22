@@ -1,0 +1,240 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Changes;
+
+use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
+use Leporello\ContentError;
+use Leporello\Schema\Site;
+use Leporello\TestHooks;
+
+/**
+ * The Change sets that go live by themselves, as the people in the panel manage them: approved ones
+ * waiting for their `publishAt`, the scheduled reverts (`rv_`) that end one that is live, and those a
+ * wake-up found conflicted. Everyone who logs in sees and changes them all, because whoever scheduled
+ * the Christmas hours may be on holiday when they need to change.
+ *
+ * What a set changes is settled once it is scheduled. Only its times can move; to edit anything else,
+ * it goes back to a draft first.
+ *
+ * @phpstan-import-type Refusal from Publish
+ * @phpstan-type BadTime array{result: 'badTime', code: 'start'|'startSkipped'|'startPassed'|'end'|'endSkipped'|'endPassed'|'endBeforeStart'}
+ */
+final readonly class Scheduled
+{
+    private const string UTC = 'Y-m-d\TH:i:s\Z';
+
+    private string $pending;
+    private AtomicFiles $files;
+    private ChangeLog $log;
+
+    /** @param string $content the Site's `content/` folder */
+    public function __construct(string $content, private Site $schema, private WallClock $clock, private Publish $publish, private EditingChangeSets $sets)
+    {
+        $this->pending = "$content/.changes/pending";
+        $this->files = new AtomicFiles("$content/.changes/tmp");
+        $this->log = new ChangeLog("$content/.changes/log", $this->files);
+    }
+
+    /** @return list<ChangeSet> by the time each goes live, or was to */
+    public function all(): array
+    {
+        $all = [];
+        foreach (glob("$this->pending/*.json") ?: [] as $file) {
+            try {
+                $set = $this->get(basename($file, '.json'));
+            } catch (ContentError) {
+                // `check` reports it; one broken file never hides the others.
+                continue;
+            }
+            if ($set !== null) {
+                $all[] = $set;
+            }
+        }
+        usort($all, static fn (ChangeSet $a, ChangeSet $b): int => [strtotime((string) $a->publishAt()), $a->id] <=> [strtotime((string) $b->publishAt()), $b->id]);
+
+        return $all;
+    }
+
+    /** Who a set is from: its author, or for a scheduled revert, the author of the set it reverts. */
+    public function authorOf(ChangeSet $set): string
+    {
+        $reverts = $set->reverts();
+        $seq = $reverts === null ? null : $this->log->seqOf($reverts);
+
+        return ($seq === null ? null : $this->log->changeSet($seq)?->author) ?? $set->author;
+    }
+
+    /**
+     * Approves $author's draft for the record $record to go live at $start and, with $end, back at
+     * $end, both on the Site's wall clock. It is held to everything a Publish checks, now: what keeps
+     * it from going live now comes back at once, and the draft stays a draft.
+     *
+     * @return Refusal|BadTime|array{result: 'approved'|'missing', id: string}|array{result: 'stale', id: string, rev: ?int}
+     */
+    public function approve(string $author, string $record, int $rev, mixed $start, mixed $end): array
+    {
+        return $this->publish->hold(function () use ($author, $record, $rev, $start, $end): array {
+            $set = $this->sets->of($author, $record);
+            if ($set === null) {
+                return ['result' => 'missing', 'id' => $record];
+            }
+            if ($set->rev !== $rev) {
+                return ['result' => 'stale', 'id' => $set->id, 'rev' => $set->rev];
+            }
+            $times = $this->times($start, $end);
+            if (isset($times['code'])) {
+                return $times;
+            }
+            $refusal = $this->publish->refusal($set);
+            if ($refusal !== null) {
+                return $refusal;
+            }
+            $this->replace($set->scheduled($author, ...$times));
+
+            return ['result' => 'approved', 'id' => $set->id];
+        });
+    }
+
+    /**
+     * Moves the times of the scheduled set $id, which $by then approves. A scheduled revert has only
+     * an $end: a later one moves it, and null deletes it, so the change it would undo stays.
+     *
+     * @return BadTime|array{result: 'moved'|'cancelled'|'gone'|'conflicted', id: string}
+     */
+    public function move(string $by, string $id, mixed $start, mixed $end): array
+    {
+        return $this->publish->hold(function () use ($by, $id, $start, $end): array {
+            $set = $this->get($id);
+            if ($set === null) {
+                return ['result' => 'gone', 'id' => $id];
+            }
+            if ($set->isScheduledRevert() && $end === null) {
+                $this->delete($set);
+
+                return ['result' => 'cancelled', 'id' => $id];
+            }
+            if ($set->status === 'conflicted') {
+                return ['result' => 'conflicted', 'id' => $id];
+            }
+            if ($set->isScheduledRevert()) {
+                $time = $this->time($end, 'end');
+                if (is_array($time)) {
+                    return $time;
+                }
+                $times = [gmdate(self::UTC, $time), null];
+            } else {
+                $times = $this->times($start, $end);
+                if (isset($times['code'])) {
+                    return $times;
+                }
+            }
+            $this->replace($set->scheduled($by, ...$times));
+
+            return ['result' => 'moved', 'id' => $id];
+        });
+    }
+
+    /**
+     * Takes the scheduled set $id back: into a draft of $author's, who edits it or resolves its
+     * conflicts there and publishes or schedules it again. A scheduled revert becomes a draft with a
+     * new ID, since an `rv_` is always the schedule's. An Assistant's set, which can span many Pages,
+     * goes back to its review as a Proposal. An editor has one draft per record, so a set whose record
+     * they are editing already stays scheduled.
+     *
+     * @return array{result: 'draft', id: string, record: string}|array{result: 'proposed'|'gone'|'manyRecords'|'draftExists', id: string}
+     */
+    public function takeBack(string $author, string $id): array
+    {
+        return $this->publish->hold(function () use ($author, $id): array {
+            $set = $this->get($id);
+            if ($set === null) {
+                return ['result' => 'gone', 'id' => $id];
+            }
+            if (str_starts_with($set->author, 'mcp:')) {
+                $this->replace($set->proposedAgain());
+
+                return ['result' => 'proposed', 'id' => $id];
+            }
+            $record = $set->changes[0]->page ?? null;
+            if ($record === null || !$set->edits($record)) {
+                return ['result' => 'manyRecords', 'id' => $id];
+            }
+            if ($this->sets->of($author, $record) !== null) {
+                return ['result' => 'draftExists', 'id' => $id];
+            }
+            $draft = $set->takenBack($set->isScheduledRevert() ? Ids::newChangeSet() : $id, $author, $this->log->head(), TestHooks::now());
+            $this->replace($draft);
+            if ($draft->id !== $id) {
+                $this->delete($set);
+            }
+
+            return ['result' => 'draft', 'id' => $draft->id, 'record' => $record];
+        });
+    }
+
+    /** The scheduled set $id, or null when it is live, gone or not scheduled. */
+    private function get(string $id): ?ChangeSet
+    {
+        $json = @file_get_contents("$this->pending/$id.json");
+        $set = $json === false ? null : ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+
+        if ($set === null || $set->changes === [] || !in_array($set->status, ['approved', 'conflicted'], true)) {
+            return null;
+        }
+        // A time that is no instant never comes: the Schedule skips the set too, and `check` reports it.
+        $times = array_filter([$set->publishAt(), $set->revertAt()], is_string(...));
+
+        return isset($times[0]) && !in_array(null, array_map(Schedule::instant(...), $times), true) ? $set : null;
+    }
+
+    /** @return array{string, ?string}|BadTime `publishAt` and `revertAt` in UTC */
+    private function times(mixed $start, mixed $end): array
+    {
+        $publishAt = $this->time($start, 'start');
+        if (is_array($publishAt)) {
+            return $publishAt;
+        }
+        $revertAt = $end === null ? null : $this->time($end, 'end');
+        if (is_array($revertAt)) {
+            return $revertAt;
+        }
+        if ($revertAt !== null && $revertAt <= $publishAt) {
+            return ['result' => 'badTime', 'code' => 'endBeforeStart'];
+        }
+
+        return [gmdate(self::UTC, $publishAt), $revertAt === null ? null : gmdate(self::UTC, $revertAt)];
+    }
+
+    /**
+     * @param 'start'|'end' $which
+     * @return int|BadTime a Unix time still to come
+     */
+    private function time(mixed $time, string $which): int|array
+    {
+        if (!is_string($time) || !WallClock::reads($time)) {
+            return ['result' => 'badTime', 'code' => $which];
+        }
+        $instant = $this->clock->instant($time);
+
+        return match (true) {
+            $instant === null => ['result' => 'badTime', 'code' => "{$which}Skipped"],
+            $instant <= TestHooks::time() => ['result' => 'badTime', 'code' => "{$which}Passed"],
+            default => $instant,
+        };
+    }
+
+    private function replace(ChangeSet $set): void
+    {
+        $this->files->replace("$this->pending/$set->id.json", $set->toJson());
+    }
+
+    private function delete(ChangeSet $set): void
+    {
+        if (!unlink("$this->pending/$set->id.json")) {
+            throw new \RuntimeException("Could not delete pending/$set->id.json.");
+        }
+    }
+}

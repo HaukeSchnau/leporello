@@ -567,4 +567,51 @@ export const cancelRevert = (options: { readonly csrf: string; readonly page: st
     Effect.asVoid,
   )
 
+const Scheduled = Schema.Struct({
+  id: Schema.String,
+  /** A change waiting for its start, or the end of one that is live. */
+  kind: Schema.Literals(["change", "revert"]),
+  /** Overdue: its time has passed, but the server cannot publish it. */
+  status: Schema.Literals(["approved", "conflicted", "overdue"]),
+  mine: Schema.Boolean,
+  by: Schema.Literals(["person", "assistant"]),
+  /** The Page or media file it changes. */
+  record: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  note: Schema.NullOr(Schema.String),
+  /** On the Site's wall clock, as `2027-12-20T00:00`. */
+  start: Schema.NullOr(Schema.String),
+  end: Schema.NullOr(Schema.String),
+  changes: Schema.Number,
+  /** How many of its Fields someone changed on the live Site since. */
+  moved: Schema.Number,
+})
+/** A change that goes live, or back, by itself. */
+export interface Scheduled extends Schema.Schema.Type<typeof Scheduled> {}
+
+const Schedule = Schema.Struct({ zone: Schema.String, scheduled: Schema.Array(Scheduled) })
+export interface Schedule extends Schema.Schema.Type<typeof Schedule> {}
+
+export const scheduled = send("GET", "scheduled").pipe(Effect.flatMap(decode(Schedule)))
+
+/** Schedules the draft on the Site's wall clock. It fails with Conflicted when a Field changed since. */
+export const schedulePublish = (options: { readonly csrf: string; readonly page: string; readonly rev: number; readonly start: string | null; readonly end: string | null }) =>
+  send("POST", `${at(options.page)}/change-set/schedule`, { csrf: options.csrf, body: { rev: options.rev, start: options.start, end: options.end } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("approved") }))),
+    Effect.asVoid,
+  )
+
+/** Moves a scheduled change's times. Without an end, it stays online, and a scheduled end is deleted. */
+export const moveScheduled = (options: { readonly csrf: string; readonly id: string; readonly start: string | null; readonly end: string | null }) =>
+  send("PUT", `scheduled/${options.id}`, { csrf: options.csrf, body: { start: options.start, end: options.end } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["moved", "cancelled"]) }))),
+    Effect.asVoid,
+  )
+
+/** Takes a scheduled change back into the editor's draft, whose record it answers, or an Assistant's to its review. */
+export const takeBackScheduled = (options: { readonly csrf: string; readonly id: string }) =>
+  send("POST", `scheduled/${options.id}/draft`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["draft", "proposed"]), record: Schema.optionalKey(Schema.String) }))),
+  )
+
 export * as Api from "./Api.ts"

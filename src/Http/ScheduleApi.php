@@ -1,0 +1,162 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Http;
+
+use Leporello\Changes\ChangeSet;
+use Leporello\Changes\EditingChangeSets;
+use Leporello\Changes\Publish;
+use Leporello\Changes\Scheduled;
+use Leporello\Changes\WallClock;
+use Leporello\SiteFiles;
+use Leporello\TestHooks;
+use Leporello\Users\Account;
+
+/**
+ * The panel's routes for scheduled changes. Times go in and come out on the Site's wall clock, as
+ * `2027-12-20T00:00`, so the panel never converts between zones.
+ */
+final readonly class ScheduleApi
+{
+    /** What the panel tells a person about a time that cannot work. */
+    private const array TIMES = [
+        'start' => 'Gib an, ab wann die Änderung online sein soll: Datum und Uhrzeit.',
+        'startSkipped' => 'Den Beginn gibt es nicht: In dieser Nacht springen die Uhren auf die Sommerzeit vor. Nimm eine Stunde später.',
+        'startPassed' => 'Der Beginn liegt schon in der Vergangenheit.',
+        'end' => 'Gib für das Ende Datum und Uhrzeit an, oder lass beides leer.',
+        'endSkipped' => 'Das Ende gibt es nicht: In dieser Nacht springen die Uhren auf die Sommerzeit vor. Nimm eine Stunde später.',
+        'endPassed' => 'Das Ende liegt schon in der Vergangenheit.',
+        'endBeforeStart' => 'Das Ende muss nach dem Beginn liegen.',
+    ];
+
+    private EditingChangeSets $sets;
+    private Scheduled $scheduled;
+    private WallClock $clock;
+
+    public function __construct(private SiteFiles $site)
+    {
+        $schema = $site->schema();
+        $publish = Publish::of($site, $schema);
+        $this->clock = new WallClock($site->config()->zone);
+        $this->sets = new EditingChangeSets($site->content, $schema, $publish);
+        $this->scheduled = new Scheduled($site->content, $schema, $this->clock, $publish, $this->sets);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    public function list(Account $account): array
+    {
+        return PanelApi::json(200, [
+            'zone' => $this->site->config()->zone->getName(),
+            'scheduled' => array_map(fn (ChangeSet $set): array => $this->entry($account, $set), $this->scheduled->all()),
+        ]);
+    }
+
+    /**
+     * Schedules the editor's draft of $record from `{rev, start, end}`.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function schedule(Request $request, Account $account, string $record): array
+    {
+        $input = PanelApi::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $rev = $input->rev ?? null;
+        if (!is_int($rev)) {
+            return PanelApi::json(400, ['error' => 'Das Einplanen braucht rev, start und end.']);
+        }
+        $answer = $this->scheduled->approve(PanelApi::author($account), $record, $rev, $input->start ?? null, $input->end ?? null);
+
+        return match ($answer['result']) {
+            'approved' => PanelApi::json(200, $answer),
+            'badTime' => self::badTime($answer['code']),
+            'stale' => PanelApi::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => null]),
+            'conflicted' => PanelApi::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert.', 'code' => 'conflicted']),
+            default => PanelApi::published($answer),
+        };
+    }
+
+    /**
+     * Moves a scheduled set's times from `{start, end}`; a scheduled revert takes `{end}`, and an
+     * `end` of null cancels it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function move(Request $request, Account $account, string $id): array
+    {
+        $input = PanelApi::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        if (!property_exists($input, 'end')) {
+            return PanelApi::json(400, ['error' => 'Das Verschieben braucht start und end.']);
+        }
+        $answer = $this->scheduled->move(PanelApi::author($account), $id, $input->start ?? null, $input->end);
+
+        return match ($answer['result']) {
+            'moved', 'cancelled' => PanelApi::json(200, $answer),
+            'badTime' => self::badTime($answer['code']),
+            'conflicted' => PanelApi::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert. Entscheide zuerst im Entwurf, welche Fassung gilt.', 'code' => 'scheduleConflicted']),
+            'gone' => self::gone(),
+        };
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    public function takeBack(Account $account, string $id): array
+    {
+        $answer = $this->scheduled->takeBack(PanelApi::author($account), $id);
+
+        return match ($answer['result']) {
+            'draft', 'proposed' => PanelApi::json(200, $answer),
+            'draftExists' => PanelApi::json(409, ['error' => 'Du hast hier schon einen Entwurf. Veröffentliche ihn oder nimm deine Änderungen zurück, dann geht es.', 'code' => 'draftExists']),
+            'manyRecords' => PanelApi::json(409, ['error' => 'Diese Änderung betrifft mehrere Seiten und passt nicht in einen Entwurf.', 'code' => 'manyRecords']),
+            'gone' => self::gone(),
+        };
+    }
+
+    /**
+     * What the panel shows of a scheduled set. It says whether the set is the account's own or an
+     * Assistant's, and never whose else: an editor does not see the other accounts.
+     *
+     * @return array<string, mixed>
+     */
+    private function entry(Account $account, ChangeSet $set): array
+    {
+        $author = $this->scheduled->authorOf($set);
+        $local = fn (?string $utc): ?string => $utc === null ? null : $this->clock->show($utc);
+        $revert = $set->isScheduledRevert();
+
+        return [
+            'id' => $set->id,
+            'kind' => $revert ? 'revert' : 'change',
+            // `due` ran before this request, so a set it left behind is one it cannot publish.
+            'status' => $set->status === 'approved' && strtotime((string) $set->publishAt()) <= TestHooks::time() ? 'overdue' : $set->status,
+            'mine' => $author === PanelApi::author($account),
+            'by' => str_starts_with($author, 'mcp:') ? 'assistant' : 'person',
+            'record' => $set->changes[0]->page ?? null,
+            'title' => $this->sets->titleOf($set),
+            'note' => $set->note(),
+            'start' => $revert ? null : $local($set->publishAt()),
+            'end' => $local($revert ? $set->publishAt() : $set->revertAt()),
+            'changes' => count($this->sets->shown($set)),
+            'moved' => count($this->sets->moved($set)),
+        ];
+    }
+
+    /**
+     * @param key-of<self::TIMES> $code
+     * @return array{int, string, array<string, string>}
+     */
+    private static function badTime(string $code): array
+    {
+        return PanelApi::json(422, ['error' => self::TIMES[$code], 'code' => $code]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private static function gone(): array
+    {
+        return PanelApi::json(404, ['error' => 'Diese Änderung ist nicht mehr eingeplant. Vielleicht ist sie gerade online gegangen.', 'code' => 'gone']);
+    }
+}

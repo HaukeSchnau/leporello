@@ -16,8 +16,8 @@ use PHPUnit\Framework\Assert;
 trait WakeUpHarness
 {
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
-    private const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
-    private const string CHRISTMAS = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+    protected const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
+    protected const string CHRISTMAS = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
 
     /**
      * Sets the clock to 2027-12-19 12:00 UTC and returns the environment that puts a process on it.

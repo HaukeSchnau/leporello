@@ -1,0 +1,278 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react"
+import { type FormEvent, useContext, useEffect, useState } from "react"
+import { Api } from "./Api.ts"
+import { Attempt } from "./Attempt.ts"
+import { Editor } from "./Editor.ts"
+import { Panel } from "./Panel.ts"
+import { Schedule } from "./Schedule.ts"
+
+// Scheduling: a draft gets a start and an optional end, and every scheduled change shows where it
+// stands, on its own screen and on its Page. Conflicts show on every screen, so the next login sees them.
+
+const labels: Readonly<Record<Schedule.State, string>> = { planned: "Geplant", warning: "Konflikt droht", conflict: "Konflikt", stuck: "Nicht online gegangen" }
+
+function Tag({ state }: { readonly state: Schedule.State }) {
+  return (
+    <span className="gpl-tag" data-kind={state}>
+      <i className="gpl-mk" aria-hidden="true" /> {labels[state]}
+    </span>
+  )
+}
+
+const nameOf = (entry: Api.Scheduled) => entry.title ?? "Ohne Titel"
+
+/** What happens when, or what did not. */
+const sentence = (entry: Api.Scheduled): string => {
+  const start = entry.start === null ? "" : Schedule.shown(entry.start)
+  const end = entry.end === null ? "" : Schedule.shown(entry.end)
+  const state = Schedule.stateOf(entry)
+  if (entry.kind === "revert") {
+    if (state === "conflict") return `Sollte am ${end} wieder zurückgenommen werden. Jemand hat dieselben Felder inzwischen geändert, deshalb ist alles online geblieben, wie es war.`
+    if (state === "stuck") return `Sollte am ${end} wieder zurückgenommen werden, das lässt sich aber nicht veröffentlichen.`
+    return `Ist online und wird am ${end} wieder zurückgenommen.${state === "warning" ? " Jemand hat dieselben Felder inzwischen geändert. So bleibt am Ende alles online, wie es ist." : ""}`
+  }
+  if (state === "conflict") return `Sollte am ${start} online gehen. Jemand hat dieselben Felder inzwischen geändert, deshalb ist nichts davon online gegangen.`
+  if (state === "stuck") return `Sollte am ${start} online gehen, lässt sich aber nicht veröffentlichen. Hol die Änderung in den Entwurf und prüf sie dort.`
+  return `Geht am ${start} online${entry.end === null ? " und bleibt es" : ` und wird am ${end} wieder zurückgenommen`}.${state === "warning" ? " Jemand hat dieselben Felder inzwischen geändert. So geht die Änderung nicht online." : ""}`
+}
+
+/** Start and end on the Site's wall clock. A scheduled end alone has no start to set. */
+function Times(props: {
+  readonly start: string | null
+  readonly end: string
+  readonly submit: string
+  readonly onSubmit: (start: string | null, end: string | null) => Promise<string | null>
+  readonly onClose: () => void
+}) {
+  const zone = useAtomValue(Schedule.listAtom)?.zone
+  const [start, setStart] = useState(props.start)
+  const [end, setEnd] = useState(props.end)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    setBusy(true)
+    void props.onSubmit(start, end === "" ? null : end).then((refused) => {
+      setBusy(false)
+      setProblem(refused)
+    })
+  }
+  return (
+    <form className="gpl-times" onSubmit={submit}>
+      <div className="gpl-fields">
+        {start !== null && (
+          <label className="fld">
+            <span className="fld-l">Online ab</span>
+            <input className="in" type="datetime-local" value={start} required autoFocus onChange={(event) => setStart(event.currentTarget.value)} />
+          </label>
+        )}
+        <label className="fld">
+          <span className="fld-l">Wieder zurück am{start === null ? "" : " (freiwillig)"}</span>
+          <input className="in" type="datetime-local" value={end} required={start === null} onChange={(event) => setEnd(event.currentTarget.value)} />
+        </label>
+      </div>
+      {zone !== undefined && <p className="gpl-hint">Es gilt die Uhr der Website: {zone}.</p>}
+      {problem !== null && (
+        <p className="problem" role="alert">
+          <span className="problem-mk" aria-hidden="true">!</span> {problem}
+        </p>
+      )}
+      <div className="gpl-acts">
+        <button className="btn-pri" type="submit" disabled={busy}>
+          {props.submit}
+        </button>
+        <button className="btn-sec" type="button" onClick={props.onClose}>
+          Abbrechen
+        </button>
+      </div>
+    </form>
+  )
+}
+
+function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Editor.Controller; readonly csrf: string; readonly named: boolean }) {
+  const { entry, csrf } = props
+  const registry = useContext(RegistryContext)
+  const [editing, setEditing] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const state = Schedule.stateOf(entry)
+  const revert = entry.kind === "revert"
+  const href = entry.record.startsWith("md_") ? `#/medien/${entry.record}` : `#/seiten/${entry.record}`
+
+  const failed = (refused: string | null) => (refused === null ? Panel.signedOut(registry) : setProblem(refused))
+  const move = async (start: string | null, end: string | null): Promise<string | null> => {
+    let refusal: string | null = null
+    await Attempt.run(
+      Api.moveScheduled({ csrf, id: entry.id, start, end }),
+      () => {
+        setEditing(false)
+        setProblem(null)
+      },
+      (refused) => {
+        refusal = refused
+        if (refused === null) Panel.signedOut(registry)
+      },
+    )
+    void Schedule.refresh(registry)
+    return refusal
+  }
+  const cancelEnd = () => void move(entry.start, null).then(setProblem)
+  const takeBack = () =>
+    void Attempt.run(
+      Api.takeBackScheduled({ csrf, id: entry.id }),
+      ({ record }) => {
+        void Schedule.refresh(registry)
+        void Panel.refreshPages(registry)
+        if (record === undefined) return
+        const there = record.startsWith("md_") ? `#/medien/${record}` : `#/seiten/${record}`
+        // The route opens another record; the one that is open needs a fresh look.
+        if (window.location.hash === there) void props.controller.open(record)
+        else window.location.hash = there
+      },
+      failed,
+    )
+
+  const takeBackLabel = entry.by === "assistant" && !revert ? "Zurück zur Prüfung" : entry.mine && !revert ? "Zurück in den Entwurf" : "In meinen Entwurf holen"
+  // A scheduled end is no draft anyone wrote: only a conflict gives someone a reason to edit it.
+  const canTakeBack = !revert || state !== "planned"
+  return (
+    <li className="gpl-entry">
+      <Tag state={state} />
+      {props.named && (
+        <p className="gpl-name">
+          <a href={href}>{nameOf(entry)}</a>
+        </p>
+      )}
+      <p className="gpl-what">{sentence(entry)}</p>
+      <p className="gpl-hint">
+        {entry.changes === 1 ? "1 Änderung" : `${entry.changes} Änderungen`} {entry.by === "assistant" ? "von einem Assistenten" : entry.mine ? "von dir" : "von jemand anderem"}
+        {entry.note === null ? "" : `: ${entry.note}`}
+      </p>
+      {problem !== null && !editing && (
+        <p className="problem" role="alert">
+          <span className="problem-mk" aria-hidden="true">!</span> {problem}
+        </p>
+      )}
+      {editing ? (
+        <Times start={entry.start} end={entry.end ?? ""} submit="Zeiten speichern" onSubmit={move} onClose={() => setEditing(false)} />
+      ) : (
+        <div className="gpl-acts">
+          {state !== "conflict" && (
+            <button className="btn-sm" type="button" onClick={() => setEditing(true)}>
+              {revert ? "Ende ändern" : "Zeiten ändern"}
+            </button>
+          )}
+          {entry.end !== null && (revert || state !== "conflict") && (
+            <button className="btn-sm" type="button" onClick={cancelEnd}>
+              Ende aufheben
+            </button>
+          )}
+          {canTakeBack && (
+            <button className="btn-sm" type="button" onClick={takeBack}>
+              {takeBackLabel}
+            </button>
+          )}
+        </div>
+      )}
+    </li>
+  )
+}
+
+/** The screen that lists every scheduled change. */
+export function Geplant(props: { readonly controller: Editor.Controller; readonly csrf: string }) {
+  const schedule = useAtomValue(Schedule.listAtom)
+  return (
+    <section className="card" aria-label="Geplante Änderungen">
+      <h1 className="card-t">Geplante Änderungen</h1>
+      {schedule !== null && schedule.scheduled.length === 0 && (
+        <p className="card-lead">Gerade ist nichts geplant. Bearbeite eine Seite und wähl „Einplanen“, damit deine Änderungen später von selbst online gehen.</p>
+      )}
+      {schedule !== null && schedule.scheduled.length > 0 && (
+        <ul className="gpl-list">
+          {schedule.scheduled.map((entry) => (
+            <Entry key={entry.id} entry={entry} controller={props.controller} csrf={props.csrf} named />
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+/** On the open Page: the form that schedules its draft, and what is scheduled on it already. */
+export function GeplantOnPage(props: { readonly controller: Editor.Controller; readonly csrf: string }) {
+  const registry = useContext(RegistryContext)
+  const planning = useAtomValue(Schedule.planningAtom)
+  const entries = useAtomValue(Schedule.onOpenAtom)
+  const count = useAtomValue(Editor.countAtom)
+  const close = () => registry.set(Schedule.planningAtom, false)
+  return (
+    <>
+      {planning && count > 0 && (
+        <section className="card gpl-card" aria-label="Einplanen">
+          <h2 className="card-t">Wann sollen deine Änderungen online gehen?</h2>
+          <Times start="" end="" submit="Einplanen" onSubmit={props.controller.publishLater} onClose={close} />
+        </section>
+      )}
+      {entries.length > 0 && (
+        <section className="card gpl-card" aria-label="Auf dieser Seite geplant">
+          <ul className="gpl-list">
+            {entries.map((entry) => (
+              <Entry key={entry.id} entry={entry} controller={props.controller} csrf={props.csrf} named={false} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  )
+}
+
+/** Opens the form that schedules the draft. */
+export function PlanButton(props: { readonly disabled: boolean }) {
+  const registry = useContext(RegistryContext)
+  const planning = useAtomValue(Schedule.planningAtom)
+  return (
+    <button className="btn-sec" type="button" aria-expanded={planning && !props.disabled} disabled={props.disabled} onClick={() => registry.update(Schedule.planningAtom, (open) => !open)}>
+      Einplanen
+    </button>
+  )
+}
+
+/** The rail's way to the screen, with how many wait and how many need someone. */
+export function GeplantLink(props: { readonly current: boolean }) {
+  const scheduled = useAtomValue(Schedule.listAtom)?.scheduled ?? []
+  const open = scheduled.filter((entry) => Schedule.stateOf(entry) !== "planned").length
+  return (
+    <li>
+      <a className="ri" href="#/geplant" aria-current={props.current ? "page" : undefined}>
+        Geplante Änderungen
+        {scheduled.length > 0 && (
+          <small className="ri-draft gpl-tag" data-kind={open > 0 ? "conflict" : "planned"}>
+            <i className="gpl-mk" aria-hidden="true" /> {open === 0 ? `${scheduled.length} geplant` : open === 1 ? "1 braucht dich" : `${open} brauchen dich`}
+          </small>
+        )}
+      </a>
+    </li>
+  )
+}
+
+/** Keeps the list fresh, and says on every screen but the list's own what did not go as scheduled. */
+export function GeplantNotice(props: { readonly quiet: boolean }) {
+  const registry = useContext(RegistryContext)
+  const scheduled = useAtomValue(Schedule.listAtom)?.scheduled ?? []
+  useEffect(() => {
+    const look = () => void Schedule.refresh(registry)
+    look()
+    window.addEventListener("focus", look)
+    return () => window.removeEventListener("focus", look)
+  }, [registry])
+  if (props.quiet) return null
+  return scheduled
+    .filter((entry) => entry.status !== "approved")
+    .map((entry) => (
+      <p className="notice gpl-notice" role="status" key={entry.id}>
+        <Tag state={Schedule.stateOf(entry)} /> „{nameOf(entry)}“: {sentence(entry)}{" "}
+        <a className="chipbtn" href="#/geplant">
+          Ansehen
+        </a>
+      </p>
+    ))
+}

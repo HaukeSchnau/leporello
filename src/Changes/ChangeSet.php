@@ -370,6 +370,37 @@ final readonly class ChangeSet
     }
 
     /**
+     * This set approved by $by to go live at $publishAt and back at $revertAt, both in UTC. A draft
+     * keeps its `rev`, so a tab still open on it finds its next autosave stale once it is a draft again.
+     */
+    public function scheduled(string $by, string $publishAt, ?string $revertAt): self
+    {
+        $meta = ['approvedBy' => $by, 'publishAt' => $publishAt] + array_filter(['revertAt' => $revertAt], is_string(...)) + array_diff_key($this->meta, ['revertAt' => true]);
+
+        return new self($this->id, 'approved', $this->format, $this->author, $meta, $this->changes, $this->rev, $this->baseSeq);
+    }
+
+    /** This scheduled set as the draft $id of $author's, with no times and no approval. */
+    public function takenBack(string $id, string $author, int $head, string $now): self
+    {
+        $meta = array_diff_key($this->meta, ['approvedBy' => true, 'publishAt' => true, 'revertAt' => true, 'reverts' => true]);
+
+        return new self($id, 'editing', $this->format, $author, $meta, $this->changes, ($this->rev ?? 0) + 1, $this->baseSeq ?? $head, pending: ['updatedAt' => $now]);
+    }
+
+    /** This approved Proposal waiting for its review again, with the times its Assistant asked for. */
+    public function proposedAgain(): self
+    {
+        return new self($this->id, 'proposed', $this->format, $this->author, array_diff_key($this->meta, ['approvedBy' => true]), $this->changes);
+    }
+
+    /** Whether this is the `rv_` set that ends a scheduled change. */
+    public function isScheduledRevert(): bool
+    {
+        return str_starts_with($this->id, 'rv_');
+    }
+
+    /**
      * This editing set discarded, because no one saved it for too long. It stays in `pending/` as a
      * rejected set, the record its author is told about, until pruning deletes it.
      */

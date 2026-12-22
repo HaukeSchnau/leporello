@@ -10,6 +10,7 @@ use Leporello\Backup\Restic;
 use Leporello\Backup\Restore;
 use Leporello\Changes\Adopt;
 use Leporello\Changes\Drift;
+use Leporello\Changes\DueRun;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Migrate;
 use Leporello\Changes\Migrations;
@@ -591,7 +592,7 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function due(SiteFiles $site): array
     {
-        $due = Publish::of($site, $site->schema())->due();
+        $due = (DueRun::of($site))();
         $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
 
         return [$failed === [] ? 0 : 1, $due];

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\DueRun;
 use Leporello\Changes\Migrate;
-use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
 use Leporello\Doctor;
 use Leporello\Forms\Inbox;
@@ -97,7 +97,7 @@ final class Front
         }
         if ($cache?->wakeUpHasPassed() === true) {
             // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
-            Publish::of($site, $site->schema())->due();
+            (DueRun::of($site))();
         }
         if (str_starts_with($path, Preview::PREFIX)) {
             return Preview::land($site, self::server('REQUEST_METHOD'), substr($path, strlen(Preview::PREFIX)));

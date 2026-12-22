@@ -17,6 +17,7 @@ export type Route =
   | { readonly kind: "forgot" }
   | { readonly kind: "password" }
   | { readonly kind: "security" }
+  | { readonly kind: "scheduled" }
 
 const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
 const media = /^#\/medien\/(md_[0-9A-HJKMNP-TV-Z]{26})$/
@@ -45,6 +46,9 @@ export const parse = (hash: string): Route => {
       return { kind: "forgot" }
     case "#/passwort":
       return { kind: "password" }
+    // The conflict mail links here (src/Changes/DueRun.php).
+    case "#/geplant":
+      return { kind: "scheduled" }
     case "#/anmeldung":
       return { kind: "security" }
     default:
