@@ -11,7 +11,7 @@ import { useNarrow } from "./Dock.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { useAboveKeyboard } from "./Keyboard.ts"
-import { useScrollAfterPress } from "./Scroll.ts"
+import { useAfterPress } from "./Scroll.ts"
 import { SectionControls } from "./SectionControls.tsx"
 
 // Auf der Seite: the page canvas, the Site's own render of the Page with the saved draft applied. A
@@ -198,7 +198,7 @@ export function Seite(props: {
     }
   }, [document, controller, registry, lang])
 
-  const afterPress = useScrollAfterPress()
+  const afterPress = useAfterPress()
   useAboveKeyboard(frame, session !== null, afterPress)
 
   // The record is read again and takes no edits meanwhile.
@@ -210,22 +210,18 @@ export function Seite(props: {
   // The text on the page closes when the person goes on elsewhere in the panel, or selects something else.
   useEffect(() => {
     if (session === null) return
-    let over = 0
-    const isElsewhere = (event: Event) => event.target instanceof Element && event.target.closest(KEEPS_EDITING) === null
-    const onFocus = (event: Event) => isElsewhere(event) && setSession(null)
-    // Closing takes the toolbar away, which moves the outline rail on a phone, so it waits until the press is
-    // over and its click went where the finger was. A swipe ends in no release, and the text stays open.
-    const onRelease = (event: Event) => {
-      if (isElsewhere(event)) over = window.setTimeout(() => setSession(null))
+    // Closing takes the toolbar away, which moves the outline rail on a phone. A swipe ends in no release, and
+    // the text stays open.
+    const onElsewhere = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest(KEEPS_EDITING) === null) afterPress(() => setSession((now) => (now === session ? null : now)))
     }
-    window.document.addEventListener("focusin", onFocus)
-    window.document.addEventListener("pointerup", onRelease)
+    window.document.addEventListener("focusin", onElsewhere)
+    window.document.addEventListener("pointerup", onElsewhere)
     return () => {
-      clearTimeout(over)
-      window.document.removeEventListener("focusin", onFocus)
-      window.document.removeEventListener("pointerup", onRelease)
+      window.document.removeEventListener("focusin", onElsewhere)
+      window.document.removeEventListener("pointerup", onElsewhere)
     }
-  }, [session])
+  }, [session, afterPress])
   useEffect(() => {
     // An Embed's Fields, in the dialog over the page, lie inside the text that holds the Embed.
     if (session !== null && field !== session.path && field?.startsWith(`${session.path}/`) !== true) setSession(null)

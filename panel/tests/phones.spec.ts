@@ -271,6 +271,22 @@ test.describe("on a phone", () => {
     await expect.poll(() => framed(page)).toEqual([2])
   })
 
+  test("a tap beside the text being edited works what the finger touched, however late its click comes", async ({ page, site }) => {
+    await open(page, site)
+    await canvas(page).getByText("Sauerteig").tap()
+    await expect(page.locator(".bar").getByRole("toolbar", { name: "Text formatieren" })).toBeVisible()
+    const all = minimap(page).getByRole("button", { name: "Alle Abschnitte" })
+    const before = (await box(all)).y
+
+    // A finger's click comes in a later task than its release, and the outline rail must not move in between.
+    for (const type of ["pointerdown", "pointerup"]) await all.dispatchEvent(type, { bubbles: true, pointerType: "touch" })
+    await page.waitForTimeout(100)
+    expect((await box(all)).y).toBe(before)
+    await all.dispatchEvent("click")
+    await expect(outline(page)).toBeVisible()
+    await expect(edited(page)).toHaveCount(0)
+  })
+
   test("the bar and the format toolbar stay on the screen when iOS moves it down the window for its keyboard", async ({ page, site }) => {
     // Playwright's browsers have no on-screen keyboard, so this one says what Safari says.
     await page.addInitScript(() => {
@@ -290,7 +306,7 @@ test.describe("on a phone", () => {
     const top = async () => (await box(publish)).y
     await expect.poll(top).toBeLessThan(20)
     const before = await top()
-    const bold = page.getByRole("button", { name: "Fett" })
+    const bold = page.locator(".bar").getByRole("button", { name: "Fett" })
     const toolbar = (await box(bold)).y
 
     await pan(77, 480)
