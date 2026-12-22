@@ -27,12 +27,12 @@ const bringIntoView = (element: Element) => {
 }
 
 /**
- * Scrolls the panel to an element of the page. During a press it waits until the press is over: scrolling
- * moves the card until it is pinned, and a button that moves away under the pointer gets no click.
+ * Runs a scroll of the panel, during a press once it is over: scrolling moves the card until it is
+ * pinned, and a button that moves away under the pointer gets no click. Scrolls keep their order.
  */
-const useReveal = () => {
+const useScrollAfterPress = () => {
   const pressed = useRef(false)
-  const waiting = useRef<Element | null>(null)
+  const waiting = useRef<Array<() => void>>([])
   useEffect(() => {
     let over = 0
     const down = () => {
@@ -43,8 +43,7 @@ const useReveal = () => {
     const up = () => {
       over = window.setTimeout(() => {
         pressed.current = false
-        waiting.current?.scrollIntoView({ block: "nearest" })
-        waiting.current = null
+        for (const scroll of waiting.current.splice(0)) scroll()
       })
     }
     window.addEventListener("pointerdown", down, true)
@@ -57,9 +56,9 @@ const useReveal = () => {
       window.removeEventListener("pointercancel", up, true)
     }
   }, [])
-  return useCallback((element: Element | null) => {
-    if (pressed.current) waiting.current = element
-    else element?.scrollIntoView({ block: "nearest" })
+  return useCallback((scroll: () => void) => {
+    if (pressed.current) waiting.current.push(scroll)
+    else scroll()
   }, [])
 }
 
@@ -260,17 +259,17 @@ export function Seite(props: {
   }, [selected, field, document, render])
 
   // Keeps what is selected elsewhere in view.
-  const reveal = useReveal()
+  const afterPress = useScrollAfterPress()
   useEffect(() => {
     if (document === null || selected === null) return
     const here = clicked.current === selected
     clicked.current = undefined
-    if (!here) reveal(Canvas.sectionElement(document, selected))
-  }, [selected, document, reveal])
+    if (!here) afterPress(() => Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" }))
+  }, [selected, document, afterPress])
   useEffect(() => {
     if (document === null || field === null || !docked || host.current !== null) return
-    reveal(Canvas.fieldElements(document, field)[0] ?? null)
-  }, [field, document, docked, reveal])
+    afterPress(() => Canvas.fieldElements(document, field)[0]?.scrollIntoView({ block: "nearest" }))
+  }, [field, document, docked, afterPress])
 
   // In the flow the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null
@@ -313,17 +312,19 @@ export function Seite(props: {
   useEffect(() => {
     if (!anchored) return
     // The card shows once its place is measured.
-    const next = requestAnimationFrame(() => {
-      if (host.current === null && card.current?.contains(window.document.activeElement) === false) bringIntoView(card.current.querySelector(".fe[data-selected]") ?? card.current)
-    })
+    const next = requestAnimationFrame(() =>
+      afterPress(() => {
+        if (host.current === null && card.current?.contains(window.document.activeElement) === false) bringIntoView(card.current.querySelector(".fe[data-selected]") ?? card.current)
+      }),
+    )
     return () => cancelAnimationFrame(next)
-  }, [anchored, selected, field, clicks])
+  }, [anchored, selected, field, clicks, afterPress])
 
   const open = registry.get(Editor.openAtom)
   const editable = session === null || open.kind !== "editing" ? undefined : Editor.fieldOf(open, session.path)
 
   return (
-    <div className="seite">
+    <div className="seite" data-loading={document === null ? "" : undefined}>
       {props.header}
       <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox={Canvas.sandbox()} />
       {document !== null && <SectionControls document={document} frame={frame} controller={controller} />}
