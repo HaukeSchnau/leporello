@@ -113,6 +113,12 @@ final class Site
         return self::named($this->forms, $name) ?? throw new SchemaError("The Schema declares no form $name.");
     }
 
+    /** @return list<string> */
+    public function formNames(): array
+    {
+        return array_column($this->forms, 'name');
+    }
+
     public function hasForm(string $name): bool
     {
         return self::named($this->forms, $name) !== null;

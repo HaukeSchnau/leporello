@@ -9,6 +9,7 @@ use Leporello\Changes\ChangeLog;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
+use Leporello\Forms\Submissions;
 use Leporello\Http\ApacheZone;
 use Leporello\Http\Htaccess;
 use Leporello\SiteFiles;
@@ -33,8 +34,9 @@ use Leporello\TestHooks;
  * - `cache/.release` names the release that rendered it. A Deploy brings new templates and a new
  *   layout, so the first PHP request on another release clears the whole cache.
  *
- * It also keeps the next wake-up: the earliest `publishAt` still pending, or the earliest date
- * boundary ahead that a cached Page compared with (see Dates), whichever comes first. A `publishAt`
+ * It also keeps the next wake-up: the earliest `publishAt` still pending, the earliest date
+ * boundary ahead that a cached Page compared with (see Dates), or the earliest end of a form
+ * submission's retention period (see Submissions), whichever comes first. A `publishAt`
  * that has passed stays the wake-up until `due` applies its set, so a writer other than `due`
  * never moves the wake-up past it. `.htaccess` serves the
  * cache only until then, and `cache/.wake` holds it for PHP. `cache/.boundaries` maps each cached
@@ -55,6 +57,7 @@ final readonly class HtmlCache
     private ChangeLog $log;
     private Renderer $renderer;
     private Schedule $schedule;
+    private Submissions $submissions;
 
     private function __construct(private SiteFiles $site, private string $webspace)
     {
@@ -65,6 +68,7 @@ final readonly class HtmlCache
         $this->log = new ChangeLog("$site->content/.changes/log", $this->files);
         $this->renderer = new Renderer($site);
         $this->schedule = new Schedule("$site->content/.changes/pending", $site->schema()->sourceLanguage());
+        $this->submissions = Submissions::of($site);
     }
 
     /** The webspace's cache, or null for a Site's repository, which has none. */
@@ -93,8 +97,8 @@ final readonly class HtmlCache
     }
 
     /**
-     * Brings the cache, the next wake-up and `.htaccess` up to the log's head and the clock. Safe
-     * to repeat and to cut short.
+     * Brings the cache, the next wake-up and `.htaccess` up to the log's head and the clock, and
+     * deletes the form submissions whose period has ended. Safe to repeat and to cut short.
      *
      * @return int|null the next wake-up as a Unix time
      */
@@ -283,12 +287,14 @@ final readonly class HtmlCache
 
     /**
      * Stores the next wake-up for PHP, then writes it into `.htaccess`. A crash between the two
-     * leaves `.htaccess` stale, which the next PHP request sees and fixes.
+     * leaves `.htaccess` stale, which the next PHP request sees and fixes. Submissions are deleted
+     * here, where the next one's end is asked for, so no wake-up ever moves past one that is due.
      */
     private function writeWakeUp(int $now): ?int
     {
         $wakeUp = $this->schedule->next();
-        foreach ($this->boundaries() as $at) {
+        $submissionEnds = $this->submissions->deleteExpired($now);
+        foreach ([...array_values($this->boundaries()), ...($submissionEnds === null ? [] : [$submissionEnds])] as $at) {
             if ($at > $now) {
                 $wakeUp = min($wakeUp ?? $at, $at);
             }

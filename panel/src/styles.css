@@ -1722,3 +1722,123 @@ fieldset.img > legend {
     grid-template-areas: "seite" "card";
   }
 }
+
+/* ---------- form submissions ---------- */
+
+.sbm {
+  max-width: 760px;
+}
+.sbm-done {
+  margin: 0;
+}
+.sbm-done:not(:empty) {
+  margin-bottom: 14px;
+}
+.sbm-form + .sbm-form {
+  margin-top: 28px;
+  border-top: 1px solid var(--c-line);
+  padding-top: 20px;
+}
+.sbm-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+.sbm-h .card-t {
+  margin: 0;
+}
+.sbm-csv {
+  margin-left: auto;
+  text-decoration: none;
+}
+.sbm-warn {
+  margin: 0 0 10px;
+  padding: 8px 12px;
+  border-left: 2px solid var(--c-bad);
+}
+.sbm-list {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+  border-top: 1px solid var(--c-line);
+}
+.sbm-list > li {
+  border-bottom: 1px solid var(--c-line);
+}
+.sbm-entry > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 10px 0;
+  cursor: pointer;
+}
+.sbm-entry > summary::before {
+  content: "›";
+  width: 8px;
+  color: var(--c-mute);
+  transition: rotate var(--fade);
+}
+.sbm-entry[open] > summary::before {
+  rotate: 90deg;
+}
+.sbm-from {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sbm-entry[open] {
+  padding-bottom: 14px;
+}
+.sbm-entry[open] .sbm-from {
+  font-weight: 600;
+}
+.sbm-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+.sbm-answers {
+  margin: 0 0 12px;
+  display: grid;
+  gap: 8px;
+}
+.sbm-answers dt {
+  color: var(--c-mute);
+  font-size: 12px;
+}
+.sbm-answers dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sbm-ask {
+  margin: 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--c-ink);
+  line-height: 2.2;
+}
+.sbm-ask .btn-sm {
+  line-height: 1.45;
+}
+.sbm-keep {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.sbm-keep > p {
+  flex-basis: 100%;
+  margin: 0;
+}
+.sbm-days {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.sbm-days .in {
+  width: 72px;
+}

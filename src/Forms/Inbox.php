@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Leporello\Forms;
 
 use Leporello\AtomicFiles;
+use Leporello\Changes\SiteLock;
 use Leporello\Content\Ids;
 use Leporello\Json;
 use Leporello\Mail\Mailer;
 use Leporello\Mail\Message;
+use Leporello\Render\HtmlCache;
 use Leporello\Schema\Form;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
@@ -26,8 +28,8 @@ use Leporello\TestHooks;
  * A submission is `storage/forms/<form>/fs_<ULID>.json`: `{id, form, path, receivedAt, fields,
  * notified}`. `fields` holds each Field's value as Content would, `null` when empty and `true` for
  * a ticked toggle. `notified` turns true once the mailbox took the notification, so a submission
- * whose mail failed, or that came past the hourly mail limit, is still kept. The form's
- * `retentionDays` in the Schema says how long.
+ * whose mail failed, or that came past the hourly mail limit, is still kept.
+ * Submissions says how long.
  */
 final readonly class Inbox
 {
@@ -115,6 +117,11 @@ final readonly class Inbox
         $files = new AtomicFiles($this->site->storage('tmp'));
         $submission = ['id' => $id, 'form' => $name, 'path' => $path, 'receivedAt' => gmdate('Y-m-d\TH:i:s\Z', $now), 'fields' => (object) $values, 'notified' => false];
         $files->replace($file, Json::encode($submission));
+        // The end of its retention period becomes a wake-up, before a slow mailbox can cut the request short.
+        $cache = HtmlCache::of($this->site);
+        if ($cache !== null) {
+            SiteLock::of($this->site)->hold($cache->refresh(...));
+        }
 
         try {
             Mailer::of($this->site)->send($this->notification($entry, $path, $values, $now));
@@ -123,7 +130,10 @@ final readonly class Inbox
 
             return;
         }
-        $files->replace($file, Json::encode(array_replace($submission, ['notified' => true])));
+        // Unless someone deleted it in the panel while the mail went out.
+        if (is_file($file)) {
+            $files->replace($file, Json::encode(array_replace($submission, ['notified' => true])));
+        }
     }
 
     /**
@@ -138,20 +148,11 @@ final readonly class Inbox
         $config = $this->site->config();
         $replyTo = null;
         $text = "Über das Formular „{$entry['label']}“ auf " . $config->origin() . "$path kam eine Nachricht:\n";
-        foreach ($entry['fields'] as $field) {
-            $name = is_string($field['name'] ?? null) ? $field['name'] : '';
-            $value = $values[$name] ?? null;
-            if ($field['type'] === 'email' && is_string($value)) {
-                $replyTo ??= $value;
+        foreach (Answers::of($entry['fields'], $values) as $answer) {
+            if ($answer['type'] === 'email') {
+                $replyTo ??= $answer['value'];
             }
-            $shown = match (true) {
-                $value === null => '–',
-                $value === true => 'Ja',
-                $field['type'] === 'select' => self::optionLabel($field, (string) $value),
-                default => (string) $value,
-            };
-            $label = is_string($field['label'] ?? null) ? $field['label'] : $name;
-            $text .= "\n$label:\n$shown\n";
+            $text .= "\n{$answer['label']}:\n" . ($answer['value'] ?? '–') . "\n";
         }
         $received = (new \DateTimeImmutable("@$now"))->setTimezone($config->zone)->format('d.m.Y, H:i');
         $text .= "\n–\nEingegangen am $received. " . ($replyTo === null ? '' : 'Eine Antwort auf diese Mail geht an den Absender. ')
@@ -216,18 +217,6 @@ final readonly class Inbox
         }
 
         return $errors;
-    }
-
-    /** @param array<string, mixed> $field a select's dump entry */
-    private static function optionLabel(array $field, string $value): string
-    {
-        foreach (is_array($field['options'] ?? null) ? $field['options'] : [] as $option) {
-            if (is_array($option) && ($option['value'] ?? null) === $value && is_string($option['label'] ?? null)) {
-                return $option['label'];
-            }
-        }
-
-        return $value;
     }
 
     /** When the form was shown, if $token is one this Site signed for the form and its Section or Embed. */

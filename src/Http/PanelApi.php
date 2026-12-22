@@ -136,6 +136,11 @@ final readonly class PanelApi
         if ($previewLink !== null && !Ids::is('pv', $previewLink)) {
             return self::json(400, ['error' => 'Das ist keine Link-ID.']);
         }
+        $form = $parts[0] === 'forms' ? $parts[1] ?? null : null;
+        $submission = $form !== null && ($parts[2] ?? null) === 'submissions' ? $parts[3] ?? null : null;
+        if ($submission !== null && !Ids::is('fs', $submission)) {
+            return self::json(400, ['error' => 'Das ist keine Nachrichten-ID.']);
+        }
         if ($request->method === 'OPTIONS') {
             // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
             return [204, '', ['Cache-Control' => 'no-store']];
@@ -169,6 +174,12 @@ final readonly class PanelApi
         }
         if ($previewLink !== null) {
             $shape[3] = '{link}';
+        }
+        if ($form !== null) {
+            $shape[1] = '{form}';
+        }
+        if ($submission !== null) {
+            $shape[3] = '{submission}';
         }
 
         $at = [$request->method, implode('/', $shape)];
@@ -231,6 +242,14 @@ final readonly class PanelApi
             ['GET', 'snapshot-tokens'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['tokens' => SnapshotTokens::of($this->site)->list()]))),
             ['POST', 'snapshot-tokens'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createSnapshotToken($request))),
             ['DELETE', 'snapshot-tokens/{token}'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->revokeSnapshotToken((string) $snapshotToken))),
+            ['GET', 'forms'] => $read(fn (): array => (new SubmissionsApi($this->site))->list()),
+            ['GET', 'forms/{form}/export'] => $read(fn (): array => (new SubmissionsApi($this->site))->export((string) $form)),
+            ['PUT', 'forms/{form}/retention'] => $write(function () use ($request, $form): array {
+                $input = self::input($request);
+
+                return $input instanceof \stdClass ? (new SubmissionsApi($this->site))->keepFor((string) $form, $input) : $input;
+            }),
+            ['DELETE', 'forms/{form}/submissions/{submission}'] => $write(fn (): array => (new SubmissionsApi($this->site))->delete((string) $form, (string) $submission)),
             default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
     }

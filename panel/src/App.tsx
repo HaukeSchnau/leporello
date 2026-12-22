@@ -16,6 +16,7 @@ import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Library } from "./Library.ts"
 import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
+import { Nachrichten } from "./Nachrichten.tsx"
 import { Route } from "./Route.ts"
 import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
@@ -61,6 +62,7 @@ function Shell(props: {
   const admin = props.session.account.role === "admin"
   const accounts = admin && props.route.kind === "accounts"
   const server = admin && props.route.kind === "server"
+  const submissions = props.route.kind === "submissions"
   const creating = props.route.kind === "new"
   const password = props.route.kind === "password"
   const security = props.route.kind === "security"
@@ -125,7 +127,7 @@ function Shell(props: {
   }, [controller])
 
   const title = open.kind === "editing" && open.media !== null ? null : (props.pages.find((summary) => summary.id === page)?.title ?? null)
-  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library
+  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library && !submissions
 
   return (
     <div className="panel" data-page={nothing ? "none" : "open"}>
@@ -173,6 +175,14 @@ function Shell(props: {
               </a>
             </li>
           </ul>
+          <h2 className="rail-h">Formulare</h2>
+          <ul>
+            <li>
+              <a className="ri" href="#/nachrichten" aria-current={submissions ? "page" : undefined}>
+                Nachrichten
+              </a>
+            </li>
+          </ul>
           {admin && (
             <>
               <h2 className="rail-h">Verwaltung</h2>
@@ -208,6 +218,7 @@ function Shell(props: {
           {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
           {password && <ChangePassword session={props.session} />}
           {security && <Security session={props.session} />}
+          {submissions && <Nachrichten session={props.session} />}
           {library && <Mediathek controller={controller} />}
           {open.kind === "none" && nothing && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
           {open.kind === "loading" && (
