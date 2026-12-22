@@ -64,9 +64,9 @@ final class Front
             // First: before the switch, this release is a candidate, which must not touch what the live one serves.
             return (new DeployEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
-        $apacheTime = self::server('REDIRECT_LEP_TIME') ?: self::server('LEP_TIME');
+        $apacheTime = self::server(Htaccess::TIME_VARIABLE) ?: self::server('REDIRECT_' . Htaccess::TIME_VARIABLE);
         if (str_starts_with($path, Doctor::PROBES)) {
-            $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path, $site->config()->trustedProxies), $apacheTime !== '');
+            $answer = Doctor::answerProbe($site, $path, Request::fromGlobals($path, $site->config()->trustedProxies), $apacheTime !== '', self::server('REDIRECT_URL') !== '');
 
             return $answer === null
                 ? [404, self::statusPage('Not Found'), []]

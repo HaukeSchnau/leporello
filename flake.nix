@@ -207,7 +207,7 @@
                 touch $out
               '';
         in
-        {
+        rec {
           composer-validate = check "composer-validate" floor "composer validate --strict --no-interaction";
           php-lint = check "php-lint" floor ''
             find bin src tests webspace -type f \( -name '*.php' -o -path bin/leporello \) -print0 \
@@ -233,6 +233,11 @@
             export TZDIR=${pkgs.tzdata}/share/zoneinfo
             php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped
           '';
+          # The same on a stand-in for a shared host whose rules run through suexec (tests/ApacheWebspace.php).
+          phpunit-apache-suexec = phpunit-apache.overrideAttrs {
+            name = "leporello-phpunit-apache-suexec";
+            LEPORELLO_TEST_HOST = "suexec";
+          };
           # The release tag scripts/release-tag.sh pushes, against local bare repositories, and a fresh Site
           # that installs it with Composer. The tests commit the whole repository, as main holds it.
           release-tag = check "release-tag" floor ''

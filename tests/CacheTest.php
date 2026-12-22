@@ -169,6 +169,17 @@ final class CacheTest extends TestCase
         yield 'a template' => ['/releases/test/site/templates/seite.php'];
         yield 'vendor' => ['/releases/test/vendor/autoload.php'];
         yield 'a cache file by name' => ['/cache/index.html'];
+        yield 'a cache file as a folder' => ['/cache/index.html/'];
+        yield 'a cache file, percent-encoded' => ['/%63ache/index.html'];
+        yield 'a cache file behind two slashes' => ['//cache/index.html'];
+        yield 'a cache file through a parent folder' => ['/termine/../cache/index.html'];
+        yield 'a cache file through index.php' => ['/index.php/../cache/index.html'];
+        yield 'a cache file in upper case' => ['/CACHE/index.html'];
+        yield 'the cache folder' => ['/cache/'];
+        yield 'the cache folder without its slash' => ['/cache'];
+        yield 'the stored wake-up' => ['/cache/.wake'];
+        yield 'Apache\'s zone' => ['/cache/.zone'];
+        yield 'the doctor check\'s probe file' => ['/cache/.time-probe'];
         yield 'a media record' => ['/media/md_01JFQ9MED1A000000000000000/media.json'];
     }
 
@@ -189,6 +200,21 @@ final class CacheTest extends TestCase
 
         self::assertContains($response['status'], [403, 404], $response['body']);
         self::assertStringNotContainsString('SECRET', $response['body']);
+    }
+
+    public function testNoRequestHeaderOpensTheCacheFolder(): void
+    {
+        $this->get('/');
+        $headers = [];
+        foreach (['Lep-Cache', 'LEP_CACHE', 'Redirect-Lep-Cache', 'REDIRECT_LEP_CACHE', 'Redirect-Status'] as $name) {
+            $headers[$name] = '1';
+        }
+
+        foreach (['/cache/index.html', '/cache/.wake', '/cache/'] as $path) {
+            $response = $this->get($path, $headers);
+            self::assertSame(404, $response['status'], $path);
+            self::assertSame('index.php', $this->lastServed(), $path);
+        }
     }
 
     public function testAnErrorPageIsHtmlWithNoCache(): void
