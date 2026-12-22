@@ -7,6 +7,7 @@ import { Canvas } from "./Canvas.ts"
 import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
+import { SectionControls } from "./SectionControls.tsx"
 
 // Auf der Seite: the page canvas, the Site's own render of the Page with the saved draft applied. A
 // click selects the Section and the Field it hits, for the outline rail and the fields card too, and
@@ -257,6 +258,7 @@ export function Seite(props: {
     <div className="seite">
       {props.header}
       <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox={Canvas.sandbox()} />
+      {document !== null && <SectionControls document={document} frame={frame} controller={controller} />}
       {session !== null && editable !== undefined && isText(editable) && (
         <CanvasEditor
           key={session.path}
