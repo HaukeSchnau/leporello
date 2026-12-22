@@ -868,7 +868,7 @@ The v1 checklist from the security research, ordered by impact. Every module abo
 9. **CSRF** token in a custom header plus SameSite cookies.
 10. **No outbound fetch of user-supplied URLs.** The OAuth client allowlist is the one exception, and it is an allowlist.
 11. **Image limits** by pixel budget, and no anonymous resizing.
-12. **No leaks:** no system paths or versions in errors, HTML or JS globals, and `hash_equals` for every token compare.
+12. **No leaks:** no system paths or versions in errors, HTML or JS globals, and `hash_equals` for every token compare. A logged trace names the failed calls without their arguments, since a login's hold the password. A folder in the webspace answers like a path that doesn't exist.
 
 A security review comes before the first client goes live, with OAuth as its focus, since auth is where the baseline found critical CVEs.
 

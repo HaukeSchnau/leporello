@@ -26,6 +26,8 @@ final class Front
     public static function serve(string $webspace, string $release): void
     {
         ini_set('display_errors', '0');
+        // PHP writes the arguments of each call into a trace, and a login's hold the password.
+        ini_set('zend.exception_ignore_args', '1');
         header_remove('X-Powered-By');
 
         try {
