@@ -36,12 +36,13 @@ use Leporello\TestHooks;
  *
  * @phpstan-import-type Conflict from TreeChanges
  * @phpstan-import-type Use from Uses
+ * @phpstan-type Refusal array{result: 'conflicted', id: string, conflicts: list<Conflict>}
+ *     |array{result: 'invalid', id: string, problems: list<Problem>}
+ *     |array{result: 'format-mismatch', id: string, needs: int, site: int, changeSet: int}
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
- *     |array{result: 'conflicted', id: string, conflicts: list<Conflict>}
- *     |array{result: 'invalid', id: string, problems: list<Problem>}
  *     |array{result: 'stale', id: string, rev: ?int}
- *     |array{result: 'format-mismatch', id: string, needs: int, site: int, changeSet: int}
+ *     |Refusal
  * @phpstan-type Problem array{page: string, field?: string, lang?: string, code: string, message: string, uses?: list<Use>}
  */
 final readonly class Publish
@@ -384,6 +385,44 @@ final readonly class Publish
         if ($rev !== null && $changeSet->rev !== $rev) {
             return ['result' => 'stale', 'id' => $id, 'rev' => $changeSet->rev];
         }
+        $vetted = $this->vetted($changeSet);
+        if (!$vetted instanceof ChangeSet) {
+            if ($vetted['result'] === 'conflicted') {
+                $this->files->replace($pending, $changeSet->conflicted($vetted['conflicts'])->toJson());
+            }
+
+            return $vetted;
+        }
+        if ($checkOnly) {
+            return ['result' => 'approved', 'id' => $id];
+        }
+
+        $seq = $this->log->head() + 1;
+        if (!$this->log->commit($seq, $vetted->toLogEntry($seq, TestHooks::now()))) {
+            throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
+        }
+        $this->finish($vetted);
+
+        return ['result' => 'live', 'id' => $id, 'seq' => $seq];
+    }
+
+    /**
+     * What keeps $set from going live as the Site is now, or null when nothing does. It leaves the
+     * pending file as it is, and runs under the Site lock.
+     *
+     * @return ?Refusal
+     */
+    public function refusal(ChangeSet $set): ?array
+    {
+        $vetted = $this->vetted($set);
+
+        return $vetted instanceof ChangeSet ? null : $vetted;
+    }
+
+    /** @return ChangeSet|Refusal $changeSet as it goes live, or what keeps it from it */
+    private function vetted(ChangeSet $changeSet): ChangeSet|array
+    {
+        $id = $changeSet->id;
         // Paths written at another format may point at Fields that no longer exist, or not yet.
         $needs = Migrations::shipped()->format();
         $site = ChangeSet::siteFormat($this->changes);
@@ -401,12 +440,10 @@ final readonly class Publish
         }
         $conflicts = [...$this->conflicts($pageChanges, $tree), ...$this->media->conflicts($mediaChanges)];
         if ($conflicts !== []) {
-            $this->files->replace($pending, $changeSet->conflicted($conflicts)->toJson());
-
             return ['result' => 'conflicted', 'id' => $id, 'conflicts' => $conflicts];
         }
-        // A conflicted set that still conflicts gets its conflicts brought up to date above. Once it
-        // no longer does, it still waits for a person to approve it again.
+        // A conflicted set that still conflicts gets its conflicts brought up to date. Once it no
+        // longer does, it still waits for a person to approve it again.
         if ($changeSet->status === 'conflicted') {
             throw new ContentError("pending/$id.json is conflicted: a person resolves each conflict and approves it again before it can go live.");
         }
@@ -426,17 +463,8 @@ final readonly class Publish
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
         }
-        if ($checkOnly) {
-            return ['result' => 'approved', 'id' => $id];
-        }
 
-        $seq = $this->log->head() + 1;
-        if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, TestHooks::now()))) {
-            throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
-        }
-        $this->finish($changeSet);
-
-        return ['result' => 'live', 'id' => $id, 'seq' => $seq];
+        return $changeSet;
     }
 
     /**

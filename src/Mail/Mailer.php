@@ -62,6 +62,24 @@ final readonly class Mailer
         SmtpClient::send($this->smtp, $password, $message, TestHooks::smtpCa());
     }
 
+    /**
+     * Sends $message once the answer is out where PHP-FPM allows it, and at the end of the process
+     * elsewhere. A failure reaches the error log, never the answer.
+     */
+    public function sendAfterTheAnswer(Message $message): void
+    {
+        register_shutdown_function(function () use ($message): void {
+            if (function_exists('fastcgi_finish_request')) {
+                fastcgi_finish_request();
+            }
+            try {
+                $this->send($message);
+            } catch (\Throwable $e) {
+                error_log("Leporello: a mail did not go out: {$e->getMessage()}");
+            }
+        });
+    }
+
     /** Counts the mail against the hourly limit before it goes out, so parallel sends cannot pass it. */
     private function count(): void
     {

@@ -2222,3 +2222,110 @@ dl.vs-times dd {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---------- scheduled changes ---------- */
+
+.gpl-card {
+  margin: 0 auto 12px;
+}
+
+.gpl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 18px;
+}
+
+.gpl-entry {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+
+.gpl-entry + .gpl-entry {
+  border-top: 1px solid var(--c-line);
+  padding-top: 18px;
+}
+
+.gpl-name,
+.gpl-what,
+.gpl-hint {
+  margin: 0;
+}
+
+.gpl-name {
+  font-weight: 600;
+}
+
+.gpl-hint {
+  color: var(--c-mute);
+  font-size: 12px;
+}
+
+.gpl-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ri-draft.gpl-tag {
+  display: flex;
+  font-weight: 400;
+}
+
+/* Planned is a clock's quarter; whatever needs someone is the hollow square every conflict has. */
+.gpl-mk {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px var(--c-mute);
+  background: conic-gradient(var(--c-mute) 25%, transparent 25%);
+}
+
+.gpl-tag:not([data-kind="planned"]) > .gpl-mk {
+  border-radius: 1px;
+  box-shadow: inset 0 0 0 2px var(--c-bad);
+  background: transparent;
+}
+
+.gpl-notice {
+  border-left-color: var(--c-bad);
+}
+
+.gpl-times {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+
+.gpl-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: 0 16px;
+}
+
+.gpl-fields .fld {
+  margin-bottom: 0;
+}
+
+.gpl-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+@media (max-width: 899px) {
+  .gpl-fields {
+    gap: 12px;
+  }
+
+  .bar-acts > .btn-sec,
+  .bar-acts > .btn-pub {
+    padding-inline: 10px;
+  }
+}

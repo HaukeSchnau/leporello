@@ -10,6 +10,7 @@ import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
+import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage, PlanButton } from "./Geplant.tsx"
 import { Login } from "./Login.tsx"
 import { NewPage } from "./NewPage.tsx"
 import { PageTree } from "./PageTree.ts"
@@ -17,6 +18,7 @@ import { Panel } from "./Panel.ts"
 import { Library } from "./Library.ts"
 import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
 import { Route } from "./Route.ts"
+import { Schedule } from "./Schedule.ts"
 import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Server } from "./Server.tsx"
@@ -68,6 +70,7 @@ function Shell(props: {
   const password = props.route.kind === "password"
   const security = props.route.kind === "security"
   const proposal = props.route.kind === "proposal" ? props.route.id : null
+  const scheduled = props.route.kind === "scheduled"
   const open = useAtomValue(Editor.openAtom)
   const controller = useMemo(
     () =>
@@ -82,6 +85,8 @@ function Shell(props: {
           void Panel.refreshPages(registry)
           // A Publish may change a file's metadata or where files are used.
           Library.refresh(registry)
+          registry.set(Schedule.planningAtom, false)
+          void Schedule.refresh(registry)
         },
         onGone: (notice, record) => {
           window.location.hash = record.startsWith("md_") ? "#/medien" : "#/"
@@ -96,6 +101,7 @@ function Shell(props: {
   useEffect(() => {
     if (page === null) registry.set(Editor.openAtom, { kind: "none" })
     else void controller.open(page)
+    registry.set(Schedule.planningAtom, false)
     // The list shows each draft's age. Refreshing it on the way between Pages, never while one is
     // edited, keeps a drag in the Formular from being re-rendered away.
     void Panel.refreshPages(registry)
@@ -119,7 +125,7 @@ function Shell(props: {
   }, [controller])
 
   const title = open.kind === "editing" && open.media !== null ? null : (props.pages.find((summary) => summary.id === page)?.title ?? null)
-  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library && proposal === null
+  const nothing = page === null && !accounts && !server && !creating && !password && !security && !library && proposal === null && !scheduled
 
   return (
     <div className="panel" data-page={nothing ? "none" : "open"}>
@@ -160,6 +166,7 @@ function Shell(props: {
                 + Neue Seite
               </a>
             </li>
+            <GeplantLink current={scheduled} />
           </ul>
           <h2 className="rail-h">Dateien</h2>
           <ul>
@@ -198,12 +205,14 @@ function Shell(props: {
         </nav>
         <main className="mat">
           <Discarded account={props.session.account.id} discarded={props.discarded} />
+          <GeplantNotice quiet={scheduled} />
           <Notice controller={controller} />
           {accounts && <Accounts session={props.session} />}
           {server && <Server session={props.session} />}
           {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
           {password && <ChangePassword session={props.session} />}
           {security && <Security session={props.session} />}
+          {scheduled && <Geplant controller={controller} csrf={props.session.csrf} />}
           {library && <Mediathek controller={controller} />}
           {proposal !== null && <Vorschlag key={proposal} id={proposal} session={props.session} dump={props.dump} pages={props.pages} />}
           {open.kind === "none" && nothing && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
@@ -219,6 +228,7 @@ function Shell(props: {
           )}
           {open.kind === "editing" && <RevertConflict editing={open} controller={controller} />}
           {open.kind === "editing" && <MovedConflict editing={open} controller={controller} />}
+          {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={props.session.csrf} />}
           {open.kind === "editing" &&
             (open.media === null ? (
               <Workspace key={open.page} editing={open} controller={controller} title={title} pages={props.pages} csrf={props.session.csrf} />
@@ -285,6 +295,7 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
   const hasProblems = useAtomValue(Editor.hasProblemsAtom)
   const pageChange = useAtomValue(Editor.pageChangeAtom)
   const media = useAtomValue(Editor.isMediaAtom)
+  const scheduled = useAtomValue(Schedule.onOpenAtom).length > 0
   const [state, label] = ((): readonly [string, string] => {
     if (revert !== null) return ["conf", "Rückgängig wartet auf deine Entscheidung"]
     if (count > 0 && moved.length > 0) return ["conf", `${plural(count)}, inzwischen online geändert`]
@@ -293,6 +304,7 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
     if (count > 0) return ["edit", `${plural(count)}, nicht veröffentlicht`]
     if (outcome?.kind === "published") return ["pub", media ? "Veröffentlicht. Die Datei ist so online." : "Veröffentlicht. Die Seite ist online."]
     if (outcome?.kind === "reverted") return ["pub", media ? "Rückgängig gemacht. Die Datei ist wieder wie vorher." : "Rückgängig gemacht. Die Seite ist wieder wie vorher."]
+    if (scheduled) return ["clean", "Kein Entwurf, Änderung geplant"]
     return ["clean", "Alles ist veröffentlicht"]
   })()
   const saved = saving === "saving" ? "Wird gespeichert …" : saving === "failed" ? "Nicht gespeichert, neuer Versuch gleich" : "Gespeichert"
@@ -316,6 +328,7 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
             Schritt zurück
           </button>
         )}
+        <PlanButton disabled={count === 0 || hasProblems || moved.length > 0} />
         <button className="btn-pub" type="button" onClick={() => void controller.publish()} disabled={count === 0 || hasProblems || moved.length > 0}>
           Veröffentlichen
         </button>

@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\DueRun;
 use Leporello\Changes\Migrate;
-use Leporello\Changes\Publish;
 use Leporello\Render\HtmlCache;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
@@ -46,7 +46,7 @@ final readonly class Tick
         }
         $published = 0;
         if ($this->cache->wakeUpHasPassed()) {
-            foreach (Publish::of($this->site, $this->site->schema())->due()['applied'] as $answer) {
+            foreach ((DueRun::of($this->site))()['applied'] as $answer) {
                 $published += $answer['result'] === 'live' ? 1 : 0;
             }
         }

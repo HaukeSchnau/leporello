@@ -12,8 +12,8 @@ trait WakeUpHarness
     use FakeClock;
 
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
-    private const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
-    private const string CHRISTMAS = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+    protected const string HOME_TITLE = 'Backstube Möwe – Brot & Kuchen';
+    protected const string CHRISTMAS = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
 
     /** Writes an approved Change set that sets the home Page's title at $publishAt. */
     private function schedule(string $id, string $publishAt, string $before, string $after): void

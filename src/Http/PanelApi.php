@@ -132,6 +132,10 @@ final readonly class PanelApi
         if ($snapshotToken !== null && !Ids::isSnapshotToken($snapshotToken)) {
             return self::json(400, ['error' => 'Das ist keine Token-ID.']);
         }
+        $scheduled = $parts[0] === 'scheduled' ? $parts[1] ?? null : null;
+        if ($scheduled !== null && !Ids::isChangeSet($scheduled)) {
+            return self::json(400, ['error' => 'Das ist keine ID einer Änderung.']);
+        }
         $passkey = $parts[0] === 'passkeys' && ($parts[1] ?? 'options') !== 'options' ? $parts[1] : null;
         $previewLink = $page !== null && ($parts[2] ?? null) === 'preview-links' ? $parts[3] ?? null : null;
         if ($previewLink !== null && !Ids::is('pv', $previewLink)) {
@@ -159,7 +163,7 @@ final readonly class PanelApi
         }
         if ($media !== null) {
             // A file has its editing set and its versions, but no preview of its own and no preview links.
-            if (!in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/resolve', 'revert', 'revert/cancel', 'file'], true)) {
+            if (!in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/schedule', 'change-set/resolve', 'revert', 'revert/cancel', 'file'], true)) {
                 return self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']);
             }
             $shape[0] = 'pages';
@@ -171,6 +175,9 @@ final readonly class PanelApi
         }
         if ($snapshotToken !== null) {
             $shape[1] = '{token}';
+        }
+        if ($scheduled !== null) {
+            $shape[1] = '{set}';
         }
         if ($passkey !== null) {
             $shape[1] = '{passkey}';
@@ -225,6 +232,10 @@ final readonly class PanelApi
             ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/change-set/schedule'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->schedule($request, $account, (string) $page)),
+            ['GET', 'scheduled'] => $read(fn (Account $account): array => (new ScheduleApi($this->site))->list($account)),
+            ['PUT', 'scheduled/{set}'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->move($request, $account, (string) $scheduled)),
+            ['POST', 'scheduled/{set}/draft'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->takeBack($account, (string) $scheduled)),
             ['POST', 'pages/{page}/change-set/resolve'] => $write(fn (Account $account): array => $this->resolve($request, $account, (string) $page)),
             ['POST', 'pages/{page}/revert'] => $write(fn (Account $account): array => $this->revert($request, $account, (string) $page)),
             ['POST', 'pages/{page}/revert/cancel'] => $write(fn (Account $account): array => $this->cancelRevert($request, $account, (string) $page)),
@@ -398,7 +409,7 @@ final readonly class PanelApi
             Throttle::resets($this->site)->attempt(Accounts::normalize($email), $request->address, function () use ($email): ?\stdClass {
                 $made = Accounts::of($this->site)->resetLink($email);
                 if ($made !== null) {
-                    $this->mailAfterTheAnswer($this->resetMail(...$made));
+                    Mailer::of($this->site)->sendAfterTheAnswer($this->resetMail(...$made));
                 }
 
                 return null;
@@ -425,25 +436,6 @@ final readonly class PanelApi
 
             Der Link gilt 30 Minuten und nur einmal. Wenn du kein neues Passwort angefordert hast, kannst du diese E-Mail ignorieren. Dein bisheriges Passwort gilt dann weiter.
             TEXT);
-    }
-
-    /**
-     * Sends $message once the answer is out where PHP-FPM allows it, and at the end of the request
-     * elsewhere. A failure reaches the error log, never the answer.
-     */
-    private function mailAfterTheAnswer(Message $message): void
-    {
-        $mailer = Mailer::of($this->site);
-        register_shutdown_function(static function () use ($mailer, $message): void {
-            if (function_exists('fastcgi_finish_request')) {
-                fastcgi_finish_request();
-            }
-            try {
-                $mailer->send($message);
-            } catch (\Throwable $e) {
-                error_log("Leporello: a mail did not go out: {$e->getMessage()}");
-            }
-        });
     }
 
     /**
@@ -621,7 +613,7 @@ final readonly class PanelApi
         $discarded = array_map(fn (ChangeSet $set): array => [
             'id' => $set->id,
             'page' => $set->changes[0]->page ?? null,
-            'title' => $this->titleOf($set),
+            'title' => $sets->titleOf($set),
             'changes' => count($sets->shown($set)),
             'updatedAt' => $set->updatedAt(),
             'discardedAt' => $set->rejectedAt(),
@@ -742,25 +734,6 @@ final readonly class PanelApi
         }
 
         return $this->previewLinks($account, $page);
-    }
-
-    /** The title of the Page a discarded draft was for: the live one, or the one the draft created. */
-    private function titleOf(ChangeSet $set): ?string
-    {
-        $pages = $this->livePages();
-        foreach ($set->changes as $change) {
-            $page = match (true) {
-                $change->field === '$page' && $change->before === null && $change->after !== null => Page::fromDecoded($change->after, "$change->page \$page"),
-                $pages->pathOf($change->page) !== null => $pages->get($change->page),
-                default => null,
-            };
-            $title = $page?->field('title');
-            if (is_string($title)) {
-                return $title;
-            }
-        }
-
-        return null;
     }
 
     /**
@@ -1280,7 +1253,7 @@ final readonly class PanelApi
      * @param array{result: string, problems?: list<array{field?: string, lang?: string, code: string, message: string}>} $answer
      * @return array{int, string, array<string, string>}
      */
-    private static function published(array $answer): array
+    public static function published(array $answer): array
     {
         return match ($answer['result']) {
             'live', 'already' => self::json(200, $answer),

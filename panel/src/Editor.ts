@@ -711,6 +711,49 @@ export const make = (options: {
     }
   }
 
+  /**
+   * Schedules the draft to go live at `start` and back at `end`, on the Site's wall clock. The answer
+   * is what to tell the person at the times they entered, or null when there is nothing to say there.
+   */
+  const publishLater = async (start: string | null, end: string | null): Promise<string | null> => {
+    await flush()
+    const target = current()
+    if (target === undefined || Draft.count(target.draft) === 0) return null
+    const moved = "Jemand hat inzwischen Felder deines Entwurfs geändert. Entscheide zuerst, welche Fassung gilt."
+    if ((await recheck()).length > 0) return moved
+    const result = await run(Api.schedulePublish({ csrf, page: target.page, rev: target.draft.rev, start, end }))
+    if (Result.isSuccess(result)) {
+      options.onPublished()
+      const notice = "Eingeplant. Deine Änderungen gehen von selbst online."
+      if (!target.created) {
+        await open(target.page, notice)
+        return null
+      }
+      // A new Page has nothing to open until it is live.
+      registry.set(openAtom, { kind: "none" })
+      registry.set(noticeAtom, notice)
+      window.location.hash = "#/geplant"
+      return null
+    }
+    switch (result.failure._tag) {
+      case "Api.Stale":
+        await reloadAfterStale(target.page)
+        return null
+      case "Api.Conflicted":
+        await recheck()
+        return moved
+      case "Api.Unauthorized":
+        unauthorized()
+        return null
+      case "Api.Refused":
+        return result.failure.message
+      case "Api.Invalid":
+        return `Einplanen ging nicht: ${listed(result.failure.problems)}`
+      case "Api.Offline":
+        return "Einplanen hat nicht geklappt. Versuch es gleich noch einmal."
+    }
+  }
+
   /** Resolves each Field of the draft that moved: keep the live value, or keep the editor's. */
   const resolveMoved = async (resolutions: ReadonlyArray<Api.Resolution>) => {
     await flush()
@@ -1019,6 +1062,7 @@ export const make = (options: {
     flush,
     flushOnExit,
     publish,
+    publishLater,
     recheck,
     resolveMoved,
     revert,

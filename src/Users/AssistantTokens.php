@@ -87,6 +87,18 @@ final readonly class AssistantTokens
         });
     }
 
+    /** The account the token $id works for, whether the token still works or not. */
+    public function accountOf(string $id): ?string
+    {
+        foreach ($this->all() as $token) {
+            if ($token->id === $id) {
+                return $token->accountId;
+            }
+        }
+
+        return null;
+    }
+
     /** @return list<AssistantToken> the account's tokens, revoked ones included, oldest first */
     public function ofAccount(string $accountId): array
     {

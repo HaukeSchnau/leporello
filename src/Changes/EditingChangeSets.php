@@ -433,6 +433,26 @@ final readonly class EditingChangeSets
         return $byAddress;
     }
 
+    /** The title of the record $set edits: a Page's or a file's, live or as the set creates it. */
+    public function titleOf(ChangeSet $set): ?string
+    {
+        $pages = $this->pages();
+        foreach ($set->changes as $change) {
+            $record = match (true) {
+                Ids::isMedia($change->page) => $this->publish->media()->library([])->get($change->page),
+                $change->field === '$page' && $change->before === null && $change->after !== null => Page::fromDecoded($change->after, "$change->page \$page"),
+                $pages->pathOf($change->page) !== null => $pages->get($change->page),
+                default => null,
+            };
+            $title = $record?->field('title');
+            if (is_string($title)) {
+                return $title;
+            }
+        }
+
+        return null;
+    }
+
     /** The newest seq in the Change log. */
     public function head(): int
     {

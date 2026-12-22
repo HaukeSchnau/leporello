@@ -51,6 +51,8 @@ export interface Site {
   readonly publishAsColleague: (page: string, changes: Readonly<Record<string, readonly [unknown, unknown]>>) => Promise<void>
   /** The rich text document `leporello richtext:from-markdown` makes from `markdown`, as the CLI prints it. */
   readonly fromMarkdown: (markdown: string) => Promise<string>
+  /** Runs `leporello due` as the wake-up at the instant `now` would, while the served Site stays on the real clock. */
+  readonly wakeUpAt: (now: string) => Promise<void>
   /** The next TOTP code the Site takes from Anna's authenticator app, or from the app that holds `secret`. */
   readonly code: (secret?: string) => Promise<string>
   /** Types Anna's code where the login asks for it after her password. */
@@ -459,6 +461,12 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
           }
           await writeFile(join(root, `content/.changes/pending/${id}.json`), JSON.stringify(set))
           await leporello(root, ["publish", id])
+        },
+        wakeUpAt: async (now) => {
+          // `due` exits with 1 when a set conflicts.
+          await leporello(root, ["due"], { LEPORELLO_TEST_NOW: now, LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem") }).catch((error: { readonly code?: unknown }) => {
+            if (error.code !== 1) throw error
+          })
         },
         fromMarkdown: async (markdown) => {
           const file = join(root, "richtext.md")

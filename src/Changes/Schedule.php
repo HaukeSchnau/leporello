@@ -69,7 +69,8 @@ final readonly class Schedule
         return [$sets, $problems];
     }
 
-    private static function instant(string $time): ?int
+    /** The Unix time $time names, or null when it is not written as an instant. */
+    public static function instant(string $time): ?int
     {
         if (preg_match(self::INSTANT, $time) !== 1) {
             return null;
