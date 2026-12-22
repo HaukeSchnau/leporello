@@ -72,7 +72,7 @@ export function Deleting(props: { readonly editing: Editor.Editing; readonly con
               <input
                 type="checkbox"
                 checked={Draft.valueAt(props.editing.draft, "$media", undefined, file.id) === null}
-                onChange={(event) => props.controller.deleteWithPage(file.id, event.currentTarget.checked)}
+                onChange={(event) => props.controller.deleteWithPage(file, event.currentTarget.checked)}
               />
               {file.thumbnail !== null && file.type.startsWith("image/") && <img className="img-thumb" src={file.thumbnail} alt="" />}
               <span>{file.title ?? file.alt ?? "Datei ohne Titel"}</span>

@@ -1,46 +1,54 @@
 import { useCallback, useEffect, useRef } from "react"
 
-// Scrolls the panel makes on its own.
+// Scrolls the panel makes on its own, and other changes that move the page.
+
+/** How long a finger's click may take after the release. A press without a click, such as a long one, ends with it. */
+const CLICK = 350
 
 /**
- * Runs a scroll of the panel, during a press once it is over: scrolling moves the card until it is
- * pinned, and a button that moves away under the pointer gets no click. Scrolls keep their order.
+ * Runs what moves the page, during a press once it is over: what moves away under the pointer gets no
+ * click, and what comes there instead gets it. Everything keeps its order.
  */
-export const useScrollAfterPress = () => {
+export const useAfterPress = () => {
   const pressed = useRef(false)
   const waiting = useRef<Array<() => void>>([])
   useEffect(() => {
     let over = 0
+    const end = (after: number) => {
+      clearTimeout(over)
+      over = window.setTimeout(() => {
+        pressed.current = false
+        for (const run of waiting.current.splice(0)) run()
+      }, after)
+    }
     const down = () => {
       clearTimeout(over)
       pressed.current = true
     }
-    // The click follows the release in the same task, so the press is over only after it.
-    const up = () => {
-      over = window.setTimeout(() => {
-        pressed.current = false
-        for (const scroll of waiting.current.splice(0)) scroll()
-      })
-    }
+    // A mouse's click follows the release in the same task, a finger's in a later one.
+    const up = (event: PointerEvent) => end(event.pointerType === "mouse" ? 0 : CLICK)
+    const now = () => pressed.current && end(0)
     window.addEventListener("pointerdown", down, true)
     window.addEventListener("pointerup", up, true)
-    window.addEventListener("pointercancel", up, true)
+    window.addEventListener("pointercancel", now, true)
+    window.addEventListener("click", now, true)
     return () => {
       clearTimeout(over)
       window.removeEventListener("pointerdown", down, true)
       window.removeEventListener("pointerup", up, true)
-      window.removeEventListener("pointercancel", up, true)
+      window.removeEventListener("pointercancel", now, true)
+      window.removeEventListener("click", now, true)
     }
   }, [])
-  return useCallback((scroll: () => void) => {
-    if (pressed.current) waiting.current.push(scroll)
-    else scroll()
+  return useCallback((run: () => void) => {
+    if (pressed.current) waiting.current.push(run)
+    else run()
   }, [])
 }
 
 /** Brings the reason why the live Site stayed as it was onto the screen: it stands above the page. */
 export const useShowWhyNot = () => {
-  const afterPress = useScrollAfterPress()
+  const afterPress = useAfterPress()
   return useCallback(
     // The reason shows with the next frame.
     () => requestAnimationFrame(() => afterPress(() => document.querySelector(".mat > .conflicts, .mat > .notice-now")?.scrollIntoView({ block: "nearest" }))),

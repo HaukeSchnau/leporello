@@ -70,7 +70,7 @@ final class McpClientTest extends TestCase
         self::assertSame(['get_site', 'get_page', 'search_content', 'get_schema', 'propose_change', 'get_proposal'], self::at($run, 'tools'));
         self::assertFalse(self::at($run, 'getSite', 'isError'));
         self::assertCount(5, self::array(self::at($run, 'getSite', 'structuredContent', 'pages')), 'The client checked it against the outputSchema.');
-        $page = ['id', 'path', 'url', 'template', 'status', 'fields', 'sections', 'pendingProposals'];
+        $page = ['id', 'path', 'url', 'template', 'status', 'version', 'fields', 'sections', 'pendingProposals'];
         $schema = ['kind', 'name', 'label', 'description', 'variants', 'tones', 'schema'];
         self::assertSame([
             ['isError' => false, 'keys' => $page],

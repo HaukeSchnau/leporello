@@ -447,6 +447,10 @@ final readonly class ChangeSet
      * another one by now, or the change's `before` again, the choice says nothing about it, so none of
      * them is applied. JSON.stringify writes 1.0 as 1, so the two compare in canonical JSON.
      *
+     * An order of Sections that is kept is read against the Sections there are now (orderedOnto()). A
+     * set that deletes its Page is one decision: keeping theirs for the Page or its address keeps the
+     * Page, and the files that were to go with it.
+     *
      * A move or a resolution names its `page` when it is not the record the set edits, such as a file
      * that a Page's set deletes with it.
      *
@@ -473,14 +477,50 @@ final readonly class ChangeSet
         $changes = [];
         foreach ($this->changes as $change) {
             $at = $key($change->page, $change->field, $change->lang);
-            if (!isset($keep[$at])) {
+            if (($keep[$at] ?? null) === 'theirs') {
+                if ($change->after === null && ($change->field === '$page' || $change->field === '$path')) {
+                    return $this->withChanges([]);
+                }
+                continue;
+            }
+            if (isset($keep[$at])) {
+                $change = new FieldChange($change->page, $change->field, $change->lang, $now[$at], $change->after);
+                $change = str_ends_with($change->field, '/$order') ? self::orderedOnto($change, $now[$at], $this->changes) : $change;
+            }
+            if (!Json::equal($change->before, $change->after)) {
                 $changes[] = $change;
-            } elseif ($keep[$at] === 'mine' && !Json::equal($now[$at], $change->after)) {
-                $changes[] = new FieldChange($change->page, $change->field, $change->lang, $now[$at], $change->after);
             }
         }
 
         return $this->withChanges($changes);
+    }
+
+    /**
+     * $order, a change of the order of a sections Field, for a Field that now holds the Sections $now:
+     * a Section that is gone drops out, and one that $order does not name, because a colleague added it
+     * since, goes right after the Section it follows now.
+     *
+     * @param list<FieldChange> $changes the set's changes, which may add and remove Sections themselves
+     */
+    public static function orderedOnto(FieldChange $order, mixed $now, array $changes): FieldChange
+    {
+        $there = is_array($now) ? array_values(array_filter($now, is_string(...))) : [];
+        $prefix = substr($order->field, 0, -strlen('$order'));
+        foreach ($changes as $change) {
+            $id = $change->page === $order->page && $change->lang === null && str_starts_with($change->field, $prefix) ? substr($change->field, strlen($prefix)) : '';
+            if ($id !== '' && !str_contains($id, '/') && $id !== '$order') {
+                $there = $change->after === null ? array_values(array_diff($there, [$id])) : array_values(array_unique([...$there, $id]));
+            }
+        }
+        $after = is_array($order->after) ? array_values(array_intersect(array_filter($order->after, is_string(...)), $there)) : [];
+        foreach ($there as $i => $id) {
+            if (!in_array($id, $after, true)) {
+                $above = $i === 0 ? false : array_search($there[$i - 1], $after, true);
+                array_splice($after, $above === false ? 0 : $above + 1, 0, [$id]);
+            }
+        }
+
+        return $order->withAfter($after);
     }
 
     /**

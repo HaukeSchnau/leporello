@@ -135,6 +135,10 @@ final readonly class TreeChanges
 
         foreach ($this->placements as [$id, $after]) {
             $now = $tree[$id] ?? null;
+            if ($now === $after) {
+                // A colleague moved it there since, which its `before` says.
+                continue;
+            }
             $parent = self::parent($after);
             $reason = match (true) {
                 $pages->occupied($after) || in_array($after, $tree, true) => 'taken',

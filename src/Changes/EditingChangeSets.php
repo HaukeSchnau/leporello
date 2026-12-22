@@ -22,9 +22,11 @@ use Leporello\TestHooks;
  * Each editor's one editing Change set per Page, which the panel autosaves. It lives in `pending/`
  * like any other Change set, and Publish takes it live.
  *
- * An autosave sends every Field change the editor holds for the Page, each with its value after.
- * The server stamps `before` from the live Page the first time a Field enters the set and keeps it
- * from then on, so a colleague's later Publish shows up as a conflict instead of being overwritten.
+ * An autosave sends every Field change the editor holds for the Page, each with its value after and
+ * with `before`, the live value the person saw when they changed it. A Field enters the set with that
+ * `before` and keeps it, so whatever a colleague published since the tab read the Page shows up as a
+ * conflict instead of being overwritten. Nothing goes live on a made-up `before`: Publish holds each
+ * against the live Page.
  * A Field whose value returns to its `before` drops out, and a set with no changes left is deleted.
  *
  * Besides Fields and Translations, a set moves its Page (`$path`), gives it a slug in another
@@ -47,7 +49,7 @@ use Leporello\TestHooks;
  *
  * A resolution's `now` is the live value the person chose against.
  *
- * @phpstan-type Edit array{page?: ?string, field: string, lang: ?string, after: mixed}
+ * @phpstan-type Edit array{page?: ?string, field: string, lang: ?string, before: mixed, after: mixed}
  * @phpstan-type Resolution array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}
  * @phpstan-import-type Use from \Leporello\Media\Uses
  * @phpstan-type Problem array{page?: string, field?: string, lang?: string, code: string, message: string, uses?: list<Use>}
@@ -182,7 +184,7 @@ final readonly class EditingChangeSets
             'fields' => new \stdClass(),
         ]);
 
-        return $this->publish->hold(fn (): array => $this->saved($author, $page, null, [$start], [...$edits, ['field' => '$path', 'lang' => null, 'after' => $path]]));
+        return $this->publish->hold(fn (): array => $this->saved($author, $page, null, [$start], [...$edits, ['field' => '$path', 'lang' => null, 'before' => null, 'after' => $path]]));
     }
 
     /**
@@ -527,7 +529,7 @@ final readonly class EditingChangeSets
     /**
      * $edits as Field changes on the live record $record, a Page or a media file, and on the media
      * files an edit names in `page`: a Field the set already holds keeps its `before`, and a new one
-     * takes the live value. A change whose value is its `before` is no change.
+     * takes the live value the person saw. A change whose value is its `before` is no change.
      *
      * @param list<FieldChange> $held
      * @param list<Edit> $edits
@@ -567,7 +569,7 @@ final readonly class EditingChangeSets
             $before = $byKey[$key]->before ?? null;
             if (!isset($byKey[$key])) {
                 try {
-                    [$there, $before] = $this->now($pages, new FieldChange($on, $field, $lang, null, $after));
+                    [$there, $live] = $this->now($pages, new FieldChange($on, $field, $lang, null, $after));
                 } catch (ContentError $e) {
                     $problems[] = $at + ['code' => 'unknownField', 'message' => $e->getMessage()];
                     continue;
@@ -576,6 +578,8 @@ final readonly class EditingChangeSets
                     $problems[] = $at + ['code' => 'unknownField', 'message' => Ids::isMedia($on) ? 'is not in the media library' : 'is not on the Page'];
                     continue;
                 }
+                // JSON.stringify writes 1.0 as 1, so what the person saw keeps its live spelling while it is the same.
+                $before = Json::canonical($live) === Json::canonical($edit['before']) ? $live : $edit['before'];
             }
             if ($field === UrlTree::SLUG) {
                 $after = self::slugWithSource($after, $before, $this->slugOf($record, $edits));
@@ -589,7 +593,12 @@ final readonly class EditingChangeSets
             }
         }
 
-        return [$changes, $problems];
+        return [array_map(function (FieldChange $change) use ($pages, $changes): FieldChange {
+            // An order made on a tab that lacks a colleague's Section, or still shows one that is gone, is read against the Sections there are now.
+            $now = str_ends_with($change->field, '/$order') ? $this->now($pages, $change)[1] : $change->before;
+
+            return Json::equal($now, $change->before) ? $change : ChangeSet::orderedOnto($change, $now, $changes);
+        }, $changes), $problems];
     }
 
     /**

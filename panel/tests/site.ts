@@ -49,6 +49,8 @@ export interface Site {
   readonly write: (path: string, content: string) => Promise<void>
   /** A colleague's Change set on a Page, published from the CLI: each Field with its value before and after. */
   readonly publishAsColleague: (page: string, changes: Readonly<Record<string, readonly [unknown, unknown]>>) => Promise<void>
+  /** Erases a Field's old values, as `leporello redact` does. */
+  readonly redact: (page: string, field: string) => Promise<void>
   /** The rich text document `leporello richtext:from-markdown` makes from `markdown`, as the CLI prints it. */
   readonly fromMarkdown: (markdown: string) => Promise<string>
   /** Runs `leporello due` as the wake-up at the instant `now` would, while the served Site stays on the real clock. */
@@ -131,6 +133,17 @@ const callTool = async (url: string, token: string, name: string, args: unknown)
   const { result } = Schema.decodeUnknownSync(ToolAnswer)(text)
   if (result.isError === true) throw new Error(`${name} failed: ${text}`)
   return result.structuredContent
+}
+
+const Proposing = Schema.Struct({ changes: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)) })
+const Versioned = Schema.Struct({ version: Schema.String })
+
+/** A `propose_change` that names each page's version, as an Assistant that just read it does. */
+const asRead = async (args: unknown, read: (page: string) => Promise<unknown>) => {
+  const changes = await Promise.all(
+    Schema.decodeUnknownSync(Proposing)(args).changes.map(async (change) => (typeof change.page === "string" ? { ...change, version: Schema.decodeUnknownSync(Versioned)(await read(change.page)).version } : change)),
+  )
+  return Object.assign({}, args, { changes })
 }
 
 /** A panel API client with one session, as the panel's own fetches carry it. */
@@ -433,7 +446,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
             const { account } = Schema.decodeUnknownSync(SessionAccount)(await anna.api("GET", "session"))
             assistantToken = Schema.decodeUnknownSync(TokenAnswer)(await anna.api("POST", `accounts/${account.id}/tokens`, { name: "claude.ai (Claude)" })).secret
           }
-          return callTool(url, assistantToken, tool, args)
+          return callTool(url, assistantToken, tool, tool === "propose_change" ? await asRead(args, async (page) => callTool(url, assistantToken ?? "", "get_page", { page })) : args)
         },
         createEditor: async (email, password) => {
           if (anna === null) throw new Error("Only an enrolled admin creates accounts.")
@@ -461,6 +474,9 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
           }
           await writeFile(join(root, `content/.changes/pending/${id}.json`), JSON.stringify(set))
           await leporello(root, ["publish", id])
+        },
+        redact: async (page, field) => {
+          await leporello(root, ["redact", page, field, "Löschanfrage"])
         },
         wakeUpAt: async (now) => {
           // `due` exits with 1 when a set conflicts.

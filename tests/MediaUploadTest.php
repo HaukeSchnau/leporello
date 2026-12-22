@@ -57,6 +57,7 @@ final class MediaUploadTest extends TestCase
             'thumbnail' => "/media/$id/$stem-480.jpg",
             'title' => 'Brotkorb am Hafen',
             'alt' => null,
+            'record' => $record,
         ], $media);
         self::assertSame(['name' => $master, 'type' => 'image/jpeg', 'size' => strlen($this->read("media/$id/$master")), 'width' => 1600, 'height' => 1200], $record['file']);
         foreach ([480, 960, 1600] as $width) {

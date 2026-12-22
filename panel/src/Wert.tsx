@@ -174,7 +174,7 @@ function Ziel({ href, context }: { readonly href: string; readonly context: Cont
   return (
     <span className="wt-file">
       {file?.thumbnail != null && file.type.startsWith("image/") && <img className="img-thumb" src={file.thumbnail} alt={file.alt ?? ""} />}
-      <span>{file?.title ?? id}</span>
+      <span>{file?.title ?? file?.alt ?? id}</span>
     </span>
   )
 }

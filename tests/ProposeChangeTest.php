@@ -119,6 +119,36 @@ final class ProposeChangeTest extends TestCase
         self::assertSame(['hero', 'schlicht', 'hell'], [self::at($sections, 3, 'type'), self::at($sections, 3, 'variant'), self::at($sections, 3, 'tone')], 'A Section added with no after goes last.');
     }
 
+    public function testAPageThatChangedSinceTheAssistantReadItIsReadAgainBeforeAnythingIsProposed(): void
+    {
+        $version = self::str($this->tool('get_page', ['page' => 'backstube'])['version']);
+        $set = ['op' => 'set', 'page' => 'backstube', 'field' => 'title', 'value' => 'Unsere Backstube am Hafen', 'version' => $version];
+        $file = "$this->site/content/backstube/page.json";
+        file_put_contents($file, str_replace('"Über die Backstube"', '"Über uns"', (string) file_get_contents($file)));
+
+        $error = $this->toolError('propose_change', ['note' => 'Neuer Titel', 'changes' => [
+            $set,
+            ['op' => 'move_section', 'page' => 'backstube', 'section' => self::TEXT, 'after' => '$start', 'version' => $version],
+        ]]);
+
+        self::assertSame("Nothing was proposed. Fix these and call propose_change again:\n- changes[0].version: the page backstube changed since you read it; call get_page again and propose on what it says now", $error, 'Once per page.');
+        self::assertSame([], $this->pending());
+
+        $again = self::str($this->tool('get_page', ['page' => 'backstube'])['version']);
+        self::assertNotSame($version, $again);
+        $result = $this->tool('propose_change', ['note' => 'Neuer Titel', 'changes' => [['version' => $again] + $set]]);
+        self::assertSame('Über uns', self::at($result, 'changes', 0, 'before'));
+    }
+
+    public function testAChangeOfAPageTheAssistantNeverReadIsRefused(): void
+    {
+        $response = $this->mcp('tools/call', ['name' => 'propose_change', 'arguments' => ['note' => 'Neuer Titel', 'changes' => [['op' => 'set', 'page' => 'backstube', 'field' => 'title', 'value' => 'Backstube']]]]);
+
+        self::assertTrue(self::at($response, 'result', 'isError'));
+        self::assertStringContainsString('- changes[0].version: the version get_page gave with the page', self::str(self::at($response, 'result', 'content', 0, 'text')));
+        self::assertSame([], $this->pending());
+    }
+
     public function testTheResultCarriesTheReviewUrlAndAGermanMessageThatSaysDu(): void
     {
         $response = $this->callTool('propose_change', ['note' => 'Kürzerer Titel', 'changes' => [['op' => 'set', 'page' => 'home', 'field' => 'title', 'value' => 'Backstube Möwe']]]);
@@ -213,7 +243,7 @@ final class ProposeChangeTest extends TestCase
             '- changes[3].lang: the Site is in de and translates into en',
             '- changes[4].field: a sections Field changes through add_section, remove_section and move_section',
             '- changes[5].field: inhalt/' . self::HOURS . '/zeiten/' . self::MONDAY . '/tage is not a Field path: a list inside a Section is set as one value, and only Translations address its items.',
-            '- changes[6]: set takes op, page, field, lang and value, not colour',
+            '- changes[6]: set takes op, page, version, field, lang and value, not colour',
             '- changes[7].section: inhalt holds no Section se_01JFQA0N1CHTDA000000000000',
             '- changes[8].after: inhalt holds no Section se_01JFQA0N1CHTDA000000000000; give a Section ID, $start or $end',
             '- changes[9].path: a page at termine exists already',

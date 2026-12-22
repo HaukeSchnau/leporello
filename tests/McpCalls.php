@@ -68,12 +68,23 @@ trait McpCalls
     }
 
     /**
-     * A modern `tools/call` with the headers 2026-07-28 asks for.
+     * A modern `tools/call` with the headers 2026-07-28 asks for. A `propose_change` names the version of
+     * each page as an Assistant that just read it does, unless the test names one.
      *
      * @return array<mixed> the tool result
      */
     private function callTool(string $name, mixed $arguments): array
     {
+        if ($name === 'propose_change' && is_array($arguments) && is_array($arguments['changes'] ?? null)) {
+            $versions = [];
+            foreach ($arguments['changes'] as $i => $change) {
+                $page = is_array($change) ? $change['page'] ?? null : null;
+                if (is_array($change) && is_string($page) && !array_key_exists('version', $change)) {
+                    $versions[$page] ??= $this->callTool('get_page', ['page' => $page])['structuredContent'] ?? [];
+                    $arguments['changes'][$i] = $change + array_intersect_key((array) $versions[$page], ['version' => true]);
+                }
+            }
+        }
         $response = $this->mcp('tools/call', ['name' => $name, 'arguments' => $arguments]);
         $result = $response['result'] ?? null;
         Assert::assertIsArray($result, (string) json_encode($response, JSON_UNESCAPED_UNICODE));

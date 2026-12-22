@@ -878,7 +878,7 @@ final readonly class PanelApi
         }
         $edits = [];
         foreach (get_object_vars($fields) as $field => $after) {
-            $edits[] = ['field' => (string) $field, 'lang' => null, 'after' => $after];
+            $edits[] = ['field' => (string) $field, 'lang' => null, 'before' => null, 'after' => $after];
         }
         $sets = $this->editingSets();
         $saved = $sets->create(self::author($account), $template, $path, $edits);
@@ -1137,7 +1137,7 @@ final readonly class PanelApi
     /**
      * A file as the panel lists it. The thumbnail is the narrowest width written beside an image.
      *
-     * @return array{id: string, type: string, url: ?string, thumbnail: ?string, title: mixed, alt: mixed}
+     * @return array{id: string, type: string, url: ?string, thumbnail: ?string, title: mixed, alt: mixed, record: \stdClass}
      */
     private function mediaEntry(Library $library, MediaFile $file): array
     {
@@ -1151,6 +1151,8 @@ final readonly class PanelApi
             'thumbnail' => $picture === null ? null : $picture->fallback[0][0] ?? $url,
             'title' => $file->field('title'),
             'alt' => $file->field('alt'),
+            // What deleting it with the Page that uses it replaces.
+            'record' => $file->decoded(),
         ];
     }
 
@@ -1190,7 +1192,8 @@ final readonly class PanelApi
 
     /**
      * Saves the editor's editing Change set for the Page from `{changeSet, rev, changes: [{field, lang?,
-     * after}]}`, which lists every Field change the editor holds.
+     * before, after}]}`, which lists every Field change the editor holds, each with the live value they
+     * saw when they made it.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -1240,10 +1243,10 @@ final readonly class PanelApi
     }
 
     /**
-     * Field changes from a request: a list of `{page?, field, lang?, after}`, where `page` names a
+     * Field changes from a request: a list of `{page?, field, lang?, before, after}`, where `page` names a
      * media file the set changes besides its own record.
      *
-     * @return list<array{page: ?string, field: string, lang: ?string, after: mixed}>|string the edits, or why they are refused
+     * @return list<array{page: ?string, field: string, lang: ?string, before: mixed, after: mixed}>|string the edits, or why they are refused
      */
     private static function edits(mixed $changes, string $key): array|string
     {
@@ -1254,10 +1257,11 @@ final readonly class PanelApi
         foreach (array_values($changes) as $i => $change) {
             $lang = $change instanceof \stdClass ? $change->lang ?? null : null;
             $page = $change instanceof \stdClass ? $change->page ?? null : null;
-            if (!$change instanceof \stdClass || !is_string($change->field ?? null) || !property_exists($change, 'after') || !($lang === null || is_string($lang)) || !($page === null || is_string($page))) {
-                return "{$key}[$i] braucht field und after, und lang und page sind Texte.";
+            if (!$change instanceof \stdClass || !is_string($change->field ?? null) || !property_exists($change, 'before') || !property_exists($change, 'after') || !($lang === null || is_string($lang)) || !($page === null || is_string($page))) {
+                // A panel from before an update sends no `before`. Its edits stay in the browser and come back with the reload.
+                return "{$key}[$i] braucht field, before und after, und lang und page sind Texte. Lade das Panel neu.";
             }
-            $edits[] = ['page' => $page, 'field' => $change->field, 'lang' => $lang, 'after' => $change->after];
+            $edits[] = ['page' => $page, 'field' => $change->field, 'lang' => $lang, 'before' => $change->before, 'after' => $change->after];
         }
 
         return $edits;

@@ -1,4 +1,3 @@
-import * as Predicate from "effect/Predicate"
 import { type ReactNode, useState } from "react"
 import type { Api } from "./Api.ts"
 
@@ -13,19 +12,8 @@ export interface Row {
   readonly label: string
   readonly now: unknown
   readonly mine: unknown
-  /** Shows a value of the Field, where one line of text is not enough. */
-  readonly show?: ((value: unknown) => ReactNode) | undefined
-}
-
-/** A value as one line of text, for comparing two versions of a Field. */
-export const shown = (value: unknown): string => {
-  if (value === null || value === "") return "(leer)"
-  if (typeof value === "string") return value
-  if (typeof value === "number" || typeof value === "boolean") return String(value)
-  // A Translation shows as its text; the source it was made from says nothing to a person.
-  if (Predicate.hasProperty(value, "value") && Predicate.hasProperty(value, "source")) return shown(value.value)
-  if (Array.isArray(value)) return value.length === 1 ? "1 Eintrag" : `${value.length} Einträge`
-  return JSON.stringify(value)
+  /** Shows a version of the value, so that the person can tell it from the other. */
+  readonly show: (value: unknown) => ReactNode
 }
 
 const keyOf = (row: { readonly page?: string | undefined; readonly field: string; readonly lang?: string | undefined }) => `${row.page ?? ""} ${row.lang ?? ""} ${row.field}`
@@ -69,8 +57,8 @@ export function Conflicts(props: {
           <div className="cf-row" key={key} role="radiogroup" aria-label={row.label}>
             <div className="cf-l">{row.label}</div>
             <div className="cf-opts">
-              <Option label={props.theirs.label} value={(row.show ?? shown)(row.now)} cta={props.theirs.cta} checked={choices[key] === "theirs"} onPick={() => pick("theirs")} />
-              <Option label={props.mine.label} value={(row.show ?? shown)(row.mine)} cta={props.mine.cta} checked={choices[key] === "mine"} onPick={() => pick("mine")} />
+              <Option label={props.theirs.label} value={row.show(row.now)} cta={props.theirs.cta} checked={choices[key] === "theirs"} onPick={() => pick("theirs")} />
+              <Option label={props.mine.label} value={row.show(row.mine)} cta={props.mine.cta} checked={choices[key] === "mine"} onPick={() => pick("mine")} />
             </div>
           </div>
         )

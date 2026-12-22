@@ -71,6 +71,9 @@ export interface Change {
 
 const ORDER = "$order"
 
+/** The path of the order of the sections Field `field`. */
+export const order = (field: string): string => `${field}/${ORDER}`
+
 const sameIds = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => a.length === b.length && a.every((id, i) => id === b[i])
 
 /**
@@ -98,13 +101,13 @@ export const changes = (field: string, before: unknown, after: unknown, equal: (
       ...names.filter((name) => !equal(old.fields[name] ?? null, section.fields[name] ?? null)).map((name) => ({ field: `${at}/${name}`, after: section.fields[name] ?? null })),
     ]
   })
-  const order = now.map((section) => section.id)
+  const ids = now.map((section) => section.id)
   const natural = [...[...was.keys()].filter((id) => stays.has(id)), ...added.map((section) => section.id)]
   return [
     ...removed,
     ...added.map((section) => ({ field: `${field}/${section.id}`, after: section })),
     ...edited,
-    ...(sameIds(order, natural) ? [] : [{ field: `${field}/${ORDER}`, after: order }]),
+    ...(sameIds(ids, natural) ? [] : [{ field: order(field), after: ids }]),
   ]
 }
 
@@ -149,6 +152,22 @@ export const applied = (
     }
   }
   return stack(sections)
+}
+
+/**
+ * An edit of the stack that took it from `seen` to `after`, moved onto the stack `now`: the writes that
+ * make it, those that bring back what the person saw at each path it changes, and `base`, which is `now`
+ * with the latter. A Section that is gone from `now` comes back to it as seen when the edit lies inside.
+ */
+export const rebase = (field: string, seen: unknown, after: unknown, now: unknown, equal: (a: unknown, b: unknown) => boolean) => {
+  const there = new Set(of(now).map((section) => section.id))
+  const changed = changes(field, seen, after, equal)
+  const seenWrites = changed.flatMap((change) => {
+    const [id = "", part] = change.field.slice(field.length + 1).split("/")
+    const whole = `${field}/${id}`
+    return [...(part === undefined || there.has(id) ? [] : [{ field: whole, value: read(field, seen, whole) }]), { field: change.field, value: read(field, seen, change.field) }]
+  })
+  return { base: applied(field, now, seenWrites), writes: changed.map((change) => ({ field: change.field, value: change.after })), seenWrites }
 }
 
 /** The stack `after`, with each Section that `before` lacks moved to where the live stack has it: right after the Section it follows there. */

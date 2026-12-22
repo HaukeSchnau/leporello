@@ -141,6 +141,8 @@ export interface Pages extends Schema.Schema.Type<typeof Pages> {}
 const Page = Schema.Struct({
   path: Schema.String,
   page: Schema.Struct({
+    // Deleting the Page names all of it as the person saw it.
+    format: Schema.Number,
     id: Schema.String,
     template: Schema.String,
     status: Schema.String,
@@ -292,7 +294,13 @@ export const session = send("GET", "session").pipe(Effect.flatMap(decode(Session
 export const logIn = (credentials: { readonly email: string; readonly password: string }) =>
   send("POST", "login", { body: credentials }).pipe(Effect.flatMap(decode(Session)))
 
-export const logOut = (csrf: string) => send("POST", "logout", { csrf }).pipe(Effect.asVoid)
+/** Ends the session on the server. It succeeds only when the session is gone, also when it was before. */
+export const logOut = (csrf: string) =>
+  send("POST", "logout", { csrf }).pipe(
+    Effect.flatMap(decode(Schema.Null)),
+    Effect.catchTag("Api.Unauthorized", () => Effect.void),
+    Effect.asVoid,
+  )
 
 /** Finishes a login that is at the second factor with the authenticator app's code. */
 export const logInWithCode = (options: { readonly csrf: string; readonly code: string }) =>
@@ -392,6 +400,25 @@ const UsedOn = Schema.Struct({ page: Schema.String, path: Schema.String, title: 
 /** A Page that uses a media file. */
 export interface UsedOn extends Schema.Schema.Type<typeof UsedOn> {}
 
+const Version = Schema.Struct({
+  name: Schema.String,
+  type: Schema.String,
+  size: Schema.Number,
+  width: Schema.optionalKey(Schema.Number),
+  height: Schema.optionalKey(Schema.Number),
+})
+/** A version of a file's bytes, as its record's `file` names it. */
+export interface Version extends Schema.Schema.Type<typeof Version> {}
+
+/** A file's whole `media.json`, which deleting it names as the person saw it. */
+const MediaRecord = Schema.Struct({
+  format: Schema.Number,
+  id: Schema.String,
+  file: Version,
+  fields: Schema.Record(Schema.String, Schema.Unknown),
+  translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
+})
+
 const MediaFile = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
@@ -400,6 +427,7 @@ const MediaFile = Schema.Struct({
   thumbnail: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
   alt: Schema.NullOr(Schema.String),
+  record: MediaRecord,
   /** The Pages that use it, which the library lists; an upload's answer leaves them out, since none do yet. */
   uses: Schema.optionalKey(Schema.Array(UsedOn)),
   /** The editor's draft of it, if there is one. */
@@ -425,26 +453,9 @@ export interface Uploaded extends Schema.Schema.Type<typeof Uploaded> {}
 export const upload = (options: { readonly csrf: string; readonly file: { readonly bytes: Blob; readonly name: string } }) =>
   send("PUT", "media", { csrf: options.csrf, file: options.file }).pipe(Effect.flatMap(decode(Uploaded)))
 
-const Version = Schema.Struct({
-  name: Schema.String,
-  type: Schema.String,
-  size: Schema.Number,
-  width: Schema.optionalKey(Schema.Number),
-  height: Schema.optionalKey(Schema.Number),
-})
-/** A version of a file's bytes, as its record's `file` names it. */
-export interface Version extends Schema.Schema.Type<typeof Version> {}
-
 const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
 /** A version whose bytes the library keeps, with where to see it. */
 export interface StoredVersion extends Schema.Schema.Type<typeof StoredVersion> {}
-
-const MediaRecord = Schema.Struct({
-  id: Schema.String,
-  file: Version,
-  fields: Schema.Record(Schema.String, Schema.Unknown),
-  translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
-})
 
 const MediaDetail = Schema.Struct({
   media: MediaFile,
@@ -732,9 +743,9 @@ export const schedulePublish = (options: { readonly csrf: string; readonly page:
     Effect.asVoid,
   )
 
-/** Moves a scheduled change's times. Without an end, it stays online, and a scheduled end is deleted. */
-export const moveScheduled = (options: { readonly csrf: string; readonly id: string; readonly start: string | null; readonly end: string | null }) =>
-  send("PUT", `scheduled/${options.id}`, { csrf: options.csrf, body: { start: options.start, end: options.end } }).pipe(
+/** Moves a scheduled change's times from those in `before`, which the person saw. Without an end, it stays online, and a scheduled end is deleted. */
+export const moveScheduled = (options: { readonly csrf: string; readonly id: string; readonly before: Pick<Scheduled, "start" | "end">; readonly start: string | null; readonly end: string | null }) =>
+  send("PUT", `scheduled/${options.id}`, { csrf: options.csrf, body: { before: options.before, start: options.start, end: options.end } }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["moved", "cancelled"]) }))),
     Effect.asVoid,
   )

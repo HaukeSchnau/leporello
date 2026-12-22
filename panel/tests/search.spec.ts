@@ -100,3 +100,33 @@ for (const width of WIDTHS) {
     })
   })
 }
+
+test("more results come from the new index when a redaction deleted the one the open page searched", async ({ page, site }) => {
+  const titles = {
+    pg_01MAC74CGMC8CQ4X2HYD3WR07T: "Backstube Möwe",
+    pg_01MACDHR2TK6HD5G510KVG53DK: "Termine",
+    pg_01MAEM9P07JX6ST0DNP5439SHF: "Aktuelles",
+    pg_01MAEM9P07YGBKZN6527ZPZJY1: "Hoffest zum Frühlingsanfang",
+    pg_01MAEM9P07GZATQWKGCVBK211R: "Wochenmarkt Westerland",
+    pg_01MAEM9P0731Y5JQ29J7GNV9D4: "Neu: Möwenkruste",
+  }
+  for (const [id, title] of Object.entries(titles)) await site.publishAsColleague(id, { title: [title, `${title} am Leuchtturm`] })
+  await page.goto(`${site.url}/`)
+  await type(page, "Leuchtturm")
+  await expect(hits(page)).toHaveCount(5)
+  const [id = ""] = Object.keys(titles)
+
+  await site.publishAsColleague(id, { title: ["Backstube Möwe am Leuchtturm", "Backstube Möwe, Leuchtturm"] })
+  await site.redact(id, "title")
+  const more = page.getByRole("button", { name: "Weitere Treffer" })
+  const gone = page.waitForResponse((response) => response.status() === 404 && response.url().includes("/search/de/"))
+  await more.click()
+  await gone
+
+  // The hits start over, with the title that is live now.
+  await expect(hits(page).getByRole("link", { name: "Backstube Möwe, Leuchtturm" })).toBeVisible()
+  await expect(hits(page)).toHaveCount(5)
+  await more.click()
+  await expect(hits(page)).toHaveCount(6)
+  await expect(more).toBeHidden()
+})

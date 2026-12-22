@@ -177,6 +177,158 @@ final class PanelApiTest extends TestCase
         self::assertSame([['field' => 'raum', 'before' => 'Backstube', 'after' => 'Keller']], $after['changes']);
     }
 
+    /**
+     * Anna opens the record, Ben publishes `$ben`, and only then Anna makes her first edit, on what her
+     * tab still shows.
+     *
+     * @param list<array{0: string, 1: ?string, 2: mixed, 3?: string}> $ben each a field, its lang, its value after and the media file it is on
+     * @param list<array{0: string, 1: ?string, 2: mixed, 3?: string}> $anna the same
+     * @param list<string> $moved what conflicts, by field
+     */
+    #[DataProvider('editsOnAnOldTab')]
+    public function testAnEditOnATabThatShowsAnOldValueConflictsInsteadOfReplacingAColleagues(string $record, array $ben, array $anna, array $moved): void
+    {
+        $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $bens = $this->logIn('127.0.0.2', 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        // The address is the one value that is no part of the file.
+        $file = match (true) {
+            str_starts_with($record, 'media/') => "$record/media.json",
+            $ben[0][0] === '$path' => 'content/termine/backkurs/page.json',
+            default => 'content/' . ($record === 'pages/' . self::KURS ? 'termine/brotbackkurs' : 'backstube') . '/page.json',
+        };
+        // What Anna's tab shows from here on.
+        $edits = array_map(fn (array $edit): array => ['field' => $edit[0], 'after' => $edit[2]]
+            + ($edit[1] === null ? [] : ['lang' => $edit[1]])
+            + (isset($edit[3]) ? ['page' => $edit[3]] : [])
+            + ['before' => $this->readAt($this->reads($this->anna['cookie'], $edit[3] ?? substr($record, strpos($record, '/') + 1)), ['field' => $edit[0], 'lang' => $edit[1]])], $anna);
+
+        $on = isset($ben[0][3]) ? "media/{$ben[0][3]}" : $record;
+        $saved = $this->api('PUT', "$on/change-set", ['rev' => 0, 'changes' => array_map(static fn (array $edit): array => ['field' => $edit[0], 'after' => $edit[2]] + ($edit[1] === null ? [] : ['lang' => $edit[1]]), $ben)], as: $bens);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame(200, $this->api('POST', "$on/change-set/publish", ['rev' => 1], as: $bens)['status']);
+        $live = $this->read($file);
+
+        $first = $this->api('PUT', "$record/change-set", ['rev' => 0, 'changes' => $edits]);
+
+        self::assertSame(200, $first['status'], $first['body']);
+        $conflicts = self::changeSet($first)['moved'];
+        self::assertIsArray($conflicts);
+        self::assertSame($moved, array_column($conflicts, 'field'), 'Her first autosave already says so.');
+        $refused = $this->api('POST', "$record/change-set/publish", ['rev' => 1]);
+        self::assertSame([409, 'conflicted'], [$refused['status'], self::decode($refused['body'])['code'] ?? null], $refused['body']);
+        self::assertSame($live, $this->read($file), "Ben's value stays until Anna decides.");
+
+        // Once she saw both and keeps hers, it goes online.
+        $resolved = $this->api('POST', "$record/change-set/resolve", ['rev' => 1, 'resolutions' => array_map(static fn (mixed $conflict): array => (array) $conflict + ['keep' => 'mine'], $conflicts)]);
+        self::assertSame(200, $resolved['status'], $resolved['body']);
+        self::assertSame([], self::changeSet($resolved)['moved']);
+        $published = $this->api('POST', "$record/change-set/publish", ['rev' => 2]);
+        self::assertSame(200, $published['status'], $published['body']);
+    }
+
+    /** @return iterable<string, array{string, list<array{0: string, 1: ?string, 2: mixed, 3?: string}>, list<array{0: string, 1: ?string, 2: mixed, 3?: string}>, list<string>}> */
+    public static function editsOnAnOldTab(): iterable
+    {
+        [$kurs, $backstube, $photo] = ['pages/' . self::KURS, 'pages/' . self::BACKSTUBE, 'md_01JFQB00000000000000000000'];
+        [$hero, $zeiten, $text] = ['se_01JFQA0HER0000000000000000', 'se_01JFQA0ZTS0000000000000000', 'se_01JFQA0TXT0000000000000000'];
+        $section = static fn (string $id): array => ['id' => $id, 'type' => 'text', 'variant' => 'normal', 'tone' => 'hell', 'fields' => ['text' => ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Neu']]]]]]];
+        $list = static fn (string $tage): array => [['id' => 'it_01JFQA0Z1T0000000000000000', 'fields' => ['tage' => $tage, 'zeit' => '7–18 Uhr']]];
+        $bensTitle = [["inhalt/$hero/titel", null, 'Brot vom Deich']];
+
+        yield 'a Field' => [$kurs, [['title', null, 'Brotbackkurs (ausgebucht)']], [['title', null, 'Brotbackkurs am Hafen']], ['title']];
+        yield 'a Field inside a Section' => [$backstube, $bensTitle, [["inhalt/$hero/titel", null, 'Brot vom Watt']], ["inhalt/$hero/titel"]];
+        yield 'a list item' => [$backstube, [["inhalt/$zeiten/zeiten", null, $list('Mo–Sa')]], [["inhalt/$zeiten/zeiten", null, $list('Di–Fr')]], ["inhalt/$zeiten/zeiten"]];
+        yield 'a Translation' => [$kurs, [['title', 'en', ['value' => 'Bread class']]], [['title', 'en', ['value' => 'Baking class']]], ['title']];
+        yield 'a hidden Section' => [$backstube, $bensTitle, [["inhalt/$hero", null, ['id' => $hero, 'type' => 'hero', 'variant' => 'geteilt', 'tone' => 'dunkel', 'hidden' => true, 'fields' => ['titel' => 'Brot vom Hafen', 'bild' => $photo]]]], ["inhalt/$hero"]];
+        yield 'a deleted Section' => [$backstube, $bensTitle, [["inhalt/$hero", null, null]], ["inhalt/$hero"]];
+        yield 'a moved Section' => [$backstube, [['inhalt/$order', null, [$text, $hero, $zeiten]]], [['inhalt/$order', null, [$zeiten, $hero, $text]]], ['inhalt/$order']];
+        yield 'a Section added first while the colleague added one' => [
+            $backstube,
+            [['inhalt/se_01JFQBEN000000000000000000', null, $section('se_01JFQBEN000000000000000000')]],
+            [['inhalt/se_01JFQANNA00000000000000000', null, $section('se_01JFQANNA00000000000000000')], ['inhalt/$order', null, ['se_01JFQANNA00000000000000000', $hero, $zeiten, $text]]],
+            ['inhalt/$order'],
+        ];
+        yield 'the address' => [$kurs, [['$path', null, 'termine/backkurs']], [['$path', null, 'kontakt/brotbackkurs']], ['$path']];
+        yield 'the English address' => [$kurs, [['$slug', 'en', ['value' => 'bread-class']]], [['$slug', 'en', ['value' => 'baking-class']]], ['$slug']];
+        yield 'a deleted Page' => [$kurs, [['title', null, 'Brotbackkurs (ausgebucht)']], [['$page', null, null], ['$path', null, null]], ['$page']];
+        yield 'a photo\'s description' => ["media/$photo", [['alt', null, 'Ein Roggenbrot']], [['alt', null, 'Ein Laib auf dem Holzbrett']], ['alt']];
+        yield 'a photo\'s description, on the Page that shows it' => [$kurs, [['alt', null, 'Ein Roggenbrot', $photo]], [['raum', null, 'Keller'], ['alt', null, 'Ein Laib auf dem Holzbrett', $photo]], ['alt']];
+        yield 'a deleted file' => ['media/md_01JFQD00000000000000000000', [['title', null, 'Preise 2027']], [['$media', null, null]], ['$media']];
+    }
+
+    public function testKeepingMyOrderKeepsTheSectionAColleagueAddedMeanwhile(): void
+    {
+        [$hero, $zeiten, $text] = ['se_01JFQA0HER0000000000000000', 'se_01JFQA0ZTS0000000000000000', 'se_01JFQA0TXT0000000000000000'];
+        $neu = 'se_01JFQBEN000000000000000000';
+        $route = 'pages/' . self::BACKSTUBE . '/change-set';
+        $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $ben = $this->logIn('127.0.0.2', 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        self::assertSame(200, $this->autosave(self::BACKSTUBE, 0, ['inhalt/$order' => [$text, $hero, $zeiten]])['status']);
+        $bens = $this->autosave(self::BACKSTUBE, 0, [
+            "inhalt/$neu" => ['id' => $neu, 'type' => 'text', 'variant' => 'normal', 'tone' => 'hell', 'fields' => ['text' => ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Neu']]]]]]],
+            'inhalt/$order' => [$zeiten, $neu, $hero, $text],
+        ], as: $ben);
+        self::assertSame(200, $bens['status'], $bens['body']);
+        self::assertSame(200, $this->api('POST', "$route/publish", ['rev' => 1], as: $ben)['status']);
+
+        $now = [$zeiten, $neu, $hero, $text];
+        self::assertSame([['field' => 'inhalt/$order', 'now' => $now]], self::changeSet($this->api('GET', 'pages/' . self::BACKSTUBE))['moved']);
+        $mine = $this->api('POST', "$route/resolve", ['rev' => 1, 'resolutions' => [['field' => 'inhalt/$order', 'keep' => 'mine', 'now' => $now]]]);
+        self::assertSame(200, $mine['status'], $mine['body']);
+        $published = $this->api('POST', "$route/publish", ['rev' => 2]);
+
+        self::assertSame(200, $published['status'], $published['body']);
+        $fields = self::decode($this->read('content/backstube/page.json'))['fields'];
+        self::assertIsArray($fields);
+        self::assertSame([$text, $hero, $zeiten, $neu], array_column((array) $fields['inhalt'], 'id'), "Anna's order, with Ben's Section after the one he put it after.");
+    }
+
+    public function testKeepingAPageAColleagueChangedDropsItsDeletionWhole(): void
+    {
+        $route = 'pages/' . self::KURS . '/change-set';
+        $seen = $this->reads($this->anna['cookie'], self::KURS);
+        $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
+        $deleting = $this->api('PUT', $route, ['rev' => 0, 'changes' => [
+            ['field' => '$page', 'before' => $this->readAt($seen, ['field' => '$page']), 'after' => null],
+            ['field' => '$path', 'before' => 'termine/brotbackkurs', 'after' => null],
+        ]]);
+        $moved = self::changeSet($deleting)['moved'];
+        self::assertIsArray($moved);
+        self::assertSame(['$page'], array_column($moved, 'field'));
+
+        $kept = $this->api('POST', "$route/resolve", ['rev' => 1, 'resolutions' => array_map(static fn (mixed $move): array => (array) $move + ['keep' => 'theirs'], $moved)]);
+
+        self::assertSame(200, $kept['status'], $kept['body']);
+        self::assertNull(self::decode($kept['body'])['changeSet'], 'Nothing is left to publish.');
+        self::assertNull($this->pendingFile());
+    }
+
+    public function testMovingAPageToWhereAColleagueMovedItAsksToo(): void
+    {
+        $route = 'pages/' . self::KURS . '/change-set';
+        $move = ['field' => '$path', 'before' => 'termine/brotbackkurs', 'after' => 'termine/backkurs'];
+        $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $ben = $this->logIn('127.0.0.2', 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        self::assertSame(200, $this->api('PUT', $route, ['rev' => 0, 'changes' => [$move]], as: $ben)['status']);
+        self::assertSame(200, $this->api('POST', "$route/publish", ['rev' => 1], as: $ben)['status']);
+
+        $saved = $this->api('PUT', $route, ['rev' => 0, 'changes' => [$move]]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame([['field' => '$path', 'now' => 'termine/backkurs']], self::changeSet($saved)['moved']);
+        $resolved = $this->api('POST', "$route/resolve", ['rev' => 1, 'resolutions' => [['field' => '$path', 'keep' => 'mine', 'now' => 'termine/backkurs']]]);
+        self::assertSame([200, null], [$resolved['status'], self::decode($resolved['body'])['changeSet']], 'It is there already.');
+    }
+
+    public function testAPanelThatNamesNoBeforeIsToldToReload(): void
+    {
+        $refused = $this->request('PUT', '/panel/api/pages/' . self::KURS . '/change-set', ['Cookie' => $this->anna['cookie'], 'X-Leporello-Csrf' => $this->anna['csrf'], 'Content-Type' => 'application/json'], '{"rev":0,"changes":[{"field":"title","after":"Brotbackkurs am Hafen"}]}');
+
+        self::assertSame(400, $refused['status']);
+        self::assertStringContainsString('Lade das Panel neu.', $refused['body']);
+        self::assertNull($this->pendingFile());
+    }
+
     public function testAnAutosaveWithAnOlderRevIsRefused(): void
     {
         $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);
@@ -242,12 +394,17 @@ final class PanelApiTest extends TestCase
     public function testALongArticleAutosaves(): void
     {
         $paragraph = ['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => str_repeat('Sauerteig braucht Zeit. ', 40)]]];
-        $article = ['type' => 'doc', 'content' => array_fill(0, 300, $paragraph)];
-        self::assertGreaterThan(300_000, strlen((string) json_encode($article)));
+        $article = ['type' => 'doc', 'content' => array_fill(0, 600, $paragraph)];
+        self::assertGreaterThan(600_000, strlen((string) json_encode($article)));
+        $text = 'inhalt/se_01JFQA0TXT0000000000000000/text';
 
-        $saved = $this->autosave(self::BACKSTUBE, 0, ['inhalt/se_01JFQA0TXT0000000000000000/text' => $article]);
-
+        $saved = $this->autosave(self::BACKSTUBE, 0, [$text => $article]);
         self::assertSame(200, $saved['status'], substr($saved['body'], 0, 500));
+        self::assertSame(200, $this->api('POST', 'pages/' . self::BACKSTUBE . '/change-set/publish', ['rev' => 1])['status']);
+
+        $article['content'][] = $paragraph;
+        $again = $this->autosave(self::BACKSTUBE, 0, [$text => $article]);
+        self::assertSame(200, $again['status'], 'It goes out with the article it replaces: ' . substr($again['body'], 0, 500));
     }
 
     public function testAWriteThatBreaksTheSchemaIsRefusedWithEveryProblemAndItsPath(): void

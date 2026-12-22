@@ -721,6 +721,7 @@ p.hint {
 
 .opt {
   display: grid;
+  align-content: start;
   gap: 2px;
   padding: 8px 10px;
   border-radius: 6px;
@@ -3020,7 +3021,7 @@ html {
   .bar:has(.bar-acts) {
     --names: 46px;
     position: sticky;
-    top: calc(6px - var(--names));
+    top: calc(6px - var(--names) + var(--pan, 0px));
     z-index: 5;
     flex-wrap: wrap;
     gap: 0 8px;
