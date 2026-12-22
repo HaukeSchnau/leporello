@@ -163,6 +163,8 @@ test.describe("at 1440 px", () => {
     await handle(page, 4).focus()
     await page.keyboard.press("Space")
     await announced(page, "Abschnitt 4 ist jetzt an Stelle 4.")
+    // dnd-kit hears no arrow key in the first milliseconds after the lift, which only a test is fast enough to hit.
+    await page.waitForTimeout(100)
     await page.keyboard.press("ArrowUp")
     await announced(page, "Abschnitt 4 ist jetzt an Stelle 3.")
     await page.keyboard.press("Space")

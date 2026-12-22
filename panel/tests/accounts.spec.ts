@@ -58,7 +58,7 @@ for (const width of [1440, 390]) {
 
       // Typing the admin screen's address shows an editor nothing of it, and the API refuses its data.
       await ben.goto(`${site.url}/panel/#/konten`)
-      await expect(ben.getByText("Wähl links eine Seite aus, die du bearbeiten möchtest.")).toBeVisible()
+      await expect(ben.getByText(/^(Wähl links eine Seite aus|Tipp auf die Seite), die du bearbeiten möchtest\.$/)).toBeVisible()
       await expect(ben.getByRole("heading", { name: "Konten" })).toHaveCount(0)
       expect((await ben.request.get(`${site.url}/panel/api/accounts`)).status()).toBe(403)
 

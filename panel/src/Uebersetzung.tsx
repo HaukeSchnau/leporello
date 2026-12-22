@@ -64,6 +64,18 @@ export function PageOpen({ page, indent }: { readonly page: Api.PageSummary; rea
   )
 }
 
+/** On a phone, one line for all Pages instead of one under each, which shows those when tapped. */
+export function OpenPages(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonly shown: boolean; readonly onToggle: () => void }) {
+  const open = new Map<string, number>()
+  for (const page of props.pages) for (const [lang, counts] of Object.entries(page.translations)) if (openText(counts) !== null) open.set(lang, (open.get(lang) ?? 0) + 1)
+  if (open.size === 0) return null
+  return (
+    <button className="ue-pages" type="button" aria-expanded={props.shown} onClick={props.onToggle}>
+      {[...open].map(([lang, count]) => `${Language.name(lang)}: ${count} ${count === 1 ? "Seite" : "Seiten"} nicht fertig übersetzt`).join(", ")} <span className="ue-more">{props.shown ? "Ausblenden" : "Zeigen"}</span>
+    </button>
+  )
+}
+
 /** What is left to translate in one Section, in the outline rail. */
 export function SectionOpen(props: { readonly editing: Editor.Editing; readonly lang: string; readonly path: string }) {
   const states = Object.entries(props.editing.translations[props.lang] ?? {}).filter(([path]) => path.startsWith(`${props.path}/`))

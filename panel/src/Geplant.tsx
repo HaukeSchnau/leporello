@@ -230,7 +230,7 @@ export function PlanButton(props: { readonly disabled: boolean }) {
   const registry = useContext(RegistryContext)
   const planning = useAtomValue(Schedule.planningAtom)
   return (
-    <button className="btn-sec" type="button" aria-expanded={planning && !props.disabled} disabled={props.disabled} onClick={() => registry.update(Schedule.planningAtom, (open) => !open)}>
+    <button className="btn-sec btn-plan" type="button" aria-expanded={planning && !props.disabled} disabled={props.disabled} onClick={() => registry.update(Schedule.planningAtom, (open) => !open)}>
       Einplanen
     </button>
   )

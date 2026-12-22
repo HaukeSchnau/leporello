@@ -95,6 +95,8 @@ export const fieldAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 export const languageAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 /** The path of the Field to put the cursor in once it shows, such as one picked from the list of what to translate. */
 export const focusAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** Whether the open record is being read again, after a Publish for one: it stays on the screen meanwhile, and takes no edits. */
+export const reopeningAtom = Atom.make(false).pipe(Atom.keepAlive)
 /** Counts the autosaves the server took, so the page preview renders the set again after each. */
 export const savesAtom = Atom.make(0).pipe(Atom.keepAlive)
 
@@ -480,6 +482,7 @@ export const make = (options: {
   }
 
   const failedToLoad = (page: string, failure: Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline) => {
+    registry.set(reopeningAtom, false)
     if (failure._tag === "Api.Unauthorized") return unauthorized()
     const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen."
     registry.set(openAtom, { kind: "failed", page, message })
@@ -497,6 +500,9 @@ export const make = (options: {
     const lost = Object.fromEntries(Object.entries(backup).filter(([key, value]) => key in draft.before && !isHeld(key, value)))
     const restored = Object.keys(lost).length > 0
     registry.set(openAtom, { ...loaded, draft: restored ? Draft.restored(draft, lost) : draft })
+    registry.set(reopeningAtom, false)
+    // A record that stayed on the screen may show other values now, so its preview renders again.
+    registry.update(savesAtom, (saves) => saves + 1)
     registry.set(savingAtom, "saved")
     registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : (notice ?? arriving))
     arriving = null
@@ -543,7 +549,10 @@ export const make = (options: {
     clearTimeout(timer)
     // Publishing reopens the same record, which keeps what the person worked on.
     if (current()?.page !== page) registry.set(selectionAtom, null)
-    registry.set(openAtom, { kind: "loading", page })
+    // What this session has open stays on the screen; what an earlier login left may be another account's.
+    const reopening = current()?.page === page && seen.has(page)
+    registry.set(reopeningAtom, reopening)
+    if (!reopening) registry.set(openAtom, { kind: "loading", page })
     // What the person left a moment ago is on the server before it is read again.
     await flying.get(page)
     if (page.startsWith("md_")) return openMedia(page, notice)

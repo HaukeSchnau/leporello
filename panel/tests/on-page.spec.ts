@@ -30,7 +30,7 @@ const input = (page: Page, name: string) => card(page).getByRole("textbox", { na
 const entry = (page: Page, position: number) => page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: new RegExp(`^Abschnitt ${position}:`) })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
-const tools = (page: Page) => page.locator(".canvas-tools")
+const tools = (page: Page) => page.locator(".canvas-tools, .bar-tools:not(:empty)")
 
 /** What the server's editing Change set holds, by Field. */
 const draft = (page: Page, id: string) =>

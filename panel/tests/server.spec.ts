@@ -56,7 +56,7 @@ for (const width of [1440, 390]) {
       await expect(rail(ben).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
       await expect(rail(ben).getByRole("link", { name: "Server" })).toHaveCount(0)
       await ben.goto(`${site.url}/panel/#/server`)
-      await expect(ben.getByText("Wähl links eine Seite aus, die du bearbeiten möchtest.")).toBeVisible()
+      await expect(ben.getByText(/^(Wähl links eine Seite aus|Tipp auf die Seite), die du bearbeiten möchtest\.$/)).toBeVisible()
       await expect(ben.getByRole("region", { name: "Server" })).toHaveCount(0)
     })
   })

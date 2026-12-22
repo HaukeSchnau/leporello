@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Abschnitte } from "./Abschnitte.tsx"
+import { covered } from "./Bar.tsx"
 import { Canvas } from "./Canvas.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import { useScrollAfterPress } from "./Scroll.ts"
 import { Sections } from "./Sections.ts"
 
 // The outline rail on a narrow screen: one block per Section, as tall as the Section is on the page at
@@ -60,7 +62,7 @@ export function Minimap(props: {
       }
       // The frame is as tall as its page, so the page's top is the frame's.
       const top = -frame.getBoundingClientRect().top
-      const [start, end] = [onRail(top), onRail(top + window.innerHeight)]
+      const [start, end] = [onRail(top + covered()), onRail(top + window.innerHeight)]
       mark.hidden = end - start < 1
       mark.style.top = `${start}px`
       mark.style.height = `${end - start}px`
@@ -75,19 +77,27 @@ export function Minimap(props: {
     }
   }, [page, heights, editing, selected])
 
+  // The Page's card opens above the page, which may be many screens up.
+  const nav = useRef<HTMLElement>(null)
+  const afterPress = useScrollAfterPress()
+  const showPage = () => {
+    controller.select(null)
+    requestAnimationFrame(() => afterPress(() => nav.current?.closest(".ws")?.scrollIntoView({ block: "start" })))
+  }
+
   const goBack = (path: string) => {
     if (page !== null) Canvas.sectionElement(page, path)?.scrollIntoView({ block: "start" })
   }
 
   return (
     <>
-      <nav className="mm" aria-label="Abschnitte">
+      <nav className="mm" aria-label="Abschnitte" ref={nav}>
         <button className="mm-all" type="button" aria-label="Alle Abschnitte" aria-haspopup="dialog" onClick={() => setOpen(true)}>
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M2.5 3.5h11M2.5 8h11M2.5 12.5h11" stroke="currentColor" strokeWidth="1.3" />
           </svg>
         </button>
-        <button className="mm-page" type="button" aria-current={selected === null ? "true" : undefined} onClick={() => controller.select(null)}>
+        <button className="mm-page" type="button" aria-current={selected === null ? "true" : undefined} onClick={showPage}>
           Seite
         </button>
         <div className="mm-map" ref={list}>
@@ -97,7 +107,7 @@ export function Minimap(props: {
           <span className="mm-view" ref={view} aria-hidden="true" hidden />
         </div>
       </nav>
-      {open && <Outline editing={editing} controller={controller} onClose={() => setOpen(false)} />}
+      {open && <Outline editing={editing} controller={controller} onPage={showPage} onClose={() => setOpen(false)} />}
     </>
   )
 }
@@ -134,7 +144,7 @@ function Blocks(props: {
 }
 
 /** The whole outline over the page. Choosing a Section, the Page or a new Section's type puts it away. */
-function Outline(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly onClose: () => void }) {
+function Outline(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly onPage: () => void; readonly onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useEffect(() => dialog.current?.showModal(), [])
   return (
@@ -145,6 +155,7 @@ function Outline(props: { readonly editing: Editor.Editing; readonly controller:
       onClose={props.onClose}
       onClick={(event) => {
         // A click on the dialog itself, outside what it holds, is one on the page behind it.
+        if ((event.target as Element).closest(".ol-page") !== null) props.onPage()
         if (event.target === dialog.current || (event.target as Element).closest(".ol-page, .ol-pick, .ol-type") !== null) dialog.current?.close()
       }}
     >

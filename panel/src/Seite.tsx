@@ -2,12 +2,16 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { Api } from "./Api.ts"
+import { covered, slotAtom } from "./Bar.tsx"
 import { Canvas } from "./Canvas.ts"
 import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
+import { useNarrow } from "./Dock.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { useAboveKeyboard } from "./Keyboard.ts"
+import { useScrollAfterPress } from "./Scroll.ts"
 import { SectionControls } from "./SectionControls.tsx"
 
 // Auf der Seite: the page canvas, the Site's own render of the Page with the saved draft applied. A
@@ -22,44 +26,8 @@ const KEEPS_EDITING = ".seite-frame, .canvas-tools, .bar"
 /** Scrolls the panel so that `element` starts in the lower half of the screen, unless its start shows already. */
 const bringIntoView = (element: Element) => {
   const { top } = element.getBoundingClientRect()
-  if (top >= 0 && top <= window.innerHeight * 0.75) return
+  if (top >= covered() && top <= window.innerHeight * 0.75) return
   window.scrollBy({ top: top - window.innerHeight * 0.55, behavior: "instant" })
-}
-
-/**
- * Runs a scroll of the panel, during a press once it is over: scrolling moves the card until it is
- * pinned, and a button that moves away under the pointer gets no click. Scrolls keep their order.
- */
-const useScrollAfterPress = () => {
-  const pressed = useRef(false)
-  const waiting = useRef<Array<() => void>>([])
-  useEffect(() => {
-    let over = 0
-    const down = () => {
-      clearTimeout(over)
-      pressed.current = true
-    }
-    // The click follows the release in the same task, so the press is over only after it.
-    const up = () => {
-      over = window.setTimeout(() => {
-        pressed.current = false
-        for (const scroll of waiting.current.splice(0)) scroll()
-      })
-    }
-    window.addEventListener("pointerdown", down, true)
-    window.addEventListener("pointerup", up, true)
-    window.addEventListener("pointercancel", up, true)
-    return () => {
-      clearTimeout(over)
-      window.removeEventListener("pointerdown", down, true)
-      window.removeEventListener("pointerup", up, true)
-      window.removeEventListener("pointercancel", up, true)
-    }
-  }, [])
-  return useCallback((scroll: () => void) => {
-    if (pressed.current) waiting.current.push(scroll)
-    else scroll()
-  }, [])
 }
 
 export function Seite(props: {
@@ -230,19 +198,32 @@ export function Seite(props: {
     }
   }, [document, controller, registry, lang])
 
-  useAboveKeyboard(frame, session !== null)
+  const afterPress = useScrollAfterPress()
+  useAboveKeyboard(frame, session !== null, afterPress)
+
+  // The record is read again and takes no edits meanwhile.
+  const reopening = useAtomValue(Editor.reopeningAtom)
+  useEffect(() => {
+    if (reopening) setSession(null)
+  }, [reopening])
 
   // The text on the page closes when the person goes on elsewhere in the panel, or selects something else.
   useEffect(() => {
     if (session === null) return
-    const onElsewhere = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest(KEEPS_EDITING) === null) setSession(null)
+    let over = 0
+    const isElsewhere = (event: Event) => event.target instanceof Element && event.target.closest(KEEPS_EDITING) === null
+    const onFocus = (event: Event) => isElsewhere(event) && setSession(null)
+    // Closing takes the toolbar away, which moves the outline rail on a phone, so it waits until the press is
+    // over and its click went where the finger was. A swipe ends in no release, and the text stays open.
+    const onRelease = (event: Event) => {
+      if (isElsewhere(event)) over = window.setTimeout(() => setSession(null))
     }
-    window.document.addEventListener("focusin", onElsewhere)
-    window.document.addEventListener("pointerdown", onElsewhere)
+    window.document.addEventListener("focusin", onFocus)
+    window.document.addEventListener("pointerup", onRelease)
     return () => {
-      window.document.removeEventListener("focusin", onElsewhere)
-      window.document.removeEventListener("pointerdown", onElsewhere)
+      clearTimeout(over)
+      window.document.removeEventListener("focusin", onFocus)
+      window.document.removeEventListener("pointerup", onRelease)
     }
   }, [session])
   useEffect(() => {
@@ -258,8 +239,25 @@ export function Seite(props: {
     if (field !== null) for (const shown of Canvas.fieldElements(document, field)) shown.setAttribute(Canvas.CURRENT, "")
   }, [selected, field, document, render])
 
+  // What stands above the page changes with the draft, which must not move the page the person looks at.
+  // Safari claims to see to that and doesn't, so on a narrow screen the browser's own way is off (styles.css).
+  // It never waits for a press to end: it is what keeps a button from moving away under the finger.
+  const header = useRef<HTMLDivElement>(null)
+  const narrow = useNarrow()
+  useEffect(() => {
+    const above = header.current
+    if (above === null || !narrow) return
+    let height = above.offsetHeight
+    const observer = new ResizeObserver(() => {
+      const grown = above.offsetHeight - height
+      height += grown
+      if (above.getBoundingClientRect().bottom < covered()) window.scrollBy({ top: grown, behavior: "instant" })
+    })
+    observer.observe(above)
+    return () => observer.disconnect()
+  }, [narrow])
+
   // Keeps what is selected elsewhere in view.
-  const afterPress = useScrollAfterPress()
   useEffect(() => {
     if (document === null || selected === null) return
     const here = clicked.current === selected
@@ -321,11 +319,12 @@ export function Seite(props: {
   }, [anchored, selected, field, clicks, afterPress])
 
   const open = registry.get(Editor.openAtom)
+  const slot = useAtomValue(slotAtom)
   const editable = session === null || open.kind !== "editing" ? undefined : Editor.fieldOf(open, session.path)
 
   return (
     <div className="seite" data-loading={document === null ? "" : undefined}>
-      {props.header}
+      <div ref={header}>{props.header}</div>
       <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox={Canvas.sandbox()} />
       {document !== null && <SectionControls document={document} frame={frame} controller={controller} />}
       {session !== null && editable !== undefined && isText(editable) && (
@@ -337,11 +336,15 @@ export function Seite(props: {
           embeds={render.embeds}
           onHost={onHost}
           onDone={done}
-          place={(element, tools) => (
-            <Tools host={element} frame={frame}>
-              {tools}
-            </Tools>
-          )}
+          place={(element, tools) =>
+            slot === null ? (
+              <Tools host={element} frame={frame}>
+                {tools}
+              </Tools>
+            ) : (
+              createPortal(tools, slot)
+            )
+          }
         />
       )}
       {anchored && (
@@ -353,7 +356,7 @@ export function Seite(props: {
   )
 }
 
-/** The toolbar over the text it formats. It stays in view while a long text scrolls under it. */
+/** The toolbar over the text it formats, on a wide screen; a narrow one has it under the bar. It stays in view while a long text scrolls under it. */
 function Tools(props: { readonly host: HTMLElement; readonly frame: { readonly current: HTMLIFrameElement | null }; readonly children: ReactNode }) {
   const { host, frame } = props
   const bar = useRef<HTMLDivElement>(null)

@@ -4,6 +4,7 @@ import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import type { Api } from "./Api.ts"
 import { Assistenten } from "./Assistenten.tsx"
+import { Bar } from "./Bar.tsx"
 import { ChangePassword } from "./ChangePassword.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
@@ -24,11 +25,12 @@ import { Nachrichten } from "./Nachrichten.tsx"
 import { Route } from "./Route.ts"
 import { RevertButton } from "./Rueckgaengig.tsx"
 import { Schedule } from "./Schedule.ts"
+import { useShowWhyNot } from "./Scroll.ts"
 import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
-import { labelAt, LanguageSwitch, PageOpen } from "./Uebersetzung.tsx"
+import { labelAt, LanguageSwitch, OpenPages, PageOpen } from "./Uebersetzung.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
@@ -80,6 +82,9 @@ function Shell(props: {
   const scheduled = props.route.kind === "scheduled"
   const assistants = props.route.kind === "assistants"
   const open = useAtomValue(Editor.openAtom)
+  const narrow = useNarrow()
+  // On a phone the list of Pages is the whole screen, so what is left to translate on each shows only when asked for.
+  const [translations, setTranslations] = useState(false)
   const controller = useMemo(
     () =>
       Editor.make({
@@ -137,18 +142,19 @@ function Shell(props: {
 
   return (
     <div className="panel" data-page={nothing ? "none" : "open"}>
-      <header className="bar">
+      <Bar>
         <a className="bar-site" href="#/">
           <Mark />
           <span className="bar-name">Leporello</span>
         </a>
         {title !== null && <span className="bar-page">{title}</span>}
         {open.kind === "editing" && <Status controller={controller} title={title} page={props.pages.find((summary) => summary.id === page)} />}
-      </header>
+      </Bar>
       <div className="body">
         <nav className="rail" aria-label="Seiten">
           <VorschlagRail current={proposal} />
           <h2 className="rail-h">Seiten</h2>
+          {narrow && <OpenPages pages={props.pages} shown={translations} onToggle={() => setTranslations(!translations)} />}
           <ul>
             {PageTree.entries(props.pages).map(({ page: summary, depth }) => (
               <li key={summary.id}>
@@ -166,7 +172,7 @@ function Shell(props: {
                     </small>
                   )}
                 </a>
-                <PageOpen page={summary} indent={depth * 14} />
+                {(!narrow || translations) && <PageOpen page={summary} indent={depth * 14} />}
               </li>
             ))}
             <li>
@@ -236,7 +242,7 @@ function Shell(props: {
           {assistants && <Assistenten session={props.session} />}
           {library && <Mediathek controller={controller} />}
           {proposal !== null && <Vorschlag key={proposal} id={proposal} session={props.session} dump={props.dump} pages={props.pages} />}
-          {open.kind === "none" && nothing && <p className="mat-empty">Wähl links eine Seite aus, die du bearbeiten möchtest.</p>}
+          {open.kind === "none" && nothing && <p className="mat-empty">{narrow ? "Tipp auf die Seite, die du bearbeiten möchtest." : "Wähl links eine Seite aus, die du bearbeiten möchtest."}</p>}
           {open.kind === "loading" && (
             <p className="mat-empty" aria-busy="true">
               {open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
@@ -276,6 +282,7 @@ function Workspace(props: {
 }) {
   const narrow = useNarrow()
   const selected = useAtomValue(Editor.selectedAtom)
+  const reopening = useAtomValue(Editor.reopeningAtom)
   const hasSections = props.editing.fields.some((field) => field.type === "sections")
   const dock = useDock()
   const [shown, setShown] = useState<Document | null>(null)
@@ -284,7 +291,7 @@ function Workspace(props: {
   const card = narrow || !hasSections ? formular : <Dockable dock={dock}>{formular}</Dockable>
   const anchored = !docked && selected !== null
   return (
-    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""}>
+    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""} inert={reopening}>
       <LanguageSwitch editing={props.editing} />
       {hasSections && !narrow && <Abschnitte editing={props.editing} controller={props.controller} />}
       {hasSections && narrow && <Minimap editing={props.editing} controller={props.controller} page={shown} />}
@@ -320,6 +327,7 @@ function Status({ controller, title, page }: { readonly controller: Editor.Contr
   const pageChange = useAtomValue(Editor.pageChangeAtom)
   const media = useAtomValue(Editor.isMediaAtom)
   const scheduled = useAtomValue(Schedule.onOpenAtom).length > 0
+  const showWhyNot = useShowWhyNot()
   const [state, label] = ((): readonly [string, string] => {
     if (revert !== null) return ["conf", "Rückgängig wartet auf deine Entscheidung"]
     if (count > 0 && moved.length > 0) return ["conf", `${plural(count)}, inzwischen online geändert`]
@@ -352,7 +360,7 @@ function Status({ controller, title, page }: { readonly controller: Editor.Contr
           </button>
         )}
         <PlanButton disabled={count === 0 || hasProblems || moved.length > 0} />
-        <button className="btn-pub" type="button" onClick={() => void controller.publish()} disabled={count === 0 || hasProblems || moved.length > 0}>
+        <button className="btn-pub" type="button" onClick={() => void controller.publish().then(showWhyNot)} disabled={count === 0 || hasProblems || moved.length > 0}>
           Veröffentlichen
         </button>
       </div>
@@ -469,7 +477,7 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const notice = useAtomValue(Editor.noticeAtom)
   const gone = useAtomValue(Editor.goneAtom)
   return notice === null ? null : (
-    <p className="notice" role="status">
+    <p className="notice notice-now" role="status">
       {notice}
       {gone !== null && (
         <>

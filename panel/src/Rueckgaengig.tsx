@@ -9,12 +9,13 @@ import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
 import { Link } from "./Link.ts"
 import { Modal } from "./RichTextInput.tsx"
+import { useShowWhyNot } from "./Scroll.ts"
 import { Sections } from "./Sections.ts"
 import { labelAt } from "./Uebersetzung.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 
-// "Rückgängig" after a Publish says what it takes back before it does: the Page, when it went online
-// and which Fields changed.
+// "Rückgängig" after a Publish says on its face how much it takes back, by the count the bar showed
+// before, and once pressed the Page, when it went online and which Fields changed.
 
 type Published = Extract<Editor.Outcome, { readonly kind: "published" }>
 
@@ -51,23 +52,25 @@ const when = (at: number): string => {
 export function RevertButton(props: { readonly published: Published; readonly title: string | null; readonly controller: Editor.Controller }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
+  const showWhyNot = useShowWhyNot()
   const library = useAtomValue(Library.libraryAtom)
   const { at, draft: editing } = props.published
   const media = editing.media !== null
   const title = FieldPath.read(editing.draft.values["title"], "title")
   const name = `„${typeof title === "string" ? title : (props.title ?? editing.path)}“`
   const files = library.kind === "loaded" ? library.files : []
-  const changes = [...new Set(Draft.changesOf(editing.draft).map((change) => describe(editing, change, files)))]
+  const changes = Draft.changesOf(editing.draft).map((change) => describe(editing, change, files))
   const confirm = async () => {
     setBusy(true)
     await props.controller.revert()
     setBusy(false)
     setAsking(false)
+    showWhyNot()
   }
   return (
     <>
       <button className="btn-sec" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)}>
-        Rückgängig
+        {editing.created ? "Neue Seite" : changes.length === 1 ? "1 Änderung" : `${changes.length} Änderungen`} rückgängig machen
       </button>
       {asking && (
         <Modal title="Veröffentlichung zurücknehmen?" onClose={() => setAsking(false)}>
@@ -75,13 +78,13 @@ export function RevertButton(props: { readonly published: Published; readonly ti
             Du hast die {media ? "Datei" : "Seite"} {name} {when(at)} veröffentlicht.
           </p>
           {editing.created ? (
-            <p className="rg-p">Wenn du das zurücknimmst, verschwindet die neue Seite von der Website und aus der Liste links. Ihr Inhalt ist dann weg.</p>
+            <p className="rg-p">Wenn du das zurücknimmst, verschwindet die neue Seite von der Website und aus der Liste der Seiten. Ihr Inhalt ist dann weg.</p>
           ) : (
             <>
               <p className="rg-p">{changes.length === 1 ? "Diese Änderung nimmst du zurück:" : `Diese ${changes.length} Änderungen nimmst du zurück:`}</p>
               <ul className="rg-list" aria-label="Was zurückgenommen wird">
-                {changes.map((change) => (
-                  <li key={change}>{change}</li>
+                {changes.map((change, index) => (
+                  <li key={index}>{change}</li>
                 ))}
               </ul>
               <p className="rg-p">Danach steht auf der Website wieder, was vorher dort stand.</p>
