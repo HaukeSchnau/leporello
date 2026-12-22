@@ -95,6 +95,30 @@ test("a second tab's stale autosave is refused, and that tab reloads", async ({ 
   expect((await changeSet(page))?.changes).toEqual([{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }])
 })
 
+test("a tab still open on a draft that was published since does not write into the next draft", async ({ context, page, site }) => {
+  await openKurs(page, site)
+  await titel(page).fill("Brotbackkurs am Hafen")
+  await titel(page).blur()
+  await saved(page)
+  const second = await context.newPage()
+  await second.goto(page.url())
+  await expect(titel(second)).toHaveValue("Brotbackkurs am Hafen")
+
+  // The next draft counts its revs from 1 again, as the one the second tab still shows did.
+  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+  await raum(page).fill("Keller")
+  await raum(page).blur()
+  await saved(page)
+
+  await titel(second).fill("Aus dem alten Tab")
+  await titel(second).blur()
+  await expect(second.getByText("In einem anderen Tab wurde diese Seite inzwischen gespeichert.")).toBeVisible()
+  await expect(raum(second)).toHaveValue("Keller")
+  await expect(titel(second)).toHaveValue("Brotbackkurs am Hafen")
+  expect((await changeSet(page))?.changes).toEqual([{ field: "raum", before: "Backstube", after: "Keller" }])
+})
+
 test("the panel never autosaves a value its own schema rejects", async ({ page, site }) => {
   const sent: Array<string> = []
   page.on("request", (request) => request.method() === "PUT" && sent.push(request.postData() ?? ""))

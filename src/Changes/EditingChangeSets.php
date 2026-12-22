@@ -38,14 +38,17 @@ use Leporello\TestHooks;
  * with it. The record a set edits is that of its first change, so its own changes come first, and a
  * Page's set never holds media changes alone.
  *
- * Every autosave carries the `rev` it builds on: 0 when it starts a set, and the set's `rev` after
- * that. Any other is stale, so a second tab never overwrites what the first saved since.
+ * Every autosave names what it builds on: the set's ID and `rev`, or none and 0 when it starts a set.
+ * Anything else is stale, so a second tab never overwrites what the first saved since, not even in a
+ * new set after the first tab published the one both had open.
  *
  * A set no one saved for 90 days is discarded: it stays in `pending/` as a rejected set for 30 more
  * days, which tells its author, and pruning deletes it after that.
  *
+ * A resolution's `now` is the live value the person chose against.
+ *
  * @phpstan-type Edit array{page?: ?string, field: string, lang: ?string, after: mixed}
- * @phpstan-type Resolution array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine'}
+ * @phpstan-type Resolution array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}
  * @phpstan-import-type Use from \Leporello\Media\Uses
  * @phpstan-type Problem array{page?: string, field?: string, lang?: string, code: string, message: string, uses?: list<Use>}
  * @phpstan-type Saved array{result: 'saved', changeSet: ?ChangeSet}
@@ -190,16 +193,19 @@ final readonly class EditingChangeSets
      * and the server takes it on top of that autosave too, whichever of the two arrives first: the
      * autosave that arrives second is then stale.
      *
-     * @param int $rev the `rev` the autosave builds on, 0 for none
+     * @param ?string $id the set the autosave builds on, null for none
+     * @param int $rev its `rev`, 0 for none
      * @param list<Edit> $edits every Field change the editor holds for the Page
      * @param ?list<Edit> $inFlight the edits of the autosave at $rev still on its way, if any
      * @return Saved
      */
-    public function save(string $author, string $page, int $rev, array $edits, ?array $inFlight = null): array
+    public function save(string $author, string $page, ?string $id, int $rev, array $edits, ?array $inFlight = null): array
     {
-        return $this->publish->hold(function () use ($author, $page, $rev, $edits, $inFlight): array {
+        return $this->publish->hold(function () use ($author, $page, $id, $rev, $edits, $inFlight): array {
             $set = $this->of($author, $page);
-            if (($set->rev ?? 0) !== $rev && ($inFlight === null || !$this->holds($page, $set, $inFlight))) {
+            // The autosave in flight edits the set at hand, empties it, or starts one the tab has no ID of yet.
+            $canHoldIt = $inFlight !== null && ($set === null || $id === null || $set->id === $id);
+            if (!ChangeSet::isAsSeen($set, $id, $rev) && !($canHoldIt && $this->holds($page, $set, $inFlight))) {
                 return ['result' => 'stale', 'changeSet' => $set];
             }
 
@@ -275,19 +281,23 @@ final readonly class EditingChangeSets
     /**
      * Resolves each Field of $author's editing set for $page that moved on the live Site, under the
      * Site lock: keeping theirs drops the Field from the set, keeping mine takes the live value as its
-     * new `before`. Like an autosave, it moves `rev` on and makes a conflicted set editing again.
+     * new `before`. Like an autosave, it moves `rev` on and makes a conflicted set editing again. When a
+     * live value moved again since the person chose, nothing is resolved: the set is `movedAgain`.
      *
      * @param list<Resolution> $resolutions
-     * @return array{result: 'saved'|'stale', changeSet: ?ChangeSet}
+     * @return array{result: 'saved'|'stale'|'movedAgain', changeSet: ?ChangeSet}
      */
-    public function resolve(string $author, string $page, int $rev, array $resolutions): array
+    public function resolve(string $author, string $page, ?string $id, int $rev, array $resolutions): array
     {
-        return $this->publish->hold(function () use ($author, $page, $rev, $resolutions): array {
+        return $this->publish->hold(function () use ($author, $page, $id, $rev, $resolutions): array {
             $set = $this->of($author, $page);
-            if ($set === null || $set->rev !== $rev) {
+            if ($set === null || !ChangeSet::isAsSeen($set, $id, $rev)) {
                 return ['result' => 'stale', 'changeSet' => $set];
             }
-            [$resolved] = $set->resolved($this->moved($set), $resolutions, $this->schema->sourceLanguage());
+            $resolved = $set->resolved($this->moved($set), $resolutions, $this->schema->sourceLanguage());
+            if ($resolved === null) {
+                return ['result' => 'movedAgain', 'changeSet' => $set];
+            }
             if ($resolved->changes === []) {
                 $this->delete($set);
 

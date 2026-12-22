@@ -381,7 +381,8 @@ function MovedConflict({ editing, controller }: { readonly editing: Editor.Editi
   }))
   return (
     <Conflicts
-      key={rows.map((row) => `${row.lang ?? ""} ${row.field}`).join()}
+      // A value that moves again asks again: a choice is made against what is shown.
+      key={JSON.stringify(editing.moved)}
       heading="Inzwischen online geändert"
       intro="Jemand hat diese Felder veröffentlicht, nachdem du angefangen hast. Bevor du veröffentlichst: Welche Fassung soll gelten?"
       rows={rows}
@@ -409,7 +410,7 @@ function RevertConflict({ editing, controller }: { readonly editing: Editor.Edit
   const others = revert.changes.filter((change) => !conflicting.has(Draft.keyOf(change))).map((change) => labelOf(editing, change.field, change.lang, change.page))
   return (
     <Conflicts
-      key={revert.id + [...conflicting].join()}
+      key={revert.id + JSON.stringify(revert.conflicts)}
       heading="Rückgängig: inzwischen geändert"
       intro="Jemand hat diese Felder geändert, nachdem du veröffentlicht hast. Rückgängig überschreibt nichts, bis du entscheidest."
       rows={rows}
@@ -417,7 +418,7 @@ function RevertConflict({ editing, controller }: { readonly editing: Editor.Edit
       mine={{ label: "Vor deiner Veröffentlichung", cta: "Frühere Fassung zurückholen" }}
       footnote={others.length === 0 ? undefined : `Ohne Rückfrage zurückgesetzt: ${others.join(", ")}.`}
       confirm="Freigeben und veröffentlichen"
-      onConfirm={(resolutions) => controller.revert(resolutions)}
+      onConfirm={controller.revert}
       onCancel={() => void controller.cancelRevert()}
     />
   )

@@ -175,6 +175,7 @@ final readonly class ProposalApi
             'resolved' => $this->now($id, 200),
             'revised' => $this->revised($id),
             'closed' => $this->closed($id),
+            'movedAgain' => $this->now($id, 409, ['code' => 'conflicted', 'error' => PanelApi::MOVED_AGAIN]),
             'nothing' => $this->now($id, 409, ['code' => 'nothing', 'error' => 'So bliebe vom Vorschlag nichts übrig. Wenn alles so bleiben soll, wie es online ist, lehn ihn ab.']),
         };
     }

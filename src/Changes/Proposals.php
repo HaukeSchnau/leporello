@@ -81,11 +81,12 @@ final readonly class Proposals
     /**
      * Resolves each Field of the open Proposal $id that moved on the live Site: keeping theirs drops the
      * change, keeping mine takes the live value as its new `before`. That changes its hash, so a person
-     * accepts it once they saw what it became.
+     * accepts it once they saw what it became. When a live value moved again since the person chose,
+     * nothing is resolved.
      *
      * @param string $hash of the Proposal the person saw
      * @param list<Resolution> $resolutions
-     * @return 'resolved'|'revised'|'closed'|'nothing' `nothing` when no change would be left, and then it stays as it was
+     * @return 'resolved'|'revised'|'closed'|'movedAgain'|'nothing' `nothing` when no change would be left, and then it stays as it was
      */
     public function resolve(string $id, string $hash, array $resolutions): string
     {
@@ -97,7 +98,10 @@ final readonly class Proposals
             if (!hash_equals($set->hash(), $hash)) {
                 return 'revised';
             }
-            [$resolved] = $set->resolved($this->sets->moved($set), $resolutions, $this->schema->sourceLanguage());
+            $resolved = $set->resolved($this->sets->moved($set), $resolutions, $this->schema->sourceLanguage());
+            if ($resolved === null) {
+                return 'movedAgain';
+            }
             if ($resolved->changes === []) {
                 return 'nothing';
             }

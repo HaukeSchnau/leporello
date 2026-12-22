@@ -147,9 +147,9 @@ final class ProposalReviewTest extends TestCase
         self::assertSame(409, $this->api('POST', "proposals/$id/accept", ['hash' => $first])['status']);
         self::assertSame('Die Backstube am Hafen', $this->liveTitle());
 
-        $theirs = $this->api('POST', "proposals/$id/resolve", ['hash' => $first, 'resolutions' => [['page' => self::BACKSTUBE, 'field' => 'title', 'keep' => 'theirs']]]);
+        $theirs = $this->api('POST', "proposals/$id/resolve", ['hash' => $first, 'resolutions' => [['page' => self::BACKSTUBE, 'field' => 'title', 'keep' => 'theirs', 'now' => 'Die Backstube am Hafen']]]);
         self::assertSame([409, 'nothing'], [$theirs['status'], self::decode($theirs['body'])['code'] ?? null], 'Nothing would be left to accept.');
-        $mine = $this->api('POST', "proposals/$id/resolve", ['hash' => $first, 'resolutions' => [['page' => self::BACKSTUBE, 'field' => 'title', 'keep' => 'mine']]]);
+        $mine = $this->api('POST', "proposals/$id/resolve", ['hash' => $first, 'resolutions' => [['page' => self::BACKSTUBE, 'field' => 'title', 'keep' => 'mine', 'now' => 'Die Backstube am Hafen']]]);
         self::assertSame(200, $mine['status'], $mine['body']);
         $review = $this->review($id);
         self::assertSame(['proposed', [['page' => self::BACKSTUBE, 'field' => 'title', 'label' => 'Titel', 'before' => 'Die Backstube am Hafen', 'after' => 'Unsere Backstube']]], [$review['status'], $review['changes']]);
@@ -157,6 +157,20 @@ final class ProposalReviewTest extends TestCase
 
         self::assertSame(200, $this->api('POST', "proposals/$id/accept", ['hash' => $review['hash']])['status']);
         self::assertSame('Unsere Backstube', $this->liveTitle());
+    }
+
+    public function testADecisionIsAskedAgainWhenTheFieldMovedOnceMore(): void
+    {
+        $id = $this->propose('Unsere Backstube');
+        $this->editLive('Die Backstube am Hafen');
+        $seen = $this->review($id);
+        $this->editLive('Die Backstube am Deich');
+
+        $decided = $this->api('POST', "proposals/$id/resolve", ['hash' => $seen['hash'], 'resolutions' => [['page' => self::BACKSTUBE, 'field' => 'title', 'keep' => 'mine', 'now' => 'Die Backstube am Hafen']]]);
+
+        self::assertSame([409, 'conflicted'], [$decided['status'], self::decode($decided['body'])['code'] ?? null], $decided['body']);
+        $change = self::array(self::array($this->review($id)['changes'])[0] ?? null);
+        self::assertSame(['Die Backstube am Deich', true], [$change['before'], $change['moved'] ?? false], 'The review shows what is live now, still to be decided.');
     }
 
     public function testARejectedProposalTellsTheAssistantWhyAndIsGoneAfter30Days(): void

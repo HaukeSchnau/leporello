@@ -74,14 +74,14 @@ final readonly class Scheduled
      *
      * @return Refusal|BadTime|array{result: 'approved'|'missing', id: string}|array{result: 'stale', id: string, rev: ?int}
      */
-    public function approve(string $author, string $record, int $rev, mixed $start, mixed $end): array
+    public function approve(string $author, string $record, ?string $id, int $rev, mixed $start, mixed $end): array
     {
-        return $this->publish->hold(function () use ($author, $record, $rev, $start, $end): array {
+        return $this->publish->hold(function () use ($author, $record, $id, $rev, $start, $end): array {
             $set = $this->sets->of($author, $record);
             if ($set === null) {
                 return ['result' => 'missing', 'id' => $record];
             }
-            if ($set->rev !== $rev) {
+            if (!ChangeSet::isAsSeen($set, $id, $rev)) {
                 return ['result' => 'stale', 'id' => $set->id, 'rev' => $set->rev];
             }
             $times = $this->times($start, $end);

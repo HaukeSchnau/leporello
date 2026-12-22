@@ -75,6 +75,7 @@ final readonly class PanelApi
     private const string PASSKEY_FAILED = 'Mit diesem Passkey klappt die Anmeldung nicht.';
 
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
+    public const string MOVED_AGAIN = 'Seit deiner Entscheidung hat sich online noch einmal etwas geändert. Es wurde nichts übernommen. Schau dir die neue Fassung an und entscheide noch einmal.';
 
     /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
     public const array GERMAN = [
@@ -1187,8 +1188,8 @@ final readonly class PanelApi
     }
 
     /**
-     * Saves the editor's editing Change set for the Page from `{rev, changes: [{field, lang?, after}]}`,
-     * which lists every Field change the editor holds.
+     * Saves the editor's editing Change set for the Page from `{changeSet, rev, changes: [{field, lang?,
+     * after}]}`, which lists every Field change the editor holds.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -1198,9 +1199,9 @@ final readonly class PanelApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        $rev = $input->rev ?? null;
-        if (!is_int($rev) || $rev < 0) {
-            return self::json(400, ['error' => 'Das Speichern braucht rev und changes.']);
+        $seen = self::seen($input);
+        if ($seen === null) {
+            return self::json(400, ['error' => 'Das Speichern braucht changeSet, rev und changes. Lade das Panel neu.']);
         }
         $edits = self::edits($input->changes ?? null, 'changes');
         $inFlight = property_exists($input, 'inFlight') ? self::edits($input->inFlight, 'inFlight') : null;
@@ -1211,7 +1212,7 @@ final readonly class PanelApi
         if (Ids::isMedia($page) ? !Library::of($this->site)->holds($page) : $this->livePages()->pathOf($page) === null && !isset($sets->created(self::author($account))[$page])) {
             return self::json(404, ['error' => Ids::isMedia($page) ? 'Diese Datei gibt es nicht.' : 'Diese Seite gibt es nicht.']);
         }
-        $saved = $sets->save(self::author($account), $page, $rev, $edits, $inFlight);
+        $saved = $sets->save(self::author($account), $page, $seen[0], $seen[1], $edits, $inFlight);
 
         return match ($saved['result']) {
             'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])] + $this->translations($sets, $account, $page)),
@@ -1219,6 +1220,22 @@ final readonly class PanelApi
             'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
             'invalid' => self::invalid($saved['problems']),
         };
+    }
+
+    /**
+     * The editing set a request builds on, as the editor's tab last saw it: its ID in `changeSet` and
+     * its `rev`. Without one, `changeSet` is null or left out and `rev` is 0.
+     *
+     * @return ?array{?string, int} null when the request does not say
+     */
+    public static function seen(\stdClass $input): ?array
+    {
+        [$id, $rev] = [$input->changeSet ?? null, $input->rev ?? null];
+        if (!is_int($rev) || $rev < 0 || !($id === null ? $rev === 0 : is_string($id) && Ids::isChangeSet($id))) {
+            return null;
+        }
+
+        return [$id, $rev];
     }
 
     /**
@@ -1247,7 +1264,7 @@ final readonly class PanelApi
 
     /**
      * Publishes the editor's editing Change set for the Page, through the same Publish as the CLI.
-     * `{rev}` names the autosave the editor saw, so a newer one from another tab is not published unseen.
+     * `{changeSet, rev}` names the autosave the editor saw, so another tab's is not published unseen.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -1257,24 +1274,28 @@ final readonly class PanelApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        $rev = $input->rev ?? null;
-        if (!is_int($rev)) {
-            return self::json(400, ['error' => 'Das Veröffentlichen braucht rev.']);
+        $seen = self::seen($input);
+        if ($seen === null) {
+            return self::json(400, ['error' => 'Das Veröffentlichen braucht changeSet und rev. Lade das Panel neu.']);
         }
         $sets = $this->editingSets();
         $set = $sets->of(self::author($account), $page);
         if ($set === null) {
             return self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']);
         }
+        $stale = fn (): array => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]);
+        if ($set->id !== $seen[0]) {
+            return $stale();
+        }
         // A conflicted set never goes live. The editor's next autosave resolves it and makes it editing again.
         if ($set->status === 'conflicted') {
             return self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted', 'result' => 'conflicted', 'changeSet' => $this->changeSet($sets, $set)]);
         }
 
-        $answer = Publish::of($this->site, $this->site->schema())($set->id, $rev);
+        $answer = Publish::of($this->site, $this->site->schema())($set->id, $seen[1]);
 
         return match ($answer['result']) {
-            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
+            'stale' => $stale(),
             'conflicted' => self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted'] + $answer + ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
             default => self::published($answer),
         };
@@ -1282,7 +1303,7 @@ final readonly class PanelApi
 
     /**
      * Resolves each Field of the editor's editing set that moved on the live Site, from
-     * `{rev, resolutions: [{field, lang?, keep: "theirs"|"mine"}]}`.
+     * `{changeSet, rev, resolutions: [{field, lang?, keep: "theirs"|"mine", now}]}`.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -1292,17 +1313,20 @@ final readonly class PanelApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        $rev = $input->rev ?? null;
+        $seen = self::seen($input);
         $resolutions = self::resolutions($input->resolutions ?? null);
-        if (!is_int($rev) || is_string($resolutions)) {
-            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht rev und resolutions.']);
+        if ($seen === null || is_string($resolutions)) {
+            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht changeSet, rev und resolutions. Lade das Panel neu.']);
         }
         $sets = $this->editingSets();
-        $resolved = $sets->resolve(self::author($account), $page, $rev, $resolutions);
+        $resolved = $sets->resolve(self::author($account), $page, $seen[0], $seen[1], $resolutions);
+        $changeSet = ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])];
 
-        return $resolved['result'] === 'saved'
-            ? self::json(200, ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])] + $this->translations($sets, $account, $page))
-            : self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $resolved['changeSet'])]);
+        return match ($resolved['result']) {
+            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page)),
+            'movedAgain' => self::json(409, ['error' => self::MOVED_AGAIN, 'code' => 'conflicted'] + $changeSet),
+            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale'] + $changeSet),
+        };
     }
 
     /**
@@ -1376,9 +1400,10 @@ final readonly class PanelApi
     }
 
     /**
-     * How the editor resolves each Field that conflicts: a list of `{page?, field, lang?, keep}`.
+     * How the editor resolves each Field that conflicts: a list of `{page?, field, lang?, keep, now}`,
+     * where `now` is the live value they were shown.
      *
-     * @return list<array{page: ?string, field: string, lang: ?string, keep: 'theirs'|'mine'}>|string the resolutions, or why they are refused
+     * @return list<array{page: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}>|string the resolutions, or why they are refused
      */
     public static function resolutions(mixed $resolutions): array|string
     {
@@ -1390,10 +1415,10 @@ final readonly class PanelApi
             $lang = $resolution instanceof \stdClass ? $resolution->lang ?? null : null;
             $keep = $resolution instanceof \stdClass ? $resolution->keep ?? null : null;
             $page = $resolution instanceof \stdClass ? $resolution->page ?? null : null;
-            if (!$resolution instanceof \stdClass || !is_string($resolution->field ?? null) || !($lang === null || is_string($lang)) || !($page === null || is_string($page)) || ($keep !== 'theirs' && $keep !== 'mine')) {
-                return "resolutions[$i] braucht field und keep (theirs oder mine), und lang und page sind Texte.";
+            if (!$resolution instanceof \stdClass || !is_string($resolution->field ?? null) || !($lang === null || is_string($lang)) || !($page === null || is_string($page)) || ($keep !== 'theirs' && $keep !== 'mine') || !property_exists($resolution, 'now')) {
+                return "resolutions[$i] braucht field, keep (theirs oder mine) und now, und lang und page sind Texte. Lade das Panel neu.";
             }
-            $list[] = ['page' => $page, 'field' => $resolution->field, 'lang' => $lang, 'keep' => $keep];
+            $list[] = ['page' => $page, 'field' => $resolution->field, 'lang' => $lang, 'keep' => $keep, 'now' => $resolution->now];
         }
 
         return $list;

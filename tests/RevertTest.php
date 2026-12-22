@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -83,7 +84,7 @@ final class RevertTest extends TestCase
         $this->publishAsColleague(['title' => ['Brotbackkurs am Hafen', 'Brotbackkurs (ausgebucht)']]);
         self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id])['status']);
 
-        $resolved = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id, 'resolutions' => [['field' => 'title', 'keep' => 'mine']]]);
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id, 'resolutions' => [['field' => 'title', 'keep' => 'mine', 'now' => 'Brotbackkurs (ausgebucht)']]]);
 
         self::assertSame(200, $resolved['status'], $resolved['body']);
         self::assertSame(['Brotbackkurs', 'Backstube'], [$this->live('title'), $this->live('raum')]);
@@ -94,13 +95,45 @@ final class RevertTest extends TestCase
         self::assertSame([], $this->pendingFiles());
     }
 
+    /** @return iterable<string, array{'mine'|'theirs', string}> what the editor keeps, and the title a colleague publishes meanwhile */
+    public static function decisionsOvertaken(): iterable
+    {
+        foreach (['mine', 'theirs'] as $keep) {
+            yield "keep $keep, then a third title" => [$keep, 'Brotbackkurs (verschoben)'];
+            yield "keep $keep, then the published title again" => [$keep, 'Brotbackkurs am Hafen'];
+        }
+    }
+
+    /** @param 'mine'|'theirs' $keep */
+    #[DataProvider('decisionsOvertaken')]
+    public function testADecisionAboutAConflictNeverOverwritesALaterEditTheEditorDidNotSee(string $keep, string $later): void
+    {
+        $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs am Hafen', 'Brotbackkurs (ausgebucht)']]);
+        self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id])['status']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs (ausgebucht)', $later]], 'cs_01JFQC011EGE00000000000001');
+        $decide = fn (string $now) => $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id, 'resolutions' => [['field' => 'title', 'keep' => $keep, 'now' => $now]]]);
+
+        $decided = $decide('Brotbackkurs (ausgebucht)');
+
+        self::assertSame([409, 'conflicted'], [$decided['status'], self::body($decided)['code']], $decided['body']);
+        self::assertSame($later, $this->live('title'));
+        self::assertNull($this->logEntry(4));
+        $shown = self::array(self::body($decided)['revert'])['conflicts'];
+        self::assertSame($later === 'Brotbackkurs am Hafen' ? [] : [['field' => 'title', 'now' => $later]], $shown, 'The answer shows what is live now.');
+        if ($shown !== []) {
+            self::assertSame(200, $decide($later)['status']);
+            self::assertSame($keep === 'mine' ? 'Brotbackkurs' : $later, $this->live('title'));
+        }
+    }
+
     public function testKeepingTheirsRevertsOnlyTheOtherFields(): void
     {
         $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher']);
         $this->publishAsColleague(['title' => ['Brotbackkurs am Hafen', 'Brotbackkurs (ausgebucht)']]);
         self::assertSame(409, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id])['status']);
 
-        $resolved = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id, 'resolutions' => [['field' => 'title', 'keep' => 'theirs']]]);
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id, 'resolutions' => [['field' => 'title', 'keep' => 'theirs', 'now' => 'Brotbackkurs (ausgebucht)']]]);
 
         self::assertSame(200, $resolved['status'], $resolved['body']);
         self::assertSame(['Brotbackkurs (ausgebucht)', 'Backstube'], [$this->live('title'), $this->live('raum')]);
@@ -151,10 +184,10 @@ final class RevertTest extends TestCase
         self::assertSame(200, $this->autosave(0, ['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher'])['status']);
         $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
 
-        $stale = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 0, 'resolutions' => [['field' => 'title', 'keep' => 'mine']]]);
+        $stale = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 0, 'resolutions' => [['field' => 'title', 'keep' => 'mine', 'now' => 'Brotbackkurs (ausgebucht)']]]);
         self::assertSame([409, 'stale'], [$stale['status'], self::body($stale)['code']]);
 
-        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => 'title', 'keep' => 'mine']]]);
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => 'title', 'keep' => 'mine', 'now' => 'Brotbackkurs (ausgebucht)']]]);
 
         self::assertSame(200, $resolved['status'], $resolved['body']);
         $set = self::body($resolved)['changeSet'];
@@ -163,6 +196,31 @@ final class RevertTest extends TestCase
         self::assertSame(['field' => 'title', 'before' => 'Brotbackkurs (ausgebucht)', 'after' => 'Brotbackkurs am Hafen'], self::array($set['changes'])[0]);
         self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2])['status']);
         self::assertSame(['Brotbackkurs am Hafen', 'Hafenspeicher'], [$this->live('title'), $this->live('raum')]);
+    }
+
+    public function testADecisionAboutADraftIsAskedAgainWhenTheFieldMovedOnceMore(): void
+    {
+        self::assertSame(200, $this->autosave(0, ['title' => 'Brotbackkurs am Hafen'])['status']);
+        $this->publishAsColleague(['title' => ['Brotbackkurs', 'Brotbackkurs (ausgebucht)']]);
+        $this->publishAsColleague(['title' => ['Brotbackkurs (ausgebucht)', 'Brotbackkurs (verschoben)']], 'cs_01JFQC011EGE00000000000001');
+
+        $decided = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => 'title', 'keep' => 'mine', 'now' => 'Brotbackkurs (ausgebucht)']]]);
+
+        self::assertSame([409, 'conflicted'], [$decided['status'], self::body($decided)['code']], $decided['body']);
+        $set = self::array(self::body($decided)['changeSet']);
+        self::assertSame([1, [['field' => 'title', 'now' => 'Brotbackkurs (verschoben)']]], [$set['rev'], $set['moved']], 'Nothing is resolved.');
+        self::assertSame(['field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen'], self::array($set['changes'])[0]);
+    }
+
+    /** A number goes out as 10.0 and comes back from the browser as 10. */
+    public function testADecisionAboutAWholeDecimalCountsAsTheBrowserSendsIt(): void
+    {
+        self::assertSame(200, $this->autosave(0, ['preis' => 50.5])['status']);
+        file_put_contents("$this->site/" . self::KURS_FILE, str_replace('"preis": 49.5', '"preis": 40.0', $this->read(self::KURS_FILE)));
+
+        $decided = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => 'preis', 'keep' => 'mine', 'now' => 40]]]);
+
+        self::assertSame(200, $decided['status'], $decided['body']);
     }
 
     public function testKeepingTheirsDropsTheFieldFromTheEditingSet(): void
@@ -175,7 +233,7 @@ final class RevertTest extends TestCase
             return [$publish['status'], self::body($publish)['code']];
         })());
 
-        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => 'title', 'keep' => 'theirs']]]);
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => 'title', 'keep' => 'theirs', 'now' => 'Brotbackkurs (ausgebucht)']]]);
 
         self::assertSame(200, $resolved['status'], $resolved['body']);
         $set = self::body($resolved)['changeSet'];
@@ -252,7 +310,7 @@ final class RevertTest extends TestCase
         self::assertIsArray($moved);
         self::assertSame([['field' => '$path', 'now' => 'termine/backkurs']], $moved['moved'], 'Only the move moved; the title is as it was.');
 
-        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => '$path', 'keep' => 'mine']]]);
+        $resolved = $this->api('POST', 'pages/' . self::KURS . '/change-set/resolve', ['rev' => 1, 'resolutions' => [['field' => '$path', 'keep' => 'mine', 'now' => 'termine/backkurs']]]);
         self::assertSame(200, $resolved['status'], $resolved['body']);
         $published = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2]);
 
@@ -268,7 +326,7 @@ final class RevertTest extends TestCase
         self::assertSame(['invalidValue'], array_column(self::array(self::body($invalid)['problems']), 'code'));
         self::assertIsString(self::array(self::array(self::body($invalid)['problems'])[0])['message'], 'The English message stays.');
 
-        $stale = $this->autosave(3, ['title' => 'Brotbackkurs am Hafen']);
+        $stale = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['changeSet' => 'cs_01JFQC0000000000000000000Z', 'rev' => 3, 'changes' => [['field' => 'title', 'after' => 'Brotbackkurs am Hafen']]]);
         self::assertSame([409, 'stale'], [$stale['status'], self::body($stale)['code']]);
 
         // Every problem has a code: those the server words in German for page operations, and the others in English.

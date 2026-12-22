@@ -332,7 +332,7 @@ final class WakeUpTest extends TestCase
 
         $autosave = $this->request('PUT', '/panel/api/pages/' . self::TERMINE . '/change-set', $anna, (string) json_encode(['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Termine im Advent']]]));
         self::assertSame(200, $autosave['status'], $autosave['body']);
-        $publish = $this->request('POST', '/panel/api/pages/' . self::TERMINE . '/change-set/publish', $anna, (string) json_encode(['rev' => 1]));
+        $publish = $this->request('POST', '/panel/api/pages/' . self::TERMINE . '/change-set/publish', $anna, (string) json_encode(['changeSet' => self::changeSetId($autosave), 'rev' => 1]));
         self::assertSame(200, $publish['status'], $publish['body']);
 
         self::assertStringContainsString("RewriteCond %{TIME} <20271219230000\n", $this->read('.htaccess'));
