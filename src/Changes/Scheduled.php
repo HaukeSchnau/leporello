@@ -100,16 +100,21 @@ final readonly class Scheduled
 
     /**
      * Moves the times of the scheduled set $id, which $by then approves. A scheduled revert has only
-     * an $end: a later one moves it, and null deletes it, so the change it would undo stays.
+     * an $end: a later one moves it, and null deletes it, so the change it would undo stays. Nothing
+     * moves when the set has other times by now than $before, those the person saw.
      *
-     * @return BadTime|array{result: 'moved'|'cancelled'|'gone'|'conflicted', id: string}
+     * @param array{start: ?string, end: ?string} $before on the Site's wall clock
+     * @return BadTime|array{result: 'moved'|'cancelled'|'gone'|'conflicted'|'movedAgain', id: string}
      */
-    public function move(string $by, string $id, mixed $start, mixed $end): array
+    public function move(string $by, string $id, array $before, mixed $start, mixed $end): array
     {
-        return $this->publish->hold(function () use ($by, $id, $start, $end): array {
+        return $this->publish->hold(function () use ($by, $id, $before, $start, $end): array {
             $set = $this->get($id);
             if ($set === null) {
                 return ['result' => 'gone', 'id' => $id];
+            }
+            if ($this->shownTimes($set) !== $before) {
+                return ['result' => 'movedAgain', 'id' => $id];
             }
             if ($set->isScheduledRevert() && $end === null) {
                 $this->delete($set);
@@ -173,6 +178,19 @@ final readonly class Scheduled
 
             return ['result' => 'draft', 'id' => $draft->id, 'record' => $record];
         });
+    }
+
+    /**
+     * When $set goes live and back on the Site's wall clock, as the panel shows it: a scheduled revert
+     * has an end alone.
+     *
+     * @return array{start: ?string, end: ?string}
+     */
+    public function shownTimes(ChangeSet $set): array
+    {
+        [$start, $end] = $set->isScheduledRevert() ? [null, $set->publishAt()] : [$set->publishAt(), $set->revertAt()];
+
+        return ['start' => $start === null ? null : $this->clock->show($start), 'end' => $end === null ? null : $this->clock->show($end)];
     }
 
     /** The scheduled set $id, or null when it is live, gone or not scheduled. */

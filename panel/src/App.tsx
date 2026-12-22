@@ -11,6 +11,7 @@ import { Draft } from "./Draft.ts"
 import { Dockable, useDock, useNarrow } from "./Dock.tsx"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage, PlanButton } from "./Geplant.tsx"
@@ -34,6 +35,7 @@ import { labelAt, LanguageSwitch, OpenPages, PageOpen } from "./Uebersetzung.tsx
 import { choiceAt } from "./VariantAndTone.tsx"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
+import type { Context } from "./Wert.tsx"
 import { Welcome } from "./Welcome.tsx"
 
 export function App() {
@@ -253,8 +255,8 @@ function Shell(props: {
               <span className="problem-mk" aria-hidden="true">!</span> {open.message}
             </p>
           )}
-          {open.kind === "editing" && <RevertConflict editing={open} controller={controller} />}
-          {open.kind === "editing" && <MovedConflict editing={open} controller={controller} />}
+          {open.kind === "editing" && <RevertConflict editing={open} controller={controller} context={props} />}
+          {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
           {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={props.session.csrf} />}
           {open.kind === "editing" &&
             (open.media === null ? (
@@ -375,19 +377,17 @@ const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "S
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
   page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? labelAt(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
 
-/** A value as a conflict shows it: a Variant or Tone by its label. */
-const conflictValue = (editing: Editor.Editing, field: string, value: unknown) => choiceAt(editing, field)?.shown(value) ?? value
-
 /** The draft's Fields a colleague published since: the editor decides for each before Publish. */
-function MovedConflict({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
+function MovedConflict({ editing, controller, context }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly context: Context }) {
   if (editing.moved.length === 0) return null
   const rows: ReadonlyArray<Row> = editing.moved.map((moved) => ({
     page: moved.page,
     field: moved.field,
     lang: moved.lang,
-    label: labelOf(editing, moved.field, moved.lang, moved.page),
-    now: conflictValue(editing, moved.field, moved.now),
-    mine: conflictValue(editing, moved.field, Draft.valueAt(editing.draft, moved.field, moved.lang, moved.page)),
+    label: stackLabel(editing, moved) ?? labelOf(editing, moved.field, moved.lang, moved.page),
+    now: moved.now,
+    mine: Draft.valueAt(editing.draft, moved.field, moved.lang, moved.page),
+    show: (value) => <Fassung editing={editing} at={moved} value={value} context={context} />,
   }))
   return (
     <Conflicts
@@ -398,6 +398,7 @@ function MovedConflict({ editing, controller }: { readonly editing: Editor.Editi
       rows={rows}
       theirs={{ label: "Jetzt online", cta: "Diese Fassung behalten" }}
       mine={{ label: "Dein Entwurf", cta: "Meine Fassung behalten" }}
+      footnote={editing.moved.some((moved) => namesNew(editing, moved)) ? "Ein Abschnitt, den jemand neu dazugestellt hat, bleibt in beiden Fassungen." : undefined}
       confirm="Übernehmen"
       onConfirm={controller.resolveMoved}
     />
@@ -405,7 +406,7 @@ function MovedConflict({ editing, controller }: { readonly editing: Editor.Editi
 }
 
 /** A "Rückgängig" that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
-function RevertConflict({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
+function RevertConflict({ editing, controller, context }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly context: Context }) {
   const revert = editing.revert
   if (revert === null) return null
   const conflicting = new Set(revert.conflicts.map(Draft.keyOf))
@@ -413,9 +414,10 @@ function RevertConflict({ editing, controller }: { readonly editing: Editor.Edit
     page: conflict.page,
     field: conflict.field,
     lang: conflict.lang,
-    label: labelOf(editing, conflict.field, conflict.lang, conflict.page),
-    now: conflictValue(editing, conflict.field, conflict.now),
-    mine: conflictValue(editing, conflict.field, revert.changes.find((change) => Draft.keyOf(change) === Draft.keyOf(conflict))?.after),
+    label: stackLabel(editing, conflict) ?? labelOf(editing, conflict.field, conflict.lang, conflict.page),
+    now: conflict.now,
+    mine: revert.changes.find((change) => Draft.keyOf(change) === Draft.keyOf(conflict))?.after,
+    show: (value) => <Fassung editing={editing} at={conflict} value={value} context={context} />,
   }))
   const others = revert.changes.filter((change) => !conflicting.has(Draft.keyOf(change))).map((change) => labelOf(editing, change.field, change.lang, change.page))
   return (

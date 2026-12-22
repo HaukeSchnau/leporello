@@ -265,11 +265,11 @@ final class PanelPagesTest extends TestCase
         $media = self::decode($this->api('GET', 'media')['body'])['media'];
 
         self::assertSame([
-            ['id' => self::FOTO, 'type' => 'image/jpeg', 'url' => '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg', 'thumbnail' => '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg', 'title' => null, 'alt' => 'Ein Laib Brot', 'uses' => [
+            ['id' => self::FOTO, 'type' => 'image/jpeg', 'url' => '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg', 'thumbnail' => '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg', 'title' => null, 'alt' => 'Ein Laib Brot', 'record' => self::decode($this->read('media/' . self::FOTO . '/media.json')), 'uses' => [
                 ['page' => 'pg_01JFQ9ABSCHN1TTE0000000000', 'path' => 'backstube', 'title' => 'Über die Backstube'],
                 ['page' => 'pg_01JFQ9BR0T0000000000000000', 'path' => 'termine/brotbackkurs', 'title' => 'Brotbackkurs'],
             ]],
-            ['id' => 'md_01JFQD00000000000000000000', 'type' => 'application/pdf', 'url' => '/media/md_01JFQD00000000000000000000/0c57c5334ee55103.pdf', 'thumbnail' => null, 'title' => 'Preisliste', 'alt' => null, 'uses' => []],
+            ['id' => 'md_01JFQD00000000000000000000', 'type' => 'application/pdf', 'url' => '/media/md_01JFQD00000000000000000000/0c57c5334ee55103.pdf', 'thumbnail' => null, 'title' => 'Preisliste', 'alt' => null, 'record' => self::decode($this->read('media/md_01JFQD00000000000000000000/media.json')), 'uses' => []],
         ], $media);
     }
 

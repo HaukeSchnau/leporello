@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class PanelPreviewTest extends TestCase
 {
+    use EditingTab;
     use FirstAdmin;
     use SecondFactorLogin;
     use Webspace {
@@ -223,6 +224,8 @@ final class PanelPreviewTest extends TestCase
     {
         $headers = ['Cookie' => $this->anna['cookie'], ...($method === 'GET' ? [] : ['X-Leporello-Csrf' => $this->anna['csrf'], 'Content-Type' => 'application/json'])];
 
-        return $this->request($method, "/panel/api/$path", $headers, $body === null ? '' : (string) json_encode($body, JSON_UNESCAPED_UNICODE));
+        $body = $this->namingItsSet($this->anna['cookie'], $path, $body);
+
+        return $this->seeing($this->anna['cookie'], $path, $this->request($method, "/panel/api/$path", $headers, $body === null ? '' : (string) json_encode($body, JSON_UNESCAPED_UNICODE)));
     }
 }

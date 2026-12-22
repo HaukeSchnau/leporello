@@ -31,6 +31,13 @@ const named = (sections: ReadonlyArray<Api.LinkableSection>, kit: Dump.Kit): Rea
 /** The Sections of a Page that is not open, as it is online. */
 export const ofPage = (page: Api.PageSummary, kit: Dump.Kit): ReadonlyArray<Target> => named(page.sections, kit)
 
+/** Sections of the open Page, each with the first text in it. */
+export const ofSections = (sections: ReadonlyArray<Sections.Section>, kit: Dump.Kit): ReadonlyArray<Target> =>
+  named(
+    sections.map(({ id, type, fields }) => ({ id, type, text: kit[type]?.fields.filter((sub) => sub.type === "text").map((sub) => fields[sub.name]).find(Predicate.isString) ?? null })),
+    kit,
+  )
+
 /** The open Page with the Sections its draft holds, numbered as the outline numbers them, or null when no Page is open. */
 export const openAtom = Atom.make((get): { readonly page: string; readonly sections: ReadonlyArray<Target> } | null => {
   const open = get(Editor.openAtom)
@@ -39,11 +46,7 @@ export const openAtom = Atom.make((get): { readonly page: string; readonly secti
     if (field.type !== "sections") return []
     const all = Sections.of(open.draft.values[field.name])
     const shown = all.filter((section) => section.hidden !== true)
-    const texts = shown.map(({ id, type, fields }) => {
-      const text = open.kit[type]?.fields.filter((sub) => sub.type === "text").map((sub) => fields[sub.name]).find(Predicate.isString)
-      return { id, type, text: text ?? null }
-    })
-    return named(texts, open.kit).map((target) => ({ ...target, label: `Abschnitt ${all.findIndex(({ id }) => id === target.id) + 1}: ${target.label}` }))
+    return ofSections(shown, open.kit).map((target) => ({ ...target, label: `Abschnitt ${all.findIndex(({ id }) => id === target.id) + 1}: ${target.label}` }))
   })
   return { page: open.page, sections }
 })

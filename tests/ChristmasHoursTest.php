@@ -47,8 +47,8 @@ final class ChristmasHoursTest extends TestCase
         $url = '/panel/api/pages/' . self::STARTSEITE . '/change-set';
 
         $saved = $this->request('PUT', $url, $anna, (string) json_encode(['rev' => 0, 'changes' => [
-            ['field' => "inhalt/$section/zeiten", 'after' => $christmas],
-            ['field' => "inhalt/$section/hinweis", 'after' => self::CHRISTMAS_NOTE],
+            ['field' => "inhalt/$section/zeiten", 'before' => $hours, 'after' => $christmas],
+            ['field' => "inhalt/$section/hinweis", 'before' => self::NOTE, 'after' => self::CHRISTMAS_NOTE],
         ]]));
         self::assertSame(200, $saved['status'], $saved['body']);
         // Midnight on the client's clock in Berlin is 23:00 UTC, where Apache runs.

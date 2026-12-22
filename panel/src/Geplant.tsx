@@ -104,7 +104,7 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
   const move = async (start: string | null, end: string | null): Promise<string | null> => {
     let refusal: string | null = null
     await Attempt.run(
-      Api.moveScheduled({ csrf, id: entry.id, start, end }),
+      Api.moveScheduled({ csrf, id: entry.id, before: { start: entry.start, end: entry.end }, start, end }),
       () => {
         setEditing(false)
         setProblem(null)

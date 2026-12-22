@@ -9,9 +9,9 @@ final readonly class Request
 {
     /**
      * Larger bodies are refused unread. An autosave sends every change of an editing Change set, and
-     * a long article's rich text runs to hundreds of kilobytes of ProseMirror JSON.
+     * a long article's rich text runs to hundreds of kilobytes of ProseMirror JSON, before and after.
      */
-    private const int MAX_BODY_BYTES = 1048576;
+    private const int MAX_BODY_BYTES = 2 * 1048576;
 
     /** An uploaded file may be larger: the panel sends a photo the browser shrank to 3200 px, which stays well under this. */
     public const int MAX_FILE_BYTES = 16 * 1048576;

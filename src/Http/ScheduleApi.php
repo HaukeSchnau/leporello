@@ -32,15 +32,14 @@ final readonly class ScheduleApi
 
     private EditingChangeSets $sets;
     private Scheduled $scheduled;
-    private WallClock $clock;
 
     public function __construct(private SiteFiles $site)
     {
         $schema = $site->schema();
         $publish = Publish::of($site, $schema);
-        $this->clock = new WallClock($site->config()->zone);
+        $clock = new WallClock($site->config()->zone);
         $this->sets = new EditingChangeSets($site->content, $schema, $publish);
-        $this->scheduled = new Scheduled($site->content, $schema, $this->clock, $publish, $this->sets);
+        $this->scheduled = new Scheduled($site->content, $schema, $clock, $publish, $this->sets);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -79,8 +78,8 @@ final readonly class ScheduleApi
     }
 
     /**
-     * Moves a scheduled set's times from `{start, end}`; a scheduled revert takes `{end}`, and an
-     * `end` of null cancels it.
+     * Moves a scheduled set's times from `{before: {start, end}, start, end}`, where `before` holds the
+     * times the person saw; a scheduled revert takes `{before, end}`, and an `end` of null cancels it.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -90,15 +89,18 @@ final readonly class ScheduleApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        if (!property_exists($input, 'end')) {
-            return PanelApi::json(400, ['error' => 'Das Verschieben braucht start und end.']);
+        $before = $input->before ?? null;
+        [$start, $end] = $before instanceof \stdClass ? [$before->start ?? null, $before->end ?? null] : [null, null];
+        if (!property_exists($input, 'end') || !$before instanceof \stdClass || !($start === null || is_string($start)) || !($end === null || is_string($end))) {
+            return PanelApi::json(400, ['error' => 'Das Verschieben braucht before, start und end. Lade das Panel neu.']);
         }
-        $answer = $this->scheduled->move(PanelApi::author($account), $id, $input->start ?? null, $input->end);
+        $answer = $this->scheduled->move(PanelApi::author($account), $id, ['start' => $start, 'end' => $end], $input->start ?? null, $input->end);
 
         return match ($answer['result']) {
             'moved', 'cancelled' => PanelApi::json(200, $answer),
             'badTime' => self::badTime($answer['code']),
             'conflicted' => PanelApi::json(409, ['error' => 'Jemand hat dieselben Felder inzwischen geändert. Entscheide zuerst im Entwurf, welche Fassung gilt.', 'code' => 'scheduleConflicted']),
+            'movedAgain' => PanelApi::json(409, ['error' => 'Jemand hat die Zeiten inzwischen geändert. Oben steht, was jetzt gilt. Passt deine Änderung noch, mach sie bitte noch einmal.', 'code' => 'timesMoved']),
             'gone' => self::gone(),
         };
     }
@@ -125,7 +127,6 @@ final readonly class ScheduleApi
     private function entry(Account $account, ChangeSet $set): array
     {
         $author = $this->scheduled->authorOf($set);
-        $local = fn (?string $utc): ?string => $utc === null ? null : $this->clock->show($utc);
         $revert = $set->isScheduledRevert();
 
         return [
@@ -138,8 +139,7 @@ final readonly class ScheduleApi
             'record' => $set->changes[0]->page ?? null,
             'title' => $this->sets->titleOf($set),
             'note' => $set->note(),
-            'start' => $revert ? null : $local($set->publishAt()),
-            'end' => $local($revert ? $set->publishAt() : $set->revertAt()),
+            ...$this->scheduled->shownTimes($set),
             'changes' => count($this->sets->shown($set)),
             'moved' => count($this->sets->moved($set)),
         ];

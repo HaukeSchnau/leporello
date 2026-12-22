@@ -112,8 +112,7 @@ const updateEditing = (open: Open, page: string, f: (editing: Editing) => Editin
   return current?.page === page ? f(current) : open
 }
 
-/** The value of a Translation, stored as `{value, source}`, or null when there is none. */
-const translatedValue = (stored: unknown): unknown => (Predicate.hasProperty(stored, "value") ? stored.value : null)
+const { translatedValue } = Draft
 
 /** The value at a path; in another language, the Translation's own value, without its source. */
 const valueAt = (open: Editing, path: string) => {
@@ -410,7 +409,10 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
 /** Someone published over a conflict while the person decided it. */
 const MOVED_AGAIN = "Online hat sich inzwischen noch einmal etwas geändert. Schau dir die neue Fassung an und entscheide noch einmal."
 
-const Unsaved = Schema.Record(Schema.String, Schema.Unknown)
+const Values = Schema.Record(Schema.String, Schema.Unknown)
+const isUnsaved = Schema.is(Schema.Struct({ before: Values, values: Values }))
+// A panel from before an update kept the values alone.
+const isValues = Schema.is(Values)
 
 /** Why nothing goes online while the server lacks part of the draft. */
 const UNSAVED = "Deine letzten Änderungen ließen sich gerade nicht speichern. Versuch es gleich noch einmal."
@@ -469,20 +471,20 @@ export const make = (options: {
   // Local storage can be missing or full; the server copy is the one that counts.
   const backups = `leporello.unsaved.${options.account}.`
   const backupKey = (page: string) => backups + page
-  const readBackup = (page: string): Readonly<Record<string, unknown>> => {
+  const readBackup = (page: string): Draft.Unsaved => {
     try {
       const stored = localStorage.getItem(backupKey(page))
       const value: unknown = stored === null ? null : JSON.parse(stored)
-      return Schema.is(Unsaved)(value) ? value : {}
+      return isUnsaved(value) ? value : { before: {}, values: isValues(value) ? value : {} }
     } catch {
-      return {}
+      return { before: {}, values: {} }
     }
   }
   const writeBackup = (open: Editing) => {
     if (forgotten) return
     try {
       const unsaved = Draft.unsaved(open.draft)
-      if (Object.keys(unsaved).length === 0) localStorage.removeItem(backupKey(open.page))
+      if (Object.keys(unsaved.values).length === 0) localStorage.removeItem(backupKey(open.page))
       else localStorage.setItem(backupKey(open.page), JSON.stringify(unsaved))
     } catch {
       // Without storage, an expired session still loses what it could not save.
@@ -532,16 +534,9 @@ export const make = (options: {
 
   /** Shows the record as loaded, with what an earlier session could not save brought back. */
   const opened = (loaded: Omit<Editing, "draft">, live: Draft, notice: string | null) => {
-    const backup = readBackup(loaded.page)
-    // A Translation the live Page and the set lack has no key yet.
-    // Neither has the alt text of a file the server doesn't know the draft shows.
-    const draft = Draft.withKeys(live, Object.fromEntries(Object.keys(backup).flatMap((key) => (FieldPath.translation(key) === undefined && !AltText.isKey(key) ? [] : [[key, null]]))))
-    // The browser keeps a Translation without the source the server gave it.
-    const isHeld = (key: string, value: unknown) =>
-      Draft.equal(draft.values[key], value) || (key in draft.saved && FieldPath.translation(key) !== undefined && Draft.equal(translatedValue(draft.saved[key]), translatedValue(value)))
-    const lost = Object.fromEntries(Object.entries(backup).filter(([key, value]) => key in draft.before && !isHeld(key, value)))
-    const restored = Object.keys(lost).length > 0
-    registry.set(openAtom, { ...loaded, draft: restored ? Draft.restored(draft, lost) : draft })
+    const draft = Draft.restored(live, readBackup(loaded.page))
+    const restored = draft !== live
+    registry.set(openAtom, { ...loaded, draft })
     registry.set(reopeningAtom, false)
     // A record that stayed on the screen may show other values now, so its preview renders again.
     registry.update(savesAtom, (saves) => saves + 1)
@@ -677,10 +672,14 @@ export const make = (options: {
         translations: translations ?? {},
       })),
     )
-    // The person left before the answer came: the browser forgets what the server holds now.
+    updateLeft(page, (draft) => Draft.saved(draft, changeSet, sent))
+  }
+
+  /** Brings the draft of a record the person left before an answer came up to it, and what the browser keeps of it. */
+  const updateLeft = (page: string, f: (draft: Draft) => Draft) => {
     const left = seen.get(page)
     if (left === undefined || current()?.page === page) return
-    const next = { ...left, draft: Draft.saved(left.draft, changeSet, sent) }
+    const next = { ...left, draft: f(left.draft) }
     seen.set(page, next)
     writeBackup(next)
   }
@@ -909,6 +908,10 @@ export const make = (options: {
     if (Result.isSuccess(result)) {
       for (const [key, alt] of Object.entries(target.draft.values)) if (AltText.isKey(key)) Library.described(registry, AltText.file(key), alt)
       const published = { kind: "published", id: result.success, at: Date.now(), draft: { ...target, outcome: null } } as const
+      // What was typed since was typed on what just went online, so it is no conflict with it.
+      const onLive = (draft: Draft) => Draft.published(draft, target.draft)
+      registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, draft: onLive(editing.draft) })))
+      updateLeft(target.page, onLive)
       if (here()) {
         await open(target.page)
         registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: published })))
@@ -999,15 +1002,20 @@ export const make = (options: {
       })
       applied = ++sent
       const { changeSet, translations } = result.success
-      return registry.update(openAtom, (now) =>
+      // The server takes a deletion back whole once its author keeps the record.
+      const kept = Draft.deletes(target.draft) && resolutions.some(({ page, field, keep }) => page === undefined && keep === "theirs" && ["$page", "$path", "$media"].includes(field))
+      registry.update(openAtom, (now) =>
         updateEditing(now, target.page, (editing) => ({
           ...editing,
-          draft: Draft.saved(Draft.resolved(editing.draft, rebased), changeSet),
+          draft: Draft.saved(Draft.resolved(kept ? keep(editing.draft) : editing.draft, rebased), changeSet),
           moved: changeSet?.moved ?? [],
           days: changeSet?.days ?? null,
           translations: translations ?? {},
         })),
       )
+      // The draft shows an older record than the one decided on, or lacks a Section of the order decided on.
+      if (kept || resolutions.some((resolution) => !Draft.knowsOrder(target.draft, resolution))) await open(target.page)
+      return
     }
     switch (result.failure._tag) {
       case "Api.Stale":
@@ -1177,12 +1185,11 @@ export const make = (options: {
   }
 
   /** Deletes a file together with the Page being deleted, or keeps it again, as one undo step. */
-  const deleteWithPage = (file: string, along: boolean) => {
-    const key = Draft.otherKey(file, "$media")
+  const deleteWithPage = (file: Api.MediaFile, along: boolean) => {
+    const key = Draft.otherKey(file.id, "$media")
     registry.update(openAtom, (open) =>
       updateDraft(open, (draft) => {
-        // The server stamps the file's record as `before`; until then any value but null stands for it.
-        const held = Draft.withKeys(Draft.settle(draft), { [key]: file })
+        const held = Draft.withKeys(Draft.settle(draft), { [key]: file.record })
         return Draft.settle(Draft.edit(held, key, along ? null : held.before[key]))
       }),
     )

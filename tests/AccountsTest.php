@@ -187,7 +187,7 @@ final class AccountsTest extends TestCase
         $ben = $this->createEditor($this->anna, self::BEN, self::BENS_PASSWORD);
         $laptop = $this->logIn(self::BEN, self::BENS_PASSWORD);
         $phone = $this->logIn(self::BEN, self::BENS_PASSWORD, from: '127.0.0.2');
-        self::assertSame(200, $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'raum', 'after' => 'Keller']]], as: $laptop)['status']);
+        self::assertSame(200, $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => 'raum', 'before' => 'Backstube', 'after' => 'Keller']]], as: $laptop)['status']);
 
         $disabled = $this->api('POST', "accounts/$ben/disable");
 

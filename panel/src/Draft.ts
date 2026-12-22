@@ -16,10 +16,14 @@ import { Sections } from "./Sections.ts"
 // the Change set holds it path by path (Sections.ts). The draft composes those paths into the value
 // when the server answers and takes them apart again for each autosave.
 //
+// Each change goes out with its `before`, the live value the draft showed when the person changed it, and
+// what the browser keeps of unsaved edits holds it too. So the server finds what a colleague published
+// since, however old the tab or the copy is.
+//
 // A Translation belongs to the Section and the list item its path goes through. While the draft holds
 // them not, the Translation counts as removed, whatever its key says, so it goes and comes back with them.
 
-/** A Field change as the API sends it: `before` is the live value when the Field entered the set. */
+/** A Field change as the API sends it: `before` is the live value the person saw when the Field entered the set. */
 export interface Change {
   /** A media file the change is on, when it is not the record the set edits. */
   readonly page?: string | undefined
@@ -42,6 +46,12 @@ interface Step {
 }
 
 type Values = Readonly<Record<string, unknown>>
+
+/** Edits the server does not hold, as the browser keeps them: each key's value, and the `before` it was made on. */
+export interface Unsaved {
+  readonly before: Values
+  readonly values: Values
+}
 
 export interface Draft {
   /** Each key's `before`: the set's when it holds the key, else the live value. */
@@ -274,6 +284,14 @@ export const resolved = (draft: Draft, resolutions: ReadonlyArray<Resolution>): 
   }
 }
 
+/** Whether a resolution of an order, if it is one, names just the Sections the draft was opened with. */
+export const knowsOrder = (draft: Draft, resolution: { readonly field: string; readonly now: unknown }): boolean => {
+  const stack = stackOf(draft, resolution)
+  if (stack === undefined || resolution.field !== Sections.order(stack)) return true
+  const known = Sections.of(draft.stacks[stack]).map((section) => section.id)
+  return Array.isArray(resolution.now) && equal(resolution.now.toSorted(), known.toSorted())
+}
+
 /** Whether the draft holds the value at a key or a path inside a stack, rather than keeping it as the set has it. */
 export const holds = (draft: Draft, key: string): boolean => key in draft.before || Object.keys(draft.stacks).some((stack) => Sections.isInside(stack, key))
 
@@ -286,19 +304,66 @@ export const valueAt = (draft: Draft, field: string, lang?: string, page?: strin
   return draft.kept.find((change) => keyOf(change) === at)?.after
 }
 
-/** The values the server doesn't hold yet: each key whose value differs from what it last saved. */
-export const unsaved = (draft: Draft): Values => {
+/** What the server doesn't hold yet: each key whose value differs from what it last saved. */
+export const unsaved = (draft: Draft): Unsaved => {
   const translated = following((key) => draft.values[key])
   const sent = new Set(changesOf(draft).map(keyOf))
   const at = (key: string) => (isFileField(key) && !sent.has(key) ? draft.before[key] : translated(key))
-  return Object.fromEntries(Object.entries(draft.values).filter(([key]) => !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key])))
+  const values = Object.fromEntries(Object.entries(draft.values).filter(([key]) => !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key])))
+  return { before: Object.fromEntries(Object.keys(values).map((key) => [key, draft.before[key]])), values }
 }
 
-/** The draft with values an earlier session could not save, as one undo step. */
-export const restored = (draft: Draft, values: Values): Draft => {
-  const known = Object.fromEntries(Object.entries(values).filter(([key]) => key in draft.before))
-  return Object.keys(known).length === 0 ? draft : editAll(settle(draft), known)
+/** The value of a Translation, stored as `{value, source}`, or null when there is none. */
+export const translatedValue = (stored: unknown): unknown => (Predicate.hasProperty(stored, "value") ? stored.value : null)
+
+/** Whether a key holds the same in two versions. Publish gives a Translation a new source, which is no other text. */
+const same = (key: string, a: unknown, b: unknown) => equal(a, b) || (FieldPath.translation(key) !== undefined && equal(translatedValue(a), translatedValue(b)))
+
+/**
+ * The draft with edits an earlier session could not save, or the draft itself when it holds them all.
+ * Each edit goes onto the live value as it is now, with the `before` it was made on, so one that a
+ * colleague published over since conflicts. Such an edit is no undo step: undoing it would show the
+ * live value as if the person had chosen it. Edits kept without a `before` count as made on what is
+ * live now.
+ */
+export const restored = (opened: Draft, unsaved: Unsaved): Draft => {
+  // A Translation the live Page and the set lack has no key yet, nor has the alt text of a file the server doesn't know the draft shows.
+  const added = Object.keys(unsaved.values).flatMap((key) => (FieldPath.translation(key) !== undefined ? [[key, null]] : isFileField(key) ? [[key, unsaved.before[key] ?? null]] : []))
+  const draft = withKeys(opened, Object.fromEntries(added))
+  let [before, values, stacks] = [draft.before, draft.values, draft.stacks]
+  const step: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(unsaved.values)) {
+    // The browser keeps a Translation without the source the server gave it.
+    if (!(key in draft.before) || (key in draft.saved ? same(key, draft.values[key], value) : equal(draft.values[key], value))) continue
+    const now = draft.before[key]
+    const seen = key in unsaved.before ? unsaved.before[key] : now
+    if (key in draft.stacks) {
+      const { base, writes, seenWrites } = Sections.rebase(key, seen, value, now, equal)
+      if (writes.length === 0 && !(key in draft.saved)) continue
+      before = { ...before, [key]: base }
+      values = { ...values, [key]: Sections.applied(key, base, writes) }
+      stacks = { ...stacks, [key]: Sections.applied(key, stacks[key], seenWrites) }
+    } else {
+      if (!(key in draft.saved) && equal(seen, value)) continue
+      if (!(key in draft.saved) && !same(key, seen, now)) before = { ...before, [key]: seen }
+      values = { ...values, [key]: value }
+    }
+    if (equal(before[key], now)) step[key] = draft.values[key]
+  }
+  if (values === draft.values) return opened
+  return { ...draft, before, values, stacks, steps: Object.keys(step).length === 0 ? draft.steps : [...draft.steps, { values: step }], undone: [], typing: null }
 }
+
+/** The draft once `live`, the draft a Publish sent, went online: what was edited since is a new draft on those values. */
+export const published = (draft: Draft, live: Draft): Draft => ({
+  ...draft,
+  before: { ...draft.before, ...live.before, ...live.saved },
+  stacks: Object.fromEntries(Object.keys(draft.stacks).map((stack) => [stack, stack in live.saved ? live.saved[stack] : live.before[stack]])),
+  changeSet: null,
+  rev: 0,
+  saved: {},
+  kept: [],
+})
 
 /** Values compare as decoded JSON, as the server compares them, so a list edited back drops out too. */
 export const equal = (a: unknown, b: unknown): boolean => {
@@ -313,11 +378,12 @@ export const equal = (a: unknown, b: unknown): boolean => {
 export const deletes = (draft: Draft): boolean =>
   ["$page", "$media"].some((whole) => whole in draft.values && draft.values[whole] === null && draft.before[whole] !== null)
 
-/** One change as autosave sends it. */
+/** One change as autosave sends it: `before` is the live value the person saw. */
 export interface Sent {
   readonly page?: string | undefined
   readonly field: string
   readonly lang?: string | undefined
+  readonly before: unknown
   readonly after: unknown
 }
 
@@ -332,19 +398,21 @@ export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) 
   if (deletes(draft))
     return Object.keys(draft.before)
       .filter((key) => (key === "$page" || key === "$path" || key === "$media" || (isOther(key) && !isFileField(key))) && !equal(value(key), draft.before[key]))
-      .map((key) => ({ ...target(key), after: value(key) }))
+      .map((key) => ({ ...target(key), before: draft.before[key], after: value(key) }))
   const at = following(value)
   const changed = Object.keys(draft.before)
     .filter((key) => !(key in draft.stacks) && !equal(at(key), draft.before[key]))
-    .map((key) => ({ ...target(key), after: at(key) }))
-  const paths = Object.keys(draft.stacks).flatMap((stack) => Sections.changes(stack, draft.before[stack], value(stack), equal))
+    .map((key) => ({ ...target(key), before: draft.before[key], after: at(key) }))
+  const paths = Object.keys(draft.stacks).flatMap((stack) =>
+    Sections.changes(stack, draft.before[stack], value(stack), equal).map(({ field, after }) => ({ field, before: Sections.read(stack, draft.before[stack], field), after })),
+  )
   const isPlain = (change: Sent) => change.lang === undefined
   const isOwn = (change: Sent) => change.page === undefined
   const changesPage = paths.length > 0 || changed.some(isOwn) || draft.kept.some(isOwn)
   const goes = (change: Sent) =>
     change.page === undefined || !isFileField(keyOf(change)) || (changesPage && Object.keys(draft.before).some((key) => !key.startsWith("$") && !isOther(key) && shows(value(key), change.page ?? "")))
   const onFiles = changed.filter((change) => !isOwn(change) && goes(change))
-  return [...changed.filter((change) => isPlain(change) && isOwn(change)), ...paths, ...onFiles, ...changed.filter((change) => !isPlain(change)), ...draft.kept.map(({ page, field, lang, after }) => ({ page, field, lang, after }))]
+  return [...changed.filter((change) => isPlain(change) && isOwn(change)), ...paths, ...onFiles, ...changed.filter((change) => !isPlain(change)), ...draft.kept.map(({ page, field, lang, before, after }) => ({ page, field, lang, before, after }))]
 }
 
 /** Whether the draft brings the media file onto the Page: one of its own changes shows it. */

@@ -22,7 +22,8 @@ const nameOf = (file: { readonly title: string | null; readonly alt: string | nu
 
 const pagesText = (uses: ReadonlyArray<Api.UsedOn>) => uses.map((use) => use.title ?? PageTree.url(use.path)).join(", ")
 
-const sizeOf = (version: Api.Version) =>
+/** A version by its measures. */
+export const sizeOf = (version: Api.Version) =>
   version.width === undefined || version.height === undefined
     ? `PDF, ${Math.max(1, Math.round(version.size / 1024)).toLocaleString("de-DE")} KB`
     : `${version.width} × ${version.height} px`

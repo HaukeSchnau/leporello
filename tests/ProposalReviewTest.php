@@ -276,7 +276,7 @@ final class ProposalReviewTest extends TestCase
         self::assertSame(403, $this->request('POST', "/panel/api/proposals/$id/reject", ['Cookie' => $this->owner['cookie'], 'Content-Type' => 'application/json'], '{}')['status'], 'A write needs the CSRF token.');
         self::assertSame(400, $this->api('GET', 'proposals/cs_1')['status']);
 
-        $saved = $this->api('PUT', 'pages/' . self::BACKSTUBE . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Annas Entwurf']]]);
+        $saved = $this->api('PUT', 'pages/' . self::BACKSTUBE . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'before' => 'Über die Backstube', 'after' => 'Annas Entwurf']]]);
         self::assertSame(200, $saved['status'], $saved['body']);
         $draft = self::str(self::array(self::decode($saved['body'])['changeSet'] ?? null)['id'] ?? null);
         self::assertSame(404, $this->api('GET', "proposals/$draft")['status'], "A person's draft is no Proposal.");
