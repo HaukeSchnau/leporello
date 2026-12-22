@@ -170,6 +170,13 @@ const SectionType = Schema.Struct({
 /** A Section type of the Kit. */
 export interface SectionType extends Schema.Schema.Type<typeof SectionType> {}
 
+const Tone = Schema.Struct({
+  label: Schema.String,
+  /** The colour of each role a swatch shows, as `#rrggbb`. */
+  tokens: Schema.Struct({ bg: Schema.String, fg: Schema.String, accent: Schema.String, line: Schema.String }),
+})
+export interface Tone extends Schema.Schema.Type<typeof Tone> {}
+
 /** The Kit: the Site's Section types by name. */
 export type Kit = Readonly<Record<string, SectionType>>
 
@@ -180,7 +187,7 @@ export const Shape = Schema.Struct({
   languages: Schema.Array(Schema.String),
   embeds: Schema.Record(Schema.String, Embed),
   sectionTypes: Schema.Record(Schema.String, SectionType),
-  tones: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String })),
+  tones: Schema.Record(Schema.String, Tone),
   templates: Schema.Record(Schema.String, Template),
 })
 export interface Shape extends Schema.Schema.Type<typeof Shape> {}

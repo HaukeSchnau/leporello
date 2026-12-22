@@ -172,8 +172,9 @@ const problemOf = (open: Editing, path: string, value: unknown) => {
   // The server words these refusals for the person.
   if (isPageKey(path)) return pageKeyProblem(path, value) ?? refusalAt(open, path, value)?.message
   const field = fieldOf(open, path)
-  if (field === undefined) return undefined
   const refusal = refusalAt(open, path, value)
+  // A Section's Variant or Tone is no Field, but the server may refuse it.
+  if (field === undefined) return refusal?.message
   const refused = field.type === "custom" && refusedPart(field, refusal) !== undefined ? undefined : refusal?.message
   // An image the Formular picks has no schema here; the server's word on it still shows.
   if (!Dump.isEditable(field)) return refused

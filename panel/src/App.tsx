@@ -21,6 +21,7 @@ import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
+import { choiceAt } from "./VariantAndTone.tsx"
 import { Welcome } from "./Welcome.tsx"
 
 export function App() {
@@ -319,7 +320,10 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
 /** A Field's label in the Formular, with its language when it is a Translation. */
 const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $slug: "Adresse", $file: "Fassung", $media: "Datei" }
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
-  page !== undefined ? `Datei ${page}` : `${pageKeys[field] ?? Dump.fieldAt(editing.fields, field)?.label ?? field}${lang === undefined ? "" : ` (${lang})`}`
+  page !== undefined ? `Datei ${page}` : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? Dump.fieldAt(editing.fields, field)?.label ?? field}${lang === undefined ? "" : ` (${lang})`}`
+
+/** A value as a conflict shows it: a Variant or Tone by its label. */
+const conflictValue = (editing: Editor.Editing, field: string, value: unknown) => choiceAt(editing, field)?.shown(value) ?? value
 
 /** The draft's Fields a colleague published since: the editor decides for each before Publish. */
 function MovedConflict({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
@@ -329,8 +333,8 @@ function MovedConflict({ editing, controller }: { readonly editing: Editor.Editi
     field: moved.field,
     lang: moved.lang,
     label: labelOf(editing, moved.field, moved.lang, moved.page),
-    now: moved.now,
-    mine: Draft.valueAt(editing.draft, moved.field, moved.lang, moved.page),
+    now: conflictValue(editing, moved.field, moved.now),
+    mine: conflictValue(editing, moved.field, Draft.valueAt(editing.draft, moved.field, moved.lang, moved.page)),
   }))
   return (
     <Conflicts
@@ -355,8 +359,8 @@ function RevertConflict({ editing, controller }: { readonly editing: Editor.Edit
     field: conflict.field,
     lang: conflict.lang,
     label: labelOf(editing, conflict.field, conflict.lang),
-    now: conflict.now,
-    mine: revert.changes.find((change) => change.field === conflict.field && change.lang === conflict.lang)?.after,
+    now: conflictValue(editing, conflict.field, conflict.now),
+    mine: conflictValue(editing, conflict.field, revert.changes.find((change) => change.field === conflict.field && change.lang === conflict.lang)?.after),
   }))
   const others = revert.changes.filter((change) => !conflicting.has(`${change.lang ?? ""} ${change.field}`)).map((change) => labelOf(editing, change.field, change.lang))
   return (

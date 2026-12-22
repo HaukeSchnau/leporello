@@ -197,9 +197,14 @@ export function Seite(props: {
   // On a narrow screen the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null
   useLayoutEffect(() => {
-    const element = !anchored || selected === null || document === null ? null : Canvas.sectionElement(document, selected)
-    if (element === null || selected === null || document === null || card.current === null) {
+    if (!anchored || document === null || card.current === null) {
       setAnchor(null)
+      return
+    }
+    const element = Canvas.sectionElement(document, selected)
+    // A hidden Section, or one whose Variant breaks the render, is not on the page: its card goes below the page.
+    if (element === null) {
+      setAnchor(document.documentElement.getBoundingClientRect().bottom + (frame.current?.offsetTop ?? 0))
       return
     }
     const place = () => {

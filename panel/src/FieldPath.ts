@@ -4,6 +4,7 @@ import type { Dump } from "./Dump.ts"
 // A Field path names one value on the open Page: `title` is a Field, `ablauf/it_…/zeit` a Field
 // inside the item of the list `ablauf` whose ID is `it_…`, and `text/em_…/text` a Field of the
 // Embed `em_…` in the rich text `text`. Items and Embeds are named by ID, never by position.
+// `inhalt/se_…/$variant` and `inhalt/se_…/$tone` name a Section's Variant and Tone, which sit beside its Fields.
 // A Change set holds a list or a rich text as one value, so the Draft keys values by the path's
 // first segment.
 
@@ -34,6 +35,9 @@ export const field = (path: string): string => path.split("/", 1)[0] ?? path
 
 export const join = (path: string, id: string, name: string): string => `${path}/${id}/${name}`
 
+/** Where a Section keeps what a path names beside its Fields. */
+const BESIDE_FIELDS: Readonly<Record<string, string>> = { $variant: "variant", $tone: "tone" }
+
 const descend = (path: string): { readonly id: string; readonly rest: string } | undefined => {
   const [, id, ...rest] = path.split("/")
   return id === undefined ? undefined : { id, rest: rest.join("/") }
@@ -43,7 +47,10 @@ const descend = (path: string): { readonly id: string; readonly rest: string } |
 export const read = (value: unknown, path: string): unknown => {
   const step = descend(path)
   if (step === undefined) return value ?? null
-  const fields = isDoc(value) ? embeds(value).find((node) => node.attrs.id === step.id)?.attrs.fields : items(value).find((candidate) => candidate.id === step.id)?.fields
+  const item = isDoc(value) ? embeds(value).find((node) => node.attrs.id === step.id)?.attrs : items(value).find((candidate) => candidate.id === step.id)
+  const beside = BESIDE_FIELDS[step.rest]
+  if (item !== undefined && beside !== undefined) return Reflect.get(item, beside) ?? null
+  const fields = item?.fields
   return fields === undefined ? null : read(fields[field(step.rest)], step.rest)
 }
 
@@ -55,7 +62,8 @@ export const write = (value: unknown, path: string, next: unknown): unknown => {
   const set = (fields: Readonly<Record<string, unknown>>) => ({ ...fields, [name]: write(fields[name], step.rest, next) })
   if (isDoc(value))
     return { ...value, content: value.content.map((node) => (isEmbedNode(node) && node.attrs.id === step.id ? { ...node, attrs: { ...node.attrs, fields: set(node.attrs.fields) } } : node)) }
-  return items(value).map((item) => (item.id === step.id ? { ...item, fields: set(item.fields) } : item))
+  const beside = BESIDE_FIELDS[step.rest]
+  return items(value).map((item) => (item.id !== step.id ? item : beside === undefined ? { ...item, fields: set(item.fields) } : { ...item, [beside]: next }))
 }
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
