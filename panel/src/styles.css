@@ -1722,3 +1722,85 @@ fieldset.img > legend {
     grid-template-areas: "seite" "card";
   }
 }
+
+/* ---------- Variant and Tone ---------- */
+
+.vt {
+  border: 0;
+  padding: 0;
+  margin: 0 0 16px;
+  min-width: 0;
+}
+.vt > legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.vt-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vt-opt {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  transition: box-shadow var(--fade);
+}
+.vt-opt:has(.vt-swatch) {
+  padding-left: 5px;
+}
+.vt-opt input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.vt-opt:has(:checked) {
+  box-shadow: inset 0 0 0 1.5px var(--c-ink);
+}
+.vt-opt:has(:checked) .vt-name::after {
+  content: " ✓" / "";
+}
+.vt-opt:has(:focus-visible) {
+  outline: 2px solid var(--c-ink);
+  outline-offset: 2px;
+}
+.vt-swatch {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  height: 24px;
+  border: 1px solid;
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  forced-color-adjust: none;
+}
+.vt-swatch::before {
+  content: "Aa";
+}
+.vt-swatch i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.vt .fld-about {
+  margin-top: 6px;
+}
+.vt .fld-about:empty {
+  display: none;
+}
+@media (pointer: coarse) {
+  .vt-opt {
+    min-height: 44px;
+  }
+}

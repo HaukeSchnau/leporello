@@ -15,6 +15,7 @@ import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { Sections } from "./Sections.ts"
+import { VariantAndTone } from "./VariantAndTone.tsx"
 
 /**
  * The Formular Surface, the fields card: one editor per Field of what is selected, the selected
@@ -58,22 +59,23 @@ function SectionCard(props: { readonly editing: Editor.Editing; readonly control
   const section = sections[index]
   if (section === undefined) return null
   const type = props.editing.kit[section.type]
-  const variant = section.variant === null ? undefined : type?.variants[section.variant]
-  const tone = section.tone === null ? undefined : props.editing.tones[section.tone]?.label
   return (
     <section className="card formular" aria-label="Formular">
       <header className="card-h">
         <h1 className="card-t">{type?.label ?? section.type}</h1>
         <span className="card-sub">
           Abschnitt {index + 1} von {sections.length}
-          {variant !== undefined && ` · ${variant}`}
-          {tone !== undefined && ` · Hintergrund ${tone}`}
         </span>
       </header>
       {type === undefined ? (
         <p className="hint">Diesen Abschnitt kennt der Baukasten nicht mehr. Du kannst ihn entfernen.</p>
       ) : (
-        type.fields.map((sub) => <FieldEditor key={sub.name} field={sub} path={`${props.path}/${sub.name}`} controller={props.controller} />)
+        <>
+          <VariantAndTone type={type} tones={props.editing.tones} path={props.path} controller={props.controller} />
+          {type.fields.map((sub) => (
+            <FieldEditor key={sub.name} field={sub} path={`${props.path}/${sub.name}`} controller={props.controller} />
+          ))}
+        </>
       )}
     </section>
   )
