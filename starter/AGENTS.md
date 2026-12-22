@@ -35,6 +35,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
 - **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library.
+- **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form.
 - **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended.
 - **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add images with `vendor/bin/leporello media:import <file>`.
 

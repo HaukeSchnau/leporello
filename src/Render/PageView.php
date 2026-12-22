@@ -7,19 +7,10 @@ namespace Leporello\Render;
 /** `$page` in a Template and in `site/layout.php`. */
 abstract readonly class PageView extends View
 {
-    /**
-     * @param array<string, array<mixed>> $fields
-     * @param string $lang the language being rendered
-     */
-    final public function __construct(Values $values, \stdClass $stored, array $fields, private string $lang, private Hreflang $hreflang)
+    /** @param array<string, array<mixed>> $fields */
+    final public function __construct(Values $values, \stdClass $stored, array $fields, private Hreflang $hreflang)
     {
         parent::__construct($values, '', $stored, $fields);
-    }
-
-    /** The language being rendered, for `<html lang>`. */
-    public function lang(): string
-    {
-        return $this->lang;
     }
 
     public function hreflang(): Hreflang

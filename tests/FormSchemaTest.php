@@ -32,10 +32,16 @@ final class FormSchemaTest extends TestCase
                 'recipient' => 'hallo@backstube-moewe.test',
                 'retentionDays' => 30,
                 'fields' => [
-                    ['name' => 'name', 'type' => 'text', 'label' => 'Name', 'required' => true, 'translatable' => true, 'maxLength' => 80],
+                    ['name' => 'name', 'type' => 'text', 'label' => 'Name', 'required' => true, 'maxLength' => 80],
                     ['name' => 'email', 'type' => 'email', 'label' => 'E-Mail', 'help' => 'Dorthin geht unsere Antwort.', 'required' => true],
                     ['name' => 'telefon', 'type' => 'tel', 'label' => 'Telefon'],
-                    ['name' => 'nachricht', 'type' => 'text', 'label' => 'Nachricht', 'required' => true, 'translatable' => true, 'maxLength' => 2000, 'multiline' => true],
+                    ['name' => 'nachricht', 'type' => 'text', 'label' => 'Nachricht', 'required' => true, 'maxLength' => 2000, 'multiline' => true],
+                ],
+                'translations' => [
+                    'en' => [
+                        'labels' => ['name' => 'Name', 'email' => 'Email', 'telefon' => 'Phone', 'nachricht' => 'Message'],
+                        'help' => ['email' => 'We reply to this address.'],
+                    ],
                 ],
             ],
         ], $dump['forms']);
@@ -71,13 +77,24 @@ final class FormSchemaTest extends TestCase
             ['->retention(30)' => '->retention(0)'],
             [['path' => 'forms/kontakt', 'message' => 'keeps submissions for at least a day: call retention() with a number of days']],
         ];
+        yield 'words in a language the Site lacks, and for a Field and an option the form lacks' => [
+            ["->translate('en', labels: ['name' => 'Name', 'email' => 'Email', 'telefon' => 'Phone', 'nachricht' => 'Message'], help: ['email' => 'We reply to this address.'])" => "->translate('fr', labels: ['nom' => 'Nom'], options: ['name' => ['a' => 'A']])"],
+            [
+                ['path' => 'forms/kontakt', 'message' => 'is translated into fr, which the Site is not'],
+                ['path' => 'forms/kontakt', 'message' => 'translates nom into fr, which is not one of its Fields'],
+                ['path' => 'forms/kontakt/name', 'message' => 'translates a into fr, which is not one of its options'],
+            ],
+        ];
         yield 'a Field no visitor fills in' => [
             ["Tel::make('telefon', 'Telefon')," => "Image::make('telefon', 'Foto'),"],
             [['path' => 'forms/kontakt/telefon', 'message' => 'is not a Field a visitor fills in: a form takes text, email, tel, select and toggle Fields']],
         ];
         yield 'a Field taking the honeypot\'s name' => [
             ["Tel::make('telefon', 'Telefon')," => "Tel::make('website', 'Telefon'),"],
-            [['path' => 'forms/kontakt/website', 'message' => "is the name of the form's trap for spam robots; choose another name"]],
+            [
+                ['path' => 'forms/kontakt', 'message' => 'translates telefon into en, which is not one of its Fields'],
+                ['path' => 'forms/kontakt/website', 'message' => "is the name of the form's trap for spam robots; choose another name"],
+            ],
         ];
         yield 'a Field taking the name of the Section\'s form' => [
             ["Text::make('hinweis', 'Hinweis')->multiline()->maxLength(200),\n            ),\n        SectionType::make('zitat'" => "Text::make('hinweis', 'Hinweis')->multiline()->maxLength(200),\n                Text::make('form', 'Formular'),\n            ),\n        SectionType::make('zitat'"],

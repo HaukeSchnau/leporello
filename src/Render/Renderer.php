@@ -47,15 +47,15 @@ final readonly class Renderer
     }
 
     /**
-     * $page in the source language as the panel previews it, whether or not it is live yet. Each
-     * Section's `<section>` names its path in `data-section`.
+     * $page as the panel previews it, whether or not it is live yet, in the source language or in
+     * $translation. Each Section's `<section>` names its path in `data-section`.
      */
-    public function preview(Page $page): string
+    public function preview(Page $page, ?string $translation = null): string
     {
         $tree = $this->tree();
         $schema = $this->site->schema();
 
-        return $this->page($tree, $schema, self::dump($schema), $page, $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), tagged: true);
+        return $this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), tagged: true);
     }
 
     /**
@@ -114,7 +114,6 @@ final readonly class Renderer
                 $values,
                 (object) $page->fields(),
                 Values::fields(is_array($entry) ? $entry : []),
-                $lang,
                 new Hreflang(array_map(static fn (string $url) => $tree->origin . $url, $urls)),
             ),
             'dates' => $dates,

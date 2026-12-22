@@ -25,6 +25,8 @@ final class Form
     private Fields $fields;
     private ?string $recipient = null;
     private int $retentionDays = self::RETENTION_DAYS;
+    /** @var array<string, array{labels: array<string, string>, help: array<string, string>, options: array<string, array<string, string>>}> */
+    private array $translations = [];
 
     private function __construct(
         public readonly string $name,
@@ -41,6 +43,20 @@ final class Form
     public function fields(Field ...$fields): self
     {
         $this->fields = Fields::of(...$fields);
+
+        return $this;
+    }
+
+    /**
+     * What the form says on Pages in the language $lang. Anything left out stays in the source language.
+     *
+     * @param array<string, string> $labels by Field name
+     * @param array<string, string> $help by Field name
+     * @param array<string, array<string, string>> $options a select's option labels, by Field name, then value
+     */
+    public function translate(string $lang, array $labels = [], array $help = [], array $options = []): self
+    {
+        $this->translations[$lang] = ['labels' => $labels, 'help' => $help, 'options' => $options];
 
         return $this;
     }
@@ -92,12 +108,49 @@ final class Form
             }
         }
 
-        return [...$problems, ...$this->fields->schemaProblems($path, $site, "the form $this->name", [self::HONEYPOT => "the form's trap for spam robots"])];
+        return [...$problems, ...$this->translationProblems($path, $site), ...$this->fields->schemaProblems($path, $site, "the form $this->name", [self::HONEYPOT => "the form's trap for spam robots"])];
     }
 
-    /** @return array{label: string, recipient: ?string, retentionDays: int, fields: list<array<string, mixed>>} */
+    /**
+     * A language the Site does not translate into, and a word for a Field or an option the form lacks.
+     *
+     * @return list<SchemaProblem>
+     */
+    private function translationProblems(string $path, Site $site): array
+    {
+        $options = [];
+        foreach ($this->fields->toDump() as $field) {
+            $name = is_string($field['name']) ? $field['name'] : '';
+            $options[$name] = array_filter(array_column(is_array($field['options'] ?? null) ? $field['options'] : [], 'value'), is_string(...));
+        }
+        $problems = [];
+        foreach ($this->translations as $lang => ['labels' => $labels, 'help' => $help, 'options' => $optionLabels]) {
+            if (!in_array($lang, $site->translationLanguages(), true)) {
+                $problems[] = ['path' => $path, 'message' => "is translated into $lang, which the Site is not"];
+            }
+            foreach (array_diff(array_keys($labels + $help + $optionLabels), array_keys($options)) as $name) {
+                $problems[] = ['path' => $path, 'message' => "translates $name into $lang, which is not one of its Fields"];
+            }
+            foreach (array_intersect_key($optionLabels, $options) as $name => $byValue) {
+                foreach (array_diff(array_keys($byValue), $options[$name]) as $value) {
+                    $problems[] = ['path' => "$path/$name", 'message' => "translates $value into $lang, which is not one of its options"];
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Its Fields are the visitor's to fill in, not Content, so none of them is translatable.
+     *
+     * @return array{label: string, recipient: ?string, retentionDays: int, fields: list<array<string, mixed>>, translations?: array<string, array<string, array<string, string|array<string, string>>>>}
+     */
     public function toDump(): array
     {
-        return ['label' => $this->label, 'recipient' => $this->recipient, 'retentionDays' => $this->retentionDays, 'fields' => $this->fields->toDump()];
+        $fields = array_map(static fn (array $field): array => array_diff_key($field, ['translatable' => true]), $this->fields->toDump());
+
+        return ['label' => $this->label, 'recipient' => $this->recipient, 'retentionDays' => $this->retentionDays, 'fields' => $fields]
+            + ($this->translations === [] ? [] : ['translations' => array_map(array_filter(...), $this->translations)]);
     }
 }

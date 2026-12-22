@@ -22,6 +22,7 @@ final readonly class Form implements \Stringable
      * @param array<mixed> $entry its entry in the dump
      * @param string $instance the ID of the Section or Embed that places it
      * @param ?string $page the URL of the Page it is on, which it posts to; null for a Page that has none, as in the Kit preview
+     * @param string $lang the language of the Page it is on
      */
     public function __construct(
         private string $name,
@@ -29,6 +30,7 @@ final readonly class Form implements \Stringable
         private string $instance,
         private Forms $forms,
         private ?string $page,
+        private string $lang,
     ) {}
 
     public function __toString(): string
@@ -38,19 +40,20 @@ final readonly class Form implements \Stringable
         $id = self::escape("formular-$this->instance");
         $this->forms->markPrinted();
         if ($outcome?->status === Status::Sent) {
-            return "<div class=\"formular\" id=\"$id\" data-form=\"" . self::escape($this->name) . '"><p class="formular-gesendet" role="status">' . Status::Sent->message() . '</p></div>';
+            return "<div class=\"formular\" id=\"$id\" data-form=\"" . self::escape($this->name) . '"><p class="formular-gesendet" role="status">' . Status::Sent->message($this->lang) . '</p></div>';
         }
 
         $action = $this->page === null ? '' : ' action="' . self::escape($this->page) . "#$id\"";
+        $say = fn (string $german, string $english): string => $this->lang === 'de' ? $german : $english;
         $html = "<form class=\"formular\" id=\"$id\" data-form=\"" . self::escape($this->name) . "\" method=\"post\"$action>";
         if ($inbox === null) {
-            $html .= '<p class="formular-hinweis">Hier lässt sich das Formular nicht abschicken.</p><fieldset disabled>';
+            $html .= '<p class="formular-hinweis">' . $say('Hier lässt sich das Formular nicht abschicken.', 'The form cannot be sent from here.') . '</p><fieldset disabled>';
         } else {
             $html .= self::hidden(Inbox::FORM, $this->name) . self::hidden(Inbox::INSTANCE, $this->instance)
                 . self::hidden(Inbox::TOKEN, $inbox->token($this->name, $this->instance));
         }
         if ($outcome !== null) {
-            $html .= '<p class="formular-hinweis" role="alert">' . $outcome->status->message() . '</p>';
+            $html .= '<p class="formular-hinweis" role="alert">' . $outcome->status->message($this->lang) . '</p>';
         }
         foreach (is_array($this->entry['fields'] ?? null) ? $this->entry['fields'] : [] as $field) {
             if (is_array($field)) {
@@ -62,7 +65,7 @@ final readonly class Form implements \Stringable
             $html .= '<div aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">'
                 . '<label>Website <input name="' . FormSchema::HONEYPOT . '" tabindex="-1" autocomplete="off"></label></div>';
         }
-        $html .= '<button type="submit">Senden</button>';
+        $html .= '<button type="submit">' . $say('Senden', 'Send') . '</button>';
 
         return $html . ($inbox === null ? '</fieldset>' : '') . '</form>';
     }
@@ -78,33 +81,45 @@ final readonly class Form implements \Stringable
         $required = ($field['required'] ?? false) === true;
         $attributes = ' id="' . $id . '" name="' . self::escape($name) . '"' . ($required ? ' required' : '')
             . ($error === null ? '' : " aria-invalid=\"true\" aria-describedby=\"$id-fehler\"");
-        $label = self::escape(is_string($field['label'] ?? null) ? $field['label'] : $name) . ($required ? '<span aria-hidden="true"> *</span>' : '');
+        $label = self::escape($this->translated('labels', $name) ?? (is_string($field['label'] ?? null) ? $field['label'] : $name)) . ($required ? '<span aria-hidden="true"> *</span>' : '');
         $text = is_string($value) ? self::escape($value) : '';
         $maxLength = is_int($field['maxLength'] ?? null) ? " maxlength=\"{$field['maxLength']}\"" : '';
 
         $input = match ($type) {
             'toggle' => '<input type="checkbox" value="1"' . $attributes . ($value === true ? ' checked' : '') . '>',
-            'select' => '<select' . $attributes . '><option value="">Bitte wählen</option>' . $this->options($field, $value) . '</select>',
+            'select' => '<select' . $attributes . '><option value="">' . ($this->lang === 'de' ? 'Bitte wählen' : 'Please choose') . '</option>' . $this->options($name, $field, $value) . '</select>',
             'email' => '<input type="email" autocomplete="email"' . $attributes . " value=\"$text\">",
             'tel' => '<input type="tel" autocomplete="tel"' . $attributes . " value=\"$text\">",
             default => ($field['multiline'] ?? false) === true
                 ? "<textarea rows=\"5\"$attributes$maxLength>$text</textarea>"
                 : "<input type=\"text\"$attributes$maxLength value=\"$text\">",
         };
-        $help = is_string($field['help'] ?? null) ? '<p class="formular-hilfe">' . self::escape($field['help']) . '</p>' : '';
+        $help = $this->translated('help', $name) ?? $field['help'] ?? null;
+        $help = is_string($help) ? '<p class="formular-hilfe">' . self::escape($help) . '</p>' : '';
         $problem = $error === null ? '' : "<p class=\"formular-fehler\" id=\"$id-fehler\">" . self::escape($error) . '</p>';
         $control = $type === 'toggle' ? "<label for=\"$id\">$input $label</label>" : "<label for=\"$id\">$label</label>$input";
 
         return '<div class="formular-feld" data-type="' . self::escape(is_string($type) ? $type : '') . "\">$control$help$problem</div>";
     }
 
+    /** What the Schema says for a Field in the Page's language, or null when it says it in the source language alone. */
+    private function translated(string $kind, string $name, ?string $option = null): ?string
+    {
+        $text = $this->entry;
+        foreach (['translations', $this->lang, $kind, $name, ...($option === null ? [] : [$option])] as $key) {
+            $text = is_array($text) ? $text[$key] ?? null : null;
+        }
+
+        return is_string($text) ? $text : null;
+    }
+
     /** @param array<mixed> $field */
-    private function options(array $field, mixed $chosen): string
+    private function options(string $name, array $field, mixed $chosen): string
     {
         $html = '';
         foreach (is_array($field['options'] ?? null) ? $field['options'] : [] as $option) {
             if (is_array($option) && is_string($option['value'] ?? null) && is_string($option['label'] ?? null)) {
-                $html .= '<option value="' . self::escape($option['value']) . '"' . ($option['value'] === $chosen ? ' selected' : '') . '>' . self::escape($option['label']) . '</option>';
+                $html .= '<option value="' . self::escape($option['value']) . '"' . ($option['value'] === $chosen ? ' selected' : '') . '>' . self::escape($this->translated('options', $name, $option['value']) ?? $option['label']) . '</option>';
             }
         }
 

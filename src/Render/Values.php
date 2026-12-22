@@ -41,6 +41,12 @@ final readonly class Values
         return $this->page->id;
     }
 
+    /** The language being rendered. */
+    public function lang(): string
+    {
+        return $this->translation ?? $this->schema->sourceLanguage();
+    }
+
     /**
      * A Field's value in the language being rendered: its Translation's value at $path, or the
      * stored value when it has none.
@@ -84,7 +90,7 @@ final readonly class Values
         if ($problems !== []) {
             throw new ContentError("{$this->page->id} $path: " . implode('; ', $problems) . '.');
         }
-        $lang = $this->translation ?? $this->schema->sourceLanguage();
+        $lang = $this->lang();
 
         return new (TemplateClasses::custom($type))($this->page->id, $path, $value, static fn (): string => $fieldType->text($value, $lang));
     }
@@ -161,7 +167,7 @@ final readonly class Values
             throw new \LogicException("The $kind entry $type places no form.");
         }
 
-        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id));
+        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id), $this->lang());
     }
 
     /**

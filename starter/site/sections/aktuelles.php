@@ -16,7 +16,7 @@
 <p data-field="<?= $eintrag->text->field ?>"><?= $eintrag->text ?></p>
 <?php endif ?>
 <?php if ($eintrag->ziel->raw() !== ''): ?>
-<a class="aktuelles-mehr" href="<?= $eintrag->ziel ?>" data-field="<?= $eintrag->ziel->field ?>">Mehr dazu</a>
+<a class="aktuelles-mehr" href="<?= $eintrag->ziel ?>" data-field="<?= $eintrag->ziel->field ?>"><?= $section->lang() === 'de' ? 'Mehr dazu' : 'Read more' ?></a>
 <?php endif ?>
 </li>
 <?php endforeach ?>
