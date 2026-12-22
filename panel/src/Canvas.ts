@@ -19,6 +19,8 @@ export const EDITING = "data-leporello-editing"
 /** On the selected Section, and on what shows the selected Field. The panel sets them, so no render has them. */
 export const SELECTED = "data-selected"
 export const CURRENT = "data-current"
+/** On the stand-in for a Section the page can't show yet. */
+const NEW = "data-leporello-new"
 const OURS: ReadonlySet<string> = new Set([SELECTED, CURRENT])
 const OWN_STYLE = "data-leporello-style"
 
@@ -38,6 +40,8 @@ span[${EDITING}]:empty, a[${EDITING}]:empty { display: inline-block; }
 [${EDITING}] [contenteditable="false"] { white-space: normal; cursor: pointer; }
 [${EDITING}] .ProseMirror-selectednode { outline: 2px solid #18191b; outline-offset: 2px; }
 .leporello-embed-new { margin: 1em 0; padding: 0.75em 1em; border: 1px dashed currentColor; }
+[${NEW}] { margin: 0; padding: 1.5em 1em; border: 1px dashed currentColor; }
+[${NEW}] small { display: block; margin-top: 0.25em; }
 .ProseMirror-gapcursor { display: none; pointer-events: none; position: absolute; margin: 0; }
 .ProseMirror-gapcursor::after { content: ""; display: block; position: absolute; top: -2px; width: 20px; border-top: 1px solid currentColor; }
 .ProseMirror-focused .ProseMirror-gapcursor { display: block; }
@@ -202,6 +206,50 @@ export const patch = (page: Document, html: string, active: HTMLElement | null):
 
   patchNode(page.documentElement, next.documentElement)
   return next
+}
+
+/** A Section as the draft holds it, for `arrange`. */
+export interface Drafted {
+  readonly path: string
+  /** The name on its stand-in while the page can't show it, or null for a Section that gets none. */
+  readonly standIn: string | null
+}
+
+const standIn = (page: Document, path: string, name: string): HTMLElement => {
+  const element = page.createElement("section")
+  element.setAttribute(SECTION, path)
+  element.setAttribute(NEW, "")
+  const about = page.createElement("small")
+  about.textContent = "Neuer Abschnitt. Er erscheint, sobald seine Pflichtfelder ausgefüllt sind."
+  element.append(name, about)
+  return element
+}
+
+/**
+ * Puts each stack's Sections in the draft's order, ahead of the render that follows the autosave. No
+ * render shows a new Section before its required Fields are filled in, since autosave holds the whole
+ * stack back until then, so a stand-in marks its place. The next `patch` turns that into the Section
+ * or removes it, and this puts it back.
+ */
+export const arrange = (page: Document, stacks: ReadonlyArray<ReadonlyArray<Drafted>>) => {
+  const drafted = new Set(stacks.flat().map((section) => section.path))
+  for (const old of page.querySelectorAll(`[${NEW}]`)) if (!drafted.has(old.getAttribute(SECTION) ?? "")) old.remove()
+  // Moving the element being edited would take its focus.
+  const edited = page.querySelector(`[${EDITING}]`) !== null
+  for (const stack of stacks) {
+    const elements = stack.flatMap(({ path, standIn: name }) => sectionElement(page, path) ?? (name === null ? [] : standIn(page, path, name)))
+    const here = elements.filter((element) => element.isConnected)
+    // A template may wrap each Section in markup of its own, which only a render can move.
+    const movable = !edited && here.every((element) => element.parentNode === here[0]?.parentNode)
+    let last: HTMLElement | undefined
+    for (const element of elements) {
+      if (!element.isConnected) {
+        if (last !== undefined) last.after(element)
+        else here[0]?.before(element)
+      } else if (movable && last !== undefined && (last.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING) !== 0) last.after(element)
+      last = element
+    }
+  }
 }
 
 export * as Canvas from "./Canvas.ts"

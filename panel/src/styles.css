@@ -2553,3 +2553,146 @@ dl.vs-times dd {
 .ast-gone > summary {
   cursor: pointer;
 }
+
+/* ---------- inserting and moving Sections on the page ---------- */
+
+/* The controls lie over the frame and let every other press through to the page. */
+.sc,
+.sc-section {
+  pointer-events: none;
+}
+.sc-section {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+.sc-section[data-dragging] {
+  background: color-mix(in srgb, var(--c-surf) 55%, transparent);
+}
+/* Above the card, which ends where the control before the next Section sits. */
+.sc-insert {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+}
+/* Where the new Section goes. */
+.sc-insert:has(.sc-plus:is(:hover, :focus-visible, [aria-expanded="true"]))::before {
+  content: "";
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  background: var(--c-ink);
+  box-shadow: 0 0 0 1px var(--c-surf);
+}
+.sc-insert:has([aria-expanded="true"]) {
+  z-index: 3;
+}
+.sc-plus,
+.sc-handle {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 14px;
+  background: var(--c-surf);
+  color: var(--c-ink);
+  box-shadow:
+    inset 0 0 0 1px var(--c-line),
+    0 2px 8px rgb(0 0 0 / 0.14);
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity var(--fade);
+}
+/* One column at the right edge, where a page has the least to cover. */
+.sc-plus {
+  right: 8px;
+  top: -14px;
+}
+/* The card opens right below the last Section on a phone. */
+.sc-insert[data-end] .sc-plus {
+  top: -32px;
+}
+.sc-handle {
+  top: 20px;
+  right: 8px;
+  z-index: 1;
+  border-radius: 6px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: grab;
+  touch-action: none;
+}
+.sc-plus:hover,
+.sc-plus:focus-visible,
+.sc-plus[aria-expanded="true"],
+.sc-plus[data-near],
+.sc-handle:hover,
+.sc-handle:focus-visible,
+.sc-handle[data-near],
+.sc-section[data-dragging] .sc-handle {
+  opacity: 1;
+}
+.sc-section[data-dragging] .sc-handle {
+  z-index: 3;
+  padding: 0 9px 0 12px;
+  cursor: grabbing;
+}
+.sc:has([data-dragging]) :is(.sc-plus, .sc-section:not([data-dragging]) .sc-handle) {
+  opacity: 0;
+}
+.sc-plus svg {
+  width: 14px;
+  height: 14px;
+}
+.sc-handle svg {
+  width: 10px;
+  height: 16px;
+}
+.sc-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 2;
+  height: 4px;
+  margin-top: -2px;
+  background: var(--c-ink);
+  box-shadow: 0 0 0 1px var(--c-surf);
+  pointer-events: none;
+}
+.sc-beside {
+  position: fixed;
+  inset: 0;
+  pointer-events: auto;
+}
+.sc-insert .ol-menu {
+  position: absolute;
+  top: 12px;
+  right: 8px;
+  width: min(280px, calc(100% - 16px));
+  max-height: min(440px, 70dvh);
+  overflow: auto;
+  border-radius: 8px;
+  pointer-events: auto;
+}
+/* Nothing hovers on a touch screen: every "+" shows, and the selected Section's handle. */
+@media (hover: none) {
+  .sc-plus {
+    opacity: 1;
+  }
+  .sc-handle:not([data-near]) {
+    pointer-events: none;
+  }
+  .sc-plus::before,
+  .sc-handle::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
+  .sc-handle::before {
+    top: 0;
+  }
+}

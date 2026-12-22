@@ -1,4 +1,4 @@
-import { closestCenter, DndContext, type DragEndEvent, KeyboardSensor, PointerSensor, type UniqueIdentifier, useSensor, useSensors } from "@dnd-kit/core"
+import { closestCenter, DndContext, type DndContextProps, type DragEndEvent, KeyboardSensor, PointerSensor, type UniqueIdentifier, useSensor, useSensors } from "@dnd-kit/core"
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { useAtomValue } from "@effect/atom-react"
@@ -27,7 +27,31 @@ export function Abschnitte(props: { readonly editing: Editor.Editing; readonly c
   )
 }
 
-const sectionLabel = (position: number) => `Abschnitt ${position}`
+export const sectionLabel = (position: number) => `Abschnitt ${position}`
+
+/** What a screen reader hears while a Section moves, in the rail and on the page. `position` counts from 1. */
+export const movesAloud = (position: (id: UniqueIdentifier) => number): NonNullable<DndContextProps["accessibility"]> => ({
+  screenReaderInstructions: {
+    draggable: "Mit der Leertaste nimmst du den Abschnitt auf, mit den Pfeiltasten verschiebst du ihn, mit der Leertaste legst du ihn ab. Escape bricht ab.",
+  },
+  announcements: {
+    onDragStart: ({ active }) => `${sectionLabel(position(active.id))} aufgenommen.`,
+    onDragOver: ({ active, over }) =>
+      over === null ? `${sectionLabel(position(active.id))} ist über keiner Stelle.` : `${sectionLabel(position(active.id))} ist jetzt an Stelle ${position(over.id)}.`,
+    onDragEnd: ({ active, over }) =>
+      over === null ? `${sectionLabel(position(active.id))} abgelegt.` : `${sectionLabel(position(active.id))} an Stelle ${position(over.id)} abgelegt.`,
+    onDragCancel: ({ active }) => `Verschieben abgebrochen. ${sectionLabel(position(active.id))} bleibt, wo er war.`,
+  },
+})
+
+/** Puts the Section `active` where the Section `over` is, as one undo step. */
+export const moveSection = (controller: Editor.Controller, field: string, { active, over }: DragEndEvent) => {
+  if (over === null || active.id === over.id) return
+  controller.changeSections(field, (now) => {
+    const at = (id: UniqueIdentifier) => now.findIndex((section) => section.id === id)
+    return arrayMove([...now], at(active.id), at(over.id))
+  })
+}
 
 function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly showLabel: boolean }) {
   const { field, controller } = props
@@ -39,13 +63,6 @@ function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Ed
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
-  const onDragEnd = ({ active, over }: DragEndEvent) => {
-    if (over === null || active.id === over.id) return
-    controller.changeSections(field.name, (now) => {
-      const at = (id: UniqueIdentifier) => now.findIndex((section) => section.id === id)
-      return arrayMove([...now], at(active.id), at(over.id))
-    })
-  }
   const add = (name: string, type: Dump.SectionType) => {
     const section = Sections.make(name, type)
     controller.changeSections(field.name, (now) => [...now, section])
@@ -55,24 +72,7 @@ function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Ed
   return (
     <div className="ol-stack">
       {props.showLabel && <h2 className="ol-h">{field.label}</h2>}
-      <DndContext
-        sensors={sensors}
-        collisionDetection={closestCenter}
-        onDragEnd={onDragEnd}
-        accessibility={{
-          screenReaderInstructions: {
-            draggable: "Mit der Leertaste nimmst du den Abschnitt auf, mit den Pfeiltasten verschiebst du ihn, mit der Leertaste legst du ihn ab. Escape bricht ab.",
-          },
-          announcements: {
-            onDragStart: ({ active }) => `${sectionLabel(position(active.id))} aufgenommen.`,
-            onDragOver: ({ active, over }) =>
-              over === null ? `${sectionLabel(position(active.id))} ist über keiner Stelle.` : `${sectionLabel(position(active.id))} ist jetzt an Stelle ${position(over.id)}.`,
-            onDragEnd: ({ active, over }) =>
-              over === null ? `${sectionLabel(position(active.id))} abgelegt.` : `${sectionLabel(position(active.id))} an Stelle ${position(over.id)} abgelegt.`,
-            onDragCancel: ({ active }) => `Verschieben abgebrochen. ${sectionLabel(position(active.id))} bleibt, wo er war.`,
-          },
-        }}
-      >
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={(event) => moveSection(controller, field.name, event)} accessibility={movesAloud(position)}>
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
           <ol className="ol-list">
             {sections.map((section, index) => (
@@ -110,9 +110,7 @@ function Row(props: {
       style={{ transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }}
     >
       <button className="handle" type="button" hidden={lang !== null} aria-label={`${label} verschieben`} {...sortable.attributes} {...sortable.listeners}>
-        <svg viewBox="0 0 10 16" aria-hidden="true">
-          <path d="M3 3h.01M7 3h.01M3 8h.01M7 8h.01M3 13h.01M7 13h.01" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
-        </svg>
+        <Grip />
       </button>
       <button
         className="ol-pick"
@@ -160,62 +158,83 @@ function Row(props: {
   )
 }
 
-/** The button that opens the Kit, limited to the Section types the sections Field allows. */
-function Kit(props: { readonly field: Dump.SectionsField; readonly kit: Dump.Kit; readonly onAdd: (name: string, type: Dump.SectionType) => void }) {
+export function Grip() {
+  return (
+    <svg viewBox="0 0 10 16" aria-hidden="true">
+      <path d="M3 3h.01M7 3h.01M3 8h.01M7 8h.01M3 13h.01M7 13h.01" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+interface KitProps {
+  readonly field: Dump.SectionsField
+  readonly kit: Dump.Kit
+  readonly onAdd: (name: string, type: Dump.SectionType) => void
+}
+
+/** The button that opens the Kit at the end of the rail. */
+function Kit(props: KitProps) {
   const [open, setOpen] = useState(false)
   const id = useId()
-  const menu = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
-  const types = props.field.allow.flatMap((name) => {
-    const type = props.kit[name]
-    return type === undefined ? [] : [{ name, type }]
-  })
-  useEffect(() => {
-    if (open) menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus()
-  }, [open])
-  const close = () => {
-    setOpen(false)
-    button.current?.focus()
-  }
   return (
     <div className="ol-kit">
       <button ref={button} className="btn-sm" type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         Abschnitt hinzufügen
       </button>
       {open && (
-        <div
-          ref={menu}
+        <KitMenu
           id={id}
-          className="ol-menu"
-          role="menu"
-          aria-label="Abschnitt hinzufügen"
-          onKeyDown={(event) => {
-            const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])]
-            const at = items.findIndex((item) => item === document.activeElement)
-            if (event.key === "Escape") close()
-            else if (event.key === "ArrowDown") items[(at + 1) % items.length]?.focus()
-            else if (event.key === "ArrowUp") items[(at - 1 + items.length) % items.length]?.focus()
-            else return
-            event.preventDefault()
+          label="Abschnitt hinzufügen"
+          field={props.field}
+          kit={props.kit}
+          onAdd={(name, type) => {
+            setOpen(false)
+            props.onAdd(name, type)
           }}
-        >
-          {types.map(({ name, type }) => (
-            <button
-              key={name}
-              className="ol-type"
-              type="button"
-              role="menuitem"
-              onClick={() => {
-                setOpen(false)
-                props.onAdd(name, type)
-              }}
-            >
-              {type.label}
-              {type.description !== undefined && <small>{type.description}</small>}
-            </button>
-          ))}
-        </div>
+          onClose={() => {
+            setOpen(false)
+            button.current?.focus()
+          }}
+        />
       )}
+    </div>
+  )
+}
+
+/** The Kit's Section types, limited to those the sections Field allows. */
+export function KitMenu(props: KitProps & { readonly id: string; readonly label: string; readonly onClose: () => void }) {
+  const menu = useRef<HTMLDivElement>(null)
+  const types = props.field.allow.flatMap((name) => {
+    const type = props.kit[name]
+    return type === undefined ? [] : [{ name, type }]
+  })
+  useEffect(() => {
+    menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus()
+  }, [])
+  return (
+    <div
+      ref={menu}
+      id={props.id}
+      className="ol-menu"
+      role="menu"
+      aria-label={props.label}
+      onKeyDown={(event) => {
+        const items = [...(menu.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])]
+        const at = items.findIndex((item) => item === document.activeElement)
+        if (event.key === "Escape") props.onClose()
+        else if (event.key === "ArrowDown") items[(at + 1) % items.length]?.focus()
+        else if (event.key === "ArrowUp") items[(at - 1 + items.length) % items.length]?.focus()
+        else return
+        event.preventDefault()
+      }}
+    >
+      {types.map(({ name, type }) => (
+        <button key={name} className="ol-type" type="button" role="menuitem" onClick={() => props.onAdd(name, type)}>
+          {type.label}
+          {type.description !== undefined && <small>{type.description}</small>}
+        </button>
+      ))}
     </div>
   )
 }
