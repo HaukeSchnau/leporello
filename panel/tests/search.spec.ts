@@ -59,14 +59,14 @@ for (const width of WIDTHS) {
       await page.goto(`${site.url}/termine/`)
 
       await type(page, "Sauerteig")
-      await expect(hits(page)).toHaveCount(4)
+      await expect(hits(page)).toHaveCount(3)
 
-      await type(page, " Kümm")
+      await type(page, " Butterk")
 
       await expect(hits(page)).toHaveCount(1)
       const hit = hits(page).first()
       await expect(hit.getByRole("link")).toHaveText("Backstube Möwe")
-      await expect(hit.locator("mark")).toContainText(["Kümmel"])
+      await expect(hit.locator("mark")).toContainText(["Butterkuchen"])
       await fitsTheWindow(page, width)
       await shoot(page, `prefix-${width}`)
     })

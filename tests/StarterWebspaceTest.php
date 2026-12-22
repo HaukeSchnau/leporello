@@ -35,10 +35,10 @@ final class StarterWebspaceTest extends TestCase
         self::assertStringNotContainsString('<section', $kit['body']);
     }
 
-    /** The clock is fixed before the samples' dates pass, so every dated sample entry shows. */
+    /** Every sample shows at its own `$now`, so its dated entries still show long after their dates passed. */
     public function testTheKitPreviewShowsEverySectionTypeInEveryVariantAndToneFromItsSampleContent(): void
     {
-        $this->restartServer(['LEPORELLO_TEST_NOW' => '2026-12-21T10:00:00Z']);
+        $this->restartServer(['LEPORELLO_TEST_NOW' => '2035-06-01T10:00:00Z']);
         $kit = $this->get('/panel/kit/', ['Cookie' => $this->logIn()]);
 
         self::assertSame(200, $kit['status'], $kit['body']);
@@ -50,7 +50,7 @@ final class StarterWebspaceTest extends TestCase
         $sections = $this->sections($kit['body']);
         $expected = [];
         foreach ([
-            'hero' => ['geteilt', 'gross', 'schlicht'], 'oeffnungszeiten' => ['tabelle', 'kompakt'], 'aktuelles' => ['karten', 'liste'],
+            'hero' => ['geteilt', 'gross', 'schlicht'], 'oeffnungszeiten' => ['tabelle', 'kompakt'], 'aktuelles' => ['karten', 'liste'], 'termine' => ['liste', 'karten'],
             'karte' => ['liste', 'kacheln'], 'kontakt' => ['spalten', 'schlicht'], 'zitat' => ['gross', 'seitlich'], 'bildreihe' => ['drei', 'gross'],
             'text' => ['normal', 'zentriert'], 'bild' => ['breit', 'schmal'], 'faq' => ['liste', 'spalten'],
         ] as $type => $variants) {
@@ -71,7 +71,8 @@ final class StarterWebspaceTest extends TestCase
         $shows = [
             'hero' => [htmlspecialchars($text($sample('hero'), 'titel'))],
             'oeffnungszeiten' => [htmlspecialchars($first($sample('oeffnungszeiten'), 'zeiten', 'tage')), '>24.–26. Dezember 2026</span>'],
-            'aktuelles' => [htmlspecialchars($first($sample('aktuelles'), 'eintraege', 'titel')), '>16. November – 23. Dezember 2026</p>'],
+            'aktuelles' => ['<a href="#">Neu: Möwenkruste</a>', '>16. November 2026</time>'],
+            'termine' => ['<a href="#">Brotbackkurs für Einsteiger</a>', '>20. Februar 2027, 10:00 Uhr</time>', 'ausgebucht'],
             'karte' => [htmlspecialchars($first($sample('karte'), 'sorten', 'name')), '4,80 €'],
             'kontakt' => [htmlspecialchars($text($sample('kontakt'), 'adresse'))],
             'zitat' => [htmlspecialchars($text($sample('zitat'), 'text'))],
@@ -88,6 +89,7 @@ final class StarterWebspaceTest extends TestCase
         }
         self::assertSame(count($fragen), substr_count($sections['faq liste hell'], '<details class="faq-frage">'));
         self::assertSame(count($bilder), substr_count($sections['bildreihe drei hell'], '<picture>'));
+        self::assertStringContainsString('<p class="kit-label">Termine · Liste · Hell · Stand 21. Dezember 2026, 10:00 Uhr</p>', $kit['body']);
         self::assertStringContainsString('<picture>', $sections['hero geteilt hell'], 'The hero shows its photo beside the text.');
         self::assertStringNotContainsString('<picture>', $sections['hero schlicht hell'], 'Nur Text shows no photo.');
     }
@@ -122,7 +124,7 @@ final class StarterWebspaceTest extends TestCase
         self::assertSame(200, $kit['status'], $kit['body']);
         self::assertStringContainsString('<section class="hero" data-variant="', $home['body']);
         self::assertStringContainsString('<h1 data-field="title">Brotbackkurs für Einsteiger</h1>', $termin['body']);
-        self::assertMatchesRegularExpression('~<nav><a href="/">[^<]+</a><a href="/termine/">Termine</a></nav>~', $home['body'], 'The menu lists the top-level Pages.');
+        self::assertMatchesRegularExpression('~<nav><a href="/">[^<]+</a><a href="/aktuelles/">Aktuelles</a><a href="/termine/">Termine</a></nav>~', $home['body'], 'The menu lists the top-level Pages.');
         self::assertSame(200, $this->get('/termine/')['status']);
 
         $loaded = [];
@@ -144,8 +146,8 @@ final class StarterWebspaceTest extends TestCase
         }
 
         foreach ($loaded as [$from, $url]) {
-            if (preg_match('~\A(?:tel|mailto):~', $url) === 1) {
-                // Calls and mails open an app; the browser loads nothing.
+            if (preg_match('~\A(?:tel:|mailto:|#)~', $url) === 1) {
+                // Calls and mails open an app, and a fragment stays on the page; the browser loads nothing.
                 continue;
             }
             if (preg_match('~\A(?:[a-z][a-z0-9+.-]*:)?//([^/:?#]+)~i', $url, $host) === 1) {

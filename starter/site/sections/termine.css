@@ -1,0 +1,70 @@
+/* Termine. Variants: liste, karten. */
+.termine {
+	container-type: inline-size;
+}
+
+.termine .termine-inner {
+	display: grid;
+	gap: var(--space-5);
+	max-width: var(--content-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter);
+}
+
+.termine .termine-titel {
+	font-size: var(--text-h2);
+}
+
+.termine .termine-liste {
+	display: grid;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.termine .termine-eintrag {
+	display: grid;
+	align-content: start;
+	gap: var(--space-2);
+}
+
+.termine .termine-eintrag h3 {
+	font-size: var(--text-lg);
+}
+
+.termine .termine-wann {
+	color: var(--accent);
+	font-size: var(--text-sm);
+	font-weight: 600;
+}
+
+.termine .termine-eintrag a {
+	text-decoration-color: var(--accent);
+}
+
+.termine .termine-leer,
+.termine .termine-voll {
+	color: var(--muted);
+}
+
+/* karten: each entry on its own card, side by side once there is room */
+.termine[data-variant="karten"] .termine-liste {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+	gap: var(--space-5);
+}
+
+.termine[data-variant="karten"] .termine-eintrag {
+	padding: var(--space-5);
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+}
+
+/* liste: a ruled list in the text column */
+.termine[data-variant="liste"] .termine-inner {
+	max-width: var(--text-max);
+}
+
+.termine[data-variant="liste"] .termine-eintrag {
+	padding: var(--space-5) 0;
+	border-top: 1px solid var(--line);
+}

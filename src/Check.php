@@ -11,6 +11,7 @@ use Leporello\Media\Library;
 use Leporello\Media\Uses;
 use Leporello\Render\Kit;
 use Leporello\Render\Renderer;
+use Leporello\Render\Sample;
 use Leporello\Render\SectionError;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
@@ -67,15 +68,21 @@ final readonly class Check
         $library = Library::of($site);
         foreach ($schema->sectionTypes() as $type) {
             $file = "site/sections/$type->name.sample.json";
-            $sample = Kit::sample($site->code, $type->name);
+            $sample = Sample::of($site->code, $type->name);
             if (is_string($sample)) {
                 $problems[] = ['file' => $file, 'message' => $sample];
                 continue;
             }
-            foreach ($type->sampleProblems($sample, $schema) as $problem) {
+            foreach ($sample->problems($type, $schema) as $problem) {
                 $problems[] = ['file' => $file] + $problem;
             }
-            foreach (Uses::inFields($sample) as [$media, $field]) {
+            $references = Uses::inFields($sample->fields);
+            foreach ($sample->pages as $page) {
+                foreach (Uses::inFields((object) $page->fields()) as [$media, $field]) {
+                    $references[] = [$media, "\$pages/$page->id/$field"];
+                }
+            }
+            foreach ($references as [$media, $field]) {
                 if (!$library->holds($media)) {
                     $problems[] = ['file' => $file, 'field' => $field, 'message' => "references $media, which is not in the media library"];
                 }

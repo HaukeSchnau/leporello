@@ -1,0 +1,13 @@
+{
+    "format": 1,
+    "id": "pg_01MAEM9P0731Y5JQ29J7GNV9D4",
+    "template": "neuigkeit",
+    "status": "listed",
+    "fields": {
+        "title": "Neu: Möwenkruste",
+        "datum": "2026-12-01",
+        "bis": null,
+        "kurztext": "Ein Roggenmischbrot mit Kümmel und einer extra dunklen Kruste.",
+        "inhalt": null
+    }
+}

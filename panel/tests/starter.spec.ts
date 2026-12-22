@@ -8,7 +8,7 @@ import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
 test.use({ fixture: "starter" })
 
 const WIDTHS = [1440, 390] as const
-const PAGES = { home: "/", termine: "/termine/", termin: "/termine/brotbackkurs/", kit: "/panel/kit/" } as const
+const PAGES = { home: "/", termine: "/termine/", termin: "/termine/brotbackkurs/", aktuelles: "/aktuelles/", neuigkeit: "/aktuelles/moewenkruste/", kit: "/panel/kit/" } as const
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)

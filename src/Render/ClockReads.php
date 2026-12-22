@@ -34,7 +34,7 @@ final class ClockReads
             }
             $path = substr($file->getPathname(), strlen($site) + 1);
             foreach (self::reads((string) file_get_contents($file->getPathname())) as [$line, $read]) {
-                $problems[] = ['path' => $path, 'line' => $line, 'message' => "$read reads the clock. Use the date helpers: \$dates->now()."];
+                $problems[] = ['path' => $path, 'line' => $line, 'message' => "$read reads the clock. Use the date helpers, such as \$dates->hasPassed() and \$dates->year()."];
             }
         }
         usort($problems, static fn (array $a, array $b): int => [$a['path'], $a['line']] <=> [$b['path'], $b['line']]);

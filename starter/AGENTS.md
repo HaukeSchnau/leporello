@@ -19,11 +19,11 @@ Both must pass with every list empty before you hand the work back. `stale` list
 |---|---|
 | `site/schema.php` | The Schema: languages, Tones, the Kit of Section types, Templates |
 | `site/config.php` | Hosts (the first is the canonical origin), time zone, SMTP |
-| `site/layout.php` | The HTML around every Page. It gets `$page`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
-| `site/templates/<template>.php` | One per Template. It sees `$page`, `$dates` and `$menu` |
-| `site/sections/<type>.php` | One per Section type. It sees `$section` and `$dates`. Leporello writes the `<section>` around it |
+| `site/layout.php` | The HTML around every Page. It gets `$page`, `$pages`, `$dates`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
+| `site/templates/<template>.php` | One per Template. It sees `$page`, `$pages`, `$dates` and `$menu` |
+| `site/sections/<type>.php` | One per Section type. It sees `$section`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
 | `site/sections/<type>.css` | The Section type's styles |
-| `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview |
+| `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview, with the moment and the Pages it shows |
 | `site/theme.css` | Type, spacing and shape for the whole Site. No colours |
 | `assets/fonts/` | The self-hosted fonts and their licences |
 | `content/`, `media/` | Pages, the Change log and the media library |
@@ -35,7 +35,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
 - **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library.
-- **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended.
+- **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
 - **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add images with `vendor/bin/leporello media:import <file>`.
 
 ## Adding a Section type
@@ -43,6 +43,21 @@ Both must pass with every list empty before you hand the work back. `stale` list
 1. Declare it in `site/schema.php` with `SectionType::make()`, its Variants, its Tones and its Fields, and allow it in a sections Field.
 2. Write `site/sections/<type>.php`, `site/sections/<type>.css` with a rule for each Variant, and `site/sections/<type>.sample.json` with a value for each Field. Missing values are `null`, and list items need an `it_` ID.
 3. Run `check`, then `build`.
+
+## News, events and other lists of Pages
+
+Events are Pages of the Template `termin` and news are Pages of `neuigkeit`, so clients create, schedule and translate them like any other Page. The Sections `termine` and `aktuelles` list them:
+
+```php
+$termine = array_filter($pages->of(\Site\TerminPage::class), static fn ($termin): bool => !$dates->dayHasPassed($termin->start));
+usort($termine, static fn ($a, $b): int => $a->start->raw() <=> $b->start->raw());
+```
+
+- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in path order. Drafts and unlisted Pages stay out. Sort and filter in the template.
+- Each entry is that Page, typed as in its own template, and `$termin->url()` links to it.
+- A date Field prints in the Page's language. `raw()` is the stored value, for `<time datetime>` and for sorting.
+- Leporello renders the list again when one of the Pages changes and when a date it compared passes. You don't clear any cache.
+- Leave `data-field` off a listed Page's values: it names Fields of the Page being shown.
 
 ## A custom Field type
 
@@ -52,11 +67,16 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - `validate()`: what the shape can't say, such as an end before the start. It returns a list of messages.
 - `render()`: the plain text a value prints as, in the Page's language. Leporello escapes it.
 
-A template prints the value with `<?= $eintrag->zeitraum ?>` and reads its parts as `$eintrag->zeitraum->von`, typed from the shape. Declare a new type with `FieldType::make()` in `fieldTypes()`, and use it with `Custom::make()->of('<type>')`.
+A template prints the value with `<?= $sonder->zeitraum ?>` and reads its parts as `$sonder->zeitraum->von`, typed from the shape. Declare a new type with `FieldType::make()` in `fieldTypes()`, and use it with `Custom::make()->of('<type>')`.
 
 ## The Kit preview
 
-`/panel/kit/` shows every Section type in every Variant and Tone it accepts, filled from its sample. It needs a panel login and is never indexed. Take screenshots of it at 390 and 1440 px wide to review a design change.
+`/panel/kit/` shows every Section type in every Variant and Tone it accepts, filled from its sample. It needs a panel login and is never indexed. The preview never shows the Site's own Pages or today's date, so it doesn't go stale. A sample names both itself, beside its Fields, and `check` asks for them when a template reads them:
+
+- `"$now": "2026-12-21T10:00"` is the moment the Section shows at. A Section type that reads `$dates` needs it.
+- `"$pages": [ … ]` holds the Pages `$pages` lists, each as a whole `page.json`.
+
+Take screenshots of it at 390 and 1440 px wide to review a design change.
 
 ## Starting a client Site from this starter
 

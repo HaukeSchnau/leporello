@@ -127,24 +127,23 @@ final class StarterSiteTest extends TestCase
     {
         $home = self::decode($this->read('content/home/page.json'));
         $oeffnungszeiten = $this->section($home, 'oeffnungszeiten');
-        $aktuelles = $this->section($home, 'aktuelles');
-        $weihnachten = $this->item($home, $oeffnungszeiten, 'sonderzeiten', 0);
-        $stollen = $this->item($home, $aktuelles, 'eintraege', 0);
-        $kurs = $this->item($home, $aktuelles, 'eintraege', 1);
-        $this->setItemField($home, $oeffnungszeiten, 'sonderzeiten', 0, 'zeitraum', ['von' => '2026-12-26', 'bis' => '2026-12-24']);
-        $this->setItemField($home, $aktuelles, 'eintraege', 0, 'zeitraum', ['von' => '2027-02-30', 'bis' => '2027-03-01']);
-        $this->setItemField($home, $aktuelles, 'eintraege', 1, 'zeitraum', ['von' => '20.2.2027', 'bis' => '2027-02-21']);
+        $values = [
+            ['von' => '2026-12-26', 'bis' => '2026-12-24', 'message' => 'ends before it starts'],
+            ['von' => '2027-02-30', 'bis' => '2027-03-01', 'message' => 'von: 2027-02-30 is not a day of the calendar'],
+            ['von' => '20.2.2027', 'bis' => '2027-02-21', 'message' => 'von: must match ^\\d{4}-\\d{2}-\\d{2}$, got "20.2.2027"'],
+        ];
+        $expected = [];
+        foreach ($values as $i => ['von' => $von, 'bis' => $bis, 'message' => $message]) {
+            $item = $this->item($home, $oeffnungszeiten, 'sonderzeiten', $i);
+            $this->setItemField($home, $oeffnungszeiten, 'sonderzeiten', $i, 'zeitraum', ['von' => $von, 'bis' => $bis]);
+            $expected[] = ['file' => 'content/home/page.json', 'page' => self::HOME, 'field' => "inhalt/$oeffnungszeiten/sonderzeiten/$item/zeitraum", 'message' => $message];
+        }
         file_put_contents("$this->site/content/home/page.json", json_encode($home, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
 
         [$exitCode, $stdout] = $this->leporello(['check']);
 
         self::assertSame(1, $exitCode, $stdout);
-        $at = static fn (string $section, string $list, string $item, string $message) => ['file' => 'content/home/page.json', 'page' => self::HOME, 'field' => "inhalt/$section/$list/$item/zeitraum", 'message' => $message];
-        self::assertSame([
-            $at($aktuelles, 'eintraege', $stollen, 'von: 2027-02-30 is not a day of the calendar'),
-            $at($aktuelles, 'eintraege', $kurs, 'von: must match ^\\d{4}-\\d{2}-\\d{2}$, got "20.2.2027"'),
-            $at($oeffnungszeiten, 'sonderzeiten', $weihnachten, 'ends before it starts'),
-        ], self::decode($stdout)['content']);
+        self::assertSame($expected, self::decode($stdout)['content']);
     }
 
     /** The Site's zone is Europe/Berlin: 22:59 UTC on 26 December is 23:59 there, the last minute of Weihnachten. */
@@ -161,9 +160,10 @@ final class StarterSiteTest extends TestCase
         self::assertStringContainsString("<span data-field=\"$field\">24.–26. Dezember 2026</span>", $html);
         self::assertStringContainsString('>31. Dezember 2026</span>', $html, 'A single day prints once.');
         self::assertStringContainsString('>1.–14. Februar 2027</span>', $html);
-        self::assertStringContainsString('>1. Dezember 2026 – 31. Januar 2027</p>', $html, 'A range across years names both.');
         self::assertSame('2026-12-26T23:00:00Z', self::decode($this->read('public/.export.json'))['wakeUp'], 'The end of Weihnachten is the next wake-up.');
 
+        $this->setItemField($home, $this->section($home, 'oeffnungszeiten'), 'sonderzeiten', 2, 'zeitraum', ['von' => '2026-12-30', 'bis' => '2027-01-06']);
+        file_put_contents("$this->site/content/home/page.json", json_encode($home, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");
         [$exitCode, $stdout] = $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => '2026-12-26T23:00:00Z']);
 
         self::assertSame(0, $exitCode, $stdout);
@@ -171,6 +171,7 @@ final class StarterSiteTest extends TestCase
         self::assertStringNotContainsString($field, $html);
         self::assertStringNotContainsString('Weihnachten', $html);
         self::assertStringContainsString('>Silvester</strong>', $html);
+        self::assertStringContainsString('>30. Dezember 2026 – 6. Januar 2027</span>', $html, 'A range across years names both.');
     }
 
     public function testCheckFlagsASampleThatNamesAMediaFileMissingFromTheLibrary(): void

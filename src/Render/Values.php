@@ -30,6 +30,7 @@ final readonly class Values
         private Page $page,
         private ?string $translation,
         private Dates $dates,
+        private Listing $pages,
         /** Whether each Section's `<section>` names its path in `data-section`, as the panel's preview needs. */
         private bool $tagged = false,
         private Forms $forms = new Forms(),
@@ -39,6 +40,24 @@ final readonly class Values
     public function page(): string
     {
         return $this->page->id;
+    }
+
+    /**
+     * What a template reads the Page through: an instance of its Template's typed class.
+     *
+     * @param array<string, string> $urls the Page's URL in each language it exists in
+     * @param string $origin what makes those URLs absolute, for hreflang
+     */
+    public function view(array $urls, string $origin): PageView
+    {
+        return new (TemplateClasses::page($this->page->template))(
+            $this,
+            (object) $this->page->fields(),
+            self::fields($this->entry('templates', $this->page->template) ?? []),
+            $this->language(),
+            $urls[$this->language()] ?? null,
+            new Hreflang(array_map(static fn (string $url) => $origin . $url, $urls)),
+        );
     }
 
     /**
@@ -53,12 +72,13 @@ final readonly class Values
     {
         $translation = $this->translation === null ? null : $this->page->translation($this->translation, $path);
         $value = $translation instanceof \stdClass && property_exists($translation, 'value') ? $translation->value : $stored;
-        $type = $field['type'] ?? null;
+        $type = is_string($field['type'] ?? null) ? $field['type'] : '';
         $name = is_string($field['name'] ?? null) ? $field['name'] : '';
         $id = $this->page->id;
 
         return match (true) {
             in_array($type, ['text', 'tel', 'email', 'time'], true) && ($value === null || is_string($value)) => new Text($id, $path, $value),
+            $type === 'date' && ($value === null || (is_string($value) && preg_match(Date::STORED, $value) === 1)) => new Date($id, $path, $value, $this->language()),
             $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($id, $path, $value, $this),
             $type === 'link' && ($value === null || is_string($value)) => new Url($id, $path, $this->links->href($value)),
             $type === 'image' && ($value === null || is_string($value)) => is_string($value)
@@ -69,9 +89,7 @@ final readonly class Values
             $type === 'select' && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
             $type === 'list' && ($value === null || is_array($value)) => $this->items(TemplateClasses::item($owner, $name), $path, $value ?? [], self::fields($field)),
             $type === 'sections' && ($value === null || is_array($value)) => $this->sections($path, $value ?? [], self::strings($field['allow'] ?? [])),
-            is_string($type) && $this->schema->hasFieldType($type) => $this->custom($type, $path, $value),
-            !in_array($type, ['text', 'tel', 'email', 'time', 'richtext', 'link', 'image', 'number', 'toggle', 'select', 'list', 'sections'], true)
-                => throw new \LogicException('Rendering ' . (is_string($type) ? $type : get_debug_type($type)) . " Fields is not built yet ($path)."),
+            $this->schema->hasFieldType($type) => $this->custom($type, $path, $value),
             default => throw new ContentError("$id $path: a $type Field cannot hold " . get_debug_type($value) . '.'),
         };
     }
@@ -84,9 +102,15 @@ final readonly class Values
         if ($problems !== []) {
             throw new ContentError("{$this->page->id} $path: " . implode('; ', $problems) . '.');
         }
-        $lang = $this->translation ?? $this->schema->sourceLanguage();
+        $lang = $this->language();
 
         return new (TemplateClasses::custom($type))($this->page->id, $path, $value, static fn (): string => $fieldType->text($value, $lang));
+    }
+
+    /** The language being rendered. */
+    private function language(): string
+    {
+        return $this->translation ?? $this->schema->sourceLanguage();
     }
 
     /** @param class-string<\BackedEnum> $enum */
@@ -111,7 +135,7 @@ final readonly class Values
             if (!is_file($file)) {
                 throw new ContentError("The Section type $type has no site/sections/$type.php.");
             }
-            $html = Renderer::include($file, ['section' => $section, 'dates' => $this->dates]);
+            $html = Renderer::include($file, ['section' => $section, 'dates' => $this->dates, 'pages' => $this->pages]);
         } catch (\Throwable $e) {
             throw new SectionError($path, $e);
         }
@@ -220,7 +244,7 @@ final readonly class Values
     }
 
     /**
-     * A Section type's or an Embed's entry in the dump.
+     * A Template's, a Section type's or an Embed's entry in the dump.
      *
      * @return array<mixed>|null
      */

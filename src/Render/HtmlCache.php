@@ -30,6 +30,8 @@ use Leporello\TestHooks;
  *     the URL links to it take there
  *   - a Page at the top of the URL tree is in the menu on every Page
  *   - a media file's URL changes with its version, and any Page may show it or its Fields
+ * - `cache/.lists` maps each cached path to the Templates whose Pages it lists (see Listing). refresh()
+ *   re-renders the paths that list a touched Page's Template along with the Page, and leaves the rest.
  * - `cache/.release` names the release that rendered it. A Deploy brings new templates and a new
  *   layout, so the first PHP request on another release clears the whole cache.
  *
@@ -126,7 +128,12 @@ final readonly class HtmlCache
             if ($clearAll) {
                 $this->clear($this->folder);
             }
-            $this->rerender($pages, array_keys($touched));
+            // After a clear, nothing cached is left that lists anything.
+            $lists = $clearAll ? [] : $this->listing($pages, array_keys($touched));
+            $rerendered = $this->rerender($pages, array_keys($touched));
+            foreach (array_diff($lists, $rerendered) as $path) {
+                $this->rerenderPath($path);
+            }
         }
         if ($rendered !== $head) {
             $this->files->replace("$this->folder/.seq", "$head\n");
@@ -179,7 +186,7 @@ final readonly class HtmlCache
     public function store(string $path, Rendered $rendered, ?int $boundary): void
     {
         if (!$rendered->hasForm) {
-            $this->storeHtml($path, $rendered->html, $boundary);
+            $this->storeHtml($path, $rendered, $boundary);
         }
         $this->writeWakeUp(TestHooks::time());
     }
@@ -212,9 +219,31 @@ final readonly class HtmlCache
         }
     }
 
-    /** @param list<string> $ids Page IDs */
-    private function rerender(Pages $pages, array $ids): void
+    /**
+     * The cached paths that list a Template one of these Pages has.
+     *
+     * @param list<string> $ids Page IDs
+     * @return list<string>
+     */
+    private function listing(Pages $pages, array $ids): array
     {
+        $templates = [];
+        foreach ($ids as $id) {
+            if ($pages->pathOf($id) !== null) {
+                $templates[] = $pages->get($id)->template;
+            }
+        }
+
+        return array_keys(array_filter($this->lists(), static fn (array $listed): bool => array_intersect($listed, $templates) !== []));
+    }
+
+    /**
+     * @param list<string> $ids Page IDs
+     * @return list<string> the paths it rendered
+     */
+    private function rerender(Pages $pages, array $ids): array
+    {
+        $rerendered = [];
         foreach ($ids as $id) {
             $tree = $pages->pathOf($id);
             if ($tree === null) {
@@ -223,8 +252,11 @@ final readonly class HtmlCache
             $this->forget($tree);
             foreach (UrlTree::of($this->site)->urls($tree) as $url) {
                 $this->rerenderPath($url);
+                $rerendered[] = $url;
             }
         }
+
+        return $rerendered;
     }
 
     /** Re-renders the cached Pages whose boundary has come, and forgets boundaries of paths no longer cached. */
@@ -259,11 +291,11 @@ final readonly class HtmlCache
             return;
         }
         if ($rendered !== null && !$rendered->hasForm) {
-            $this->storeHtml($path, $rendered->html, $dates->nextBoundary());
+            $this->storeHtml($path, $rendered, $dates->nextBoundary());
         }
     }
 
-    private function storeHtml(string $path, string $html, ?int $boundary): void
+    private function storeHtml(string $path, Rendered $rendered, ?int $boundary): void
     {
         if (preg_match(self::CANONICAL, $path) !== 1) {
             throw new \LogicException("$path is not a canonical path.");
@@ -278,7 +310,13 @@ final readonly class HtmlCache
             }
             $this->writeBoundaries($boundaries);
         }
-        $this->files->replace("$this->folder{$path}index.html", $html);
+        $lists = $this->lists();
+        if (($lists[$path] ?? []) !== $rendered->lists) {
+            $lists[$path] = $rendered->lists;
+            $this->files->replace("$this->folder/.lists", json_encode((object) array_filter($lists), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
+        }
+        // Last, so a crash never leaves a cached page whose boundary or lists nothing knows.
+        $this->files->replace("$this->folder{$path}index.html", $rendered->html);
     }
 
     /**
@@ -329,6 +367,20 @@ final readonly class HtmlCache
         }
 
         return $boundaries;
+    }
+
+    /** @return array<string, list<string>> the Templates each cached path lists; a path no longer cached may still be here */
+    private function lists(): array
+    {
+        $decoded = json_decode((string) @file_get_contents("$this->folder/.lists"), true);
+        $lists = [];
+        foreach (is_array($decoded) ? $decoded : [] as $path => $templates) {
+            if (is_string($path) && is_array($templates)) {
+                $lists[$path] = array_values(array_filter($templates, is_string(...)));
+            }
+        }
+
+        return $lists;
     }
 
     /** @param array<string, int> $boundaries */

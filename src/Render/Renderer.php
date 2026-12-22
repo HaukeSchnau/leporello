@@ -41,9 +41,8 @@ final readonly class Renderer
 
         $schema = $this->site->schema();
         $forms = new Forms($this->tree === null && $this->site->webspace !== null ? Inbox::of($this->site) : null, $outcome);
-        $html = $this->page($tree, $schema, self::dump($schema), $page, $lang, $urls, $dates ?? $this->dates(), forms: $forms);
 
-        return new Rendered($html, $forms->takesPosts());
+        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $urls, $dates ?? $this->dates(), forms: $forms);
     }
 
     /**
@@ -55,7 +54,7 @@ final readonly class Renderer
         $tree = $this->tree();
         $schema = $this->site->schema();
 
-        return $this->page($tree, $schema, self::dump($schema), $page, $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), tagged: true);
+        return $this->page($tree, $schema, self::dump($schema), $page, $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), tagged: true)->html;
     }
 
     /**
@@ -91,7 +90,7 @@ final readonly class Renderer
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      * @param array<string, string> $urls the Page's URL in each language it exists in
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, bool $tagged = false, Forms $forms = new Forms()): string
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, bool $tagged = false, Forms $forms = new Forms()): Rendered
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -100,7 +99,10 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $values = new Values(new Links($tree, $lang, $this->library ?? Library::of($this->site)), $dump, $schema, $this->site->code, $page, $translation, $dates, $tagged, $forms);
+        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site));
+        $values = fn (Page $page, Listing $pages, bool $tagged = false): Values
+            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $tagged, $forms);
+        $pages = new Listing(array_map(strval(...), array_keys($templates)), array_values($tree->pages()), $lang, $tree->origin, $values);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);
@@ -108,24 +110,20 @@ final readonly class Renderer
         }
 
         TemplateClasses::load($this->site->code);
-        $entry = $templates[$page->template] ?? null;
         $variables = [
-            'page' => new (TemplateClasses::page($page->template))(
-                $values,
-                (object) $page->fields(),
-                Values::fields(is_array($entry) ? $entry : []),
-                $lang,
-                new Hreflang(array_map(static fn (string $url) => $tree->origin . $url, $urls)),
-            ),
+            'page' => $values($page, $pages, $tagged)->view($urls, $tree->origin),
+            'pages' => $pages,
             'dates' => $dates,
             'menu' => $menu,
         ];
 
-        return self::include($layout, $variables + [
+        $html = self::include($layout, $variables + [
             'body' => self::include($template, $variables),
             'stylesheet' => self::stylesheet($this->site),
             'search' => self::built($this->site, 'search.html'),
         ]);
+
+        return new Rendered($html, $forms->takesPosts(), $pages->templates());
     }
 
     /** The `<link>` to the hashed bundle that `leporello build` writes; a Site without a design build has none. */
@@ -155,10 +153,16 @@ final readonly class Renderer
         return $this->tree ?? UrlTree::of($this->site);
     }
 
-    /** Fresh date helpers at the current instant, for one render. */
-    public function dates(): Dates
+    /**
+     * Fresh date helpers for one render, at the current instant.
+     *
+     * @param ?string $moment the moment to render at instead, on the Site's wall clock: a Kit sample's
+     */
+    public function dates(?string $moment = null): Dates
     {
-        return new Dates(new \DateTimeImmutable('@' . TestHooks::time()), $this->site->config()->zone);
+        $zone = $this->site->config()->zone;
+
+        return new Dates($moment === null ? new \DateTimeImmutable('@' . TestHooks::time()) : new \DateTimeImmutable($moment, $zone), $zone);
     }
 
     /**

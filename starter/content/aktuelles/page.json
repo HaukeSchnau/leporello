@@ -1,0 +1,22 @@
+{
+    "format": 1,
+    "id": "pg_01MAEM9P07JX6ST0DNP5439SHF",
+    "template": "seite",
+    "status": "listed",
+    "fields": {
+        "title": "Aktuelles",
+        "inhalt": [
+            {
+                "id": "se_01MAEM9P07NJ532MPG2404377M",
+                "type": "aktuelles",
+                "variant": "liste",
+                "tone": "hell",
+                "fields": {
+                    "titel": null,
+                    "anzahl": null,
+                    "leer": "Gerade gibt es nichts Neues. Schau bald wieder vorbei."
+                }
+            }
+        ]
+    }
+}
