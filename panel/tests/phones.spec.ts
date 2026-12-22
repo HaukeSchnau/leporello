@@ -248,6 +248,43 @@ test.describe("on a phone", () => {
     await expect.poll(() => framed(page)).toEqual([2])
   })
 
+  test("a small text on the page has 16 px while it takes the focus, so iOS does not zoom in, and its own size before and after", async ({ page, site }) => {
+    const file = "releases/test/site/layout.php"
+    await site.write(file, (await site.read(file)).replace("<?= $stylesheet ?>", "<?= $stylesheet ?><style>[data-section] :is(h2, p, div) { font-size: 12px }</style>"))
+    await open(page, site)
+    // Chromium and Playwright's WebKit never zoom, so this reads what iOS decides by: the size once the task that focused the text is over.
+    // The listener is the panel's, since a frame without scripts calls none of its own.
+    await page.locator("iframe").evaluate((frame: HTMLIFrameElement) => {
+      frame.contentDocument?.addEventListener("focusin", (event) => {
+        queueMicrotask(() => {
+          const size = frame.contentWindow?.getComputedStyle(event.target as Element).fontSize ?? ""
+          frame.dataset["sizes"] = `${frame.dataset["sizes"] ?? ""} ${size}`.trim()
+        })
+      })
+    })
+    const sizes = async () => (await page.locator("iframe").getAttribute("data-sizes"))?.split(" ") ?? []
+
+    await shows(page, `${HERO}/titel`).tap()
+    await expect(edited(page)).toBeFocused()
+    expect(await sizes()).toEqual(["16px"])
+    await expect(edited(page)).toHaveCSS("font-size", "12px")
+
+    await canvas(page).getByText("Sauerteig").tap()
+    await expect(page.getByRole("toolbar", { name: "Text formatieren" }).first()).toBeVisible()
+    await expect(edited(page)).toBeFocused()
+    expect(await sizes()).toEqual(["16px", "16px"])
+    await expect(edited(page).getByText("Montags")).toHaveCSS("font-size", "12px")
+  })
+
+  test("the login's inputs have 16 px too", async ({ page, site }) => {
+    await page.goto(`${site.url}/panel/`)
+    for (const label of ["E-Mail-Adresse", "Passwort"]) await expect(page.getByLabel(label)).toHaveCSS("font-size", "16px")
+    await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
+    await page.getByLabel("Passwort").fill(PASSWORD)
+    await page.getByRole("button", { name: "Anmelden" }).tap()
+    await expect(page.getByLabel("Code aus der Authenticator-App")).toHaveCSS("font-size", "16px")
+  })
+
   test("a Page without Sections has no minimap", async ({ page, site }) => {
     await open(page, site, KURS)
     await expect(card(page)).toBeVisible()

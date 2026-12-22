@@ -81,6 +81,19 @@ export const dress = (page: Document) => {
   ownStyle(page, "marks").textContent = MARKS
 }
 
+/**
+ * Gives the element being edited the focus. iOS zooms the whole panel in when a text under 16 px takes
+ * the focus, and reads the size only after the task that focused it. So a smaller text has 16 px until
+ * the next frame, which paints it in its own size again.
+ */
+export const focus = (host: HTMLElement) => {
+  const [size, priority] = [host.style.getPropertyValue("font-size"), host.style.getPropertyPriority("font-size")]
+  const small = Number.parseFloat(host.ownerDocument.defaultView?.getComputedStyle(host).fontSize ?? "16") < 16
+  if (small) host.style.setProperty("font-size", "16px", "important")
+  host.focus({ preventScroll: true })
+  if (small) requestAnimationFrame(() => host.style.setProperty("font-size", size, priority))
+}
+
 /** Keeps room free below a Section for the card, or below none. */
 export const keepRoom = (page: Document, room: { readonly section: string; readonly height: number } | null) => {
   ownStyle(page, "room").textContent = room === null ? "" : `[${SECTION}="${CSS.escape(room.section)}"] { margin-bottom: ${room.height}px !important; }`
