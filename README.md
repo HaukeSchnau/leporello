@@ -55,6 +55,19 @@ The host needs an SFTP account and nothing else. CI needs PHP, Composer, git and
 | `LEPORELLO_ADMIN_PASSWORD_FILE` | the first admin's password, for the first deploy |
 | `LEPORELLO_SMTP_PASSWORD_FILE` | the password of the mailbox `site/config.php` names, for the first deploy |
 
+## Versions and support
+
+Leporello follows strict [SemVer](https://semver.org):
+
+- **Patch releases** only fix bugs.
+- **Minor releases** add features. They may ship content migrations, but only automatic and reversible ones.
+- **Major releases** are the only ones that raise the PHP floor or ship a migration that can't be reversed.
+- **Deprecations** are announced in a minor release, with a notice in the panel and in `leporello check`, and removed in the next major.
+
+The newest minor release of the current major gets every fix. The previous major gets security fixes for 12 months after the next major ships.
+
+A release is a commit to `main` that raises `Cli::VERSION` in `src/Cli.php`. Once every check passed, CI builds the panel and pushes the tag `v<version>`, whose commit adds `panel/dist/` and `release.json` to the source commit. `release.json` names the source commit and holds the SHA-256 of the lockfiles and of each bundle file. Only the tag holds that commit, so `main` never holds the bundle. The forge mirrors the tag to GitHub, and Packagist follows. The package Composer installs leaves out the sources, tests and build config (`.gitattributes`).
+
 ## Licence
 
 [FSL-1.1-ALv2](LICENSE), the Functional Source License with Apache 2.0 as the future licence. You may use, change and redistribute Leporello for any purpose other than a competing product or service. Each release becomes available under the Apache License 2.0 two years after it is published.
