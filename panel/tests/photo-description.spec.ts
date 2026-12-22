@@ -176,3 +176,20 @@ test("a photo other Pages show says that its description changes there too", asy
   await expect(bild(page)).toContainText(elsewhere?.uses[0]?.title ?? "")
   await expect(bild(page)).toContainText("Dort ändert sich die Beschreibung mit.")
 })
+
+test("a press on a photo's button counts, though its description arrives in the middle of it", async ({ page, site }) => {
+  await logIn(page, site)
+  let arrive = () => {}
+  const arrived = new Promise<void>((resolve) => (arrive = resolve))
+  await page.route("**/panel/api/media", async (route) => {
+    await arrived
+    await route.continue()
+  })
+  await openTitelbild(page)
+  await bild(page).getByRole("button", { name: "Aus der Mediathek" }).hover()
+  await page.mouse.down()
+  arrive()
+  await expect(bild(page)).toContainText("Beschreibung: „")
+  await page.mouse.up()
+  await expect(bild(page).getByRole("radiogroup", { name: "Mediathek" })).toBeVisible()
+})

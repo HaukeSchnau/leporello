@@ -53,6 +53,11 @@ for (const [width, height] of [
     test("the menu in the rail and the one on the page fit the window and scroll inside", async ({ page, site }) => {
       await logIn(page, site)
       const add = page.getByRole("button", { name: "Abschnitt hinzufügen" })
+      // On a phone the rail is the minimap, and the whole outline opens over the page.
+      const openOutline = async () => {
+        if (width < 900) await page.getByRole("button", { name: "Alle Abschnitte" }).click()
+      }
+      await openOutline()
       await add.scrollIntoViewIfNeeded()
       await add.click()
       await fits(page, "Abschnitt hinzufügen", height, width)
@@ -60,6 +65,7 @@ for (const [width, height] of [
       await page.keyboard.press("Escape")
       await expect(page.getByRole("menu")).toHaveCount(0)
       await expect(add).toBeFocused()
+      if (width < 900) await page.getByRole("button", { name: "Schließen" }).click()
 
       for (const position of [1, 5, 10]) {
         const plus = page.getByRole("button", { name: `Abschnitt an Stelle ${position} einfügen` })
@@ -72,6 +78,7 @@ for (const [width, height] of [
         await expect(plus).toBeFocused()
       }
 
+      await openOutline()
       await add.scrollIntoViewIfNeeded()
       await add.click()
       const last = page.getByRole("menu").getByRole("menuitem").last()

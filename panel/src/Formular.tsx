@@ -549,7 +549,6 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
           {shown ?? (Predicate.isString(value) ? (library.kind === "loaded" ? "Dieses Bild ist nicht mehr in der Mediathek." : "") : "Kein Bild")}
         </span>
       </div>
-      {field.requireAlt === true && chosen !== undefined && <ImageDescription key={chosen.id} file={chosen} controller={controller} />}
       <div className="img-acts">
         <label className="btn-sm img-up" data-busy={sending.kind === "sending" ? "" : undefined}>
           <input
@@ -586,6 +585,8 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
           ))}
         </div>
       )}
+      {/* Below the buttons: it comes with the library, and must not push them away from under a press. */}
+      {field.requireAlt === true && chosen !== undefined && <ImageDescription key={chosen.id} file={chosen} controller={controller} />}
       <div className="fld-about" id={`${id}-about`}>
         {sending.kind === "sending" ? (
           <span className="hint" role="status">
