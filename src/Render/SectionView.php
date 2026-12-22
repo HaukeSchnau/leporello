@@ -39,6 +39,6 @@ abstract readonly class SectionView extends View implements \Stringable
 
     public function __toString(): string
     {
-        return $this->values->section($this, $this->path, $this->type, $this->variant, $this->tone);
+        return $this->values->section($this, $this->path, $this->sectionId, $this->type, $this->variant, $this->tone);
     }
 }

@@ -65,11 +65,26 @@ final class PanelApiTest extends TestCase
         $pages = self::decode($response['body'])['pages'];
         self::assertIsArray($pages);
         self::assertContains(
-            ['id' => self::KURS, 'path' => 'termine/brotbackkurs', 'template' => 'termin', 'status' => 'listed', 'title' => 'Brotbackkurs', 'urls' => ['de' => '/termine/brotbackkurs/'], 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 3]]],
+            ['id' => self::KURS, 'path' => 'termine/brotbackkurs', 'template' => 'termin', 'status' => 'listed', 'title' => 'Brotbackkurs', 'sections' => [], 'urls' => ['de' => '/termine/brotbackkurs/'], 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 3]]],
             $pages,
         );
         self::assertCount(5, $pages);
         self::assertSame(['de' => '/'], array_column($pages, 'urls', 'path')['home'] ?? null, 'The start page is /, not /home/.');
+    }
+
+    public function testThePageListNamesTheSectionsALinkCanLeadTo(): void
+    {
+        $file = "$this->site/content/backstube/page.json";
+        file_put_contents($file, str_replace('"type": "oeffnungszeiten",', '"type": "oeffnungszeiten", "hidden": true,', (string) file_get_contents($file)));
+
+        $pages = self::decode($this->api('GET', 'pages')['body'])['pages'];
+
+        self::assertIsArray($pages);
+        // By type and by the first text a visitor reads in it, which tells two of one type apart. A hidden one is on no page.
+        self::assertSame([
+            ['id' => 'se_01JFQA0HER0000000000000000', 'type' => 'hero', 'text' => 'Brot vom Hafen'],
+            ['id' => 'se_01JFQA0TXT0000000000000000', 'type' => 'text', 'text' => null],
+        ], array_column($pages, 'sections', 'path')['backstube'] ?? null);
     }
 
     public function testAPageNoVisitorCanSeeHasNoAddress(): void

@@ -27,9 +27,9 @@ final class SectionRenderTest extends TestCase
     public function testAPageWithThreeSectionsRendersThemInTheirOrderEachMarkedWithTypeVariantAndTone(): void
     {
         self::assertSame([
-            '<section class="hero" data-variant="geteilt" data-tone="dunkel">',
-            '<section class="oeffnungszeiten" data-variant="tabelle" data-tone="hell">',
-            '<section class="text" data-variant="normal" data-tone="hell">',
+            '<section id="' . self::HER . '" class="hero" data-variant="geteilt" data-tone="dunkel">',
+            '<section id="' . self::ZTS . '" class="oeffnungszeiten" data-variant="tabelle" data-tone="hell">',
+            '<section id="' . self::TXT . '" class="text" data-variant="normal" data-tone="hell">',
         ], $this->sections($this->get('/backstube/')['body']));
 
         $this->publish([
@@ -38,10 +38,29 @@ final class SectionRenderTest extends TestCase
         ]);
 
         self::assertSame([
-            '<section class="text" data-variant="normal" data-tone="hell">',
-            '<section class="hero" data-variant="schlicht" data-tone="dunkel">',
-            '<section class="oeffnungszeiten" data-variant="tabelle" data-tone="hell">',
+            '<section id="' . self::TXT . '" class="text" data-variant="normal" data-tone="hell">',
+            '<section id="' . self::HER . '" class="hero" data-variant="schlicht" data-tone="dunkel">',
+            '<section id="' . self::ZTS . '" class="oeffnungszeiten" data-variant="tabelle" data-tone="hell">',
         ], $this->sections($this->get('/backstube/')['body']));
+    }
+
+    public function testALinkToASectionLeadsToItInEachLanguageWhereverItMovesAndWhateverItIsCalled(): void
+    {
+        $kurs = 'pg_01JFQ9BR0T0000000000000000';
+        file_put_contents($this->release() . '/site/templates/termin.php', '<?php /** @var \Site\TerminPage $page */ ?><a href="<?= $page->anmeldung ?>">Zeiten</a>');
+        $this->publish([
+            [$kurs, 'anmeldung', 'de', 'mailto:kurse@example.org', self::PAGE . '#' . self::ZTS],
+            [$kurs, 'title', 'en', null, self::translation('Bread class', 'Brotbackkurs')],
+            [self::PAGE, '$slug', 'en', null, self::translation('bakery', 'backstube')],
+            [self::PAGE, 'inhalt/$order', 'de', [self::HER, self::ZTS, self::TXT], [self::TXT, self::HER, self::ZTS]],
+            [self::PAGE, 'inhalt/' . self::ZTS . '/titel', 'de', 'Öffnungszeiten', 'Wann wir da sind'],
+        ]);
+
+        self::assertStringContainsString('href="/backstube/#' . self::ZTS . '"', $this->get('/termine/brotbackkurs/')['body']);
+        self::assertStringContainsString('href="/en/bakery/#' . self::ZTS . '"', $this->get('/en/termine/brotbackkurs/')['body']);
+        foreach (['/backstube/', '/en/bakery/'] as $path) {
+            self::assertSame(1, substr_count($this->get($path)['body'], 'id="' . self::ZTS . '"'), $path);
+        }
     }
 
     public function testAHiddenSectionIsNotRendered(): void
@@ -52,8 +71,8 @@ final class SectionRenderTest extends TestCase
         $body = $this->get('/backstube/')['body'];
 
         self::assertSame([
-            '<section class="hero" data-variant="geteilt" data-tone="dunkel">',
-            '<section class="text" data-variant="normal" data-tone="hell">',
+            '<section id="' . self::HER . '" class="hero" data-variant="geteilt" data-tone="dunkel">',
+            '<section id="' . self::TXT . '" class="text" data-variant="normal" data-tone="hell">',
         ], $this->sections($body));
         self::assertStringNotContainsString('Mo–Fr', $body);
     }

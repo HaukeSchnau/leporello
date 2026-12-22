@@ -101,12 +101,18 @@ export type TranslationState = typeof TranslationState.Type
 const TranslationStates = Schema.Record(Schema.String, Schema.Record(Schema.String, TranslationState))
 export interface TranslationStates extends Schema.Schema.Type<typeof TranslationStates> {}
 
+const LinkableSection = Schema.Struct({ id: Schema.String, type: Schema.String, text: Schema.NullOr(Schema.String) })
+/** A Section a link can lead to, with the first text in it. */
+export interface LinkableSection extends Schema.Schema.Type<typeof LinkableSection> {}
+
 const PageSummary = Schema.Struct({
   id: Schema.String,
   path: Schema.String,
   template: Schema.String,
   status: Schema.String,
   title: Schema.NullOr(Schema.String),
+  /** The Sections a visitor sees on the Page, in order. */
+  sections: Schema.Array(LinkableSection),
   /** Where visitors find the Page, by language, the source language first; empty while they can't. */
   urls: Schema.Record(Schema.String, Schema.String),
   /** How many of the Page's Translations are in each state, by language. */

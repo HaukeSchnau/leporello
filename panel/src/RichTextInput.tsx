@@ -396,7 +396,7 @@ export function RichTextTools(
             setLink(null)
             const chain = editor.chain().focus().extendMarkRange("link")
             if (editor.state.selection.empty && !editor.isActive("link"))
-              chain.insertContent({ type: "text", text: Link.wordsFor(href, targets.pages, targets.files ?? []), marks: [{ type: "link", attrs: { href } }] }).run()
+              chain.insertContent({ type: "text", text: Link.wordsFor(href, targets.pages, targets.files ?? [], targets.sectionAt(href)?.name), marks: [{ type: "link", attrs: { href } }] }).run()
             else chain.setLink({ href }).run()
           }}
           onRemove={() => {

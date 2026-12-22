@@ -28,7 +28,7 @@ final readonly class FieldRules
             'text' => ['text', ...self::maxLength($field, 'characters'), ($field['multiline'] ?? false) === true ? 'may hold line breaks' : 'one line'],
             'richtext' => [$this->markdown($field), ...self::maxLength($field, 'characters of text')],
             'image' => ['image: a media ID, md_…'],
-            'link' => ['link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment'],
+            'link' => ['link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment; pg_…#se_… leads to that Section'],
             'date' => [($field['withTime'] ?? false) === true ? 'date and time as YYYY-MM-DDTHH:MM' : 'date as YYYY-MM-DD'],
             'time' => ['time as HH:MM'],
             'number' => [is_int($field['decimals'] ?? null) ? "number with at most {$field['decimals']} decimals" : 'whole number', ...(is_string($field['unit'] ?? null) ? ["in {$field['unit']}"] : [])],

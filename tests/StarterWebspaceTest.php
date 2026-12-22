@@ -122,7 +122,7 @@ final class StarterWebspaceTest extends TestCase
         self::assertSame(200, $home['status'], $home['body']);
         self::assertSame(200, $termin['status'], $termin['body']);
         self::assertSame(200, $kit['status'], $kit['body']);
-        self::assertStringContainsString('<section class="hero" data-variant="', $home['body']);
+        self::assertStringContainsString(' class="hero" data-variant="', $home['body']);
         self::assertStringContainsString('<h1 data-field="title">Brotbackkurs für Einsteiger</h1>', $termin['body']);
         self::assertMatchesRegularExpression('~<nav><a href="/">[^<]+</a><a href="/aktuelles/">Aktuelles</a><a href="/termine/">Termine</a></nav>~', $home['body'], 'The menu lists the top-level Pages.');
         self::assertSame(200, $this->get('/termine/')['status']);
@@ -181,7 +181,7 @@ final class StarterWebspaceTest extends TestCase
     /** @return array<string, string> each Section's inner HTML by its type, Variant and Tone */
     private function sections(string $html): array
     {
-        preg_match_all('~<section class="([a-z0-9-]+)" data-variant="([a-z0-9-]+)" data-tone="([a-z0-9-]+)">(.*?)</section>~s', $html, $found, PREG_SET_ORDER);
+        preg_match_all('~<section id="se_[0-9A-Z]{26}" class="([a-z0-9-]+)" data-variant="([a-z0-9-]+)" data-tone="([a-z0-9-]+)">(.*?)</section>~s', $html, $found, PREG_SET_ORDER);
         $sections = [];
         foreach ($found as [, $type, $variant, $tone, $inner]) {
             $sections["$type $variant $tone"] = $inner;

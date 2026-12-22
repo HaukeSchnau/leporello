@@ -125,9 +125,11 @@ final readonly class Values
 
     /**
      * A Section's HTML from its Section type's template, inside the `<section>` its CSS selects on.
+     * The Section's ID is its anchor, the same in every language, so a link to `pg_…#se_…` finds it
+     * wherever it moves.
      * Whatever fails is a SectionError that names the Section.
      */
-    public function section(SectionView $section, string $path, string $type, string $variant, string $tone): string
+    public function section(SectionView $section, string $path, string $id, string $type, string $variant, string $tone): string
     {
         try {
             $file = "$this->code/site/sections/$type.php";
@@ -141,7 +143,7 @@ final readonly class Values
 
         $tag = $this->tags !== null ? sprintf(' data-section="%s"', self::escape($path)) : '';
 
-        return sprintf('<section class="%s" data-variant="%s" data-tone="%s"%s>%s</section>', self::escape($type), self::escape($variant), self::escape($tone), $tag, $html);
+        return sprintf('<section id="%s" class="%s" data-variant="%s" data-tone="%s"%s>%s</section>', self::escape($id), self::escape($type), self::escape($variant), self::escape($tone), $tag, $html);
     }
 
     /**

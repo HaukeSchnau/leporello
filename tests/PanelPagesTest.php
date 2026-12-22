@@ -59,7 +59,7 @@ final class PanelPagesTest extends TestCase
             ['page' => $id, 'field' => '$page', 'before' => null, 'after' => $page],
             ['page' => $id, 'field' => '$path', 'before' => null, 'after' => 'termine/osterbacken'],
         ], $onDisk['changes'], 'On disk it is the $page and $path change the spec defines.');
-        self::assertContains(['id' => $id, 'path' => 'termine/osterbacken', 'template' => 'termin', 'status' => 'listed', 'title' => 'Osterbacken', 'urls' => [], 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 1]], 'created' => true, 'draft' => ['changes' => 2, 'days' => 0]], $this->pages());
+        self::assertContains(['id' => $id, 'path' => 'termine/osterbacken', 'template' => 'termin', 'status' => 'listed', 'title' => 'Osterbacken', 'sections' => [], 'urls' => [], 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 1]], 'created' => true, 'draft' => ['changes' => 2, 'days' => 0]], $this->pages());
         $read = self::decode($this->api('GET', "pages/$id")['body']);
         self::assertSame(['termine/osterbacken', true, $page], [$read['path'], $read['created'], $read['page']]);
 

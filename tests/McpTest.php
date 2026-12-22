@@ -547,7 +547,7 @@ final class McpTest extends TestCase
         self::assertSame(['text', 'text, one line', 'Backstube'], $show('raum'));
         self::assertArrayNotHasKey('translations', self::array($fields['raum']), 'raum opted out of translation.');
         self::assertSame(['richtext', 'rich text as Markdown with paragraphs, ## ### headings, "- " lists; **bold**, *italic*, [links](url); write \ before a literal * [ ] or \, at most 280 characters of text, translatable', "## Brot wie früher\n\nDrei Stunden **Sauerteig**, dann [Rezepte](https://example.org/rezepte)\n\n- Schürze mitbringen"], $show('teaser'));
-        self::assertSame(['link', 'link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment', 'mailto:kurse@example.org'], $show('anmeldung'));
+        self::assertSame(['link', 'link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment; pg_…#se_… leads to that Section', 'mailto:kurse@example.org'], $show('anmeldung'));
         self::assertSame(['date', 'date and time as YYYY-MM-DDTHH:MM, required', '2027-02-14T10:00'], $show('start'));
         self::assertSame(['date', 'date as YYYY-MM-DD', null], $show('ende'));
         self::assertSame(['time', 'time as HH:MM', '09:45'], $show('einlass'));

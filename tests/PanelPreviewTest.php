@@ -62,7 +62,7 @@ final class PanelPreviewTest extends TestCase
         self::assertSame(['inhalt/' . self::NEW, 'inhalt/' . self::HERO, 'inhalt/' . self::ZEITEN], self::sections($preview['body']), 'The Sections in the order the set gives them, the removed one gone.');
         self::assertStringContainsString('Sonntags zu', $preview['body']);
         self::assertStringContainsString('Feiertage', $preview['body']);
-        self::assertStringContainsString('<section class="oeffnungszeiten" data-variant="tabelle" data-tone="hell" data-section="inhalt/' . self::NEW . '">', $preview['body']);
+        self::assertStringContainsString('<section id="' . self::NEW . '" class="oeffnungszeiten" data-variant="tabelle" data-tone="hell" data-section="inhalt/' . self::NEW . '">', $preview['body']);
 
         $live = $this->get('/backstube/');
         self::assertSame(200, $live['status']);

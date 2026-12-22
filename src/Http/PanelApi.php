@@ -704,10 +704,11 @@ final readonly class PanelApi
         $sets->discardOld();
         $drafts = $sets->drafts(self::author($account));
         $pages = $this->livePages();
-        $summary = static function (string $id, string $path, Page $page): array {
+        $schema = $this->site->schema();
+        $summary = static function (string $id, string $path, Page $page) use ($schema): array {
             $title = $page->field('title');
 
-            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null];
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null, 'sections' => LinkableSections::of($page, $schema)];
         };
         // How much there is to translate on each Page, once the editor's draft of it is published.
         $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
