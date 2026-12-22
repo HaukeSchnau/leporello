@@ -3,7 +3,7 @@ import Bold from "@tiptap/extension-bold"
 import Document from "@tiptap/extension-document"
 import Heading, { type Level } from "@tiptap/extension-heading"
 import Italic from "@tiptap/extension-italic"
-import Link from "@tiptap/extension-link"
+import LinkMark from "@tiptap/extension-link"
 import { BulletList, ListItem, ListKeymap, OrderedList } from "@tiptap/extension-list"
 import Paragraph from "@tiptap/extension-paragraph"
 import Text from "@tiptap/extension-text"
@@ -16,6 +16,8 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { Link } from "./Link.ts"
+import { LinkPicker, useTargets } from "./LinkPicker.tsx"
 import { RichText } from "./RichText.ts"
 
 // One TipTap editor per rich text Field. Its schema holds only the nodes, marks and heading levels
@@ -89,10 +91,10 @@ export const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, ho
     ...(marks.has("link")
       ? [
           // fromEditor keeps only a link's href, whatever attributes TipTap's Link mark carries.
-          Link.configure({
+          LinkMark.configure({
             openOnClick: false,
             autolink: false,
-            isAllowedUri: (href) => RichText.isLinkHref(href),
+            isAllowedUri: (href) => Link.isHref(href),
           }),
         ]
       : []),
@@ -153,7 +155,7 @@ const focusAfter = (editor: TipTap, id: string) => {
   editor.view.focus()
 }
 
-const Modal = (props: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) => {
+export const Modal = (props: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useEffect(() => {
@@ -170,46 +172,25 @@ const Modal = (props: { readonly title: string; readonly onClose: () => void; re
 }
 
 function LinkDialog(props: { readonly href: string | null; readonly onSet: (href: string) => void; readonly onRemove: () => void; readonly onClose: () => void }) {
-  const id = useId()
-  const [href, setHref] = useState(props.href ?? "")
-  const [wrong, setWrong] = useState(false)
+  const [href, setHref] = useState(props.href)
+  const [missing, setMissing] = useState(false)
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    const trimmed = href.trim()
-    // A tel: or Page link set elsewhere stays as it is.
-    if (RichText.isLinkHref(trimmed) || trimmed === props.href) return props.onSet(trimmed)
-    setWrong(true)
+    if (href !== null && Link.isHref(href)) return props.onSet(href)
+    setMissing(href === null)
   }
   return (
-    <Modal title="Link" onClose={props.onClose}>
+    <Modal title="Wohin führt der Link?" onClose={props.onClose}>
       <form onSubmit={submit}>
-        <div className="fld">
-          <label className="fld-l" htmlFor={id}>
-            Adresse
-          </label>
-          <input
-            id={id}
-            className={wrong ? "in bad" : "in"}
-            type="text"
-            inputMode="url"
-            placeholder="https://"
-            autoFocus
-            aria-invalid={wrong}
-            aria-describedby={`${id}-about`}
-            value={href}
-            onChange={(event) => {
-              setHref(event.currentTarget.value)
-              setWrong(false)
-            }}
-          />
-          <div className="fld-about" id={`${id}-about`}>
-            {wrong && (
-              <span className="problem" role="alert">
-                Erlaubt sind Links mit https://, http:// oder mailto:.
-              </span>
-            )}
-          </div>
-        </div>
+        <LinkPicker
+          value={href}
+          autoFocus
+          problem={missing ? "Wähl aus, wohin der Link führen soll." : undefined}
+          onChange={(next) => {
+            setHref(next)
+            setMissing(false)
+          }}
+        />
         <div className="dlg-b">
           <button className="btn-pri" type="submit">
             Übernehmen
@@ -297,6 +278,7 @@ export function RichTextTools(
   },
 ) {
   const { editor, field, hooks } = props
+  const targets = useTargets()
   const [link, setLink] = useState<{ readonly href: string | null } | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
   // The Embed whose dialog just closed. The editor takes the focus once the modal dialog is gone, since it makes the page inert.
@@ -414,7 +396,7 @@ export function RichTextTools(
             setLink(null)
             const chain = editor.chain().focus().extendMarkRange("link")
             if (editor.state.selection.empty && !editor.isActive("link"))
-              chain.insertContent({ type: "text", text: href, marks: [{ type: "link", attrs: { href } }] }).run()
+              chain.insertContent({ type: "text", text: Link.wordsFor(href, targets.pages, targets.files ?? []), marks: [{ type: "link", attrs: { href } }] }).run()
             else chain.setLink({ href }).run()
           }}
           onRemove={() => {

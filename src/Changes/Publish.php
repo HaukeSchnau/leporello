@@ -312,7 +312,8 @@ final readonly class Publish
         $source = $this->schema->sourceLanguage();
         $mediaChanges = array_values(array_filter($changes, MediaChanges::addresses(...)));
         $pageChanges = array_values(array_filter($changes, static fn (FieldChange $change) => !MediaChanges::addresses($change)));
-        $problems = $this->problems($pageChanges, TreeChanges::of($pageChanges));
+        $schema = $this->schemaAfter($mediaChanges);
+        $problems = $this->problems($pageChanges, TreeChanges::of($pageChanges), $schema);
         $sound = array_filter($pageChanges, static fn (FieldChange $change) => !in_array(
             [$change->page, $change->field, $change->translates($source) ? $change->lang : null],
             array_map(static fn (array $problem) => [$problem['page'], $problem['field'] ?? null, $problem['lang'] ?? null], $problems),
@@ -323,7 +324,7 @@ final readonly class Publish
         return [
             ...$problems,
             ...$mediaProblems,
-            ...$this->valueProblems(array_values($sound)),
+            ...$this->valueProblems(array_values($sound), $schema),
             ...($mediaProblems === [] ? [...$this->media->valueProblems($mediaChanges), ...$this->altRequired($changes, fn (): array => Uses::merged($this->uses->now()))] : []),
             ...$this->missingMedia($changes),
         ];
@@ -433,7 +434,8 @@ final readonly class Publish
         $mediaChanges = array_values(array_filter($changeSet->changes, MediaChanges::addresses(...)));
         $pageChanges = array_values(array_filter($changeSet->changes, static fn (FieldChange $change) => !MediaChanges::addresses($change)));
         $tree = TreeChanges::of($pageChanges);
-        $problems = [...$this->problems($pageChanges, $tree), ...$this->media->problems($mediaChanges)];
+        $schema = $this->schemaAfter($mediaChanges);
+        $problems = [...$this->problems($pageChanges, $tree, $schema), ...$this->media->problems($mediaChanges)];
         // An invalid set is left as it is, so its author can fix it and publish again.
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
@@ -453,7 +455,7 @@ final readonly class Publish
         }
         $uses = $this->uses->refresh()['uses'];
         $problems = [
-            ...$this->valueProblems($changeSet->changes),
+            ...$this->valueProblems($changeSet->changes, $schema),
             ...$this->media->valueProblems($mediaChanges),
             ...$this->missingMedia($changeSet->changes),
             ...$this->altRequired($changeSet->changes, static fn (): array => $uses),
@@ -549,7 +551,7 @@ final readonly class Publish
      * @param list<FieldChange> $changes
      * @return list<Problem>
      */
-    private function problems(array $changes, TreeChanges $tree): array
+    private function problems(array $changes, TreeChanges $tree, Site $schema): array
     {
         $problems = [];
         foreach ($changes as $change) {
@@ -586,7 +588,7 @@ final readonly class Publish
             $found = match (true) {
                 $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare", 'code' => 'unknownTemplate']],
                 $change->field === '$page' => array_map(static fn (array $problem) => [...$problem, 'code' => 'invalidValue'], [
-                    ...$template->pageProblems((object) $page->fields(), $this->schema),
+                    ...$template->pageProblems((object) $page->fields(), $schema),
                     ...Translations::check($page, $template, $this->schema)[0],
                 ]),
                 default => self::pathProblems($change->field, $template),
@@ -794,7 +796,7 @@ final readonly class Publish
         if ($emptied === []) {
             return [];
         }
-        $schema = (clone $this->schema)->withLibrary($this->media->library($changes));
+        $schema = $this->schemaAfter($changes);
         $after = $this->pagesAfter($changes);
         $problems = [];
         foreach ($this->usesAfter($changes, $live()) as $media => $uses) {
@@ -816,6 +818,17 @@ final readonly class Publish
         }
 
         return $problems;
+    }
+
+    /**
+     * The Schema with the library as $changes leave it, so an image Field takes a photo that gets its
+     * alt text in the same Change set.
+     *
+     * @param list<FieldChange> $changes
+     */
+    private function schemaAfter(array $changes): Site
+    {
+        return (clone $this->schema)->withLibrary($this->media->library($changes));
     }
 
     /**
@@ -848,7 +861,7 @@ final readonly class Publish
      * @param list<FieldChange> $changes
      * @return list<Problem>
      */
-    private function valueProblems(array $changes): array
+    private function valueProblems(array $changes, Site $schema): array
     {
         $problems = [];
         foreach ($this->byPage($changes) as $id => [$fieldChanges, $translationChanges]) {
@@ -858,7 +871,7 @@ final readonly class Publish
             $template = $this->schema->template($before->template) ?? throw new \LogicException('problems() checks the Template.');
             foreach (array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)) as $field) {
                 $had = $template->problems($field, $before->field($field), $this->schema);
-                foreach ($template->problems($field, $after->field($field), $this->schema) as $problem) {
+                foreach ($template->problems($field, $after->field($field), $schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
                     if ($changed !== [] || !in_array($problem, $had, true)) {
                         $problems[] = ['page' => $id] + $problem + ['code' => 'invalidValue'];

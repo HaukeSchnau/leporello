@@ -20,6 +20,7 @@ import { Library } from "./Library.ts"
 import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
 import { Nachrichten } from "./Nachrichten.tsx"
 import { Route } from "./Route.ts"
+import { RevertButton } from "./Rueckgaengig.tsx"
 import { Schedule } from "./Schedule.ts"
 import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
@@ -28,6 +29,7 @@ import { Teilen } from "./Teilen.tsx"
 import { labelAt, LanguageSwitch, PageOpen } from "./Uebersetzung.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
+import { SeeOnline, WebsiteLink } from "./Website.tsx"
 import { Welcome } from "./Welcome.tsx"
 
 export function App() {
@@ -103,7 +105,7 @@ function Shell(props: {
   useEffect(() => controller.start(), [controller])
 
   useEffect(() => {
-    if (page === null) registry.set(Editor.openAtom, { kind: "none" })
+    if (page === null) controller.close()
     else void controller.open(page)
     registry.set(Schedule.planningAtom, false)
     // The list shows each draft's age. Refreshing it on the way between Pages, never while one is
@@ -139,7 +141,7 @@ function Shell(props: {
           <span className="bar-name">Leporello</span>
         </a>
         {title !== null && <span className="bar-page">{title}</span>}
-        {open.kind === "editing" && <Status controller={controller} />}
+        {open.kind === "editing" && <Status controller={controller} title={title} page={props.pages.find((summary) => summary.id === page)} />}
       </header>
       <div className="body">
         <nav className="rail" aria-label="Seiten">
@@ -293,7 +295,12 @@ function Workspace(props: {
         controller={props.controller}
         docked={!narrow}
         anchored={anchored ? card : undefined}
-        header={<Teilen page={props.editing.page} csrf={props.csrf} />}
+        header={
+          <>
+            <WebsiteLink page={props.pages.find((summary) => summary.id === props.editing.page)} />
+            <Teilen page={props.editing.page} csrf={props.csrf} />
+          </>
+        }
       />
     </div>
   )
@@ -301,7 +308,7 @@ function Workspace(props: {
 
 const plural = (n: number) => `${n} ${n === 1 ? "Änderung" : "Änderungen"}`
 
-function Status({ controller }: { readonly controller: Editor.Controller }) {
+function Status({ controller, title, page }: { readonly controller: Editor.Controller; readonly title: string | null; readonly page: Api.PageSummary | undefined }) {
   const count = useAtomValue(Editor.countAtom)
   const outcome = useAtomValue(Editor.outcomeAtom)
   const moved = useAtomValue(Editor.movedAtom)
@@ -324,22 +331,21 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
     if (scheduled) return ["clean", "Kein Entwurf, Änderung geplant"]
     return ["clean", "Alles ist veröffentlicht"]
   })()
-  const saved = saving === "saving" ? "Wird gespeichert …" : saving === "failed" ? "Nicht gespeichert, neuer Versuch gleich" : "Gespeichert"
+  const saved = saving === "saving" ? "Wird gespeichert …" : saving === "failed" ? "Nicht gespeichert, neuer Versuch gleich" : hasProblems ? "Noch nicht alles gespeichert" : "Gespeichert"
   // Undo before Publish steps back through the draft; after it, "Rückgängig" takes the Publish back.
-  const canRevert = count === 0 && outcome?.kind === "published" && revert === null
+  const published = count === 0 && outcome?.kind === "published" && revert === null ? outcome : null
 
   return (
     <>
       <div className="bar-status" data-state={state} role="status">
         <i className="dot" aria-hidden="true" />
         <span>{label}</span>
+        {published !== null && !media && <SeeOnline page={page} />}
         {count > 0 && <small>{days !== null && days > 0 ? `${saved} · ${draftAge(days)}` : saved}</small>}
       </div>
       <div className="bar-acts">
-        {canRevert ? (
-          <button className="btn-sec" type="button" onClick={() => void controller.revert()}>
-            Rückgängig
-          </button>
+        {published !== null ? (
+          <RevertButton published={published} title={title} controller={controller} />
         ) : (
           <button className="btn-sec" type="button" onClick={controller.undo} disabled={!canUndo}>
             Schritt zurück
@@ -357,7 +363,7 @@ function Status({ controller }: { readonly controller: Editor.Controller }) {
 /** A Field's label in the Formular, with its language when it is a Translation. */
 const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $slug: "Adresse", $file: "Fassung", $media: "Datei" }
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
-  page !== undefined ? `Datei ${page}` : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? labelAt(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
+  page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? labelAt(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
 
 /** A value as a conflict shows it: a Variant or Tone by its label. */
 const conflictValue = (editing: Editor.Editing, field: string, value: unknown) => choiceAt(editing, field)?.shown(value) ?? value
@@ -391,15 +397,16 @@ function MovedConflict({ editing, controller }: { readonly editing: Editor.Editi
 function RevertConflict({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
   const revert = editing.revert
   if (revert === null) return null
-  const conflicting = new Set(revert.conflicts.map((conflict) => `${conflict.lang ?? ""} ${conflict.field}`))
+  const conflicting = new Set(revert.conflicts.map(Draft.keyOf))
   const rows: ReadonlyArray<Row> = revert.conflicts.map((conflict) => ({
+    page: conflict.page,
     field: conflict.field,
     lang: conflict.lang,
-    label: labelOf(editing, conflict.field, conflict.lang),
+    label: labelOf(editing, conflict.field, conflict.lang, conflict.page),
     now: conflictValue(editing, conflict.field, conflict.now),
-    mine: conflictValue(editing, conflict.field, revert.changes.find((change) => change.field === conflict.field && change.lang === conflict.lang)?.after),
+    mine: conflictValue(editing, conflict.field, revert.changes.find((change) => Draft.keyOf(change) === Draft.keyOf(conflict))?.after),
   }))
-  const others = revert.changes.filter((change) => !conflicting.has(`${change.lang ?? ""} ${change.field}`)).map((change) => labelOf(editing, change.field, change.lang))
+  const others = revert.changes.filter((change) => !conflicting.has(Draft.keyOf(change))).map((change) => labelOf(editing, change.field, change.lang, change.page))
   return (
     <Conflicts
       key={revert.id + [...conflicting].join()}
@@ -467,7 +474,7 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
         <>
           {" "}
           <button className="chipbtn" type="button" onClick={() => void controller.revertGone()}>
-            Rückgängig
+            Löschen rückgängig machen
           </button>
         </>
       )}

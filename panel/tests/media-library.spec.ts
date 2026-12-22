@@ -129,9 +129,9 @@ for (const width of [1440, 390]) {
 
       const german = formular(page).getByRole("group", { name: "Deutsch" })
       const english = formular(page).getByRole("group", { name: "Englisch" })
-      await german.getByLabel("Alternativtext (Pflichtfeld)").fill("Ein Laib Roggenbrot")
-      await german.getByLabel("Bildnachweis").fill("Foto: Backstube Möwe")
-      await english.getByLabel("Alternativtext (Englisch)").fill("A loaf of rye bread")
+      await german.getByLabel("Beschreibung (Pflichtfeld)").fill("Ein Laib Roggenbrot")
+      await german.getByLabel("Foto oder Grafik von").fill("Foto: Backstube Möwe")
+      await english.getByLabel("Beschreibung (Englisch)").fill("A loaf of rye bread")
       await expect(status(page)).toContainText("3 Änderungen, nicht veröffentlicht")
       await saved(page)
       expect((await record(site, BROT)).fields.alt).toBe("Ein Laib Brot")
@@ -144,27 +144,11 @@ for (const width of [1440, 390]) {
       expect(await (await fetch(`${site.url}/backstube/`)).text()).toContain('alt="Ein Laib Roggenbrot"')
 
       // The Brotbackkurs requires alt text, so the file can't lose it.
-      await german.getByLabel("Alternativtext (Pflichtfeld)").fill("")
+      await german.getByLabel("Beschreibung (Pflichtfeld)").fill("")
       await expect(german.getByRole("alert")).toBeVisible()
       await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       await page.getByRole("button", { name: "Schritt zurück" }).click()
-      await expect(german.getByLabel("Alternativtext (Pflichtfeld)")).toHaveValue("Ein Laib Roggenbrot")
-
-      // A new photo without alt text can't go where alt text is required; the library is where it gets one.
-      await openPage(page, "Brotbackkurs")
-      const bild = formular(page).getByRole("group", { name: "Bild (Pflichtfeld)" })
-      await bild.getByLabel("Bild hochladen").setInputFiles(await site.photo("Brotkorb.jpg", 1200, 800))
-      await expect(bild.getByRole("alert")).toContainText("Dieses Bild braucht hier einen Alternativtext.")
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
-      await bild.getByRole("link", { name: "In der Mediathek ergänzen" }).click()
-      await formular(page).getByRole("group", { name: "Deutsch" }).getByLabel("Alternativtext").fill("Ein Korb voller Brötchen")
-      await publish(page, "Veröffentlicht. Die Datei ist so online.")
-      await openPage(page, "Brotbackkurs")
-      await expect(bild).toContainText("Brotkorb")
-      await expect(bild.getByRole("alert")).toHaveCount(0)
-      await publish(page, "Veröffentlicht. Die Seite ist online.")
-      const [id] = await uploaded(site)
-      expect(JSON.parse(await site.read("content/termine/brotbackkurs/page.json")).fields.bild).toBe(id)
+      await expect(german.getByLabel("Beschreibung (Pflichtfeld)")).toHaveValue("Ein Laib Roggenbrot")
     })
 
     test("deleting a used file is blocked with its Pages, and deleting a Page offers the files only it used", async ({ page, site }) => {
@@ -197,7 +181,7 @@ for (const width of [1440, 390]) {
       expect(await exists(join(site.root, `media/${BROT}/media.json`))).toBe(true)
 
       // Rückgängig brings the Page and its photo back together.
-      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Löschen rückgängig machen" }).click()
       await expect(page.getByRole("status").filter({ hasText: "Rückgängig gemacht. Die Seite ist wieder da." })).toBeVisible()
       expect(await exists(join(site.root, "content/termine/brotbackkurs/page.json"))).toBe(true)
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(true)

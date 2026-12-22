@@ -25,7 +25,7 @@ const select = (page: Page, position: number) =>
     .getByRole("button", { name: new RegExp(`^Abschnitt ${position}:`) })
     .click()
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
-const variants = (page: Page) => card(page).getByRole("radiogroup", { name: "Variante" })
+const variants = (page: Page) => card(page).getByRole("radiogroup", { name: "Darstellung" })
 const tones = (page: Page) => card(page).getByRole("radiogroup", { name: "Hintergrund" })
 const onPage = (page: Page, section: string) => page.frameLocator('iframe[title="Vorschau der Seite"]').locator(`[data-section="inhalt/${section}"]`)
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
@@ -110,6 +110,7 @@ for (const viewport of [
       expect(await live(site, HERO)).toEqual(["schlicht", "hell"])
 
       await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
       await expect(status(page)).toContainText("Rückgängig gemacht")
       expect(await live(site, HERO)).toEqual(["geteilt", "dunkel"])
     })
@@ -121,7 +122,7 @@ for (const viewport of [
 
       // The hero's template reads its Variant, so the preview has no Section to put the card under.
       await expect(variants(page)).toBeVisible()
-      await expect(variants(page)).toHaveAccessibleDescription(/Die Variante „vollbild“ gibt es für diesen Abschnitt nicht mehr\. Wähl eine andere\./)
+      await expect(variants(page)).toHaveAccessibleDescription(/Die Darstellung „vollbild“ gibt es für diesen Abschnitt nicht mehr\. Wähl eine andere\./)
       await expect(variants(page).locator("label")).toHaveText(["Bild daneben", "Nur Text"])
       await expect(variants(page).getByRole("radio", { checked: true })).toHaveCount(0)
       await expect(tones(page)).toHaveAccessibleDescription("")
@@ -198,6 +199,6 @@ test("a colleague's switch of the same Variant is a conflict that names the Sect
   await site.publishAsColleague(BACKSTUBE, { [`inhalt/${HERO}/$variant`]: ["vollbild", "schlicht"] })
   await page.getByRole("button", { name: "Veröffentlichen" }).click()
 
-  const conflict = page.getByRole("radiogroup", { name: "Titelbild: Variante" })
+  const conflict = page.getByRole("radiogroup", { name: "Titelbild: Darstellung" })
   await expect(conflict.getByRole("radio")).toHaveText([/Jetzt online.*Nur Text/, /Dein Entwurf.*Bild daneben/])
 })

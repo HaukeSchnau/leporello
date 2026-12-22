@@ -38,4 +38,15 @@ export const refresh = (registry: AtomRegistry.AtomRegistry) => {
 export const added = (registry: AtomRegistry.AtomRegistry, file: Api.MediaFile) =>
   registry.update(libraryAtom, (library): Library => (library.kind === "loaded" ? { kind: "loaded", files: [...library.files, { uses: [], ...file }] } : library))
 
+/** A file's live alt text, or null when it has none or the library is not read yet. */
+export const alt = (library: Library, file: string): string | null => (library.kind === "loaded" ? (library.files.find((candidate) => candidate.id === file)?.alt ?? null) : null)
+
+/** A file whose alt text just went live, before the library is read again. */
+export const described = (registry: AtomRegistry.AtomRegistry, file: string, alt: unknown) =>
+  registry.update(
+    libraryAtom,
+    (library): Library =>
+      library.kind === "loaded" ? { kind: "loaded", files: library.files.map((entry) => (entry.id === file ? { ...entry, alt: typeof alt === "string" ? alt : null } : entry)) } : library,
+  )
+
 export * as Library from "./Library.ts"

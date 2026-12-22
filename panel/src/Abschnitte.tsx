@@ -2,7 +2,7 @@ import { closestCenter, DndContext, type DndContextProps, type DragEndEvent, Key
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { useAtomValue } from "@effect/atom-react"
-import { useEffect, useId, useRef, useState } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Sections } from "./Sections.ts"
@@ -202,6 +202,39 @@ function Kit(props: KitProps) {
   )
 }
 
+/**
+ * Opens a popover beside the button before it, below or above, wherever the window has more room, and
+ * keeps it inside the window while the page scrolls. What does not fit scrolls in it.
+ */
+const useFitsWindow = (ref: { readonly current: HTMLElement | null }) => {
+  useLayoutEffect(() => {
+    const popover = ref.current
+    const button = popover?.parentElement?.querySelector<HTMLElement>("[aria-expanded]")
+    if (popover === null || popover === undefined || button === null || button === undefined) return
+    const place = () => {
+      const [edge, gap] = [8, 6]
+      const [width, height] = [document.documentElement.clientWidth, window.innerHeight]
+      const at = button.getBoundingClientRect()
+      const below = height - at.bottom - gap - edge
+      const above = at.top - gap - edge
+      const up = below < Math.min(popover.scrollHeight, 320) && above > below
+      const room = Math.min(Math.max(up ? above : below, 120), height - 2 * edge)
+      popover.style.maxHeight = `${room}px`
+      const size = Math.min(popover.scrollHeight, room)
+      popover.style.top = `${Math.max(edge, Math.min(up ? at.top - gap - size : at.bottom + gap, height - edge - size))}px`
+      popover.style.left = `${Math.max(edge, Math.min(at.left, width - edge - popover.offsetWidth))}px`
+    }
+    popover.showPopover()
+    place()
+    window.addEventListener("scroll", place, { capture: true, passive: true })
+    window.addEventListener("resize", place)
+    return () => {
+      window.removeEventListener("scroll", place, { capture: true })
+      window.removeEventListener("resize", place)
+    }
+  }, [ref])
+}
+
 /** The Kit's Section types, limited to those the sections Field allows. */
 export function KitMenu(props: KitProps & { readonly id: string; readonly label: string; readonly onClose: () => void }) {
   const menu = useRef<HTMLDivElement>(null)
@@ -209,6 +242,7 @@ export function KitMenu(props: KitProps & { readonly id: string; readonly label:
     const type = props.kit[name]
     return type === undefined ? [] : [{ name, type }]
   })
+  useFitsWindow(menu)
   useEffect(() => {
     menu.current?.querySelector<HTMLButtonElement>("[role=menuitem]")?.focus()
   }, [])
@@ -217,6 +251,7 @@ export function KitMenu(props: KitProps & { readonly id: string; readonly label:
       ref={menu}
       id={props.id}
       className="ol-menu"
+      popover="manual"
       role="menu"
       aria-label={props.label}
       onKeyDown={(event) => {

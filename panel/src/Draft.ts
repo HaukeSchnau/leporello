@@ -72,6 +72,13 @@ export const otherKey = (page: string, field: string): string => `${page}/${fiel
 
 const isOther = (key: string) => key.startsWith("md_")
 
+/** A change on a media file's Field, such as its alt text, rather than on the file as a whole. */
+const isFileField = (key: string) => isOther(key) && !key.includes("/$")
+
+/** Whether a value shows the media file `file`: an image Field's, or a Section, list or rich text around one. */
+const shows = (value: unknown, file: string): boolean =>
+  value === file || (Array.isArray(value) ? value.some((inner) => shows(inner, file)) : Predicate.isObject(value) && Object.values(value).some((inner) => shows(inner, file)))
+
 const target = (key: string): { readonly page?: string; readonly field: string; readonly lang?: string } => {
   if (isOther(key)) {
     const slash = key.indexOf("/")
@@ -265,7 +272,9 @@ export const valueAt = (draft: Draft, field: string, lang?: string, page?: strin
 
 /** The values the server doesn't hold yet: each key whose value differs from what it last saved. */
 export const unsaved = (draft: Draft): Values => {
-  const at = following((key) => draft.values[key])
+  const translated = following((key) => draft.values[key])
+  const sent = new Set(changesOf(draft).map(keyOf))
+  const at = (key: string) => (isFileField(key) && !sent.has(key) ? draft.before[key] : translated(key))
   return Object.fromEntries(Object.entries(draft.values).filter(([key]) => !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key])))
 }
 
@@ -299,12 +308,14 @@ export interface Sent {
 /**
  * The changes the set holds when each key has `value(key)`: a key back at its `before` drops out, a
  * stack is taken apart path by path, and a Section or list item that goes takes its Translations along.
+ * A media file's Field goes along only while the Page shows the file and changes too, because a Page's
+ * set never holds media changes alone.
  */
-const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draft.values[key]): ReadonlyArray<Sent> => {
+export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draft.values[key]): ReadonlyArray<Sent> => {
   // A deleted record changes no Field: only its `$page` and `$path`, or `$media`, go out, and the files deleted with a Page.
   if (deletes(draft))
     return Object.keys(draft.before)
-      .filter((key) => (key === "$page" || key === "$path" || key === "$media" || isOther(key)) && !equal(value(key), draft.before[key]))
+      .filter((key) => (key === "$page" || key === "$path" || key === "$media" || (isOther(key) && !isFileField(key))) && !equal(value(key), draft.before[key]))
       .map((key) => ({ ...target(key), after: value(key) }))
   const at = following(value)
   const changed = Object.keys(draft.before)
@@ -312,13 +323,22 @@ const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draf
     .map((key) => ({ ...target(key), after: at(key) }))
   const paths = Object.keys(draft.stacks).flatMap((stack) => Sections.changes(stack, draft.before[stack], value(stack), equal))
   const isPlain = (change: Sent) => change.lang === undefined
-  return [...changed.filter(isPlain), ...paths, ...changed.filter((change) => !isPlain(change)), ...draft.kept.map(({ page, field, lang, after }) => ({ page, field, lang, after }))]
+  const isOwn = (change: Sent) => change.page === undefined
+  const changesPage = paths.length > 0 || changed.some(isOwn) || draft.kept.some(isOwn)
+  const goes = (change: Sent) =>
+    change.page === undefined || !isFileField(keyOf(change)) || (changesPage && Object.keys(draft.before).some((key) => !key.startsWith("$") && !isOther(key) && shows(value(key), change.page ?? "")))
+  const onFiles = changed.filter((change) => !isOwn(change) && goes(change))
+  return [...changed.filter((change) => isPlain(change) && isOwn(change)), ...paths, ...onFiles, ...changed.filter((change) => !isPlain(change)), ...draft.kept.map(({ page, field, lang, after }) => ({ page, field, lang, after }))]
 }
+
+/** Whether the draft brings the media file onto the Page: one of its own changes shows it. */
+export const brings = (draft: Draft, file: string): boolean => changesOf(draft).some((change) => change.page === undefined && shows(change.after, file))
 
 /** The number of Field changes. */
 export const count = (draft: Draft): number => changesOf(draft).length
 
-const sameChanges = (a: ReadonlyArray<Sent>, b: ReadonlyArray<Sent>) =>
+/** Whether two autosaves hold the same changes. */
+export const sameChanges = (a: ReadonlyArray<Sent>, b: ReadonlyArray<Sent>) =>
   a.length === b.length && a.every((change) => b.some((other) => keyOf(other) === keyOf(change) && equal(other.after, change.after)))
 
 /**

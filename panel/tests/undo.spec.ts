@@ -51,6 +51,15 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("button", { name: "Schritt zurück" })).toHaveCount(0)
 
       await page.getByRole("button", { name: "Rückgängig" }).click()
+      // It says what it takes back before it does.
+      const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
+      await expect(asks).toContainText(/Du hast die Seite „Brotbackkurs am Hafen“ heute um \d\d:\d\d Uhr veröffentlicht\./)
+      await expect(asks.getByRole("listitem")).toHaveText(["Titel"])
+      await asks.getByRole("button", { name: "Abbrechen" }).click()
+      await expect(asks).toHaveCount(0)
+      expect(await heading(site)).toBe("Brotbackkurs am Hafen")
+      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
       await expect(status(page)).toContainText("Rückgängig gemacht. Die Seite ist wieder wie vorher.")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
@@ -70,6 +79,7 @@ for (const width of [1440, 390]) {
       await site.publishAsColleague(KURS, { title: ["Brotbackkurs am Hafen", "Brotbackkurs (ausgebucht)"], raum: ["Hafenspeicher", "Keller"] })
 
       await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
       const conflict = page.getByRole("region", { name: "Rückgängig: inzwischen geändert" })
       await expect(conflict).toBeVisible()
@@ -105,7 +115,7 @@ for (const width of [1440, 390]) {
       await expect(notice).toBeVisible()
       expect((await fetch(`${site.url}/kontakt/`)).status).toBe(410)
 
-      await notice.getByRole("button", { name: "Rückgängig" }).click()
+      await notice.getByRole("button", { name: "Löschen rückgängig machen" }).click()
 
       await expect(page.getByText("Rückgängig gemacht. Die Seite ist wieder da.")).toBeVisible()
       await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
@@ -272,7 +282,7 @@ test("edits made after the session ran out come back after the next login", asyn
 
   await expect(raum(page)).toHaveValue("Hafenspeicher")
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
-  await expect(page.getByText("Was zuletzt nicht gespeichert werden konnte, ist wieder da")).toBeVisible()
+  await expect(page.getByText("Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da.")).toBeVisible()
   const changes = () =>
     page.evaluate(async (id) => {
       const response = await fetch(`/panel/api/pages/${id}`)

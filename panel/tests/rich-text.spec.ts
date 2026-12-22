@@ -96,7 +96,7 @@ for (const width of [1440, 390]) {
       })
     })
 
-    test("a link is set through a dialog that accepts only http, https and mailto, and stores only its href", async ({ page, site }) => {
+    test("a link is set through the picker and stores only its href, whatever is typed", async ({ page, site }) => {
       const formular = await open(page, site, "Neu in der Backstube")
       const editor = formular.getByRole("textbox", { name: "Text" })
       await clear(page, editor)
@@ -104,26 +104,40 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("ControlOrMeta+a")
       await formular.getByRole("toolbar", { name: "Text formatieren" }).getByRole("button", { name: "Link" }).click()
 
-      const dialog = page.getByRole("dialog", { name: "Link" })
-      const address = dialog.getByRole("textbox", { name: "Adresse" })
-      for (const href of ["javascript:alert(1)", "ftp://example.org/", "tel:+494298123456", "kurs"]) {
-        await address.fill(href)
+      const dialog = page.getByRole("dialog", { name: "Wohin führt der Link?" })
+      const kind = dialog.getByRole("combobox", { name: "Der Link führt zu" })
+      const linked = (href: string) => ({ type: "doc", content: [paragraph(text("Zum Kurs", { type: "link", attrs: { href } }))] })
+      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await expect(dialog.getByRole("alert")).toContainText("Wähl aus, wohin der Link führen soll.")
+      await kind.selectOption("Andere Website")
+      const address = dialog.getByRole("textbox", { name: "Andere Website" })
+      for (const typed of ["javascript:alert(1)", "ftp://example.org/", "kurs", "kurse@example.org"]) {
+        await address.fill(typed)
         await dialog.getByRole("button", { name: "Übernehmen" }).click()
-        await expect(address).toHaveAccessibleDescription("Erlaubt sind Links mit https://, http:// oder mailto:.")
+        await expect(address).toHaveAccessibleDescription(/Bitte gib eine Adresse wie www\.beispiel\.de ein\./)
       }
-      await address.fill("https://example.org/kurs")
+      await address.fill("example.org/kurs")
       await dialog.getByRole("button", { name: "Übernehmen" }).click()
       await expect(dialog).toBeHidden()
-      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Zum Kurs", { type: "link", attrs: { href: "https://example.org/kurs" } }))] })
+      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked("https://example.org/kurs"))
 
       // With the cursor in the link, the dialog edits it.
       await editor.getByRole("link", { name: "Zum Kurs" }).click()
       await page.keyboard.press("ControlOrMeta+k")
       await expect(address).toHaveValue("https://example.org/kurs")
-      await address.fill("mailto:kurse@example.org")
+      await kind.selectOption("E-Mail-Adresse")
+      await dialog.getByRole("textbox", { name: "E-Mail-Adresse" }).fill("kurse@example.org")
       await page.keyboard.press("Enter")
       await expect(dialog).toBeHidden()
-      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Zum Kurs", { type: "link", attrs: { href: "mailto:kurse@example.org" } }))] })
+      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked("mailto:kurse@example.org"))
+
+      await editor.getByRole("link", { name: "Zum Kurs" }).click()
+      await page.keyboard.press("ControlOrMeta+k")
+      await kind.selectOption("Seite dieser Website")
+      await dialog.getByRole("combobox", { name: "Seite", exact: true }).selectOption({ label: "\u2003Brotbackkurs" })
+      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await expect(dialog).toBeHidden()
+      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked(KURS))
     })
 
     test("a table pasted from a spreadsheet keeps its cell texts apart", async ({ page, site }) => {
@@ -239,7 +253,8 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("ArrowLeft")
       for (let i = 0; i < "jeden Tag".length; i++) await page.keyboard.press("Shift+ArrowLeft")
       await toolbar.getByRole("button", { name: "Link" }).click()
-      await page.getByRole("dialog", { name: "Link" }).getByRole("textbox", { name: "Adresse" }).fill("https://example.org/dinkel?sorte=1&gross=ja")
+      await page.getByRole("combobox", { name: "Der Link führt zu" }).selectOption("Andere Website")
+      await page.getByRole("dialog").getByRole("textbox", { name: "Andere Website" }).fill("https://example.org/dinkel?sorte=1&gross=ja")
       await page.keyboard.press("Enter")
       // The editor takes the focus back a frame after the dialog closes.
       await expect(editor).toBeFocused()

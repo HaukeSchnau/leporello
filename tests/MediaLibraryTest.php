@@ -99,7 +99,7 @@ final class MediaLibraryTest extends TestCase
         $this->requireAltOnTheKurs();
 
         $file = self::body($this->api('GET', 'media/' . self::BROT));
-        self::assertSame(['name' => 'alt', 'type' => 'text', 'label' => 'Alternativtext', 'translatable' => true, 'required' => true], self::at($file, 'fields', 1));
+        self::assertSame(['name' => 'alt', 'type' => 'text', 'label' => 'Beschreibung', 'translatable' => true, 'required' => true], self::at($file, 'fields', 1));
         self::assertArrayNotHasKey('required', self::list(self::body($this->api('GET', 'media/' . self::PREISLISTE))['fields'])[1], 'no Page requires the PDF\'s');
 
         $saved = $this->api('PUT', 'media/' . self::BROT . '/change-set', ['rev' => 0, 'changes' => [['field' => 'alt', 'after' => null]]]);
@@ -109,7 +109,7 @@ final class MediaLibraryTest extends TestCase
             'field' => 'alt',
             'uses' => [['page' => self::KURS, 'field' => 'bild']],
             'code' => 'altRequired',
-            'message' => 'Diese Datei braucht einen Alternativtext: Eine Seite zeigt sie an einer Stelle, die einen verlangt.',
+            'message' => 'Beschreib bitte, was zu sehen ist. Eine Seite zeigt diese Datei an einer Stelle, die eine Beschreibung braucht.',
         ]], self::body($saved)['problems']);
         self::assertSame([], $this->pendingFiles());
     }
@@ -175,6 +175,57 @@ final class MediaLibraryTest extends TestCase
         $fromAFile = $this->api('PUT', 'media/' . self::BROT . '/change-set', ['rev' => 0, 'changes' => [['page' => self::PREISLISTE, 'field' => 'title', 'after' => 'Preise']]]);
         self::assertSame('otherRecord', self::at(self::body($fromAFile), 'problems', 0, 'code'));
         self::assertSame([], $this->pendingFiles());
+    }
+
+    public function testAPhotoAndItsAltTextGoOnlineInOneChangeSetWhereAltTextIsRequired(): void
+    {
+        $this->requireAltOnTheKurs();
+        $id = self::at(self::body($this->upload('Brotkorb.jpg', self::photo(1200, 800))), 'media', 'id');
+        self::assertIsString($id);
+        $photo = ['field' => 'bild', 'after' => $id];
+        $alt = ['page' => $id, 'field' => 'alt', 'after' => 'Ein Korb voller Brötchen'];
+
+        $alone = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [$photo]]);
+        self::assertSame([422, 'bild'], [$alone['status'], self::at(self::body($alone), 'problems', 0, 'field')], $alone['body']);
+        $both = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [$photo, $alt]]);
+        self::assertSame(200, $both['status'], $both['body']);
+        $published = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 1]);
+
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertSame('Ein Korb voller Brötchen', self::at(self::decode($this->read("media/$id/media.json")), 'fields', 'alt'));
+        self::assertSame($id, self::at(self::decode($this->read(self::KURS_FILE)), 'fields', 'bild'));
+
+        // Rückgängig takes both back.
+        $reverted = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => self::body($published)['id']]);
+        self::assertSame(200, $reverted['status'], $reverted['body']);
+        self::assertNull(self::at(self::decode($this->read("media/$id/media.json")), 'fields', 'alt'));
+        self::assertSame(self::BROT, self::at(self::decode($this->read(self::KURS_FILE)), 'fields', 'bild'));
+    }
+
+    public function testANewPageDescribesItsPhotoInItsOwnSet(): void
+    {
+        $this->requireAltOnTheKurs();
+        $id = self::at(self::body($this->upload('Osterhase.jpg', self::photo(1200, 800))), 'media', 'id');
+        self::assertIsString($id);
+        $page = self::body($this->api('POST', 'pages', ['template' => 'termin', 'path' => 'termine/osterbacken', 'fields' => ['title' => 'Osterbacken']]))['id'];
+        self::assertIsString($page);
+        $fields = [['field' => 'title', 'after' => 'Osterbacken'], ['field' => '$path', 'after' => 'termine/osterbacken'], ['field' => 'start', 'after' => '2027-03-27T10:00'], ['field' => 'bild', 'after' => $id]];
+
+        self::assertSame(422, $this->api('PUT', "pages/$page/change-set", ['rev' => 1, 'changes' => $fields])['status']);
+        $saved = $this->api('PUT', "pages/$page/change-set", ['rev' => 1, 'changes' => [...$fields, ['page' => $id, 'field' => 'alt', 'after' => 'Ein Hase aus Hefeteig']]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $published = $this->api('POST', "pages/$page/change-set/publish", ['rev' => 2]);
+
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertSame(200, $this->get('/termine/osterbacken/')['status']);
+        self::assertSame('Ein Hase aus Hefeteig', self::at(self::decode($this->read("media/$id/media.json")), 'fields', 'alt'));
+        self::assertSame($id, self::at(self::decode($this->read('content/termine/osterbacken/page.json')), 'fields', 'bild'));
+
+        // Nothing but media files goes along with a new Page.
+        $other = self::body($this->api('POST', 'pages', ['template' => 'seite', 'path' => 'neu', 'fields' => ['title' => 'Neu']]))['id'];
+        self::assertIsString($other);
+        $refused = $this->api('PUT', "pages/$other/change-set", ['rev' => 1, 'changes' => [['field' => '$path', 'after' => 'neu'], ['page' => self::KONTAKT, 'field' => 'title', 'after' => 'Anfahrt']]]);
+        self::assertSame('otherRecord', self::at(self::body($refused), 'problems', 0, 'code'));
     }
 
     public function testAPreviewShowsTheMediaChangesOfTheSet(): void

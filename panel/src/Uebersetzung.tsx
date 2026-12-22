@@ -36,9 +36,9 @@ const countsOf = (states: ReadonlyArray<Api.TranslationState>): Counts => ({
   missing: states.filter((state) => state === "missing").length,
 })
 
-/** What is left to translate, such as "1 veraltet, 3 fehlen", or null when nothing is. */
+/** What is left to translate, such as "1 veraltet, 3 nicht übersetzt", or null when nothing is. */
 const openText = ({ stale, missing }: Counts): string | null => {
-  const parts = [...(stale === 0 ? [] : [`${stale} veraltet`]), ...(missing === 0 ? [] : [`${missing} ${missing === 1 ? "fehlt" : "fehlen"}`])]
+  const parts = [...(stale === 0 ? [] : [`${stale} veraltet`]), ...(missing === 0 ? [] : [`${missing} nicht übersetzt`])]
   return parts.length === 0 ? null : parts.join(", ")
 }
 

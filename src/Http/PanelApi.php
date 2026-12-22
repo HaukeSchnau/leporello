@@ -34,6 +34,7 @@ use Leporello\OAuth\Grants;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Kit;
 use Leporello\Render\Renderer;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
@@ -87,7 +88,7 @@ final readonly class PanelApi
         'displaced' => 'Diese Seite wandert mit einer anderen gleich weiter. Veröffentliche die Schritte bitte einzeln.',
         'urlClash' => 'Diese Adresse hat schon eine andere Seite.',
         'template' => 'Diese Vorlage gibt es nicht.',
-        'altRequired' => 'Diese Datei braucht einen Alternativtext: Eine Seite zeigt sie an einer Stelle, die einen verlangt.',
+        'altRequired' => 'Beschreib bitte, was zu sehen ist. Eine Seite zeigt diese Datei an einer Stelle, die eine Beschreibung braucht.',
         'stillUsed' => 'Diese Datei wird noch verwendet. Nimm sie zuerst überall heraus.',
         'missingMedia' => 'Diese Datei ist nicht mehr in der Mediathek.',
     ];
@@ -709,13 +710,16 @@ final readonly class PanelApi
         };
         // How much there is to translate on each Page, once the editor's draft of it is published.
         $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
+        $tree = UrlTree::of($this->site);
+        // Where visitors find the Page, by language; empty while they can't.
+        $urls = static fn (string $path, Page $page): array => ['urls' => (object) ($page->status === 'draft' ? [] : $tree->urls($path))];
         $list = [];
         foreach ($pages->paths() as $id => $path) {
             $page = $pages->get($id);
-            $list[] = $summary($id, $path, $page) + $translations($page, $drafts[$id] ?? null) + $this->draft($sets, $drafts[$id] ?? null);
+            $list[] = $summary($id, $path, $page) + $urls($path, $page) + $translations($page, $drafts[$id] ?? null) + $this->draft($sets, $drafts[$id] ?? null);
         }
         foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
-            $list[] = $summary($id, $path, $page) + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
+            $list[] = $summary($id, $path, $page) + ['urls' => new \stdClass()] + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
         }
         $discarded = array_map(fn (ChangeSet $set): array => [
             'id' => $set->id,

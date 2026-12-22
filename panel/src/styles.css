@@ -1272,9 +1272,18 @@ fieldset.img > legend {
   color: var(--c-ink);
 }
 
+/* Placed in the window by useFitsWindow. */
 .ol-menu {
-  display: grid;
-  margin-top: 6px;
+  position: fixed;
+  inset: auto;
+  width: min(280px, calc(100vw - 16px));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: inherit;
   background: var(--c-surf);
   box-shadow:
     0 1px 2px rgb(0 0 0 / 0.08),
@@ -1283,6 +1292,8 @@ fieldset.img > legend {
 }
 
 .ol-type {
+  display: block;
+  width: 100%;
   padding: 8px 12px;
   border-bottom: 1px solid var(--c-line);
 }
@@ -2669,13 +2680,6 @@ dl.vs-times dd {
   pointer-events: auto;
 }
 .sc-insert .ol-menu {
-  position: absolute;
-  top: 12px;
-  right: 8px;
-  width: min(280px, calc(100% - 16px));
-  max-height: min(440px, 70dvh);
-  overflow: auto;
-  border-radius: 8px;
   pointer-events: auto;
 }
 /* Nothing hovers on a touch screen: every "+" shows, and the selected Section's handle. */
@@ -2695,4 +2699,77 @@ dl.vs-times dd {
   .sc-handle::before {
     top: 0;
   }
+}
+
+/* ---------- a link's target ---------- */
+
+fieldset.lk-f {
+  border: 0;
+  padding: 0;
+  margin: 0 0 14px;
+}
+.lk-f > legend {
+  padding: 0;
+}
+.lk {
+  display: grid;
+  gap: 6px;
+}
+.lk .in {
+  width: 100%;
+  min-width: 0;
+}
+
+/* ---------- what an image shows, under it ---------- */
+
+.fld.alt {
+  margin: 10px 0 4px;
+}
+.alt-about {
+  display: grid;
+  gap: 4px;
+}
+.alt-t {
+  margin: 8px 0 0;
+}
+
+/* ---------- the way to the website ---------- */
+
+.web {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.web-a {
+  text-decoration: none;
+}
+.web-url {
+  min-width: 0;
+  color: var(--c-mute);
+  overflow-wrap: anywhere;
+}
+.web-note {
+  flex-basis: 100%;
+}
+.web-see {
+  white-space: nowrap;
+  text-underline-offset: 3px;
+}
+
+/* ---------- what "Rückgängig" takes back ---------- */
+
+.rg-p {
+  margin: 0 0 8px;
+}
+.rg-list {
+  max-height: 40dvh;
+  overflow: auto;
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+.login-pk {
+  margin: 8px 0 0;
 }
