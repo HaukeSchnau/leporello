@@ -92,6 +92,25 @@ final class StarterWebspaceTest extends TestCase
         self::assertStringNotContainsString('<picture>', $sections['hero schlicht hell'], 'Nur Text shows no photo.');
     }
 
+    public function testEveryPageHasASearchBoxForItsLanguageAndLoadsTheSearchClientServedAsJavaScriptForAYear(): void
+    {
+        foreach (['/', '/termine/', '/termine/brotbackkurs/'] as $path) {
+            $page = $this->get($path);
+            self::assertSame(200, $page['status'], $path);
+            self::assertStringContainsString('<form class="suche" role="search" data-search="/search/de/" hidden', $page['body'], $path);
+            if (preg_match('~<script type="module" src="(/assets/search\.[0-9a-f]{16}\.js)"></script>~', $page['body'], $script) !== 1) {
+                self::fail("$path loads no search client.");
+            }
+
+            $client = $this->get($script[1]);
+
+            self::assertSame(200, $client['status']);
+            self::assertSame('text/javascript; charset=utf-8', $client['headers']['content-type']);
+            self::assertSame('public, max-age=31536000, immutable', $client['headers']['cache-control']);
+            self::assertSame((string) file_get_contents(dirname(__DIR__) . '/js/search.min.js'), $client['body'], 'The Site serves the client the package ships.');
+        }
+    }
+
     public function testTheHomeAndATerminPageRenderAndNothingOnThemLoadsFromAnotherHost(): void
     {
         $home = $this->get('/');

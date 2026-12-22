@@ -7,9 +7,9 @@ namespace Leporello\Http;
 use Leporello\SiteFiles;
 
 /**
- * The Site's CSS bundle and the fonts and images it names, under `/assets/`, from the `build/assets/`
- * that CI built into the live release. Only a name from one strict pattern reaches the disk: a
- * stem, the hash of the bytes and an extension the build writes.
+ * The Site's CSS bundle, the fonts and images it names, and the search client, under `/assets/`,
+ * from the `build/assets/` that CI built into the live release. Only a name from one strict pattern
+ * reaches the disk: a stem, the hash of the bytes and an extension the build writes.
  *
  * On a webspace, a name the live release lacks comes from a release a Deploy kept. A page rendered
  * just before a switch, from the cache or still in a visitor's browser, links the release before's
@@ -22,6 +22,7 @@ final readonly class SiteAssets
     /** Each file type the build writes into `build/assets/`, with the type it is served as. */
     public const array TYPES = [
         'css' => 'text/css; charset=utf-8',
+        'js' => 'text/javascript; charset=utf-8',
         'woff2' => 'font/woff2',
         'woff' => 'font/woff',
         'svg' => 'image/svg+xml',

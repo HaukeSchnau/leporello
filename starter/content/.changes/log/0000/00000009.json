@@ -1,0 +1,206 @@
+{
+    "seq": 9,
+    "id": "cs_01MACY8B7Y293ZYVT52A0VTV21",
+    "format": 1,
+    "author": "system:cli",
+    "appliedAt": "2026-12-21T18:36:37Z",
+    "changes": [
+        {
+            "page": "md_01MACY8B3RT4RDZWKFSQXH2CGM",
+            "field": "title",
+            "lang": "de",
+            "before": null,
+            "after": "Kursprogramm Brotbackkurs"
+        },
+        {
+            "page": "md_01MACY8B3RT4RDZWKFSQXH2CGM",
+            "field": "caption",
+            "lang": "de",
+            "before": null,
+            "after": "Der Ablauf des Brotbackkurses für Einsteiger, Stunde für Stunde."
+        },
+        {
+            "page": "pg_01MAC74CGM9KQD1MBMR9VNNMZP",
+            "field": "inhalt/se_01MAC74CGMPFH4E09KQ221D1WG",
+            "before": {
+                "id": "se_01MAC74CGMPFH4E09KQ221D1WG",
+                "type": "text",
+                "variant": "normal",
+                "tone": "hell",
+                "fields": {
+                    "titel": null,
+                    "text": {
+                        "type": "doc",
+                        "content": [
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "In drei Stunden backst du mit uns dein eigenes Sauerteigbrot. Wir zeigen dir, wie du den Teig führst, formst und im Steinofen backst."
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "heading",
+                                "attrs": {
+                                    "level": 2
+                                },
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Was du mitbringst"
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "bulletList",
+                                "content": [
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "text": "Eine Schürze"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "text": "Gute Laune und etwas Geduld"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Dein Brot nimmst du am Ende warm mit nach Hause."
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            },
+            "after": {
+                "id": "se_01MAC74CGMPFH4E09KQ221D1WG",
+                "type": "text",
+                "variant": "normal",
+                "tone": "hell",
+                "fields": {
+                    "titel": null,
+                    "text": {
+                        "type": "doc",
+                        "content": [
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "In drei Stunden backst du mit uns dein eigenes Sauerteigbrot. Wir zeigen dir, wie du den Teig führst, formst und im Steinofen backst."
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "heading",
+                                "attrs": {
+                                    "level": 2
+                                },
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Was du mitbringst"
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "bulletList",
+                                "content": [
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "text": "Eine Schürze"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "text": "Gute Laune und etwas Geduld"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Dein Brot nimmst du am Ende warm mit nach Hause."
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Wir treffen uns in der Backstube in der Hafenstraße. Parken kannst du in der Straße hinter dem Laden. Wie der Tag abläuft, steht im "
+                                    },
+                                    {
+                                        "type": "text",
+                                        "marks": [
+                                            {
+                                                "type": "link",
+                                                "attrs": {
+                                                    "href": "md_01MACY8B3RT4RDZWKFSQXH2CGM"
+                                                }
+                                            }
+                                        ],
+                                        "text": "Kursprogramm"
+                                    },
+                                    {
+                                        "type": "text",
+                                        "text": "."
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    ]
+}

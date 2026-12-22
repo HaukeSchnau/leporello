@@ -300,6 +300,8 @@ const layOut = async (root: string, smtpPort: number, fixture: Fixture) => {
   for (const folder of ["pointers", "cache", "media"]) await mkdir(join(root, folder), { recursive: true })
   await writeFile(join(root, "pointers/00000001-test"), "")
 
+  // The starter's search index, which a Publish writes, for the search box on its Pages.
+  if (fixture === "starter") await leporello(root, ["due"])
   const { setupSecret } = Schema.decodeUnknownSync(SetupSecret)(await leporello(root, ["setup:secret"]))
   await leporello(root, ["user:create", "--admin", EMAIL], { LEPORELLO_SETUP_SECRET: setupSecret, LEPORELLO_PASSWORD: PASSWORD })
   await leporello(root, ["smtp:password"], { LEPORELLO_SMTP_PASSWORD: MAILBOX_PASSWORD })

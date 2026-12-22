@@ -45,7 +45,7 @@ final class StarterSiteTest extends TestCase
         self::assertSame('', $stderr);
         self::assertSame(0, $exitCode, $stdout);
         $built = self::decode($stdout);
-        self::assertSame(['schema', 'classes', 'phpstan', 'tokens', 'css', 'stylesheet'], array_keys($built));
+        self::assertSame(['schema', 'classes', 'phpstan', 'tokens', 'css', 'stylesheet', 'search'], array_keys($built));
         self::assertStringContainsString('--accent: #b46029;', $this->read('build/tokens.css'));
         self::assertIsString($built['css']);
         $css = $this->read($built['css']);

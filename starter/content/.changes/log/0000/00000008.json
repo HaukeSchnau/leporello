@@ -1,0 +1,30 @@
+{
+    "seq": 8,
+    "id": "cs_01MACY8B463D1DDD5Z3JJAJH6Q",
+    "format": 1,
+    "author": "system:cli",
+    "createdAt": "2026-12-21T18:36:37Z",
+    "appliedAt": "2026-12-21T18:36:37Z",
+    "changes": [
+        {
+            "page": "md_01MACY8B3RT4RDZWKFSQXH2CGM",
+            "field": "$media",
+            "before": null,
+            "after": {
+                "format": 1,
+                "id": "md_01MACY8B3RT4RDZWKFSQXH2CGM",
+                "file": {
+                    "name": "557c8c9121b55ecd.pdf",
+                    "type": "application/pdf",
+                    "size": 1187
+                },
+                "fields": {
+                    "title": null,
+                    "alt": null,
+                    "caption": null,
+                    "credit": null
+                }
+            }
+        }
+    ]
+}
