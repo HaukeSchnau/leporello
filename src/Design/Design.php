@@ -188,7 +188,9 @@ final readonly class Design
                 }
             }
             foreach (self::outsideSection($type, $rule) as $selector) {
-                $problem($rule['line'], "the selector $selector reaches outside the Section $type", "start it with the Section's class, as in .$type " . ltrim($selector, '&'));
+                $problem($rule['line'], "the selector $selector reaches outside the Section $type", preg_match('~\A(?:&|[>+\~]|\.' . preg_quote($type, '~') . '(?![\w-]))~', $selector) === 1
+                    ? 'select only what is inside the Section; what stands next to it is styled in its own stylesheet or in ' . self::THEME
+                    : "start it with the Section's class, as in .$type " . ltrim($selector, '&'));
             }
         }
         $lastLine = substr_count(rtrim($css->source), "\n") + 1;
@@ -203,7 +205,8 @@ final readonly class Design
 
     /**
      * The selectors of $rule that can match outside the Section: at the top level, each must start
-     * with the Section type's class; nested, each may only refine the rule it sits in.
+     * with the Section type's class; nested, each may only refine the rule it sits in. Either way,
+     * none may step from the Section itself to a sibling, unless that is a Section of the same type.
      *
      * @param Rule $rule
      * @return list<string>
@@ -213,18 +216,64 @@ final readonly class Design
         if (preg_grep('~keyframes\z~', $rule['within']) !== []) {
             return [];
         }
-        $nested = in_array('rule', $rule['within'], true);
-        $outside = [];
-        foreach (self::selectorList($rule['selector']) as $selector) {
-            $inside = $nested
-                ? !str_contains($selector, '&') || str_starts_with($selector, '&')
-                : preg_match('{\A\.' . preg_quote($type) . '(?=\z|[\s>+~\[:.#])}', $selector) === 1;
-            if (!$inside) {
-                $outside[] = $selector;
-            }
+        // Whether a rule around this one matches the Section itself, so that a nested `& + p` leaves it.
+        $aroundIsSection = null;
+        foreach ($rule['nesting'] as $around) {
+            $aroundIsSection = in_array('section', self::reaches($type, $around, $aroundIsSection), true);
         }
 
-        return $outside;
+        return array_keys(array_filter(
+            self::reaches($type, $rule['selector'], $aroundIsSection),
+            static fn (string $reach): bool => $reach === 'outside',
+        ));
+    }
+
+    /**
+     * What each selector of a comma-separated list matches: the `section` itself, something `inside`
+     * it, or something `outside`.
+     *
+     * @param bool|null $aroundIsSection whether the rule around the list matches the Section itself, or null at the top level
+     * @return array<string, 'section'|'inside'|'outside'>
+     */
+    private static function reaches(string $type, string $selectors, ?bool $aroundIsSection): array
+    {
+        $reaches = [];
+        foreach (self::selectorList($selectors) as $selector) {
+            // What brackets hold only narrows what a selector matches.
+            $bare = self::withoutArguments($selector);
+            $own = '{\A\.' . preg_quote($type) . '(?=\z|[\s>+~\[:.#])}';
+            if ($aroundIsSection === null ? preg_match($own, $bare) !== 1 : str_contains($selector, '&') && !str_starts_with($selector, '&')) {
+                $reaches[$selector] = 'outside';
+                continue;
+            }
+            $reach = $aroundIsSection === false ? 'inside' : 'section';
+            // Without an &, a nested selector starts below the rule around it, or with a combinator of its own.
+            $relative = $aroundIsSection !== null && !str_starts_with($bare, '&') && preg_match('~\A[>+\~]~', $bare) !== 1;
+            preg_match_all('~\s*([>+\~]|\s)\s*([^\s>+\~]*)~', ($relative ? ' ' : '') . $bare, $steps, PREG_SET_ORDER);
+            foreach ($steps as [, $combinator, $compound]) {
+                if ($reach === 'section') {
+                    $toSibling = $combinator === '+' || $combinator === '~';
+                    $reach = match (true) {
+                        !$toSibling => 'inside',
+                        preg_match($own, $compound) === 1 => 'section',
+                        default => 'outside',
+                    };
+                }
+            }
+            $reaches[$selector] = $reach;
+        }
+
+        return $reaches;
+    }
+
+    /** $selector with each string and escape blanked, and nothing left in its brackets and parentheses. */
+    private static function withoutArguments(string $selector): string
+    {
+        return (string) preg_replace(
+            ['~\\\\.|"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'~s', '~\[[^\]]*\]~', '~\((?:[^()]|(?R))*\)~'],
+            ['_', '[]', '()'],
+            $selector,
+        );
     }
 
     /** @return list<string> the selectors of a comma-separated list, split only outside brackets and parentheses */

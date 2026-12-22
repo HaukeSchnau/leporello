@@ -182,6 +182,22 @@ final class DesignBuildTest extends TestCase
             'site/sections/text.css', "\tmax-width: 40rem;\n", "\tmax-width: 40rem;\n\n\t.dunkel & {\n\t\tmax-width: none;\n\t}\n",
             ['file' => 'site/sections/text.css', 'line' => 8, 'message' => 'the selector .dunkel & reaches outside the Section text', 'fix' => "start it with the Section's class, as in .text .dunkel &"],
         ];
+        yield 'a selector that steps to the next Section' => [
+            'site/sections/hero.css', '.hero h2 {', '.hero + .text {',
+            ['file' => 'site/sections/hero.css', 'line' => 7, 'message' => 'the selector .hero + .text reaches outside the Section hero', 'fix' => 'select only what is inside the Section; what stands next to it is styled in its own stylesheet or in site/theme.css'],
+        ];
+        yield 'a selector that steps to a Section further down and into it' => [
+            'site/sections/hero.css', '.hero h2 {', '.hero[data-tone="hell"]~.text h2 {',
+            ['file' => 'site/sections/hero.css', 'line' => 7, 'message' => 'the selector .hero[data-tone="hell"]~.text h2 reaches outside the Section hero', 'fix' => 'select only what is inside the Section; what stands next to it is styled in its own stylesheet or in site/theme.css'],
+        ];
+        yield 'a nested selector that steps to the next Section' => [
+            'site/sections/text.css', "\tmax-width: 40rem;\n", "\tmax-width: 40rem;\n\n\t& + .hero {\n\t\tdisplay: none;\n\t}\n",
+            ['file' => 'site/sections/text.css', 'line' => 8, 'message' => 'the selector & + .hero reaches outside the Section text', 'fix' => 'select only what is inside the Section; what stands next to it is styled in its own stylesheet or in site/theme.css'],
+        ];
+        yield 'a nested selector in a media query that steps to the next Section without an &' => [
+            'site/sections/text.css', "\tmax-width: 40rem;\n", "\tmax-width: 40rem;\n\n\t@media print {\n\t\t+ .hero {\n\t\t\tdisplay: none;\n\t\t}\n\t}\n",
+            ['file' => 'site/sections/text.css', 'line' => 9, 'message' => 'the selector + .hero reaches outside the Section text', 'fix' => 'select only what is inside the Section; what stands next to it is styled in its own stylesheet or in site/theme.css'],
+        ];
         yield 'a hex colour literal' => [
             'site/sections/hero.css', 'color: var(--accent);', 'color: #fff;',
             ['file' => 'site/sections/hero.css', 'line' => 8, 'message' => 'color uses the colour #fff; colours come from the Tones', 'fix' => 'use var(--on-accent), the Tone role closest to #fff, so each Tone sets its own colour'],
@@ -220,6 +236,16 @@ final class DesignBuildTest extends TestCase
         self::assertSame(1, $exitCode);
         self::assertSame(['error' => 'The design has 1 problem.', 'problems' => [$problem]], self::decode($stdout));
         self::assertDirectoryDoesNotExist("$this->site/build");
+    }
+
+    public function testASiblingSelectorInsideTheSectionBuilds(): void
+    {
+        $this->replaceIn('site/sections/hero.css', '.hero h2 {', '.hero h2, .hero p + p, .hero > h2 ~ p, .hero + .hero, .hero:has(+ .text) h2, .hero [title="a + b"] {');
+        $this->replaceIn('site/sections/text.css', "\tmax-width: 40rem;\n", "\tmax-width: 40rem;\n\n\t> * {\n\t\t& + p {\n\t\t\tmargin-top: 1em;\n\t\t}\n\t}\n");
+
+        [$exitCode, $stdout] = $this->leporello(['build']);
+
+        self::assertSame(0, $exitCode, $stdout);
     }
 
     public function testAStylesheetMissingForASectionTypeFailsTheBuild(): void
