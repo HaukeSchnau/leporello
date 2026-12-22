@@ -86,6 +86,10 @@ _Avoid_: history file, audit log, journal
 Apply a **Change set** to the live **Site**.
 _Avoid_: save, deploy, go live
 
+**Submission**:
+What a visitor sent through a form on the **Site**. It is personal data, never **Content**, and is deleted when its retention period ends.
+_Avoid_: message, entry, lead
+
 **Surface**:
 One way of editing the same **Content** in the panel: Formular (the fields card), Auf der Seite (the page canvas) or Abschnitte (the outline rail).
 _Avoid_: mode, view, editor
