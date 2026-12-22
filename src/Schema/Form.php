@@ -20,7 +20,8 @@ final class Form
     /** The honeypot's input, which no Field may take. */
     public const string HONEYPOT = 'website';
 
-    private const int RETENTION_DAYS = 30;
+    /** How long the panel keeps a submission when nothing says otherwise. */
+    public const int RETENTION_DAYS = 30;
 
     private Fields $fields;
     private ?string $recipient = null;

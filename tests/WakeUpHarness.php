@@ -6,7 +6,7 @@ namespace Leporello\Tests;
 
 use PHPUnit\Framework\Assert;
 
-/** A webspace on a faked clock with scheduled Change sets, for the wake-up tests. Needs FpmWebspace. */
+/** A webspace on FakeClock's clock with scheduled Change sets, for the wake-up tests. Needs FpmWebspace. */
 trait WakeUpHarness
 {
     use FakeClock;

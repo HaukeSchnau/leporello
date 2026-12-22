@@ -197,7 +197,7 @@ interface Answer {
   readonly body: unknown
 }
 
-const send = (
+export const send = (
   method: "GET" | "POST" | "PUT" | "DELETE",
   route: string,
   options: { readonly csrf?: string; readonly body?: unknown; readonly file?: { readonly bytes: Blob; readonly name: string }; readonly keepalive?: boolean } = {},
@@ -265,7 +265,7 @@ const refused = (answer: Answer) =>
           (Schema.is(ErrorBody)(answer.body) ? answer.body.error : `Der Server hat mit ${answer.status} geantwortet.`)),
   })
 
-const decode =
+export const decode =
   <S extends Schema.Decoder<unknown>>(schema: S) =>
   (answer: Answer): Effect.Effect<S["Type"], Unauthorized | Stale | Conflicted | Invalid | Refused> => {
     if (answer.status === 401) return Effect.fail(new Unauthorized({ message: refused(answer).message }))
