@@ -7,11 +7,11 @@ namespace Leporello\Http;
 use Leporello\AtomicFiles;
 use Leporello\Backup\Restore;
 use Leporello\Backup\Snapshot;
+use Leporello\Changes\IrreversibleMigration;
 use Leporello\Changes\Migrate;
 use Leporello\Changes\Migrations;
 use Leporello\Changes\Publish;
 use Leporello\Changes\SiteLock;
-use Leporello\ContentError;
 use Leporello\Deploy\DeployToken;
 use Leporello\Deploy\Preflight;
 use Leporello\Json;
@@ -25,10 +25,11 @@ use Leporello\SiteFiles;
  *   `storage/snapshots/<release>.zip` for a rollback the migration cannot undo.
  * - `migrate`, after the switch: brings the Content to this release's format, which the first
  *   visitor's request would do too, and says what it did or why it failed. With `{"to": <format>}`,
- *   a rollback has the live release take the Content down to the format of the release before.
- * - `restore`, for a rollback past a step that cannot be reversed: `{"snapshot": <release>}` puts
- *   `storage/snapshots/<release>.zip` back, and keeps the Content it replaces in
- *   `storage/snapshots/<this release>.replaced.zip`.
+ *   a rollback has the live release take the Content down to the format of the release before. A
+ *   500 says `"irreversible": true` when a step has no way down, and then nothing was written.
+ * - `restore`, for a rollback past a step that cannot be reversed: `{"to": <format>}` puts the newest
+ *   `storage/snapshots/<release>.zip` back that a release of that format reads, and keeps the
+ *   Content it replaces in `storage/snapshots/<this release>.replaced.zip`.
  *
  * Once a rollback has taken the Content below the live release's format, that release no longer
  * migrates it up itself (see Migrate::ROLLBACK_FILE).
@@ -100,8 +101,10 @@ final readonly class DeployEndpoint
             return self::json(200, $to === null
                 ? (new Migrate($this->site->content, Publish::of($this->site, $this->site->schema()), Migrations::shipped()))()
                 : (new Migrate($this->site->content, $this->withoutCache(), Migrations::shipped()))->rollBack($this->site, $to));
-        } catch (ContentError $e) {
-            return self::json(500, ['error' => $e->getMessage()]);
+        } catch (IrreversibleMigration $e) {
+            return self::json(500, ['error' => $e->getMessage(), 'irreversible' => true]);
+        } catch (\Throwable $e) {
+            return self::failed('migrating the Content', $e);
         }
     }
 
@@ -111,23 +114,51 @@ final readonly class DeployEndpoint
         if (!$this->isLive()) {
             return self::json(409, ['error' => "Release $release is not live, so it does not restore the Content."]);
         }
-        $from = self::field($body, 'snapshot');
-        if (!is_string($from) || preg_match('/\A[0-9A-Za-z][0-9A-Za-z-]*\z/', $from) !== 1) {
-            return self::json(400, ['error' => 'snapshot is the release whose snapshot to restore.']);
+        $to = self::field($body, 'to');
+        if (!is_int($to)) {
+            return self::json(400, ['error' => 'to is the content format the restored snapshot may have at most.']);
         }
-        $snapshot = $this->site->storagePath("snapshots/$from.zip");
-        if (!is_file($snapshot)) {
-            return self::json(404, ['error' => "There is no snapshot storage/snapshots/$from.zip."]);
-        }
-        $replaced = $this->site->storage('snapshots') . "/$release.replaced.zip";
-        Migrate::holdBack($this->site);
         try {
+            $snapshot = $this->newestSnapshot($release, $to);
+            if ($snapshot === null) {
+                return self::json(404, ['error' => "No snapshot in storage/snapshots/ is at format $to or older."]);
+            }
+            $replaced = $this->site->storage('snapshots') . "/$release.replaced.zip";
+            Migrate::holdBack($this->site);
             $answer = Restore::snapshot($this->site, $this->withoutCache(), $snapshot, $replaced);
-        } catch (ContentError $e) {
-            return self::json(500, ['error' => $e->getMessage()]);
+        } catch (\Throwable $e) {
+            return self::failed('restoring the snapshot', $e);
         }
 
-        return self::json(200, ['restored' => "storage/snapshots/$from.zip", 'replaced' => "storage/snapshots/$release.replaced.zip"] + $answer);
+        return self::json(200, ['restored' => 'storage/snapshots/' . basename($snapshot), 'replaced' => "storage/snapshots/$release.replaced.zip"] + $answer);
+    }
+
+    /**
+     * The newest snapshot a Deploy up to $release took that a release of $format reads. An older one
+     * may be left from a Deploy that was rolled back, and edits were published since.
+     */
+    private function newestSnapshot(string $release, int $format): ?string
+    {
+        $folder = $this->site->storagePath('snapshots');
+        foreach (@scandir($folder, SCANDIR_SORT_DESCENDING) ?: [] as $name) {
+            if (preg_match('/\A([0-9A-Za-z][0-9A-Za-z-]*)\.zip\z/', $name, $match) === 1 && strcmp($match[1], $release) <= 0 && Snapshot::format("$folder/$name") <= $format) {
+                return "$folder/$name";
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * What failed goes to the Deploy, whose token opened this endpoint, and in full to the error log.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private static function failed(string $what, \Throwable $e): array
+    {
+        error_log("Leporello: $what for a Deploy failed: $e");
+
+        return self::json(500, ['error' => $e->getMessage()]);
     }
 
     private function isLive(): bool

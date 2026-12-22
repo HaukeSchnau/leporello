@@ -78,7 +78,11 @@ final readonly class Migrations
         return $this->steps === [] ? 1 : (int) array_key_last($this->steps);
     }
 
-    /** The step between two neighbouring formats, up or down. */
+    /**
+     * The step between two neighbouring formats, up or down.
+     *
+     * @throws IrreversibleMigration when the step goes down and its migration cannot
+     */
     public function step(int $from, int $to): Migration
     {
         $definition = abs($to - $from) === 1 ? $this->steps[max($from, $to)] ?? null : null;
@@ -89,7 +93,7 @@ final readonly class Migrations
         $page = $up ? $definition['up'] : $definition['down'];
         $path = $up ? $definition['upPath'] : $definition['downPath'];
         if ($page === null || $path === null) {
-            throw new ContentError("The migration {$definition['name']} cannot be reversed.");
+            throw new IrreversibleMigration("The migration {$definition['name']} cannot be reversed.");
         }
 
         return new Migration($definition['name'], $from, $to, $page, $path);

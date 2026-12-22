@@ -67,6 +67,14 @@ final class Snapshot
         return $entries;
     }
 
+    /** The content format of the snapshot zip $file. */
+    public static function format(string $file): int
+    {
+        $format = json_decode(self::entries($file)['content/.changes/format.json'], true);
+
+        return is_array($format) && is_int($format['format'] ?? null) ? $format['format'] : throw new ContentError('The snapshot names no content format.');
+    }
+
     /**
      * The zip's bytes. Publish's hold() first finishes a half-applied head, so the log never runs ahead
      * of the Pages. The files are read under the lock and zipped after it is released.

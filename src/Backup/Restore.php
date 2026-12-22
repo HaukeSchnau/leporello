@@ -19,11 +19,14 @@ use Leporello\SiteFiles;
  * Before it writes, it keeps what it replaces in a zip of its own, which it writes only once, so a
  * restore run again keeps the Content from before the first run. It writes in place under the Site
  * lock rather than swapping `content/`, since every process locks `content/.changes/lock`, which must
- * stay one file. The format goes last, so a restore cut short leaves the Content at the newer format,
- * where the rollback that runs again starts over. Safe to repeat.
+ * stay one file. A write that fails puts the Content back as it was. The format goes last, so a
+ * restore the process dies in leaves the Content at the newer format, where the rollback that runs
+ * again starts over. Safe to repeat.
  */
 final readonly class Restore
 {
+    private const string FORMAT = 'content/.changes/format.json';
+
     /**
      * @param string $snapshot the snapshot zip
      * @param string $replaced where to keep the Content the restore replaces
@@ -34,35 +37,31 @@ final readonly class Restore
         $entries = Snapshot::entries($snapshot);
 
         return $publish->hold(static function () use ($site, $entries, $replaced): array {
-            $root = dirname($site->content);
             $files = new AtomicFiles("$site->content/.changes/tmp");
             $current = Snapshot::read($site);
-            if (!is_file($replaced)) {
+            $isFirstRun = !is_file($replaced);
+            if ($isFirstRun) {
                 (new AtomicFiles($site->storage('tmp')))->replace($replaced, Snapshot::zip($site, $current));
             }
-            $format = 'content/.changes/format.json';
-            foreach ($entries as $name => $bytes) {
-                if ($name !== $format && ($current[$name] ?? null) !== $bytes) {
-                    self::folder(dirname("$root/$name"));
-                    $files->replace("$root/$name", $bytes);
+            try {
+                self::replace($site, $files, $current, $entries);
+            } catch (\Throwable $e) {
+                try {
+                    self::replace($site, $files, $entries, $current);
+                } catch (\Throwable $again) {
+                    throw new \RuntimeException("{$e->getMessage()} Putting the Content back failed too: {$again->getMessage()}", previous: $e);
                 }
+                if ($isFirstRun) {
+                    // Nothing was replaced, and the next restore keeps the Content as it is by then.
+                    unlink($replaced);
+                }
+                throw $e;
             }
-            foreach (array_keys(array_diff_key($current, $entries)) as $name) {
-                if (!unlink("$root/$name")) {
-                    throw new \RuntimeException("Could not delete $name.");
-                }
-                // A Page created or moved since leaves no folder behind, unless other Pages live below it.
-                $folder = str_ends_with($name, '/page.json') ? dirname("$root/$name") : $site->content;
-                while ($folder !== $site->content && @rmdir($folder)) {
-                    $folder = dirname($folder);
-                }
-            }
-            $files->replace("$root/$format", $entries[$format]);
             // The where-used index counts seqs of the log it was built from, which is not this one.
             (new Uses($site->content, $files))->forget();
 
             $count = static fn (string $pattern): int => count(preg_grep($pattern, array_keys($entries)) ?: []);
-            $decoded = json_decode($entries[$format], true);
+            $decoded = json_decode($entries[self::FORMAT], true);
 
             return [
                 'format' => is_array($decoded) && is_int($decoded['format'] ?? null) ? $decoded['format'] : 1,
@@ -75,13 +74,51 @@ final readonly class Restore
     }
 
     /**
+     * Makes the Content $new where it is $old, or partly $new already, and its format last. Only files
+     * that differ are written.
+     *
+     * @param array<string, string> $old bytes by entry name
+     * @param array<string, string> $new
+     */
+    private static function replace(SiteFiles $site, AtomicFiles $files, array $old, array $new): void
+    {
+        $root = dirname($site->content);
+        $write = static function (string $name, string $bytes) use ($root, $files): void {
+            if (@file_get_contents("$root/$name") !== $bytes) {
+                self::folder(dirname("$root/$name"));
+                $files->replace("$root/$name", $bytes);
+            }
+        };
+        foreach (array_diff_key($new, [self::FORMAT => true]) as $name => $bytes) {
+            $write($name, $bytes);
+        }
+        foreach (array_keys(array_diff_key($old, $new)) as $name) {
+            if (!@unlink("$root/$name") && is_file("$root/$name")) {
+                throw new \RuntimeException("Could not delete $name.");
+            }
+            // A Page created or moved since leaves no folder behind, unless other Pages live below it.
+            $folder = str_ends_with($name, '/page.json') ? dirname("$root/$name") : $site->content;
+            while ($folder !== $site->content && @rmdir($folder)) {
+                $folder = dirname($folder);
+            }
+        }
+        if (isset($new[self::FORMAT])) {
+            $write(self::FORMAT, $new[self::FORMAT]);
+        }
+    }
+
+    /**
      * Brings one of the Site's restic snapshots back, as `leporello restore` does: the media bytes of
-     * its mirror first, which are only ever added, then its Snapshot through snapshot(), which keeps
-     * the Content it replaces in `storage/snapshots/restic-<ID>.replaced.zip`. Safe to repeat.
+     * its mirror first, then its Snapshot through snapshot(), which keeps the Content it replaces in
+     * `storage/snapshots/restic-<ID>.replaced.zip`. A media file that is missing or has other bytes
+     * than the mirror gets the mirror's; one the mirror lacks stays. Safe to repeat.
+     *
+     * A version whose bytes in the mirror do not hash to its name was damaged when the backup ran, so
+     * it is named in `damaged` and never written.
      *
      * @param string $snapshot `latest` or a restic snapshot's ID
      * @param string $scratch an empty private folder, which restic restores into
-     * @return array{snapshot: string, time: string, restored: array{format: int, pages: int, pending: int, log: int, media: int}, copied: int, replaced: string}
+     * @return array{snapshot: string, time: string, restored: array{format: int, pages: int, pending: int, log: int, media: int}, copied: int, damaged: list<string>, replaced: string} the media files written, and those damaged in the backup
      */
     public static function fromBackup(SiteFiles $site, Publish $publish, Restic $restic, string $snapshot, string $scratch): array
     {
@@ -91,18 +128,22 @@ final readonly class Restore
         $mirror = self::mirrored("$scratch/media");
         $media = dirname($site->content) . '/media';
         $files = new AtomicFiles($site->storage('tmp'));
-        $copied = 0;
+        [$copied, $damaged] = [0, []];
         foreach ($mirror as $name) {
-            if (!is_file("$media/$name")) {
+            $hash = hash_file('sha256', "$scratch/media/$name");
+            // A version is named after its own bytes. Its widths and its text are not.
+            if (preg_match('~/([0-9a-f]{16})\.(?!txt\z)[0-9a-z]+\z~', $name, $match) === 1 && !str_starts_with((string) $hash, $match[1])) {
+                $damaged[] = "media/$name";
+            } elseif (!is_file("$media/$name") || hash_file('sha256', "$media/$name") !== $hash) {
                 self::folder(dirname("$media/$name"));
-                $files->create("$media/$name", (string) file_get_contents("$scratch/media/$name"));
+                $files->replaceWithCopy("$media/$name", "$scratch/media/$name");
                 $copied++;
             }
         }
         $replaced = "restic-{$found['id']}.replaced.zip";
         $restored = self::snapshot($site, $publish, "$scratch/snapshot.zip", $site->storage('snapshots') . "/$replaced");
 
-        return ['snapshot' => $found['id'], 'time' => $found['time'], 'restored' => $restored, 'copied' => $copied, 'replaced' => "storage/snapshots/$replaced"];
+        return ['snapshot' => $found['id'], 'time' => $found['time'], 'restored' => $restored, 'copied' => $copied, 'damaged' => $damaged, 'replaced' => "storage/snapshots/$replaced"];
     }
 
     /**

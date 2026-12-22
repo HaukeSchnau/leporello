@@ -25,6 +25,22 @@ final readonly class AtomicFiles
         }
     }
 
+    /** Replaces $path with a copy of the file $source, which is never in memory whole. */
+    public function replaceWithCopy(string $path, string $source): void
+    {
+        $temp = $this->tempName();
+        $from = fopen($source, 'r');
+        $to = fopen($temp, 'x');
+        if ($from === false || $to === false || stream_copy_to_stream($from, $to) !== filesize($source) || !fflush($to) || !fsync($to)) {
+            throw new \RuntimeException("Could not copy $source to $temp.");
+        }
+        fclose($from);
+        fclose($to);
+        if (!rename($temp, $path)) {
+            throw new \RuntimeException("Could not rename a temp file to $path.");
+        }
+    }
+
     /**
      * Creates $path with $bytes unless it exists. By `link` where the host allows it; where it is
      * disabled, by `fopen` with mode `x`, which can leave a partial file if the process dies.

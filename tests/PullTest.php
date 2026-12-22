@@ -82,6 +82,16 @@ final class PullTest extends TestCase
         [$exitCode, $again] = $this->pull($this->createSnapshotToken());
         self::assertSame(0, $exitCode, $again);
         self::assertSame(0, self::decode($again)['fetched'] ?? null, 'Bytes already at home are not fetched again.');
+
+        // A version cut short at home comes again.
+        $media = $this->mediaFiles($this->site);
+        $version = current(preg_grep('~/[0-9a-f]{16}\.(?:jpg|pdf)\z~', array_keys($media)) ?: []);
+        self::assertIsString($version);
+        file_put_contents("$this->local/media/$version", '');
+        [$exitCode, $again] = $this->pull($this->createSnapshotToken());
+        self::assertSame(0, $exitCode, $again);
+        self::assertSame(1, self::decode($again)['fetched'] ?? null);
+        self::assertSame($media, $this->mediaFiles($this->local));
     }
 
     public function testPullWithoutAValidTokenChangesNothing(): void

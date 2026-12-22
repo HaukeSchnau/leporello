@@ -19,7 +19,8 @@ use Leporello\SiteFiles;
  *
  * Every name in the zip and in each media record is untrusted. The whole Snapshot is checked, and
  * every byte fetched, before the Content changes, so a refused pull leaves the Content as it was.
- * Media bytes are only ever added, as in the library itself.
+ * Media bytes are only ever added, as in the library itself, except that a version whose bytes at home
+ * do not hash to its name is damaged and is fetched again.
  *
  * Only each file's current version comes home, with its widths: `check` and rendering need nothing
  * else, and the backup's media mirror keeps every older version. Reverting a replaced file locally
@@ -105,8 +106,8 @@ final readonly class Pull
     }
 
     /**
-     * Fetches the bytes of the version and its widths that are not at home yet. The version's bytes
-     * must hash to its name. A width the Site never wrote is skipped, as a page skips it.
+     * Fetches the bytes of the version and its widths that are not at home yet, and the version again
+     * when its bytes at home are damaged. The version's bytes must hash to its name. A width the Site never wrote is skipped, as a page skips it.
      *
      * @param array{name: string, type: string, size: int, width?: int, height?: int} $version its name checked by MediaFile
      * @return int how many files were fetched
@@ -124,7 +125,7 @@ final readonly class Pull
         $fetched = 0;
         foreach ($names as $name => $isVersion) {
             $path = "$this->media/$id/$name";
-            if (is_file($path)) {
+            if (is_file($path) && (!$isVersion || self::isVersion($name, (string) hash_file('sha256', $path)))) {
                 continue;
             }
             [$status, $bytes] = self::request('GET', $this->url . "/media/$id/$name", []);
@@ -134,15 +135,21 @@ final readonly class Pull
             if ($status !== 200) {
                 throw new ContentError("The Site answered $status for media/$id/$name.");
             }
-            if ($isVersion && substr(hash('sha256', $bytes), 0, 16) !== pathinfo($name, PATHINFO_FILENAME)) {
+            if ($isVersion && !self::isVersion($name, hash('sha256', $bytes))) {
                 throw new ContentError("The bytes the Site sent for media/$id/$name are not the version that name stands for.");
             }
             self::folder("$this->media/$id");
-            $this->files->create($path, $bytes);
+            $this->files->replace($path, $bytes);
             $fetched++;
         }
 
         return $fetched;
+    }
+
+    /** Whether a version's $name stands for bytes with this SHA-256. */
+    private static function isVersion(string $name, string $hash): bool
+    {
+        return substr($hash, 0, 16) === pathinfo($name, PATHINFO_FILENAME);
     }
 
     /**
