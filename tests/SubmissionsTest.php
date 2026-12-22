@@ -336,4 +336,19 @@ final class SubmissionsTest extends TestCase
     {
         return array_map(static fn (array $submission): mixed => is_array($submission['fields']) ? $submission['fields']['name'] : null, $this->submissions('kontakt'));
     }
+    public function testReviewRetentionWhenRenamed(): void
+    {
+        $path=$this->release().'/site/schema.php';
+        file_put_contents($path,str_replace('->retention(30)','->retention(60)',file_get_contents($path)));
+        $this->receive(self::RECEIVED_AT);
+        $this->logInAsEditor();
+        self::assertSame(60,$this->kontakt()['retentionDays']);
+        file_put_contents($path,str_replace(["Form::make('kontakt'", "->form('kontakt')"], ["Form::make('anfrage'", "->form('anfrage')"],file_get_contents($path)));
+        $this->clockAt(self::RECEIVED_AT + 30 * self::DAY);
+        self::assertSame(200, $this->get('/termine/')['status']);
+        [$code,$out] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => gmdate('c', self::RECEIVED_AT + 30 * self::DAY)]);
+        fwrite(STDERR,$out);
+        self::assertSame(0,$code);
+        self::assertCount(1, $this->submissions('kontakt'));
+    }
 }

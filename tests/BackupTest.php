@@ -429,4 +429,17 @@ final class BackupTest extends TestCase
 
         return $files;
     }
+    public function testReviewDamagedMedia(): void
+    {
+        [$exit, $out,$err] = $this->backup();
+        self::assertSame(0,$exit,$out.$err);
+        $name='media/md_01JFQD00000000000000000000/0c57c5334ee55103.pdf';
+        $pdf="$this->repository/$name";
+        $original = file_get_contents("$this->site/$name");
+        self::assertSame(218,strlen($original));
+        file_put_contents($pdf, '');
+        [$exit,$out,$err]=$this->inRepository(['restore']);
+        fwrite(STDERR,"restore exit=$exit, bytes after=".strlen(file_get_contents($pdf))." ".$out.$err);
+        self::assertSame($original,file_get_contents($pdf));
+    }
 }

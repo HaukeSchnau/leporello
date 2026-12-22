@@ -62,6 +62,7 @@ final class DeployTest extends TestCase
         $this->installSite();
         $this->startSftp();
         $this->fpmSettings = ['opcache.enable' => '1', 'opcache.validate_timestamps' => '0'];
+        $this->serverEnvironment['LEPORELLO_TEST_OUTBOUND_ADDRESS'] = self::freeAddress();
         $this->startApache();
     }
 
@@ -952,5 +953,55 @@ final class DeployTest extends TestCase
         ksort($files);
 
         return $files;
+    }
+    public function testReviewDownThrows(): void
+    {
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $first = self::deployed($stdout)['release'];
+        $this->nextEdition();
+        $this->shipMigrations('review');
+        [$exitCode, $stdout] = $this->deploy();
+        self::assertSame(0, $exitCode, $stdout);
+        $second = self::deployed($stdout)['release'];
+        self::assertFileExists("$this->site/storage/snapshots/$second.zip");
+        // Since the Deploy, a client published an edit and keeps another as a draft, both at the new format.
+        $this->pendingOnTheWebspace(self::EDIT, 'approved', 2, ['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => self::HOME_TITLE, 'after' => 'Seit dem Deploy geändert']);
+        [$exitCode, $stdout] = $this->onRelease($second, ['publish', self::EDIT]);
+        self::assertSame(0, $exitCode, $stdout);
+        $this->pendingOnTheWebspace(self::DRAFT, 'approved', 2, ['page' => self::KONTAKT, 'field' => 'title', 'lang' => 'de', 'before' => 'Kontakt', 'after' => 'So finden Sie uns']);
+        $requests = count($this->deploySteps());
+
+        [$exitCode, $stdout, $stderr] = $this->rollback();
+
+        fwrite(STDERR, $stdout . $stderr . " Live edit: " . (str_contains($this->get('/?fresh')['body'], 'Seit dem Deploy geändert') ? 'present' : 'absent') . PHP_EOL);
+        self::assertSame(1, $exitCode);
+    }
+    public function testReviewFailedRelease(): void
+    {
+        self::assertSame(0, $this->deploy()[0]);
+        $before = self::names("$this->site/releases")[0];
+        // A Site that renders fine in CI but not on the host, where the release has no .git, and
+        // whose preflight passes, since a preflight renders nothing.
+        $this->nextEdition();
+        $this->edit('site/layout.php', '<main>', '<main><?php if (!is_dir(dirname(__DIR__) . "/.git")) { throw new \RuntimeException("Nur auf dem Host"); } ?>');
+
+        [$exitCode, $stdout] = $this->deploy();
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('health check', self::error($stdout));
+        $pointers = self::names("$this->site/pointers");
+        self::assertSame("00000003-$before", end($pointers));
+        $home = $this->get('/?fresh');
+        self::assertSame($before, $home['headers']['x-leporello-release'] ?? null);
+        self::assertStringContainsString('Ausgabe 1', $home['body']);
+        $this->nextEdition();
+        $this->edit('site/layout.php', 'if (!is_dir(dirname(__DIR__) . "/.git"))', 'if (false)');
+        [$code, $out] = $this->deploy();
+        self::assertSame(0, $code, $out);
+        fwrite(STDERR, "Good release: $before, releases " . json_encode(self::names("$this->site/releases")) . PHP_EOL);
+        [$exitCode, $stdout, $stderr] = $this->rollback();
+        fwrite(STDERR, $stdout . $stderr . " After rollback " . json_encode(self::names("$this->site/pointers")) . ' HTTP ' . $this->get('/?fresh')['status'] . PHP_EOL);
+        self::assertSame(0, $exitCode);
     }
 }
