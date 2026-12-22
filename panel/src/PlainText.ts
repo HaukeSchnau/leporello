@@ -140,7 +140,7 @@ export const edit = (
   host.addEventListener("keydown", onKeyDown)
   host.addEventListener("compositionstart", onStart)
   host.addEventListener("compositionend", onEnd)
-  host.focus({ preventScroll: true })
+  Canvas.focus(host)
   select(host, Math.max(0, from - indent), Math.max(0, to - indent))
 
   return {

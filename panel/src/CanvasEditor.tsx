@@ -191,7 +191,7 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
     })
     const at = editor.view.posAtCoords(session.at)?.pos ?? editor.state.doc.content.size
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(at))))
-    host.focus({ preventScroll: true })
+    Canvas.focus(host)
     setOpen({ editor, host })
     return () => {
       const after = rendering(editor, page)

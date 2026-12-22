@@ -129,6 +129,8 @@ test.describe("at 1440 px", () => {
     await handle(page, 3).focus()
     await page.keyboard.press("Space")
     await announced(page, "Abschnitt 3 ist jetzt an Stelle 3.")
+    // dnd-kit hears no arrow key in the first milliseconds after the lift.
+    await page.waitForTimeout(100)
     await page.keyboard.press("ArrowUp")
     await announced(page, "Abschnitt 3 ist jetzt an Stelle 2.")
     await page.keyboard.press("ArrowUp")
@@ -226,7 +228,7 @@ test.describe("at 390 px", () => {
 
   test("the selected Section's handle drags by touch, without scrolling the page away", async ({ page, site }) => {
     await open(page, site)
-    await section(page, ZEITEN).tap({ position: { x: 300, y: 8 } })
+    await section(page, ZEITEN).tap({ position: { x: 100, y: 8 } })
     await expect(card(page)).toContainText("Abschnitt 2 von 3")
     await handle(page, 2).scrollIntoViewIfNeeded()
     const from = await boxOf(handle(page, 2))

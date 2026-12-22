@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react"
+import { useContext, useEffect, useMemo, useState } from "react"
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import type { Api } from "./Api.ts"
@@ -7,12 +7,14 @@ import { Assistenten } from "./Assistenten.tsx"
 import { ChangePassword } from "./ChangePassword.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
+import { Dockable, useDock, useNarrow } from "./Dock.tsx"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage, PlanButton } from "./Geplant.tsx"
 import { Login } from "./Login.tsx"
+import { Minimap } from "./Minimap.tsx"
 import { NewPage } from "./NewPage.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
@@ -258,18 +260,10 @@ function Shell(props: {
   )
 }
 
-// Below about 900 px the card opens in the flow under its Section (spec: Panel, Layout).
-const NARROW = "(max-width: 899px)"
-const subscribeNarrow = (onChange: () => void) => {
-  const query = window.matchMedia(NARROW)
-  query.addEventListener("change", onChange)
-  return () => query.removeEventListener("change", onChange)
-}
-const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW).matches)
-
 /**
  * The open Page's three Surfaces: the outline rail pinned on the left, the page preview in the middle
- * and the fields card docked on the right. On a narrow screen a Section's card opens under it instead.
+ * and the fields card docked on the right, or in the flow under its Section. On a narrow screen the
+ * card is always in the flow, and the rail is the minimap.
  */
 function Workspace(props: {
   readonly editing: Editor.Editing
@@ -281,18 +275,24 @@ function Workspace(props: {
   const narrow = useNarrow()
   const selected = useAtomValue(Editor.selectedAtom)
   const hasSections = props.editing.fields.some((field) => field.type === "sections")
-  const card = <Formular editing={props.editing} controller={props.controller} title={props.title} pages={props.pages} />
-  const anchored = narrow && selected !== null
+  const dock = useDock()
+  const [shown, setShown] = useState<Document | null>(null)
+  const docked = !narrow && (dock.docked || !hasSections)
+  const formular = <Formular editing={props.editing} controller={props.controller} title={props.title} pages={props.pages} />
+  const card = narrow || !hasSections ? formular : <Dockable dock={dock}>{formular}</Dockable>
+  const anchored = !docked && selected !== null
   return (
-    <div className="ws" data-outline={hasSections ? "" : undefined}>
+    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""}>
       <LanguageSwitch editing={props.editing} />
-      {hasSections && <Abschnitte editing={props.editing} controller={props.controller} />}
+      {hasSections && !narrow && <Abschnitte editing={props.editing} controller={props.controller} />}
+      {hasSections && narrow && <Minimap editing={props.editing} controller={props.controller} page={shown} />}
       {!anchored && <div className="ws-card">{card}</div>}
       <Seite
         page={props.editing.page}
         controller={props.controller}
-        docked={!narrow}
+        docked={docked}
         anchored={anchored ? card : undefined}
+        onShown={setShown}
         header={<Teilen page={props.editing.page} csrf={props.csrf} />}
       />
     </div>
