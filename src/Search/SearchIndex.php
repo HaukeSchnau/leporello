@@ -35,7 +35,7 @@ final readonly class SearchIndex
     public const string FOLDER = 'search';
 
     /** Goes up when the index's layout or its terms change, so every Site builds its index again. */
-    private const int FORMAT = 2;
+    private const int FORMAT = 3;
 
     private string $folder;
     /** The Content's temp folder, which sits on the same file system as `search/`. */

@@ -105,16 +105,11 @@ final class Tokens
         return self::$stems[$key];
     }
 
-    /**
-     * Without intl, an accent the German stemmer does not fold, as in "Café", stays in the term while
-     * the client strips it, so on such a host the word is not found.
-     */
+    /** As the client's withoutAccents(). On a host without intl, Normalizer is Symfony's polyfill. */
     private static function withoutAccents(string $word): string
     {
-        if (!class_exists(\Normalizer::class)) {
-            return $word;
-        }
+        $decomposed = \Normalizer::normalize($word, \Normalizer::FORM_D);
 
-        return (string) preg_replace('/\p{Mn}+/u', '', (string) \Normalizer::normalize($word, \Normalizer::FORM_D));
+        return is_string($decomposed) ? (string) preg_replace('/\p{Mn}+/u', '', $decomposed) : $word;
     }
 }
