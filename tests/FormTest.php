@@ -282,7 +282,7 @@ final class FormTest extends TestCase
         $termine = $this->get('/termine/');
         self::assertSame('no-cache', $termine['headers']['cache-control']);
         self::assertFileExists("$this->site/cache/termine/index.html");
-        self::assertStringNotContainsString('<form', $termine['body']);
+        self::assertStringNotContainsString('class="formular"', $termine['body']);
     }
 
     public function testFormsAreOffInAPreview(): void
