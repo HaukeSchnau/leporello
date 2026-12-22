@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { type ReactNode, useState } from "react"
 import type { Api } from "./Api.ts"
 
 // A conflict, resolved Field by Field: a colleague changed these Fields on the live Site since, and
@@ -12,6 +12,8 @@ export interface Row {
   readonly label: string
   readonly now: unknown
   readonly mine: unknown
+  /** Shows a value of the Field, where one line of text is not enough. */
+  readonly show?: ((value: unknown) => ReactNode) | undefined
 }
 
 /** A value as one line of text, for comparing two versions of a Field. */
@@ -64,8 +66,8 @@ export function Conflicts(props: {
           <div className="cf-row" key={key} role="radiogroup" aria-label={row.label}>
             <div className="cf-l">{row.label}</div>
             <div className="cf-opts">
-              <Option label={props.theirs.label} value={row.now} cta={props.theirs.cta} checked={choices[key] === "theirs"} onPick={() => pick("theirs")} />
-              <Option label={props.mine.label} value={row.mine} cta={props.mine.cta} checked={choices[key] === "mine"} onPick={() => pick("mine")} />
+              <Option label={props.theirs.label} value={(row.show ?? shown)(row.now)} cta={props.theirs.cta} checked={choices[key] === "theirs"} onPick={() => pick("theirs")} />
+              <Option label={props.mine.label} value={(row.show ?? shown)(row.mine)} cta={props.mine.cta} checked={choices[key] === "mine"} onPick={() => pick("mine")} />
             </div>
           </div>
         )
@@ -86,11 +88,11 @@ export function Conflicts(props: {
   )
 }
 
-function Option(props: { readonly label: string; readonly value: unknown; readonly cta: string; readonly checked: boolean; readonly onPick: () => void }) {
+function Option(props: { readonly label: string; readonly value: ReactNode; readonly cta: string; readonly checked: boolean; readonly onPick: () => void }) {
   return (
     <button className="opt" type="button" role="radio" aria-checked={props.checked} onClick={props.onPick}>
       <span className="opt-l">{props.label}</span>
-      <span className="opt-v">{shown(props.value)}</span>
+      <span className="opt-v">{props.value}</span>
       <span className="opt-cta">{props.cta}</span>
     </button>
   )

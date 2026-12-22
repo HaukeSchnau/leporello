@@ -369,6 +369,38 @@ final readonly class ChangeSet
         return new self($this->id, 'approved', $this->format, $this->author, ['approvedBy' => $by] + $this->meta, $this->changes, migration: $this->migration);
     }
 
+    /** This Proposal rejected by $by, with their reason if they gave one: the record its Assistant reads, until pruning deletes it. */
+    public function rejected(string $by, string $now, ?string $reason): self
+    {
+        $pending = ['rejectedBy' => $by, 'rejectedAt' => $now] + ($reason === null ? [] : ['reason' => $reason]);
+
+        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, pending: $pending);
+    }
+
+    /**
+     * This Proposal with $changes, once a person resolved its conflicts: it waits to be accepted again.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function proposedAgain(array $changes): self
+    {
+        return new self($this->id, 'proposed', $this->format, $this->author, array_diff_key($this->meta, ['approvedBy' => true]), $changes);
+    }
+
+    /**
+     * What a person sees of this set when they review it, as one hash: its changes with every `before`
+     * and `after`, who proposed it and when, its note, its times and its content format. Its status,
+     * its conflicts and who approved it stay out, so accepting it again after a lost answer still matches.
+     */
+    public function hash(): string
+    {
+        return hash('sha256', Json::encode(
+            ['id' => $this->id, 'format' => $this->format, 'author' => $this->author]
+            + $this->meta(['createdAt', ...self::AFTER_APPLIED])
+            + ['changes' => $this->changesJson()],
+        ));
+    }
+
     /**
      * This editing set discarded, because no one saved it for too long. It stays in `pending/` as a
      * rejected set, the record its author is told about, until pruning deletes it.
@@ -447,6 +479,18 @@ final readonly class ChangeSet
     {
         return str_starts_with($this->author, 'user:')
             && ($this->status === 'editing' || ($this->status === 'conflicted' && !isset($this->meta['publishAt'])));
+    }
+
+    /** Whether an Assistant proposed this set. */
+    public function isProposal(): bool
+    {
+        return str_starts_with($this->author, 'mcp:');
+    }
+
+    /** Whether this is a Proposal that is neither live nor rejected. */
+    public function isOpenProposal(): bool
+    {
+        return $this->isProposal() && in_array($this->status, ['proposed', 'approved', 'conflicted'], true);
     }
 
     /**

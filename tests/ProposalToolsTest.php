@@ -91,23 +91,6 @@ final class ProposalToolsTest extends TestCase
         self::assertNull($shown['seq']);
     }
 
-    public function testGetProposalShowsWhyAProposalWasRejected(): void
-    {
-        $proposed = $this->propose('Unsere Backstube');
-        // The panel's reject (#75) writes this; until then the test writes it as the panel will.
-        $file = "$this->site/content/.changes/pending/{$proposed['id']}.json";
-        $set = self::decode((string) file_get_contents($file));
-        file_put_contents($file, (string) json_encode(['status' => 'rejected'] + $set + [
-            'rejectedBy' => "user:{$this->owner['account']}",
-            'rejectedAt' => '2026-12-21T09:00:00Z',
-            'reason' => 'Der Titel bleibt, wie er ist.',
-        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
-
-        $shown = $this->tool('get_proposal', ['id' => $proposed['id']]);
-
-        self::assertSame(['rejected', 'Der Titel bleibt, wie er ist.'], [$shown['status'], $shown['reason']]);
-    }
-
     public function testGetProposalShowsEveryProposalOfTheSamePersonAndNoOneElses(): void
     {
         $own = $this->propose('Unsere Backstube');

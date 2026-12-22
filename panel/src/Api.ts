@@ -473,28 +473,28 @@ const NewPreviewLink = Schema.Struct({ link: Schema.Struct({ ...PreviewLink.fiel
 export interface NewPreviewLink extends Schema.Schema.Type<typeof NewPreviewLink.fields.link> {}
 
 export const previewLinks = (page: string) =>
-  send("GET", `pages/${page}/preview-links`).pipe(
+  send("GET", `${at(page)}/preview-links`).pipe(
     Effect.flatMap(decode(PreviewLinks)),
     Effect.map((answer) => answer.links),
   )
 
 export const createPreviewLink = (options: { readonly csrf: string; readonly page: string }) =>
-  send("POST", `pages/${options.page}/preview-links`, { csrf: options.csrf }).pipe(
+  send("POST", `${at(options.page)}/preview-links`, { csrf: options.csrf }).pipe(
     Effect.flatMap(decode(NewPreviewLink)),
     Effect.map((answer) => answer.link),
   )
 
 /** The answer lists the links that remain. */
 export const revokePreviewLink = (options: { readonly csrf: string; readonly page: string; readonly id: string }) =>
-  send("DELETE", `pages/${options.page}/preview-links/${options.id}`, { csrf: options.csrf }).pipe(
+  send("DELETE", `${at(options.page)}/preview-links/${options.id}`, { csrf: options.csrf }).pipe(
     Effect.flatMap(decode(PreviewLinks)),
     Effect.map((answer) => answer.links),
   )
 
 const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet) })
 
-/** Where a record's editing set lives: a Page's under pages/, a media file's under media/. */
-const at = (record: string) => (record.startsWith("md_") ? `media/${record}` : `pages/${record}`)
+/** Where a record's editing set lives: a Page's under pages/, a media file's under media/. A Proposal's own routes sit under proposals/. */
+const at = (record: string) => (record.startsWith("md_") ? `media/${record}` : record.startsWith("cs_") ? `proposals/${record}` : `pages/${record}`)
 
 /** The editor's editing Change set alone, to see which of its Fields moved on the live Site. */
 export const changeSet = (page: string) =>
@@ -566,5 +566,96 @@ export const cancelRevert = (options: { readonly csrf: string; readonly page: st
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("cancelled") }))),
     Effect.asVoid,
   )
+
+const ProposalStatus = Schema.Literals(["proposed", "approved", "conflicted", "rejected", "live"])
+
+const ProposalSummary = Schema.Struct({ id: Schema.String, status: ProposalStatus, note: Schema.NullOr(Schema.String), assistant: Schema.NullOr(Schema.String) })
+/** An open Proposal as the rail lists it. */
+export interface ProposalSummary extends Schema.Schema.Type<typeof ProposalSummary> {}
+
+const ProposalChange = Schema.Struct({
+  page: Schema.String,
+  field: Schema.String,
+  lang: Schema.optionalKey(Schema.String),
+  label: Schema.String,
+  /** The live value now, while the Proposal is open. */
+  before: Schema.Unknown,
+  after: Schema.Unknown,
+  /** Someone changed the live value since the Assistant read it. */
+  moved: Schema.optionalKey(Schema.Boolean),
+})
+export interface ProposalChange extends Schema.Schema.Type<typeof ProposalChange> {}
+
+const ProposalPage = Schema.Struct({
+  id: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  path: Schema.NullOr(Schema.String),
+  template: Schema.NullOr(Schema.String),
+  created: Schema.Boolean,
+})
+export interface ProposalPage extends Schema.Schema.Type<typeof ProposalPage> {}
+
+const Proposal = Schema.Struct({
+  id: Schema.String,
+  status: ProposalStatus,
+  /** What accepting it sends back, so only what the person saw goes live. */
+  hash: Schema.String,
+  note: Schema.NullOr(Schema.String),
+  /** The name of the Assistant's token. */
+  assistant: Schema.NullOr(Schema.String),
+  createdAt: Schema.NullOr(Schema.String),
+  publishAt: Schema.NullOr(Schema.String),
+  revertAt: Schema.NullOr(Schema.String),
+  /** The Site's time zone, which its times are shown in. */
+  zone: Schema.String,
+  rejectedAt: Schema.NullOr(Schema.String),
+  reason: Schema.NullOr(Schema.String),
+  pages: Schema.Array(ProposalPage),
+  /** The type of each Section the changes name, by its ID. */
+  sections: Schema.Record(Schema.String, Schema.String),
+  changes: Schema.Array(ProposalChange),
+  /** Why it can't go live whatever the person chooses per Field, in German. */
+  obstacles: Schema.Array(Schema.String),
+})
+/** An Assistant's Proposal as the panel reviews it, open or decided. */
+export interface Proposal extends Schema.Schema.Type<typeof Proposal> {}
+
+const ProposalBody = Schema.Struct({ proposal: Proposal })
+const RefusedDecision = Schema.Struct({ code: Schema.String, error: Schema.String, proposal: Proposal })
+
+export const proposals = send("GET", "proposals").pipe(
+  Effect.flatMap(decode(Schema.Struct({ proposals: Schema.Array(ProposalSummary) }))),
+  Effect.map((answer) => answer.proposals),
+)
+
+export const proposal = (id: string) =>
+  send("GET", at(id)).pipe(
+    Effect.flatMap(decode(ProposalBody)),
+    Effect.map((answer) => answer.proposal),
+  )
+
+/** What became of a decision: the Proposal as it stands now, and why the server refused the decision if it did. */
+export interface Decision {
+  readonly proposal: Proposal
+  readonly refusal: string | null
+}
+
+const decide = (csrf: string, id: string, decision: "accept" | "reject" | "resolve", body: unknown) =>
+  send("POST", `${at(id)}/${decision}`, { csrf, body }).pipe(
+    Effect.flatMap((answer) =>
+      answer.status === 409 && Schema.is(RefusedDecision)(answer.body)
+        ? Effect.succeed<Decision>({ proposal: answer.body.proposal, refusal: answer.body.error })
+        : decode(ProposalBody)(answer).pipe(Effect.map(({ proposal }): Decision => ({ proposal, refusal: null }))),
+    ),
+  )
+
+/** Accepts the Proposal as the person saw it: `hash` names what that was, and the server refuses anything else. */
+export const acceptProposal = (options: { readonly csrf: string; readonly id: string; readonly hash: string }) => decide(options.csrf, options.id, "accept", { hash: options.hash })
+
+export const rejectProposal = (options: { readonly csrf: string; readonly id: string; readonly reason: string }) => decide(options.csrf, options.id, "reject", { reason: options.reason })
+
+/** Resolves each Field that moved on the live Site. The Proposal then waits to be accepted as it became. */
+export const resolveProposal = (options: { readonly csrf: string; readonly id: string; readonly hash: string; readonly resolutions: ReadonlyArray<Resolution> }) =>
+  decide(options.csrf, options.id, "resolve", { hash: options.hash, resolutions: options.resolutions })
 
 export * as Api from "./Api.ts"

@@ -15,8 +15,8 @@ use Leporello\TestHooks;
  * Preview links, one file each in `storage/preview-links/`, named by the SHA-256 of the token. The
  * token itself is shown once and stored nowhere.
  *
- * A link lives for 7 days, until it is revoked, and only while its Change set is still a draft:
- * publishing the set or discarding it ends every link to it without touching the links' files.
+ * A link lives for 7 days, until it is revoked, and only while its Change set is still a draft or an
+ * open Proposal: publishing the set, discarding or rejecting it ends every link to it without touching the links' files.
  */
 final readonly class PreviewLinks
 {
@@ -109,7 +109,7 @@ final readonly class PreviewLinks
             return null;
         }
 
-        return $set->isDraft() ? $set : null;
+        return $set->isDraft() || $set->isOpenProposal() ? $set : null;
     }
 
     /** Deletes the files of links that no longer live, so the folder holds only living ones. */
