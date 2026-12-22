@@ -27,12 +27,13 @@ const bringIntoView = (element: Element) => {
 }
 
 /**
- * Scrolls the panel to an element of the page. During a press it waits until the press is over: scrolling
- * moves the card until it is pinned, and a button that moves away under the pointer gets no click.
+ * Runs what scrolls the panel. During a press it waits until the press is over: scrolling moves the card
+ * until it is pinned, and a button that moves away under the pointer gets no click. What waits runs in
+ * the order it came, so the scroll to a Section never follows the one to its card.
  */
-const useReveal = () => {
+const useAfterPress = () => {
   const pressed = useRef(false)
-  const waiting = useRef<Element | null>(null)
+  const waiting = useRef<Array<() => void>>([])
   useEffect(() => {
     let over = 0
     const down = () => {
@@ -43,8 +44,7 @@ const useReveal = () => {
     const up = () => {
       over = window.setTimeout(() => {
         pressed.current = false
-        waiting.current?.scrollIntoView({ block: "nearest" })
-        waiting.current = null
+        for (const scroll of waiting.current.splice(0)) scroll()
       })
     }
     window.addEventListener("pointerdown", down, true)
@@ -57,9 +57,9 @@ const useReveal = () => {
       window.removeEventListener("pointercancel", up, true)
     }
   }, [])
-  return useCallback((element: Element | null) => {
-    if (pressed.current) waiting.current = element
-    else element?.scrollIntoView({ block: "nearest" })
+  return useCallback((scroll: () => void) => {
+    if (pressed.current) waiting.current.push(scroll)
+    else scroll()
   }, [])
 }
 
@@ -260,7 +260,8 @@ export function Seite(props: {
   }, [selected, field, document, render])
 
   // Keeps what is selected elsewhere in view.
-  const reveal = useReveal()
+  const afterPress = useAfterPress()
+  const reveal = useCallback((element: Element | null) => afterPress(() => element?.scrollIntoView({ block: "nearest" })), [afterPress])
   useEffect(() => {
     if (document === null || selected === null) return
     const here = clicked.current === selected
@@ -313,11 +314,13 @@ export function Seite(props: {
   useEffect(() => {
     if (!anchored) return
     // The card shows once its place is measured.
-    const next = requestAnimationFrame(() => {
-      if (host.current === null && card.current?.contains(window.document.activeElement) === false) bringIntoView(card.current.querySelector(".fe[data-selected]") ?? card.current)
-    })
+    const next = requestAnimationFrame(() =>
+      afterPress(() => {
+        if (host.current === null && card.current?.contains(window.document.activeElement) === false) bringIntoView(card.current.querySelector(".fe[data-selected]") ?? card.current)
+      }),
+    )
     return () => cancelAnimationFrame(next)
-  }, [anchored, selected, field, clicks])
+  }, [anchored, selected, field, clicks, afterPress])
 
   const open = registry.get(Editor.openAtom)
   const editable = session === null || open.kind !== "editing" ? undefined : Editor.fieldOf(open, session.path)
