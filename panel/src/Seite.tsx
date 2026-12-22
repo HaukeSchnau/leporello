@@ -26,6 +26,43 @@ const bringIntoView = (element: Element) => {
   window.scrollBy({ top: top - window.innerHeight * 0.55, behavior: "instant" })
 }
 
+/**
+ * Scrolls the panel to an element of the page. During a press it waits until the press is over: scrolling
+ * moves the card until it is pinned, and a button that moves away under the pointer gets no click.
+ */
+const useReveal = () => {
+  const pressed = useRef(false)
+  const waiting = useRef<Element | null>(null)
+  useEffect(() => {
+    let over = 0
+    const down = () => {
+      clearTimeout(over)
+      pressed.current = true
+    }
+    // The click follows the release in the same task, so the press is over only after it.
+    const up = () => {
+      over = window.setTimeout(() => {
+        pressed.current = false
+        waiting.current?.scrollIntoView({ block: "nearest" })
+        waiting.current = null
+      })
+    }
+    window.addEventListener("pointerdown", down, true)
+    window.addEventListener("pointerup", up, true)
+    window.addEventListener("pointercancel", up, true)
+    return () => {
+      clearTimeout(over)
+      window.removeEventListener("pointerdown", down, true)
+      window.removeEventListener("pointerup", up, true)
+      window.removeEventListener("pointercancel", up, true)
+    }
+  }, [])
+  return useCallback((element: Element | null) => {
+    if (pressed.current) waiting.current = element
+    else element?.scrollIntoView({ block: "nearest" })
+  }, [])
+}
+
 export function Seite(props: {
   readonly page: string
   readonly controller: Editor.Controller
@@ -222,23 +259,18 @@ export function Seite(props: {
     if (field !== null) for (const shown of Canvas.fieldElements(document, field)) shown.setAttribute(Canvas.CURRENT, "")
   }, [selected, field, document, render])
 
-  // Keeps what is selected elsewhere in view. A page that arrives after the selection does not scroll once
-  // the person is busy in the card, because that would move the card's buttons away under a press.
-  const arrived = useRef<Document | null>(null)
-  const interrupts = () => arrived.current !== document && window.document.querySelector(".ws-card:is(:hover, :focus-within)") !== null
+  // Keeps what is selected elsewhere in view.
+  const reveal = useReveal()
   useEffect(() => {
     if (document === null || selected === null) return
     const here = clicked.current === selected
     clicked.current = undefined
-    if (!here && !interrupts()) Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" })
-  }, [selected, document])
+    if (!here) reveal(Canvas.sectionElement(document, selected))
+  }, [selected, document, reveal])
   useEffect(() => {
-    if (document === null || field === null || !docked || host.current !== null || interrupts()) return
-    Canvas.fieldElements(document, field)[0]?.scrollIntoView({ block: "nearest" })
-  }, [field, document, docked])
-  useEffect(() => {
-    arrived.current = document
-  }, [document])
+    if (document === null || field === null || !docked || host.current !== null) return
+    reveal(Canvas.fieldElements(document, field)[0] ?? null)
+  }, [field, document, docked, reveal])
 
   // In the flow the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null

@@ -211,3 +211,21 @@ test("a press on a photo's button counts, though the page beside it arrives in t
   await page.mouse.up()
   await expect(bild(page).getByRole("radiogroup", { name: "Mediathek" })).toBeVisible()
 })
+
+test("a press on a photo's button counts, though the page beside it scrolls to the photo", async ({ page, site }) => {
+  await page.setViewportSize({ width: 1280, height: 460 })
+  await logIn(page, site)
+  await openTitelbild(page)
+  await expect(bild(page)).toContainText("Beschreibung: „")
+  await page.waitForFunction(() => window.scrollY > 0)
+  // At the page's very top the card isn't pinned yet, so scrolling the page moves it.
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }))
+  const pick = bild(page).getByRole("button", { name: "Aus der Mediathek" })
+  await pick.evaluate((button) => button.closest(".ws-card")?.scrollTo(0, 1000))
+  await pick.hover()
+  await page.mouse.down()
+  await page.waitForTimeout(200)
+  await page.mouse.up()
+  await expect(bild(page).getByRole("radiogroup", { name: "Mediathek" })).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+})
