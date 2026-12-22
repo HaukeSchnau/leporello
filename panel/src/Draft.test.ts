@@ -237,6 +237,38 @@ describe("Draft", () => {
       expect(Draft.count(kept)).toBe(0)
     })
 
+    it("rebases every undo and redo step onto what was decided for a path inside the stack", () => {
+      const at = `inhalt/${hero.id}/titel`
+      const titled = (titel: string, tone = "dunkel") => [{ ...hero, tone, fields: { ...hero.fields, titel } }, zeiten]
+      let draft = stack()
+      for (const value of [titled("Meine"), titled("Meine", "hell")]) draft = Draft.settle(Draft.edit(draft, "inhalt", value))
+      draft = Draft.undo(draft)
+
+      for (const [keep, titel] of [["theirs", "Ihre"], ["mine", "Meine"]] as const) {
+        const decided = Draft.resolved(draft, [{ key: at, keep, now: "Ihre" }])
+        expect(decided.values.inhalt).toEqual(titled(titel))
+        expect(Draft.canUndo(decided), "The heading's own step has nothing left to take back.").toBe(false)
+        expect(Draft.redo(decided).values.inhalt).toEqual(titled(titel, "hell"))
+        expect(Draft.undo(Draft.redo(decided)).values.inhalt).toEqual(titled(titel))
+      }
+    })
+
+    it("keeps a colleague's order around a Section the draft added, also when that is undone", () => {
+      let draft = Draft.settle(Draft.edit(stack(), "inhalt", [zeiten, hero]))
+      draft = Draft.settle(Draft.edit(draft, "inhalt", [zeiten, hero, neu]))
+      const decided = Draft.resolved(draft, [{ key: "inhalt/$order", keep: "theirs", now: [hero.id, zeiten.id] }])
+      expect(decided.values.inhalt).toEqual([hero, zeiten, neu])
+      expect(Draft.undo(decided).values.inhalt).toEqual([hero, zeiten])
+    })
+
+    it("puts a Section back where the live Site has it when the colleague's edit of it is kept", () => {
+      const removed = Draft.settle(Draft.edit(stack(), "inhalt", [zeiten]))
+      const edited = { ...hero, fields: { ...hero.fields, titel: "Ihre" } }
+      const decided = Draft.resolved(removed, [{ key: `inhalt/${hero.id}`, keep: "theirs", now: edited }])
+      expect(decided.values.inhalt).toEqual([edited, zeiten])
+      expect(Draft.canUndo(decided)).toBe(false)
+    })
+
     it("composes the set's paths into the stack when the Page opens again", () => {
       const draft = stack({
         rev: 3,

@@ -527,7 +527,10 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
   }
   const send = async (file: File) => {
     setSending({ kind: "sending" })
+    const record = registry.get(Editor.recordAtom)
     const answer = await controller.upload(file)
+    // Another record may have a Field at the same path, which must not take this image.
+    if (registry.get(Editor.recordAtom) !== record) return registry.set(Editor.noticeAtom, Editor.IN_LIBRARY)
     if (typeof answer === "string") return setSending({ kind: "failed", message: answer })
     choose(answer.media.id)
   }

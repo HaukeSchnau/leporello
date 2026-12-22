@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 
 // The panel routes by the URL's hash, so a reload reopens the same screen and the Site serves one
 // index.html. A password link's token sits in the hash too, which the browser never sends to the server.
@@ -78,6 +78,18 @@ const subscribe = (onChange: () => void) => {
 export const useRoute = (): Route => {
   const hash = useSyncExternalStore(subscribe, () => window.location.hash)
   return useMemo(() => parse(hash), [hash])
+}
+
+/** Whether the screen that calls it still shows, so an answer that comes late takes nobody away from where they went. */
+export const useShowing = (): { readonly current: boolean } => {
+  const showing = useRef(false)
+  useEffect(() => {
+    showing.current = true
+    return () => {
+      showing.current = false
+    }
+  }, [])
+  return showing
 }
 
 export * as Route from "./Route.ts"

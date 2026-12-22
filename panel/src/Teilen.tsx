@@ -72,9 +72,13 @@ export function PreviewLinks(props: {
 
   // A draft that went live or was undone takes its links with it; the next draft starts without any.
   useEffect(() => {
+    let current = true
     setHanded(null)
-    if (hasDraft) void run(Api.previewLinks(page), setLinks)
+    if (hasDraft) void run(Api.previewLinks(page), (now) => current && setLinks(now))
     else setLinks([])
+    return () => {
+      current = false
+    }
   }, [run, page, hasDraft])
 
   const create = () =>

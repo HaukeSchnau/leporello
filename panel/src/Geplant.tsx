@@ -4,6 +4,7 @@ import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Editor } from "./Editor.ts"
 import { Panel } from "./Panel.ts"
+import { Route } from "./Route.ts"
 import { Schedule } from "./Schedule.ts"
 
 // Scheduling: a draft gets a start and an optional end, and every scheduled change shows where it
@@ -94,6 +95,7 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
   const registry = useContext(RegistryContext)
   const [editing, setEditing] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const showing = Route.useShowing()
   const state = Schedule.stateOf(entry)
   const revert = entry.kind === "revert"
   const href = entry.record.startsWith("md_") ? `#/medien/${entry.record}` : `#/seiten/${entry.record}`
@@ -122,7 +124,7 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
       ({ record }) => {
         void Schedule.refresh(registry)
         void Panel.refreshPages(registry)
-        if (record === undefined) return
+        if (record === undefined || !showing.current) return
         const there = record.startsWith("md_") ? `#/medien/${record}` : `#/seiten/${record}`
         // The route opens another record; the one that is open needs a fresh look.
         if (window.location.hash === there) void props.controller.open(record)

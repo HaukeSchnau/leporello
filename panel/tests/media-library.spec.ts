@@ -1,7 +1,7 @@
 import { access, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test } from "./site.ts"
 
 // The media library in the panel. The fixture's photo "Ein Laib Brot" is the Brotbackkurs's image
 // and the Titelbild of "Über die Backstube"; its "Preisliste" PDF is on no Page. A file opens like a
@@ -212,6 +212,47 @@ for (const width of [1440, 390]) {
     })
   })
 }
+
+test("a file that loads slowly does not replace the Page opened after it", async ({ page, site }) => {
+  await logIn(page, site)
+  const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  await page.route(`**/panel/api/media/${BROT}`, async (route) => {
+    asked.resolve()
+    await held.promise
+    await route.continue()
+  })
+  await openLibrary(page)
+  await library(page).getByRole("link", { name: /^Ein Laib Brot/ }).click()
+  await asked.promise
+  await openPage(page, "Kontakt")
+  const answered = page.waitForResponse((response) => response.url().endsWith(`/panel/api/media/${BROT}`))
+  held.resolve()
+  await (await answered).finished()
+
+  const titel = formular(page).getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
+  await titel.fill("Schreib uns")
+  const saving = page.waitForRequest((request) => request.method() === "PUT")
+  await titel.blur()
+  expect((await saving).url()).toContain(`/pages/${KONTAKT}/`)
+})
+
+test("a new version that arrives after the person opened another file stays out of that file's draft", async ({ page, site }) => {
+  await logIn(page, site)
+  await openFile(page, "Ein Laib Brot")
+  const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  await page.route(`**/panel/api/media/${BROT}/file`, async (route) => {
+    asked.resolve()
+    await held.promise
+    await route.continue()
+  })
+  await fileView(page).getByLabel("Neue Fassung hochladen").setInputFiles(await site.photo("Brot neu.jpg", 1600, 1200))
+  await asked.promise
+  await openFile(page, "Preisliste")
+  held.resolve()
+
+  await expect(page.getByText("Die neue Fassung ist nicht übernommen, weil du die Datei vorher verlassen hast.")).toBeVisible()
+  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+})
 
 test("a PDF uploaded to the library has its text read, and one that can't be read is still added with a note", async ({ page, site }) => {
   const fixtures = join(import.meta.dirname, "../../tests/fixtures")

@@ -224,36 +224,46 @@ export interface Resolution {
   readonly now: unknown
 }
 
-/** `steps` without the keys in `keys`, and without the steps that leaves empty. */
-const without = (steps: ReadonlyArray<Step>, keys: ReadonlySet<string>): ReadonlyArray<Step> =>
-  steps.flatMap((step) => {
-    const values = Object.fromEntries(Object.entries(step.values).filter(([key]) => !keys.has(key)))
-    return Object.keys(values).length === 0 ? [] : [{ values }]
-  })
+/** `steps` with `rebase` applied to each value they hold, without what then changes nothing on the way back from `values`. */
+const rebased = (steps: ReadonlyArray<Step>, values: Values, rebase: (key: string, value: unknown) => unknown): ReadonlyArray<Step> => {
+  const kept: Array<Step> = []
+  let after = values
+  for (const step of steps.toReversed()) {
+    const before = Object.fromEntries(Object.entries(step.values).map(([key, value]) => [key, rebase(key, value)]))
+    const changed = Object.fromEntries(Object.entries(before).filter(([key, value]) => !equal(value, after[key])))
+    if (Object.keys(changed).length > 0) kept.unshift({ values: changed })
+    after = { ...after, ...before }
+  }
+  return kept
+}
 
 /**
  * The draft once each resolved key takes its live value `now` as its new `before`. Keeping theirs
- * also takes it as the value. Undo forgets the key's steps, which led up to the old `before`.
+ * also takes it as the value. What was decided holds in every undo and redo step too, so no step
+ * brings back a value from before the decision.
  */
 export const resolved = (draft: Draft, resolutions: ReadonlyArray<Resolution>): Draft => {
   const plain = resolutions.filter((resolution) => resolution.key in draft.before)
-  const keys = new Set(plain.map((resolution) => resolution.key))
-  const theirs = plain.filter((resolution) => resolution.keep === "theirs")
-  // A path inside a stack takes the live value into the stack's live value, and keeping theirs into the draft too.
-  const inStack = (stack: string, keep: ReadonlyArray<Resolution["keep"]>) =>
-    resolutions.filter((resolution) => keep.includes(resolution.keep) && Sections.isInside(stack, resolution.key)).map((resolution) => ({ field: resolution.key, value: resolution.now }))
-  const stacks = Object.keys(draft.stacks)
+  // A stack holds each resolved path inside it, so its live value and every value of it in the draft take them one by one.
+  const inStack = (stack: string) => resolutions.filter((resolution) => Sections.isInside(stack, resolution.key))
+  const stacks = Object.fromEntries(
+    Object.entries(draft.stacks).map(([stack, live]) => [stack, Sections.applied(stack, live, inStack(stack).map((resolution) => ({ field: resolution.key, value: resolution.now })))]),
+  )
+  const decided: Values = Object.fromEntries(plain.map((resolution) => [resolution.key, resolution.keep === "theirs" ? resolution.now : draft.values[resolution.key]]))
+  const rebase = (key: string, value: unknown): unknown => {
+    if (key in decided) return decided[key]
+    if (!(key in stacks) || inStack(key).length === 0) return value
+    const writes = inStack(key).map((resolution) => ({ field: resolution.key, value: resolution.keep === "theirs" ? resolution.now : Sections.read(key, draft.values[key], resolution.key) }))
+    return Sections.placed(Sections.applied(key, value, writes), value, stacks[key])
+  }
+  const values = Object.fromEntries(Object.entries(draft.values).map(([key, value]) => [key, rebase(key, value)]))
   return {
     ...draft,
     before: { ...draft.before, ...Object.fromEntries(plain.map((resolution) => [resolution.key, resolution.now])) },
-    values: {
-      ...draft.values,
-      ...Object.fromEntries(theirs.map((resolution) => [resolution.key, resolution.now])),
-      ...Object.fromEntries(stacks.flatMap((stack) => (inStack(stack, ["theirs"]).length === 0 ? [] : [[stack, Sections.applied(stack, draft.values[stack], inStack(stack, ["theirs"]))]]))),
-    },
-    stacks: Object.fromEntries(stacks.map((stack) => [stack, Sections.applied(stack, draft.stacks[stack], inStack(stack, ["theirs", "mine"]))])),
-    steps: without(draft.steps, keys),
-    undone: without(draft.undone, keys),
+    values,
+    stacks,
+    steps: rebased(draft.steps, values, rebase),
+    undone: rebased(draft.undone, values, rebase),
     typing: null,
   }
 }

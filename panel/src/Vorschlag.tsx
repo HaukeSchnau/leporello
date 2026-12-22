@@ -9,6 +9,7 @@ import { type ReactNode, type SyntheticEvent, useCallback, useContext, useEffect
 import { Api } from "./Api.ts"
 import { Conflicts } from "./Conflicts.tsx"
 import type { Dump } from "./Dump.ts"
+import { Latest } from "./Latest.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
@@ -22,9 +23,12 @@ import { Abschnitt, type Context, Felder, Wert } from "./Wert.tsx"
 
 const openAtom = Atom.make<ReadonlyArray<Api.ProposalSummary>>([]).pipe(Atom.keepAlive)
 
+const askOpen = Latest.make()
+
 const refreshOpen = async (registry: AtomRegistry.AtomRegistry) => {
+  const isNewest = askOpen()
   const result = await Effect.runPromise(Effect.result(Api.proposals))
-  if (Result.isSuccess(result)) registry.set(openAtom, result.success)
+  if (Result.isSuccess(result) && isNewest()) registry.set(openAtom, result.success)
 }
 
 type Status = Api.Proposal["status"]

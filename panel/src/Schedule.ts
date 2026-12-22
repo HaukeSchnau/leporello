@@ -4,6 +4,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import * as Result from "effect/Result"
 import { Api } from "./Api.ts"
 import { Editor } from "./Editor.ts"
+import { Latest } from "./Latest.ts"
 
 // The Site's scheduled changes, everyone's: those waiting for their start, the ends of those that are
 // live, and those a start or an end found in conflict. Times are the Site's wall clock, as the server
@@ -21,10 +22,13 @@ export const onOpenAtom = Atom.make((get): ReadonlyArray<Api.Scheduled> => {
   return open.kind === "editing" ? (get(listAtom)?.scheduled.filter((entry) => entry.record === open.page) ?? []) : []
 })
 
+const ask = Latest.make()
+
 /** A failure keeps what shows; the next look tries again. */
 export const refresh = async (registry: AtomRegistry.AtomRegistry) => {
+  const isNewest = ask()
   const result = await Effect.runPromise(Effect.result(Api.scheduled))
-  if (Result.isSuccess(result)) registry.set(listAtom, result.success)
+  if (Result.isSuccess(result) && isNewest()) registry.set(listAtom, result.success)
 }
 
 export type State = "planned" | "warning" | "conflict" | "stuck"

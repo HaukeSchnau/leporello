@@ -18,6 +18,7 @@ import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { Link } from "./Link.ts"
 import { LinkPicker, useTargets } from "./LinkPicker.tsx"
+import { Menu, MenuItem } from "./Menu.tsx"
 import { RichText } from "./RichText.ts"
 
 // One TipTap editor per rich text Field. Its schema holds only the nodes, marks and heading levels
@@ -284,6 +285,8 @@ export function RichTextTools(
   // The Embed whose dialog just closed. The editor takes the focus once the modal dialog is gone, since it makes the page inert.
   const [closed, setClosed] = useState<string | null>(null)
   const [inserting, setInserting] = useState(false)
+  const insertButton = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
   hooks.current = {
     openLink: () => setLink({ href: editor.isActive("link") ? String(editor.getAttributes("link")["href"]) : null }),
     editEmbed: setEditing,
@@ -366,25 +369,25 @@ export function RichTextTools(
         {nodes.has("orderedList") && tool("Nummeriert", state.orderedList, () => editor.chain().focus().toggleOrderedList().run())}
         {props.editsEmbeds === true && state.embed !== null && tool("Bearbeiten", false, () => hooks.current.editEmbed(state.embed ?? ""))}
         {insertable.length > 0 && (
-          <span className="rt-ins">
-            <button className="tool" type="button" aria-haspopup="menu" aria-expanded={inserting} onClick={() => setInserting(!inserting)}>
+          <span>
+            <button ref={insertButton} className="tool" type="button" aria-haspopup="menu" aria-expanded={inserting} aria-controls={menuId} onClick={() => setInserting(!inserting)}>
               Einfügen
             </button>
             {inserting && (
-              <span
-                className="menu"
-                role="menu"
-                aria-label="Einfügen"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") setInserting(false)
+              <Menu
+                id={menuId}
+                label="Einfügen"
+                onClose={() => {
+                  setInserting(false)
+                  insertButton.current?.focus()
                 }}
               >
                 {insertable.map(({ name, embed }) => (
-                  <button key={name} className="menu-i" type="button" role="menuitem" onClick={() => insert(name, embed)}>
+                  <MenuItem key={name} onChoose={() => insert(name, embed)}>
                     {embed.label}
-                  </button>
+                  </MenuItem>
                 ))}
-              </span>
+              </Menu>
             )}
           </span>
         )}
