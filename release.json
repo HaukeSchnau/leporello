@@ -1,0 +1,15 @@
+{
+  "version": "0.1.0",
+  "source": "1fe155f84f37cc00953789c5b3765b8946c7ac36",
+  "lockfiles": {
+    "composer.lock": "a1769c5f9707eadf5444a7f55f349fbbe8213062825b1a97db8c12c00a51553f",
+    "panel/bun.lock": "60ae455ee490089b9b662641711bc0ddd2f38ae52cb4660cb681d36a3325257f"
+  },
+  "bundle": {
+    "panel/dist/assets/index-Bjved6Vy.css": "0a1503c888a9bca7d87793be59b88de6d57f4bb37384efd151db45d99dab7989",
+    "panel/dist/assets/index-D27FQJ2Z.js": "cdaebd2a15ae767d51fd5ddbc9aa4d3cd9c03949d782b17d453b793dfa288c72",
+    "panel/dist/assets/instrument-sans-latin-ext-wght-normal-B5bTHO_g.woff2": "c4fcfea41f2c1cfeea9211fa43679845454a1d0e0d7e95e069c7e73c4ae302d2",
+    "panel/dist/assets/instrument-sans-latin-wght-normal-BbzFLZTg.woff2": "2ee17598a98d8a59e4df8152d015bec9ab8e4d5672cc0ab42bef806b568e3971",
+    "panel/dist/index.html": "d3d172a8d6436750aeed6953503b334c749ac1bc7c26847f230c5c8e8f8f6b2e"
+  }
+}
