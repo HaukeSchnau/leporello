@@ -5,9 +5,9 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: true,
   reporter: [["list"]],
-  // Several Formular tests take 20 to 26 s alone; under a full parallel `nix flake check` the default 30 s
-  // limit fails them without anything being wrong.
-  timeout: 60_000,
+  // Only there to stop a test that hangs, since each expectation has its own limit below. Several tests run
+  // `leporello check`, whose PHPStan takes a minute when a slow CI machine builds every check at once.
+  timeout: 180_000,
   // An autosave round trip can pass 5 s while the whole flake check builds in parallel.
   expect: { timeout: 10_000 },
   use: {
