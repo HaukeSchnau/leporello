@@ -153,7 +153,7 @@ Each phase ends in a proof. Phases 3 and 4 change how editing feels, so each wai
 ### Repository, licence and distribution
 
 - **Repository:** public at `schnau/leporello` on the forge, mirrored to GitHub under HaukeSchnau. CI is Calder on the forge.
-- **Package:** `leporello/cms` on Packagist. The vendor name stays if the repo later moves to an org.
+- **Package:** `leporello/cms`, installed from the GitHub mirror; it is not on Packagist yet. The vendor name stays if the repo later moves to an org.
 - **Licence:** FSL-1.1-ALv2, chosen for the Apache 2.0 patent grant when a release converts.
 - **What stays out of the repo:** private infrastructure details such as hostnames, the Tailnet and secrets. Naming the forge is fine.
 - **Hosting target:** plain German PHP webspace, such as all-inkl, Strato and IONOS, and Hauke's own hosting. No Node, no database, and no SSH or cron required on the host. A Site that runs on webspace runs anywhere.
@@ -790,7 +790,7 @@ From fu-06e341c6 and the release design:
 
 - **Strict SemVer.** Patches only fix bugs. Minors may ship content migrations if they are automatic and reversible. Raising the PHP floor or a migration that cannot be reversed waits for a major. Deprecations are announced in a minor with a notice in the panel and in `check`, and removed in the next major.
 - **Support window:** the newest minor of the current major gets every fix. The previous major gets security fixes for 12 months after the next major ships.
-- **Release tags:** after all checks pass on main, Calder builds the panel, commits it only under the tag, and pushes the tag. The forge pushes tags to the GitHub mirror, and Packagist follows. The build commit includes a manifest with the source commit, the lockfile hash and the bundle hashes. Sources, tests and build config are `export-ignore`. An existing tag aborts the run.
+- **Release tags:** after all checks pass on main, Calder builds the panel, commits it only under the tag, and pushes the tag. The forge pushes tags to the GitHub mirror, where Composer finds them. The build commit includes a manifest with the source commit, the lockfile hash and the bundle hashes. Sources, tests and build config are `export-ignore`. An existing tag aborts the run.
 - **Release tags as built:** Calder's `release` step runs on pushes to main after every check and calls `scripts/release-tag.sh`. A release is a main commit that raises `Cli::VERSION`; `0.0.0` is never released, and a version already tagged skips the step. The tag `v<version>` points at a commit with the source tree plus `panel/dist/` and `release.json` (version, source commit, SHA-256 of `composer.lock`, `panel/bun.lock` and each bundle file), whose parent is the source commit. The script then waits up to 30 minutes for the GitHub mirror to show the tag. `.gitattributes` is an allowlist: only what a Site runs is exported, so a new development file never ships by accident.
 - **Deploy over SFTP, no SSH needed.** Each client Site is its own repository requiring `leporello/cms`. Calder deploys on a push to main:
   1. Build in CI: `composer install --no-dev --classmap-authoritative`, CSS with hashed names, a smoke render. The release ID is the UTC time plus the short commit.
