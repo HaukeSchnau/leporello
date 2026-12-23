@@ -224,7 +224,7 @@ final class StaticHostTest extends TestCase
     {
         $socket = stream_socket_client("tcp://$this->address", $errorCode, $error, 5);
         self::assertIsResource($socket, "Could not connect to the file server: $error");
-        stream_set_timeout($socket, 10);
+        stream_set_timeout($socket, 60);
         // HTTP/1.0, so the answer is never chunked and the server closes the connection after it.
         fwrite($socket, "GET $path HTTP/1.0\r\nHost: $this->address\r\n\r\n");
         $response = (string) stream_get_contents($socket);

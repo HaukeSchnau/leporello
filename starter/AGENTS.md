@@ -82,5 +82,11 @@ Take screenshots of it at 390 and 1440 px wide to review a design change.
 ## Starting a client Site from this starter
 
 - Put the client's domain first in `hosts` in `site/config.php`, and their mailbox under `smtp`.
-- In `composer.json`, remove the `repositories` entry, which points at the Leporello checkout this starter lives in. Then require the released `leporello/cms`.
+- In `composer.json`, the repository points at the Leporello checkout this starter lives in. Leporello isn't on Packagist yet, so name its GitHub repository instead, and require a release:
+
+  ```json
+  "repositories": [{ "type": "vcs", "url": "https://github.com/HaukeSchnau/leporello" }],
+  "require": { "php": "^8.3", "leporello/cms": "^0.1" }
+  ```
+
 - Replace the Tones, fonts, Content and media with the client's, and keep `check` and `build` passing.
