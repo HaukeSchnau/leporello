@@ -276,13 +276,21 @@ test.describe("on a phone", () => {
     await canvas(page).getByText("Sauerteig").tap()
     await expect(page.locator(".bar").getByRole("toolbar", { name: "Text formatieren" })).toBeVisible()
     const all = minimap(page).getByRole("button", { name: "Alle Abschnitte" })
-    const before = (await box(all)).y
+    // The rail goes below the toolbar with the frame after it.
+    await expect.poll(async () => (await box(all)).y).toBeGreaterThan(100)
 
     // A finger's click comes in a later task than its release, and the outline rail must not move in between.
-    for (const type of ["pointerdown", "pointerup"]) await all.dispatchEvent(type, { bubbles: true, pointerType: "touch" })
-    await page.waitForTimeout(100)
-    expect((await box(all)).y).toBe(before)
-    await all.dispatchEvent("click")
+    // All of it runs in the page, since the panel waits only so long for the click.
+    const [before, after] = await all.evaluate(async (button: HTMLElement) => {
+      const top = () => button.getBoundingClientRect().top
+      const before = top()
+      for (const type of ["pointerdown", "pointerup"]) button.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch" }))
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      const after = top()
+      button.click()
+      return [before, after]
+    })
+    expect(after).toBe(before)
     await expect(outline(page)).toBeVisible()
     await expect(edited(page)).toHaveCount(0)
   })

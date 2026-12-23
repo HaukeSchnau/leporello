@@ -176,8 +176,11 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     await openKurs(page, site)
     await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)))
 
-    await titel(page).focus()
-    const running = await page.evaluate(() => document.getAnimations().length)
+    // In one step, since a transition can be over before a slow machine asks a second time.
+    const running = await titel(page).evaluate((input) => {
+      input.focus()
+      return document.getAnimations().length
+    })
     if (reducedMotion === "reduce") expect(running).toBe(0)
     else expect(running).toBeGreaterThan(0)
   })
