@@ -80,6 +80,21 @@ final class PanelPreviewTest extends TestCase
         self::assertSame(['inhalt/' . self::HERO, 'inhalt/' . self::ZEITEN, 'inhalt/' . self::TEXT], self::sections($preview['body']));
     }
 
+    public function testAPreviewThatFailsNamesItsReasonInTheLogAlone(): void
+    {
+        $template = $this->release() . '/site/templates/abschnitte.php';
+        self::assertFileExists($template);
+        file_put_contents($template, "<?php\nthrow new \\RuntimeException('Kaputt in ' . __FILE__);\n");
+
+        $preview = $this->api('GET', 'pages/' . self::BACKSTUBE . '/preview');
+
+        self::assertSame(422, $preview['status'], $preview['body']);
+        self::assertStringContainsString('Die Vorschau lässt sich gerade nicht zeigen.', $preview['body']);
+        self::assertStringNotContainsString($this->site, $preview['body']);
+        self::assertStringNotContainsString('Kaputt', $preview['body']);
+        self::assertStringContainsString("Kaputt in $template", $this->serverLog());
+    }
+
     public function testANewPagePreviewsFromTheSetThatCreatesIt(): void
     {
         $created = $this->api('POST', 'pages', ['template' => 'abschnitte', 'path' => 'neu', 'fields' => ['title' => 'Ganz neu']]);

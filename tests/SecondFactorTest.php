@@ -218,6 +218,21 @@ final class SecondFactorTest extends TestCase
         self::assertSame('full', self::decode($this->login('ben@backstube-moewe.test', 'Roggen und Dinkel 42')['body'])['stage']);
     }
 
+    public function testAskingForPasskeyChallengesStoresNothingThatAFloodCouldFill(): void
+    {
+        $challenges = [];
+        foreach (range(1, 5) as $ignored) {
+            $answer = $this->request('POST', '/panel/api/login/passkey/options');
+            self::assertSame(200, $answer['status'], $answer['body']);
+            $options = self::decode($answer['body'])['publicKey'] ?? null;
+            self::assertIsArray($options);
+            $challenges[] = $options['challenge'] ?? null;
+        }
+
+        self::assertCount(5, array_unique($challenges, SORT_REGULAR));
+        self::assertSame([], glob("$this->site/storage/challenges/*.json"));
+    }
+
     public function testOnlyAnAdminCreatesAnAdmin(): void
     {
         $admin = self::headers($this->finishLogin($this->login(), self::EMAIL));

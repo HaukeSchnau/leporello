@@ -127,6 +127,46 @@ final class PasswordResetTest extends TestCase
         self::assertSame([self::EMAIL], $mail['to'], 'Only the active account gets mail; a disabled one gets none.');
     }
 
+    public function testAskingForAResetLeavesAnInviteAlone(): void
+    {
+        $anna = $this->logIn(self::EMAIL, self::PASSWORD);
+        $withoutMailbox = $this->inviteToken($anna, self::BEN);
+        self::assertSame(202, $this->askForReset(self::BEN)['status']);
+        self::assertSame(200, $this->setPassword($withoutMailbox, self::BENS_PASSWORD)['status'], 'Whoever asks for a reset must not end an invite.');
+
+        $this->startMailbox();
+        $withMailbox = $this->inviteToken($anna, 'cem@backstube-moewe.test');
+        self::assertSame(202, $this->askForReset('cem@backstube-moewe.test')['status']);
+        $this->askForReset(self::EMAIL);
+        self::assertSame([self::EMAIL], $this->mails(1)[0]['to'], 'Only someone who has a password gets a mail to reset it.');
+        self::assertSame(200, $this->setPassword($withMailbox, self::BENS_PASSWORD)['status']);
+    }
+
+    public function testWithoutAMailboxAResetVoidsNoLinkAnAdminMade(): void
+    {
+        $this->configure(['smtp' => null]);
+        $anna = $this->logIn(self::EMAIL, self::PASSWORD);
+        $ben = $this->createEditor($anna, self::BEN, self::BENS_PASSWORD);
+        $made = $this->api($anna, 'POST', "accounts/$ben/link");
+        self::assertSame(200, $made['status'], $made['body']);
+        $link = self::decode($made['body']);
+        $link = is_array($link['link'] ?? null) ? $link['link'] : $link;
+        self::assertIsString($link['token'] ?? null, $made['body']);
+
+        self::assertSame(202, $this->askForReset(self::BEN)['status']);
+
+        self::assertSame(200, $this->setPassword($link['token'], self::NEW_PASSWORD)['status']);
+    }
+
+    public function testAnAccountNeedsAnAddressAMailCanReach(): void
+    {
+        $anna = $this->logIn(self::EMAIL, self::PASSWORD);
+
+        $refused = $this->api($anna, 'POST', 'accounts', ['email' => '"ben"@backstube-moewe.test']);
+
+        self::assertSame(400, $refused['status'], $refused['body']);
+    }
+
     public function testChangingThePasswordEndsTheAccountsOtherSessions(): void
     {
         $phone = $this->logIn(self::EMAIL, self::PASSWORD);
@@ -253,6 +293,21 @@ final class PasswordResetTest extends TestCase
     private function askForReset(string $email, array $headers = [], string $from = '127.0.0.1'): array
     {
         return $this->request('POST', '/panel/api/password/reset', ['Content-Type' => 'application/json', ...$headers], (string) json_encode(['email' => $email]), $from);
+    }
+
+    /**
+     * @param array{cookie: string, csrf: string} $admin
+     * @return string the token of the link that invites $email
+     */
+    private function inviteToken(array $admin, string $email): string
+    {
+        $created = $this->api($admin, 'POST', 'accounts', ['email' => $email]);
+        self::assertSame(201, $created['status'], $created['body']);
+        $link = self::decode($created['body'])['link'] ?? null;
+        self::assertIsArray($link);
+        self::assertIsString($link['token'] ?? null);
+
+        return $link['token'];
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */

@@ -101,10 +101,16 @@ final readonly class SiteFiles
     /**
      * The folder $name in `storage/`, created on first use. `storage/` sits beside `content/` and
      * holds everything that is not Content, such as accounts, sessions and throttle counters. The
-     * web root denies it like every other folder it does not serve.
+     * web root denies it like every other folder it does not serve, and only the Site's own user may
+     * enter it, since other customers of a shared host could otherwise read its secrets.
      */
     public function storage(string $name): string
     {
+        $storage = dirname($this->content) . '/storage';
+        if (is_dir($storage) ? (fileperms($storage) & 0077) !== 0 : !@mkdir($storage, 0700, true)) {
+            // A Deploy makes the folder too, and SFTP leaves its mode to the server.
+            @chmod($storage, 0700);
+        }
         $folder = $this->storagePath($name);
         if (!is_dir($folder) && !@mkdir($folder, 0777, true) && !is_dir($folder)) {
             throw new \RuntimeException("Could not create storage/$name/.");

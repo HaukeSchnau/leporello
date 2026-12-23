@@ -71,6 +71,17 @@ final class AccountsTest extends TestCase
         self::assertSame('active', $this->listed($id)['status']);
     }
 
+    public function testOnlyTheSitesOwnUserMayEnterItsStorage(): void
+    {
+        self::assertSame(0700, fileperms("$this->site/storage") & 0777, 'Other customers of a shared host must not read its secrets.');
+
+        chmod("$this->site/storage", 0755);
+        self::assertSame(200, $this->api('GET', 'accounts')['status']);
+
+        clearstatcache();
+        self::assertSame(0700, fileperms("$this->site/storage") & 0777, 'A Site from before, or a Deploy over SFTP, is tightened by the next request.');
+    }
+
     public function testNoEmailIsEverAFileName(): void
     {
         $this->createEditor($this->anna, self::BEN, self::BENS_PASSWORD);

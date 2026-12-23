@@ -207,7 +207,7 @@ final readonly class PanelApi
             ['POST', 'password/reset'] => $this->requestReset($request),
             ['POST', 'password/change'] => $write(fn (Account $account, Session $session, string $id): array => $this->changePassword($request, $account, $id)),
             ['POST', 'login/totp'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->logInWithCode($request, $account, $id), [Stage::SecondFactor]),
-            ['POST', 'login/passkey/options'] => $this->passkeyOptions(Passkeys::of($this->site)->loginOptions()),
+            ['POST', 'login/passkey/options'] => self::json(200, ['publicKey' => Passkeys::of($this->site)->loginOptions()]),
             ['POST', 'login/passkey'] => $this->logInWithPasskey($request),
             ['GET', 'session'] => $this->withSession($request, false, fn (Account $account, Session $session): array => self::json(200, $this->describe($account, $session)), $any),
             ['POST', 'logout'] => $this->withSession($request, true, $this->logOut(...), $any),
@@ -215,7 +215,7 @@ final readonly class PanelApi
             ['POST', 'totp'] => $this->withSession($request, true, fn (Account $account): array => $this->startTotp($account), $enrolling),
             ['POST', 'totp/confirm'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->confirmTotp($request, $account, $session, $id), $enrolling),
             ['DELETE', 'totp'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removeTotp($account->id))),
-            ['POST', 'passkeys/options'] => $this->withSession($request, true, fn (Account $account): array => $this->passkeyOptions(Passkeys::of($this->site)->registration($account)), $enrolling),
+            ['POST', 'passkeys/options'] => $this->withSession($request, true, fn (Account $account): array => self::json(200, ['publicKey' => Passkeys::of($this->site)->registration($account)]), $enrolling),
             ['POST', 'passkeys'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->addPasskey($request, $account, $session, $id), $enrolling),
             ['DELETE', 'passkeys/{passkey}'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removePasskey($account->id, (string) $passkey))),
             ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
@@ -429,7 +429,8 @@ final readonly class PanelApi
         }
         try {
             Throttle::resets($this->site)->attempt(Accounts::normalize($email), $request->address, function () use ($email): ?\stdClass {
-                $made = Accounts::of($this->site)->resetLink($email);
+                // Without a mailbox the link would reach no one, and only void one an admin handed out.
+                $made = $this->site->config()->smtp === null ? null : Accounts::of($this->site)->resetLink($email);
                 if ($made !== null) {
                     Mailer::of($this->site)->sendAfterTheAnswer($this->resetMail(...$made));
                 }
@@ -806,8 +807,22 @@ final readonly class PanelApi
             return [200, (new Renderer($this->site, library: $library))->preview($page, $lang), $headers];
         } catch (\Throwable $e) {
             // A draft can hold what a template cannot render yet; the panel keeps showing the last preview.
-            return [422, '<!doctype html><meta charset="utf-8"><p>Die Vorschau lässt sich gerade nicht zeigen: ' . htmlspecialchars($e->getMessage()) . '</p>', $headers];
+            return self::noPreview($e, $headers);
         }
+    }
+
+    /**
+     * The answer when a template cannot render a preview. The reason goes to the error log alone,
+     * since it can name the Site's folders.
+     *
+     * @param array<string, string> $headers
+     * @return array{int, string, array<string, string>}
+     */
+    public static function noPreview(\Throwable $e, array $headers): array
+    {
+        error_log("Leporello: a preview failed: $e");
+
+        return [422, '<!doctype html><meta charset="utf-8"><p>Die Vorschau lässt sich gerade nicht zeigen. Den Grund nennt das Fehlerprotokoll der Website.</p>', $headers];
     }
 
     /**
@@ -1625,19 +1640,6 @@ final readonly class PanelApi
         return $this->finished($account, $request->cookie(self::COOKIE));
     }
 
-    /**
-     * Options for a passkey ceremony, for `navigator.credentials` after `PublicKeyCredential.parse…FromJSON`.
-     *
-     * @param ?array<string, mixed> $options
-     * @return array{int, string, array<string, string>}
-     */
-    private static function passkeyOptions(?array $options): array
-    {
-        return $options === null
-            ? self::json(429, ['error' => 'Gerade melden sich zu viele an. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => '300'])
-            : self::json(200, ['publicKey' => $options]);
-    }
-
     /** @return array{int, string, array<string, string>} the account's second factors, never the TOTP secret */
     private function security(Account $account): array
     {
@@ -1777,7 +1779,12 @@ final readonly class PanelApi
      */
     public function kit(Request $request): array
     {
-        $private = ['X-Robots-Tag' => 'noindex', 'Cache-Control' => 'private, no-store'];
+        $private = [
+            'X-Robots-Tag' => 'noindex',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
+        ];
         $session = $this->session($request);
         if ($session === null || $session[1]->stage !== Stage::Full) {
             return [401, "<!doctype html>\n<html lang=\"de\">\n<meta charset=\"utf-8\">\n<meta name=\"robots\" content=\"noindex\">\n<title>Bitte melde dich an</title>\n<h1>Bitte melde dich an</h1>\n<p>Das Kit siehst du, wenn du im Panel angemeldet bist. <a href=\"/panel/\">Zum Panel</a></p>\n</html>\n", $private];

@@ -7,6 +7,7 @@ namespace Leporello\Users;
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\Json;
+use Leporello\Mail\Message;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -186,8 +187,9 @@ final readonly class Accounts
     }
 
     /**
-     * A reset link for the account with the address $email, which voids its open link. A disabled
-     * account and an unknown address get none, and the caller answers the same either way.
+     * A reset link for the active account with the address $email, which voids its open link. A
+     * disabled account and an unknown address get none, and neither does an invited one, whose
+     * invite would end. The caller answers the same either way.
      *
      * @return ?array{Account, PasswordLink}
      */
@@ -197,7 +199,7 @@ final readonly class Accounts
 
         return $this->locked(function () use ($email): ?array {
             foreach ($this->all() as $record) {
-                if ($record->email === $email && self::status($record) !== 'disabled') {
+                if ($record->email === $email && self::status($record) === 'active') {
                     $link = PasswordLink::mint(self::RESET_SECONDS);
                     $this->write((object) [...(array) $record, 'passwordLink' => $link->stored()]);
 
@@ -496,7 +498,7 @@ final readonly class Accounts
     private static function address(string $email): string
     {
         $email = self::normalize($email);
-        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+        if (!Message::isAddress($email)) {
             throw new AccountError('The address is not an email address.');
         }
 

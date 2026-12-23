@@ -67,6 +67,23 @@ final readonly class AtomicFiles
         return $created;
     }
 
+    /** The Site's own random key in the file $path, made on first use, for sealing what a browser carries. */
+    public function key(string $path): string
+    {
+        $key = @file_get_contents($path);
+        if (is_string($key) && strlen($key) === 64) {
+            return $key;
+        }
+        // Whoever creates it first wins, so two first requests agree on one key.
+        $this->create($path, bin2hex(random_bytes(32)));
+        $key = file_get_contents($path);
+        if (!is_string($key) || strlen($key) !== 64) {
+            throw new \RuntimeException("Could not read the key $path.");
+        }
+
+        return $key;
+    }
+
     /**
      * Deletes what dead writers left in the temp folder more than $lifetime seconds ago, a day by
      * default. A claim to the Site lock holds no Content, and its writer may wait long, so it always
