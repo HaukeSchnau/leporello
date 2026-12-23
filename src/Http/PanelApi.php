@@ -429,7 +429,7 @@ final readonly class PanelApi
         }
         try {
             Throttle::resets($this->site)->attempt(Accounts::normalize($email), $request->address, function () use ($email): ?\stdClass {
-                // Without a mailbox the link would reach no one, and only void one an admin handed out.
+                // Without a mailbox the link would reach no one.
                 $made = $this->site->config()->smtp === null ? null : Accounts::of($this->site)->resetLink($email);
                 if ($made !== null) {
                     Mailer::of($this->site)->sendAfterTheAnswer($this->resetMail(...$made));

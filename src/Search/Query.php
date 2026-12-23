@@ -163,7 +163,7 @@ final readonly class Query
     {
         return array_map(static fn (mixed $row) => is_array($row) && is_string($row[0] ?? null) && is_string($row[1] ?? null)
             ? [$row[0], $row[1]]
-            : throw new ContentError("The search index's $file is broken."), array_values(self::read($file)));
+            : throw new ContentError("The search index's " . basename($file) . ' is broken.'), array_values(self::read($file)));
     }
 
     /** @return array<mixed> */
@@ -173,6 +173,6 @@ final readonly class Query
         $json = $bytes === false ? false : gzdecode($bytes);
         $decoded = $json === false ? null : json_decode($json, true);
 
-        return is_array($decoded) ? $decoded : throw new ContentError("The search index's $file is missing or broken.");
+        return is_array($decoded) ? $decoded : throw new ContentError("The search index's " . basename($file) . ' is missing or broken.');
     }
 }

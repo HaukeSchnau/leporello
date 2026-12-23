@@ -220,17 +220,51 @@ final class SecondFactorTest extends TestCase
 
     public function testAskingForPasskeyChallengesStoresNothingThatAFloodCouldFill(): void
     {
-        $challenges = [];
-        foreach (range(1, 5) as $ignored) {
-            $answer = $this->request('POST', '/panel/api/login/passkey/options');
-            self::assertSame(200, $answer['status'], $answer['body']);
-            $options = self::decode($answer['body'])['publicKey'] ?? null;
-            self::assertIsArray($options);
-            $challenges[] = $options['challenge'] ?? null;
-        }
+        $challenges = array_map(fn (int $ignored): string => $this->challenge('login/passkey/options'), range(1, 5));
 
-        self::assertCount(5, array_unique($challenges, SORT_REGULAR));
-        self::assertSame([], glob("$this->site/storage/challenges/*.json"));
+        self::assertCount(5, array_unique($challenges));
+        self::assertSame([], glob("$this->site/storage/challenges/*"));
+    }
+
+    public function testAKeyThatACrashLeftHalfWrittenIsMadeAgain(): void
+    {
+        $this->challenge('login/passkey/options');
+        file_put_contents("$this->site/storage/challenges/.key", 'half');
+
+        $this->challenge('login/passkey/options');
+
+        self::assertSame(64, filesize("$this->site/storage/challenges/.key"));
+    }
+
+    public function testOneOfTwoRequestsWithTheSameSignedChallengeLogsInWhereLinkIsDisabled(): void
+    {
+        $passkey = new SoftwarePasskey(self::HOST);
+        $admin = self::headers($this->login());
+        $added = $this->api('POST', 'passkeys', $admin, ['credential' => $passkey->create($this->challenge('passkeys/options', $admin))]);
+        self::assertSame(200, $added['status'], $added['body']);
+        // Two servers, because one takes only one request at a time.
+        $env = ['LEPORELLO_TEST_PAUSE_AT' => 'created:2'];
+        $php = ['-d', 'disable_functions=link'];
+        $this->restartServer($env, $php);
+        $one = $this->address;
+        $this->address = self::freeAddress();
+        $this->spawn([PHP_BINARY, ...self::FRESH_CODE, ...$php, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
+        $this->awaitServer();
+        $login = (string) json_encode(['credential' => $passkey->get($this->challenge('login/passkey/options'))]);
+
+        // The first request stops for two seconds with the challenge's file created and still empty.
+        $used = glob("$this->site/storage/challenges/*");
+        $first = stream_socket_client("tcp://$one");
+        self::assertIsResource($first);
+        fwrite($first, "POST /panel/api/login/passkey HTTP/1.0\r\nHost: " . self::HOST . "\r\nContent-Type: application/json\r\nContent-Length: " . strlen($login) . "\r\n\r\n$login");
+        $deadline = microtime(true) + 10;
+        while (glob("$this->site/storage/challenges/*") === $used && microtime(true) < $deadline) {
+            usleep(5_000);
+        }
+        $second = $this->request('POST', '/panel/api/login/passkey', ['Content-Type' => 'application/json'], $login);
+
+        self::assertStringStartsWith('HTTP/1.0 200', (string) stream_get_contents($first));
+        self::assertSame(401, $second['status'], $second['body']);
     }
 
     public function testOnlyAnAdminCreatesAnAdmin(): void
@@ -242,6 +276,17 @@ final class SecondFactorTest extends TestCase
         self::assertIsArray($account);
         self::assertSame('admin', $account['role'] ?? null);
         self::assertSame(400, $this->api('POST', 'accounts', $admin, ['email' => 'cleo@backstube-moewe.test', 'role' => 'owner'])['status']);
+    }
+
+    /** @param array<string, string> $headers */
+    private function challenge(string $route, array $headers = []): string
+    {
+        $answer = $this->api('POST', $route, $headers);
+        self::assertSame(200, $answer['status'], $answer['body']);
+        $options = self::decode($answer['body'])['publicKey'] ?? null;
+        self::assertIsArray($options);
+
+        return self::stringAt($options, 'challenge');
     }
 
     /** @return list<array{string, string, mixed}> routes that act on something: method, route and body */

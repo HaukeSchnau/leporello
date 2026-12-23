@@ -106,12 +106,18 @@ final readonly class SiteFiles
      */
     public function storage(string $name): string
     {
-        $storage = dirname($this->content) . '/storage';
+        return self::storageBeside($this->content, $name);
+    }
+
+    /** storage() for what knows only the Site's `content/` folder. */
+    public static function storageBeside(string $content, string $name): string
+    {
+        $storage = dirname($content) . '/storage';
         if (is_dir($storage) ? (fileperms($storage) & 0077) !== 0 : !@mkdir($storage, 0700, true)) {
             // A Deploy makes the folder too, and SFTP leaves its mode to the server.
             @chmod($storage, 0700);
         }
-        $folder = $this->storagePath($name);
+        $folder = "$storage/$name";
         if (!is_dir($folder) && !@mkdir($folder, 0777, true) && !is_dir($folder)) {
             throw new \RuntimeException("Could not create storage/$name/.");
         }

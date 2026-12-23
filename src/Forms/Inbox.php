@@ -233,9 +233,7 @@ final readonly class Inbox
 
     private function signature(string $form, string $instance, int $shownAt): string
     {
-        $key = (new AtomicFiles($this->site->storage('tmp')))->key($this->site->storage('forms') . '/.key');
-
-        return hash_hmac('sha256', "$form\n$instance\n$shownAt", $key);
+        return hash_hmac('sha256', "$form\n$instance\n$shownAt", AtomicFiles::key($this->site->storage('forms') . '/.key'));
     }
 
     private function limits(): Limits

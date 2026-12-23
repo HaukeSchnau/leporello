@@ -67,18 +67,27 @@ final readonly class AtomicFiles
         return $created;
     }
 
-    /** The Site's own random key in the file $path, made on first use, for sealing what a browser carries. */
-    public function key(string $path): string
+    /**
+     * The Site's own random key in the file $path, made on first use, for sealing what a browser
+     * carries. It is written under a lock, so two first requests agree on one key, and a file that a
+     * dead request left half-written is written again.
+     */
+    public static function key(string $path): string
     {
         $key = @file_get_contents($path);
         if (is_string($key) && strlen($key) === 64) {
             return $key;
         }
-        // Whoever creates it first wins, so two first requests agree on one key.
-        $this->create($path, bin2hex(random_bytes(32)));
-        $key = file_get_contents($path);
-        if (!is_string($key) || strlen($key) !== 64) {
-            throw new \RuntimeException("Could not read the key $path.");
+        $handle = @fopen($path, 'c+');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            throw new \RuntimeException("Could not open the key $path.");
+        }
+        $key = (string) stream_get_contents($handle);
+        if (strlen($key) !== 64) {
+            $key = bin2hex(random_bytes(32));
+            ftruncate($handle, 0);
+            rewind($handle);
+            self::finishWrite($handle, $key, $path);
         }
 
         return $key;

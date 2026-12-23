@@ -11,6 +11,7 @@ use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Json;
 use Leporello\Schema\Link;
+use Leporello\SiteFiles;
 
 /**
  * Where each media file is used: every Field of every Page that references it, by ID or in a link.
@@ -230,9 +231,7 @@ final readonly class Uses
     private function write(int $seq, array $byPage): array
     {
         $index = ['seq' => $seq, 'uses' => self::merged($byPage)];
-        if (!is_dir(dirname($this->file)) && !mkdir(dirname($this->file), 0777, true) && !is_dir(dirname($this->file))) {
-            throw new \RuntimeException('Could not create storage/state/.');
-        }
+        SiteFiles::storageBeside($this->content, 'state');
         $this->files->replace($this->file, Json::encode(['seq' => $seq, 'uses' => (object) $index['uses']]));
 
         return $index;

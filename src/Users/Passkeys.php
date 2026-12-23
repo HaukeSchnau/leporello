@@ -7,7 +7,6 @@ namespace Leporello\Users;
 use lbuchs\WebAuthn\WebAuthn;
 use lbuchs\WebAuthn\WebAuthnException;
 use Leporello\AtomicFiles;
-use Leporello\Json;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -177,18 +176,21 @@ final readonly class Passkeys
         return [new WebAuthn($this->hosts[0], $rpId, null, true), $challenge, $rpId];
     }
 
-    /** Uses the challenge up. Whoever creates its file uses it, so two requests with it never both pass. */
+    /**
+     * Uses the challenge up. Whoever creates its file uses it, so two requests with it never both
+     * pass. The file's name starts with the challenge's end, so clearing old ones reads none, and a
+     * request that comes here only after that end finds its file cleared, but is refused.
+     */
     private function useUp(string $challenge): bool
     {
-        foreach (glob("$this->folder/*.json") ?: [] as $file) {
-            $used = json_decode((string) @file_get_contents($file));
-            // A minute late, so a request that checked the challenge just before its end still finds the file.
-            if (!$used instanceof \stdClass || !is_int($used->expiresAt ?? null) || $used->expiresAt + 60 <= time()) {
+        foreach (glob("$this->folder/*-*") ?: [] as $file) {
+            if ((int) basename($file) <= time()) {
                 @unlink($file);
             }
         }
+        $end = self::endOf($challenge);
 
-        return $this->files->create("$this->folder/" . hash('sha256', $challenge) . '.json', Json::encode(['expiresAt' => self::endOf($challenge)]));
+        return $this->files->create("$this->folder/$end-" . hash('sha256', $challenge), '') && $end > time();
     }
 
     private static function endOf(string $challenge): int
@@ -201,7 +203,7 @@ final readonly class Passkeys
 
     private function seal(string $head, string $purpose, ?string $accountId): string
     {
-        return hash_hmac('sha256', "$purpose\n$accountId\n$head", $this->files->key("$this->folder/.key"), true);
+        return hash_hmac('sha256', "$purpose\n$accountId\n$head", AtomicFiles::key("$this->folder/.key"), true);
     }
 
     /** The configured host whose panel $origin is. Browsers treat localhost as secure, so it may come over plain HTTP. */

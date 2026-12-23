@@ -142,20 +142,21 @@ final class PasswordResetTest extends TestCase
         self::assertSame(200, $this->setPassword($withMailbox, self::BENS_PASSWORD)['status']);
     }
 
-    public function testWithoutAMailboxAResetVoidsNoLinkAnAdminMade(): void
+    public function testAskingForAResetVoidsNoLinkAnAdminMadeAndUsingEitherEndsBoth(): void
     {
-        $this->configure(['smtp' => null]);
+        $this->startMailbox();
         $anna = $this->logIn(self::EMAIL, self::PASSWORD);
         $ben = $this->createEditor($anna, self::BEN, self::BENS_PASSWORD);
         $made = $this->api($anna, 'POST', "accounts/$ben/link");
         self::assertSame(200, $made['status'], $made['body']);
-        $link = self::decode($made['body']);
-        $link = is_array($link['link'] ?? null) ? $link['link'] : $link;
-        self::assertIsString($link['token'] ?? null, $made['body']);
+        $link = self::decode($made['body'])['link'] ?? null;
+        self::assertIsArray($link);
 
         self::assertSame(202, $this->askForReset(self::BEN)['status']);
+        $mailed = $this->tokenIn($this->mails(1)[0]);
 
-        self::assertSame(200, $this->setPassword($link['token'], self::NEW_PASSWORD)['status']);
+        self::assertSame(200, $this->setPassword(self::stringAt($link, 'token'), self::NEW_PASSWORD)['status']);
+        self::assertSame(404, $this->setPassword($mailed, 'Noch ein anderes Passwort')['status']);
     }
 
     public function testAnAccountNeedsAnAddressAMailCanReach(): void

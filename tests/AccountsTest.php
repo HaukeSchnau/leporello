@@ -80,6 +80,11 @@ final class AccountsTest extends TestCase
 
         clearstatcache();
         self::assertSame(0700, fileperms("$this->site/storage") & 0777, 'A Site from before, or a Deploy over SFTP, is tightened by the next request.');
+
+        rename("$this->site/storage", "$this->site/moved");
+        self::assertSame(0, $this->leporello(['media:uses'])[0]);
+        clearstatcache();
+        self::assertSame(0700, fileperms("$this->site/storage") & 0777, 'So is one that a command makes first.');
     }
 
     public function testNoEmailIsEverAFileName(): void
