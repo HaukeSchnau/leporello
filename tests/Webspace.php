@@ -88,7 +88,8 @@ trait Webspace
         $context = stream_context_create(['socket' => ['bindto' => "$from:0"]]);
         $socket = stream_socket_client("tcp://$this->address", $errorCode, $error, 5, STREAM_CLIENT_CONNECT, $context);
         Assert::assertIsResource($socket, "Could not connect to the test server: $error");
-        stream_set_timeout($socket, 10);
+        // Long enough for a login, whose password hash is slow on purpose, on a CI machine under full load.
+        stream_set_timeout($socket, 60);
 
         // HTTP/1.0, so the answer is never chunked and the server closes the connection after it.
         $request = "$method $path HTTP/1.0\r\n";

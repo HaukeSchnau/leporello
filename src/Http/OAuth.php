@@ -273,7 +273,7 @@ final readonly class OAuth
         $grants = Grants::of($this->site);
         $tokens = match ($p('grant_type')) {
             'authorization_code' => $grants->exchange($p('code'), $p('client_id'), $p('redirect_uri'), $p('code_verifier')),
-            'refresh_token' => $grants->refresh($p('refresh_token'), $p('client_id') === '' ? null : $p('client_id')),
+            'refresh_token' => $grants->refresh($p('refresh_token'), $p('client_id')),
             default => null,
         };
 

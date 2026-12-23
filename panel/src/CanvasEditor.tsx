@@ -192,6 +192,8 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
     const at = editor.view.posAtCoords(session.at)?.pos ?? editor.state.doc.content.size
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.near(editor.state.doc.resolve(at))))
     Canvas.focus(host)
+    // The browser puts the caret at the start; this puts it where the click was, before the editor takes the start for the person's choice.
+    editor.view.focus()
     setOpen({ editor, host })
     return () => {
       const after = rendering(editor, page)

@@ -302,6 +302,40 @@ final class OAuthTest extends TestCase
         self::assertSame(200, $this->token($refresh)['status'], 'Disabling blocks the connection; it does not spend the refresh token.');
     }
 
+    public function testAUsedRefreshTokenEndsTheConnectionEvenWhileItsAccountIsDisabled(): void
+    {
+        $this->tokens();
+        $ben = $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $tokens = $this->connect(email: 'ben@backstube-moewe.test', password: 'Roggen und Dinkel 42');
+        $used = ['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token'], 'client_id' => self::CLAUDE];
+        $renewed = self::decode($this->token($used)['body']);
+
+        self::assertSame(200, $this->panel('POST', "accounts/$ben/disable")['status']);
+        self::assertSame(400, $this->token($used)['status']);
+        self::assertSame(200, $this->panel('POST', "accounts/$ben/enable")['status']);
+
+        self::assertSame(401, $this->mcp(self::string($renewed['access_token']))['status'], 'Someone holds a stolen refresh token, so the connection stays ended.');
+    }
+
+    public function testARefreshNamesItsClient(): void
+    {
+        $tokens = $this->connect();
+
+        foreach ([[], ['client_id' => self::CHATGPT]] as $client) {
+            $refused = $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token'], ...$client]);
+            self::assertSame(400, $refused['status'], $refused['body']);
+            self::assertSame('invalid_grant', self::at(self::decode($refused['body']), 'error'));
+        }
+        self::assertSame(200, $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token'], 'client_id' => self::CLAUDE])['status']);
+    }
+
+    public function testAGuessableCodeVerifierIsRefused(): void
+    {
+        $code = $this->consent(['code_challenge' => rtrim(strtr(base64_encode(hash('sha256', '', true)), '+/', '-_'), '=')]);
+
+        self::assertSame(400, $this->exchange($code, ['code_verifier' => ''])['status'], 'RFC 7636 asks for 43 to 128 characters.');
+    }
+
     public function testAWrongPasswordOrADenialIssuesNoCode(): void
     {
         $wrong = $this->request('POST', '/panel/oauth/authorize', ['Content-Type' => self::FORM], http_build_query($this->authorization() + ['email' => self::EMAIL, 'password' => 'falsch', 'decision' => 'allow']));
@@ -425,8 +459,8 @@ final class OAuthTest extends TestCase
         $tokens = self::decode($this->token(['grant_type' => 'authorization_code', 'code' => $code, 'client_id' => self::CLAUDE, 'redirect_uri' => self::CLAUDE_CALLBACK, 'code_verifier' => self::VERIFIER])['body']);
         $refused = $this->token(['grant_type' => 'authorization_code', 'code' => $code, 'client_id' => self::CLAUDE, 'redirect_uri' => self::CLAUDE_CALLBACK, 'code_verifier' => self::VERIFIER]);
         $refreshToken = self::string($tokens['refresh_token']);
-        $refreshed = self::decode($this->token(['grant_type' => 'refresh_token', 'refresh_token' => $refreshToken])['body']);
-        $reused = $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $refreshToken]);
+        $refreshed = self::decode($this->token(['grant_type' => 'refresh_token', 'refresh_token' => $refreshToken, 'client_id' => self::CLAUDE])['body']);
+        $reused = $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $refreshToken, 'client_id' => self::CLAUDE]);
 
         $secrets = [self::PASSWORD, $code, self::VERIFIER, self::string($tokens['access_token']), $refreshToken, self::string($refreshed['access_token']), self::string($refreshed['refresh_token'])];
         foreach ($secrets as $secret) {

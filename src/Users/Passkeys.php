@@ -7,7 +7,6 @@ namespace Leporello\Users;
 use lbuchs\WebAuthn\WebAuthn;
 use lbuchs\WebAuthn\WebAuthnException;
 use Leporello\AtomicFiles;
-use Leporello\Json;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -20,15 +19,16 @@ use Leporello\TestHooks;
  * counts, over `https://` with no port. The options leave the RP ID out, so the browser fills in its
  * own host, and the server checks that host against the config; the request's Host header is never read.
  *
- * Each ceremony's challenge waits in `storage/challenges/`, under its SHA-256, for five minutes, and
- * works once.
+ * Each ceremony's challenge lasts five minutes and works once. It carries its end and the Site's seal,
+ * so asking for one stores nothing: anyone may ask, and a flood must neither fill the disk nor lock
+ * people out. Only a challenge that was used is kept, in `storage/challenges/`, until it runs out.
  */
 final readonly class Passkeys
 {
     private const int CHALLENGE_SECONDS = 5 * 60;
 
-    /** Anyone may ask for a login challenge, so their files are capped, as a flood would otherwise fill the disk. */
-    private const int CHALLENGES = 1000;
+    /** A challenge's end and its random bytes, before the seal. */
+    private const int HEAD_BYTES = 4 + 16;
 
     /** ES256 and RS256, what authenticators offer. */
     private const array ALGORITHMS = [-7, -257];
@@ -50,16 +50,14 @@ final readonly class Passkeys
      * The options `navigator.credentials.create()` takes, in WebAuthn's JSON form. The passkey is
      * discoverable, so it can log in without an address, and its authenticator must verify its person.
      *
-     * @return ?array<string, mixed> null while too many challenges wait
+     * @return array<string, mixed>
      */
-    public function registration(Account $account): ?array
+    public function registration(Account $account): array
     {
-        $challenge = $this->challenge('register', $account->id);
-
-        return $challenge === null ? null : [
+        return [
             'rp' => ['name' => $this->hosts[0]],
             'user' => ['id' => self::base64url($account->id), 'name' => $account->email, 'displayName' => $account->email],
-            'challenge' => $challenge,
+            'challenge' => $this->challenge('register', $account->id),
             'pubKeyCredParams' => array_map(static fn (int $alg): array => ['type' => 'public-key', 'alg' => $alg], self::ALGORITHMS),
             'timeout' => self::CHALLENGE_SECONDS * 1000,
             'attestation' => 'none',
@@ -91,7 +89,7 @@ final readonly class Passkeys
         }
         $id = is_string($made->credentialId ?? null) ? self::base64url($made->credentialId) : null;
         $key = is_string($made->credentialPublicKey ?? null) ? $made->credentialPublicKey : null;
-        if ($id === null || $key === null || $this->accounts->passkey($id) !== null) {
+        if ($id === null || $key === null || $this->accounts->passkey($id) !== null || !$this->useUp($challenge)) {
             return null;
         }
         $passkey = new Passkey($id, $key, $rpId, is_int($made->signatureCounter ?? null) ? $made->signatureCounter : 0, TestHooks::now(), null);
@@ -104,13 +102,11 @@ final readonly class Passkeys
      * The options `navigator.credentials.get()` takes. They name no passkeys, so the browser offers
      * whichever it holds for this host.
      *
-     * @return ?array<string, mixed> null while too many challenges wait
+     * @return array<string, mixed>
      */
-    public function loginOptions(): ?array
+    public function loginOptions(): array
     {
-        $challenge = $this->challenge('login', null);
-
-        return $challenge === null ? null : ['challenge' => $challenge, 'timeout' => self::CHALLENGE_SECONDS * 1000, 'userVerification' => 'required'];
+        return ['challenge' => $this->challenge('login', null), 'timeout' => self::CHALLENGE_SECONDS * 1000, 'userVerification' => 'required'];
     }
 
     /**
@@ -139,25 +135,25 @@ final readonly class Passkeys
         } catch (WebAuthnException) {
             return null;
         }
+        if (!$this->useUp($challenge)) {
+            return null;
+        }
         $this->accounts->passkeyUsed($account->id, $passkey->id, $webAuthn->getSignatureCounter() ?? 0);
 
         return $account;
     }
 
-    /** A fresh challenge for one ceremony, kept until it is used or runs out. */
-    private function challenge(string $purpose, ?string $accountId): ?string
+    /** A fresh challenge for one ceremony: its end, 16 random bytes and the Site's seal. */
+    private function challenge(string $purpose, ?string $accountId): string
     {
-        if ($this->sweep() >= self::CHALLENGES) {
-            return null;
-        }
-        $challenge = self::base64url(random_bytes(32));
-        $this->files->replace($this->file($challenge), Json::encode(['purpose' => $purpose, 'account' => $accountId, 'expiresAt' => time() + self::CHALLENGE_SECONDS]));
+        $head = pack('N', time() + self::CHALLENGE_SECONDS) . random_bytes(16);
 
-        return $challenge;
+        return self::base64url($head . $this->seal($head, $purpose, $accountId));
     }
 
     /**
-     * Uses up the challenge the browser signed, and finds the relying party its origin names.
+     * Checks that the challenge the browser signed is this Site's, for this ceremony and still good,
+     * and finds the relying party its origin names.
      *
      * @return ?array{WebAuthn, string, string} the checker for that relying party, the challenge's bytes and the RP ID
      */
@@ -167,19 +163,47 @@ final readonly class Passkeys
         if (!$clientData instanceof \stdClass || !is_string($clientData->challenge ?? null) || !is_string($clientData->origin ?? null)) {
             return null;
         }
-        $file = $this->file($clientData->challenge);
-        $stored = json_decode((string) @file_get_contents($file));
-        // Whoever deletes the file uses the challenge, so two requests with it never both pass.
-        if (!$stored instanceof \stdClass || !@unlink($file) || ($stored->purpose ?? null) !== $purpose || ($stored->account ?? null) !== $accountId || !is_int($stored->expiresAt ?? null) || $stored->expiresAt <= time()) {
+        $challenge = self::binary($clientData->challenge);
+        $rpId = $this->rpId($clientData->origin);
+        if ($rpId === null || $challenge === null || strlen($challenge) !== self::HEAD_BYTES + 32) {
             return null;
         }
-        $rpId = $this->rpId($clientData->origin);
-        $challenge = self::binary($clientData->challenge);
-        if ($rpId === null || $challenge === null) {
+        $head = substr($challenge, 0, self::HEAD_BYTES);
+        if (!hash_equals($this->seal($head, $purpose, $accountId), substr($challenge, self::HEAD_BYTES)) || self::endOf($challenge) <= time()) {
             return null;
         }
 
         return [new WebAuthn($this->hosts[0], $rpId, null, true), $challenge, $rpId];
+    }
+
+    /**
+     * Uses the challenge up. Whoever creates its file uses it, so two requests with it never both
+     * pass. The file's name starts with the challenge's end, so clearing old ones reads none, and a
+     * request that comes here only after that end finds its file cleared, but is refused.
+     */
+    private function useUp(string $challenge): bool
+    {
+        foreach (glob("$this->folder/*-*") ?: [] as $file) {
+            if ((int) basename($file) <= time()) {
+                @unlink($file);
+            }
+        }
+        $end = self::endOf($challenge);
+
+        return $this->files->create("$this->folder/$end-" . hash('sha256', $challenge), '') && $end > time();
+    }
+
+    private static function endOf(string $challenge): int
+    {
+        /** @var array{1: int} $end */
+        $end = unpack('N', $challenge);
+
+        return $end[1];
+    }
+
+    private function seal(string $head, string $purpose, ?string $accountId): string
+    {
+        return hash_hmac('sha256', "$purpose\n$accountId\n$head", AtomicFiles::key("$this->folder/.key"), true);
     }
 
     /** The configured host whose panel $origin is. Browsers treat localhost as secure, so it may come over plain HTTP. */
@@ -216,27 +240,6 @@ final readonly class Passkeys
         }
 
         return $decoded;
-    }
-
-    /** Deletes the challenges that ran out, and counts the others. */
-    private function sweep(): int
-    {
-        $live = 0;
-        foreach (glob("$this->folder/*.json") ?: [] as $file) {
-            $stored = json_decode((string) @file_get_contents($file));
-            if (!$stored instanceof \stdClass || !is_int($stored->expiresAt ?? null) || $stored->expiresAt <= time()) {
-                @unlink($file);
-            } else {
-                $live++;
-            }
-        }
-
-        return $live;
-    }
-
-    private function file(string $challenge): string
-    {
-        return "$this->folder/" . hash('sha256', $challenge) . '.json';
     }
 
     private static function base64url(string $bytes): string

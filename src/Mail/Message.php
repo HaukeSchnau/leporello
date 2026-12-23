@@ -23,7 +23,7 @@ final readonly class Message
     }
 
     /** One address and nothing else: no display name, no list, no line break. */
-    private static function isAddress(string $address): bool
+    public static function isAddress(string $address): bool
     {
         return filter_var($address, FILTER_VALIDATE_EMAIL) !== false && preg_match('/[\s,;<>"]/', $address) !== 1;
     }

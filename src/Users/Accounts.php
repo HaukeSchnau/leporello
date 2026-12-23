@@ -7,6 +7,7 @@ namespace Leporello\Users;
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\Json;
+use Leporello\Mail\Message;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -149,13 +150,13 @@ final readonly class Accounts
     }
 
     /**
-     * Disables the account and voids its open password link. Its sessions are the caller's to end.
+     * Disables the account and voids its open password links. Its sessions are the caller's to end.
      *
      * @return ?AccountEntry null when there is no such account
      */
     public function disable(string $id): ?AccountEntry
     {
-        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => $record->disabledAt ?? TestHooks::now(), 'passwordLink' => null]);
+        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => $record->disabledAt ?? TestHooks::now(), 'passwordLink' => null, 'resetLink' => null]);
     }
 
     /** @return ?AccountEntry null when there is no such account */
@@ -165,7 +166,7 @@ final readonly class Accounts
     }
 
     /**
-     * A new password link for the account, which voids the one before. Until it is used, the old
+     * A new password link for the account, which voids the ones before. Until it is used, the old
      * password keeps working.
      *
      * @return ?array{AccountEntry, PasswordLink} null when there is no such account
@@ -179,15 +180,16 @@ final readonly class Accounts
                 throw new AccountError('A disabled account gets no password link. Enable it first.');
             }
 
-            return (object) [...(array) $record, 'passwordLink' => $link->stored()];
+            return (object) [...(array) $record, 'passwordLink' => $link->stored(), 'resetLink' => null];
         });
 
         return $entry === null ? null : [$entry, $link];
     }
 
     /**
-     * A reset link for the account with the address $email, which voids its open link. A disabled
-     * account and an unknown address get none, and the caller answers the same either way.
+     * A reset link for the active account with the address $email, which voids the reset link before.
+     * Anyone may ask for one, so it leaves a link an admin made open. A disabled or invited account
+     * and an unknown address get none, and the caller answers the same either way.
      *
      * @return ?array{Account, PasswordLink}
      */
@@ -197,9 +199,9 @@ final readonly class Accounts
 
         return $this->locked(function () use ($email): ?array {
             foreach ($this->all() as $record) {
-                if ($record->email === $email && self::status($record) !== 'disabled') {
+                if ($record->email === $email && self::status($record) === 'active') {
                     $link = PasswordLink::mint(self::RESET_SECONDS);
-                    $this->write((object) [...(array) $record, 'passwordLink' => $link->stored()]);
+                    $this->write((object) [...(array) $record, 'resetLink' => $link->stored()]);
 
                     return [self::account($record), $link];
                 }
@@ -211,7 +213,7 @@ final readonly class Accounts
 
     /**
      * Sets the active account's password to $password when $current is its password, and voids its
-     * open link. Its sessions are the caller's to end.
+     * open links. Its sessions are the caller's to end.
      *
      * @return ?Account null when $current is not the password
      * @throws AccountError for a new password outside the rules
@@ -225,14 +227,14 @@ final readonly class Accounts
             if ($record === null || self::status($record) !== 'active' || !is_string($record->passwordHash) || strlen($current) > self::MAX_PASSWORD_BYTES || !password_verify($current, $record->passwordHash)) {
                 return null;
             }
-            $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null]);
+            $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null, 'resetLink' => null]);
 
             return self::account($record);
         });
     }
 
     /**
-     * Sets the password of the account whose open link $token is, and uses the link up.
+     * Sets the password of the account whose open link $token is, and voids its links.
      *
      * @throws AccountError for a password outside the rules
      * @throws LinkInvalid when no open link is $token: unknown, used, expired or voided
@@ -244,8 +246,8 @@ final readonly class Accounts
 
         return $this->locked(function () use ($hash, $password): Account {
             foreach ($this->all() as $record) {
-                if (PasswordLink::opens($record->passwordLink ?? null, $hash) && !is_string($record->disabledAt ?? null)) {
-                    $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null]);
+                if ((PasswordLink::opens($record->passwordLink ?? null, $hash) || PasswordLink::opens($record->resetLink ?? null, $hash)) && !is_string($record->disabledAt ?? null)) {
+                    $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null, 'resetLink' => null]);
 
                     return self::account($record);
                 }
@@ -496,7 +498,7 @@ final readonly class Accounts
     private static function address(string $email): string
     {
         $email = self::normalize($email);
-        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+        if (!Message::isAddress($email)) {
             throw new AccountError('The address is not an email address.');
         }
 

@@ -248,7 +248,7 @@ final readonly class ProposalApi
             return [200, (new Renderer($this->site, UrlTree::of($this->site, $after), $library))->preview($page), $headers];
         } catch (\Throwable $e) {
             // The Site may have changed since, so a template can meet a value it cannot render.
-            return [422, '<!doctype html><meta charset="utf-8"><p>Die Vorschau lässt sich gerade nicht zeigen: ' . htmlspecialchars($e->getMessage()) . '</p>', $headers];
+            return PanelApi::noPreview($e, $headers);
         }
     }
 

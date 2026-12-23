@@ -354,7 +354,6 @@ test("edits made after the session ran out come back after the next login", asyn
   }
   await page.clock.setFixedTime(Date.now() + 8 * 86_400_000)
   await raum(page).fill("Hafenspeicher")
-  await raum(page).blur()
   await expect(page.getByText("Deine Sitzung ist abgelaufen.")).toBeVisible()
 
   // The new session runs out 7 days from the server's now, which is the browser's now again.

@@ -53,7 +53,7 @@ use Leporello\Users\SnapshotTokens;
  */
 final class Cli
 {
-    public const string VERSION = '0.0.0';
+    public const string VERSION = '0.1.0';
 
     /** Who a media command's Change set is by. The panel's upload names the person. */
     private const string AUTHOR = 'system:cli';

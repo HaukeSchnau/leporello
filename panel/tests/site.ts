@@ -202,7 +202,7 @@ const exists = (path: string) =>
   )
 
 const until = async (done: () => Promise<boolean>, what: string) => {
-  const deadline = Date.now() + 10_000
+  const deadline = Date.now() + 30_000
   while (!(await done())) {
     if (Date.now() > deadline) throw new Error(`Gave up waiting for ${what}`)
     await new Promise((resolve) => setTimeout(resolve, 50))
@@ -359,7 +359,7 @@ const serve = async (root: string, env: Record<string, string>, ini: Readonly<Re
   const settings = Object.entries(ini).flatMap(([name, value]) => ["-d", `${name}=${value}`])
   const router = join(repo, "tests/fixtures/hosts/webspace-router.php")
   const server = spawn(php, [...settings, "-S", `127.0.0.1:${port}`, "-t", root, router], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
-  const deadline = Date.now() + 10_000
+  const deadline = Date.now() + 30_000
   while (Date.now() < deadline) {
     const answered = await fetch(`http://127.0.0.1:${port}/`).then(
       () => true,
@@ -398,7 +398,7 @@ const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: 
   )
   const address = `127.0.0.1:${await freePort()}`
   const hosts = spawn(php, [join(repo, "tests/fixtures/hosts/client-metadata-server.php"), address, folder], { stdio: "ignore" })
-  const deadline = Date.now() + 10_000
+  const deadline = Date.now() + 30_000
   while (await access(join(folder, "cert.pem")).then(() => false, () => true)) {
     if (Date.now() > deadline) throw new Error("The metadata hosts did not start")
     await new Promise((done) => setTimeout(done, 50))

@@ -4,7 +4,16 @@ Leporello is a flat-file PHP CMS for small-business websites. It keeps the schem
 
 ## Status
 
-Pre-alpha. Every phase of the [v1 spec](docs/spec.md) is built, and the starter Site in `starter/` runs on a real shared host. Nothing is released on Packagist. The name may still change before the first release.
+An early release. Every phase of the [v1 spec](docs/spec.md) is built, and the starter Site in `starter/` ran on a real shared host, but no client Site is live yet. Until 1.0.0, a minor release may break what a Site relies on.
+
+It isn't on Packagist yet, so a Site's `composer.json` names the repository on GitHub:
+
+```json
+{
+    "repositories": [{ "type": "vcs", "url": "https://github.com/HaukeSchnau/leporello" }],
+    "require": { "leporello/cms": "^0.1" }
+}
+```
 
 - [v1 spec](docs/spec.md): what v1 builds, phase by phase, and every decision behind it.
 - [Glossary](docs/GLOSSARY.md): the domain terms the code and docs use.
@@ -67,7 +76,7 @@ Leporello follows strict [SemVer](https://semver.org):
 
 The newest minor release of the current major gets every fix. The previous major gets security fixes for 12 months after the next major ships.
 
-A release is a commit to `main` that raises `Cli::VERSION` in `src/Cli.php`. Once every check passed, CI builds the panel and pushes the tag `v<version>`, whose commit adds `panel/dist/` and `release.json` to the source commit. `release.json` names the source commit and holds the SHA-256 of the lockfiles and of each bundle file. Only the tag holds that commit, so `main` never holds the bundle. The forge mirrors the tag to GitHub, and Packagist follows. The package Composer installs leaves out the sources, tests and build config (`.gitattributes`).
+A release is a commit to `main` that raises `Cli::VERSION` in `src/Cli.php`. Once every check passed, CI builds the panel and pushes the tag `v<version>`, whose commit adds `panel/dist/` and `release.json` to the source commit. `release.json` names the source commit and holds the SHA-256 of the lockfiles and of each bundle file. Only the tag holds that commit, so `main` never holds the bundle. The forge mirrors the tag to GitHub, where Composer finds it. The package Composer installs leaves out the sources, tests and build config (`.gitattributes`).
 
 ## Licence
 

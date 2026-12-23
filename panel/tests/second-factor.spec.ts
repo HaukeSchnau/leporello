@@ -77,11 +77,15 @@ for (const width of [1440, 390]) {
       await expect(page.getByLabel("Passwort")).toHaveValue("")
       const login = page.waitForRequest((request) => request.url().endsWith("/panel/api/login/passkey"))
       await page.getByRole("button", { name: "Passkey statt Passwort" }).click()
-      expect((await login).postData()).not.toContain(BENS_PASSWORD)
+      const signed = (await login).postData() ?? ""
+      expect(signed).not.toContain(BENS_PASSWORD)
       await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
       const session = await (await page.request.get(`${site.url}/panel/api/session`)).json()
       expect([session.account.email, session.stage]).toEqual([BEN, "full"])
       await expect(page.getByLabel("Passwort")).toHaveCount(0)
+
+      const replayed = await page.request.post(`${site.url}/panel/api/login/passkey`, { data: signed, headers: { "Content-Type": "application/json", Origin: site.url } })
+      expect(replayed.status(), "A signed challenge logs in once.").toBe(401)
     })
   })
 }

@@ -233,25 +233,7 @@ final readonly class Inbox
 
     private function signature(string $form, string $instance, int $shownAt): string
     {
-        return hash_hmac('sha256', "$form\n$instance\n$shownAt", $this->key());
-    }
-
-    /** The Site's own key for form tokens, made on first use and kept in `storage/forms/.key`. */
-    private function key(): string
-    {
-        $file = $this->site->storage('forms') . '/.key';
-        $key = @file_get_contents($file);
-        if (is_string($key) && strlen($key) === 64) {
-            return $key;
-        }
-        // Whoever creates it first wins, so two first requests agree on one key.
-        (new AtomicFiles($this->site->storage('tmp')))->create($file, bin2hex(random_bytes(32)));
-        $key = file_get_contents($file);
-        if (!is_string($key) || strlen($key) !== 64) {
-            throw new \RuntimeException('Could not read the form key.');
-        }
-
-        return $key;
+        return hash_hmac('sha256', "$form\n$instance\n$shownAt", AtomicFiles::key($this->site->storage('forms') . '/.key'));
     }
 
     private function limits(): Limits

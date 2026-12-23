@@ -373,7 +373,7 @@ final readonly class Deploy
             $accounts = Accounts::of($staged);
             $accounts->createFirstAdmin($accounts->mintSetupSecret(), ...$admin);
             $storage = "$this->scratch/webspace/storage";
-            $commands = [...$commands, '-mkdir storage', '-mkdir storage/accounts'];
+            $commands = [...$commands, '-mkdir storage', '-chmod 700 storage', '-mkdir storage/accounts'];
             foreach (self::listing($storage, ['accounts']) as $path) {
                 $commands[] = str_ends_with($path, '/') ? '' : 'put ' . Sftp::quote("$storage/$path") . ' ' . Sftp::quote("storage/$path");
             }
@@ -381,7 +381,7 @@ final readonly class Deploy
         $stored = $smtp === null ? null : Mailer::storePassword($staged, $smtp);
         if ($stored !== null) {
             // OpenSSH creates the file with the local mode, 0600; the chmod covers servers that ignore it.
-            $commands = [...$commands, '-mkdir storage', 'put ' . Sftp::quote("$this->scratch/webspace/$stored") . ' ' . Sftp::quote($stored), 'chmod 600 ' . Sftp::quote($stored)];
+            $commands = [...$commands, '-mkdir storage', '-chmod 700 storage', 'put ' . Sftp::quote("$this->scratch/webspace/$stored") . ' ' . Sftp::quote($stored), 'chmod 600 ' . Sftp::quote($stored)];
         }
         $this->sftp->run(array_values(array_unique(array_filter($commands))));
 
@@ -395,7 +395,7 @@ final readonly class Deploy
         touch($file);
         chmod($file, 0600);
         file_put_contents($file, json_encode(['secret' => $secret], JSON_THROW_ON_ERROR));
-        $this->sftp->run(['-mkdir storage', 'put ' . Sftp::quote($file) . ' ' . Sftp::quote('storage/' . DeployToken::SECRET_FILE), 'chmod 600 ' . Sftp::quote('storage/' . DeployToken::SECRET_FILE)]);
+        $this->sftp->run(['-mkdir storage', '-chmod 700 storage', 'put ' . Sftp::quote($file) . ' ' . Sftp::quote('storage/' . DeployToken::SECRET_FILE), 'chmod 600 ' . Sftp::quote('storage/' . DeployToken::SECRET_FILE)]);
     }
 
     /**

@@ -50,8 +50,8 @@ for (const width of [1440, 390]) {
       held.resolve()
       await (await answered).finished()
 
-      await titel(page).fill("Schreib uns")
       const saving = page.waitForRequest((request) => request.method() === "PUT")
+      await titel(page).fill("Schreib uns")
       await titel(page).blur()
       expect((await saving).url()).toContain(`/pages/${KONTAKT}/`)
       await expect(page.getByRole("banner")).toContainText("Kontakt")
@@ -112,8 +112,17 @@ test("a second tab's stale autosave is refused, and that tab reloads", async ({ 
   await titel(page).blur()
   await saved(page)
 
+  // The person leaves the Field only after the refusal, while the newest state is still on its way.
+  const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+  await second.route(`**/panel/api/pages/${KURS}`, async (route) => {
+    asked.resolve()
+    await held.promise
+    await route.continue()
+  })
   await raum(second).fill("Keller")
+  await asked.promise
   await raum(second).blur()
+  held.resolve()
   await expect(second.getByText("In einem anderen Tab wurde diese Seite inzwischen gespeichert.")).toBeVisible()
   await expect(titel(second)).toHaveValue("Brotbackkurs am Hafen")
   await expect(raum(second)).toHaveValue("Backstube")

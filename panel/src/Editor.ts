@@ -480,8 +480,10 @@ export const make = (options: {
       return { before: {}, values: {} }
     }
   }
+  /** The record whose edits gave way to another tab's. Until it opens again, what is still on the screen must not bring them back. */
+  let gaveWay: string | undefined
   const writeBackup = (open: Editing) => {
-    if (forgotten) return
+    if (forgotten || open.page === gaveWay) return
     try {
       const unsaved = Draft.unsaved(open.draft)
       if (Object.keys(unsaved.values).length === 0) localStorage.removeItem(backupKey(open.page))
@@ -534,6 +536,7 @@ export const make = (options: {
 
   /** Shows the record as loaded, with what an earlier session could not save brought back. */
   const opened = (loaded: Omit<Editing, "draft">, live: Draft, notice: string | null) => {
+    gaveWay = undefined
     const draft = Draft.restored(live, readBackup(loaded.page))
     const restored = draft !== live
     registry.set(openAtom, { ...loaded, draft })
@@ -654,6 +657,7 @@ export const make = (options: {
     // Someone who went on to another record stays there.
     if (current()?.page !== page) return
     // This tab's edits give way to what the other tab saved, so they must not come back.
+    gaveWay = page
     dropBackup(page)
     return open(page, "In einem anderen Tab wurde diese Seite inzwischen gespeichert. Du siehst jetzt den neuesten Stand.")
   }

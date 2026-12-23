@@ -45,6 +45,8 @@ const boxOf = async (locator: ReturnType<typeof handle>) => {
 test.describe("at 1440 px", () => {
   test("the control between two Sections opens the Kit with only the allowed types, and the new Section appears there, selected", async ({ page, site }) => {
     await open(page, site)
+    // The mouse still rests where it clicked to log in, which can be on a Section.
+    await page.mouse.move(0, 0)
     await expect(insert(page, 2)).toHaveCSS("opacity", "0")
     await section(page, ZEITEN).hover()
     await expect(insert(page, 2)).toHaveCSS("opacity", "1")

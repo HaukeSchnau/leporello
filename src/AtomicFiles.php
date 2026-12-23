@@ -68,6 +68,32 @@ final readonly class AtomicFiles
     }
 
     /**
+     * The Site's own random key in the file $path, made on first use, for sealing what a browser
+     * carries. It is written under a lock, so two first requests agree on one key, and a file that a
+     * dead request left half-written is written again.
+     */
+    public static function key(string $path): string
+    {
+        $key = @file_get_contents($path);
+        if (is_string($key) && strlen($key) === 64) {
+            return $key;
+        }
+        $handle = @fopen($path, 'c+');
+        if ($handle === false || !flock($handle, LOCK_EX)) {
+            throw new \RuntimeException("Could not open the key $path.");
+        }
+        $key = (string) stream_get_contents($handle);
+        if (strlen($key) !== 64) {
+            $key = bin2hex(random_bytes(32));
+            ftruncate($handle, 0);
+            rewind($handle);
+            self::finishWrite($handle, $key, $path);
+        }
+
+        return $key;
+    }
+
+    /**
      * Deletes what dead writers left in the temp folder more than $lifetime seconds ago, a day by
      * default. A claim to the Site lock holds no Content, and its writer may wait long, so it always
      * gets the day.

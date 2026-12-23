@@ -60,6 +60,22 @@ final class SearchContentTest extends TestCase
         self::assertSame(['Directions', 'https://backstube-moewe.test/en/anfahrt/'], [$hit['title'], $hit['url']]);
     }
 
+    public function testABrokenIndexNamesNoFolderOfTheServer(): void
+    {
+        $this->publishIndex();
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator("$this->site/search", \FilesystemIterator::SKIP_DOTS)) as $file) {
+            self::assertInstanceOf(\SplFileInfo::class, $file);
+            if ($file->getExtension() === 'gz') {
+                file_put_contents($file->getPathname(), 'broken');
+            }
+        }
+
+        $answer = $this->errorText($this->callTool('search_content', ['query' => 'Hafen']));
+
+        self::assertStringContainsString('missing or broken', $answer);
+        self::assertStringNotContainsString(basename($this->site), $answer);
+    }
+
     public function testStrasseFindsStrasseWithSharpS(): void
     {
         $this->publishIndex();

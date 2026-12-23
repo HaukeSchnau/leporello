@@ -76,7 +76,8 @@ final readonly class Grants
         if (($record['redirectUri'] ?? null) !== $redirectUri) {
             return 'redirect_uri differs from the authorization request.';
         }
-        if (!is_string($record['challenge'] ?? null) || !hash_equals($record['challenge'], self::challenge($verifier))) {
+        // RFC 7636 asks for 43 to 128 characters; a shorter verifier could be guessed.
+        if (preg_match('/\A[A-Za-z0-9._~-]{43,128}\z/', $verifier) !== 1 || !is_string($record['challenge'] ?? null) || !hash_equals($record['challenge'], self::challenge($verifier))) {
             return 'code_verifier does not match the code_challenge.';
         }
         $account = is_string($record['account'] ?? null) ? Accounts::of($this->site)->find($record['account']) : null;
@@ -92,10 +93,9 @@ final readonly class Grants
     /**
      * Uses a refresh token once: the Assistant token gets a new secret, and the client a new refresh token.
      *
-     * @param ?string $clientId the client_id the request named, if any
      * @return Tokens|string the tokens, or why the grant is invalid
      */
-    public function refresh(string $refreshToken, ?string $clientId): Tokens|string
+    public function refresh(string $refreshToken, string $clientId): Tokens|string
     {
         $handle = preg_match('/\Alrt_[A-Za-z0-9_-]{43}\z/', $refreshToken) === 1 ? @fopen(self::file($this->refreshes, $refreshToken), 'r+') : false;
         if ($handle === false) {
@@ -110,18 +110,18 @@ final readonly class Grants
             if (!is_array($record) || !is_string($record['account'] ?? null) || !is_string($record['token'] ?? null) || !is_string($record['client'] ?? null) || !is_int($record['expiresAt'] ?? null)) {
                 return 'The refresh token is unknown.';
             }
-            if ($clientId !== null && $clientId !== $record['client']) {
+            if ($clientId !== $record['client']) {
                 return 'The refresh token was issued to another client.';
-            }
-            // Before the token is spent, so enabling the account again lets the connection go on.
-            if (Accounts::of($this->site)->find($record['account']) === null) {
-                return 'The account is disabled.';
             }
             $tokens = AssistantTokens::of($this->site);
             if (($record['usedAt'] ?? null) !== null) {
                 $tokens->revoke($record['account'], $record['token']);
 
                 return 'The refresh token was used before, so the connection is revoked.';
+            }
+            // Before the token is spent, so enabling the account again lets the connection go on.
+            if (Accounts::of($this->site)->find($record['account']) === null) {
+                return 'The account is disabled.';
             }
             if ($record['expiresAt'] <= time()) {
                 return 'The refresh token expired.';

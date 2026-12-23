@@ -89,7 +89,6 @@ for (const width of [1440, 390]) {
 
       expect((await ben.request.get(`${site.url}/panel/api/session`)).status()).toBe(401)
       await titel(ben).fill("Brotbackkurs am Hafen")
-      await titel(ben).blur()
       await expect(ben.getByRole("button", { name: "Anmelden" })).toBeVisible()
       await expect(ben.getByRole("alert")).toContainText("Melde dich bitte neu an.")
 
