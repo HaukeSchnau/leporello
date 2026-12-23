@@ -1,0 +1,1380 @@
+import * as Effect from "effect/Effect"
+import * as Predicate from "effect/Predicate"
+import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
+import * as Atom from "effect/reactivity/Atom"
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
+import { AltText } from "./AltText.ts"
+import { Api } from "./Api.ts"
+import { Downscale } from "./Downscale.ts"
+import { Draft } from "./Draft.ts"
+import { Dump } from "./Dump.ts"
+import { FieldPath } from "./FieldPath.ts"
+import { Library } from "./Library.ts"
+import { PageTree } from "./PageTree.ts"
+import { Sections } from "./Sections.ts"
+import { ValueShape } from "./ValueShape.ts"
+
+// The open record, a Page or a media file: its Fields, the draft, and what the server refused. One
+// atom per Field path reads and writes its value, so typing re-renders only that Field, inside a list
+// item too. A media file opens the same way, with its metadata Fields, so autosave, Schritt zurück,
+// Publish and Rückgängig treat it as they treat a Page.
+
+/** A value the server refused at a Field path. Its problem shows while the value stays the same. */
+interface Refusal {
+  readonly value: unknown
+  readonly message: string
+  /** The problem as the server sent it. */
+  readonly problem: Api.Problem
+}
+
+/** What the editor's last act on the live Site did: published the draft as `id`, or reverted that. */
+export type Outcome =
+  | {
+      readonly kind: "published"
+      readonly id: string
+      /** When, in milliseconds. */
+      readonly at: number
+      /** The record with the draft that went live, so "Rückgängig" can say what it takes back. */
+      readonly draft: Editing
+    }
+  | { readonly kind: "reverted" }
+
+export interface Editing {
+  readonly kind: "editing"
+  readonly page: string
+  readonly path: string
+  readonly fields: ReadonlyArray<Dump.Field>
+  /** The Site's Embeds, which rich text Fields hold. */
+  readonly embeds: Dump.Embeds
+  /** The Site's Section types, which sections Fields hold. */
+  readonly kit: Dump.Kit
+  /** The Site's Tones by name. */
+  readonly tones: Dump.Shape["tones"]
+  /** The Page's Fields as loaded, for those the Formular shows but does not edit. */
+  readonly content: Readonly<Record<string, unknown>>
+  /** The editor's set creates the Page, which is not live yet. */
+  readonly created: boolean
+  /** The languages the Site translates into, in each of which the Page has a slug. */
+  readonly languages: ReadonlyArray<string>
+  readonly draft: Draft
+  readonly refused: Readonly<Record<string, Refusal>>
+  /** The Fields of the draft a colleague changed on the live Site since they entered it. */
+  readonly moved: ReadonlyArray<Api.Moved>
+  /** Whole days since the draft was last saved, or null without a draft. */
+  readonly days: number | null
+  /** A "Rückgängig" that conflicted, which waits for the editor to resolve it. */
+  readonly revert: Api.Revert | null
+  readonly outcome: Outcome | null
+  /** What is translated on the Page and what is not, as the server last answered. Empty for a media file. */
+  readonly translations: Api.TranslationStates
+  /** The open media file as the library shows it, or null for a Page. */
+  readonly media: Api.MediaDetail | null
+}
+
+export type Open =
+  | { readonly kind: "none" }
+  | { readonly kind: "loading"; readonly page: string }
+  | { readonly kind: "failed"; readonly page: string; readonly message: string }
+  | Editing
+
+export type Saving = "saved" | "saving" | "failed"
+
+export const openAtom = Atom.make<Open>({ kind: "none" }).pipe(Atom.keepAlive)
+export const savingAtom = Atom.make<Saving>("saved").pipe(Atom.keepAlive)
+/** A sentence for the person about what just happened, such as a reload after another tab saved. */
+export const noticeAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/**
+ * What the person works on: a Section by its path, such as `inhalt/se_…`, or the Page itself (null).
+ * The page preview, the outline rail and the fields card share it.
+ */
+export const selectionAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** The Field the person works on, by its path. The card and the page canvas share it. */
+export const fieldAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** The language the person works in on every Surface: one the Site translates into, or null for German. */
+export const languageAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** The path of the Field to put the cursor in once it shows, such as one picked from the list of what to translate. */
+export const focusAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** Whether the open record is being read again, after a Publish for one: it stays on the screen meanwhile, and takes no edits. */
+export const reopeningAtom = Atom.make(false).pipe(Atom.keepAlive)
+/** Counts the autosaves the server took, so the page preview renders the set again after each. */
+export const savesAtom = Atom.make(0).pipe(Atom.keepAlive)
+
+const editing = (open: Open): Editing | undefined => (open.kind === "editing" ? open : undefined)
+
+const updateDraft = (open: Open, f: (draft: Draft) => Draft): Open => {
+  const current = editing(open)
+  return current === undefined ? open : { ...current, draft: f(current.draft) }
+}
+
+const updateEditing = (open: Open, page: string, f: (editing: Editing) => Editing): Open => {
+  const current = editing(open)
+  return current?.page === page ? f(current) : open
+}
+
+const { translatedValue } = Draft
+
+/** The value at a path; in another language, the Translation's own value, without its source. */
+const valueAt = (open: Editing, path: string) => {
+  if (path.startsWith("md_")) return open.draft.values[path] ?? null
+  const translation = FieldPath.translation(path)
+  if (translation !== undefined) return FieldPath.read(translatedValue(open.draft.values[translation.key]), translation.inner)
+  const field = FieldPath.field(path)
+  return FieldPath.read(field in open.draft.values ? open.draft.values[field] : open.content[field], path)
+}
+
+/**
+ * Writes a Translation's value. Without a source, the server takes it as made from the German it is
+ * saved with. Back at the live value it is the live Translation again, with the German that was made from.
+ */
+const writeTranslation = (draft: Draft, path: string, { key, inner }: FieldPath.Translation, value: unknown) => {
+  const held = Draft.withKeys(draft, { [key]: null })
+  const before = held.before[key]
+  const next = FieldPath.write(translatedValue(held.values[key]), inner, value)
+  return Draft.edit(held, key, next === null ? null : Draft.equal(next, translatedValue(before)) ? before : { value: next }, path)
+}
+
+/** Writes a Field's value at `path`: in a list item, the list's value changes. */
+const writeAt = (draft: Draft, path: string, value: unknown) => {
+  const translation = FieldPath.translation(path)
+  if (translation !== undefined) return writeTranslation(draft, path, translation, value)
+  const field = FieldPath.field(path)
+  return Draft.edit(draft, field, FieldPath.write(draft.values[field], path, value), path)
+}
+
+export const valueAtom = Atom.family((path: string) =>
+  Atom.writable(
+    (get) => {
+      const open = editing(get(openAtom))
+      return open === undefined ? null : valueAt(open, path)
+    },
+    (ctx, value: unknown) => ctx.set(openAtom, updateDraft(ctx.get(openAtom), (draft) => writeAt(draft, path, value))),
+  ),
+)
+
+/** The alt text of a media file a Page's draft shows: the draft's, or else the live one. */
+export const altAtom = Atom.family((file: string) =>
+  Atom.writable(
+    (get): unknown => {
+      const values = editing(get(openAtom))?.draft.values ?? {}
+      const key = AltText.key(file)
+      return key in values ? values[key] : Library.alt(get(Library.libraryAtom), file)
+    },
+    (ctx, value: string | null) => {
+      const open = editing(ctx.get(openAtom))
+      if (open === undefined) return
+      const key = AltText.key(file)
+      const held = Draft.withKeys(open.draft, { [key]: Library.alt(ctx.get(Library.libraryAtom), file) })
+      // The server refused the image for want of alt text, so with new alt text it goes out again.
+      const refused = Object.fromEntries(Object.entries(open.refused).filter(([, refusal]) => refusal.value !== file))
+      ctx.set(openAtom, { ...open, refused, draft: Draft.edit(held, key, value) })
+    },
+  ),
+)
+
+/** Whether the draft brings the file onto the Page, so its alt text can go online with the draft. */
+export const bringsAtom = Atom.family((file: string) =>
+  Atom.make((get) => {
+    const open = editing(get(openAtom))
+    return open !== undefined && Draft.brings(open.draft, file)
+  }),
+)
+
+/** The ID of the open record. */
+export const recordAtom = Atom.make((get) => editing(get(openAtom))?.page ?? null)
+
+// A Field and the Embeds and Kit beside it come from one dump, so the Field alone keys its schema.
+const memo = <A extends object>(make: (field: Dump.EditableField, open: Editing) => A) => {
+  const known = new WeakMap<Dump.EditableField, A>()
+  return (open: Editing, field: Dump.EditableField): A => {
+    const hit = known.get(field)
+    if (hit !== undefined) return hit
+    const made = make(field, open)
+    known.set(field, made)
+    return made
+  }
+}
+
+const schemaOf = memo((field, open) => Dump.valueSchema(field, open.embeds, open.kit))
+const ownSchemaOf = memo((field) => ({ schema: Dump.ownSchema(field) }))
+
+const refusalAt = (open: Editing, path: string, value: unknown) => {
+  const refusal = open.refused[path]
+  return refusal !== undefined && Draft.equal(refusal.value, value) ? refusal : undefined
+}
+
+// The draft keys for the record itself rather than one of its Fields: `$path`, `$page`, `$media`, `$file`,
+// a slug in another language, and a change on a media file a Page's set holds besides.
+const isPageKey = (key: string) => key.startsWith("$") || key.endsWith(":$slug") || key.startsWith("md_")
+
+/** What is wrong with a `$path` or a slug before the server sees it. */
+const pageKeyProblem = (key: string, value: unknown) => {
+  if (value === null) return undefined
+  if (key === "$path") return Predicate.isString(value) && value.split("/").every(PageTree.isSlug) ? undefined : PageTree.NOT_A_SLUG
+  if (key.endsWith(":$slug")) return Predicate.hasProperty(value, "value") && Predicate.isString(value.value) && PageTree.isSlug(value.value) ? undefined : PageTree.NOT_A_SLUG
+  return undefined
+}
+
+/** Whether autosave may send a Translation's value. No Translation is always fine, and one whose Section or list item is gone goes with it. */
+const isValidTranslation = (open: Editing, { key, field }: FieldPath.Translation, value: unknown) => {
+  if (value === null || !FieldPath.has(open.draft.values[FieldPath.field(field)], field)) return true
+  const definition = fieldOf(open, key)
+  return (
+    (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(open, definition), value) === undefined) &&
+    Object.keys(open.refused).every((path) => {
+      const refused = FieldPath.translation(path)
+      return refused?.key !== key || refusalAt(open, path, FieldPath.read(value, refused.inner)) === undefined
+    })
+  )
+}
+
+/** Whether autosave may send a Field's value: its schema accepts it, and the server refused none of it. */
+const isValid = (open: Editing, field: string, value: unknown) => {
+  if (isPageKey(field)) return pageKeyProblem(field, value) === undefined && !(value === null && AltText.isRequired(open, field)) && refusalAt(open, field, value) === undefined
+  const translation = FieldPath.translation(field)
+  if (translation !== undefined) return isValidTranslation(open, translation, translatedValue(value))
+  const definition = Dump.fieldAt(open.fields, field)
+  return (
+    (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(open, definition), value) === undefined) &&
+    Object.keys(open.refused).every((path) => FieldPath.field(path) !== field || refusalAt(open, path, FieldPath.read(value, path)) === undefined)
+  )
+}
+
+/** The Field a path names on the open record, or undefined when the draft holds none there. */
+export const fieldOf = (open: Editing, path: string): Dump.Field | undefined => {
+  const translation = FieldPath.translation(path)
+  const at = translation?.field ?? path
+  const field = Dump.fieldAt(open.fields, at, { value: valueAt(open, FieldPath.field(at)), embeds: open.embeds, kit: open.kit })
+  // An Embed inside a Translation is the Translation's own.
+  return field === undefined || translation === undefined || translation.inner === FieldPath.VALUE
+    ? field
+    : Dump.fieldAt([{ ...field, name: FieldPath.VALUE }], translation.inner, { value: valueAt(open, translation.key), embeds: open.embeds })
+}
+
+/** A server problem with a part of a custom value, which the server names at the start of its message. */
+const refusedPart = (field: Dump.CustomField, refusal: Refusal | undefined): ValueShape.Problem | undefined => {
+  if (refusal === undefined) return undefined
+  const part = ValueShape.locate(field.shape, refusal.problem.message)
+  return part === undefined ? undefined : { path: part.path, message: Api.problemText({ ...refusal.problem, message: part.message }) }
+}
+
+/** What is wrong at a Field path. A list's or a rich text's own problem leaves out those of its items and Embeds, which show at their Fields. */
+const problemOf = (open: Editing, path: string, value: unknown) => {
+  // The server words these refusals for the person.
+  if (isPageKey(path)) return pageKeyProblem(path, value) ?? refusalAt(open, path, value)?.message
+  const field = fieldOf(open, path)
+  const refusal = refusalAt(open, path, value)
+  // A Section's Variant or Tone is no Field, but the server may refuse it.
+  if (field === undefined) return refusal?.message
+  const refused = field.type === "custom" && refusedPart(field, refusal) !== undefined ? undefined : refusal?.message
+  // An image the Formular picks has no schema here; the server's word on it still shows.
+  if (!Dump.isEditable(field)) return refused
+  // Emptying a Translation removes it, also of a required Field.
+  if (value === null && FieldPath.translation(path)?.inner === FieldPath.VALUE) return refused
+  const { schema } = ownSchemaOf(open, field)
+  const own = schema === undefined ? undefined : Dump.problem(schema, value)
+  return own ?? refused
+}
+
+export const problemAtom = Atom.family((path: string) =>
+  Atom.make((get) => {
+    const open = editing(get(openAtom))
+    return open === undefined ? undefined : problemOf(open, path, valueAt(open, path))
+  }),
+)
+
+/** The problems with the parts of a custom Field's value, each at its part; the Field's own problem is its problemAtom's. */
+export const partProblemsAtom = Atom.family((path: string) =>
+  Atom.make((get): ReadonlyArray<ValueShape.Problem> => {
+    const open = editing(get(openAtom))
+    const field = open === undefined ? undefined : fieldOf(open, path)
+    if (open === undefined || field?.type !== "custom") return []
+    const value = valueAt(open, path)
+    const refused = refusedPart(field, refusalAt(open, path, value))
+    const own = value === null ? [] : ValueShape.problems(field.shape, value).filter((problem) => problem.path.length > 0)
+    return refused === undefined ? own : [...own, refused]
+  }),
+)
+
+export const embedsAtom = Atom.make((get) => editing(get(openAtom))?.embeds ?? {})
+
+/** The selected Section's path while the draft still holds that Section, else null for the Page. */
+export const selectedAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  const path = get(selectionAtom)
+  if (open === undefined || path === null) return null
+  const field = FieldPath.field(path)
+  return Sections.read(field, open.draft.values[field], path) === null ? null : path
+})
+
+/** The Section a Field path lies in, or null for a Field of the Page itself. */
+const sectionOf = (open: Editing, path: string) => {
+  const [field, section] = path.split("/")
+  return section !== undefined && open.fields.some((candidate) => candidate.name === field && candidate.type === "sections") ? `${field}/${section}` : null
+}
+
+/** The selected Field's path while it belongs to what is selected, else null. */
+export const selectedFieldAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  const path = get(fieldAtom)
+  return open !== undefined && path !== null && sectionOf(open, path) === get(selectedAtom) && fieldOf(open, path) !== undefined ? path : null
+})
+
+/** The state of the Translation at a path in another language, or undefined when its German is empty and so is it. */
+export const translationStateAtom = Atom.family((path: string) =>
+  Atom.make((get) => {
+    const translation = FieldPath.translation(path)
+    return translation === undefined ? undefined : editing(get(openAtom))?.translations[translation.lang]?.[translation.field]
+  }),
+)
+
+export const countAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  return open === undefined ? 0 : Draft.count(open.draft)
+})
+
+export const canUndoAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  return open !== undefined && Draft.canUndo(open.draft)
+})
+
+export const movedAtom = Atom.make((get) => editing(get(openAtom))?.moved ?? [])
+
+export const revertAtom = Atom.make((get) => editing(get(openAtom))?.revert ?? null)
+
+export const outcomeAtom = Atom.make((get) => editing(get(openAtom))?.outcome ?? null)
+
+export const daysAtom = Atom.make((get) => editing(get(openAtom))?.days ?? null)
+
+/** Whether the server holds the editor's set for the open Page: an autosave took it, and it is not published or emptied since. */
+export const heldAtom = Atom.make((get) => (editing(get(openAtom))?.draft.changeSet ?? null) !== null)
+
+export const hasProblemsAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  return open !== undefined && Object.entries(open.draft.values).some(([field, value]) => !isValid(open, field, value))
+})
+
+const requestOf = (open: Editing) => Draft.request(open.draft, (field, value) => isValid(open, field, value))
+
+/** Where the draft's last edits are. `saved` only while the server holds everything in it. */
+export const statusAtom = Atom.make((get): Saving | "incomplete" => {
+  const saving = get(savingAtom)
+  if (saving !== "saved") return saving
+  const open = editing(get(openAtom))
+  if (open !== undefined && requestOf(open) !== null) return "saving"
+  return get(hasProblemsAtom) ? "incomplete" : "saved"
+})
+
+/** Whether the open record is a media file rather than a Page. */
+export const isMediaAtom = Atom.make((get) => (editing(get(openAtom))?.media ?? null) !== null)
+
+/** What Publish does with the open record besides its Field changes: create it, delete it, or neither. */
+export const pageChangeAtom = Atom.make((get): "create" | "delete" | null => {
+  const open = editing(get(openAtom))
+  return open === undefined ? null : open.created ? "create" : Draft.deletes(open.draft) ? "delete" : null
+})
+
+/** A Page the editor deleted with their last Publish, which "Rückgängig" brings back. */
+export const goneAtom = Atom.make<{ readonly page: string; readonly id: string } | null>(null).pipe(Atom.keepAlive)
+
+const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect))
+
+/** Problems the Formular can't show at a Field, such as one in a Translation, as one sentence. */
+const listed = (problems: ReadonlyArray<Api.Problem>) => problems.map((problem) => `${problem.field}: ${Api.problemText(problem)}`).join("; ")
+
+/**
+ * The server's problems at the keys the draft holds, each with the value the autosave sent there. A
+ * refused delete is not one: the Page stays, so the Editor takes the delete back instead.
+ */
+const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray<Api.Problem>) =>
+  Object.fromEntries(
+    problems.flatMap((problem) => {
+      const key =
+        problem.page !== undefined ? Draft.otherKey(problem.page, problem.field) : problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
+      const translation = FieldPath.translation(key)
+      if (translation !== undefined) {
+        const sent = request.changes.find((change) => Draft.keyOf(change) === translation.key)
+        const value = FieldPath.read(translatedValue(sent?.after), translation.inner)
+        return sent === undefined ? [] : [[key, { value, message: Api.problemText(problem), problem }]]
+      }
+      const path = problem.lang === undefined && problem.page === undefined ? problem.field : key
+      const sent = request.changes.find((change) => Draft.keyOf(change) === key)
+      // A stack goes out path by path, so the value sent at a path inside it is the draft's there.
+      const stack = key in open.draft.stacks
+      if ((sent === undefined && !stack) || key === "$page" || !(key in open.draft.before)) return []
+      return [[path, { value: FieldPath.read(stack ? open.draft.values[key] : sent?.after, path), message: Api.problemText(problem), problem }]]
+    }),
+  )
+
+/** Someone published over a conflict while the person decided it. */
+const MOVED_AGAIN = "Online hat sich inzwischen noch einmal etwas geändert. Schau dir die neue Fassung an und entscheide noch einmal."
+
+const Values = Schema.Record(Schema.String, Schema.Unknown)
+const isUnsaved = Schema.is(Schema.Struct({ before: Values, values: Values }))
+// A panel from before an update kept the values alone.
+const isValues = Schema.is(Values)
+
+/** Why nothing goes online while the server lacks part of the draft. */
+const UNSAVED = "Deine letzten Änderungen ließen sich gerade nicht speichern. Versuch es gleich noch einmal."
+const HAS_PROBLEMS = "In einem Feld steht etwas, das sich nicht speichern lässt. Der Hinweis steht beim Feld."
+
+/** Every few seconds while a draft is open, the panel asks whether the live Site moved under it. */
+const RECHECK_MS = 30_000
+
+/**
+ * Opens Pages, autosaves the open one, publishes it and takes a Publish back ("Rückgängig"). At most
+ * one autosave is in flight; edits made meanwhile go out right after it, on top of the set it returned.
+ * What the server doesn't hold yet is kept in the browser too, so an expired session or a lost save
+ * loses nothing: opening the Page again brings it back.
+ */
+export const make = (options: {
+  readonly registry: AtomRegistry.AtomRegistry
+  readonly csrf: string
+  readonly account: string
+  /** When the session runs out. */
+  readonly expiresAt: string | undefined
+  readonly dump: Dump.Shape
+  readonly onUnauthorized: () => void
+  readonly onPublished: () => void
+  /** The open record is gone, deleted or discarded; `notice` says so. */
+  readonly onGone: (notice: string, record: string) => void
+}) => {
+  const { registry, csrf } = options
+  const embeds = options.dump.embeds
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let running: Promise<string | null> | undefined
+  let again = false
+  let inFlight: Draft.Request | undefined
+  // Saves are numbered as they are sent. An answer older than one already applied, or one a save
+  // sent as the tab hid overtook, changes nothing.
+  let sent = 0
+  let applied = 0
+  // What to tell the person once the Page the panel is about to open has loaded.
+  let arriving: string | null = null
+  // Counts when what the person looks at is replaced: a record opens or closes, a refused delete is
+  // taken back, or the session ends. What began before then must not act on what shows now.
+  let looks = 0
+  const look = () => {
+    const at = looks
+    return () => at === looks
+  }
+  // While a Publish is on its way, no autosave moves the draft under it.
+  let publishing = false
+  let forgotten = false
+
+  // The last each record looked like while it was open, and the save on its way for it, by its ID.
+  const seen = new Map<string, Editing>()
+  const flying = new Map<string, Promise<unknown>>()
+
+  const current = () => editing(registry.get(openAtom))
+
+  // Local storage can be missing or full; the server copy is the one that counts.
+  const backups = `leporello.unsaved.${options.account}.`
+  const backupKey = (page: string) => backups + page
+  const readBackup = (page: string): Draft.Unsaved => {
+    try {
+      const stored = localStorage.getItem(backupKey(page))
+      const value: unknown = stored === null ? null : JSON.parse(stored)
+      return isUnsaved(value) ? value : { before: {}, values: isValues(value) ? value : {} }
+    } catch {
+      return { before: {}, values: {} }
+    }
+  }
+  const writeBackup = (open: Editing) => {
+    if (forgotten) return
+    try {
+      const unsaved = Draft.unsaved(open.draft)
+      if (Object.keys(unsaved.values).length === 0) localStorage.removeItem(backupKey(open.page))
+      else localStorage.setItem(backupKey(open.page), JSON.stringify(unsaved))
+    } catch {
+      // Without storage, an expired session still loses what it could not save.
+    }
+  }
+  const dropBackup = (page: string) => {
+    try {
+      localStorage.removeItem(backupKey(page))
+    } catch {
+      // Nothing was stored.
+    }
+  }
+
+  /** Drops the account's unsaved edits from the browser, of every record, and keeps none from here on. */
+  const forget = () => {
+    forgotten = true
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith(backups)) localStorage.removeItem(key)
+    } catch {
+      // Nothing was stored.
+    }
+  }
+
+  /**
+   * The session is gone. One that ran out keeps the unsaved edits for the next login; one that was
+   * ended, by disabling the account, a new password or logging out, takes them with it.
+   */
+  const unauthorized = () => {
+    looks++
+    const ranOut = options.expiresAt !== undefined && Date.now() >= Date.parse(options.expiresAt)
+    if (!ranOut) forget()
+    options.onUnauthorized()
+  }
+
+  /** Before logging out: saves what the server still takes, for a few seconds at most, and forgets the rest. */
+  const end = async () => {
+    await Promise.race([flush(), new Promise((resolve) => setTimeout(resolve, 5000))])
+    forget()
+  }
+
+  const failedToLoad = (page: string, failure: Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline) => {
+    registry.set(reopeningAtom, false)
+    if (failure._tag === "Api.Unauthorized") return unauthorized()
+    const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen."
+    registry.set(openAtom, { kind: "failed", page, message })
+  }
+
+  /** Shows the record as loaded, with what an earlier session could not save brought back. */
+  const opened = (loaded: Omit<Editing, "draft">, live: Draft, notice: string | null) => {
+    const draft = Draft.restored(live, readBackup(loaded.page))
+    const restored = draft !== live
+    registry.set(openAtom, { ...loaded, draft })
+    registry.set(reopeningAtom, false)
+    // A record that stayed on the screen may show other values now, so its preview renders again.
+    registry.update(savesAtom, (saves) => saves + 1)
+    registry.set(savingAtom, "saved")
+    registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : notice)
+    if (restored) schedule()
+  }
+
+  /** A media file opens with its metadata Fields, their Translations, its version and its record as a whole. */
+  const openMedia = async (id: string, notice: string | null, here: () => boolean) => {
+    const result = await run(Api.mediaFile(id))
+    if (!here()) return
+    if (Result.isFailure(result)) return failedToLoad(id, result.failure)
+    const detail = result.success
+    const { record, changeSet } = detail
+    const languages = options.dump.languages.filter((lang) => lang !== options.dump.sourceLanguage)
+    const translated = languages.flatMap((lang) => detail.fields.map((field) => [Draft.key(field.name, lang), record.translations?.[lang]?.[field.name] ?? null] as const))
+    const live = { ...record.fields, ...Object.fromEntries(translated), $file: record.file, $media: record }
+    const keys = [...detail.fields.map((field) => field.name), ...translated.map(([key]) => key), "$file", "$media"]
+    opened(
+      {
+        kind: "editing",
+        page: id,
+        path: "",
+        fields: detail.fields,
+        embeds,
+        kit: options.dump.sectionTypes,
+        tones: options.dump.tones,
+        content: record.fields,
+        created: false,
+        languages,
+        refused: {},
+        moved: changeSet?.moved ?? [],
+        days: changeSet?.days ?? null,
+        revert: detail.revert,
+        outcome: null,
+        translations: {},
+        media: detail,
+      },
+      Draft.make({ keys, live, changeSet }),
+      notice,
+    )
+  }
+
+  const open = async (page: string, said: string | null = null) => {
+    if (current()?.page !== page) leave()
+    clearTimeout(timer)
+    const notice = said ?? arriving
+    arriving = null
+    looks++
+    // The person may open another record before the answer comes.
+    const here = look()
+    // Publishing reopens the same record, which keeps what the person worked on.
+    if (current()?.page !== page) registry.set(selectionAtom, null)
+    // What this session has open stays on the screen; what an earlier login left may be another account's.
+    const reopening = current()?.page === page && seen.has(page)
+    registry.set(reopeningAtom, reopening)
+    if (!reopening) registry.set(openAtom, { kind: "loading", page })
+    // What the person left a moment ago is on the server before it is read again.
+    await flying.get(page)
+    if (!here()) return
+    if (page.startsWith("md_")) return openMedia(page, notice, here)
+    const result = await run(Api.page(page))
+    if (!here()) return
+    if (Result.isFailure(result)) return failedToLoad(page, result.failure)
+    const { path, page: content, changeSet, translations, revert } = result.success
+    const created = result.success.created === true
+    const fields = options.dump.templates[content.template]?.fields ?? []
+    const languages = options.dump.languages.filter((lang) => lang !== options.dump.sourceLanguage)
+    const slugs = Object.fromEntries(languages.map((lang) => [Draft.key("$slug", lang), content.translations?.[lang]?.$slug ?? null]))
+    // A new Page is not live: its place and its Fields all change from nothing, and it cannot be deleted, only discarded.
+    // The files the set deletes with the Page are keys of their own, as the set holds them.
+    const english = Object.entries(content.translations ?? {}).flatMap(([lang, byPath]) =>
+      Object.entries(byPath).flatMap(([field, translation]) => (field === "$slug" ? [] : [[Draft.key(field, lang), translation] as const])),
+    )
+    // The set may hold Translations the live Page lacks.
+    const held = (changeSet?.changes ?? []).filter((change) => change.lang !== undefined && change.page === undefined).map(Draft.keyOf)
+    const others = (changeSet?.changes ?? []).filter((change) => change.page !== undefined)
+    const live = {
+      ...content.fields,
+      ...slugs,
+      ...(created ? {} : Object.fromEntries(english)),
+      $path: created ? null : path,
+      ...(created ? {} : { $page: content }),
+      ...Object.fromEntries(others.map((change) => [Draft.keyOf(change), change.before])),
+    }
+    const keys = [...fields.filter(isDrafted).map((field) => field.name), ...new Set([...Object.keys(slugs), ...english.map(([key]) => key), ...held]), "$path", ...(created ? [] : ["$page"]), ...others.map(Draft.keyOf)]
+    const stacks = fields.filter((field) => field.type === "sections").map((field) => field.name)
+    opened(
+      {
+        kind: "editing",
+        page,
+        path,
+        fields,
+        embeds,
+        kit: options.dump.sectionTypes,
+        tones: options.dump.tones,
+        content: content.fields,
+        created,
+        languages,
+        refused: {},
+        moved: changeSet?.moved ?? [],
+        days: changeSet?.days ?? null,
+        revert,
+        outcome: null,
+        translations,
+        media: null,
+      },
+      Draft.make({ keys, live, changeSet, stacks }),
+      notice,
+    )
+  }
+
+  const reloadAfterStale = async (page: string) => {
+    // Someone who went on to another record stays there.
+    if (current()?.page !== page) return
+    // This tab's edits give way to what the other tab saved, so they must not come back.
+    dropBackup(page)
+    return open(page, "In einem anderen Tab wurde diese Seite inzwischen gespeichert. Du siehst jetzt den neuesten Stand.")
+  }
+
+  /** Applies a saved set the server answered, unless a newer answer was applied already. */
+  const apply = (page: string, number: number, { changeSet, translations }: Api.Saved, sent?: Draft.Request) => {
+    if (number < applied) return
+    applied = number
+    registry.update(savesAtom, (saves) => saves + 1)
+    registry.update(openAtom, (now) =>
+      updateEditing(now, page, (editing) => ({
+        ...editing,
+        draft: Draft.saved(editing.draft, changeSet, sent),
+        moved: changeSet?.moved ?? [],
+        days: changeSet?.days ?? null,
+        translations: translations ?? {},
+      })),
+    )
+    updateLeft(page, (draft) => Draft.saved(draft, changeSet, sent))
+  }
+
+  /** Brings the draft of a record the person left before an answer came up to it, and what the browser keeps of it. */
+  const updateLeft = (page: string, f: (draft: Draft) => Draft) => {
+    const left = seen.get(page)
+    if (left === undefined || current()?.page === page) return
+    const next = { ...left, draft: f(left.draft) }
+    seen.set(page, next)
+    writeBackup(next)
+  }
+
+  /** Sends an autosave, and remembers it is on its way. */
+  const send = async (options: Parameters<typeof Api.save>[0]) => {
+    const saving = run(Api.save(options))
+    flying.set(options.page, saving)
+    const result = await saving
+    if (flying.get(options.page) === saving) flying.delete(options.page)
+    return result
+  }
+
+  /** One autosave. The answer is why it failed, in the person's words, or null. */
+  const saveOnce = async (): Promise<string | null> => {
+    const before = current()
+    const request = before === undefined ? null : requestOf(before)
+    if (before === undefined) return null
+    // The status is the open record's, not that of one the person left.
+    const say = (saving: Saving) => {
+      if (current()?.page === before.page) registry.set(savingAtom, saving)
+    }
+    if (request === null) {
+      say("saved")
+      return null
+    }
+    say("saving")
+    inFlight = request
+    const number = ++sent
+    const result = await send({ csrf, page: before.page, request })
+    inFlight = undefined
+    if (Result.isSuccess(result)) {
+      apply(before.page, number, result.success, request)
+      say("saved")
+      return null
+    }
+    switch (result.failure._tag) {
+      case "Api.Stale":
+        // A save sent as the tab hid overtook this one: reload what it saved, without a word.
+        if (number < applied || current()?.page !== before.page) return null
+        await reloadAfterStale(before.page)
+        return null
+      case "Api.Unauthorized":
+        unauthorized()
+        return null
+      case "Api.Invalid": {
+        const refusedDelete = result.failure.problems.find((problem) => problem.field === "$page")
+        if (refusedDelete !== undefined && Draft.deletes(before.draft)) {
+          again = true
+          if (current()?.page !== before.page) return null
+          looks++
+          registry.update(openAtom, (open) => updateDraft(open, keep))
+          registry.set(noticeAtom, refusedDelete.message)
+          return null
+        }
+        const refused = refusals(before, request, result.failure.problems)
+        if (Object.keys(refused).length > 0) {
+          registry.update(openAtom, (open) => updateEditing(open, before.page, (now) => ({ ...now, refused: { ...now.refused, ...refused } })))
+          // The next autosave leaves the refused values out, unless they are what the server holds already.
+          const now = current()
+          const next = now === undefined ? null : requestOf(now)
+          again = next === null || !Draft.sameChanges(next.changes, request.changes)
+          if (!again) say("failed")
+          return again ? null : HAS_PROBLEMS
+        }
+        registry.set(noticeAtom, `Speichern ging nicht: ${listed(result.failure.problems)}`)
+        say("failed")
+        return `Speichern ging nicht: ${listed(result.failure.problems)}.`
+      }
+      case "Api.Conflicted":
+      case "Api.Refused":
+      case "Api.Offline":
+        say("failed")
+        clearTimeout(timer)
+        timer = setTimeout(() => void flush(), 5000)
+        return result.failure._tag === "Api.Refused" ? `Speichern ging nicht: ${result.failure.message}` : UNSAVED
+    }
+  }
+
+  /** Saves the draft now. The answer is why the last autosave failed, or null. */
+  const flush = (): Promise<string | null> => {
+    clearTimeout(timer)
+    if (publishing) return Promise.resolve(null)
+    if (running !== undefined) {
+      again = true
+      return running
+    }
+    running = (async () => {
+      let failure: string | null
+      do {
+        again = false
+        failure = await saveOnce()
+      } while (again)
+      return failure
+    })().finally(() => {
+      running = undefined
+    })
+    return running
+  }
+
+  /** Saves the draft when typing pauses. */
+  const schedule = () => {
+    clearTimeout(timer)
+    timer = setTimeout(() => void flush(), 600)
+  }
+
+  /**
+   * Sends the draft at once, as the person or the tab goes away. An autosave still in flight is named,
+   * so the server takes this save on top of it whichever arrives first.
+   */
+  const sendNow = (keepalive: boolean) => {
+    const open = current()
+    const request = open === undefined ? null : requestOf(open)
+    if (open === undefined || request === null || (inFlight !== undefined && Draft.sameChanges(inFlight.changes, request.changes))) return
+    clearTimeout(timer)
+    const number = ++sent
+    void send({ csrf, page: open.page, request, keepalive, ...(inFlight === undefined ? {} : { inFlight: inFlight.changes }) }).then((result) => {
+      // A tab that only hid lives on, and its next autosave builds on this one, or tries again.
+      if (Result.isSuccess(result)) apply(open.page, number, result.success, request)
+      else if (current()?.page === open.page) schedule()
+    })
+  }
+
+  /** The tab goes away: the request outlives it. */
+  const flushOnExit = () => sendNow(true)
+
+  /** The person goes on to another record or screen. */
+  const leave = () => sendNow(false)
+
+  const close = () => {
+    leave()
+    looks++
+    registry.set(openAtom, { kind: "none" })
+  }
+
+  /** The record is off the Site. Someone who went on to another one meanwhile stays there. */
+  const gone = (here: boolean, notice: string, record: string) => {
+    options.onPublished()
+    if (!here) return registry.set(noticeAtom, notice)
+    looks++
+    registry.set(openAtom, { kind: "none" })
+    options.onGone(notice, record)
+  }
+
+  /** Asks which Fields of the draft moved on the live Site, without touching the draft. */
+  const recheck = async (): Promise<ReadonlyArray<Api.Moved>> => {
+    const target = current()
+    if (target === undefined || Draft.count(target.draft) === 0) return []
+    const [here, before] = [look(), applied]
+    const result = await run(Api.changeSet(target.page))
+    // An autosave or a resolution answered since, or another record is open: this answer is the older one.
+    if (Result.isSuccess(result) && (!here() || before !== applied)) return current()?.moved ?? []
+    if (Result.isFailure(result)) {
+      if (result.failure._tag === "Api.Unauthorized") unauthorized()
+      return target.moved
+    }
+    const { changeSet, translations } = result.success
+    const moved = changeSet?.moved ?? []
+    registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved, days: changeSet?.days ?? editing.days, translations: translations ?? {} })))
+    return moved
+  }
+
+  /** Saves everything in the draft, also what is typed meanwhile. The answer is why the server does not hold it all, or null. */
+  const saveAll = async (): Promise<string | null> => {
+    const here = look()
+    for (let tries = 0; tries < 5; tries++) {
+      const failure = await flush()
+      if (failure !== null || !here()) return failure
+      // The server may have refused a value. Without it, the rest must not go online alone.
+      if (registry.get(hasProblemsAtom)) return HAS_PROBLEMS
+      const open = current()
+      if (open === undefined || requestOf(open) === null) return null
+    }
+    return UNSAVED
+  }
+
+  /**
+   * The draft to put online, once the server holds all of it and nothing in it moved: what goes live is
+   * what the person sees. Otherwise why nothing may go online now, or undefined when the draft they
+   * acted on is not the open one any more, which they were told.
+   */
+  const ready = async (): Promise<Editing | { readonly kind: "unsaved"; readonly why: string } | { readonly kind: "moved" } | undefined> => {
+    const here = look()
+    const saved = async () => {
+      const why = await saveAll()
+      return why === null ? undefined : ({ kind: "unsaved", why } as const)
+    }
+    const first = await saved()
+    if (!here()) return undefined
+    if (first !== undefined) return first
+    // The live Site may have moved under the draft since the last look: then the editor decides first.
+    if ((await recheck()).length > 0) return here() ? { kind: "moved" } : undefined
+    // What the person typed during that look goes along.
+    const last = await saved()
+    if (!here()) return undefined
+    if (last !== undefined) return last
+    const target = current()
+    if (target === undefined || Draft.count(target.draft) === 0) return undefined
+    return target.moved.length > 0 ? { kind: "moved" } : target
+  }
+
+  /** Sends what puts the draft online. What is typed until the answer comes waits in the browser. */
+  const putOnline = async <A, E>(request: Effect.Effect<A, E>) => {
+    publishing = true
+    const result = await run(request)
+    publishing = false
+    // Edits made meanwhile go out now: on this draft when it stays one, or on the record opened since.
+    schedule()
+    return result
+  }
+
+  const publish = async () => {
+    const target = await ready()
+    if (target?.kind === "unsaved") return registry.set(noticeAtom, `Noch nicht veröffentlicht. ${target.why} Online ist alles so, wie es war.`)
+    if (target?.kind !== "editing") return
+    const here = look()
+    const result = await putOnline(Api.publish({ csrf, page: target.page, seen: Draft.seen(target.draft) }))
+    if (Result.isSuccess(result) && Draft.deletes(target.draft)) {
+      gone(
+        here(),
+        target.media === null ? "Die Seite ist gelöscht. Ihre alten Adressen antworten jetzt mit „Gibt es nicht mehr“." : "Die Datei ist aus der Mediathek gelöscht.",
+        target.page,
+      )
+      return registry.set(goneAtom, { page: target.page, id: result.success })
+    }
+    if (Result.isSuccess(result)) {
+      for (const [key, alt] of Object.entries(target.draft.values)) if (AltText.isKey(key)) Library.described(registry, AltText.file(key), alt)
+      const published = { kind: "published", id: result.success, at: Date.now(), draft: { ...target, outcome: null } } as const
+      // What was typed since was typed on what just went online, so it is no conflict with it.
+      const onLive = (draft: Draft) => Draft.published(draft, target.draft)
+      registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, draft: onLive(editing.draft) })))
+      updateLeft(target.page, onLive)
+      if (here()) {
+        await open(target.page)
+        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: published })))
+      }
+      return options.onPublished()
+    }
+    switch (result.failure._tag) {
+      case "Api.Stale":
+        return reloadAfterStale(target.page)
+      case "Api.Conflicted": {
+        const moved = result.failure.changeSet?.moved ?? []
+        return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved })))
+      }
+      case "Api.Unauthorized":
+        return unauthorized()
+      case "Api.Refused":
+        return registry.set(noticeAtom, result.failure.message)
+      case "Api.Invalid":
+        return registry.set(noticeAtom, `Veröffentlichen ging nicht: ${listed(result.failure.problems)}`)
+      case "Api.Offline":
+        return registry.set(noticeAtom, "Veröffentlichen hat nicht geklappt. Versuch es gleich noch einmal.")
+    }
+  }
+
+  /**
+   * Schedules the draft to go live at `start` and back at `end`, on the Site's wall clock. The answer
+   * is what to tell the person at the times they entered, or null when there is nothing to say there.
+   */
+  const publishLater = async (start: string | null, end: string | null): Promise<string | null> => {
+    const target = await ready()
+    if (target === undefined) return null
+    if (target.kind === "unsaved") return `Noch nicht eingeplant. ${target.why}`
+    const moved = "Jemand hat inzwischen Felder deines Entwurfs geändert. Entscheide zuerst, welche Fassung gilt."
+    if (target.kind === "moved") return moved
+    const here = look()
+    const result = await putOnline(Api.schedulePublish({ csrf, page: target.page, seen: Draft.seen(target.draft), start, end }))
+    if (Result.isSuccess(result)) {
+      options.onPublished()
+      const notice = "Eingeplant. Deine Änderungen gehen von selbst online."
+      if (!here()) {
+        registry.set(noticeAtom, notice)
+        return null
+      }
+      if (!target.created) {
+        await open(target.page, notice)
+        return null
+      }
+      // A new Page has nothing to open until it is live.
+      looks++
+      registry.set(openAtom, { kind: "none" })
+      registry.set(noticeAtom, notice)
+      window.location.hash = "#/geplant"
+      return null
+    }
+    switch (result.failure._tag) {
+      case "Api.Stale":
+        await reloadAfterStale(target.page)
+        return null
+      case "Api.Conflicted":
+        await recheck()
+        return moved
+      case "Api.Unauthorized":
+        unauthorized()
+        return null
+      case "Api.Refused":
+        return result.failure.message
+      case "Api.Invalid":
+        return `Einplanen ging nicht: ${listed(result.failure.problems)}`
+      case "Api.Offline":
+        return "Einplanen hat nicht geklappt. Versuch es gleich noch einmal."
+    }
+  }
+
+  /** Resolves each Field of the draft that moved: keep the live value, or keep the editor's. */
+  const resolveMoved = async (choices: ReadonlyArray<Api.Choice>) => {
+    // The live values the person chose against, before the flush brings newer ones.
+    const resolutions = Api.resolutions(choices, current()?.moved ?? [])
+    const here = look()
+    await flush()
+    const target = current()
+    if (target === undefined || !here()) return
+    const result = await run(Api.resolve({ csrf, page: target.page, seen: Draft.seen(target.draft), resolutions }))
+    if (Result.isSuccess(result)) {
+      const rebased = resolutions.flatMap((resolution) => {
+        const key = Draft.keyOf(resolution)
+        // A change the draft has no key for, such as a list item's Translation, comes back from the server as it is.
+        return Draft.holds(target.draft, key) ? [{ key, keep: resolution.keep, now: resolution.now }] : []
+      })
+      applied = ++sent
+      const { changeSet, translations } = result.success
+      // The server takes a deletion back whole once its author keeps the record.
+      const kept = Draft.deletes(target.draft) && resolutions.some(({ page, field, keep }) => page === undefined && keep === "theirs" && ["$page", "$path", "$media"].includes(field))
+      registry.update(openAtom, (now) =>
+        updateEditing(now, target.page, (editing) => ({
+          ...editing,
+          draft: Draft.saved(Draft.resolved(kept ? keep(editing.draft) : editing.draft, rebased), changeSet),
+          moved: changeSet?.moved ?? [],
+          days: changeSet?.days ?? null,
+          translations: translations ?? {},
+        })),
+      )
+      // The draft shows an older record than the one decided on, or lacks a Section of the order decided on.
+      if (kept || resolutions.some((resolution) => !Draft.knowsOrder(target.draft, resolution))) await open(target.page)
+      return
+    }
+    switch (result.failure._tag) {
+      case "Api.Stale":
+        return reloadAfterStale(target.page)
+      case "Api.Unauthorized":
+        return unauthorized()
+      case "Api.Conflicted": {
+        const moved = result.failure.changeSet?.moved ?? []
+        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved })))
+        return registry.set(noticeAtom, MOVED_AGAIN)
+      }
+      case "Api.Invalid":
+      case "Api.Refused":
+      case "Api.Offline":
+        return registry.set(noticeAtom, "Das ließ sich gerade nicht übernehmen. Versuch es gleich noch einmal.")
+    }
+  }
+
+  /**
+   * "Rückgängig": takes the last Publish back through a Change set that reverts it, or resolves and
+   * publishes the revert that conflicted.
+   */
+  const revert = async (choices?: ReadonlyArray<Api.Choice>) => {
+    const target = current()
+    const id = target?.revert?.reverts ?? (target?.outcome?.kind === "published" ? target.outcome.id : undefined)
+    if (target === undefined || id === undefined) return
+    const here = look()
+    const result = await run(Api.revert({ csrf, page: target.page, id, ...(choices === undefined ? {} : { resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) }) }))
+    if (Result.isSuccess(result)) {
+      if (target.outcome?.kind === "published" && target.outcome.draft.created) return gone(here(), "Rückgängig gemacht. Die neue Seite ist nicht mehr auf der Website.", target.page)
+      if (here()) {
+        await open(target.page)
+        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: { kind: "reverted" } })))
+      }
+      return options.onPublished()
+    }
+    switch (result.failure._tag) {
+      case "Api.Conflicted": {
+        const conflicted = result.failure.revert
+        if (choices !== undefined) registry.set(noticeAtom, MOVED_AGAIN)
+        return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, revert: conflicted })))
+      }
+      case "Api.Unauthorized":
+        return unauthorized()
+      case "Api.Refused":
+        return registry.set(noticeAtom, result.failure.message)
+      case "Api.Invalid":
+        return registry.set(noticeAtom, `Rückgängig ging nicht: ${listed(result.failure.problems)}`)
+      case "Api.Stale":
+      case "Api.Offline":
+        return registry.set(noticeAtom, "Rückgängig hat nicht geklappt. Versuch es gleich noch einmal.")
+    }
+  }
+
+  /** "Rückgängig" for a Page the last Publish deleted: the Page comes back, and the panel opens it. */
+  const revertGone = async () => {
+    const gone = registry.get(goneAtom)
+    if (gone === null) return
+    const here = look()
+    const result = await run(Api.revert({ csrf, page: gone.page, id: gone.id }))
+    if (Result.isFailure(result)) {
+      if (result.failure._tag === "Api.Unauthorized") return unauthorized()
+      // A conflict means someone put a Page there since: the panel can't show it without a Page to open.
+      return registry.set(noticeAtom, result.failure._tag === "Api.Refused" ? result.failure.message : "Rückgängig hat nicht geklappt. Versuch es gleich noch einmal.")
+    }
+    registry.set(goneAtom, null)
+    options.onPublished()
+    const media = gone.page.startsWith("md_")
+    const notice = media ? "Rückgängig gemacht. Die Datei ist wieder da." : "Rückgängig gemacht. Die Seite ist wieder da."
+    if (!here()) return registry.set(noticeAtom, notice)
+    // The route opens the record; the notice waits for it.
+    arriving = notice
+    window.location.hash = media ? `#/medien/${gone.page}` : `#/seiten/${gone.page}`
+  }
+
+  /** Leaves the live Site as it is and drops the revert that conflicted. */
+  const cancelRevert = async () => {
+    const target = current()
+    const id = target?.revert?.reverts
+    if (target === undefined || id === undefined) return
+    const result = await run(Api.cancelRevert({ csrf, page: target.page, id }))
+    if (Result.isSuccess(result) || result.failure._tag === "Api.Refused") {
+      registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, revert: null, outcome: null })))
+    }
+  }
+
+  /** Adds, moves or removes a list's items, as one undo step. */
+  const changeItems = (path: string, change: (items: ReadonlyArray<FieldPath.Item>) => ReadonlyArray<FieldPath.Item>) => {
+    registry.update(openAtom, (open) =>
+      updateDraft(open, (draft) => {
+        const settled = Draft.settle(draft)
+        const field = FieldPath.field(path)
+        return Draft.settle(writeAt(settled, path, FieldPath.changeItems(FieldPath.read(settled.values[field], path), change)))
+      }),
+    )
+    void flush()
+  }
+
+  /** Adds, moves, duplicates or removes Sections of the sections Field `field`, as one undo step. */
+  const changeSections = (field: string, change: (sections: ReadonlyArray<Sections.Section>) => ReadonlyArray<Sections.Section>) => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), field, Sections.change(draft.values[field], change)))))
+    void flush()
+  }
+
+  const select = (path: string | null) => {
+    registry.set(selectionAtom, path)
+    registry.set(fieldAtom, null)
+  }
+
+  /** Selects a Field, and with it its Section or the Page. */
+  const selectField = (path: string) => {
+    const open = current()
+    if (open === undefined) return
+    // A Translation lies where the Field it translates does, and that Field is what the page shows.
+    const at = FieldPath.translation(path)?.field ?? path
+    registry.set(selectionAtom, sectionOf(open, at))
+    registry.set(fieldAtom, at)
+  }
+
+  /** Says a stale Translation still fits: it counts as made from the German it is saved with, as one undo step. */
+  const confirmTranslation = (path: string) => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), path, { value: translatedValue(draft.values[path]) }))))
+    void flush()
+  }
+
+  /** Shows the Field a path in another language names, and puts the cursor in it. */
+  const goTo = (path: string) => {
+    const translation = FieldPath.translation(path)
+    if (translation === undefined) return
+    const [stack, section] = translation.field.split("/")
+    registry.set(languageAtom, translation.lang)
+    registry.set(selectionAtom, section?.startsWith("se_") === true ? `${stack}/${section}` : null)
+    registry.set(focusAtom, path)
+  }
+
+  const undo = () => {
+    registry.update(openAtom, (open) => updateDraft(open, Draft.undo))
+    schedule()
+  }
+
+  const redo = () => {
+    registry.update(openAtom, (open) => updateDraft(open, Draft.redo))
+    schedule()
+  }
+
+  /**
+   * Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on the panel's one undo history wherever the focus is, inside
+   * an input and on the page canvas too, so typing a whole session in one Field stays one step.
+   */
+  const onHistoryKey = (event: KeyboardEvent) => {
+    const key = event.key.toLowerCase()
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || (key !== "z" && key !== "y") || current() === undefined) return
+    event.preventDefault()
+    if (key === "y" || event.shiftKey) redo()
+    else undo()
+  }
+
+  const settle = () => {
+    registry.update(openAtom, (open) => (editing(open)?.draft.typing === null ? open : updateDraft(open, Draft.settle)))
+    void flush()
+  }
+
+  /** Deletes the open Page at the next Publish, as one undo step. */
+  const deletePage = () => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $page: null, $path: null })))
+    void flush()
+  }
+
+  /** Deletes a file together with the Page being deleted, or keeps it again, as one undo step. */
+  const deleteWithPage = (file: Api.MediaFile, along: boolean) => {
+    const key = Draft.otherKey(file.id, "$media")
+    registry.update(openAtom, (open) =>
+      updateDraft(open, (draft) => {
+        const held = Draft.withKeys(Draft.settle(draft), { [key]: file.record })
+        return Draft.settle(Draft.edit(held, key, along ? null : held.before[key]))
+      }),
+    )
+    void flush()
+  }
+
+  /** Deletes the open media file at the next Publish, as one undo step. */
+  const deleteMedia = () => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $media: null })))
+    void flush()
+  }
+
+  /** Makes a version of the open file current at the next Publish, as one undo step. */
+  const useVersion = (version: Api.Version) => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { $file: version })))
+    void flush()
+  }
+
+  /** Takes a delete back, as one undo step. */
+  const keepPage = () => {
+    registry.update(openAtom, (open) => updateDraft(open, keep))
+    void flush()
+  }
+
+  /** Throws away a new Page before it ever went live, with its editing Change set. */
+  const discard = async () => {
+    clearTimeout(timer)
+    const here = look()
+    await running
+    const target = current()
+    if (target === undefined || !here() || !target.created) return
+    const result = await run(Api.save({ csrf, page: target.page, request: { ...Draft.seen(target.draft), changes: [] } }))
+    if (Result.isFailure(result)) {
+      if (result.failure._tag === "Api.Unauthorized") return unauthorized()
+      return registry.set(noticeAtom, "Verwerfen hat nicht geklappt. Versuch es gleich noch einmal.")
+    }
+    gone(here(), "Die neue Seite ist verworfen.", target.page)
+  }
+
+  /**
+   * Keeps what the server doesn't hold yet in the browser, and re-checks the draft against the live
+   * Site now and then and whenever the window comes back. Returns what stops both and closes the
+   * record, so the next login, maybe someone else's, never finds this one's draft open.
+   */
+  const start = () => {
+    const unsubscribe = registry.subscribe(openAtom, (now) => {
+      const open = editing(now)
+      if (open === undefined) return
+      seen.set(open.page, open)
+      writeBackup(open)
+    })
+    const onFocus = () => void recheck()
+    const interval = setInterval(onFocus, RECHECK_MS)
+    window.addEventListener("focus", onFocus)
+    return () => {
+      unsubscribe()
+      clearInterval(interval)
+      clearTimeout(timer)
+      window.removeEventListener("focus", onFocus)
+      looks++
+      registry.set(openAtom, { kind: "none" })
+    }
+  }
+
+  /** What the person is told when a file could not be sent. */
+  const unsent = (failure: Downscale.Unreadable | Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline): string => {
+    switch (failure._tag) {
+      case "Downscale.Unreadable":
+        return "Diese Datei kann dein Browser nicht als Bild öffnen."
+      case "Api.Unauthorized":
+        unauthorized()
+        return "Deine Sitzung ist abgelaufen."
+      case "Api.Refused":
+        return failure.message
+      case "Api.Invalid":
+      case "Api.Stale":
+      case "Api.Conflicted":
+      case "Api.Offline":
+        return "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal."
+    }
+  }
+
+  /** What to tell the person once the record the panel is about to open has loaded. */
+  const arrive = (notice: string | null) => {
+    arriving = notice
+  }
+
+  /** A photo shrunk in the browser; a PDF goes as it is. */
+  const prepared = (file: File) => (file.type === "application/pdf" ? Effect.succeed({ bytes: file, name: file.name }) : Downscale.shrink(file))
+
+  /** Adds a file to the library, live at once. The answer is the new file, or what to tell the person. */
+  const upload = async (file: File): Promise<Api.Uploaded | string> => {
+    const result = await run(prepared(file).pipe(Effect.flatMap((ready) => Api.upload({ csrf, file: ready }))))
+    if (Result.isFailure(result)) return unsent(result.failure)
+    Library.added(registry, result.success.media)
+    return result.success
+  }
+
+  /**
+   * Stores a new version of the open file and makes it current in the draft, as one undo step. The
+   * answer is what to tell the person, if anything.
+   */
+  const replace = async (file: File): Promise<string | null> => {
+    const target = current()
+    if (target === undefined) return null
+    const result = await run(prepared(file).pipe(Effect.flatMap((ready) => Api.newVersion({ csrf, id: target.page, file: ready }))))
+    if (Result.isFailure(result)) return unsent(result.failure)
+    const { version, url, thumbnail } = result.success
+    // The person went on to another record, whose draft must not take this file's version.
+    if (current()?.page !== target.page) {
+      registry.set(noticeAtom, "Die neue Fassung ist nicht übernommen, weil du die Datei vorher verlassen hast. Lade sie dort bitte noch einmal hoch.")
+      return null
+    }
+    registry.update(openAtom, (now) =>
+      updateEditing(now, target.page, (editing) => ({
+        ...editing,
+        // The new version shows before it is published, as the kept versions show theirs.
+        media: editing.media === null ? null : { ...editing.media, versions: [{ version, url, thumbnail, current: false }, ...editing.media.versions] },
+      })),
+    )
+    useVersion(version)
+    return result.success.text === false ? PDF_UNREAD : null
+  }
+
+  return {
+    open,
+    close,
+    arrive,
+    upload,
+    replace,
+    schedule,
+    flush,
+    flushOnExit,
+    end,
+    publish,
+    publishLater,
+    recheck,
+    resolveMoved,
+    revert,
+    revertGone,
+    cancelRevert,
+    changeItems,
+    changeSections,
+    select,
+    selectField,
+    confirmTranslation,
+    goTo,
+    undo,
+    redo,
+    onHistoryKey,
+    settle,
+    deletePage,
+    deleteWithPage,
+    deleteMedia,
+    useVersion,
+    keepPage,
+    discard,
+    start,
+  }
+}
+
+/**
+ * The record as before the delete, as one undo step: a Page's place and whole with the files that
+ * were to go along, or a file's record.
+ */
+const keep = (draft: Draft) =>
+  Draft.editAll(
+    Draft.settle(draft),
+    Object.fromEntries(
+      Object.keys(draft.before)
+        .filter((key) => key === "$page" || key === "$path" || key === "$media" || (key.startsWith("md_") && !AltText.isKey(key)))
+        .map((key) => [key, draft.before[key]]),
+    ),
+  )
+
+/** What the person is told when an upload ends after they went on. */
+export const IN_LIBRARY = "Die Datei ist hochgeladen. Du findest sie in der Mediathek."
+
+/** What the person is told about a PDF whose text Leporello could not read. */
+export const PDF_UNREAD = "Den Text dieser PDF konnte Leporello nicht lesen. Die Suche findet sie über ihren Titel und ihre Beschreibung."
+
+
+/** Whether the draft holds a Field's value: the Formular edits it, or picks it, as an image. */
+const isDrafted = (field: Dump.Field) => Dump.isEditable(field) || (field.type === "other" && field.of === "image")
+
+export type Controller = ReturnType<typeof make>
+
+export * as Editor from "./Editor.ts"

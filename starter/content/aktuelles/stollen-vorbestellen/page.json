@@ -1,0 +1,13 @@
+{
+    "format": 1,
+    "id": "pg_01MAEM9P0756WHF36WH2F8K580",
+    "template": "neuigkeit",
+    "status": "listed",
+    "fields": {
+        "title": "Stollen vorbestellen",
+        "datum": "2026-11-16",
+        "bis": "2026-12-23",
+        "kurztext": "Unseren Butterstollen gibt es nur auf Bestellung. Sag uns bis zum 23. Dezember Bescheid.",
+        "inhalt": null
+    }
+}

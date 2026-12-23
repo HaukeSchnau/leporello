@@ -1,0 +1,62 @@
+/* Text. Variants: normal, zentriert. */
+.text {
+	container-type: inline-size;
+}
+
+.text .text-inner {
+	max-width: var(--text-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter);
+}
+
+.text .text-titel {
+	margin-bottom: var(--space-5);
+	font-size: var(--text-h2);
+}
+
+.text .text-fliess > * + * {
+	margin-top: var(--space-4);
+}
+
+.text .text-fliess :is(h2, h3) {
+	margin-top: var(--space-6);
+}
+
+.text .text-fliess h2 {
+	font-size: var(--text-h2);
+}
+
+.text .text-fliess h3 {
+	font-size: var(--text-lg);
+}
+
+.text .text-fliess ul {
+	padding-left: 1.25em;
+}
+
+.text .text-fliess li::marker {
+	color: var(--accent);
+}
+
+.text .text-fliess a {
+	text-decoration-color: var(--accent);
+}
+
+/* normal: a column of text that starts on the left */
+.text[data-variant="normal"] .text-inner {
+	text-align: start;
+}
+
+/* zentriert: a short statement, centred */
+.text[data-variant="zentriert"] .text-inner {
+	text-align: center;
+}
+
+.text[data-variant="zentriert"] .text-fliess {
+	font-size: var(--text-lg);
+}
+
+.text[data-variant="zentriert"] .text-fliess ul {
+	display: inline-block;
+	text-align: start;
+}

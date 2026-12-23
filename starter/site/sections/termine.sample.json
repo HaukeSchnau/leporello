@@ -1,0 +1,53 @@
+{
+    "$now": "2026-12-21T10:00",
+    "$pages": [
+        {
+            "format": 1,
+            "id": "pg_01MACD8PK90000000000000004",
+            "template": "termin",
+            "status": "listed",
+            "fields": {
+                "title": "Brotbackkurs für Einsteiger",
+                "start": "2027-02-20T10:00",
+                "ende": null,
+                "kurztext": "In drei Stunden backst du dein eigenes Sauerteigbrot.",
+                "kategorie": "kurs",
+                "ausgebucht": true,
+                "inhalt": null
+            }
+        },
+        {
+            "format": 1,
+            "id": "pg_01MACD8PK90000000000000005",
+            "template": "termin",
+            "status": "listed",
+            "fields": {
+                "title": "Hoffest zum Frühlingsanfang",
+                "start": "2027-03-20T14:00",
+                "ende": null,
+                "kurztext": null,
+                "kategorie": "fest",
+                "ausgebucht": false,
+                "inhalt": null
+            }
+        },
+        {
+            "format": 1,
+            "id": "pg_01MACD8PK90000000000000006",
+            "template": "termin",
+            "status": "listed",
+            "fields": {
+                "title": "Wochenmarkt Westerland",
+                "start": "2027-04-03T08:00",
+                "ende": "2027-10-30",
+                "kurztext": "Jeden Samstag von 8 bis 13 Uhr an unserem Stand.",
+                "kategorie": "markt",
+                "ausgebucht": false,
+                "inhalt": null
+            }
+        }
+    ],
+    "titel": "Demnächst",
+    "anzahl": null,
+    "leer": "Gerade steht kein Termin an. Schau bald wieder vorbei."
+}

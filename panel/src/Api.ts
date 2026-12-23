@@ -1,0 +1,809 @@
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import type { Draft } from "./Draft.ts"
+import { Dump } from "./Dump.ts"
+
+// The panel's JSON API under /panel/api/ (src/Http/PanelApi.php). The session cookie authenticates;
+// every write carries the session's CSRF token in a header.
+
+const Change = Schema.Struct({
+  /** A media file the change is on, when it is not the record the set edits. */
+  page: Schema.optionalKey(Schema.String),
+  field: Schema.String,
+  lang: Schema.optionalKey(Schema.String),
+  before: Schema.Unknown,
+  after: Schema.Unknown,
+})
+
+/** A Field whose live value is no longer the `before` a Change set holds: a colleague changed it since. */
+const Moved = Schema.Struct({ page: Schema.optionalKey(Schema.String), field: Schema.String, lang: Schema.optionalKey(Schema.String), now: Schema.Unknown })
+export interface Moved extends Schema.Schema.Type<typeof Moved> {}
+
+const ChangeSet = Schema.Struct({
+  id: Schema.String,
+  status: Schema.String,
+  rev: Schema.Number,
+  /** Whole days since the editor last saved it. */
+  days: Schema.NullOr(Schema.Number),
+  changes: Schema.Array(Change),
+  moved: Schema.Array(Moved),
+})
+export interface ChangeSet extends Schema.Schema.Type<typeof ChangeSet> {}
+
+/** A revert ("Rückgängig") that conflicted: what it puts back, and the Fields a colleague changed since. */
+const Revert = Schema.Struct({ id: Schema.String, reverts: Schema.String, changes: Schema.Array(Change), conflicts: Schema.Array(Moved) })
+export interface Revert extends Schema.Schema.Type<typeof Revert> {}
+
+const Method = Schema.Literals(["totp", "passkey"])
+
+const Session = Schema.Struct({
+  account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String }),
+  csrf: Schema.String,
+  /** When the session runs out, unless something ends it first. */
+  expiresAt: Schema.optionalKey(Schema.String),
+  /** How far the login got. Only a full session reaches anything besides finishing it. */
+  stage: Schema.Literals(["full", "secondFactor", "enrol"]),
+  /** At the second factor: how the account can give it. */
+  methods: Schema.optionalKey(Schema.Array(Method)),
+})
+export interface Session extends Schema.Schema.Type<typeof Session> {}
+
+const PasskeyEntry = Schema.Struct({ id: Schema.String, host: Schema.String, createdAt: Schema.String, lastUsedAt: Schema.NullOr(Schema.String) })
+const Security = Schema.Struct({ totp: Schema.Boolean, passkeys: Schema.Array(PasskeyEntry) })
+/** The second factors of whoever is logged in. The TOTP secret is never among them. */
+export interface Security extends Schema.Schema.Type<typeof Security> {}
+
+/** Only the answer that starts enrolling TOTP carries its secret, and only once. */
+const TotpStart = Schema.Struct({ secret: Schema.String, uri: Schema.String })
+export interface TotpStart extends Schema.Schema.Type<typeof TotpStart> {}
+
+const Credential = Schema.Struct({ type: Schema.Literal("public-key"), id: Schema.String })
+const UserVerification = Schema.Literals(["required", "preferred", "discouraged"])
+
+/** What `navigator.credentials.create()` takes, in WebAuthn's JSON form. */
+const CreationOptions = Schema.Struct({
+  rp: Schema.Struct({ name: Schema.String }),
+  user: Schema.Struct({ id: Schema.String, name: Schema.String, displayName: Schema.String }),
+  challenge: Schema.String,
+  pubKeyCredParams: Schema.Array(Schema.Struct({ type: Schema.Literal("public-key"), alg: Schema.Number })),
+  timeout: Schema.Number,
+  attestation: Schema.Literal("none"),
+  authenticatorSelection: Schema.Struct({ residentKey: Schema.Literal("required"), requireResidentKey: Schema.Boolean, userVerification: UserVerification }),
+  excludeCredentials: Schema.Array(Credential),
+})
+export interface CreationOptions extends Schema.Schema.Type<typeof CreationOptions> {}
+
+/** What `navigator.credentials.get()` takes. */
+const RequestOptions = Schema.Struct({ challenge: Schema.String, timeout: Schema.Number, userVerification: UserVerification })
+export interface RequestOptions extends Schema.Schema.Type<typeof RequestOptions> {}
+
+const AccountEntry = Schema.Struct({
+  id: Schema.String,
+  email: Schema.String,
+  role: Schema.Literals(["admin", "editor"]),
+  status: Schema.Literals(["invited", "active", "disabled"]),
+  createdAt: Schema.NullOr(Schema.String),
+})
+/** An account as the admin's Konten screen shows it. */
+export interface AccountEntry extends Schema.Schema.Type<typeof AccountEntry> {}
+
+const Link = Schema.Struct({ token: Schema.String, expiresAt: Schema.String })
+const AccountWithLink = Schema.Struct({ account: AccountEntry, link: Link })
+/** A new account or a new link: the link's token appears in this answer and nowhere else. */
+export interface AccountWithLink extends Schema.Schema.Type<typeof AccountWithLink> {}
+
+/** Whether a Translation was made from the German the Page has now, from an older one, or is not there. */
+const TranslationState = Schema.Literals(["current", "stale", "missing"])
+export type TranslationState = typeof TranslationState.Type
+
+/** The state of each Translation a Page needs, by language and Field path, once the editor's draft is published. */
+const TranslationStates = Schema.Record(Schema.String, Schema.Record(Schema.String, TranslationState))
+export interface TranslationStates extends Schema.Schema.Type<typeof TranslationStates> {}
+
+const LinkableSection = Schema.Struct({ id: Schema.String, type: Schema.String, text: Schema.NullOr(Schema.String) })
+/** A Section a link can lead to, with the first text in it. */
+export interface LinkableSection extends Schema.Schema.Type<typeof LinkableSection> {}
+
+const PageSummary = Schema.Struct({
+  id: Schema.String,
+  path: Schema.String,
+  template: Schema.String,
+  status: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  /** The Sections a visitor sees on the Page, in order. */
+  sections: Schema.Array(LinkableSection),
+  /** Where visitors find the Page, by language, the source language first; empty while they can't. */
+  urls: Schema.Record(Schema.String, Schema.String),
+  /** How many of the Page's Translations are in each state, by language. */
+  translations: Schema.Record(Schema.String, Schema.Record(TranslationState, Schema.Number)),
+  /** The editor's draft of the Page, if there is one. */
+  draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
+  /** A Page the editor creates, which is not live yet. */
+  created: Schema.optionalKey(Schema.Boolean),
+})
+export interface PageSummary extends Schema.Schema.Type<typeof PageSummary> {}
+
+/** A draft of the editor's that no one saved for 90 days, which the server discarded. */
+const Discarded = Schema.Struct({
+  id: Schema.String,
+  page: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  changes: Schema.Number,
+  updatedAt: Schema.NullOr(Schema.String),
+  discardedAt: Schema.NullOr(Schema.String),
+})
+export interface Discarded extends Schema.Schema.Type<typeof Discarded> {}
+
+const Pages = Schema.Struct({ pages: Schema.Array(PageSummary), discarded: Schema.Array(Discarded) })
+export interface Pages extends Schema.Schema.Type<typeof Pages> {}
+
+const Page = Schema.Struct({
+  path: Schema.String,
+  page: Schema.Struct({
+    // Deleting the Page names all of it as the person saw it.
+    format: Schema.Number,
+    id: Schema.String,
+    template: Schema.String,
+    status: Schema.String,
+    fields: Schema.Record(Schema.String, Schema.Unknown),
+    translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
+  }),
+  changeSet: Schema.NullOr(ChangeSet),
+  translations: TranslationStates,
+  revert: Schema.NullOr(Revert),
+  /** The editor's set creates the Page, and `page` is how it would go live. */
+  created: Schema.optionalKey(Schema.Boolean),
+})
+export interface Page extends Schema.Schema.Type<typeof Page> {}
+
+/** No session, or it ended: the panel shows the login. */
+export class Unauthorized extends Data.TaggedError("Api.Unauthorized")<{ readonly message: string }> {}
+
+/** Another tab saved the editing Change set since this one last saw it. */
+export class Stale extends Data.TaggedError("Api.Stale")<{ readonly changeSet: ChangeSet | null }> {}
+
+/** A colleague changed the same Fields since: Publish found the editing set conflicted, or "Rückgängig" did. */
+export class Conflicted extends Data.TaggedError("Api.Conflicted")<{ readonly changeSet: ChangeSet | null; readonly revert: Revert | null }> {}
+
+/** The server refused, with its own message for the person. */
+export class Refused extends Data.TaggedError("Api.Refused")<{ readonly status: number; readonly message: string }> {}
+
+/** One rule the server found broken, at its Field path, with its stable code. Its message is German for the codes the server words for the person (PanelApi::GERMAN), and English otherwise. */
+export interface Problem {
+  /** The media file the problem is on, when it is not the record the set edits. */
+  readonly page?: string | undefined
+  readonly field: string
+  readonly lang?: string | undefined
+  readonly code?: string | undefined
+  readonly message: string
+}
+
+// The server words these codes in German itself (PanelApi::GERMAN), so their message is the person's.
+const worded = new Set(["slug", "reservedPath", "underHome", "taken", "insideItself", "noParent", "hasChildren", "displaced", "urlClash", "template", "altRequired", "stillUsed", "missingMedia"])
+
+// Codes whose English message says nothing more to a person than the panel's own words.
+const problemTexts: Readonly<Record<string, string>> = {
+  unknownField: "Dieses Feld gibt es auf der Seite nicht mehr.",
+}
+
+/**
+ * A problem in German: the server's own message for a code it words, the panel's text for a code it
+ * knows, and otherwise a general line with the server's English detail, which says what is wrong.
+ */
+export const problemText = (problem: Problem): string =>
+  problem.code !== undefined && worded.has(problem.code)
+    ? problem.message
+    : ((problem.code === undefined ? undefined : problemTexts[problem.code]) ?? `Der Server nimmt das nicht an: ${problem.message}`)
+
+/** The server refused values that break the Schema, each at its Field path. */
+export class Invalid extends Data.TaggedError("Api.Invalid")<{ readonly problems: ReadonlyArray<Problem> }> {}
+
+/** The request never got an answer the panel could read. */
+export class Offline extends Data.TaggedError("Api.Offline")<{ readonly cause: unknown }> {}
+
+interface Answer {
+  readonly status: number
+  readonly body: unknown
+}
+
+export const send = (
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  route: string,
+  options: { readonly csrf?: string; readonly body?: unknown; readonly file?: { readonly bytes: Blob; readonly name: string }; readonly keepalive?: boolean } = {},
+) =>
+  Effect.tryPromise({
+    try: async (signal): Promise<Answer> => {
+      const response = await fetch(`/panel/api/${route}`, {
+        method,
+        signal,
+        credentials: "same-origin",
+        // A request with keepalive outlives the tab, so an autosave sent as it closes still arrives.
+        keepalive: options.keepalive ?? false,
+        headers: {
+          Accept: "application/json",
+          ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
+          ...(options.file === undefined ? {} : { "Content-Type": "application/octet-stream", "X-Leporello-File-Name": encodeURIComponent(options.file.name) }),
+          ...(options.csrf === undefined ? {} : { "X-Leporello-Csrf": options.csrf }),
+        },
+        ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
+        ...(options.file === undefined ? {} : { body: options.file.bytes }),
+      })
+      const text = await response.text()
+      return { status: response.status, body: text === "" ? null : JSON.parse(text) }
+    },
+    catch: (cause) => new Offline({ cause }),
+  })
+
+const ErrorBody = Schema.Struct({ error: Schema.String })
+const StaleBody = Schema.Struct({ code: Schema.Literal("stale"), changeSet: Schema.NullOr(ChangeSet) })
+const ConflictedBody = Schema.Struct({
+  code: Schema.Literal("conflicted"),
+  changeSet: Schema.optionalKey(Schema.NullOr(ChangeSet)),
+  revert: Schema.optionalKey(Revert),
+})
+const InvalidBody = Schema.Struct({
+  problems: Schema.Array(
+    Schema.Struct({
+      page: Schema.optionalKey(Schema.String),
+      field: Schema.String,
+      lang: Schema.optionalKey(Schema.String),
+      code: Schema.optionalKey(Schema.String),
+      message: Schema.String,
+    }),
+  ),
+})
+// What the server's codes mean, in the panel's words, for refusals whose own message would say less.
+const refusalTexts: Readonly<Record<string, string>> = {
+  formatMismatch: "Leporello wurde inzwischen aktualisiert. Lade das Panel neu und versuch es dann noch einmal.",
+  kind: "Eine Datei ersetzt du nur durch eine Datei derselben Art: ein Bild durch ein Bild, eine PDF durch eine PDF.",
+  alreadyReverted: "Diese Änderung ist schon rückgängig gemacht.",
+}
+const CodeBody = Schema.Struct({ code: Schema.String })
+const TooLargeBody = Schema.Struct({ code: Schema.Literal("imageTooLarge"), maxMp: Schema.Number })
+// A file the library does not take: the server's English message says what is wrong with it.
+const FileBody = Schema.Struct({ code: Schema.Literal("file"), error: Schema.String })
+
+const refused = (answer: Answer) =>
+  new Refused({
+    status: answer.status,
+    message: Schema.is(TooLargeBody)(answer.body)
+      ? `Das Bild ist zu groß für diesen Server. Er nimmt Bilder bis ${answer.body.maxMp} Megapixel.`
+      : Schema.is(FileBody)(answer.body)
+        ? `Diese Datei nimmt Leporello nicht an: ${answer.body.error}`
+        : ((Schema.is(CodeBody)(answer.body) ? refusalTexts[answer.body.code] : undefined) ??
+          (Schema.is(ErrorBody)(answer.body) ? answer.body.error : `Der Server hat mit ${answer.status} geantwortet.`)),
+  })
+
+export const decode =
+  <S extends Schema.Decoder<unknown>>(schema: S) =>
+  (answer: Answer): Effect.Effect<S["Type"], Unauthorized | Stale | Conflicted | Invalid | Refused> => {
+    if (answer.status === 401) return Effect.fail(new Unauthorized({ message: refused(answer).message }))
+    if (answer.status === 409 && Schema.is(StaleBody)(answer.body)) return Effect.fail(new Stale({ changeSet: answer.body.changeSet }))
+    if (answer.status === 409 && Schema.is(ConflictedBody)(answer.body))
+      return Effect.fail(new Conflicted({ changeSet: answer.body.changeSet ?? null, revert: answer.body.revert ?? null }))
+    if (answer.status === 422 && Schema.is(InvalidBody)(answer.body)) return Effect.fail(new Invalid({ problems: answer.body.problems }))
+    if (answer.status < 200 || answer.status > 299) return Effect.fail(refused(answer))
+    return Schema.decodeUnknownEffect(schema)(answer.body).pipe(
+      Effect.mapError(() => new Refused({ status: answer.status, message: "Die Antwort des Servers passt nicht zum Panel." })),
+    )
+  }
+
+export const session = send("GET", "session").pipe(Effect.flatMap(decode(Session)))
+
+export const logIn = (credentials: { readonly email: string; readonly password: string }) =>
+  send("POST", "login", { body: credentials }).pipe(Effect.flatMap(decode(Session)))
+
+/** Ends the session on the server. It succeeds only when the session is gone, also when it was before. */
+export const logOut = (csrf: string) =>
+  send("POST", "logout", { csrf }).pipe(
+    Effect.flatMap(decode(Schema.Null)),
+    Effect.catchTag("Api.Unauthorized", () => Effect.void),
+    Effect.asVoid,
+  )
+
+/** Finishes a login that is at the second factor with the authenticator app's code. */
+export const logInWithCode = (options: { readonly csrf: string; readonly code: string }) =>
+  send("POST", "login/totp", { csrf: options.csrf, body: { code: options.code } }).pipe(Effect.flatMap(decode(Session)))
+
+export const passkeyLoginOptions = send("POST", "login/passkey/options").pipe(
+  Effect.flatMap(decode(Schema.Struct({ publicKey: RequestOptions }))),
+  Effect.map((answer) => answer.publicKey),
+)
+
+/** Logs in with a passkey's answer to the login options: no password, no further factor. */
+export const logInWithPasskey = (credential: unknown) => send("POST", "login/passkey", { body: { credential } }).pipe(Effect.flatMap(decode(Session)))
+
+export const security = send("GET", "security").pipe(Effect.flatMap(decode(Security)))
+
+export const startTotp = (csrf: string) => send("POST", "totp", { csrf }).pipe(Effect.flatMap(decode(TotpStart)))
+
+/** Confirms the secret being enrolled. An admin who was enrolling gets a full session from it. */
+export const confirmTotp = (options: { readonly csrf: string; readonly code: string }) =>
+  send("POST", "totp/confirm", { csrf: options.csrf, body: { code: options.code } }).pipe(Effect.flatMap(decode(Session)))
+
+export const removeTotp = (csrf: string) => send("DELETE", "totp", { csrf }).pipe(Effect.flatMap(decode(Security)))
+
+export const passkeyRegistrationOptions = (csrf: string) =>
+  send("POST", "passkeys/options", { csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ publicKey: CreationOptions }))),
+    Effect.map((answer) => answer.publicKey),
+  )
+
+/** Registers a passkey's answer to the registration options. An admin who was enrolling gets a full session from it. */
+export const addPasskey = (options: { readonly csrf: string; readonly credential: unknown }) =>
+  send("POST", "passkeys", { csrf: options.csrf, body: { credential: options.credential } }).pipe(Effect.flatMap(decode(Session)))
+
+export const removePasskey = (options: { readonly csrf: string; readonly id: string }) =>
+  send("DELETE", `passkeys/${options.id}`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(Security)))
+
+/** Sets the password with a one-time link's token, which also logs its person in. */
+export const setPassword = (body: { readonly token: string; readonly password: string }) =>
+  send("POST", "password", { body }).pipe(Effect.flatMap(decode(Session)))
+
+/** Asks for a reset mail. The answer is the same whether an account has the address or not. */
+export const requestReset = (email: string) => send("POST", "password/reset", { body: { email } }).pipe(Effect.flatMap(decode(Schema.Null)), Effect.asVoid)
+
+/** Ends every other session of the account; the answer is this device's fresh one. */
+export const changePassword = (options: { readonly csrf: string; readonly current: string; readonly password: string }) =>
+  send("POST", "password/change", { csrf: options.csrf, body: { current: options.current, password: options.password } }).pipe(Effect.flatMap(decode(Session)))
+
+export const accounts = send("GET", "accounts").pipe(
+  Effect.flatMap(decode(Schema.Struct({ accounts: Schema.Array(AccountEntry) }))),
+  Effect.map((answer) => answer.accounts),
+)
+
+export const createAccount = (options: { readonly csrf: string; readonly email: string; readonly role: AccountEntry["role"] }) =>
+  send("POST", "accounts", { csrf: options.csrf, body: { email: options.email, role: options.role } }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+export const newLink = (options: { readonly csrf: string; readonly account: string }) =>
+  send("POST", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+/** Disabling also ends every session of the account on the server. */
+export const setDisabled = (options: { readonly csrf: string; readonly account: string; readonly disabled: boolean }) =>
+  send("POST", `accounts/${options.account}/${options.disabled ? "disable" : "enable"}`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ account: AccountEntry }))),
+    Effect.map((answer) => answer.account),
+  )
+
+const Editors = Schema.Struct({ editors: Schema.Record(Schema.String, Schema.String) })
+
+/** The Schema dump, with the Site's editor modules for its custom Field types. */
+export const schema = Effect.all(
+  [send("GET", "schema").pipe(Effect.flatMap(decode(Dump.Shape))), send("GET", "editors").pipe(Effect.flatMap(decode(Editors)))],
+  { concurrency: 2 },
+).pipe(Effect.map(([dump, { editors }]) => Dump.resolve(dump, editors)))
+
+export const pages = send("GET", "pages").pipe(Effect.flatMap(decode(Pages)))
+
+/** Where the Site renders the Page with the editor's saved draft: in `lang`, or in German for null. */
+export const previewUrl = (page: string, lang: string | null) => `/panel/api/pages/${page}/preview${lang === null ? "" : `?lang=${lang}`}`
+
+/** The Page as the Site renders it with the editor's saved draft, or null while a template can't show the draft. */
+export const preview = (page: string, lang: string | null) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      const response = await fetch(previewUrl(page, lang), { signal, credentials: "same-origin" })
+      return response.ok ? await response.text() : null
+    },
+    catch: (cause) => new Offline({ cause }),
+  })
+
+/** Starts the editor's editing Change set that creates a Page; the server mints its ID. */
+export const createPage = (options: { readonly csrf: string; readonly template: string; readonly path: string; readonly fields: Readonly<Record<string, unknown>> }) =>
+  send("POST", "pages", { csrf: options.csrf, body: { template: options.template, path: options.path, fields: options.fields } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ id: Schema.String }))),
+    Effect.map((answer) => answer.id),
+  )
+
+const UsedOn = Schema.Struct({ page: Schema.String, path: Schema.String, title: Schema.NullOr(Schema.String) })
+/** A Page that uses a media file. */
+export interface UsedOn extends Schema.Schema.Type<typeof UsedOn> {}
+
+const Version = Schema.Struct({
+  name: Schema.String,
+  type: Schema.String,
+  size: Schema.Number,
+  width: Schema.optionalKey(Schema.Number),
+  height: Schema.optionalKey(Schema.Number),
+})
+/** A version of a file's bytes, as its record's `file` names it. */
+export interface Version extends Schema.Schema.Type<typeof Version> {}
+
+/** A file's whole `media.json`, which deleting it names as the person saw it. */
+const MediaRecord = Schema.Struct({
+  format: Schema.Number,
+  id: Schema.String,
+  file: Version,
+  fields: Schema.Record(Schema.String, Schema.Unknown),
+  translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
+})
+
+const MediaFile = Schema.Struct({
+  id: Schema.String,
+  type: Schema.String,
+  url: Schema.NullOr(Schema.String),
+  /** The narrowest width written beside an image; the file itself for a PDF. */
+  thumbnail: Schema.NullOr(Schema.String),
+  title: Schema.NullOr(Schema.String),
+  alt: Schema.NullOr(Schema.String),
+  record: MediaRecord,
+  /** The Pages that use it, which the library lists; an upload's answer leaves them out, since none do yet. */
+  uses: Schema.optionalKey(Schema.Array(UsedOn)),
+  /** The editor's draft of it, if there is one. */
+  draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
+})
+/** A file in the media library, as the library lists it and an image Field offers it. */
+export interface MediaFile extends Schema.Schema.Type<typeof MediaFile> {}
+
+export const media = send("GET", "media").pipe(
+  Effect.flatMap(decode(Schema.Struct({ media: Schema.Array(MediaFile) }))),
+  Effect.map((answer) => answer.media),
+)
+
+const Uploaded = Schema.Struct({
+  media: MediaFile,
+  /** For a PDF: whether its text was read, so search finds what it says. */
+  text: Schema.optionalKey(Schema.Boolean),
+})
+/** A file just added to the library. */
+export interface Uploaded extends Schema.Schema.Type<typeof Uploaded> {}
+
+/** Adds a file to the library, live at once. Its title is its name without the extension. */
+export const upload = (options: { readonly csrf: string; readonly file: { readonly bytes: Blob; readonly name: string } }) =>
+  send("PUT", "media", { csrf: options.csrf, file: options.file }).pipe(Effect.flatMap(decode(Uploaded)))
+
+const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
+/** A version whose bytes the library keeps, with where to see it. */
+export interface StoredVersion extends Schema.Schema.Type<typeof StoredVersion> {}
+
+const MediaDetail = Schema.Struct({
+  media: MediaFile,
+  /** The file's `media.json` as it is live. */
+  record: MediaRecord,
+  /** Its metadata Fields, alt text required when a Page shows the file where the Schema requires it. */
+  fields: Dump.Fields,
+  uses: Schema.Array(UsedOn),
+  /** Every version whose bytes are kept, newest first. */
+  versions: Schema.Array(Schema.Struct({ ...StoredVersion.fields, current: Schema.Boolean })),
+  changeSet: Schema.NullOr(ChangeSet),
+  revert: Schema.NullOr(Revert),
+})
+/** One file as the library edits it. */
+export interface MediaDetail extends Schema.Schema.Type<typeof MediaDetail> {}
+
+export const mediaFile = (id: string) => send("GET", `media/${id}`).pipe(Effect.flatMap(decode(MediaDetail)))
+
+/** Stores a new version of a file, which its editing set then makes current. Nothing goes live. */
+export const newVersion = (options: { readonly csrf: string; readonly id: string; readonly file: { readonly bytes: Blob; readonly name: string } }) =>
+  send("PUT", `media/${options.id}/file`, { csrf: options.csrf, file: options.file }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ ...StoredVersion.fields, text: Schema.optionalKey(Schema.Boolean) }))),
+  )
+
+const Check = Schema.Struct({
+  /** null when the check could not tell. */
+  ok: Schema.NullOr(Schema.Boolean),
+  message: Schema.optionalKey(Schema.String),
+  /** The memory check's pixel budget: the largest image the host resizes. */
+  pixelBudgetMp: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+})
+const Doctor = Schema.Struct({ checkedAt: Schema.String, checks: Schema.Record(Schema.String, Check) })
+/** The doctor check's last report on the host: what it can do, and what it can't. */
+export interface Doctor extends Schema.Schema.Type<typeof Doctor> {}
+
+/** The last report, or null before the doctor check first ran. */
+export const doctor = send("GET", "doctor").pipe(Effect.flatMap((answer) => (answer.status === 404 ? Effect.succeed(null) : decode(Doctor)(answer))))
+
+export const runDoctor = (csrf: string) => send("POST", "doctor", { csrf }).pipe(Effect.flatMap(decode(Doctor)))
+
+const Warning = Schema.Struct({ code: Schema.String, message: Schema.String })
+/** What the host or the Site's scheduled changes need someone to look at, worded for a person. */
+export interface Warning extends Schema.Schema.Type<typeof Warning> {}
+
+export const warnings = send("GET", "warnings").pipe(
+  Effect.flatMap(decode(Schema.Struct({ warnings: Schema.Array(Warning) }))),
+  Effect.map((answer) => answer.warnings),
+)
+
+export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatMap(decode(Page)))
+
+const PreviewLink = Schema.Struct({ id: Schema.String, createdAt: Schema.String, expiresAt: Schema.String })
+/** A living link that shows the whole Site with the editor's draft applied. Its token is never listed. */
+export interface PreviewLink extends Schema.Schema.Type<typeof PreviewLink> {}
+const PreviewLinks = Schema.Struct({ links: Schema.Array(PreviewLink) })
+const NewPreviewLink = Schema.Struct({ link: Schema.Struct({ ...PreviewLink.fields, url: Schema.String }) })
+/** A new preview link: its URL appears in this answer and nowhere else. */
+export interface NewPreviewLink extends Schema.Schema.Type<typeof NewPreviewLink.fields.link> {}
+
+export const previewLinks = (page: string) =>
+  send("GET", `${at(page)}/preview-links`).pipe(
+    Effect.flatMap(decode(PreviewLinks)),
+    Effect.map((answer) => answer.links),
+  )
+
+export const createPreviewLink = (options: { readonly csrf: string; readonly page: string }) =>
+  send("POST", `${at(options.page)}/preview-links`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(NewPreviewLink)),
+    Effect.map((answer) => answer.link),
+  )
+
+/** The answer lists the links that remain. */
+export const revokePreviewLink = (options: { readonly csrf: string; readonly page: string; readonly id: string }) =>
+  send("DELETE", `${at(options.page)}/preview-links/${options.id}`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(PreviewLinks)),
+    Effect.map((answer) => answer.links),
+  )
+
+const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet), translations: Schema.optionalKey(TranslationStates) })
+/** The editing set as the server holds it, and for a Page what is left to translate. */
+export interface Saved extends Schema.Schema.Type<typeof ChangeSetBody> {}
+
+/** Where a record's editing set lives: a Page's under pages/, a media file's under media/. A Proposal's own routes sit under proposals/. */
+const at = (record: string) => (record.startsWith("md_") ? `media/${record}` : record.startsWith("cs_") ? `proposals/${record}` : `pages/${record}`)
+
+/** The editor's editing Change set alone, to see which of its Fields moved on the live Site. */
+export const changeSet = (page: string) =>
+  send("GET", `${at(page)}/change-set`).pipe(Effect.flatMap(decode(ChangeSetBody)))
+
+/**
+ * Saves the whole editing Change set. An empty one deletes it, and the answer's changeSet is null.
+ * A save sent as the tab closes names the changes of the autosave still in flight, if any.
+ */
+export const save = (options: {
+  readonly csrf: string
+  readonly page: string
+  readonly request: Draft.Request
+  readonly inFlight?: Draft.Request["changes"]
+  readonly keepalive?: boolean
+}) =>
+  send("PUT", `${at(options.page)}/change-set`, {
+    csrf: options.csrf,
+    body: options.inFlight === undefined ? options.request : { ...options.request, inFlight: options.inFlight },
+    keepalive: options.keepalive ?? false,
+  }).pipe(Effect.flatMap(decode(ChangeSetBody)))
+
+const Published = Schema.Struct({ result: Schema.Literals(["live", "already"]), id: Schema.String })
+
+/** The editing Change set as the panel last saw it. The server takes any other for another tab's. */
+type Seen = Pick<Draft.Request, "changeSet" | "rev">
+
+/** Publishes the editing Change set, and answers the ID it went live with. */
+export const publish = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen }) =>
+  send("POST", `${at(options.page)}/change-set/publish`, { csrf: options.csrf, body: options.seen }).pipe(
+    Effect.flatMap(decode(Published)),
+    Effect.map((answer) => answer.id),
+  )
+
+/** What the person picked for a Field that conflicts. */
+export interface Choice {
+  /** The media file the Field is on, when it is not the record the set edits. */
+  readonly page?: string | undefined
+  readonly field: string
+  readonly lang?: string | undefined
+  readonly keep: "theirs" | "mine"
+}
+
+/** A choice with the live value it was made against. The server resolves nothing once that moved again. */
+export interface Resolution extends Choice {
+  readonly now: unknown
+}
+
+/** Each choice with the live value `shown` beside it. */
+export const resolutions = (choices: ReadonlyArray<Choice>, shown: ReadonlyArray<Moved>): ReadonlyArray<Resolution> =>
+  choices.map((choice) => ({ ...choice, now: shown.find((moved) => moved.page === choice.page && moved.field === choice.field && moved.lang === choice.lang)?.now ?? null }))
+
+/** Resolves each Field of the editing set that moved on the live Site. It fails with Conflicted when one moved again since the person chose. */
+export const resolve = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen; readonly resolutions: ReadonlyArray<Resolution> }) =>
+  send("POST", `${at(options.page)}/change-set/resolve`, { csrf: options.csrf, body: { ...options.seen, resolutions: options.resolutions } }).pipe(
+    Effect.flatMap(decode(ChangeSetBody)),
+  )
+
+/**
+ * "Rückgängig": reverts the published Change set `id`, or resolves and publishes the revert of it
+ * that conflicted. It fails with Conflicted while a Field still conflicts.
+ */
+export const revert = (options: { readonly csrf: string; readonly page: string; readonly id: string; readonly resolutions?: ReadonlyArray<Resolution> }) =>
+  send("POST", `${at(options.page)}/revert`, {
+    csrf: options.csrf,
+    body: options.resolutions === undefined ? { id: options.id } : { id: options.id, resolutions: options.resolutions },
+  }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "already", "nothing"]) }))),
+    Effect.asVoid,
+  )
+
+/** Drops the revert of `id` that conflicted. The live Site stays as it is. */
+export const cancelRevert = (options: { readonly csrf: string; readonly page: string; readonly id: string }) =>
+  send("POST", `${at(options.page)}/revert/cancel`, { csrf: options.csrf, body: { id: options.id } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("cancelled") }))),
+    Effect.asVoid,
+  )
+
+const ProposalStatus = Schema.Literals(["proposed", "approved", "conflicted", "rejected", "live"])
+
+const ProposalSummary = Schema.Struct({ id: Schema.String, status: ProposalStatus, note: Schema.NullOr(Schema.String), assistant: Schema.NullOr(Schema.String) })
+/** An open Proposal as the rail lists it. */
+export interface ProposalSummary extends Schema.Schema.Type<typeof ProposalSummary> {}
+
+const ProposalChange = Schema.Struct({
+  page: Schema.String,
+  field: Schema.String,
+  lang: Schema.optionalKey(Schema.String),
+  label: Schema.String,
+  /** The live value now, while the Proposal is open. */
+  before: Schema.Unknown,
+  after: Schema.Unknown,
+  /** Someone changed the live value since the Assistant read it. */
+  moved: Schema.optionalKey(Schema.Boolean),
+})
+export interface ProposalChange extends Schema.Schema.Type<typeof ProposalChange> {}
+
+const ProposalPage = Schema.Struct({
+  id: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  path: Schema.NullOr(Schema.String),
+  template: Schema.NullOr(Schema.String),
+  created: Schema.Boolean,
+})
+export interface ProposalPage extends Schema.Schema.Type<typeof ProposalPage> {}
+
+const Proposal = Schema.Struct({
+  id: Schema.String,
+  status: ProposalStatus,
+  /** What accepting it sends back, so only what the person saw goes live. */
+  hash: Schema.String,
+  note: Schema.NullOr(Schema.String),
+  /** The name of the Assistant's token. */
+  assistant: Schema.NullOr(Schema.String),
+  createdAt: Schema.NullOr(Schema.String),
+  publishAt: Schema.NullOr(Schema.String),
+  revertAt: Schema.NullOr(Schema.String),
+  /** The Site's time zone, which its times are shown in. */
+  zone: Schema.String,
+  rejectedAt: Schema.NullOr(Schema.String),
+  reason: Schema.NullOr(Schema.String),
+  pages: Schema.Array(ProposalPage),
+  /** The type of each Section the changes name, by its ID. */
+  sections: Schema.Record(Schema.String, Schema.String),
+  changes: Schema.Array(ProposalChange),
+  /** Why it can't go live whatever the person chooses per Field, in German. */
+  obstacles: Schema.Array(Schema.String),
+})
+/** An Assistant's Proposal as the panel reviews it, open or decided. */
+export interface Proposal extends Schema.Schema.Type<typeof Proposal> {}
+
+const ProposalBody = Schema.Struct({ proposal: Proposal })
+const RefusedDecision = Schema.Struct({ code: Schema.String, error: Schema.String, proposal: Proposal })
+
+export const proposals = send("GET", "proposals").pipe(
+  Effect.flatMap(decode(Schema.Struct({ proposals: Schema.Array(ProposalSummary) }))),
+  Effect.map((answer) => answer.proposals),
+)
+
+export const proposal = (id: string) =>
+  send("GET", at(id)).pipe(
+    Effect.flatMap(decode(ProposalBody)),
+    Effect.map((answer) => answer.proposal),
+  )
+
+/** What became of a decision: the Proposal as it stands now, and why the server refused the decision if it did. */
+export interface Decision {
+  readonly proposal: Proposal
+  readonly refusal: string | null
+}
+
+const decide = (csrf: string, id: string, decision: "accept" | "reject" | "resolve", body: unknown) =>
+  send("POST", `${at(id)}/${decision}`, { csrf, body }).pipe(
+    Effect.flatMap((answer) =>
+      answer.status === 409 && Schema.is(RefusedDecision)(answer.body)
+        ? Effect.succeed<Decision>({ proposal: answer.body.proposal, refusal: answer.body.error })
+        : decode(ProposalBody)(answer).pipe(Effect.map(({ proposal }): Decision => ({ proposal, refusal: null }))),
+    ),
+  )
+
+/** Accepts the Proposal as the person saw it: `hash` names what that was, and the server refuses anything else. */
+export const acceptProposal = (options: { readonly csrf: string; readonly id: string; readonly hash: string }) => decide(options.csrf, options.id, "accept", { hash: options.hash })
+
+export const rejectProposal = (options: { readonly csrf: string; readonly id: string; readonly reason: string }) => decide(options.csrf, options.id, "reject", { reason: options.reason })
+
+/** Resolves each Field that moved on the live Site. The Proposal then waits to be accepted as it became. */
+export const resolveProposal = (options: { readonly csrf: string; readonly id: string; readonly hash: string; readonly resolutions: ReadonlyArray<Resolution> }) =>
+  decide(options.csrf, options.id, "resolve", { hash: options.hash, resolutions: options.resolutions })
+
+const Scheduled = Schema.Struct({
+  id: Schema.String,
+  /** A change waiting for its start, or the end of one that is live. */
+  kind: Schema.Literals(["change", "revert"]),
+  /** Overdue: its time has passed, but the server cannot publish it. */
+  status: Schema.Literals(["approved", "conflicted", "overdue"]),
+  mine: Schema.Boolean,
+  by: Schema.Literals(["person", "assistant"]),
+  /** The Page or media file it changes. */
+  record: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  note: Schema.NullOr(Schema.String),
+  /** On the Site's wall clock, as `2027-12-20T00:00`. */
+  start: Schema.NullOr(Schema.String),
+  end: Schema.NullOr(Schema.String),
+  changes: Schema.Number,
+  /** How many of its Fields someone changed on the live Site since. */
+  moved: Schema.Number,
+})
+/** A change that goes live, or back, by itself. */
+export interface Scheduled extends Schema.Schema.Type<typeof Scheduled> {}
+
+const Schedule = Schema.Struct({ zone: Schema.String, scheduled: Schema.Array(Scheduled) })
+export interface Schedule extends Schema.Schema.Type<typeof Schedule> {}
+
+export const scheduled = send("GET", "scheduled").pipe(Effect.flatMap(decode(Schedule)))
+
+/** Schedules the draft on the Site's wall clock. It fails with Conflicted when a Field changed since. */
+export const schedulePublish = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen; readonly start: string | null; readonly end: string | null }) =>
+  send("POST", `${at(options.page)}/change-set/schedule`, { csrf: options.csrf, body: { ...options.seen, start: options.start, end: options.end } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("approved") }))),
+    Effect.asVoid,
+  )
+
+/** Moves a scheduled change's times from those in `before`, which the person saw. Without an end, it stays online, and a scheduled end is deleted. */
+export const moveScheduled = (options: { readonly csrf: string; readonly id: string; readonly before: Pick<Scheduled, "start" | "end">; readonly start: string | null; readonly end: string | null }) =>
+  send("PUT", `scheduled/${options.id}`, { csrf: options.csrf, body: { before: options.before, start: options.start, end: options.end } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["moved", "cancelled"]) }))),
+    Effect.asVoid,
+  )
+
+/** Takes a scheduled change back into the editor's draft, whose record it answers, or an Assistant's to its review. */
+export const takeBackScheduled = (options: { readonly csrf: string; readonly id: string }) =>
+  send("POST", `scheduled/${options.id}/draft`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["draft", "proposed"]), record: Schema.optionalKey(Schema.String) }))),
+  )
+
+const AssistantToken = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  /** A connection came through OAuth, from Claude or ChatGPT; a personal token was made in the panel. */
+  kind: Schema.Literals(["connection", "personal"]),
+  /** A blocked token's account is disabled; it works again once the account is enabled. */
+  state: Schema.Literals(["active", "blocked", "expired", "revoked"]),
+  publish: Schema.Boolean,
+  createdAt: Schema.String,
+  /** When a connection ends unless its client renews it first; null for a personal token. */
+  expiresAt: Schema.NullOr(Schema.String),
+  lastUsedAt: Schema.NullOr(Schema.String),
+  revokedAt: Schema.NullOr(Schema.String),
+})
+/** An Assistant's credential, as the Assistenten screen lists it: never its secret. */
+export interface AssistantToken extends Schema.Schema.Type<typeof AssistantToken> {}
+
+const NewAssistantToken = Schema.Struct({ token: AssistantToken, secret: Schema.String })
+/** A new Assistant token: its secret appears in this answer and nowhere else. */
+export interface NewAssistantToken extends Schema.Schema.Type<typeof NewAssistantToken> {}
+
+const tokenBody = decode(Schema.Struct({ token: AssistantToken }))
+
+export const assistantTokens = (account: string) =>
+  send("GET", `accounts/${account}/tokens`).pipe(
+    Effect.flatMap(decode(Schema.Struct({ tokens: Schema.Array(AssistantToken) }))),
+    Effect.map((answer) => answer.tokens),
+  )
+
+export const createAssistantToken = (options: { readonly csrf: string; readonly account: string; readonly name: string }) =>
+  send("POST", `accounts/${options.account}/tokens`, { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(NewAssistantToken)))
+
+/** Switching publishing on takes proof of who asks: the password with the code, if the account has one, or a passkey. */
+export type PublishSwitch =
+  | { readonly publish: false }
+  | { readonly publish: true; readonly password: string; readonly code?: string }
+  | { readonly publish: true; readonly credential: unknown }
+
+export const switchPublish = (options: { readonly csrf: string; readonly account: string; readonly id: string; readonly change: PublishSwitch }) =>
+  send("PUT", `accounts/${options.account}/tokens/${options.id}`, { csrf: options.csrf, body: options.change }).pipe(
+    Effect.flatMap(tokenBody),
+    Effect.map((answer) => answer.token),
+  )
+
+export const revokeAssistantToken = (options: { readonly csrf: string; readonly account: string; readonly id: string }) =>
+  send("DELETE", `accounts/${options.account}/tokens/${options.id}`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(tokenBody),
+    Effect.map((answer) => answer.token),
+  )
+
+export * as Api from "./Api.ts"

@@ -4,7 +4,7 @@ Leporello is a flat-file PHP CMS for small-business websites. It keeps the schem
 
 ## Status
 
-Pre-alpha. Phase 0 of the [v1 spec](docs/spec.md) is in place: the Composer package `leporello/cms`, its checks and CI. There are no product features yet, and nothing is released on Packagist. The name may still change before the first release.
+Pre-alpha. Every phase of the [v1 spec](docs/spec.md) is built, and the starter Site in `starter/` runs on a real shared host. Nothing is released on Packagist. The name may still change before the first release.
 
 - [v1 spec](docs/spec.md): what v1 builds, phase by phase, and every decision behind it.
 - [Glossary](docs/GLOSSARY.md): the domain terms the code and docs use.
@@ -20,7 +20,54 @@ bin/leporello --version
 vendor/bin/phpunit
 vendor/bin/phpstan analyse
 nix flake check      # everything CI runs
+nix run .#generate-stemmers   # after a Snowball update: regenerate the stemmers in src/ and js/
 ```
+
+The panel is React and Effect in `panel/`. Vite builds it into `panel/dist/`, which the Site serves at `/panel/`; a host never runs Node.
+
+```sh
+cd panel
+bun install
+bun run build        # the bundle in panel/dist/
+bun run test         # unit tests
+nix build .#checks.$(nix eval --impure --raw --expr builtins.currentSystem).panel-browser   # the panel in Chromium against a fixture Site
+```
+
+## Deploying a Site
+
+A client Site is its own repository that requires `leporello/cms`. Its CI deploys every push to `main`, after its checks (`leporello check` among them) passed:
+
+```sh
+composer install --no-dev --classmap-authoritative --no-interaction
+vendor/bin/leporello deploy sftp://user@host/~/html
+```
+
+`leporello deploy` refuses a `vendor/` with dev packages, builds the Site, renders every Page, and uploads over SFTP into `releases/<UTC time>-<commit>.part`, then renames it. It switches by writing a higher pointer file, checks that the Site answers from the new release (`X-Leporello-Release`), points back to the release before if it doesn't, and keeps the newest 3 releases. Before it switches, the new release checks on the host whether it can take over (preflight), and when it ships a content format step, it takes a snapshot of the Content first. On a Site that is already installed, a deploy leaves `media/`, accounts and submissions alone. It writes `content/` only through such a step, and in `storage/` only the deploy secret, the snapshot, and the first admin or SMTP password when the Site has none. The first deploy into an empty docroot installs the Site: the shim, the repository's Content and media, the first admin and the SMTP password, then runs the doctor check as that admin.
+
+The host needs an SFTP account and nothing else. CI needs PHP, Composer, git and OpenSSH's `sftp`, and hands every credential over as a file, as Calder's `Secret.file` does. Nothing secret goes on the command line, and nothing is printed.
+
+| Variable | Holds |
+|---|---|
+| `LEPORELLO_SFTP_KNOWN_HOSTS_FILE` | the SFTP server's host key, as a `known_hosts` line; required |
+| `LEPORELLO_SFTP_KEY_FILE` | the SFTP private key, or else |
+| `LEPORELLO_SFTP_PASSWORD_FILE` | the SFTP password |
+| `LEPORELLO_DEPLOY_SECRET_FILE` | a random secret of at least 32 characters, the same for every deploy of the Site; it signs the preflight, snapshot and migration requests; required |
+| `LEPORELLO_ADMIN_EMAIL` | the first admin's address, for the first deploy |
+| `LEPORELLO_ADMIN_PASSWORD_FILE` | the first admin's password, for the first deploy |
+| `LEPORELLO_SMTP_PASSWORD_FILE` | the password of the mailbox `site/config.php` names, for the first deploy |
+
+## Versions and support
+
+Leporello follows strict [SemVer](https://semver.org):
+
+- **Patch releases** only fix bugs.
+- **Minor releases** add features. They may ship content migrations, but only automatic and reversible ones.
+- **Major releases** are the only ones that raise the PHP floor or ship a migration that can't be reversed.
+- **Deprecations** are announced in a minor release, with a notice in the panel and in `leporello check`, and removed in the next major.
+
+The newest minor release of the current major gets every fix. The previous major gets security fixes for 12 months after the next major ships.
+
+A release is a commit to `main` that raises `Cli::VERSION` in `src/Cli.php`. Once every check passed, CI builds the panel and pushes the tag `v<version>`, whose commit adds `panel/dist/` and `release.json` to the source commit. `release.json` names the source commit and holds the SHA-256 of the lockfiles and of each bundle file. Only the tag holds that commit, so `main` never holds the bundle. The forge mirrors the tag to GitHub, and Packagist follows. The package Composer installs leaves out the sources, tests and build config (`.gitattributes`).
 
 ## Licence
 

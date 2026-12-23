@@ -1,0 +1,1879 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Http;
+
+use Leporello\AtomicFiles;
+use Leporello\Changes\ChangeLog;
+use Leporello\Changes\ChangeSet;
+use Leporello\Changes\EditingChangeSets;
+use Leporello\Changes\FieldChange;
+use Leporello\Changes\PreviewLink;
+use Leporello\Changes\PreviewLinks;
+use Leporello\Changes\Publish;
+use Leporello\Changes\Reverts;
+use Leporello\Content\Ids;
+use Leporello\Content\Page;
+use Leporello\Content\Pages;
+use Leporello\Content\Translations;
+use Leporello\ContentError;
+use Leporello\Doctor;
+use Leporello\Json;
+use Leporello\Mail\Mailer;
+use Leporello\Mail\Message;
+use Leporello\Media\ImagePipeline;
+use Leporello\Media\ImageTooLarge;
+use Leporello\Media\Import;
+use Leporello\Media\Library;
+use Leporello\Media\MediaFile;
+use Leporello\Media\PdfText;
+use Leporello\Media\Upload;
+use Leporello\Media\Uses;
+use Leporello\OAuth\Grants;
+use Leporello\Render\HtmlCache;
+use Leporello\Render\Kit;
+use Leporello\Render\Renderer;
+use Leporello\Render\UrlTree;
+use Leporello\Schema\Field;
+use Leporello\SiteFiles;
+use Leporello\Users\Account;
+use Leporello\Users\AccountEntry;
+use Leporello\Users\AccountError;
+use Leporello\Users\Accounts;
+use Leporello\Users\AccountTaken;
+use Leporello\Users\LinkInvalid;
+use Leporello\Users\PasswordLink;
+use Leporello\Users\AssistantToken;
+use Leporello\Users\AssistantTokens;
+use Leporello\Users\Passkeys;
+use Leporello\Users\SecondFactor;
+use Leporello\Users\Session;
+use Leporello\Users\Sessions;
+use Leporello\Users\Stage;
+use Leporello\Users\SnapshotTokens;
+use Leporello\Users\Throttle;
+use Leporello\Users\Totp;
+use Leporello\Users\TooManyFailures;
+
+/**
+ * The panel's JSON API under `/panel/api/`. A session cookie authenticates; every write also needs
+ * the session's CSRF token in the `X-Leporello-Csrf` header. Answers are never cached.
+ */
+final readonly class PanelApi
+{
+    public const string PREFIX = '/panel/api/';
+
+    private const string COOKIE = 'leporello_session';
+
+    /** Every failed login gets this answer, whatever failed. */
+    private const string LOGIN_FAILED = 'E-Mail-Adresse oder Passwort stimmt nicht.';
+
+    /** Every wrong second-factor code gets this answer: one that is wrong, used, too old or no code at all. */
+    private const string CODE_FAILED = 'Der Code stimmt nicht.';
+
+    private const string PASSKEY_FAILED = 'Mit diesem Passkey klappt die Anmeldung nicht.';
+
+    private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
+    public const string MOVED_AGAIN = 'Seit deiner Entscheidung hat sich online noch einmal etwas geändert. Es wurde nichts übernommen. Schau dir die neue Fassung an und entscheide noch einmal.';
+
+    /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
+    public const array GERMAN = [
+        'slug' => 'Eine Adresse besteht aus Kleinbuchstaben, Ziffern und einzelnen Bindestrichen.',
+        'reservedPath' => 'Diese Adresse braucht Leporello selbst. Wähl bitte eine andere.',
+        'underHome' => 'Unter der Startseite liegen keine Seiten.',
+        'taken' => 'Unter dieser Adresse liegt schon eine Seite.',
+        'insideItself' => 'Eine Seite kann nicht unter eine ihrer eigenen Unterseiten wandern.',
+        'noParent' => 'Die Seite darüber gibt es nicht.',
+        'hasChildren' => 'Diese Seite hat Unterseiten. Verschieb oder lösch sie bitte zuerst.',
+        'displaced' => 'Diese Seite wandert mit einer anderen gleich weiter. Veröffentliche die Schritte bitte einzeln.',
+        'urlClash' => 'Diese Adresse hat schon eine andere Seite.',
+        'template' => 'Diese Vorlage gibt es nicht.',
+        'altRequired' => 'Beschreib bitte, was zu sehen ist. Eine Seite zeigt diese Datei an einer Stelle, die eine Beschreibung braucht.',
+        'stillUsed' => 'Diese Datei wird noch verwendet. Nimm sie zuerst überall heraus.',
+        'missingMedia' => 'Diese Datei ist nicht mehr in der Mediathek.',
+    ];
+
+    public function __construct(private SiteFiles $site) {}
+
+    /** @return array{int, string, array<string, string>} status, body and headers */
+    public function answer(Request $request): array
+    {
+        [$status, $body, $headers] = $this->route($request, substr($request->path, strlen(self::PREFIX)));
+
+        return [$status, $body, $headers + $this->cors($request)];
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function route(Request $request, string $route): array
+    {
+        // Before anything reads a file: an ID or slug outside this one pattern, such as `..` or an
+        // encoded slash, never reaches a route. A trailing slash names no route, so it gets a 404.
+        if (preg_match('~\A[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*/?\z~', $route) !== 1) {
+            return self::json(400, ['error' => 'Diese Adresse ist ungültig.']);
+        }
+        $parts = explode('/', $route);
+        $page = $parts[0] === 'pages' ? $parts[1] ?? null : null;
+        if ($page !== null && !Ids::isPage($page)) {
+            return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
+        }
+        // A media file is edited through the same routes as a Page, under media/ and by its ID.
+        $media = $parts[0] === 'media' ? $parts[1] ?? null : null;
+        if ($media !== null && !Ids::isMedia($media)) {
+            return self::json(400, ['error' => 'Das ist keine Datei-ID.']);
+        }
+        $account = $parts[0] === 'accounts' ? $parts[1] ?? null : null;
+        if ($account !== null && !Ids::isAccount($account)) {
+            return self::json(400, ['error' => 'Das ist keine Konto-ID.']);
+        }
+        $token = $account !== null && ($parts[2] ?? null) === 'tokens' ? $parts[3] ?? null : null;
+        if ($token !== null && !Ids::isToken($token)) {
+            return self::json(400, ['error' => 'Das ist keine Token-ID.']);
+        }
+        $snapshotToken = $parts[0] === 'snapshot-tokens' ? $parts[1] ?? null : null;
+        if ($snapshotToken !== null && !Ids::isSnapshotToken($snapshotToken)) {
+            return self::json(400, ['error' => 'Das ist keine Token-ID.']);
+        }
+        $scheduled = $parts[0] === 'scheduled' ? $parts[1] ?? null : null;
+        if ($scheduled !== null && !Ids::isChangeSet($scheduled)) {
+            return self::json(400, ['error' => 'Das ist keine ID einer Änderung.']);
+        }
+        $passkey = $parts[0] === 'passkeys' && ($parts[1] ?? 'options') !== 'options' ? $parts[1] : null;
+        $previewLink = $page !== null && ($parts[2] ?? null) === 'preview-links' ? $parts[3] ?? null : null;
+        if ($previewLink !== null && !Ids::is('pv', $previewLink)) {
+            return self::json(400, ['error' => 'Das ist keine Link-ID.']);
+        }
+        $form = $parts[0] === 'forms' ? $parts[1] ?? null : null;
+        $submission = $form !== null && ($parts[2] ?? null) === 'submissions' ? $parts[3] ?? null : null;
+        if ($submission !== null && !Ids::is('fs', $submission)) {
+            return self::json(400, ['error' => 'Das ist keine Nachrichten-ID.']);
+        }
+        if ($request->method === 'OPTIONS') {
+            // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
+            return [204, '', ['Cache-Control' => 'no-store']];
+        }
+        $read = fn (\Closure $then): array => $this->withSession($request, write: false, then: $then);
+        $write = fn (\Closure $then): array => $this->withSession($request, write: true, then: $then);
+        if ($parts[0] === 'proposals') {
+            $proposals = new ProposalApi($this->site);
+
+            return $request->method === 'GET'
+                ? $read(static fn (): array => $proposals->read(array_slice($parts, 1)))
+                : $write(static fn (Account $account): array => $proposals->write($request, array_slice($parts, 1), self::author($account)));
+        }
+        // The routes that finish a login, which a session reaches before it is done.
+        $any = [Stage::Full, Stage::SecondFactor, Stage::Enrol];
+        $enrolling = [Stage::Full, Stage::Enrol];
+        $shape = $parts;
+        if ($page !== null || $account !== null) {
+            $shape[1] = $page === null ? '{account}' : '{page}';
+        }
+        if ($media !== null) {
+            // A file has its editing set and its versions, but no preview of its own and no preview links.
+            if (!in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/schedule', 'change-set/resolve', 'revert', 'revert/cancel', 'file'], true)) {
+                return self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']);
+            }
+            $shape[0] = 'pages';
+            $shape[1] = '{page}';
+            $page = $media;
+        }
+        if ($token !== null) {
+            $shape[3] = '{token}';
+        }
+        if ($snapshotToken !== null) {
+            $shape[1] = '{token}';
+        }
+        if ($scheduled !== null) {
+            $shape[1] = '{set}';
+        }
+        if ($passkey !== null) {
+            $shape[1] = '{passkey}';
+        }
+        if ($previewLink !== null) {
+            $shape[3] = '{link}';
+        }
+        if ($form !== null) {
+            $shape[1] = '{form}';
+        }
+        if ($submission !== null) {
+            $shape[3] = '{submission}';
+        }
+
+        $at = [$request->method, implode('/', $shape)];
+
+        return match ($at) {
+            ['POST', 'login'] => $this->logIn($request),
+            ['POST', 'password'] => $this->setPassword($request),
+            ['POST', 'password/reset'] => $this->requestReset($request),
+            ['POST', 'password/change'] => $write(fn (Account $account, Session $session, string $id): array => $this->changePassword($request, $account, $id)),
+            ['POST', 'login/totp'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->logInWithCode($request, $account, $id), [Stage::SecondFactor]),
+            ['POST', 'login/passkey/options'] => $this->passkeyOptions(Passkeys::of($this->site)->loginOptions()),
+            ['POST', 'login/passkey'] => $this->logInWithPasskey($request),
+            ['GET', 'session'] => $this->withSession($request, false, fn (Account $account, Session $session): array => self::json(200, $this->describe($account, $session)), $any),
+            ['POST', 'logout'] => $this->withSession($request, true, $this->logOut(...), $any),
+            ['GET', 'security'] => $this->withSession($request, false, fn (Account $account): array => $this->security($account), $enrolling),
+            ['POST', 'totp'] => $this->withSession($request, true, fn (Account $account): array => $this->startTotp($account), $enrolling),
+            ['POST', 'totp/confirm'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->confirmTotp($request, $account, $session, $id), $enrolling),
+            ['DELETE', 'totp'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removeTotp($account->id))),
+            ['POST', 'passkeys/options'] => $this->withSession($request, true, fn (Account $account): array => $this->passkeyOptions(Passkeys::of($this->site)->registration($account)), $enrolling),
+            ['POST', 'passkeys'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->addPasskey($request, $account, $session, $id), $enrolling),
+            ['DELETE', 'passkeys/{passkey}'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removePasskey($account->id, (string) $passkey))),
+            ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
+            ['GET', 'editors'] => $read(fn (): array => self::json(200, ['editors' => (object) EditorModules::of($this->site)->urls()])),
+            ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
+            ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
+            // The first run comes from the first Deploy, before the first admin has a second factor
+            // to enrol: it only probes the host. Every later run needs a finished login.
+            ['POST', 'doctor'] => $this->withSession(
+                $request,
+                write: true,
+                then: fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request))),
+                stages: Doctor::report($this->site) === null ? $enrolling : [Stage::Full],
+            ),
+            ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
+            ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
+            ['GET', 'media'] => $read(fn (Account $account): array => $this->media($account)),
+            // PUT, because PHP checks a POST body against `post_max_size`, 8 MB by default, before a
+            // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
+            ['PUT', 'media'] => $write(fn (Account $account): array => $this->upload($request, $account)),
+            ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
+            ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $media)),
+            ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($request, $account, (string) $page)),
+            ['GET', 'pages/{page}/preview-links'] => $read(fn (Account $account): array => $this->previewLinks($account, (string) $page)),
+            ['POST', 'pages/{page}/preview-links'] => $write(fn (Account $account): array => $this->createPreviewLink($account, (string) $page)),
+            ['DELETE', 'pages/{page}/preview-links/{link}'] => $write(fn (Account $account): array => $this->revokePreviewLink($account, (string) $page, (string) $previewLink)),
+            ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($account, (string) $page)),
+            ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/change-set/schedule'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->schedule($request, $account, (string) $page)),
+            ['GET', 'scheduled'] => $read(fn (Account $account): array => (new ScheduleApi($this->site))->list($account)),
+            ['PUT', 'scheduled/{set}'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->move($request, $account, (string) $scheduled)),
+            ['POST', 'scheduled/{set}/draft'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->takeBack($account, (string) $scheduled)),
+            ['POST', 'pages/{page}/change-set/resolve'] => $write(fn (Account $account): array => $this->resolve($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/revert'] => $write(fn (Account $account): array => $this->revert($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/revert/cancel'] => $write(fn (Account $account): array => $this->cancelRevert($request, $account, (string) $page)),
+            ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map(static fn (AccountEntry $entry): array => $entry->toJson(), Accounts::of($this->site)->list())]))),
+            ['POST', 'accounts'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createAccount($request))),
+            ['POST', 'accounts/{account}/disable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->disable($caller, (string) $account))),
+            ['POST', 'accounts/{account}/enable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::entry(Accounts::of($this->site)->enable((string) $account)))),
+            ['POST', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->newLink((string) $account))),
+            ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
+            ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
+            ['PUT', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->switchToken($request, $caller, (string) $account, (string) $token)),
+            ['DELETE', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->revokeToken($caller, (string) $account, (string) $token)),
+            ['GET', 'snapshot-tokens'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['tokens' => SnapshotTokens::of($this->site)->list()]))),
+            ['POST', 'snapshot-tokens'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createSnapshotToken($request))),
+            ['DELETE', 'snapshot-tokens/{token}'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->revokeSnapshotToken((string) $snapshotToken))),
+            ['GET', 'forms'] => $read(fn (): array => (new SubmissionsApi($this->site))->list()),
+            ['GET', 'forms/{form}/export'] => $read(fn (): array => (new SubmissionsApi($this->site))->export((string) $form)),
+            ['PUT', 'forms/{form}/retention'] => $write(function () use ($request, $form): array {
+                $input = self::input($request);
+
+                return $input instanceof \stdClass ? (new SubmissionsApi($this->site))->keepFor((string) $form, $input) : $input;
+            }),
+            ['DELETE', 'forms/{form}/submissions/{submission}'] => $write(fn (): array => (new SubmissionsApi($this->site))->delete((string) $form, (string) $submission)),
+            default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
+        };
+    }
+
+    /**
+     * What the panel warns about the host the Site runs on.
+     *
+     * @return list<array<string, string>>
+     */
+    private function warnings(): array
+    {
+        $schema = $this->site->schema();
+        $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->config()->zone);
+        $overdue = array_map(static fn (array $set): array => [
+            'code' => 'overdue',
+            'message' => "Eine geplante Änderung sollte seit {$set['publishAt']} online sein, lässt sich aber nicht veröffentlichen.",
+            'id' => $set['id'],
+            'publishAt' => $set['publishAt'],
+            'reason' => $set['code'],
+        ], Publish::of($this->site, $schema)->overdue());
+
+        return [...($warning === null ? [] : [$warning]), ...$overdue];
+    }
+
+    /**
+     * Creates an account from `{email, role?}`, an editor's unless the role is `admin`. A new admin
+     * enrolls a second factor at their first login. The answer carries the one-time password link's
+     * token, which the admin hands to its person; it appears nowhere else.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createAccount(Request $request): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$email, $role] = [$input->email ?? null, $input->role ?? 'editor'];
+        if (!is_string($email)) {
+            return self::json(400, ['error' => 'Ein neues Konto braucht email.']);
+        }
+        if ($role !== 'editor' && $role !== 'admin') {
+            return self::json(400, ['error' => 'Ein Konto ist für die Redaktion (editor) oder ein Admin (admin).']);
+        }
+        try {
+            [$entry, $link] = Accounts::of($this->site)->invite($email, $role);
+        } catch (AccountTaken) {
+            return self::json(409, ['error' => 'Für diese E-Mail-Adresse gibt es schon ein Konto.']);
+        } catch (AccountError) {
+            return self::json(400, ['error' => 'Das ist keine E-Mail-Adresse.']);
+        }
+
+        return self::json(201, ['account' => $entry->toJson(), 'link' => $link->toJson()]);
+    }
+
+    /**
+     * Disables the account and ends every session it has, so its next request finds itself logged out.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function disable(Account $caller, string $id): array
+    {
+        if ($caller->id === $id) {
+            return self::json(409, ['error' => 'Dein eigenes Konto kannst du nicht sperren.']);
+        }
+        $entry = Accounts::of($this->site)->disable($id);
+        if ($entry !== null) {
+            Sessions::of($this->site)->endAllOf($id);
+        }
+
+        return self::entry($entry);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function newLink(string $id): array
+    {
+        try {
+            $made = Accounts::of($this->site)->newLink($id);
+        } catch (AccountError) {
+            return self::json(409, ['error' => 'Ein gesperrtes Konto bekommt keinen Link. Schalte es erst wieder frei.']);
+        }
+        if ($made === null) {
+            return self::entry(null);
+        }
+        [$entry, $link] = $made;
+
+        return self::json(200, ['account' => $entry->toJson(), 'link' => $link->toJson()]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private static function entry(?AccountEntry $entry): array
+    {
+        return $entry === null ? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']) : self::json(200, ['account' => $entry->toJson()]);
+    }
+
+    /**
+     * Sets a password from `{token, password}`, where the token comes from a password link, and logs
+     * its person in. The account's other sessions end, as with every password change.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function setPassword(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$token, $password] = [$input->token ?? null, $input->password ?? null];
+        if (!is_string($token) || !is_string($password)) {
+            return self::json(400, ['error' => 'Das Passwort braucht token und password.']);
+        }
+        try {
+            $account = Accounts::of($this->site)->setPassword($token, $password);
+        } catch (LinkInvalid) {
+            return self::json(404, ['error' => 'Dieser Link gilt nicht mehr. Bitte frag nach einem neuen.']);
+        } catch (AccountError) {
+            return self::json(400, ['error' => 'Das Passwort braucht 12 bis 72 Zeichen. Umlaute zählen doppelt.']);
+        }
+        // A password link stands in for the password alone, so the second factor still comes after it.
+        return $this->passwordChanged($account, $request->cookie(self::COOKIE), SecondFactor::of($this->site)->afterPassword($account));
+    }
+
+    /**
+     * Ends everything the old password opened, every session and every OAuth connection's refresh
+     * token, and starts a fresh session for this device in place of $sessionId, at $stage.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function passwordChanged(Account $account, string $sessionId, Stage $stage): array
+    {
+        $sessions = Sessions::of($this->site);
+        $sessions->endAllOf($account->id);
+        $sessions->end($sessionId);
+        Grants::of($this->site)->endAllOf($account->id);
+
+        return $this->started($account, $stage);
+    }
+
+    /**
+     * Mails a reset link for `{email}` when an active or invited account has that address. The answer
+     * is the same whether one does or not, and the mail goes out after it, so the time it takes
+     * tells nothing either.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function requestReset(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $email = $input->email ?? null;
+        if (!is_string($email)) {
+            return self::json(400, ['error' => 'Das Zurücksetzen braucht email.']);
+        }
+        try {
+            Throttle::resets($this->site)->attempt(Accounts::normalize($email), $request->address, function () use ($email): ?\stdClass {
+                $made = Accounts::of($this->site)->resetLink($email);
+                if ($made !== null) {
+                    Mailer::of($this->site)->sendAfterTheAnswer($this->resetMail(...$made));
+                }
+
+                return null;
+            });
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Anfragen. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+
+        return [202, '', ['Cache-Control' => 'no-store']];
+    }
+
+    private function resetMail(Account $account, PasswordLink $link): Message
+    {
+        $config = $this->site->config();
+        // From the config alone, never from the request: a forged Host must not reach the mail.
+        $url = $config->origin() . '/panel/#/neues-passwort/' . $link->token;
+
+        return new Message($account->email, 'Passwort zurücksetzen', <<<TEXT
+            Hallo,
+
+            für dein Konto bei {$config->hosts[0]} wurde ein neues Passwort angefordert. Mit diesem Link legst du es fest:
+
+            $url
+
+            Der Link gilt 30 Minuten und nur einmal. Wenn du kein neues Passwort angefordert hast, kannst du diese E-Mail ignorieren. Dein bisheriges Passwort gilt dann weiter.
+            TEXT);
+    }
+
+    /**
+     * Changes the session's password from `{current, password}`, ends every session of the account,
+     * and starts a fresh one for this device.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function changePassword(Request $request, Account $account, string $sessionId): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$current, $password] = [$input->current ?? null, $input->password ?? null];
+        if (!is_string($current) || !is_string($password)) {
+            return self::json(400, ['error' => 'Das Ändern braucht current und password.']);
+        }
+        $accounts = Accounts::of($this->site);
+        try {
+            // On the login's counters: guessing the current password is guessing a login.
+            $changed = Throttle::of($this->site)->attempt($account->email, $request->address, static fn (): ?Account => $accounts->changePassword($account->id, $current, $password));
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        } catch (AccountError) {
+            return self::json(400, ['error' => 'Das neue Passwort braucht 12 bis 72 Zeichen. Umlaute zählen doppelt.']);
+        }
+        if ($changed === null) {
+            return self::json(403, ['error' => 'Dein bisheriges Passwort stimmt nicht.']);
+        }
+        // The session that changed it had finished its login.
+        return $this->passwordChanged($changed, $sessionId, Stage::Full);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function doctorReport(): array
+    {
+        $report = Doctor::report($this->site);
+
+        return $report === null ? self::json(404, ['error' => 'Der Doctor-Check ist noch nicht gelaufen.']) : self::json(200, $report);
+    }
+
+    /**
+     * @param \Closure(): array{int, string, array<string, string>} $then
+     * @return array{int, string, array<string, string>}
+     */
+    private static function asAdmin(Account $account, \Closure $then): array
+    {
+        return $account->role === 'admin' ? $then() : self::json(403, ['error' => 'Das dürfen nur Admins.']);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function tokens(Account $caller, string $accountId): array
+    {
+        $owner = $this->tokenOwner($caller, $accountId);
+        if (!$owner instanceof AccountEntry) {
+            return $owner;
+        }
+
+        return self::json(200, ['tokens' => $this->describeTokens($owner, AssistantTokens::of($this->site)->ofAccount($accountId))]);
+    }
+
+    /**
+     * @param list<AssistantToken> $tokens of the account $owner
+     * @return list<array<string, mixed>> the tokens as the panel shows them
+     */
+    private function describeTokens(AccountEntry $owner, array $tokens): array
+    {
+        $uses = AssistantTokens::of($this->site);
+        $renewable = Grants::of($this->site)->renewableUntil();
+
+        return array_map(static function (AssistantToken $token) use ($owner, $uses, $renewable): array {
+            // An access token lasts an hour, but the connection as long as its client can renew it.
+            $renews = isset($renewable[$token->id]) ? gmdate('Y-m-d\TH:i:s\Z', $renewable[$token->id]) : null;
+
+            return $token->toJson($uses->lastUsedAt($token), max($token->expiresAt, $renews), $owner->status === 'disabled');
+        }, $tokens);
+    }
+
+    /**
+     * Creates an Assistant token from `{name, publish?}`. One that may publish also takes what
+     * refusePublishing() asks for. The answer is the only place the token ever appears.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createToken(Request $request, Account $caller, string $accountId): array
+    {
+        $owner = $this->tokenOwner($caller, $accountId);
+        if (!$owner instanceof AccountEntry) {
+            return $owner;
+        }
+        if ($owner->status !== 'active') {
+            return self::json(409, ['error' => 'Einen Zugang bekommt nur ein aktives Konto.']);
+        }
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $name = $input->name ?? null;
+        $publish = $input->publish ?? false;
+        if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 80 || !is_bool($publish)) {
+            return self::json(400, ['error' => 'Ein Token braucht einen Namen mit bis zu 80 Zeichen, und publish ist true oder false.']);
+        }
+        $refused = $publish ? $this->refusePublishing($request, $input, $caller, $accountId) : null;
+        if ($refused !== null) {
+            return $refused;
+        }
+        [$secret, $token] = AssistantTokens::of($this->site)->create($owner->account, trim($name), $publish);
+
+        return self::json(201, ['token' => $this->describeTokens($owner, [$token])[0], 'secret' => $secret]);
+    }
+
+    /**
+     * Sets a token's publish switch from `{publish}`. Switching it off takes nothing more; switching
+     * it on also takes what refusePublishing() asks for.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function switchToken(Request $request, Account $caller, string $accountId, string $id): array
+    {
+        $owner = $this->tokenOwner($caller, $accountId);
+        if (!$owner instanceof AccountEntry) {
+            return $owner;
+        }
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $publish = $input->publish ?? null;
+        if (!is_bool($publish)) {
+            return self::json(400, ['error' => 'publish ist true oder false.']);
+        }
+        $refused = $publish ? $this->refusePublishing($request, $input, $caller, $accountId) : null;
+        if ($refused !== null) {
+            return $refused;
+        }
+        $token = AssistantTokens::of($this->site)->setPublish($accountId, $id, $publish);
+
+        return $token === null ? self::json(404, ['error' => 'Diesen Zugang gibt es nicht mehr.']) : self::json(200, ['token' => $this->describeTokens($owner, [$token])[0]]);
+    }
+
+    /**
+     * Whether $caller may let an Assistant publish in the name of the account. Only the account's own
+     * person may, and they prove again who they are, so a session left open is not enough: with
+     * `password`, and `code` when the account has a second factor, or with a passkey's `credential`.
+     *
+     * @return ?array{int, string, array<string, string>} the answer that refuses, or null when they may
+     */
+    private function refusePublishing(Request $request, \stdClass $input, Account $caller, string $accountId): ?array
+    {
+        if ($caller->id !== $accountId) {
+            return self::json(403, ['error' => 'Das Veröffentlichen erlaubt nur die Person, der der Zugang gehört.']);
+        }
+        if (isset($input->credential)) {
+            return Passkeys::of($this->site)->logIn($input->credential)?->id === $caller->id ? null : self::json(403, ['error' => 'Mit diesem Passkey klappt die Bestätigung nicht.']);
+        }
+        $password = is_string($input->password ?? null) ? $input->password : '';
+        $code = is_string($input->code ?? null) ? $input->code : '';
+        $factor = SecondFactor::of($this->site);
+        $accounts = Accounts::of($this->site);
+        try {
+            // On the login's counters: guessing the password here is guessing a login.
+            if (Throttle::of($this->site)->attempt($caller->email, $request->address, static fn (): ?Account => $accounts->logIn($caller->email, $password)) === null) {
+                return self::json(403, ['error' => 'Dein Passwort stimmt nicht.']);
+            }
+            if ($factor->afterPassword($caller) !== Stage::Full && !$factor->code($caller, $code, $request->address)) {
+                return self::json(403, ['error' => self::CODE_FAILED]);
+            }
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+
+        return null;
+    }
+
+    /**
+     * Creates a snapshot token from `{name}`. The answer is the only place the token ever appears.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createSnapshotToken(Request $request): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $name = $input->name ?? null;
+        if (!is_string($name) || trim($name) === '' || mb_strlen($name) > 80) {
+            return self::json(400, ['error' => 'Ein Token braucht einen Namen mit bis zu 80 Zeichen.']);
+        }
+        [$secret, $token] = SnapshotTokens::of($this->site)->create(trim($name));
+
+        return self::json(201, ['token' => $token->toJson(null), 'secret' => $secret]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function revokeSnapshotToken(string $id): array
+    {
+        $token = SnapshotTokens::of($this->site)->revoke($id);
+
+        return $token === null ? self::json(404, ['error' => 'Dieses Token gibt es nicht.']) : self::json(200, ['token' => $token]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function revokeToken(Account $caller, string $accountId, string $id): array
+    {
+        $owner = $this->tokenOwner($caller, $accountId);
+        if (!$owner instanceof AccountEntry) {
+            return $owner;
+        }
+        $token = AssistantTokens::of($this->site)->revoke($accountId, $id);
+
+        return $token === null
+            ? self::json(404, ['error' => 'Dieses Token gibt es nicht.'])
+            : self::json(200, ['token' => $this->describeTokens($owner, [$token])[0]]);
+    }
+
+    /**
+     * The account whose tokens the caller manages: an admin manages everyone's, a disabled account's
+     * too, and anyone else only their own.
+     *
+     * @return AccountEntry|array{int, string, array<string, string>} the account, or the answer that refuses
+     */
+    private function tokenOwner(Account $caller, string $accountId): AccountEntry|array
+    {
+        // Before the lookup, so an editor cannot tell which account IDs exist.
+        if ($caller->role !== 'admin' && $caller->id !== $accountId) {
+            return self::json(403, ['error' => 'Du verwaltest nur deine eigenen Tokens.']);
+        }
+
+        return Accounts::of($this->site)->entryOf($accountId) ?? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);
+    }
+
+    /**
+     * The live Pages in path order, and after them the Pages the editor creates, which are not live
+     * yet. Each carries the editor's draft of it if there is one. The editor's drafts that were
+     * discarded lately come along, so the panel tells them.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function pages(Account $account): array
+    {
+        $sets = $this->editingSets();
+        $sets->discardOld();
+        $drafts = $sets->drafts(self::author($account));
+        $pages = $this->livePages();
+        $schema = $this->site->schema();
+        $summary = static function (string $id, string $path, Page $page) use ($schema): array {
+            $title = $page->field('title');
+
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null, 'sections' => LinkableSections::of($page, $schema)];
+        };
+        // How much there is to translate on each Page, once the editor's draft of it is published.
+        $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
+        $tree = UrlTree::of($this->site);
+        // Where visitors find the Page, by language; empty while they can't.
+        $urls = static fn (string $path, Page $page): array => ['urls' => (object) ($page->status === 'draft' ? [] : $tree->urls($path))];
+        $list = [];
+        foreach ($pages->paths() as $id => $path) {
+            $page = $pages->get($id);
+            $list[] = $summary($id, $path, $page) + $urls($path, $page) + $translations($page, $drafts[$id] ?? null) + $this->draft($sets, $drafts[$id] ?? null);
+        }
+        foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
+            $list[] = $summary($id, $path, $page) + ['urls' => new \stdClass()] + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
+        }
+        $discarded = array_map(fn (ChangeSet $set): array => [
+            'id' => $set->id,
+            'page' => $set->changes[0]->page ?? null,
+            'title' => $sets->titleOf($set),
+            'changes' => count($sets->shown($set)),
+            'updatedAt' => $set->updatedAt(),
+            'discardedAt' => $set->rejectedAt(),
+        ], $sets->discarded(self::author($account)));
+
+        return self::json(200, ['pages' => $list, 'discarded' => $discarded]);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function page(Account $account, string $id): array
+    {
+        $pages = $this->livePages();
+        $sets = $this->editingSets();
+        $sets->discardOld();
+        $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
+        $editing = [
+            'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
+            ...$this->translations($sets, $account, $id),
+            'revert' => $revert === null ? null : $this->revertView($sets, $revert),
+        ];
+        $path = $pages->pathOf($id);
+        if ($path !== null) {
+            return self::json(200, ['path' => $path, 'page' => Json::decode($pages->get($id)->toJson())] + $editing);
+        }
+        $created = $sets->created(self::author($account))[$id] ?? null;
+        if ($created === null) {
+            return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
+        }
+
+        return self::json(200, ['path' => $created[0], 'page' => Json::decode($created[1]->toJson())] + $editing + ['created' => true]);
+    }
+
+    /**
+     * The state of each Translation the Page needs, by language and Field path, once the editor's set
+     * is published: what the panel marks and lists. A media file has none here.
+     *
+     * @return array{translations?: \stdClass}
+     */
+    private function translations(EditingChangeSets $sets, Account $account, string $record): array
+    {
+        $page = Ids::isMedia($record) ? null : $sets->preview(self::author($account), $record);
+
+        return $page === null ? [] : ['translations' => (object) array_map(static fn (array $states): \stdClass => (object) $states, $sets->translationStates($page))];
+    }
+
+    /**
+     * The Page as the editor's editing set would publish it, rendered by the Site's own Renderer, with
+     * each Section tagged by its path. The panel shows it in a frame of its own and never runs its scripts.
+     * `?lang=en` renders it in a language the Site translates into. A value without a Translation shows
+     * the source language there, as on the live Site, even on a Page that has no Translation yet.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function preview(Request $request, Account $account, string $id): array
+    {
+        parse_str($request->query, $query);
+        $lang = $query['lang'] ?? null;
+        if ($lang !== null && !in_array($lang, $this->site->schema()->translationLanguages(), true)) {
+            return self::json(400, ['error' => 'In diese Sprache wird die Website nicht übersetzt.']);
+        }
+        $sets = $this->editingSets();
+        $page = $sets->preview(self::author($account), $id);
+        $changes = $sets->of(self::author($account), $id)->changes ?? [];
+        if ($page === null) {
+            return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
+        }
+        $headers = [
+            'Content-Type' => 'text/html; charset=utf-8',
+            'Cache-Control' => 'no-store',
+            'X-Robots-Tag' => 'noindex',
+            'X-Content-Type-Options' => 'nosniff',
+            'Content-Security-Policy' => "script-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
+        ];
+        try {
+            $library = Publish::of($this->site, $this->site->schema())->media()->library($changes);
+
+            return [200, (new Renderer($this->site, library: $library))->preview($page, $lang), $headers];
+        } catch (\Throwable $e) {
+            // A draft can hold what a template cannot render yet; the panel keeps showing the last preview.
+            return [422, '<!doctype html><meta charset="utf-8"><p>Die Vorschau lässt sich gerade nicht zeigen: ' . htmlspecialchars($e->getMessage()) . '</p>', $headers];
+        }
+    }
+
+    /**
+     * The living preview links to the editor's draft of the Page. None without a draft.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function previewLinks(Account $account, string $page): array
+    {
+        $set = $this->editingSets()->of(self::author($account), $page);
+
+        return self::json(200, ['links' => $set === null ? [] : array_map(static fn (PreviewLink $link): array => $link->toJson(), PreviewLinks::of($this->site)->to($set->id))]);
+    }
+
+    /**
+     * A new preview link to the editor's draft of the Page. The token is in this answer and nowhere else.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function createPreviewLink(Account $account, string $page): array
+    {
+        $set = $this->editingSets()->of(self::author($account), $page);
+        if ($set === null) {
+            return self::json(409, ['error' => 'Hier gibt es noch nichts Unveröffentlichtes zu zeigen.', 'code' => 'noDraft']);
+        }
+        [$token, $link] = PreviewLinks::of($this->site)->create($set, self::author($account));
+
+        return self::json(201, ['link' => $link->toJson() + ['url' => $this->site->config()->origin() . Preview::PREFIX . $token]]);
+    }
+
+    /** @return array{int, string, array<string, string>} the links that remain */
+    private function revokePreviewLink(Account $account, string $page, string $id): array
+    {
+        $set = $this->editingSets()->of(self::author($account), $page);
+        if ($set === null || !PreviewLinks::of($this->site)->revoke($set->id, $id)) {
+            return self::json(404, ['error' => 'Diesen Vorschau-Link gibt es nicht.']);
+        }
+
+        return $this->previewLinks($account, $page);
+    }
+
+    /**
+     * The editor's draft of a Page as the list of Pages shows it: how many changes the editor sees in
+     * it, and how many whole days since it was last saved.
+     *
+     * @return array{draft?: array{changes: int, days: ?int}}
+     */
+    private function draft(EditingChangeSets $sets, ?ChangeSet $set): array
+    {
+        return $set === null ? [] : ['draft' => ['changes' => count($sets->shown($set)), 'days' => EditingChangeSets::days($set->updatedAt())]];
+    }
+
+    /**
+     * Starts the editor's editing Change set that creates a Page from `{template, path, fields}`, with
+     * each Field empty but those `fields` sets. The new Page's ID is the server's.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function create(Request $request, Account $account): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$template, $path, $fields] = [$input->template ?? null, $input->path ?? null, $input->fields ?? new \stdClass()];
+        if (!is_string($template) || !is_string($path) || !$fields instanceof \stdClass) {
+            return self::json(400, ['error' => 'Eine neue Seite braucht template, path und fields.']);
+        }
+        $edits = [];
+        foreach (get_object_vars($fields) as $field => $after) {
+            $edits[] = ['field' => (string) $field, 'lang' => null, 'before' => null, 'after' => $after];
+        }
+        $sets = $this->editingSets();
+        $saved = $sets->create(self::author($account), $template, $path, $edits);
+        if ($saved['result'] !== 'saved' || $saved['changeSet'] === null) {
+            return self::invalid($saved['problems'] ?? []);
+        }
+        $set = $saved['changeSet'];
+
+        return self::json(201, ['id' => $set->changes[0]->page, 'changeSet' => $this->changeSet($sets, $set)]);
+    }
+
+    /**
+     * The library's files, for an image Field to pick from and for the library to list: each with the
+     * Pages that use it, and the editor's draft of it if there is one.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function media(Account $account): array
+    {
+        $library = Library::of($this->site);
+        $uses = $this->uses();
+        $sets = $this->editingSets();
+        $drafts = $sets->drafts(self::author($account));
+        $media = [];
+        foreach ($library->ids() as $id) {
+            $file = $library->get($id);
+            if ($file !== null) {
+                $media[] = $this->mediaEntry($library, $file) + ['uses' => $this->usedOn($uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
+            }
+        }
+
+        return self::json(200, ['media' => $media]);
+    }
+
+    /**
+     * One file as the library edits it: its record, its metadata Fields as the Formular shows them,
+     * the Pages that use it, every version whose bytes are kept, and the editor's editing set for it.
+     * Its alt text is required when a Page shows it where the Schema requires alt text.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function mediaFile(Account $account, string $id): array
+    {
+        $library = Library::of($this->site);
+        $file = $library->get($id);
+        if ($file === null) {
+            return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
+        }
+        $sets = $this->editingSets();
+        $sets->discardOld();
+        $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
+        $requireAlt = array_filter(
+            Publish::of($this->site, $this->site->schema())->problemsOf([new FieldChange($id, 'alt', null, $file->field('alt'), null)]),
+            static fn (array $problem): bool => $problem['code'] === 'altRequired',
+        ) !== [];
+        $fields = array_map(
+            static fn (Field $field): array => $field->toDump() + ($requireAlt && $field->name === 'alt' ? ['required' => true] : []),
+            array_values(MediaFile::fields()),
+        );
+
+        return self::json(200, [
+            'media' => $this->mediaEntry($library, $file),
+            'record' => $file->decoded(),
+            'fields' => $fields,
+            'uses' => $this->usedOn($this->uses()[$id] ?? []),
+            'versions' => $this->versions($library, $file),
+            'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
+            'revert' => $revert === null ? null : $this->revertView($sets, $revert),
+        ]);
+    }
+
+    /**
+     * Where each file is used, brought up to the log's head under the Site lock.
+     *
+     * @return array<string, list<array{page: string, field: string, lang?: string}>>
+     */
+    private function uses(): array
+    {
+        $uses = new Uses($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
+
+        return Publish::of($this->site, $this->site->schema())->hold(static fn (): array => $uses->refresh())['uses'];
+    }
+
+    /**
+     * The Pages a file's uses are on, once each, in path order, as the library lists them.
+     *
+     * @param list<array{page: string, field: string, lang?: string}> $uses
+     * @return list<array{page: string, path: string, title: ?string}>
+     */
+    private function usedOn(array $uses): array
+    {
+        $pages = $this->livePages();
+        $on = array_flip(array_column($uses, 'page'));
+        $list = [];
+        foreach ($pages->paths() as $id => $path) {
+            if (isset($on[$id])) {
+                $title = $pages->get($id)->field('title');
+                $list[] = ['page' => $id, 'path' => $path, 'title' => is_string($title) ? $title : null];
+            }
+        }
+
+        return $list;
+    }
+
+    /**
+     * Every version of the file whose bytes are still kept, newest first: those the log names, and
+     * the current one.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function versions(Library $library, MediaFile $file): array
+    {
+        $log = new ChangeLog("{$this->site->content}/.changes/log", new AtomicFiles("{$this->site->content}/.changes/tmp"));
+        $versions = [];
+        foreach ($log->entries() as [, , $changes]) {
+            foreach ($changes as $change) {
+                foreach ($change->page === $file->id ? [$change->before, $change->after] : [] as $value) {
+                    $named = match ($change->field) {
+                        '$file' => $value,
+                        '$media' => $value instanceof \stdClass ? $value->file ?? null : null,
+                        default => null,
+                    };
+                    try {
+                        $version = $named === null ? null : MediaFile::version($named, "$file->id \$file");
+                    } catch (ContentError) {
+                        continue;
+                    }
+                    if ($version !== null) {
+                        $versions[$version['name']] = $version;
+                    }
+                }
+            }
+        }
+        $versions[$file->file()['name']] = $file->file();
+        $kept = array_filter($versions, static fn (array $version): bool => $library->has($file->id, $version));
+
+        return array_values(array_map(
+            static fn (array $version): array => ['version' => $version] + $library->urls($file->id, $version) + ['current' => $version['name'] === $file->file()['name']],
+            array_reverse($kept),
+        ));
+    }
+
+    /**
+     * Stores the body as a new version of the file, which its editing set then makes current: the
+     * bytes are checked and resized as an upload's, and nothing goes live. A replacement keeps the
+     * file's kind. A PDF's text is read once its bytes are stored.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function newVersion(Request $request, string $id): array
+    {
+        if ($request->file === null) {
+            return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', Request::MAX_FILE_BYTES >> 20), 'code' => 'tooBig']);
+        }
+        $name = self::fileName($request);
+        if ($name === null) {
+            return self::json(400, ['error' => 'Eine Datei braucht ihren Namen in X-Leporello-File-Name.']);
+        }
+        $library = Library::of($this->site);
+        $current = $library->get($id)?->file();
+        if ($current === null) {
+            return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
+        }
+        try {
+            $upload = Upload::check($request->file, $name);
+            $kind = MediaFile::replacementProblem($current, $upload);
+            if ($kind !== null) {
+                return self::json(422, ['error' => $current['type'] === 'application/pdf' ? 'Eine PDF ersetzt du nur durch eine PDF.' : 'Ein Bild ersetzt du nur durch ein Bild.', 'code' => 'kind']);
+            }
+            [$version, $files] = ImagePipeline::files($request->file, $upload, $name);
+        } catch (ImageTooLarge $e) {
+            return self::json(422, ['error' => $e->getMessage(), 'code' => 'imageTooLarge', 'maxMp' => $e->maxMp]);
+        } catch (ContentError $e) {
+            return self::json(422, ['error' => $e->getMessage(), 'code' => 'file']);
+        }
+        $library->store($id, $files);
+        $answer = ['version' => $version] + $library->urls($id, $version);
+
+        return self::json(201, $answer + $this->text($library, $id, $version, $request->file, $answer));
+    }
+
+    /**
+     * Reads a PDF version's text, so search finds what it says. A PDF that runs PHP out of memory
+     * ends the request, so its 201, which says the text was not read, goes out from the shutdown.
+     *
+     * @param array{name: string, type: string, size: int, width?: int, height?: int} $version
+     * @param array<string, mixed> $answer what the request answers besides
+     * @return array{text?: bool} whether the text was read, for a PDF
+     */
+    private function text(Library $library, string $id, array $version, string $bytes, array $answer): array
+    {
+        if ($version['type'] !== 'application/pdf') {
+            return [];
+        }
+        [, $body, $headers] = self::json(201, $answer + ['text' => false]);
+
+        return ['text' => PdfText::store($library, $id, $version, $bytes, static function () use ($body, $headers): void {
+            if (!headers_sent()) {
+                // PHP's fatal error set a 500 status line, which only another status line replaces.
+                header('HTTP/1.1 201 Created');
+                foreach ($headers as $header => $value) {
+                    header("$header: $value");
+                }
+            }
+            echo $body;
+        })];
+    }
+
+    /** The client's file name from X-Leporello-File-Name, or null when it is none a file can have. */
+    private static function fileName(Request $request): ?string
+    {
+        $name = rawurldecode($request->header('X-Leporello-File-Name'));
+
+        return preg_match('~\A[^/\\\\\x00-\x1F\x7F]{1,255}\z~u', $name) === 1 ? $name : null;
+    }
+
+    /**
+     * Adds the body to the library as the file `X-Leporello-File-Name` names, live at once, as
+     * `media:import` does. The panel has shrunk a photo before it sent it. The file's title is its
+     * name without the extension, so the person recognises it in the library.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function upload(Request $request, Account $account): array
+    {
+        if ($request->file === null) {
+            return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', Request::MAX_FILE_BYTES >> 20), 'code' => 'tooBig']);
+        }
+        $name = self::fileName($request);
+        if ($name === null) {
+            return self::json(400, ['error' => 'Eine Datei braucht ihren Namen in X-Leporello-File-Name.']);
+        }
+        $title = trim(pathinfo($name, PATHINFO_FILENAME));
+        try {
+            [$id, $version, $answer] = Import::file($this->site, $request->file, $name, self::author($account), $title === '' ? null : $title);
+        } catch (ImageTooLarge $e) {
+            return self::json(422, ['error' => $e->getMessage(), 'code' => 'imageTooLarge', 'maxMp' => $e->maxMp]);
+        } catch (ContentError $e) {
+            return self::json(422, ['error' => $e->getMessage(), 'code' => 'file']);
+        }
+        if ($answer['result'] !== 'live') {
+            return self::published($answer);
+        }
+        $library = Library::of($this->site);
+        $file = $library->get($id) ?? throw new \LogicException("The upload $id went live without its record.");
+        $entry = ['media' => $this->mediaEntry($library, $file)];
+        $text = $this->text($library, $id, $version, $request->file, $entry);
+        if ($text['text'] ?? false) {
+            // The search index takes in the text the Publish before it could not see yet.
+            Publish::of($this->site, $this->site->schema())->hold(static fn () => null);
+        }
+
+        return self::json(201, $entry + $text);
+    }
+
+    /**
+     * A file as the panel lists it. The thumbnail is the narrowest width written beside an image.
+     *
+     * @return array{id: string, type: string, url: ?string, thumbnail: ?string, title: mixed, alt: mixed, record: \stdClass}
+     */
+    private function mediaEntry(Library $library, MediaFile $file): array
+    {
+        $url = $library->url($file->id);
+        $picture = $library->picture($file->id, $this->site->schema()->sourceLanguage());
+
+        return [
+            'id' => $file->id,
+            'type' => $file->file()['type'],
+            'url' => $url,
+            'thumbnail' => $picture === null ? null : $picture->fallback[0][0] ?? $url,
+            'title' => $file->field('title'),
+            'alt' => $file->field('alt'),
+            // What deleting it with the Page that uses it replaces.
+            'record' => $file->decoded(),
+        ];
+    }
+
+    /**
+     * 422 with every problem. Those whose `code` the server words for the person carry a German
+     * message; any other keeps its English one, and the panel words it by its code.
+     *
+     * @param list<array{page?: string, field?: string, lang?: string, code: string, message: string, uses?: list<array<string, string>>}> $problems
+     * @return array{int, string, array<string, string>}
+     */
+    public static function invalid(array $problems): array
+    {
+        $worded = array_map(static function (array $problem): array {
+            $german = self::GERMAN[$problem['code']] ?? null;
+
+            // A problem on a media file names it, and one on a file still in use names where.
+            $kept = array_intersect_key($problem, ['field' => true, 'lang' => true, 'uses' => true]) + (Ids::isMedia($problem['page'] ?? '') ? ['page' => $problem['page'] ?? ''] : []);
+
+            return $german === null ? $problem : $kept + ['code' => $problem['code'], 'message' => $german];
+        }, $problems);
+
+        return self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'code' => 'invalid', 'problems' => $worded]);
+    }
+
+    /**
+     * The editor's editing Change set for the Page alone, so the panel re-checks which of its Fields
+     * moved on the live Site without loading the Page again.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function editingSet(Account $account, string $page): array
+    {
+        $sets = $this->editingSets();
+
+        return self::json(200, ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))] + $this->translations($sets, $account, $page));
+    }
+
+    /**
+     * Saves the editor's editing Change set for the Page from `{changeSet, rev, changes: [{field, lang?,
+     * before, after}]}`, which lists every Field change the editor holds, each with the live value they
+     * saw when they made it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function autosave(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $seen = self::seen($input);
+        if ($seen === null) {
+            return self::json(400, ['error' => 'Das Speichern braucht changeSet, rev und changes. Lade das Panel neu.']);
+        }
+        $edits = self::edits($input->changes ?? null, 'changes');
+        $inFlight = property_exists($input, 'inFlight') ? self::edits($input->inFlight, 'inFlight') : null;
+        if (is_string($edits) || is_string($inFlight)) {
+            return self::json(400, ['error' => is_string($edits) ? $edits : $inFlight]);
+        }
+        $sets = $this->editingSets();
+        if (Ids::isMedia($page) ? !Library::of($this->site)->holds($page) : $this->livePages()->pathOf($page) === null && !isset($sets->created(self::author($account))[$page])) {
+            return self::json(404, ['error' => Ids::isMedia($page) ? 'Diese Datei gibt es nicht.' : 'Diese Seite gibt es nicht.']);
+        }
+        $saved = $sets->save(self::author($account), $page, $seen[0], $seen[1], $edits, $inFlight);
+
+        return match ($saved['result']) {
+            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])] + $this->translations($sets, $account, $page)),
+            // The tab reloads from what the other tab saved.
+            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $saved['changeSet'])]),
+            'invalid' => self::invalid($saved['problems']),
+        };
+    }
+
+    /**
+     * The editing set a request builds on, as the editor's tab last saw it: its ID in `changeSet` and
+     * its `rev`. Without one, `changeSet` is null or left out and `rev` is 0.
+     *
+     * @return ?array{?string, int} null when the request does not say
+     */
+    public static function seen(\stdClass $input): ?array
+    {
+        [$id, $rev] = [$input->changeSet ?? null, $input->rev ?? null];
+        if (!is_int($rev) || $rev < 0 || !($id === null ? $rev === 0 : is_string($id) && Ids::isChangeSet($id))) {
+            return null;
+        }
+
+        return [$id, $rev];
+    }
+
+    /**
+     * Field changes from a request: a list of `{page?, field, lang?, before, after}`, where `page` names a
+     * media file the set changes besides its own record.
+     *
+     * @return list<array{page: ?string, field: string, lang: ?string, before: mixed, after: mixed}>|string the edits, or why they are refused
+     */
+    private static function edits(mixed $changes, string $key): array|string
+    {
+        if (!is_array($changes)) {
+            return "Das Speichern braucht rev und $key.";
+        }
+        $edits = [];
+        foreach (array_values($changes) as $i => $change) {
+            $lang = $change instanceof \stdClass ? $change->lang ?? null : null;
+            $page = $change instanceof \stdClass ? $change->page ?? null : null;
+            if (!$change instanceof \stdClass || !is_string($change->field ?? null) || !property_exists($change, 'before') || !property_exists($change, 'after') || !($lang === null || is_string($lang)) || !($page === null || is_string($page))) {
+                // A panel from before an update sends no `before`. Its edits stay in the browser and come back with the reload.
+                return "{$key}[$i] braucht field, before und after, und lang und page sind Texte. Lade das Panel neu.";
+            }
+            $edits[] = ['page' => $page, 'field' => $change->field, 'lang' => $lang, 'before' => $change->before, 'after' => $change->after];
+        }
+
+        return $edits;
+    }
+
+    /**
+     * Publishes the editor's editing Change set for the Page, through the same Publish as the CLI.
+     * `{changeSet, rev}` names the autosave the editor saw, so another tab's is not published unseen.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function publish(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $seen = self::seen($input);
+        if ($seen === null) {
+            return self::json(400, ['error' => 'Das Veröffentlichen braucht changeSet und rev. Lade das Panel neu.']);
+        }
+        $sets = $this->editingSets();
+        $set = $sets->of(self::author($account), $page);
+        if ($set === null) {
+            return self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']);
+        }
+        $stale = fn (): array => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]);
+        if ($set->id !== $seen[0]) {
+            return $stale();
+        }
+        // A conflicted set never goes live. The editor's next autosave resolves it and makes it editing again.
+        if ($set->status === 'conflicted') {
+            return self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted', 'result' => 'conflicted', 'changeSet' => $this->changeSet($sets, $set)]);
+        }
+
+        $answer = Publish::of($this->site, $this->site->schema())($set->id, $seen[1]);
+
+        return match ($answer['result']) {
+            'stale' => $stale(),
+            'conflicted' => self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted'] + $answer + ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
+            default => self::published($answer),
+        };
+    }
+
+    /**
+     * Resolves each Field of the editor's editing set that moved on the live Site, from
+     * `{changeSet, rev, resolutions: [{field, lang?, keep: "theirs"|"mine", now}]}`.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function resolve(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $seen = self::seen($input);
+        $resolutions = self::resolutions($input->resolutions ?? null);
+        if ($seen === null || is_string($resolutions)) {
+            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht changeSet, rev und resolutions. Lade das Panel neu.']);
+        }
+        $sets = $this->editingSets();
+        $resolved = $sets->resolve(self::author($account), $page, $seen[0], $seen[1], $resolutions);
+        $changeSet = ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])];
+
+        return match ($resolved['result']) {
+            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page)),
+            'movedAgain' => self::json(409, ['error' => self::MOVED_AGAIN, 'code' => 'conflicted'] + $changeSet),
+            'stale' => self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale'] + $changeSet),
+        };
+    }
+
+    /**
+     * "Rückgängig": reverts the Change set `{id}` from the log by a new one, published at once. When a
+     * colleague changed one of its Fields since, nothing is overwritten: the answer is 409 with the
+     * conflicts, and the editor sends `{id, resolutions}` to resolve each Field and publish it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function revert(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $id = $input->id ?? null;
+        $resolutions = property_exists($input, 'resolutions') ? self::resolutions($input->resolutions) : null;
+        if (!is_string($id) || !Ids::isChangeSet($id) || is_string($resolutions)) {
+            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Rückgängig braucht die ID einer Änderung.']);
+        }
+        $sets = $this->editingSets();
+        $reverts = $this->reverts($sets);
+        $answer = $reverts->revert(self::author($account), $page, $id, $resolutions);
+
+        return match ($answer['result']) {
+            'conflicted' => self::json(409, [
+                'error' => 'Jemand hat dieselben Felder inzwischen geändert. Entscheide bei jedem, welche Fassung gilt.',
+                'code' => 'conflicted',
+                'revert' => $this->revertView($sets, $reverts->pending(self::author($account), $id) ?? throw new \LogicException('A conflicted revert stays pending.')),
+            ]),
+            'unknown' => self::json(404, ['error' => 'Diese Änderung ist nicht veröffentlicht.', 'code' => 'unknown']),
+            'cannot' => self::json(422, ['error' => 'Diese Änderung lässt sich hier nicht rückgängig machen.', 'code' => 'cannot']),
+            'alreadyReverted' => self::json(409, ['error' => 'Diese Änderung wurde schon rückgängig gemacht.', 'code' => 'alreadyReverted'] + $answer),
+            'nothing' => self::json(200, $answer),
+            default => self::published($answer),
+        };
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function cancelRevert(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $id = $input->id ?? null;
+        if (!is_string($id) || !Ids::isChangeSet($id)) {
+            return self::json(400, ['error' => 'Abbrechen braucht die ID einer Änderung.']);
+        }
+
+        return $this->reverts($this->editingSets())->cancel(self::author($account), $id)
+            ? self::json(200, ['result' => 'cancelled', 'id' => $id])
+            : self::json(404, ['error' => 'Hier wartet nichts darauf, rückgängig gemacht zu werden.', 'code' => 'unknown']);
+    }
+
+    /**
+     * What a Publish answered, as the API answers it. Each refusal names a `code` the panel knows.
+     *
+     * @param array{result: string, problems?: list<array{field?: string, lang?: string, code: string, message: string}>} $answer
+     * @return array{int, string, array<string, string>}
+     */
+    public static function published(array $answer): array
+    {
+        return match ($answer['result']) {
+            'live', 'already' => self::json(200, $answer),
+            'invalid' => self::invalid($answer['problems'] ?? []),
+            'format-mismatch' => self::json(409, ['error' => 'Leporello wurde inzwischen aktualisiert. Bitte lade die Seite neu.', 'code' => 'formatMismatch'] + $answer),
+            'missing' => self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.', 'code' => 'missing']),
+            default => throw new \LogicException("Publish answered {$answer['result']}, which the caller handles."),
+        };
+    }
+
+    /**
+     * How the editor resolves each Field that conflicts: a list of `{page?, field, lang?, keep, now}`,
+     * where `now` is the live value they were shown.
+     *
+     * @return list<array{page: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}>|string the resolutions, or why they are refused
+     */
+    public static function resolutions(mixed $resolutions): array|string
+    {
+        if (!is_array($resolutions)) {
+            return 'resolutions ist eine Liste.';
+        }
+        $list = [];
+        foreach (array_values($resolutions) as $i => $resolution) {
+            $lang = $resolution instanceof \stdClass ? $resolution->lang ?? null : null;
+            $keep = $resolution instanceof \stdClass ? $resolution->keep ?? null : null;
+            $page = $resolution instanceof \stdClass ? $resolution->page ?? null : null;
+            if (!$resolution instanceof \stdClass || !is_string($resolution->field ?? null) || !($lang === null || is_string($lang)) || !($page === null || is_string($page)) || ($keep !== 'theirs' && $keep !== 'mine') || !property_exists($resolution, 'now')) {
+                return "resolutions[$i] braucht field, keep (theirs oder mine) und now, und lang und page sind Texte. Lade das Panel neu.";
+            }
+            $list[] = ['page' => $page, 'field' => $resolution->field, 'lang' => $lang, 'keep' => $keep, 'now' => $resolution->now];
+        }
+
+        return $list;
+    }
+
+    /**
+     * What the panel sees of a revert that conflicted: what it puts back, and the Fields a colleague
+     * changed since, with their live value.
+     *
+     * @return array<string, mixed>
+     */
+    private function revertView(EditingChangeSets $sets, ChangeSet $revert): array
+    {
+        return [
+            'id' => $revert->id,
+            'reverts' => $revert->reverts(),
+            'changes' => self::shownChanges($revert->changes, $revert->changes),
+            'conflicts' => $sets->moved($revert),
+        ];
+    }
+
+    /**
+     * What the panel sees of an editing Change set: its changes, and which of their Fields moved on
+     * the live Site since their `before`, with the head seq to compare with the set's `baseSeq`.
+     *
+     * @return ?array<string, mixed>
+     */
+    private function changeSet(EditingChangeSets $sets, ?ChangeSet $set): ?array
+    {
+        if ($set === null) {
+            return null;
+        }
+
+        return [
+            'id' => $set->id,
+            'status' => $set->status,
+            'rev' => $set->rev,
+            'baseSeq' => $set->baseSeq,
+            'head' => $sets->head(),
+            'days' => EditingChangeSets::days($set->updatedAt()),
+            'changes' => self::shownChanges($sets->shown($set), $set->changes),
+            'moved' => $sets->moved($set),
+        ];
+    }
+
+    /**
+     * Changes as the panel sees them: a change on the set's own record without `page`, and one on a
+     * media file the set changes besides with it.
+     *
+     * @param list<FieldChange> $shown
+     * @param list<FieldChange> $changes the set's changes, whose first names its record
+     * @return list<array<string, mixed>>
+     */
+    private static function shownChanges(array $shown, array $changes): array
+    {
+        $record = $changes[0]->page ?? null;
+
+        return array_map(static fn (FieldChange $change): array => $change->page === $record ? array_diff_key($change->toJson(), ['page' => true]) : $change->toJson(), $shown);
+    }
+
+    private function reverts(EditingChangeSets $sets): Reverts
+    {
+        $schema = $this->site->schema();
+
+        return new Reverts($this->site->content, $schema, Publish::of($this->site, $schema), $sets);
+    }
+
+    private function editingSets(): EditingChangeSets
+    {
+        $schema = $this->site->schema();
+
+        return new EditingChangeSets($this->site->content, $schema, Publish::of($this->site, $schema));
+    }
+
+    private function livePages(): Pages
+    {
+        return new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
+    }
+
+    /**
+     * The request's JSON body, with objects as stdClass like every value in Content, or the answer that refuses it.
+     *
+     * @return \stdClass|array{int, string, array<string, string>}
+     */
+    public static function input(Request $request): \stdClass|array
+    {
+        if ($request->body === null) {
+            return self::json(413, ['error' => 'Die Anfrage ist zu groß.']);
+        }
+        try {
+            $input = Json::decode($request->body);
+        } catch (\JsonException) {
+            return self::json(400, ['error' => 'Die Anfrage ist kein gültiges JSON.']);
+        }
+
+        return $input instanceof \stdClass ? $input : self::json(400, ['error' => 'Die Anfrage muss ein JSON-Objekt sein.']);
+    }
+
+    /** Who a Change set names as its author: the account by its ID, which never changes, unlike an address. */
+    public static function author(Account $account): string
+    {
+        return "user:$account->id";
+    }
+
+    /**
+     * CORS headers for the panel's own origin, an allowed host over HTTPS, and for no other.
+     *
+     * @return array<string, string>
+     */
+    private function cors(Request $request): array
+    {
+        $origin = $request->header('Origin');
+        $own = array_map(static fn (string $host): string => "https://$host", $this->site->config()->hosts);
+        if (!in_array($origin, $own, true)) {
+            return [];
+        }
+
+        return [
+            'Access-Control-Allow-Origin' => $origin,
+            'Access-Control-Allow-Credentials' => 'true',
+            'Access-Control-Allow-Methods' => 'GET, POST, PUT, DELETE',
+            'Access-Control-Allow-Headers' => 'Content-Type, X-Leporello-Csrf',
+            'Vary' => 'Origin',
+        ];
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function logIn(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        [$email, $password] = [$input->email ?? null, $input->password ?? null];
+        if (!is_string($email) || !is_string($password)) {
+            return self::json(400, ['error' => 'Die Anmeldung braucht email und password.']);
+        }
+
+        $accounts = Accounts::of($this->site);
+        try {
+            $account = Throttle::of($this->site)->attempt(
+                Accounts::normalize($email),
+                $request->address,
+                static fn (): ?Account => $accounts->logIn($email, $password),
+            );
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+        if ($account === null) {
+            return self::json(401, ['error' => self::LOGIN_FAILED]);
+        }
+        // The ID changes on every login, so a session ID planted before it is worth nothing after.
+        Sessions::of($this->site)->end($request->cookie(self::COOKIE));
+
+        return $this->started($account, SecondFactor::of($this->site)->afterPassword($account));
+    }
+
+    /**
+     * Finishes the login of a session at the second factor with `{code}`, the account's TOTP code.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function logInWithCode(Request $request, Account $account, string $sessionId): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $code = is_string($input->code ?? null) ? $input->code : '';
+        try {
+            $right = SecondFactor::of($this->site)->code($account, $code, $request->address);
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+        if (!$right) {
+            return self::json(401, ['error' => self::CODE_FAILED]);
+        }
+
+        return $this->finished($account, $sessionId);
+    }
+
+    /**
+     * Logs in with `{credential}`, a passkey's answer to the login options. A passkey verifies its
+     * person on the device, so it needs no password and no further factor.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function logInWithPasskey(Request $request): array
+    {
+        $input = self::loginInput($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $account = Passkeys::of($this->site)->logIn($input->credential ?? null);
+        if ($account === null) {
+            return self::json(401, ['error' => self::PASSKEY_FAILED]);
+        }
+
+        return $this->finished($account, $request->cookie(self::COOKIE));
+    }
+
+    /**
+     * Options for a passkey ceremony, for `navigator.credentials` after `PublicKeyCredential.parse…FromJSON`.
+     *
+     * @param ?array<string, mixed> $options
+     * @return array{int, string, array<string, string>}
+     */
+    private static function passkeyOptions(?array $options): array
+    {
+        return $options === null
+            ? self::json(429, ['error' => 'Gerade melden sich zu viele an. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => '300'])
+            : self::json(200, ['publicKey' => $options]);
+    }
+
+    /** @return array{int, string, array<string, string>} the account's second factors, never the TOTP secret */
+    private function security(Account $account): array
+    {
+        return self::json(200, Accounts::of($this->site)->secondFactors($account->id)->toJson());
+    }
+
+    /**
+     * Starts enrolling TOTP. This answer is the only one that ever carries the secret: the panel shows
+     * it once, as a QR code and as text, and a code from it confirms it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function startTotp(Account $account): array
+    {
+        try {
+            $secret = Accounts::of($this->site)->startTotp($account->id);
+        } catch (AccountError) {
+            return self::json(409, ['error' => 'Du hast schon eine Authenticator-App eingerichtet. Entferne sie, um eine neue einzurichten.']);
+        }
+        if ($secret === null) {
+            return self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);
+        }
+
+        return self::json(201, ['secret' => $secret, 'uri' => Totp::uri($secret, $this->site->config()->hosts[0], $account->email)]);
+    }
+
+    /**
+     * Confirms the TOTP secret being enrolled with `{code}`. An admin who was enrolling has finished
+     * the login with it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function confirmTotp(Request $request, Account $account, Session $session, string $sessionId): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $code = is_string($input->code ?? null) ? $input->code : '';
+        try {
+            $right = SecondFactor::of($this->site)->code($account, $code, $request->address, confirm: true);
+        } catch (TooManyFailures $e) {
+            return self::json(429, ['error' => 'Zu viele Fehlversuche. Versuch es in ein paar Minuten noch einmal.'], ['Retry-After' => (string) $e->retryAfterSeconds]);
+        }
+        if (!$right) {
+            return self::json(400, ['error' => self::CODE_FAILED]);
+        }
+
+        return $session->stage === Stage::Full ? self::json(200, $this->describe($account, $session)) : $this->finished($account, $sessionId);
+    }
+
+    /**
+     * Registers a passkey from `{credential}`, the answer to the registration options. An admin who was
+     * enrolling has finished the login with it.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function addPasskey(Request $request, Account $account, Session $session, string $sessionId): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        if (Passkeys::of($this->site)->register($account, $input->credential ?? null) === null) {
+            return self::json(400, ['error' => 'Der Passkey ließ sich nicht hinzufügen. Versuch es bitte noch einmal.']);
+        }
+
+        return $session->stage === Stage::Full ? self::json(200, $this->describe($account, $session)) : $this->finished($account, $sessionId);
+    }
+
+    /**
+     * @param \Closure(Accounts): bool $remove whether there was something to remove
+     * @return array{int, string, array<string, string>}
+     */
+    private function removeFactor(Account $account, \Closure $remove): array
+    {
+        $accounts = Accounts::of($this->site);
+        try {
+            if (!$remove($accounts)) {
+                return self::json(404, ['error' => 'Das gibt es bei deinem Konto nicht.']);
+            }
+        } catch (AccountError) {
+            return self::json(409, ['error' => 'Als Admin brauchst du einen zweiten Faktor. Richte erst einen anderen ein.']);
+        }
+
+        return self::json(200, $accounts->secondFactors($account->id)->toJson());
+    }
+
+    /**
+     * The login is done: a full session replaces the one that got here, so the ID changes once more.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function finished(Account $account, string $sessionId): array
+    {
+        Sessions::of($this->site)->end($sessionId);
+
+        return $this->started($account, Stage::Full);
+    }
+
+    /** @return array{int, string, array<string, string>} a new session at $stage, described, with its cookie */
+    private function started(Account $account, Stage $stage): array
+    {
+        [$id, $session] = Sessions::of($this->site)->start($account, $stage);
+
+        return self::json(200, $this->describe($account, $session), ['Set-Cookie' => self::cookie($id, $stage->lifetimeSeconds())]);
+    }
+
+    /**
+     * The JSON object a request without a session sends, such as a login, or the answer that refuses it.
+     *
+     * @return \stdClass|array{int, string, array<string, string>}
+     */
+    private static function loginInput(Request $request): \stdClass|array
+    {
+        // A form or a no-CORS fetch from another site cannot send this type, so no one logs a visitor in unasked.
+        if (preg_match('~\Aapplication/json\s*(?:;|\z)~i', $request->header('Content-Type')) !== 1) {
+            return self::json(415, ['error' => 'Die Anmeldung erwartet JSON.']);
+        }
+
+        return self::input($request);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function logOut(Account $account, Session $session, string $id): array
+    {
+        Sessions::of($this->site)->end($id);
+
+        return [204, '', ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store', 'Set-Cookie' => self::cookie('', 0)]];
+    }
+
+    /**
+     * The Kit preview at `/panel/kit/`, for people who are logged in. It shows sample Content, so it
+     * stays out of search engines and every cache.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function kit(Request $request): array
+    {
+        $private = ['X-Robots-Tag' => 'noindex', 'Cache-Control' => 'private, no-store'];
+        $session = $this->session($request);
+        if ($session === null || $session[1]->stage !== Stage::Full) {
+            return [401, "<!doctype html>\n<html lang=\"de\">\n<meta charset=\"utf-8\">\n<meta name=\"robots\" content=\"noindex\">\n<title>Bitte melde dich an</title>\n<h1>Bitte melde dich an</h1>\n<p>Das Kit siehst du, wenn du im Panel angemeldet bist. <a href=\"/panel/\">Zum Panel</a></p>\n</html>\n", $private];
+        }
+
+        return [200, (new Kit($this->site))->html(), $private];
+    }
+
+    /**
+     * A Site's editor module for a custom Field type, for people who are logged in. The panel loads
+     * it as a script, which sends the session cookie like any other same-origin request.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function editorModule(Request $request): array
+    {
+        $session = $this->session($request);
+        if ($session === null || $session[1]->stage !== Stage::Full) {
+            return [401, '', ['Cache-Control' => 'no-store']];
+        }
+
+        return EditorModules::of($this->site)->answer($request->path);
+    }
+
+    /**
+     * Runs $then for the request's session, after checking the CSRF token when $write. This is the
+     * second-factor gate: a session whose login is not done reaches only the routes that name its
+     * stage, and every other route answers 403 with the stage as `code`.
+     *
+     * @param \Closure(Account, Session, string): array{int, string, array<string, string>} $then
+     * @param list<Stage> $stages
+     * @return array{int, string, array<string, string>}
+     */
+    private function withSession(Request $request, bool $write, \Closure $then, array $stages = [Stage::Full]): array
+    {
+        $found = $this->session($request);
+        if ($found === null) {
+            return self::json(401, ['error' => 'Du bist nicht angemeldet.']);
+        }
+        [$account, $session, $id] = $found;
+        if ($write && !$session->allowsWrite($request->header('X-Leporello-Csrf'))) {
+            return self::json(403, ['error' => 'Das CSRF-Token fehlt oder stimmt nicht.']);
+        }
+        if (!in_array($session->stage, $stages, true)) {
+            return self::json(403, ['error' => $session->stage === Stage::Enrol
+                ? 'Als Admin brauchst du einen zweiten Faktor. Richte ihn bitte zuerst ein.'
+                : 'Bestätige die Anmeldung erst mit deinem zweiten Faktor.', 'code' => $session->stage->value]);
+        }
+
+        return $then($account, $session, $id);
+    }
+
+    /** @return array{Account, Session, string}|null the account and session of the request's cookie, and the session's ID */
+    private function session(Request $request): ?array
+    {
+        $id = $request->cookie(self::COOKIE);
+        $session = Sessions::of($this->site)->find($id);
+        $account = $session === null ? null : Accounts::of($this->site)->find($session->accountId);
+
+        return $session === null || $account === null ? null : [$account, $session, $id];
+    }
+
+    /**
+     * The session as the panel sees it. One at the second factor also says how the account can give it.
+     *
+     * @return array<string, mixed>
+     */
+    private function describe(Account $account, Session $session): array
+    {
+        // The panel keeps unsaved edits through a session that ran out, and drops them when one was ended.
+        return [
+            'account' => $account->toJson(),
+            'csrf' => $session->csrf,
+            'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $session->expiresAt),
+            'stage' => $session->stage->value,
+            ...($session->stage === Stage::SecondFactor ? ['methods' => SecondFactor::of($this->site)->methods($account)] : []),
+        ];
+    }
+
+    private static function cookie(string $id, int $maxAge): string
+    {
+        // Only the panel gets the cookie, so visitors' pages stay cookie-free and cacheable.
+        return self::COOKIE . "=$id; Path=/panel/; Max-Age=$maxAge; Secure; HttpOnly; SameSite=Lax";
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @param array<string, string> $headers
+     * @return array{int, string, array<string, string>}
+     */
+    public static function json(int $status, array $body, array $headers = []): array
+    {
+        return [$status, json_encode($body, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR), [
+            'Content-Type' => 'application/json; charset=utf-8',
+            'Cache-Control' => 'no-store',
+            ...$headers,
+        ]];
+    }
+}

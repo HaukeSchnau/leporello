@@ -1,0 +1,159 @@
+/* Kontakt. Variants: spalten, schlicht. */
+.kontakt {
+	container-type: inline-size;
+}
+
+.kontakt .kontakt-inner {
+	display: grid;
+	gap: var(--space-5);
+	max-width: var(--content-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter);
+}
+
+.kontakt .kontakt-titel {
+	font-size: var(--text-h2);
+}
+
+.kontakt .kontakt-daten {
+	display: grid;
+	gap: var(--space-4);
+}
+
+.kontakt address {
+	font-style: normal;
+	white-space: pre-line;
+}
+
+.kontakt .kontakt-wege {
+	display: grid;
+	gap: var(--space-2);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.kontakt .kontakt-wege a {
+	font-weight: 600;
+	overflow-wrap: anywhere;
+	text-decoration-color: var(--accent);
+}
+
+.kontakt .kontakt-hinweis {
+	color: var(--muted);
+}
+
+/* The form Leporello renders: .formular, one .formular-feld per Field, the trap kept out of sight */
+.kontakt .kontakt-formular {
+	display: grid;
+	gap: var(--space-4);
+	max-width: var(--text-max);
+}
+
+.kontakt .kontakt-formular h3 {
+	font-size: var(--text-lg);
+}
+
+.kontakt .formular {
+	display: grid;
+	gap: var(--space-4);
+}
+
+.kontakt .formular fieldset {
+	display: grid;
+	gap: var(--space-4);
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.kontakt .formular-feld {
+	display: grid;
+	gap: var(--space-2);
+}
+
+.kontakt .formular-feld label {
+	font-weight: 600;
+}
+
+.kontakt .formular :is(input, textarea, select) {
+	width: 100%;
+	padding: 0.65em 0.8em;
+	border: 1px solid var(--line);
+	border-radius: calc(var(--radius) / 2);
+	background: var(--bg);
+	color: var(--fg);
+	font: inherit;
+}
+
+.kontakt .formular textarea {
+	resize: vertical;
+}
+
+.kontakt .formular [aria-invalid="true"] {
+	border-color: var(--accent);
+}
+
+.kontakt :is(.formular-hilfe, .formular-hinweis) {
+	color: var(--muted);
+	font-size: var(--text-sm);
+}
+
+.kontakt .formular-fehler {
+	color: var(--accent);
+	font-size: var(--text-sm);
+	font-weight: 600;
+}
+
+.kontakt .formular-gesendet {
+	padding: var(--space-4);
+	border-radius: var(--radius);
+	border: 1px solid var(--line);
+	font-weight: 600;
+}
+
+.kontakt .formular button {
+	justify-self: start;
+	padding: 0.7em 1.4em;
+	border: 0;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+
+.kontakt .formular button:focus-visible {
+	outline: 3px solid var(--fg);
+}
+
+/* spalten: the heading on the left, the details on the right once there is room */
+@container (min-width: 44rem) {
+	.kontakt[data-variant="spalten"] .kontakt-inner {
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+		column-gap: var(--space-7);
+	}
+
+	.kontakt[data-variant="spalten"] .kontakt-daten {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+
+	.kontakt[data-variant="spalten"] .kontakt-hinweis {
+		grid-column: 1 / -1;
+	}
+
+	.kontakt[data-variant="spalten"] .kontakt-formular {
+		grid-column: 2;
+	}
+}
+
+/* schlicht: everything centred in the text column, the form's inputs left-aligned in it */
+.kontakt[data-variant="schlicht"] .kontakt-inner {
+	max-width: var(--text-max);
+	text-align: center;
+}
+
+.kontakt[data-variant="schlicht"] .formular {
+	text-align: start;
+}

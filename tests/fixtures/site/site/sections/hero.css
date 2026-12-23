@@ -1,0 +1,20 @@
+/* Titelbild. Variants: geteilt, schlicht. */
+.hero {
+	container-type: inline-size;
+	padding: var(--space-section) 1rem;
+}
+
+.hero h2 {
+	color: var(--accent);
+}
+
+@container (min-width: 44rem) {
+	.hero[data-variant="geteilt"] {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+	}
+}
+
+.hero[data-variant="schlicht"] {
+	text-align: center;
+}

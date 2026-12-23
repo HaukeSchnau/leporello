@@ -1,0 +1,95 @@
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
+
+// The panel routes by the URL's hash, so a reload reopens the same screen and the Site serves one
+// index.html. A password link's token sits in the hash too, which the browser never sends to the server.
+// The reset mail's link comes from the Site's config (src/Http/PanelApi.php), so its path stays in step with `reset`.
+
+export type Route =
+  | { readonly kind: "home" }
+  | { readonly kind: "page"; readonly id: string }
+  | { readonly kind: "library" }
+  | { readonly kind: "media"; readonly id: string }
+  | { readonly kind: "new" }
+  | { readonly kind: "proposal"; readonly id: string }
+  | { readonly kind: "accounts" }
+  | { readonly kind: "server" }
+  | { readonly kind: "submissions" }
+  | { readonly kind: "welcome"; readonly token: string }
+  | { readonly kind: "reset"; readonly token: string }
+  | { readonly kind: "forgot" }
+  | { readonly kind: "password" }
+  | { readonly kind: "security" }
+  | { readonly kind: "scheduled" }
+  | { readonly kind: "assistants" }
+
+const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
+const media = /^#\/medien\/(md_[0-9A-HJKMNP-TV-Z]{26})$/
+// The server sends the review URL an Assistant hands out here (src/Http/PanelBundle.php).
+const proposal = /^#\/vorschlaege\/(cs_[0-9A-HJKMNP-TV-Z]{26})$/
+const welcome = /^#\/willkommen\/([A-Za-z0-9_-]{43})$/
+const reset = /^#\/neues-passwort\/([A-Za-z0-9_-]{43})$/
+
+export const parse = (hash: string): Route => {
+  const id = page.exec(hash)?.[1]
+  if (id !== undefined) return { kind: "page", id }
+  const file = media.exec(hash)?.[1]
+  if (file !== undefined) return { kind: "media", id: file }
+  const proposed = proposal.exec(hash)?.[1]
+  if (proposed !== undefined) return { kind: "proposal", id: proposed }
+  const token = welcome.exec(hash)?.[1]
+  if (token !== undefined) return { kind: "welcome", token }
+  const resetToken = reset.exec(hash)?.[1]
+  if (resetToken !== undefined) return { kind: "reset", token: resetToken }
+  switch (hash) {
+    case "#/konten":
+      return { kind: "accounts" }
+    case "#/server":
+      return { kind: "server" }
+    case "#/nachrichten":
+      return { kind: "submissions" }
+    case "#/medien":
+      return { kind: "library" }
+    case "#/seiten/neu":
+      return { kind: "new" }
+    case "#/passwort-vergessen":
+      return { kind: "forgot" }
+    case "#/passwort":
+      return { kind: "password" }
+    // The conflict mail links here (src/Changes/DueRun.php).
+    case "#/geplant":
+      return { kind: "scheduled" }
+    case "#/anmeldung":
+      return { kind: "security" }
+    case "#/assistenten":
+      return { kind: "assistants" }
+    default:
+      return { kind: "home" }
+  }
+}
+
+/** The link an admin hands a person, built from the panel's own address. */
+export const welcomeUrl = (token: string) => `${window.location.origin}/panel/#/willkommen/${token}`
+
+const subscribe = (onChange: () => void) => {
+  window.addEventListener("hashchange", onChange)
+  return () => window.removeEventListener("hashchange", onChange)
+}
+
+export const useRoute = (): Route => {
+  const hash = useSyncExternalStore(subscribe, () => window.location.hash)
+  return useMemo(() => parse(hash), [hash])
+}
+
+/** Whether the screen that calls it still shows, so an answer that comes late takes nobody away from where they went. */
+export const useShowing = (): { readonly current: boolean } => {
+  const showing = useRef(false)
+  useEffect(() => {
+    showing.current = true
+    return () => {
+      showing.current = false
+    }
+  }, [])
+  return showing
+}
+
+export * as Route from "./Route.ts"

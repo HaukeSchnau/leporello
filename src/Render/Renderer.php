@@ -1,0 +1,281 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Render;
+
+use Leporello\Content\Page;
+use Leporello\ContentError;
+use Leporello\Forms\Inbox;
+use Leporello\Forms\Outcome;
+use Leporello\Media\Library;
+use Leporello\Schema\Site;
+use Leporello\SiteFiles;
+use Leporello\TestHooks;
+
+/** Renders the Page at a URL path, in the language the path is in, through its Template. */
+final readonly class Renderer
+{
+    /**
+     * @param ?UrlTree $tree the Pages to render in place of the live ones, for a preview link
+     * @param ?Library $library the media library to show in place of the live one, for a preview
+     */
+    public function __construct(private SiteFiles $site, private ?UrlTree $tree = null, private ?Library $library = null) {}
+
+    /**
+     * The Page, or null when no public Page sits at the canonical $path. Its forms take posts only
+     * on a webspace's live Site: in a preview and in an Export they show disabled.
+     *
+     * @param Dates|null $dates the clock the template reads, from dates(), for a caller that wants
+     *     to know the boundaries it compared with
+     * @param ?Outcome $outcome what became of this request's form post
+     */
+    public function render(string $path, ?Dates $dates = null, ?Outcome $outcome = null): ?Rendered
+    {
+        $tree = $this->tree();
+        $found = $tree->page($path);
+        if ($found === null) {
+            return null;
+        }
+        [$page, $lang, $urls] = $found;
+
+        $schema = $this->site->schema();
+        $forms = new Forms($this->tree === null && $this->site->webspace !== null ? Inbox::of($this->site) : null, $outcome);
+
+        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $urls, $dates ?? $this->dates(), forms: $forms);
+    }
+
+    /**
+     * $page as the panel previews it, whether or not it is live yet, in the source language or in
+     * $translation. Each Section's `<section>` names its path in `data-section`, and each element that
+     * shows a Field's value names that Field in `data-leporello-field` (FieldTags).
+     */
+    public function preview(Page $page, ?string $translation = null): string
+    {
+        $tree = $this->tree();
+        $schema = $this->site->schema();
+
+        $tags = new FieldTags();
+
+        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), $tags)->html);
+    }
+
+    /**
+     * Renders every Page, drafts included, in every language it exists in, and returns what failed:
+     * `check`'s smoke test.
+     *
+     * @return list<array{string, Page, string, \Throwable}> the Page's path in `content/`, the Page, the language and what it threw
+     */
+    public function failures(): array
+    {
+        $tree = $this->tree();
+        $schema = $this->site->schema();
+        $dump = self::dump($schema);
+        $failures = [];
+        foreach ($tree->pages() as $at => [$page, $urls]) {
+            foreach (array_keys($urls) as $lang) {
+                try {
+                    $this->page($tree, $schema, $dump, $page, $lang, $urls, $this->dates());
+                } catch (\Throwable $e) {
+                    $failures[] = [(string) $at, $page, $lang, $e];
+                }
+            }
+        }
+
+        return $failures;
+    }
+
+    /**
+     * The Page in $lang through its Template, then through `site/layout.php`, which gets the
+     * Template's HTML as `$body`, the design build's `<link>` as `$stylesheet` and the search client's
+     * `<script>` as `$search`.
+     *
+     * @param array<mixed> $dump the Schema dump, decoded to arrays
+     * @param array<string, string> $urls the Page's URL in each language it exists in
+     */
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms()): Rendered
+    {
+        $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
+        $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
+        $template = $this->template($page->template, $templates);
+        $layout = "{$this->site->code}/site/layout.php";
+        if (!is_file($layout)) {
+            throw new ContentError('The Site has no site/layout.php.');
+        }
+        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site));
+        // A Page that a list shows gets no tags: its Fields belong to that Page, not to the one being edited.
+        $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null): Values
+            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $tags, $forms);
+        $pages = new Listing(array_map(strval(...), array_keys($templates)), array_values($tree->pages()), $lang, $tree->origin, $values);
+        $menu = [];
+        foreach ($tree->menu($lang) as [$item, $url]) {
+            $title = $item->fieldIn('title', $translation);
+            $menu[] = new MenuItem(new Url($item->id, '$path', $url), new Text($item->id, 'title', is_string($title) ? $title : null));
+        }
+
+        TemplateClasses::load($this->site->code);
+        $variables = [
+            'page' => $values($page, $pages, $tags)->view($urls, $tree->origin),
+            'pages' => $pages,
+            'dates' => $dates,
+            'menu' => $menu,
+        ];
+
+        $html = self::include($layout, $variables + [
+            'body' => self::include($template, $variables),
+            'stylesheet' => self::stylesheet($this->site),
+            'search' => self::built($this->site, 'search.html'),
+        ]);
+
+        return new Rendered($html, $forms->takesPosts(), $pages->templates());
+    }
+
+    /** The `<link>` to the hashed bundle that `leporello build` writes; a Site without a design build has none. */
+    public static function stylesheet(SiteFiles $site): string
+    {
+        return self::built($site, 'stylesheet.html');
+    }
+
+    /** A tag `leporello build` writes; a Site without a build has none. */
+    private static function built(SiteFiles $site, string $file): string
+    {
+        $tag = @file_get_contents("$site->code/build/$file");
+
+        return is_string($tag) ? $tag : '';
+    }
+
+    /** @return array<mixed> the Schema dump, decoded to arrays as `leporello build` writes it */
+    public static function dump(Site $schema): array
+    {
+        $dump = json_decode(json_encode($schema->toDump(), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
+
+        return is_array($dump) ? $dump : [];
+    }
+
+    private function tree(): UrlTree
+    {
+        return $this->tree ?? UrlTree::of($this->site);
+    }
+
+    /**
+     * Fresh date helpers for one render, at the current instant.
+     *
+     * @param ?string $moment the moment to render at instead, on the Site's wall clock: a Kit sample's
+     */
+    public function dates(?string $moment = null): Dates
+    {
+        $zone = $this->site->config()->zone;
+
+        return new Dates($moment === null ? new \DateTimeImmutable('@' . TestHooks::time()) : new \DateTimeImmutable($moment, $zone), $zone);
+    }
+
+    /**
+     * Where a canonical $path that serves no Page sends its visitor, with the status to send. An old URL
+     * of a Page goes where the Page is now (Redirects). A path under `/<lang>/` whose Page is there only
+     * in the source language goes to it with a 302: a Page without a Translation is never an empty page,
+     * and the Translation may come.
+     *
+     * @return array{301|302, string}|array{410, null}|null
+     */
+    public function redirect(string $path): ?array
+    {
+        $tree = $this->tree();
+        $location = $tree->redirect($path);
+
+        return Redirects::of($this->site, $tree)->at($path) ?? ($location === null ? null : [302, $location]);
+    }
+
+    /**
+     * The 404 or 410 page in the language $path is in: the source language at the root, another
+     * language under `/<lang>/`. It names no Page, so it needs no template, and it links to the home Page.
+     *
+     * @param bool $gone whether the path had a Page that is gone (410) rather than none (404)
+     */
+    public function missing(string $path, bool $gone): string
+    {
+        $schema = $this->site->schema();
+        $lang = self::language($path, $schema->sourceLanguage(), $schema->translationLanguages());
+        [$title, $home] = $lang === 'de'
+            ? [$gone ? 'Diese Seite gibt es nicht mehr' : 'Seite nicht gefunden', 'Zur Startseite']
+            : [$gone ? 'This page is no longer here' : 'Page not found', 'To the home page'];
+        $href = $lang === $schema->sourceLanguage() ? '/' : "/$lang/";
+
+        return "<!doctype html>\n<html lang=\"$lang\">\n<meta charset=\"utf-8\">\n<title>$title</title>\n<h1>$title</h1>\n<p><a href=\"$href\">$home</a></p>\n</html>\n";
+    }
+
+    /**
+     * The language a URL path is in: a translation language under `/<lang>/`, the source language elsewhere.
+     *
+     * @param list<string> $translations
+     */
+    public static function language(string $path, string $source, array $translations): string
+    {
+        $first = explode('/', $path)[1] ?? '';
+
+        return in_array($first, $translations, true) ? $first : $source;
+    }
+
+    /** Whether the canonical $path serves a Page. */
+    public function has(string $path): bool
+    {
+        return $this->tree()->page($path) !== null;
+    }
+
+    /** The sitemap: every URL that serves a Page, in every language. */
+    public function sitemap(): string
+    {
+        $tree = $this->tree();
+        $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
+        foreach ($tree->live() as $url) {
+            $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
+        }
+
+        return "$xml</urlset>\n";
+    }
+
+    /**
+     * Only a Template the Schema declares picks a file, so stored Content never names a path.
+     *
+     * @param array<mixed> $templates the dump's templates
+     */
+    private function template(string $name, array $templates): string
+    {
+        $file = "{$this->site->code}/site/templates/$name.php";
+        if (!array_key_exists($name, $templates) || !is_file($file)) {
+            throw new ContentError("The Template $name has no site/templates/$name.php.");
+        }
+
+        return $file;
+    }
+
+    /**
+     * Renders a template into a buffer, so a template that fails part-way sends
+     * nothing, and any PHP warning fails it.
+     *
+     * @param array<string, mixed> $variables what the template sees, by name
+     */
+    public static function include(string $template, array $variables): string
+    {
+        $level = ob_get_level();
+        ob_start();
+        set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+            if ((error_reporting() & $severity) === 0) {
+                return false;
+            }
+            throw new \ErrorException($message, 0, $severity, $file, $line);
+        });
+        try {
+            (static function (string $templateFile, array $variables): void {
+                extract($variables);
+                require $templateFile;
+            })($template, $variables);
+
+            return (string) ob_get_clean();
+        } finally {
+            restore_error_handler();
+            while (ob_get_level() > $level) {
+                ob_end_clean();
+            }
+        }
+    }
+}

@@ -4,11 +4,134 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Backup\NightlyBackup;
+use Leporello\Backup\Pull;
+use Leporello\Backup\Restic;
+use Leporello\Backup\Restore;
+use Leporello\Changes\Adopt;
+use Leporello\Changes\Drift;
+use Leporello\Changes\DueRun;
+use Leporello\Changes\FieldChange;
+use Leporello\Changes\Migrate;
+use Leporello\Changes\Migrations;
+use Leporello\Changes\Prune;
+use Leporello\Changes\Publish;
+use Leporello\Changes\Redact;
+use Leporello\Changes\Schedule;
+use Leporello\Content\Ids;
+use Leporello\Deploy\Deploy;
+use Leporello\Deploy\DeployError;
+use Leporello\Deploy\Preflight;
+use Leporello\Deploy\Sftp;
+use Leporello\Design\Design;
+use Leporello\Mail\MailError;
+use Leporello\Mail\Mailer;
+use Leporello\Mcp\Markdown;
+use Leporello\Media\ImagePipeline;
+use Leporello\Media\Import;
+use Leporello\Media\Library;
+use Leporello\Media\MediaFile;
+use Leporello\Media\PdfText;
+use Leporello\Media\Upload;
+use Leporello\Media\Uses;
+use Leporello\Render\ClockReads;
+use Leporello\Render\TemplateAnalysis;
+use Leporello\Render\TemplateClasses;
+use Leporello\Schema\SchemaError;
+use Leporello\Schema\Site;
+use Leporello\Search\Query;
+use Leporello\Search\SearchClient;
+use Leporello\Search\SearchIndex;
+use Leporello\Users\AccountError;
+use Leporello\Users\Accounts;
+use Leporello\Users\SnapshotTokens;
+
+/**
+ * The `leporello` command. It works on the Site in the current directory, a Site's repository or a webspace, and prints JSON.
+ *
+ * @phpstan-import-type Version from Upload
+ */
 final class Cli
 {
     public const string VERSION = '0.0.0';
 
-    private const string USAGE = "Usage: leporello --version\n";
+    /** Who a media command's Change set is by. The panel's upload names the person. */
+    private const string AUTHOR = 'system:cli';
+
+    private const string USAGE = <<<'TXT'
+        Usage: leporello <command>
+
+          build          write the Schema dump, the typed template classes, the PHPStan config and the
+                         Site's CSS to build/, after checking the design
+          check          build, then report every problem in the Site and render every Page
+          schema:diff    what changing the Schema since the last build does to Content; writes nothing
+          publish <id>   Publish the pending Change set <id>
+          due            Publish every scheduled Change set whose time has come
+          export         write the Site for static hosts to public/, with the next wake-up in its manifest
+          search [--lang <lang>] [--prefix] <words>
+                         search the index the last Publish wrote, as the browser does; --prefix reads
+                         the last word as half typed
+          adopt          record hand edits to page.json as a Change set by sync
+          migrate [<format>]
+                         bring Content to the format this release needs, or up or down to <format>
+          prune <seq>    delete the Change log's oldest whole buckets up to <seq>, never the newest,
+                         and the media bytes that only they name
+          redact <id> <field> <reason>
+                         erase every old value of a Page's or media file's Field from the Change log,
+                         or with $file a media file's old bytes, with every copy on the webspace, and
+                         record that it ran; deletes the snapshots a rollback may need, and names the
+                         copies out of its reach, such as the backups
+          media:import <file>
+                         add a file to the media library
+          media:replace <md_id> <file>
+                         make a file the media file's new version; the old bytes stay
+          media:delete <md_id>
+                         take a file out of the media library, once nothing uses it
+          media:uses [--rebuild]
+                         where each media file is used, read again from every Page with --rebuild
+          richtext:from-markdown <file>
+                         the rich text document a Markdown file holds, as get_page writes it
+          snapshot-token:create <name>
+                         mint a token for the snapshot endpoint, shown once
+          snapshot-token:list
+                         every snapshot token, with when it was last used
+          snapshot-token:revoke <sn_id>
+                         revoke a snapshot token for good
+          deploy <sftp-url>
+                         build, render every Page, upload the release to the webspace at
+                         sftp://user@host/path and switch to it; reads the credentials from the files
+                         LEPORELLO_SFTP_KEY_FILE or LEPORELLO_SFTP_PASSWORD_FILE and
+                         LEPORELLO_SFTP_KNOWN_HOSTS_FILE name, the deploy secret from
+                         LEPORELLO_DEPLOY_SECRET_FILE, and on the first Deploy
+                         LEPORELLO_ADMIN_EMAIL and LEPORELLO_ADMIN_PASSWORD_FILE
+          rollback <sftp-url> [--to <release>]
+                         point the webspace at sftp://user@host/path back at the last release before
+                         the live one that was live and passed its health check, or at <release>; when
+                         that release reads an older content format, the live release first migrates
+                         the Content down, or restores the snapshot taken before a step that cannot be
+                         reversed; reads the credentials as deploy does
+          preflight      on a webspace, as php releases/<ID>/vendor/bin/leporello preflight: check
+                         that release <ID> can take over, as a Deploy does before its switch
+          pull <url>     replace this repository's Content and media records with the Site's at <url>;
+                         reads LEPORELLO_SNAPSHOT_TOKEN
+          backup <sftp-url>
+                         the nightly backup: store the Site's snapshot and a mirror of the webspace's
+                         media/ at sftp://user@host/path as one restic snapshot, then keep 30 daily
+                         and 12 monthly ones; fails after that when a media file is damaged on the
+                         webspace, and names it; reads the snapshot token from the file
+                         LEPORELLO_SNAPSHOT_TOKEN_FILE names, the SFTP credentials as deploy does, and
+                         the backup repository from RESTIC_REPOSITORY_FILE and RESTIC_PASSWORD_FILE
+          restore [<snapshot>]
+                         bring the latest restic snapshot of the Site, or <snapshot>, back into this
+                         repository, run recovery, then check; reads the backup repository as
+                         backup does
+          setup:secret   mint the one-time secret that creates the first admin
+          user:create --admin <email>
+                         create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
+          smtp:password  store the password of the mailbox the config names; reads LEPORELLO_SMTP_PASSWORD
+          --version      print the version
+
+        TXT;
 
     /**
      * @param list<string> $arguments the command line without the program name
@@ -17,14 +140,603 @@ final class Cli
      */
     public static function run(array $arguments, $stdout, $stderr): int
     {
-        if ($arguments === ['--version']) {
-            fwrite($stdout, 'leporello ' . self::VERSION . "\n");
+        try {
+            $site = SiteFiles::at((string) getcwd());
+            [$exitCode, $output] = match (true) {
+                $arguments === ['--version'] => [0, null],
+                $arguments === ['build'] => self::build($site),
+                $arguments === ['check'] => self::check($site),
+                $arguments === ['schema:diff'] => self::schemaDiff($site),
+                $arguments === ['adopt'] => self::adopt($site),
+                $arguments === ['due'] => self::due($site),
+                $arguments === ['export'] => self::export($site),
+                ($arguments[0] ?? null) === 'search' => self::search($site, array_slice($arguments, 1)),
+                $arguments === ['migrate'] => self::migrate($site, null),
+                count($arguments) === 2 && $arguments[0] === 'migrate' && ctype_digit($arguments[1]) => self::migrate($site, (int) $arguments[1]),
+                $arguments === ['smtp:password'] => self::storeSmtpPassword($site),
+                count($arguments) === 4 && $arguments[0] === 'redact' => self::redact($site, ...array_slice($arguments, 1)),
+                count($arguments) === 2 && $arguments[0] === 'prune' && ctype_digit($arguments[1]) => [0, (new Prune($site, Publish::of($site, $site->schema())))((int) $arguments[1])],
+                count($arguments) === 2 && $arguments[0] === 'snapshot-token:create' => self::createSnapshotToken($site, $arguments[1]),
+                $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
+                count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'deploy' => self::deploy($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'rollback' => self::rollback($site, $arguments[1], null),
+                count($arguments) === 4 && $arguments[0] === 'rollback' && $arguments[2] === '--to' => self::rollback($site, $arguments[1], $arguments[3]),
+                $arguments === ['preflight'] => self::preflight($site),
+                count($arguments) === 2 && $arguments[0] === 'backup' => self::backup($site, $arguments[1]),
+                in_array(count($arguments), [1, 2], true) && $arguments[0] === 'restore' => self::restore($site, $arguments[1] ?? 'latest'),
+                count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
+                $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
+                count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
+                count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
+                count($arguments) === 2 && $arguments[0] === 'media:import' => self::importMedia($site, $arguments[1]),
+                count($arguments) === 3 && $arguments[0] === 'media:replace' => self::replaceMedia($site, self::mediaId($arguments[1]), $arguments[2]),
+                count($arguments) === 2 && $arguments[0] === 'media:delete' => self::deleteMedia($site, self::mediaId($arguments[1])),
+                count($arguments) === 2 && $arguments[0] === 'richtext:from-markdown' => self::fromMarkdown($arguments[1]),
+                in_array($arguments, [['media:uses'], ['media:uses', '--rebuild']], true) => self::mediaUses($site, $arguments === ['media:uses', '--rebuild']),
+                default => throw new UsageError(),
+            };
+        } catch (UsageError $e) {
+            fwrite($stderr, ($e->getMessage() === '' ? '' : $e->getMessage() . "\n") . self::USAGE);
 
-            return 0;
+            return 2;
+        } catch (ContentError | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
+            fwrite($stdout, Json::encode(['error' => $e->getMessage()] + ($e instanceof DeployError ? $e->details : [])));
+
+            return 1;
         }
 
-        fwrite($stderr, self::USAGE);
+        fwrite($stdout, $output === null ? 'leporello ' . self::VERSION . "\n" : Json::encode($output));
 
-        return 2;
+        return $exitCode;
     }
+
+    /**
+     * Writes the dump, everything built from it and the Site's CSS, or nothing when the Schema or
+     * the design has problems.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function build(SiteFiles $site): array
+    {
+        $schema = $site->schema();
+        $problems = $schema->problems();
+        if ($problems !== []) {
+            $count = count($problems) === 1 ? '1 problem. leporello check lists it.' : count($problems) . ' problems. leporello check lists them.';
+
+            return [1, ['error' => "The Schema has $count", 'problems' => $problems]];
+        }
+        [$files, $design] = self::built($site, $schema);
+        if ($design->problems !== []) {
+            $count = count($design->problems) === 1 ? '1 problem' : count($design->problems) . ' problems';
+
+            return [1, ['error' => "The design has $count.", 'problems' => $design->problems]];
+        }
+        self::write($site, $files + $design->files);
+
+        return [0, [
+            'schema' => 'build/schema.json',
+            'classes' => 'build/classes.php',
+            'phpstan' => 'build/phpstan.neon',
+            'tokens' => 'build/tokens.css',
+            'css' => "build/$design->bundle",
+            'stylesheet' => 'build/stylesheet.html',
+            'search' => 'build/search.html',
+        ]];
+    }
+
+    /**
+     * What `build` writes from a Schema without problems: the files built from the dump, the search
+     * client, and the design.
+     *
+     * @return array{array<string, string>, Design}
+     */
+    private static function built(SiteFiles $site, Site $schema): array
+    {
+        $dump = Json::encode($schema->toDump());
+        $decoded = (array) json_decode($dump, true);
+
+        return [
+            [
+                'schema.json' => $dump,
+                'classes.php' => TemplateClasses::php($decoded),
+                'phpstan.neon' => TemplateAnalysis::CONFIG,
+            ] + SearchClient::files(),
+            Design::of($site->code, $schema, $decoded),
+        ];
+    }
+
+    /**
+     * Writes each file under `build/`, and removes what an earlier build left in `build/assets/`,
+     * so it holds exactly the files the bundle names.
+     *
+     * @param array<string, string> $files bytes by path under `build/`
+     */
+    private static function write(SiteFiles $site, array $files): void
+    {
+        $build = "$site->code/build";
+        foreach ([$build, "$build/assets"] as $folder) {
+            if (!is_dir($folder) && !mkdir($folder) && !is_dir($folder)) {
+                throw new \RuntimeException("Could not create $folder/.");
+            }
+        }
+        foreach ($files as $path => $bytes) {
+            file_put_contents("$build/$path", $bytes);
+        }
+        foreach (array_diff(scandir("$build/assets") ?: [], ['.', '..']) as $old) {
+            if (!isset($files["assets/$old"])) {
+                unlink("$build/assets/$old");
+            }
+        }
+    }
+
+    /**
+     * Builds the dump, then lists each kind of problem under its own key, and the Stale translations
+     * last. The command fails when any list of problems is non-empty, and a kind that could not be
+     * checked is left out: every other check needs a config and a Schema without problems.
+     *
+     * @return array{int, array<string, list<mixed>>}
+     */
+    private static function check(SiteFiles $site): array
+    {
+        $schema = $site->schema();
+        $problems = ['config' => $site->configProblems(), 'schema' => $schema->problems()];
+        if ($problems['config'] !== [] || $problems['schema'] !== []) {
+            return [1, $problems];
+        }
+        // The templates' classes even when the design has problems, which only `build` reports.
+        [$files, $design] = self::built($site, $schema);
+        self::write($site, $files + ($design->problems === [] ? $design->files : []));
+        [$content, $stale] = (new Check($site->content, $schema, Library::of($site)))();
+        [$media, $mediaStale] = Library::of($site)->check($schema);
+        $problems += [
+            'phpstan' => TestHooks::skipsPhpstan() ? [] : TemplateAnalysis::run($site->code),
+            'content' => [...$content, ...Check::samples($site, $schema), ...$media],
+        ];
+        $stale = [...$stale, ...$mediaStale];
+        try {
+            $problems['drift'] = (new Drift($site->content, $schema->sourceLanguage()))->find();
+        } catch (ContentError $e) {
+            // Drift reads every page.json strictly. A Page the content list already names as broken
+            // must not hide that list behind a bare error.
+            if ($problems['content'] === []) {
+                throw $e;
+            }
+        }
+        $problems['render'] = Check::render($site);
+        $problems['clockReads'] = ClockReads::in($site->code);
+        $problems['pending'] = array_map(
+            static fn (array $problem): array => ['file' => "content/.changes/pending/{$problem['file']}"] + $problem,
+            (new Schedule("$site->content/.changes/pending", $schema->sourceLanguage()))->problems(),
+        );
+        // Publish makes the folders it works in, which a check must not.
+        foreach (is_dir("$site->content/.changes/pending") ? Publish::of($site, $schema)->overdue() : [] as $set) {
+            $problems['pending'][] = ['file' => "content/.changes/{$set['file']}", 'code' => 'overdue', 'message' => $set['message']];
+        }
+        $exitCode = array_filter($problems) === [] ? 0 : 1;
+
+        // A Stale translation is work to do, not a problem, so it leaves the exit code alone.
+        return [$exitCode, $problems + ['stale' => $stale]];
+    }
+
+    /**
+     * Compares the Schema with the dump of the last build, which is the Schema Content was written
+     * against, and reads Content without writing anything, the build included.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function schemaDiff(SiteFiles $site): array
+    {
+        $schema = $site->schema();
+        $problems = $schema->problems();
+        if ($problems !== []) {
+            return [1, ['schema' => $problems]];
+        }
+        $built = @file_get_contents("$site->code/build/schema.json");
+        if ($built === false) {
+            throw new SchemaError('build/schema.json is missing. schema:diff compares the Schema with the one of the last leporello build: build before you change the Schema.');
+        }
+        $old = json_decode($built, true, flags: JSON_THROW_ON_ERROR);
+        $new = json_decode(Json::encode($schema->toDump()), true, flags: JSON_THROW_ON_ERROR);
+        if (!is_array($old) || !is_array($new)) {
+            throw new SchemaError('build/schema.json is not a Schema dump. Build it again from the Schema Content was written against.');
+        }
+
+        return [0, SchemaDiff::of($old, $new, $site->content, dirname($site->content) . '/media')];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function adopt(SiteFiles $site): array
+    {
+        $schema = $site->schema();
+
+        return [0, (new Adopt($site->content, $schema->sourceLanguage(), Publish::of($site, $schema)))()];
+    }
+
+    /**
+     * The secret and the password come from the environment, since other users on a shared host
+     * can read a process's arguments.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function createFirstAdmin(SiteFiles $site, string $email): array
+    {
+        $password = getenv('LEPORELLO_PASSWORD');
+        if ($password === false || $password === '') {
+            throw new AccountError('Set LEPORELLO_PASSWORD to the new admin\'s password.');
+        }
+        $account = Accounts::of($site)->createFirstAdmin((string) getenv('LEPORELLO_SETUP_SECRET'), $email, $password);
+
+        return [0, ['account' => $account->toJson()]];
+    }
+
+    /**
+     * From the environment, like the admin's password, and kept in `storage/`, never in the Site's repository.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function storeSmtpPassword(SiteFiles $site): array
+    {
+        $password = getenv('LEPORELLO_SMTP_PASSWORD');
+        if ($password === false || $password === '') {
+            throw new MailError('Set LEPORELLO_SMTP_PASSWORD to the mailbox\'s password.');
+        }
+
+        return [0, ['stored' => Mailer::storePassword($site, $password)]];
+    }
+
+    /**
+     * Whoever runs the CLI on a Site's files is its agency, so the CLI mints snapshot tokens without an account.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function createSnapshotToken(SiteFiles $site, string $name): array
+    {
+        if (trim($name) === '' || mb_strlen($name) > 80) {
+            throw new UsageError('A snapshot token needs a name of up to 80 characters.');
+        }
+        [$secret, $token] = SnapshotTokens::of($site)->create(trim($name));
+
+        return [0, ['token' => $token->toJson(null), 'secret' => $secret]];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function revokeSnapshotToken(SiteFiles $site, string $id): array
+    {
+        if (!Ids::isSnapshotToken($id)) {
+            throw new UsageError("$id is not a snapshot token ID.");
+        }
+        $token = SnapshotTokens::of($site)->revoke($id);
+
+        return $token === null ? [1, ['error' => "No snapshot token has the ID $id."]] : [0, ['token' => $token]];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function fromMarkdown(string $file): array
+    {
+        $markdown = is_file($file) ? file_get_contents($file) : false;
+        if ($markdown === false) {
+            throw new UsageError("Could not read $file.");
+        }
+
+        return [0, ['doc' => Markdown::toDocument($markdown)]];
+    }
+
+    /**
+     * Builds the release from the repository as CI checked it out and installed it, renders every
+     * Page, and deploys it over SFTP. Nothing reaches the webspace unless the build and the render pass.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function deploy(SiteFiles $site, string $url): array
+    {
+        if ($site->webspace !== null) {
+            throw new DeployError('deploy runs in the Site\'s repository, not on a webspace.');
+        }
+        self::requireReleaseVendor($site->code);
+        [$exitCode, $built] = self::build($site);
+        if ($exitCode !== 0) {
+            return [$exitCode, $built];
+        }
+        $render = Check::render($site);
+        if ($render !== []) {
+            return [1, ['error' => count($render) === 1 ? 'A Page does not render.' : count($render) . ' Pages do not render.', 'render' => $render]];
+        }
+        $id = gmdate('Ymd-His') . '-' . self::commit($site->code);
+
+        $scratch = sys_get_temp_dir() . '/leporello-deploy-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            return [0, (new Deploy($site, Sftp::open($url, $scratch), dirname(__DIR__), $scratch))($id)];
+        } finally {
+            self::removeTree($scratch);
+        }
+    }
+
+    /**
+     * Points the webspace back at the last healthy release before the live one, or at $to, from the
+     * Site's repository with the credentials of a Deploy.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function rollback(SiteFiles $site, string $url, ?string $to): array
+    {
+        if ($site->webspace !== null) {
+            throw new DeployError('rollback runs in the Site\'s repository, as deploy does, not on a webspace.');
+        }
+        $scratch = sys_get_temp_dir() . '/leporello-rollback-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            return [0, (new Deploy($site, Sftp::open($url, $scratch), dirname(__DIR__), $scratch))->rollback($to)];
+        } finally {
+            self::removeTree($scratch);
+        }
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function backup(SiteFiles $site, string $url): array
+    {
+        $scratch = sys_get_temp_dir() . '/leporello-backup-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            $answer = NightlyBackup::run($site, $url, $scratch);
+
+            return [$answer['damaged'] === [] ? 0 : 1, $answer];
+        } finally {
+            self::removeTree($scratch);
+        }
+    }
+
+    /**
+     * Restores a restic snapshot into the Site's repository, where a first Deploy uploads it to an
+     * empty webspace, then runs recovery and check. Its exit code is check's, or 1 when a media file
+     * was damaged in the backup.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function restore(SiteFiles $site, string $snapshot): array
+    {
+        if ($site->webspace !== null) {
+            throw new ContentError('restore runs in the Site\'s repository, as pull does, not on a webspace.');
+        }
+        $restic = Restic::of($site);
+        $publish = Publish::of($site, $site->schema());
+        $scratch = sys_get_temp_dir() . '/leporello-restore-' . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            $answer = Restore::fromBackup($site, $publish, $restic, $snapshot, $scratch);
+        } finally {
+            self::removeTree($scratch);
+        }
+        // Recovery: taking the Site lock finishes a head entry the restored log left half-applied.
+        $publish->hold(static fn (): null => null);
+        [$exitCode, $check] = self::check($site);
+
+        return [$answer['damaged'] === [] ? $exitCode : 1, $answer + ['check' => $check]];
+    }
+
+    /**
+     * The preflight of the release this command belongs to, run on the webspace from its docroot as
+     * `php releases/<ID>/vendor/bin/leporello preflight`. The command line's PHP may differ from the
+     * web's, which is why a Deploy runs the same checks over HTTPS.
+     *
+     * @return array{int, array<string, mixed>}
+     */
+    private static function preflight(SiteFiles $site): array
+    {
+        // This package sits in <release>/vendor/leporello/cms/.
+        $release = dirname(__DIR__, 4);
+        if ($site->webspace === null || dirname($release) !== realpath("$site->webspace/releases")) {
+            throw new DeployError('preflight runs on the webspace, from its docroot, as php releases/<ID>/vendor/bin/leporello preflight for the release it checks.');
+        }
+        $report = Preflight::run(SiteFiles::release($site->webspace, $release));
+
+        return [$report['ok'] ? 0 : 1, $report];
+    }
+
+    /** Refuses a `vendor/` that is not what `composer install --no-dev --classmap-authoritative` leaves. */
+    private static function requireReleaseVendor(string $code): void
+    {
+        $installed = @include "$code/vendor/composer/installed.php";
+        $root = is_array($installed) ? $installed['root'] ?? null : null;
+        $versions = is_array($installed) ? $installed['versions'] ?? null : null;
+        $real = @file_get_contents("$code/vendor/composer/autoload_real.php");
+        if (!is_array($root) || ($root['dev'] ?? true) !== false || !is_array($versions) || !isset($versions['leporello/cms'])
+            || !is_string($real) || !str_contains($real, 'setClassMapAuthoritative(true)')) {
+            throw new DeployError('A release ships vendor/ as composer install --no-dev --classmap-authoritative leaves it, with leporello/cms in it. Run that first.');
+        }
+    }
+
+    /** The short commit the repository has checked out, which names the release with the time. */
+    private static function commit(string $code): string
+    {
+        $process = proc_open(['git', 'rev-parse', '--verify', 'HEAD'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $code);
+        $commit = is_resource($process) ? trim((string) stream_get_contents($pipes[1])) : '';
+        if (!is_resource($process) || proc_close($process) !== 0 || preg_match('/\A[0-9a-f]{40,64}\z/', $commit) !== 1) {
+            throw new DeployError('deploy names the release by the commit, so it runs in the Site\'s git repository with a commit checked out.');
+        }
+
+        return substr($commit, 0, 7);
+    }
+
+    private static function removeTree(string $path): void
+    {
+        if (is_link($path) || !is_dir($path)) {
+            @unlink($path);
+
+            return;
+        }
+        foreach (array_diff(scandir($path) ?: [], ['.', '..']) as $entry) {
+            self::removeTree("$path/$entry");
+        }
+        rmdir($path);
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function publish(SiteFiles $site, string $id): array
+    {
+        $answer = Publish::of($site, $site->schema())($id);
+
+        return [in_array($answer['result'], ['live', 'already'], true) ? 0 : 1, $answer];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function migrate(SiteFiles $site, ?int $target): array
+    {
+        $schema = $site->schema();
+
+        return [0, (new Migrate($site->content, Publish::of($site, $schema), Migrations::shipped()))($target)];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function redact(SiteFiles $site, string $record, string $field, string $reason): array
+    {
+        $schema = $site->schema();
+
+        return [0, (new Redact($site, $schema->sourceLanguage(), Publish::of($site, $schema), $record, $field))($reason)];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function due(SiteFiles $site): array
+    {
+        $due = (DueRun::of($site))();
+        $failed = array_filter($due['applied'], static fn (array $answer) => !in_array($answer['result'], ['live', 'already'], true));
+
+        return [$failed === [] ? 0 : 1, $due];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function export(SiteFiles $site): array
+    {
+        $answer = (new Export($site))();
+
+        return [isset($answer['error']) ? 1 : 0, $answer];
+    }
+
+    /**
+     * @param list<string> $arguments the options, then the words
+     * @return array{int, array<string, mixed>}
+     */
+    private static function search(SiteFiles $site, array $arguments): array
+    {
+        $schema = $site->schema();
+        $lang = $schema->sourceLanguage();
+        $typing = false;
+        while (in_array($arguments[0] ?? null, ['--lang', '--prefix'], true)) {
+            $option = array_shift($arguments);
+            if ($option === '--prefix') {
+                $typing = true;
+            } else {
+                $lang = array_shift($arguments) ?? throw new UsageError('--lang needs a language.');
+            }
+        }
+        if (!in_array($lang, [$schema->sourceLanguage(), ...$schema->translationLanguages()], true)) {
+            throw new UsageError("The Site has no language $lang.");
+        }
+        if ($arguments === []) {
+            throw new UsageError('search needs the words to search for.');
+        }
+        $query = implode(' ', $arguments);
+        $folder = dirname($site->content) . '/' . SearchIndex::FOLDER . "/$lang";
+
+        return [0, ['query' => $query, 'lang' => $lang] + (new Query($folder, $lang))($query, $typing)];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function importMedia(SiteFiles $site, string $file): array
+    {
+        $bytes = self::upload($file);
+        [$id, $version, $answer] = Import::file($site, $bytes, basename($file), self::AUTHOR);
+
+        return self::withText($site, $id, $version, $bytes, self::published($answer, $id));
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function replaceMedia(SiteFiles $site, string $id, string $file): array
+    {
+        $bytes = self::upload($file);
+        $upload = Upload::check($bytes, basename($file));
+        $library = Library::of($site);
+        $current = $library->get($id)?->file() ?? throw new ContentError("No media file has the ID $id.");
+        // Refused before anything is decoded or stored, as Publish would refuse the change.
+        $problem = MediaFile::replacementProblem($current, $upload);
+        if ($problem !== null) {
+            throw new ContentError(basename($file) . " $problem.");
+        }
+        [$version, $files] = ImagePipeline::files($bytes, $upload, basename($file));
+        if ($current['name'] === $version['name']) {
+            throw new ContentError(basename($file) . " is already the current version of $id.");
+        }
+        $library->store($id, $files);
+        $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
+
+        return self::withText($site, $id, $version, $bytes, self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id));
+    }
+
+    /**
+     * Reads a PDF's text once its version is live, so a PDF whose text can't be read, even one that
+     * runs PHP out of memory, is still in the library and found by its title and caption. The search
+     * index then takes the text in. The answer says whether the text was read.
+     *
+     * @param Version $version
+     * @param array{int, array<string, mixed>} $published
+     * @return array{int, array<string, mixed>}
+     */
+    private static function withText(SiteFiles $site, string $id, array $version, string $bytes, array $published): array
+    {
+        [$exitCode, $answer] = $published;
+        if ($exitCode !== 0 || $version['type'] !== 'application/pdf') {
+            return $published;
+        }
+        $text = PdfText::store(Library::of($site), $id, $version, $bytes, static function () use ($answer): never {
+            fwrite(STDOUT, Json::encode($answer + ['text' => false]));
+            exit(0);
+        });
+        if ($text) {
+            Publish::of($site, $site->schema())->hold(static fn () => null);
+        }
+
+        return [0, $answer + ['text' => $text]];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function deleteMedia(SiteFiles $site, string $id): array
+    {
+        $record = Library::of($site)->get($id)?->decoded() ?? throw new ContentError("No media file has the ID $id.");
+        $change = new FieldChange($id, '$media', null, $record, null);
+
+        return self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id);
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function mediaUses(SiteFiles $site, bool $rebuild): array
+    {
+        $uses = new Uses($site->content, new AtomicFiles("$site->content/.changes/tmp"));
+        $index = Publish::of($site, $site->schema())->hold(static fn () => $rebuild ? $uses->rebuild() : $uses->refresh());
+
+        return [0, ['seq' => $index['seq'], 'uses' => (object) $index['uses']]];
+    }
+
+    /**
+     * @param array<string, mixed> $answer what Publish answered
+     * @return array{int, array<string, mixed>}
+     */
+    private static function published(array $answer, string $id): array
+    {
+        return [$answer['result'] === 'live' ? 0 : 1, $answer + ['media' => $id]];
+    }
+
+    private static function upload(string $file): string
+    {
+        $bytes = is_file($file) ? file_get_contents($file) : false;
+
+        return $bytes === false ? throw new ContentError(basename($file) . ' cannot be read.') : $bytes;
+    }
+
+    private static function mediaId(string $id): string
+    {
+        return Ids::isMedia($id) ? $id : throw new UsageError("$id is not a media ID.");
+    }
+
 }

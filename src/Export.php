@@ -1,0 +1,342 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello;
+
+use Leporello\Changes\Schedule;
+use Leporello\Http\ApacheZone;
+use Leporello\Http\OAuth;
+use Leporello\Http\PanelBundle;
+use Leporello\Mcp\Server;
+use Leporello\Render\Redirects;
+use Leporello\Render\Renderer;
+use Leporello\Render\UrlTree;
+use Leporello\Search\SearchIndex;
+
+/**
+ * The Export: the whole Site as static files in `public/`, for a host without PHP. It holds every live
+ * Page in every language it exists in, the media files and widths those Pages show, the built CSS and
+ * fonts, the sitemap, the 404 and 410 pages of each language, and the redirects twice: as `.htaccess`
+ * rules for Apache, and as meta-refresh pages for hosts that read no `.htaccess`, where a gone URL is
+ * simply not found.
+ *
+ * `public/.export.json`, the manifest, lists the Pages and redirects and carries the next wake-up:
+ * the earliest pending `publishAt`, or the earliest date boundary a Page compared with. A static host
+ * cannot wake itself, so whatever runs the Export (CI, the Fleet) runs it again then. A Page that reads
+ * the clock is exported as it renders now.
+ *
+ * It reads Content and writes only `public/`: nothing goes live, and the Change log stays as it is.
+ * A new Export replaces the last one whole, and a refused one leaves it as it was.
+ *
+ * @phpstan-type Redirect array{status: 301|302|410, location: string|null}
+ * @phpstan-type Manifest array{wakeUp: string|null, zone: string, pages: list<string>, redirects: array<string, Redirect>}
+ * @phpstan-type Problem array{page: string, link?: string, message: string}
+ */
+final readonly class Export
+{
+    /** A media file a Page names, as the webspace's `.htaccess` serves it: the current version or one of its widths. */
+    private const string MEDIA = '~/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:jpg|png|webp|pdf))\b~';
+
+    /** A root-relative URL in an attribute that makes the browser follow it. */
+    private const string LINK = '~\b(?:href|src|action|formaction)\s*=\s*["\']?(/(?!/)[^"\'\s>?#]*)~i';
+
+    /** The prefix of the paths only Leporello's PHP answers: the cron tick, the snapshot endpoint, the doctor's probes. */
+    private const string SYSTEM_PREFIX = '/_leporello/';
+
+    private string $root;
+
+    public function __construct(private SiteFiles $site)
+    {
+        $this->root = dirname($site->content);
+    }
+
+    /**
+     * Writes the Export to `public/`, or nothing when a Page fails or links to a path only PHP serves.
+     *
+     * @param bool $keepsPreviousIndex false after a redaction, whose old value the last search index may hold
+     * @return array{manifest: Manifest}|array{error: string, problems: list<Problem>}
+     */
+    public function __invoke(bool $keepsPreviousIndex = true): array
+    {
+        $schema = $this->site->schema();
+        $tree = UrlTree::of($this->site);
+        $renderer = new Renderer($this->site);
+        $source = $schema->sourceLanguage();
+        $translations = $schema->translationLanguages();
+
+        $files = [];
+        $copies = [];
+        $problems = [];
+        $wakeUp = (new Schedule("{$this->site->content}/.changes/pending", $source))->next();
+        foreach ($tree->live() as $url) {
+            $dates = $renderer->dates();
+            try {
+                $html = (string) $renderer->render($url, $dates)?->html;
+            } catch (\Throwable $e) {
+                $problems[] = ['page' => $url, 'message' => $e->getMessage()];
+                continue;
+            }
+            $boundary = $dates->nextBoundary();
+            $wakeUp = $boundary === null ? $wakeUp : min($wakeUp ?? $boundary, $boundary);
+            $files["{$url}index.html"] = $html;
+            $copies += $this->media($html);
+            array_push($problems, ...self::phpOnlyLinks($url, $html));
+        }
+        if ($problems !== []) {
+            $count = count($problems) === 1 ? '1 problem' : count($problems) . ' problems';
+
+            return ['error' => "The Export has $count, so it wrote nothing.", 'problems' => $problems];
+        }
+
+        $redirects = $this->redirects($tree, $source, $translations);
+        foreach ($redirects as $url => ['location' => $location]) {
+            if ($location !== null) {
+                $files["{$url}index.html"] = self::refresh(Renderer::language($url, $source, $translations), $location, $tree->origin . $location);
+            }
+        }
+        foreach ([$source, ...$translations] as $lang) {
+            $prefix = $lang === $source ? '/' : "/$lang/";
+            $files["{$prefix}404.html"] = $renderer->missing($prefix, false);
+            $files["{$prefix}410.html"] = $renderer->missing($prefix, true);
+        }
+        [$index, $previousIndex] = SearchIndex::exported($this->site, $keepsPreviousIndex ? "$this->root/public" : null);
+        $files += $index;
+        $copies += $previousIndex;
+        $files['/sitemap.xml'] = $renderer->sitemap();
+        $files['/.htaccess'] = self::htaccess($redirects, $translations);
+        foreach (glob("{$this->site->code}/build/assets/*") ?: [] as $asset) {
+            $copies['/assets/' . basename($asset)] = $asset;
+        }
+
+        $pages = $tree->live();
+        sort($pages, SORT_STRING);
+        $zone = ApacheZone::fromFile(@file_get_contents("$this->root/cache/.zone"))->zone;
+        $manifest = [
+            'wakeUp' => $wakeUp === null ? null : self::onWallClock($wakeUp, $zone),
+            'zone' => $zone->getName(),
+            'pages' => $pages,
+            'redirects' => $redirects,
+        ];
+        $files['/.export.json'] = Json::encode($manifest);
+        $this->write($files, $copies);
+
+        return ['manifest' => $manifest];
+    }
+
+    /** Whether the Site has an Export, or what is left of one that was cut short. */
+    public function exists(): bool
+    {
+        return is_dir("$this->root/public") || is_dir("$this->root/public.part") || is_dir("$this->root/public.old");
+    }
+
+    /**
+     * The media files a Page names that the library holds, so a static host serves what the webspace serves.
+     *
+     * @return array<string, string> path in the Export => the file to copy
+     */
+    private function media(string $html): array
+    {
+        preg_match_all(self::MEDIA, $html, $matches, PREG_SET_ORDER);
+        $copies = [];
+        foreach ($matches as [$path, $id, $name]) {
+            $file = "$this->root/media/$id/$name";
+            if (is_file("$this->root/media/$id/media.json") && is_file($file)) {
+                $copies[$path] = $file;
+            }
+        }
+
+        return $copies;
+    }
+
+    /**
+     * Every link on a Page to a path only Leporello's PHP answers: the panel, the MCP endpoint, OAuth
+     * and Leporello's own system paths. A static host has none of them, so the link would be dead.
+     *
+     * @return list<Problem>
+     */
+    private static function phpOnlyLinks(string $page, string $html): array
+    {
+        preg_match_all(self::LINK, $html, $matches);
+        $problems = [];
+        foreach (array_unique($matches[1]) as $link) {
+            $prefix = match (true) {
+                $link === '/panel', str_starts_with($link, PanelBundle::PREFIX) => PanelBundle::PREFIX,
+                str_starts_with($link, self::SYSTEM_PREFIX) => self::SYSTEM_PREFIX,
+                $link === Server::PATH, OAuth::handles($link) => $link,
+                default => null,
+            };
+            if ($prefix !== null) {
+                $problems[] = ['page' => $page, 'link' => $link, 'message' => "only the webspace serves $prefix, a static host has no PHP"];
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * What the webspace answers at each URL that serves no Page but leads somewhere: every old URL a Page
+     * had (Redirects), and the source-language path of each Page under `/<lang>/`, which goes to the Page
+     * in that language or, without a Translation, in the source language. A static host can't match
+     * paths that were never Pages, so these are all the URLs the webspace redirects.
+     *
+     * @param list<string> $translations
+     * @return array<string, Redirect> by URL, sorted
+     */
+    private function redirects(UrlTree $tree, string $source, array $translations): array
+    {
+        $redirects = [];
+        foreach (Redirects::of($this->site, $tree)->all() as $url => [$status, $location]) {
+            $redirects[$url] = ['status' => $status, 'location' => $location];
+        }
+        foreach ($tree->live() as $url) {
+            if (($tree->page($url)[1] ?? null) !== $source) {
+                continue;
+            }
+            foreach ($translations as $lang) {
+                $location = $tree->redirect("/$lang$url");
+                if ($location !== null && !isset($redirects["/$lang$url"])) {
+                    $redirects["/$lang$url"] = ['status' => 302, 'location' => $location];
+                }
+            }
+        }
+        ksort($redirects, SORT_STRING);
+
+        return $redirects;
+    }
+
+    /**
+     * `.htaccess` for a static Apache host: the redirects, then the 404 and 410 pages in the language
+     * of the path, then types and headers as the webspace sends them.
+     *
+     * @param array<string, Redirect> $redirects
+     * @param list<string> $translations
+     */
+    private static function htaccess(array $redirects, array $translations): string
+    {
+        $rules = '';
+        foreach ($redirects as $url => ['status' => $status, 'location' => $location]) {
+            // `/?`: the same rule takes the URL without its slash, so that is one hop too.
+            $pattern = '^' . preg_quote(trim($url, '/'), '~') . ($url === '/' ? '$' : '/?$');
+            $rules .= $location === null ? "RewriteRule $pattern - [G]\n" : "RewriteRule $pattern $location [R=$status,L]\n";
+        }
+        $errors = "ErrorDocument 404 /404.html\nErrorDocument 410 /410.html\n";
+        foreach ($translations as $lang) {
+            $errors .= "<If \"%{REQUEST_URI} =~ m#^/$lang/#\">\n\tErrorDocument 404 /$lang/404.html\n\tErrorDocument 410 /$lang/410.html\n</If>\n";
+        }
+
+        return <<<HTACCESS
+            # Written by leporello export. Edits here are overwritten.
+            RewriteEngine On
+            RewriteBase /
+
+            # The manifest is for whatever runs the Export, not for visitors.
+            RewriteRule ^\\.export\\.json$ - [R=404,L]
+
+            # Old URLs of Pages, and Pages under a language they have no Translation into.
+            $rules
+            $errors
+            AddType "text/html; charset=utf-8" .html
+            AddType "text/css; charset=utf-8" .css
+            AddType "application/xml; charset=utf-8" .xml
+            AddType font/woff2 .woff2
+            AddType font/woff .woff
+            AddType image/svg+xml .svg
+            AddType image/jpeg .jpg
+            AddType image/png .png
+            AddType image/webp .webp
+            AddType application/pdf .pdf
+            AddType application/json .json
+            AddType application/gzip .gz
+            # The search client inflates the index itself, so no host may have the browser inflate it first.
+            RemoveEncoding .gz
+            <IfModule mod_headers.c>
+            	Header set X-Content-Type-Options "nosniff"
+            	<FilesMatch "\\.(?:html|json)$">
+            		Header set Cache-Control "no-cache"
+            	</FilesMatch>
+            	<FilesMatch "\\.pdf$">
+            		Header set Content-Disposition "attachment"
+            	</FilesMatch>
+            	# Their names hold a hash of their bytes, so a name never changes what it serves. So does a version of the search index.
+            	<If "%{REQUEST_URI} =~ m#^/(assets|media|search/[^/]+/[0-9a-f]{16})/#">
+            		Header set Cache-Control "public, max-age=31536000, immutable"
+            	</If>
+            </IfModule>
+
+            HTACCESS;
+    }
+
+    /** A redirect for a host that reads no `.htaccess`: a page that sends the browser on at once, and asks search engines to index the target. */
+    private static function refresh(string $lang, string $location, string $canonical): string
+    {
+        $title = $lang === 'de' ? 'Weiter zur Seite' : 'Continue to the page';
+        $location = htmlspecialchars($location, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $canonical = htmlspecialchars($canonical, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+
+        return <<<HTML
+            <!doctype html>
+            <html lang="$lang">
+            <meta charset="utf-8">
+            <meta name="robots" content="noindex">
+            <meta http-equiv="refresh" content="0; url=$location">
+            <link rel="canonical" href="$canonical">
+            <title>$title</title>
+            <p><a href="$location">$title</a></p>
+            </html>
+
+            HTML;
+    }
+
+    /** RFC 3339 on the wall clock of $zone, with `Z` for UTC. */
+    private static function onWallClock(int $time, \DateTimeZone $zone): string
+    {
+        $wallClock = (new \DateTimeImmutable("@$time"))->setTimezone($zone);
+
+        return $zone->getName() === 'UTC' ? $wallClock->format('Y-m-d\TH:i:s\Z') : $wallClock->format(DATE_RFC3339);
+    }
+
+    /**
+     * Builds the Export in `public.part/`, then swaps it in for `public/`, so a crash or a failed write
+     * never leaves half an Export where the last one was. Leftovers of a cut-short run go first.
+     *
+     * @param array<string, string> $files path in the Export => bytes
+     * @param array<string, string> $copies path in the Export => the file to copy
+     */
+    private function write(array $files, array $copies): void
+    {
+        $part = "$this->root/public.part";
+        $old = "$this->root/public.old";
+        foreach ([$part, $old] as $leftover) {
+            self::remove($leftover);
+        }
+        foreach ($files + $copies as $path => $from) {
+            $to = $part . $path;
+            if (!is_dir(dirname($to)) && !mkdir(dirname($to), 0777, true) && !is_dir(dirname($to))) {
+                throw new \RuntimeException('Could not create ' . dirname($to) . '.');
+            }
+            if (isset($files[$path]) ? file_put_contents($to, $from) === false : !copy($from, $to)) {
+                throw new \RuntimeException("Could not write $to.");
+            }
+        }
+        if (is_dir("$this->root/public") && !rename("$this->root/public", $old)) {
+            throw new \RuntimeException('Could not move the last Export aside.');
+        }
+        if (!rename($part, "$this->root/public")) {
+            throw new \RuntimeException('Could not move the Export to public/.');
+        }
+        self::remove($old);
+    }
+
+    private static function remove(string $path): void
+    {
+        if (is_dir($path) && !is_link($path)) {
+            foreach (array_diff(scandir($path) ?: [], ['.', '..']) as $entry) {
+                self::remove("$path/$entry");
+            }
+            rmdir($path);
+        } elseif (file_exists($path) || is_link($path)) {
+            unlink($path);
+        }
+    }
+}

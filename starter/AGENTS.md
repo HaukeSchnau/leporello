@@ -1,0 +1,86 @@
+# Agent instructions
+
+This is a Leporello Site: Backstube Möwe, the starter every client Site begins from. Leporello is a flat-file PHP CMS. The Schema lives in code, Content lives in `content/` as one `page.json` per Page, and every edit to Content is a Change set.
+
+## The loop: `check`, then `build`
+
+Run both from this folder after `composer install`.
+
+1. Change the Schema, a template, a stylesheet or a sample.
+2. Run `vendor/bin/leporello check`. It builds the Schema dump and the typed template classes, runs PHPStan on `site/`, validates every Page and every sample against the Schema, renders every Page and the Kit preview, and reports drift. It prints JSON and exits 1 when any list holds a problem.
+3. Fix every problem it lists, then run it again. Each problem names its file, and its Field path or line.
+4. Run `vendor/bin/leporello build`. It writes `build/` and fails on any design problem, each with a `fix`.
+
+Both must pass with every list empty before you hand the work back. `stale` lists English texts that fell behind the German. They are work for the client and don't fail `check`.
+
+## Where things are
+
+| Path | What it holds |
+|---|---|
+| `site/schema.php` | The Schema: languages, Tones, the Kit of Section types, Templates |
+| `site/config.php` | Hosts (the first is the canonical origin), time zone, SMTP |
+| `site/layout.php` | The HTML around every Page. It gets `$page`, `$pages`, `$dates`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
+| `site/templates/<template>.php` | One per Template. It sees `$page`, `$pages`, `$dates` and `$menu` |
+| `site/sections/<type>.php` | One per Section type. It sees `$section`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
+| `site/sections/<type>.css` | The Section type's styles |
+| `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview, with the moment and the Pages it shows |
+| `site/theme.css` | Type, spacing and shape for the whole Site. No colours |
+| `assets/fonts/` | The self-hosted fonts and their licences |
+| `content/`, `media/` | Pages, the Change log and the media library |
+| `storage/`, `build/`, `public/` | Generated or private. Never commit them |
+
+## Rules
+
+- **Colours come only from the Tones** in `site/schema.php`, through `var(--bg)`, `var(--fg)`, `var(--muted)`, `var(--accent)`, `var(--on-accent)` and `var(--line)`. `build` refuses a colour literal and any Tone below WCAG AA.
+- **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
+- **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
+- **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library.
+- **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form.
+- **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
+- **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add images with `vendor/bin/leporello media:import <file>`.
+
+## Adding a Section type
+
+1. Declare it in `site/schema.php` with `SectionType::make()`, its Variants, its Tones and its Fields, and allow it in a sections Field.
+2. Write `site/sections/<type>.php`, `site/sections/<type>.css` with a rule for each Variant, and `site/sections/<type>.sample.json` with a value for each Field. Missing values are `null`, and list items need an `it_` ID.
+3. Run `check`, then `build`.
+
+## News, events and other lists of Pages
+
+Events are Pages of the Template `termin` and news are Pages of `neuigkeit`, so clients create, schedule and translate them like any other Page. The Sections `termine` and `aktuelles` list them:
+
+```php
+$termine = array_filter($pages->of(\Site\TerminPage::class), static fn ($termin): bool => !$dates->dayHasPassed($termin->start));
+usort($termine, static fn ($a, $b): int => $a->start->raw() <=> $b->start->raw());
+```
+
+- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in path order. Drafts and unlisted Pages stay out. Sort and filter in the template.
+- Each entry is that Page, typed as in its own template, and `$termin->url()` links to it.
+- A date Field prints in the Page's language. `raw()` is the stored value, for `<time datetime>` and for sorting.
+- Leporello renders the list again when one of the Pages changes and when a date it compared passes. You don't clear any cache.
+- Leave `data-field` off a listed Page's values: it names Fields of the Page being shown.
+
+## A custom Field type
+
+`zeitraum` in `site/schema.php` is a range of whole days, such as a holiday closure. A custom Field type has three parts:
+
+- `shape()`: what a value looks like, as JSON Schema. The panel builds its form from it.
+- `validate()`: what the shape can't say, such as an end before the start. It returns a list of messages.
+- `render()`: the plain text a value prints as, in the Page's language. Leporello escapes it.
+
+A template prints the value with `<?= $sonder->zeitraum ?>` and reads its parts as `$sonder->zeitraum->von`, typed from the shape. Declare a new type with `FieldType::make()` in `fieldTypes()`, and use it with `Custom::make()->of('<type>')`.
+
+## The Kit preview
+
+`/panel/kit/` shows every Section type in every Variant and Tone it accepts, filled from its sample. It needs a panel login and is never indexed. The preview never shows the Site's own Pages or today's date, so it doesn't go stale. A sample names both itself, beside its Fields, and `check` asks for them when a template reads them:
+
+- `"$now": "2026-12-21T10:00"` is the moment the Section shows at. A Section type that reads `$dates` needs it.
+- `"$pages": [ … ]` holds the Pages `$pages` lists, each as a whole `page.json`.
+
+Take screenshots of it at 390 and 1440 px wide to review a design change.
+
+## Starting a client Site from this starter
+
+- Put the client's domain first in `hosts` in `site/config.php`, and their mailbox under `smtp`.
+- In `composer.json`, remove the `repositories` entry, which points at the Leporello checkout this starter lives in. Then require the released `leporello/cms`.
+- Replace the Tones, fonts, Content and media with the client's, and keep `check` and `build` passing.

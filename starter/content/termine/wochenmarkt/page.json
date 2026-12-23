@@ -1,0 +1,15 @@
+{
+    "format": 1,
+    "id": "pg_01MAEM9P07GZATQWKGCVBK211R",
+    "template": "termin",
+    "status": "listed",
+    "fields": {
+        "title": "Wochenmarkt Westerland",
+        "start": "2027-04-03T08:00",
+        "ende": "2027-10-30",
+        "kurztext": "Jeden Samstag von 8 bis 13 Uhr an unserem Stand.",
+        "kategorie": "markt",
+        "ausgebucht": false,
+        "inhalt": null
+    }
+}

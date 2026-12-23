@@ -2,7 +2,7 @@
 import { Flake } from "@calder-ci/core"
 
 export const flake = Flake.make({
-  packages: [],
-  checks: ["composer-validate", "php-lint", "phpstan", "phpunit-php83", "phpunit-php86"],
-  devShells: ["default"],
+  packages: ["panel"],
+  checks: ["composer-validate", "panel-browser", "panel-test", "panel-typecheck", "php-lint", "phpstan", "phpunit-apache", "phpunit-apache-suexec", "phpunit-php83", "phpunit-php86", "release-tag", "search-client-built", "stemmers-generated"],
+  devShells: ["default", "release"],
 })

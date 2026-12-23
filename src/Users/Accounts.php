@@ -1,0 +1,595 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Users;
+
+use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
+use Leporello\Json;
+use Leporello\SiteFiles;
+use Leporello\TestHooks;
+
+/**
+ * The accounts in `storage/accounts/`, one file per account named by its `us_` ID, never by an
+ * address. The first admin needs the one-time setup secret, which `storage/setup.json` keeps as a
+ * hash until it is used. Every later account starts without a password: an admin creates it and
+ * hands its person a one-time password link, whose hash the account's file keeps until it is used.
+ *
+ * An account is `invited` until its person sets a password, then `active`, and `disabled` from the
+ * moment an admin disables it until an admin enables it again.
+ */
+final readonly class Accounts
+{
+    private const int MIN_PASSWORD_BYTES = 12;
+
+    /** bcrypt reads no further, so a longer password would match on its first 72 bytes alone. */
+    private const int MAX_PASSWORD_BYTES = 72;
+
+    /** The admin hands the link over by hand, so it outlasts a weekend, but not by much. */
+    public const int LINK_SECONDS = 72 * 3600;
+
+    /** A reset link waits in a mailbox that someone else may read later, so it lasts only for the reset. */
+    public const int RESET_SECONDS = 30 * 60;
+
+    /**
+     * Hashes of random passwords, made with the same algorithm and cost as real ones. An unknown
+     * address is checked against one, so it takes as long as a wrong password.
+     */
+    private const string DUMMY_ARGON2ID = '$argon2id$v=19$m=19456,t=2,p=1$YVhZZWFoejlvcmYwV1BCYw$7AacA15qDO63urJeLkf79xiJ7PKI5B4e7mCkQ6eF2es';
+    private const string DUMMY_BCRYPT = '$2y$12$2ZXDYkn3MvgZvWt4Qu51IuqrIM.zq8KizWMakxU8JrFwL.pY6cQvW';
+
+    private string $setupFile;
+
+    private function __construct(
+        private string $folder,
+        private AtomicFiles $files,
+    ) {
+        $this->setupFile = dirname($folder) . '/setup.json';
+    }
+
+    public static function of(SiteFiles $site): self
+    {
+        return new self($site->storage('accounts'), new AtomicFiles($site->storage('tmp')));
+    }
+
+    /** The form an address is stored, looked up and counted in. */
+    public static function normalize(string $email): string
+    {
+        return strtolower(trim($email));
+    }
+
+    /**
+     * A fresh setup secret, which replaces one that was never used. Only its hash is kept.
+     *
+     * @throws AccountError once the first admin exists
+     */
+    public function mintSetupSecret(): string
+    {
+        return $this->locked(function (): string {
+            $this->refuseOnceAnAdminExists();
+            $secret = self::randomToken();
+            $this->files->replace($this->setupFile, Json::encode(['secretHash' => hash('sha256', $secret)]));
+
+            return $secret;
+        });
+    }
+
+    /**
+     * Uses up the setup secret: its hash is deleted with the account's creation.
+     *
+     * @throws AccountError for bad input or a wrong or used-up secret
+     */
+    public function createFirstAdmin(string $secret, string $email, string $password): Account
+    {
+        $email = self::address($email);
+        self::refuseBadPassword($password);
+
+        return $this->locked(function () use ($secret, $email, $password): Account {
+            $stored = @file_get_contents($this->setupFile);
+            $setup = is_string($stored) ? Json::decode($stored) : null;
+            $hash = $setup instanceof \stdClass ? ($setup->secretHash ?? null) : null;
+            if (!is_string($hash) || !hash_equals($hash, hash('sha256', $secret))) {
+                throw new AccountError('The setup secret is wrong. Mint one with leporello setup:secret.');
+            }
+            $account = new Account(Ids::new('us'), $email, 'admin');
+            $this->write((object) [
+                ...$account->toJson(),
+                'passwordHash' => password_hash($password, ...self::algorithm()),
+                'createdAt' => TestHooks::now(),
+                'disabledAt' => null,
+                'passwordLink' => null,
+            ]);
+            unlink($this->setupFile);
+
+            return $account;
+        });
+    }
+
+    /**
+     * A new account, without a password until its person uses the link.
+     *
+     * @param 'admin'|'editor' $role
+     * @return array{AccountEntry, PasswordLink}
+     * @throws AccountError when the address is no address or already has an account
+     */
+    public function invite(string $email, string $role): array
+    {
+        $email = self::address($email);
+
+        return $this->locked(function () use ($email, $role): array {
+            foreach ($this->all() as $record) {
+                if ($record->email === $email) {
+                    throw new AccountTaken('This address already has an account.');
+                }
+            }
+            $link = PasswordLink::mint(self::LINK_SECONDS);
+            $record = (object) [
+                'id' => Ids::new('us'),
+                'email' => $email,
+                'role' => $role,
+                'passwordHash' => null,
+                'createdAt' => TestHooks::now(),
+                'disabledAt' => null,
+                'passwordLink' => $link->stored(),
+            ];
+            $this->write($record);
+
+            return [self::entry($record), $link];
+        });
+    }
+
+    /** @return list<AccountEntry> every account, oldest first */
+    public function list(): array
+    {
+        $entries = array_map(self::entry(...), iterator_to_array($this->all(), false));
+        usort($entries, static fn (AccountEntry $a, AccountEntry $b): int => strcmp($a->account->id, $b->account->id));
+
+        return $entries;
+    }
+
+    /**
+     * Disables the account and voids its open password link. Its sessions are the caller's to end.
+     *
+     * @return ?AccountEntry null when there is no such account
+     */
+    public function disable(string $id): ?AccountEntry
+    {
+        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => $record->disabledAt ?? TestHooks::now(), 'passwordLink' => null]);
+    }
+
+    /** @return ?AccountEntry null when there is no such account */
+    public function enable(string $id): ?AccountEntry
+    {
+        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => null]);
+    }
+
+    /**
+     * A new password link for the account, which voids the one before. Until it is used, the old
+     * password keeps working.
+     *
+     * @return ?array{AccountEntry, PasswordLink} null when there is no such account
+     * @throws AccountError for a disabled account
+     */
+    public function newLink(string $id): ?array
+    {
+        $link = PasswordLink::mint(self::LINK_SECONDS);
+        $entry = $this->change($id, static function (\stdClass $record) use ($link): \stdClass {
+            if (is_string($record->disabledAt ?? null)) {
+                throw new AccountError('A disabled account gets no password link. Enable it first.');
+            }
+
+            return (object) [...(array) $record, 'passwordLink' => $link->stored()];
+        });
+
+        return $entry === null ? null : [$entry, $link];
+    }
+
+    /**
+     * A reset link for the account with the address $email, which voids its open link. A disabled
+     * account and an unknown address get none, and the caller answers the same either way.
+     *
+     * @return ?array{Account, PasswordLink}
+     */
+    public function resetLink(string $email): ?array
+    {
+        $email = self::normalize($email);
+
+        return $this->locked(function () use ($email): ?array {
+            foreach ($this->all() as $record) {
+                if ($record->email === $email && self::status($record) !== 'disabled') {
+                    $link = PasswordLink::mint(self::RESET_SECONDS);
+                    $this->write((object) [...(array) $record, 'passwordLink' => $link->stored()]);
+
+                    return [self::account($record), $link];
+                }
+            }
+
+            return null;
+        });
+    }
+
+    /**
+     * Sets the active account's password to $password when $current is its password, and voids its
+     * open link. Its sessions are the caller's to end.
+     *
+     * @return ?Account null when $current is not the password
+     * @throws AccountError for a new password outside the rules
+     */
+    public function changePassword(string $id, string $current, string $password): ?Account
+    {
+        self::refuseBadPassword($password);
+
+        return $this->locked(function () use ($id, $current, $password): ?Account {
+            $record = $this->record($id);
+            if ($record === null || self::status($record) !== 'active' || !is_string($record->passwordHash) || strlen($current) > self::MAX_PASSWORD_BYTES || !password_verify($current, $record->passwordHash)) {
+                return null;
+            }
+            $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null]);
+
+            return self::account($record);
+        });
+    }
+
+    /**
+     * Sets the password of the account whose open link $token is, and uses the link up.
+     *
+     * @throws AccountError for a password outside the rules
+     * @throws LinkInvalid when no open link is $token: unknown, used, expired or voided
+     */
+    public function setPassword(string $token, string $password): Account
+    {
+        self::refuseBadPassword($password);
+        $hash = PasswordLink::hash($token);
+
+        return $this->locked(function () use ($hash, $password): Account {
+            foreach ($this->all() as $record) {
+                if (PasswordLink::opens($record->passwordLink ?? null, $hash) && !is_string($record->disabledAt ?? null)) {
+                    $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null]);
+
+                    return self::account($record);
+                }
+            }
+            throw new LinkInvalid('No open password link has this token.');
+        });
+    }
+
+    /**
+     * The account when $password is its password. Every failure takes one password check, so a
+     * wrong password, an unknown address and an over-long password take the same time.
+     */
+    public function logIn(string $email, string $password): ?Account
+    {
+        $email = self::normalize($email);
+        $found = null;
+        foreach ($this->all() as $record) {
+            if ($record->email === $email) {
+                $found = $record;
+            }
+        }
+        $hash = $found !== null && is_string($found->passwordHash ?? null) ? $found->passwordHash : self::dummyHash();
+        // An over-long password is checked as the empty string, which never matches but costs the same.
+        $verified = password_verify(strlen($password) <= self::MAX_PASSWORD_BYTES ? $password : '', $hash);
+
+        return $verified && $found !== null && self::status($found) === 'active' ? self::account($found) : null;
+    }
+
+    /** The account by its ID whatever its status, as an admin manages it. */
+    public function entryOf(string $id): ?AccountEntry
+    {
+        $record = $this->record($id);
+
+        return $record === null ? null : self::entry($record);
+    }
+
+    /** The account by its ID while it is active; an invited or disabled account acts on nothing. */
+    public function find(string $id): ?Account
+    {
+        $record = $this->record($id);
+
+        return $record !== null && self::status($record) === 'active' ? self::account($record) : null;
+    }
+
+    public function secondFactors(string $id): SecondFactors
+    {
+        $record = $this->record($id);
+
+        return $record === null ? new SecondFactors(false, []) : self::factorsOf($record);
+    }
+
+    /**
+     * A new TOTP secret for the account, which counts once a code from it confirms it. A secret not
+     * confirmed yet is replaced; a confirmed one stays until it is removed.
+     *
+     * @return ?string null when there is no such account
+     * @throws AccountError when the account has a confirmed secret
+     */
+    public function startTotp(string $id): ?string
+    {
+        $secret = Totp::mintSecret();
+        $started = $this->change($id, static function (\stdClass $record) use ($secret): \stdClass {
+            if (self::factorsOf($record)->totp) {
+                throw new AccountError('The account has TOTP already.');
+            }
+
+            return (object) [...(array) $record, 'totp' => ['secret' => $secret, 'confirmed' => false, 'lastStep' => null]];
+        });
+
+        return $started === null ? null : $secret;
+    }
+
+    /**
+     * Whether $code is the account's TOTP code at $time, and uses it up: no code of that step or an
+     * earlier one counts again. With $confirm, the code must come from a secret that is not confirmed
+     * yet, and confirms it; without, from a confirmed one.
+     */
+    public function useTotp(string $id, string $code, int $time, bool $confirm): bool
+    {
+        return $this->locked(function () use ($id, $code, $time, $confirm): bool {
+            $record = $this->record($id);
+            $totp = $record->totp ?? null;
+            if ($record === null || !$totp instanceof \stdClass || !is_string($totp->secret ?? null) || ($totp->confirmed ?? null) !== !$confirm) {
+                return false;
+            }
+            $step = Totp::match($totp->secret, $code, $time, is_int($totp->lastStep ?? null) ? $totp->lastStep : null);
+            if ($step === null) {
+                return false;
+            }
+            $this->write((object) [...(array) $record, 'totp' => ['secret' => $totp->secret, 'confirmed' => true, 'lastStep' => $step]]);
+
+            return true;
+        });
+    }
+
+    /**
+     * @return bool whether the account had TOTP
+     * @throws AccountError when it is an admin's last second factor
+     */
+    public function removeTotp(string $id): bool
+    {
+        $had = false;
+        $this->change($id, static function (\stdClass $record) use (&$had): \stdClass {
+            $had = self::factorsOf($record)->totp;
+            $changed = (object) [...(array) $record, 'totp' => null];
+            self::refuseAdminWithoutFactor($record, $changed);
+
+            return $changed;
+        });
+
+        return $had;
+    }
+
+    public function addPasskey(string $id, Passkey $passkey): void
+    {
+        $this->change($id, static fn (\stdClass $record): \stdClass => (object) [
+            ...(array) $record,
+            'passkeys' => [...array_map(static fn (Passkey $kept): array => $kept->stored(), self::factorsOf($record)->passkeys), $passkey->stored()],
+        ]);
+    }
+
+    /** @return ?array{Account, Passkey} the active account that registered the passkey $credentialId, and the passkey */
+    public function passkey(string $credentialId): ?array
+    {
+        foreach ($this->all() as $record) {
+            foreach (self::factorsOf($record)->passkeys as $passkey) {
+                if (hash_equals($passkey->id, $credentialId)) {
+                    return self::status($record) === 'active' ? [self::account($record), $passkey] : null;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /** Records a login with the passkey, and the authenticator's new signature counter. */
+    public function passkeyUsed(string $id, string $credentialId, int $signCount): void
+    {
+        $this->change($id, static fn (\stdClass $record): \stdClass => (object) [
+            ...(array) $record,
+            'passkeys' => array_map(
+                static fn (Passkey $passkey): array => $passkey->id === $credentialId
+                    ? [...$passkey->stored(), 'signCount' => $signCount, 'lastUsedAt' => TestHooks::now()]
+                    : $passkey->stored(),
+                self::factorsOf($record)->passkeys,
+            ),
+        ]);
+    }
+
+    /**
+     * @return bool whether the account had the passkey
+     * @throws AccountError when it is an admin's last second factor
+     */
+    public function removePasskey(string $id, string $credentialId): bool
+    {
+        $had = false;
+        $this->change($id, static function (\stdClass $record) use ($credentialId, &$had): \stdClass {
+            $passkeys = self::factorsOf($record)->passkeys;
+            $kept = array_values(array_filter($passkeys, static fn (Passkey $passkey): bool => $passkey->id !== $credentialId));
+            $had = count($kept) < count($passkeys);
+            $changed = (object) [...(array) $record, 'passkeys' => array_map(static fn (Passkey $passkey): array => $passkey->stored(), $kept)];
+            self::refuseAdminWithoutFactor($record, $changed);
+
+            return $changed;
+        });
+
+        return $had;
+    }
+
+    private static function factorsOf(\stdClass $record): SecondFactors
+    {
+        $totp = $record->totp ?? null;
+        $passkeys = is_array($record->passkeys ?? null) ? $record->passkeys : [];
+
+        return new SecondFactors(
+            $totp instanceof \stdClass && ($totp->confirmed ?? null) === true,
+            array_values(array_filter(array_map(Passkey::fromStored(...), $passkeys))),
+        );
+    }
+
+    /**
+     * An admin who had a second factor keeps one; one who never had one is still enrolling.
+     *
+     * @throws AccountError
+     */
+    private static function refuseAdminWithoutFactor(\stdClass $before, \stdClass $after): void
+    {
+        $was = self::factorsOf($before);
+        $is = self::factorsOf($after);
+        if ($before->role === 'admin' && ($was->totp || $was->passkeys !== []) && !$is->totp && $is->passkeys === []) {
+            throw new AccountError('An admin keeps at least one second factor.');
+        }
+    }
+
+    private function record(string $id): ?\stdClass
+    {
+        if (!Ids::isAccount($id)) {
+            return null;
+        }
+        $bytes = @file_get_contents($this->file($id));
+        $record = is_string($bytes) ? Json::decode($bytes) : null;
+
+        return $record instanceof \stdClass ? $record : null;
+    }
+
+    /**
+     * @param \Closure(\stdClass): \stdClass $change
+     */
+    private function change(string $id, \Closure $change): ?AccountEntry
+    {
+        return $this->locked(function () use ($id, $change): ?AccountEntry {
+            $record = $this->record($id);
+            if ($record === null) {
+                return null;
+            }
+            $record = $change($record);
+            $this->write($record);
+
+            return self::entry($record);
+        });
+    }
+
+    private function write(\stdClass $record): void
+    {
+        $id = $record->id ?? null;
+        if (!is_string($id) || !Ids::isAccount($id)) {
+            throw new \LogicException('An account needs its ID.');
+        }
+        $this->files->replace($this->file($id), Json::encode($record));
+    }
+
+    /** @return 'invited'|'active'|'disabled' */
+    private static function status(\stdClass $record): string
+    {
+        return match (true) {
+            is_string($record->disabledAt ?? null) => 'disabled',
+            is_string($record->passwordHash ?? null) => 'active',
+            default => 'invited',
+        };
+    }
+
+    private static function entry(\stdClass $record): AccountEntry
+    {
+        return new AccountEntry(self::account($record), self::status($record), is_string($record->createdAt ?? null) ? $record->createdAt : null);
+    }
+
+    /** @throws AccountError */
+    private static function address(string $email): string
+    {
+        $email = self::normalize($email);
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            throw new AccountError('The address is not an email address.');
+        }
+
+        return $email;
+    }
+
+    /** @throws AccountError */
+    private static function refuseBadPassword(string $password): void
+    {
+        if (strlen($password) < self::MIN_PASSWORD_BYTES || strlen($password) > self::MAX_PASSWORD_BYTES) {
+            throw new AccountError(sprintf('The password must be %d to %d bytes long.', self::MIN_PASSWORD_BYTES, self::MAX_PASSWORD_BYTES));
+        }
+    }
+
+    private function refuseOnceAnAdminExists(): void
+    {
+        foreach ($this->all() as $record) {
+            if ($record->role === 'admin') {
+                throw new AccountError('The first admin exists, so the setup secret no longer works.');
+            }
+        }
+    }
+
+    /** @return iterable<\stdClass> every account file, decoded */
+    private function all(): iterable
+    {
+        foreach (scandir($this->folder) ?: [] as $name) {
+            if (str_ends_with($name, '.json') && Ids::isAccount(substr($name, 0, -5))) {
+                $record = Json::decode((string) file_get_contents("$this->folder/$name"));
+                if ($record instanceof \stdClass) {
+                    yield $record;
+                }
+            }
+        }
+    }
+
+    private static function account(mixed $record): Account
+    {
+        if (
+            !$record instanceof \stdClass || !is_string($record->id ?? null) || !is_string($record->email ?? null)
+            || !in_array($record->role ?? null, ['admin', 'editor'], true)
+        ) {
+            throw new \RuntimeException('An account file is broken.');
+        }
+
+        return new Account($record->id, $record->email, $record->role);
+    }
+
+    private function file(string $id): string
+    {
+        return "$this->folder/$id.json";
+    }
+
+    /**
+     * @template T
+     * @param \Closure(): T $work
+     * @return T
+     */
+    private function locked(\Closure $work): mixed
+    {
+        $lock = fopen(dirname($this->folder) . '/accounts.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            throw new \RuntimeException('Could not lock the accounts.');
+        }
+        try {
+            return $work();
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+
+    /**
+     * Argon2id where PHP has it, at OWASP's 19 MiB and two passes, and bcrypt at cost 12 otherwise.
+     * The dummy hashes use the same settings.
+     *
+     * @return array{string, array<string, int>}
+     */
+    private static function algorithm(): array
+    {
+        return defined('PASSWORD_ARGON2ID')
+            ? [PASSWORD_ARGON2ID, ['memory_cost' => 19456, 'time_cost' => 2, 'threads' => 1]]
+            : [PASSWORD_BCRYPT, ['cost' => 12]];
+    }
+
+    private static function dummyHash(): string
+    {
+        return defined('PASSWORD_ARGON2ID') ? self::DUMMY_ARGON2ID : self::DUMMY_BCRYPT;
+    }
+
+    /** 256 random bits in URL-safe base64, 43 characters. */
+    private static function randomToken(): string
+    {
+        return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+    }
+}

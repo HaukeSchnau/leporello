@@ -1,0 +1,265 @@
+/* Type, spacing and shape for the whole Site. Colours come from the Tones in site/schema.php.
+   cqi units resolve against each Section's own width. */
+@font-face {
+	font-family: "Fraunces";
+	src: url("../assets/fonts/fraunces.woff2") format("woff2");
+	font-weight: 100 900;
+	font-display: swap;
+}
+
+@font-face {
+	font-family: "Work Sans";
+	src: url("../assets/fonts/work-sans.woff2") format("woff2");
+	font-weight: 100 900;
+	font-display: swap;
+}
+
+:root {
+	--font-display: "Fraunces", Georgia, serif;
+	--font-body: "Work Sans", system-ui, sans-serif;
+	--text-sm: 0.875rem;
+	--text-base: 1rem;
+	--text-lg: 1.1875rem;
+	--text-h2: clamp(1.5rem, 1.1rem + 2.4cqi, 2.25rem);
+	--text-display: clamp(2.25rem, 1.5rem + 4cqi, 3.5rem);
+	--space-2: 0.5rem;
+	--space-3: 0.75rem;
+	--space-4: 1rem;
+	--space-5: 1.5rem;
+	--space-6: 2rem;
+	--space-7: 3rem;
+	--space-section: clamp(2.75rem, 8cqi, 5rem);
+	--gutter: clamp(1rem, 5cqi, 2.5rem);
+	--content-max: 68rem;
+	--text-max: 40rem;
+	--radius: 16px;
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	font: 400 var(--text-base) / 1.55 var(--font-body);
+	-webkit-font-smoothing: antialiased;
+}
+
+:is(h1, h2, h3) {
+	margin: 0;
+	font-family: var(--font-display);
+	font-weight: 600;
+	line-height: 1.1;
+	letter-spacing: -0.01em;
+	text-wrap: balance;
+}
+
+p {
+	margin: 0;
+}
+
+a {
+	color: inherit;
+	text-underline-offset: 0.2em;
+}
+
+img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+}
+
+:focus-visible {
+	outline: 3px solid var(--accent);
+	outline-offset: 3px;
+}
+
+/* The layout: site/layout.php */
+.kopf {
+	container-type: inline-size;
+	border-bottom: 1px solid var(--line);
+}
+
+.kopf-inner,
+.fuss-inner {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-3) var(--space-6);
+	max-width: var(--content-max);
+	margin-inline: auto;
+	padding: var(--space-4) var(--gutter);
+}
+
+.kopf-name {
+	font: 600 var(--text-lg) / 1.2 var(--font-display);
+	text-decoration: none;
+}
+
+.kopf nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-5);
+}
+
+.kopf nav a {
+	text-decoration: none;
+}
+
+.kopf nav a:hover {
+	text-decoration: underline;
+	text-decoration-color: var(--accent);
+	text-decoration-thickness: 2px;
+}
+
+/* The search box, which the search client shows and fills with hits */
+.kopf {
+	position: relative;
+	z-index: 1;
+}
+
+.suche {
+	position: relative;
+	flex: 1 1 14rem;
+	max-width: 22rem;
+}
+
+@container (width < 40rem) {
+	.suche {
+		flex-basis: 100%;
+		max-width: none;
+	}
+}
+
+.suche-label {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.suche input {
+	width: 100%;
+	padding: var(--space-2) var(--space-3);
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--bg);
+	color: var(--fg);
+	font: inherit;
+}
+
+.suche-ergebnisse {
+	position: absolute;
+	inset-inline-end: 0;
+	top: calc(100% + var(--space-2));
+	width: min(34rem, calc(100vw - 2 * var(--gutter)));
+	max-height: 70vh;
+	overflow-y: auto;
+	padding: var(--space-4) var(--space-5);
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--bg);
+	color: var(--fg);
+}
+
+.suche-ergebnisse [role="status"] {
+	color: var(--muted);
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.suche-ergebnisse ol {
+	display: grid;
+	gap: var(--space-4);
+	margin: var(--space-3) 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.suche-ergebnisse li a {
+	font-weight: 600;
+	text-decoration-color: var(--accent);
+}
+
+.suche-ergebnisse li p {
+	margin-top: var(--space-2);
+	color: var(--muted);
+	font-size: var(--text-sm);
+	overflow-wrap: anywhere;
+}
+
+.suche-ergebnisse mark {
+	border-radius: 3px;
+	padding-inline: 0.1em;
+	background: var(--accent);
+	color: var(--on-accent);
+}
+
+.suche-ergebnisse [data-search-kind] {
+	padding: 0 0.5em;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	font-size: var(--text-sm);
+	font-weight: 400;
+}
+
+.suche-ergebnisse button {
+	margin-top: var(--space-4);
+	padding: var(--space-2) var(--space-4);
+	border: 0;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font: inherit;
+	cursor: pointer;
+}
+
+.fuss {
+	container-type: inline-size;
+	font-size: var(--text-sm);
+}
+
+.fuss-inner {
+	padding-block: var(--space-6);
+}
+
+.fuss address {
+	font-style: normal;
+}
+
+/* A Page's own head above its Sections, as on a termin Page */
+.seitenkopf {
+	container-type: inline-size;
+}
+
+.seitenkopf-inner {
+	display: grid;
+	gap: var(--space-3);
+	max-width: var(--text-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter) 0;
+}
+
+/* An event or a news item may have no Sections, so nothing below it keeps the footer away. */
+.seitenkopf:last-child .seitenkopf-inner {
+	padding-bottom: var(--space-section);
+}
+
+.seitenkopf h1 {
+	font-size: var(--text-display);
+}
+
+.seitenkopf-marke {
+	justify-self: start;
+	padding: 0.2em 0.8em;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-size: var(--text-sm);
+	font-weight: 600;
+}

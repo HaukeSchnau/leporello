@@ -1,0 +1,121 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello;
+
+use Leporello\Media\Library;
+use Leporello\Schema\SchemaError;
+use Leporello\Schema\Site;
+
+/**
+ * Where one Site's code and Content live: together in the Site's repository, or apart on a
+ * webspace, where the code is the live release and `content/` sits in the docroot.
+ */
+final readonly class SiteFiles
+{
+    /**
+     * @param string $code the folder that holds `site/`
+     * @param string $content the `content/` folder
+     * @param string|null $webspace the docroot, or null for a Site's repository
+     */
+    private function __construct(
+        public string $code,
+        public string $content,
+        public ?string $webspace = null,
+    ) {}
+
+    /** The Site in $folder: a Site's repository, or a webspace's docroot, which has `pointers/`. */
+    public static function at(string $folder): self
+    {
+        if (!is_dir("$folder/pointers")) {
+            return new self($folder, "$folder/content");
+        }
+        $pointers = array_filter(scandir("$folder/pointers") ?: [], static fn (string $name): bool => preg_match('/\A\d{8}-./', $name) === 1);
+        if ($pointers === []) {
+            throw new SchemaError('pointers/ names no release.');
+        }
+        rsort($pointers, SORT_STRING);
+
+        return self::release($folder, "$folder/releases/" . substr($pointers[0], 9));
+    }
+
+    public static function release(string $webspace, string $release): self
+    {
+        return new self($release, "$webspace/content", $webspace);
+    }
+
+    public function schema(): Site
+    {
+        $file = "$this->code/site/schema.php";
+        if (!is_file($file)) {
+            throw new SchemaError('site/schema.php is missing. Run leporello in the Site\'s folder.');
+        }
+        $schema = (static fn () => require $file)();
+        if (!$schema instanceof Site) {
+            throw new SchemaError('site/schema.php must return a Leporello\Schema\Site.');
+        }
+
+        return $schema->withLibrary(Library::of($this));
+    }
+
+    /**
+     * The Site's host-facing settings from `site/config.php`.
+     *
+     * @throws ConfigError when the file is missing or has problems; `leporello check` lists them all
+     */
+    public function config(): Config
+    {
+        $config = $this->parseConfig();
+        if ($config instanceof Config) {
+            return $config;
+        }
+        $problem = $config[0] ?? ['path' => '', 'message' => 'has a problem'];
+
+        throw new ConfigError(($problem['path'] === '' ? $problem['message'] : "site/config.php, at {$problem['path']}, {$problem['message']}") . '. leporello check lists every problem.');
+    }
+
+    /**
+     * The problems of `site/config.php`, each at its path in the config.
+     *
+     * @return list<array{path: string, message: string}>
+     */
+    public function configProblems(): array
+    {
+        $config = $this->parseConfig();
+
+        return $config instanceof Config ? [] : $config;
+    }
+
+    /** @return Config|list<array{path: string, message: string}> */
+    private function parseConfig(): Config|array
+    {
+        $file = "$this->code/site/config.php";
+        if (!is_file($file)) {
+            return [['path' => '', 'message' => 'site/config.php is missing: it returns the Site\'s hosts and its other host-facing settings']];
+        }
+
+        return Config::parse((static fn () => require $file)());
+    }
+
+    /**
+     * The folder $name in `storage/`, created on first use. `storage/` sits beside `content/` and
+     * holds everything that is not Content, such as accounts, sessions and throttle counters. The
+     * web root denies it like every other folder it does not serve.
+     */
+    public function storage(string $name): string
+    {
+        $folder = $this->storagePath($name);
+        if (!is_dir($folder) && !@mkdir($folder, 0777, true) && !is_dir($folder)) {
+            throw new \RuntimeException("Could not create storage/$name/.");
+        }
+
+        return $folder;
+    }
+
+    /** Where $name sits in `storage/`, whether it exists or not. */
+    public function storagePath(string $name): string
+    {
+        return dirname($this->content) . "/storage/$name";
+    }
+}

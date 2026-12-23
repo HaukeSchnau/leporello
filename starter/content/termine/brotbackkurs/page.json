@@ -1,0 +1,179 @@
+{
+    "format": 1,
+    "id": "pg_01MAC74CGM9KQD1MBMR9VNNMZP",
+    "template": "termin",
+    "status": "listed",
+    "fields": {
+        "title": "Brotbackkurs für Einsteiger",
+        "start": "2027-03-13T10:00",
+        "ende": null,
+        "kurztext": "In drei Stunden backst du dein eigenes Sauerteigbrot. Noch vier Plätze frei.",
+        "kategorie": "kurs",
+        "ausgebucht": false,
+        "inhalt": [
+            {
+                "id": "se_01MAC74CGMPFH4E09KQ221D1WG",
+                "type": "text",
+                "variant": "normal",
+                "tone": "hell",
+                "fields": {
+                    "titel": null,
+                    "text": {
+                        "type": "doc",
+                        "content": [
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "In drei Stunden backst du mit uns dein eigenes Sauerteigbrot. Wir zeigen dir, wie du den Teig führst, formst und im Steinofen backst."
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "heading",
+                                "attrs": {
+                                    "level": 2
+                                },
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Was du mitbringst"
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "bulletList",
+                                "content": [
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "text": "Eine Schürze"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    },
+                                    {
+                                        "type": "listItem",
+                                        "content": [
+                                            {
+                                                "type": "paragraph",
+                                                "content": [
+                                                    {
+                                                        "type": "text",
+                                                        "text": "Gute Laune und etwas Geduld"
+                                                    }
+                                                ]
+                                            }
+                                        ]
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Dein Brot nimmst du am Ende warm mit nach Hause."
+                                    }
+                                ]
+                            },
+                            {
+                                "type": "paragraph",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": "Wir treffen uns in der Backstube in der Hafenstraße. Parken kannst du in der Straße hinter dem Laden. Wie der Tag abläuft, steht im "
+                                    },
+                                    {
+                                        "type": "text",
+                                        "marks": [
+                                            {
+                                                "type": "link",
+                                                "attrs": {
+                                                    "href": "md_01MACY8B3RT4RDZWKFSQXH2CGM"
+                                                }
+                                            }
+                                        ],
+                                        "text": "Kursprogramm"
+                                    },
+                                    {
+                                        "type": "text",
+                                        "text": "."
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                }
+            },
+            {
+                "id": "se_01MAC74TRF7R5RVMPMSHA6MB0H",
+                "type": "bild",
+                "variant": "schmal",
+                "tone": "hell",
+                "fields": {
+                    "bild": "md_01MAC74429WBEPBJ7T7Z6N2BE8",
+                    "unterschrift": null
+                }
+            },
+            {
+                "id": "se_01MAC74TRFTRXV04AAT95ZE9WR",
+                "type": "faq",
+                "variant": "liste",
+                "tone": "dunkel",
+                "fields": {
+                    "titel": "Fragen zum Kurs",
+                    "fragen": [
+                        {
+                            "id": "it_01MAC74TRF3XRYSXAVDSYN3D9G",
+                            "fields": {
+                                "frage": "Muss ich schon backen können?",
+                                "antwort": {
+                                    "type": "doc",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Nein. Der Kurs ist für Einsteiger, du brauchst nichts zu wissen."
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                        {
+                            "id": "it_01MAC74TRF9XMM58MFB17RZ17G",
+                            "fields": {
+                                "frage": "Was, wenn ich absagen muss?",
+                                "antwort": {
+                                    "type": "doc",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Schreib uns bis zwei Tage vorher, dann bekommst du dein Geld zurück."
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    ]
+                }
+            }
+        ]
+    }
+}

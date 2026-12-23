@@ -1,0 +1,452 @@
+import { Extension, Node, type NodeViewRenderer } from "@tiptap/core"
+import Bold from "@tiptap/extension-bold"
+import Document from "@tiptap/extension-document"
+import Heading, { type Level } from "@tiptap/extension-heading"
+import Italic from "@tiptap/extension-italic"
+import LinkMark from "@tiptap/extension-link"
+import { BulletList, ListItem, ListKeymap, OrderedList } from "@tiptap/extension-list"
+import Paragraph from "@tiptap/extension-paragraph"
+import Text from "@tiptap/extension-text"
+import { dropCursor } from "@tiptap/pm/dropcursor"
+import { GapCursor, gapCursor } from "@tiptap/pm/gapcursor"
+import { Plugin, TextSelection } from "@tiptap/pm/state"
+import { type Editor as TipTap, EditorContent, NodeViewWrapper, type ReactNodeViewProps, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react"
+import * as Predicate from "effect/Predicate"
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { Draft } from "./Draft.ts"
+import { Dump } from "./Dump.ts"
+import { FieldPath } from "./FieldPath.ts"
+import { Link } from "./Link.ts"
+import { LinkPicker, useTargets } from "./LinkPicker.tsx"
+import { Menu, MenuItem } from "./Menu.tsx"
+import { RichText } from "./RichText.ts"
+
+// One TipTap editor per rich text Field. Its schema holds only the nodes, marks and heading levels
+// the Field allows, so nothing else can be typed or pasted. The panel keeps one undo history, the
+// Draft's, so TipTap's own history stays out; the panel's own Ctrl+Z and redo keys (App.tsx) reach
+// the Draft before ProseMirror sees them.
+
+/** Marks a transaction that brings the editor up to the Draft, so it isn't written back. */
+export const SYNC = "leporello.sync"
+
+export interface Hooks {
+  readonly openLink: () => void
+  readonly editEmbed: (id: string) => void
+}
+
+const isLevel = (level: number): level is Level => Number.isInteger(level) && level >= 1 && level <= 6
+
+function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: Dump.Embeds; readonly hooks: { readonly current: Hooks } }) {
+  const node = props.view.node.toJSON()
+  if (!FieldPath.isEmbedNode(node)) return null
+  const { id, type, fields } = node.attrs
+  const embed = props.embeds[type]
+  const summary = embed?.fields.map((sub) => fields[sub.name]).find(Predicate.isString)
+  const incomplete = embed?.fields.some((sub) =>
+    Dump.isEditable(sub) ? Dump.problem(Dump.valueSchema(sub, props.embeds), fields[sub.name] ?? null) !== undefined : sub.required === true && (fields[sub.name] ?? null) === null,
+  )
+  return (
+    <NodeViewWrapper className={props.view.selected ? "embed sel" : "embed"} role="group" aria-label={embed?.label ?? type} data-drag-handle="">
+      <span className="embed-l">{embed?.label ?? type}</span>
+      <span className="embed-s">{summary ?? ""}</span>
+      {incomplete === true && (
+        <span className="problem">
+          <span className="problem-mk" aria-hidden="true">!</span> Bitte ergänzen
+        </span>
+      )}
+      <button className="btn-sm" type="button" onClick={() => props.hooks.current.editEmbed(id)}>
+        Bearbeiten
+      </button>
+    </NodeViewWrapper>
+  )
+}
+
+/**
+ * The editor's extensions for one Field: its nodes, marks and heading levels, its Embeds, and the
+ * panel's keys. `embedView` shows an Embed between the text.
+ */
+export const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { current: Hooks }, embedView: NodeViewRenderer) => {
+  const nodes = new Set(field.nodes)
+  const marks = new Set(field.marks ?? [])
+  const lists = (["bulletList", "orderedList"] as const).filter((list) => nodes.has(list))
+  const levels = (field.headingLevels ?? []).filter(isLevel)
+  const allowed = Dump.allowedEmbeds(field, embeds)
+  return [
+    Document.extend({ content: allowed.length === 0 ? "block+" : "(block | embed)+" }),
+    Paragraph,
+    Text,
+    ...(nodes.has("heading") && levels.length > 0
+      ? [
+          // Every pasted heading becomes the nearest level the Field allows.
+          Heading.extend({
+            parseHTML: () => [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, attrs: { level: RichText.nearestLevel(level, levels) } })),
+          }).configure({ levels }),
+        ]
+      : []),
+    // A list item holds paragraphs and the Field's lists, as the server checks.
+    ...(lists.length === 0 ? [] : [ListItem.extend({ content: `paragraph (paragraph | ${lists.join(" | ")})*` }), ListKeymap]),
+    ...(nodes.has("bulletList") ? [BulletList] : []),
+    ...(nodes.has("orderedList") ? [OrderedList] : []),
+    ...(marks.has("bold") ? [Bold] : []),
+    ...(marks.has("italic") ? [Italic] : []),
+    ...(marks.has("link")
+      ? [
+          // fromEditor keeps only a link's href, whatever attributes TipTap's Link mark carries.
+          LinkMark.configure({
+            openOnClick: false,
+            autolink: false,
+            isAllowedUri: (href) => Link.isHref(href),
+          }),
+        ]
+      : []),
+    ...(allowed.length === 0
+      ? []
+      : [
+          Node.create({
+            name: "embed",
+            group: "embed",
+            atom: true,
+            draggable: true,
+            addAttributes: () => ({ id: { default: null, rendered: false }, type: { default: null, rendered: false }, fields: { default: {}, rendered: false } }),
+            // Never parsed from a paste: a copy would carry its original's ID.
+            parseHTML: () => [],
+            renderHTML: () => ["div", { class: "embed" }],
+            addNodeView: () => embedView,
+          }),
+        ]),
+    Extension.create({
+      name: "leporello",
+      addKeyboardShortcuts: () => ({
+        ...(marks.has("link") ? { "Mod-k": () => (hooks.current.openLink(), true) } : {}),
+      }),
+      // The gap cursor lets the cursor sit beside an Embed where no paragraph is, so typing goes on after one.
+      addProseMirrorPlugins: () => [new Plugin({ props: { transformPastedHTML: RichText.rowsFromTables } }), gapCursor(), dropCursor({ color: "currentColor", width: 2 })],
+    }),
+  ]
+}
+
+/** Brings the editor to `value` by replacing only the range that differs, so the cursor stays where it was. */
+export const sync = (editor: TipTap, value: unknown) => {
+  if (Draft.equal(RichText.fromEditor(editor.getJSON()), value)) return
+  const { doc, tr } = editor.state
+  const next = editor.schema.nodeFromJSON(RichText.toEditor(value))
+  const start = doc.content.findDiffStart(next.content)
+  const end = doc.content.findDiffEnd(next.content)
+  if (start === null || end === null) return
+  const overlap = Math.max(0, start - Math.min(end.a, end.b))
+  editor.view.dispatch(tr.replace(start, end.a + overlap, next.slice(start, end.b + overlap)).setMeta(SYNC, true))
+}
+
+const findEmbed = (editor: TipTap, id: string): { readonly pos: number; readonly size: number } | undefined => {
+  let found: { pos: number; size: number } | undefined
+  editor.state.doc.forEach((node, pos) => {
+    if (node.type.name === "embed" && node.attrs["id"] === id) found = { pos, size: node.nodeSize }
+  })
+  return found
+}
+
+/** Focuses the editor right after an Embed, in the gap after it when no paragraph follows. */
+const focusAfter = (editor: TipTap, id: string) => {
+  const found = findEmbed(editor, id)
+  if (found !== undefined) {
+    const { doc, tr } = editor.state
+    const $after = doc.resolve(found.pos + found.size)
+    editor.view.dispatch(tr.setSelection($after.nodeAfter?.isTextblock === true ? TextSelection.create(doc, $after.pos + 1) : new GapCursor($after)))
+  }
+  editor.view.focus()
+}
+
+export const Modal = (props: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) => {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => {
+    ref.current?.showModal()
+  }, [])
+  return (
+    <dialog ref={ref} className="dlg" aria-labelledby={titleId} onClose={props.onClose}>
+      <h2 className="dlg-t" id={titleId}>
+        {props.title}
+      </h2>
+      {props.children}
+    </dialog>
+  )
+}
+
+function LinkDialog(props: { readonly href: string | null; readonly onSet: (href: string) => void; readonly onRemove: () => void; readonly onClose: () => void }) {
+  const [href, setHref] = useState(props.href)
+  const [missing, setMissing] = useState(false)
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (href !== null && Link.isHref(href)) return props.onSet(href)
+    setMissing(href === null)
+  }
+  return (
+    <Modal title="Wohin führt der Link?" onClose={props.onClose}>
+      <form onSubmit={submit}>
+        <LinkPicker
+          value={href}
+          autoFocus
+          problem={missing ? "Wähl aus, wohin der Link führen soll." : undefined}
+          onChange={(next) => {
+            setHref(next)
+            setMissing(false)
+          }}
+        />
+        <div className="dlg-b">
+          <button className="btn-pri" type="submit">
+            Übernehmen
+          </button>
+          {props.href !== null && (
+            <button className="btn-sm" type="button" onClick={props.onRemove}>
+              Link entfernen
+            </button>
+          )}
+          <button className="btn-sm" type="button" onClick={props.onClose}>
+            Abbrechen
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+interface ToolsProps {
+  readonly field: Dump.RichTextField
+  readonly embeds: Dump.Embeds
+  readonly value: unknown
+  /** Closes the open undo step, so the next edit starts its own. */
+  readonly onSettle: () => void
+  /** The inputs for an Embed's Fields; an Embed the Schema no longer declares has none. */
+  readonly embedFields: (id: string, embed: Dump.Embed | undefined) => ReactNode
+}
+
+export function RichTextInput(
+  props: ToolsProps & {
+    readonly labelledBy: string
+    readonly describedBy: string
+    readonly invalid: boolean
+    readonly onChange: (value: RichText.Doc | null) => void
+  },
+) {
+  const { field, embeds } = props
+  const hooks = useRef<Hooks>({ openLink: () => {}, editEmbed: () => {} })
+  const changed = useRef(props.onChange)
+  changed.current = props.onChange
+
+  const editor = useEditor(
+    {
+      extensions: extensionsFor(field, embeds, hooks, ReactNodeViewRenderer((view: ReactNodeViewProps) => <EmbedCard view={view} embeds={embeds} hooks={hooks} />)),
+      content: RichText.toEditor(props.value),
+      shouldRerenderOnTransaction: false,
+      // useEditor hands these options to the editor on every render, so the attributes stay current.
+      editorProps: {
+        attributes: {
+          class: "rt-body",
+          role: "textbox",
+          "aria-multiline": "true",
+          "aria-labelledby": props.labelledBy,
+          "aria-describedby": props.describedBy,
+          "aria-invalid": String(props.invalid),
+        },
+      },
+      onUpdate: ({ editor, transaction }) => {
+        if (transaction.getMeta(SYNC) !== true) changed.current(RichText.fromEditor(editor.getJSON()))
+      },
+      onBlur: () => props.onSettle(),
+    },
+    [],
+  )
+  useEffect(() => sync(editor, props.value), [editor, props.value])
+
+  return (
+    <div className={props.invalid ? "rt bad" : "rt"}>
+      <RichTextTools {...props} editor={editor} hooks={hooks} />
+      <EditorContent editor={editor} />
+    </div>
+  )
+}
+
+/**
+ * The toolbar of a rich text editor with its dialogs. It offers only what the Field allows. The card
+ * shows it above the editor, and the page canvas above the text it edits.
+ */
+export function RichTextTools(
+  props: ToolsProps & {
+    readonly editor: TipTap
+    readonly hooks: { current: Hooks }
+    /** Whether the toolbar offers to edit the selected Embed, where the Embed itself has no button. */
+    readonly editsEmbeds?: boolean
+  },
+) {
+  const { editor, field, hooks } = props
+  const targets = useTargets()
+  const [link, setLink] = useState<{ readonly href: string | null } | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
+  // The Embed whose dialog just closed. The editor takes the focus once the modal dialog is gone, since it makes the page inert.
+  const [closed, setClosed] = useState<string | null>(null)
+  const [inserting, setInserting] = useState(false)
+  const insertButton = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
+  hooks.current = {
+    openLink: () => setLink({ href: editor.isActive("link") ? String(editor.getAttributes("link")["href"]) : null }),
+    editEmbed: setEditing,
+  }
+
+  useEffect(() => {
+    if (closed === null) return
+    focusAfter(editor, closed)
+    setClosed(null)
+  }, [editor, closed])
+
+  const state = useEditorState({
+    editor,
+    selector: ({ editor }) => ({
+      bold: editor.isActive("bold"),
+      italic: editor.isActive("italic"),
+      link: editor.isActive("link"),
+      bulletList: editor.isActive("bulletList"),
+      orderedList: editor.isActive("orderedList"),
+      block: editor.isActive("heading") ? String(editor.getAttributes("heading")["level"]) : "p",
+      embed: editor.isActive("embed") ? String(editor.getAttributes("embed")["id"]) : null,
+    }),
+  })
+
+  const marks = new Set(field.marks ?? [])
+  const nodes = new Set(field.nodes)
+  const levels = nodes.has("heading") ? (field.headingLevels ?? []).filter(isLevel) : []
+  // An Embed with a required Field the panel can't edit yet waits for that Field's editor. An image picks from the library.
+  const insertable = Dump.allowedEmbeds(field, props.embeds).filter(({ embed }) => embed.fields.every((sub) => Dump.isEditable(sub) || Dump.isImage(sub) || sub.required !== true))
+  const editingNode = editing === null ? undefined : FieldPath.embeds(props.value).find((node) => node.attrs.id === editing)
+
+  // Toolbar buttons keep the editor's selection: they act on mouse down without taking focus.
+  const tool = (label: string, active: boolean, run: () => void, className?: string) => (
+    <button
+      className={className === undefined ? "tool" : `tool ${className}`}
+      type="button"
+      aria-pressed={active}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={run}
+    >
+      {label}
+    </button>
+  )
+
+  const insert = (name: string, embed: Dump.Embed) => {
+    const node = FieldPath.newEmbed(name, embed)
+    setInserting(false)
+    props.onSettle()
+    editor.chain().focus().insertContent(node).run()
+    props.onSettle()
+    setEditing(node.attrs.id)
+  }
+
+  return (
+    <>
+      <div className="rt-tools" role="toolbar" aria-label={`${field.label} formatieren`}>
+        {levels.length > 0 && (
+          <select
+            className="tool-sel"
+            aria-label="Textart"
+            value={state.block}
+            onChange={(event) => {
+              const level = Number(event.currentTarget.value)
+              const chain = editor.chain().focus()
+              ;(isLevel(level) ? chain.setHeading({ level }) : chain.setParagraph()).run()
+            }}
+          >
+            <option value="p">Absatz</option>
+            {levels.map((level) => (
+              <option key={level} value={String(level)}>
+                Überschrift {level}
+              </option>
+            ))}
+          </select>
+        )}
+        {marks.has("bold") && tool("Fett", state.bold, () => editor.chain().focus().toggleBold().run(), "b")}
+        {marks.has("italic") && tool("Kursiv", state.italic, () => editor.chain().focus().toggleItalic().run(), "i")}
+        {marks.has("link") && tool("Link", state.link, () => hooks.current.openLink())}
+        {nodes.has("bulletList") && tool("Liste", state.bulletList, () => editor.chain().focus().toggleBulletList().run())}
+        {nodes.has("orderedList") && tool("Nummeriert", state.orderedList, () => editor.chain().focus().toggleOrderedList().run())}
+        {props.editsEmbeds === true && state.embed !== null && tool("Bearbeiten", false, () => hooks.current.editEmbed(state.embed ?? ""))}
+        {insertable.length > 0 && (
+          <span>
+            <button ref={insertButton} className="tool" type="button" aria-haspopup="menu" aria-expanded={inserting} aria-controls={menuId} onClick={() => setInserting(!inserting)}>
+              Einfügen
+            </button>
+            {inserting && (
+              <Menu
+                id={menuId}
+                label="Einfügen"
+                onClose={() => {
+                  setInserting(false)
+                  insertButton.current?.focus()
+                }}
+              >
+                {insertable.map(({ name, embed }) => (
+                  <MenuItem key={name} onChoose={() => insert(name, embed)}>
+                    {embed.label}
+                  </MenuItem>
+                ))}
+              </Menu>
+            )}
+          </span>
+        )}
+      </div>
+      {link !== null && (
+        <LinkDialog
+          href={link.href}
+          onSet={(href) => {
+            setLink(null)
+            const chain = editor.chain().focus().extendMarkRange("link")
+            if (editor.state.selection.empty && !editor.isActive("link"))
+              chain.insertContent({ type: "text", text: Link.wordsFor(href, targets.pages, targets.files ?? [], targets.sectionAt(href)?.name), marks: [{ type: "link", attrs: { href } }] }).run()
+            else chain.setLink({ href }).run()
+          }}
+          onRemove={() => {
+            setLink(null)
+            editor.chain().focus().extendMarkRange("link").unsetLink().run()
+          }}
+          onClose={() => {
+            setLink(null)
+            editor.commands.focus()
+          }}
+        />
+      )}
+      {editingNode !== undefined && (
+        <EmbedDialog
+          title={props.embeds[editingNode.attrs.type]?.label ?? editingNode.attrs.type}
+          onRemove={() => {
+            const found = findEmbed(editor, editingNode.attrs.id)
+            setEditing(null)
+            props.onSettle()
+            if (found !== undefined) editor.chain().focus().deleteRange({ from: found.pos, to: found.pos + found.size }).run()
+            props.onSettle()
+          }}
+          onClose={() => {
+            setEditing(null)
+            setClosed(editingNode.attrs.id)
+            props.onSettle()
+          }}
+        >
+          {props.embedFields(editingNode.attrs.id, props.embeds[editingNode.attrs.type])}
+        </EmbedDialog>
+      )}
+    </>
+  )
+}
+
+function EmbedDialog(props: { readonly title: string; readonly onRemove: () => void; readonly onClose: () => void; readonly children: ReactNode }) {
+  return (
+    <Modal title={props.title} onClose={props.onClose}>
+      {props.children}
+      <div className="dlg-b">
+        <button className="btn-pri" type="button" onClick={props.onClose}>
+          Fertig
+        </button>
+        <button className="btn-sm" type="button" onClick={props.onRemove}>
+          Entfernen
+        </button>
+      </div>
+    </Modal>
+  )
+}

@@ -177,6 +177,7 @@ site/sections/<type>.sample.json  sample Content for the Kit preview
 site/embeds/
 assets/fonts/                   self-hosted, no Google Fonts request
 content/                        Pages and the Change log
+storage/                        accounts, sessions, tokens, throttle counters, submissions, secrets, state; never committed, denied over HTTP
 media/                          the media library
 build/                          generated, not committed
 public/                         the Export, for static hosts only; never deployed to the webspace
@@ -191,6 +192,7 @@ content/
 	termine/brotbackkurs/page.json
 	.changes/
 		lock                        flock target, never deleted
+		lock.d/                     the mkdir lock's folder, only on hosts where flock does not exclude
 		format.json                 the Site's content format
 		pending/                    Change sets that are not live
 			cs_<ULID>.json          editing, proposed, approved, conflicted or rejected
@@ -202,7 +204,7 @@ content/
 		tmp/                        temp files for atomic writes; never Content
 media/
 	md_<ULID>/                      one folder per file
-		master or original PDF, derived srcset files, media.json, text.txt for PDFs
+		master or original PDF, derived srcset files, media.json, <hash>.txt for each PDF version
 ```
 
 **The webspace** (from fu-06e341c6):
@@ -212,8 +214,9 @@ media/
 	index.php        stable shim, uploaded once
 	.htaccess        written by Leporello; default-deny, cache rule, wake-up
 	pointers/        empty files; the highest name is the live release
-	releases/<id>/   vendor/, site/, panel bundle, hashed CSS; the last 3 are kept
+	releases/<id>/   vendor/, site/, panel bundle, hashed CSS; 3 are kept, healthy ones first
 	content/         never written by a deploy
+	storage/         never written by a deploy, denied over HTTP
 	media/           never written by a deploy
 	cache/           the live HTML cache: one index.html per path, served by the cache rule
 ```
@@ -230,6 +233,7 @@ Many cheap tiers cannot point the docroot into a subfolder, so `content/` sits n
 - **Core Field types:** text (with `maxLength`, `multiline`), richtext (allowed `nodes`, `marks`, `headingLevels`, `maxLength`), image, link, date (`withTime`), time, number (`decimals`, `unit`), select, toggle, tel, email, list (items with their own Fields) and sections (with `allow`). These are the types the prototype dump uses.
 - **Presets:** a configured Field under a name, reused across the Kit, written as a plain closure.
 - **Custom Field types:** a named value shape given as JSON Schema in the dump, plus PHP validation and a render helper. The panel edits it with a form generated from the value shape. A Site may add a prebuilt editor module that the panel loads at runtime without a rebuild. The starter Site ships one real custom type to prove the contract.
+- **Custom Field types in the panel as built:** the generated form covers the dump's shape subset: a string is a text input, a select with `enum`, or a date input when its `pattern` is a `YYYY-MM-DD` day; `number` and `integer` take a decimal comma within `minimum`/`maximum`; a boolean is a switch; an object is a group with `required` and `additionalProperties`; an array is a list with add and remove within `minItems`/`maxItems`; `title` labels a node and `description` is its hint. An object without `properties` makes the Field read-only with a message to ship an editor. A Site's validation message that starts with a path into the value (`von: …`, `tage[0].tag: …`) shows at that part, any other at the whole Field. A Site ships an editor as `site/editors/<type>.js` for a declared type. `GET /panel/api/editors` answers `{editors: {<type>: "/panel/editors/<type>.<sha256-16>.js"}}`, and that URL serves the module only to a fully logged-in session, only while the hash matches, and only from directly inside `site/editors/` (`text/javascript`, `nosniff`, private and immutable). The module's default export is a class extending `HTMLElement`, defined as `leporello-editor-<type>`. The panel sets the frozen `config` `{type, name, label, help, required, shape}` and then `value` (a JSON copy or `null`, set again on undo) before connecting it; the element fires `new CustomEvent("change", {detail: newValue})` on itself, and the detail goes through JSON with `undefined`, `""`, `[]` and `{}` becoming `null`; focus leaving it ends an undo step. Problems show below the element, prefixed with the part's labels. Under the panel's CSP a module styles itself with a constructed `CSSStyleSheet` in `adoptedStyleSheets`. A module that fails to load falls back to the generated form with a notice.
 - **Translations:** every text Field is translatable by default. A Field opts out.
 - **Stable IDs:** every Section, Embed and list item gets an ID at creation. Translations and Change-set paths address items by ID, never by position.
 - **Tones live in the Schema** with six colour roles: `bg`, `fg`, `muted`, `accent`, `onAccent` and `line`. Each Section type lists the Tones it accepts.
@@ -275,7 +279,9 @@ return Site::make()
 	);
 ```
 
-The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes` and `templates`. Each Field entry carries `name`, `type`, `label` and its rules.
+The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes`, `embeds`, `fieldTypes` and `templates`. A custom Field type appears under `fieldTypes` as `{label, shape}`, where `shape` is a JSON Schema subset (`type`, `title`, `description`; strings with `minLength`, `maxLength`, `pattern`, `enum`; numbers with `minimum`, `maximum`; objects with `properties`, `required`, `additionalProperties`; lists with `items`, `minItems`, `maxItems`). Its PHP validation runs only on values that fit the shape. Each Field entry carries `name`, `type`, `label` and its rules.
+
+Sections, list items and Embeds share one shape in Content: an ID plus `fields`. A Section is `{id, type, variant, tone, hidden?, fields}`. A list item is `{id, fields}`. An Embed is a rich-text node `{"type": "embed", "attrs": {"id", "type", "fields"}}`. An empty sections Field or list is `null`.
 
 ### Content and page.json
 
@@ -284,13 +290,14 @@ The dump's top level, from the same prototype: `format`, `sourceLanguage`, `lang
 - **Source language fields** live in `fields`. Other languages live in `translations.<lang>`, keyed by the same Field path the Change log uses. Each Translation stores `{ value, source }`, where `source` is a hash of the source-language value it was made from.
 - **A Stale translation** is one whose `source` no longer matches the hash of the current source value. A Site that adds English later needs no migration.
 - **Images and files** are referenced by media ID, never by path.
+- **`status`** is `draft` (not public), `listed` (public and in menus) or `unlisted` (public, not in menus). A Section can carry `hidden: true`: it is kept, but not rendered and not indexed.
 
 ```json
 {
 	"format": 2,
 	"id": "pg_01JFQ9BROT…",
 	"template": "termin",
-	"status": "published",
+	"status": "listed",
 	"fields": {
 		"title": "Brotbackkurs",
 		"start": "2027-02-14T10:00",
@@ -354,15 +361,16 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 }
 ```
 
-- `status` is `editing`, `proposed`, `approved`, `conflicted` or `rejected`. A conflicted set also carries `conflicts: [{ page, field, now }]`. An editing set carries a `rev` counter. A rejected set carries who rejected it and an optional reason.
-- `author` is `user:<name>`, `mcp:<token>`, `schedule`, `sync` (from `adopt`) or `system:migrate`.
+- `status` is `editing`, `proposed`, `approved`, `conflicted` or `rejected`. A conflicted set also carries `conflicts: [{ page, field, now }]`. An editing set carries a `rev` counter, which each new set starts at 1. A rejected set carries who rejected it and an optional reason.
+- `author` is `user:us_<ULID>` (an account ID, never a name or email), `mcp:<token>`, `schedule`, `sync` (from `adopt`), `system:cli` (the media commands) or `system:migrate`.
+- An editing set also carries `baseSeq`, the head seq it started from, and `createdAt`.
 
 **A log entry** has the same changes plus `seq` and `appliedAt`, and no `status`. It never changes after it is written. "Reverted" is not stored: a later entry with `reverts: <id>` is what reverted it.
 
 **Lifecycle**
 
-- `editing` → live on Publish, or → `approved` when scheduled.
-- `proposed` → `approved` on accept, or → `rejected` on reject.
+- `editing` → live on Publish, or → `approved` when scheduled. Taken back from the schedule, `approved` or `conflicted` → `editing`, in the draft of whoever takes it back and without its times, or → `proposed` for an Assistant's set.
+- `proposed` → `approved` on accept, or → `rejected` on reject, which an approved, scheduled Proposal can still be. Accepting can lead straight to `conflicted`.
 - `approved` → live at `publishAt` when every `before` matches, else → `conflicted`.
 - `conflicted` → `approved` after a person resolves each Field and re-approves.
 - A rejected Proposal keeps its record for 30 days, then pruning deletes it.
@@ -375,7 +383,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 4. Check every `before` against the current `page.json`. On any mismatch, write `conflicted` with the list and stop. Nothing applies.
 5. Write the entry with seq = head + 1 to the temp folder and `fsync` it.
 6. Commit with an exclusive `link()` to the seq file. The link fails if the seq exists. From here the Change set is live.
-7. Apply each Page idempotently: a Field equal to `after` is done, a Field equal to `before` gets `after`. Write by temp file, `fsync` and `rename`.
+7. Apply each Page idempotently: a Field equal to `after` is done, a Field equal to `before` gets `after`. Any other value is a hand edit made since a crash, and it stays. Write by temp file, `fsync` and `rename`.
 8. If the entry has `revertAt`, write the `rv_` set unless it exists or is in the log.
 9. Delete the pending file. This is the "finished" marker.
 10. Release the lock.
@@ -386,15 +394,26 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - Readers never lock. Creating a fresh pending file needs no lock. Updating an existing pending file, Publish, accept and reject take the lock.
 - Every write goes through a temp file and `rename`, or `link` for the commit, with `fsync` before each. If a host disables `link()`, the fallback is `fopen` with mode `x`, and recovery deletes a head entry that does not parse.
 - Any lock holder deletes temp files older than a day.
+- Whoever refreshes the HTML cache recovers first, a visitor's request included. A refresh from before the recovery would render the old Content and count it as up to date.
 
 **Rules**
 
 - **A Proposal never touches live Content.** Accept sends the hash of the Proposal the person saw, and the server refuses if the Assistant revised it since.
 - **Scheduled Change sets are checked twice:** at approval, so the panel warns at once, and at `publishAt`. A set that partly conflicts is all or nothing, and the editor is told.
 - **`revertAt` becomes a real Change set at Publish:** the inverse, approved, with `publishAt = revertAt`. Cancelling the scheduled revert deletes the `rv_` set.
+- **Scheduling as built:** `POST pages|media/<id>/change-set/schedule {changeSet, rev, start, end}` approves a draft; `GET scheduled` lists what waits; `PUT scheduled/<id> {before: {start, end}, start, end}` moves its times, and `end: null` cancels the end; `before` holds the times the person saw, and when a colleague changed them since, nothing moves (409 `timesMoved`); `POST scheduled/<id>/draft` takes it back, refused when that person already has a draft on the record. Everyone who logs in sees and changes all scheduled sets, so a colleague can step in. Times are entered on the Site's wall clock: one that daylight saving skips is refused, one it repeats means its first occurrence. What is due runs through `DueRun`, which mails each conflict's author once after the publish run and the answer, so a failed mail stops neither; for an Assistant's set the mail goes to the person it works for, for a conflicting end to whoever scheduled it. A conflicted end that spans several Pages can only be cancelled.
 - **Hand edits to `page.json` are allowed.** `leporello check` reports drift: for each Field, the newest log entry that touched it must have `after` equal to the current value. `leporello adopt` records drift as a Change set by `sync`.
+- **Hand edits between a crash and its recovery stay.** The log entry is live and says `after`, so an edited Field shows as drift from it, and `adopt` records it with that `after` as its `before`. The same holds for a Page to delete that was edited, moved or given a child Page, a Page to move that sits elsewhere, a target path that is taken, and a media record. A file to delete stays while a Page uses it. A Page edited before a content format step reached it migrates with the edit.
 - **Retention:** full history on the Site. A recorded `redact` rewrites matching values in old entries for GDPR erasure. It is the only exception to immutability, and it records that it ran.
-- **Pruning** deletes whole buckets from the oldest end and never the head bucket.
+- **Pruning** deletes whole buckets from the oldest end and never the head bucket: `leporello prune <seq>`, where the Fleet passes the newest seq it holds a copy of. Media bytes go with it when only pruned entries name a version. Old URLs that only pruned entries knew are kept in `content/.changes/pruned-urls.json`, so their 301 or 410 survives.
+- **`leporello redact <record> <field> <reason>`** sets every non-live value of the Field to `null` (every language, inside whole-Page, whole sections Field, Section and media values); `$file` purges every byte file but the current version. It refuses while a pending set still holds an old value, in its changes or in the conflicts it found, and for structural paths and sections Fields. Its record is a log entry by `system:cli` with no changes and `redaction: {page, field, reason, seqs, purged}`, committed before the rewrite so a cut-short run finishes on rerun. The record never holds a value. A Field that a content format step renamed is followed back through the step's own `upPath`/`downPath` and the Pages in its log entry; for a step the release no longer ships, `warnings` names it and the entries it could not see through.
+- **What `redact` does with copies:** after it, no file on the webspace holds the old value where Leporello could erase it, and the answer names every other copy.
+  - **Deleted:** every zip in `storage/snapshots/`, both kinds; each rejected Change set that holds an old value; unfinished migration plans; the `note` of each entry it rewrites, since an Assistant may quote the value there; temp files older than 10 minutes in `content/.changes/tmp/` and `storage/tmp/`.
+  - **Made again:** the search index without its previous version, the HTML cache, the where-used index, the PDF titles in the doctor check's report, and the Export when `public/` exists.
+  - **Why the snapshots go rather than being rewritten:** one at an older content format needs a value its release accepts, which nothing can give. All go at once, because a rollback takes the newest one that fits, and deleting only some would let it fall back to an older one. Until a Deploy with a format step takes the next, a rollback past a step that cannot be reversed refuses, and the live release keeps serving.
+  - **The answer** adds `deleted` (paths), `warnings` and `left` (`{where, do}`). `left` always names the backup repository with the restic command, other checkouts, and the host's backups, logs, search engines and browser caches. When they apply, it also names a live Translation made from an older text, the Page's old URLs, form submissions, temp files under 10 minutes old, and the static host.
+  - Preview links hold only a Change set's ID, so nothing of a value.
+  - Copies go before the log is rewritten, so a run cut short finds the old values again on rerun and finishes. A run that finds no old value deletes nothing and says which snapshots exist.
 
 **Invariants** (from the design doc; tests assert them):
 
@@ -416,17 +435,32 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - **German at the source,** English as Translations, per fu-1a6b7373 and Round 3.
 - **The stale-translation bug from the MCP spike must not ship.** When one Change set changes a source Field and its Translation together, the Translation's `source` is the hash of the source value that Change set publishes, not the old one.
 - **Translatable Fields inside list items** are addressed by item ID.
-- **`schema:diff`** lists the Translations a Schema change would make stale.
+- **`schema:diff`** compares the last build's `build/schema.json` with the current Schema, writes nothing, and exits 0 with `{orphaned, missing, stale, orphanedTranslations}`, each grouped by Schema path with the Pages it touches. A Translation goes stale when its Field's type changes, and is orphaned when its Field is removed, stops being translatable, or its language leaves `languages`. A rename shows as orphaned plus new; only a migration carries a renamed Field's Translations along. Values the new Schema merely invalidates are `check`'s job.
+- **Rules settled by ticket #11:**
+  - A Translation's path names Sections and list items by ID. Rich text is translated as one whole value, so a path never reaches into an Embed.
+  - A Field change in another language holds the whole `{value, source}` in `before` and `after`; `null` means no Translation. A Translation is never `{value: null}`: it is removed instead.
+  - Publish restamps `source` only when the same set changes the source value at that path or around it. The log entry records the stamped value. A set that carries `reverts` is never restamped, so a revert restores a Translation byte for byte, stale `source` included.
+  - The hash input is canonical JSON: keys sorted, no whitespace, slashes and non-ASCII unescaped, `1.0` written as `1`, matching `JSON.stringify`, so the panel computes the same hash.
+  - Removing a Section or list item must remove its Translations in the same set.
+  - Custom Fields are not translatable unless the Field opts in with `->translatable()`.
+  - A Stale translation is reported by `check` under `stale` but does not fail it: it is work for the client, not a broken Site.
 
 ### Templates and rendering
 
 - **Plain PHP templates** with self-escaping Field values. Helpers such as `$page->bild->img()` emit whole tags.
 - **Typed template classes** come from the Schema build, and `check` runs PHPStan on templates.
-- **Rich text** renders from ProseMirror JSON through a schema-to-HTML function with fixed node and mark types, escaped text, and link schemes limited to `http`, `https` and `mailto`. Stored HTML is never rendered. Invalid UTF-8 is rejected on input.
+- **Layout and Sections:** `site/layout.php` wraps every Page and gets `$page`, `$dates`, `$menu`, the Template's HTML as `$body`, and the tags `$stylesheet` and `$search`. A Template sees `$page`, `$dates` and `$menu`; a Section template sees `$section` and `$dates`. Leporello writes each Section's `<section id="se_…" class="<type>" data-variant data-tone>` itself, so templates render only what goes inside and every Section carries the hooks the design build checks. The Section's ID is its anchor: it is the same in every language and stays when the Section moves or gets another heading, so a link to `pg_…#se_…` lands there without a word from the templates. Hidden Sections, unknown types and types the Field doesn't allow render nothing. Every Field resolves its Translation at its full path, such as `inhalt/se_…/zeiten/it_…/tage`.
+- **Field values:** number is `int|float|null`, toggle `bool`, select its enum or `null`, time, tel and email `Text`, lists give items with `id`, Sections give objects with `id`, `variant` and `tone`. An image value prints its master URL and has `img($sizes, $alt)`, `alt()` in the Page's language, `width()` and `height()`.
+- **Missing and gone pages** answer 404 or 410 in the language of their path (German at the root, English under `/en/`), with a link home.
+- **A new release clears the HTML cache** on its first refresh: the cache records which release rendered it in `cache/.release`. On Apache, cached pages are served without PHP until then, so a Deploy's health check hits a path that reaches PHP.
+- **Rich text** renders from ProseMirror JSON through a schema-to-HTML function with fixed node and mark types, escaped text, and link targets limited to external URLs with `http`, `https`, `mailto` or `tel`, or an internal reference to a Page or media file by ID (`pg_…` or `md_…`, optionally with `#fragment`). Internal references resolve to the current URL at render time, so moving a Page or changing a slug never breaks a link. Stored HTML is never rendered. Invalid UTF-8 is rejected on input.
 - **Link Fields** check their URL scheme on save.
 - **Content is data.** No template or expression language reads Content, and no function or method name comes from a request or stored data.
 - **Field-aware values** know which Field they came from. Auf der Seite uses this to tag each element with its Field.
-- **Templates read the clock only through Leporello's date helpers,** so every time boundary they depend on is known at render time (Dated Content).
+- **Field tags as built:** in the panel's preview only, each element that shows a Field's value names it in `data-leporello-field`. The live page, the HTML cache, a preview link and an Export carry none. Values of Pages that a list shows get no tag, since they belong to another Page. An empty Field and a text the template alters have no tag either.
+- **Lists of Pages:** `$pages->of(\Site\TerminPage::class)`, in Templates, Sections and the layout, gives typed Pages with `url()`: those that are `listed` and exist in the language being rendered, in path order; the template sorts. `cache/.lists` records which Templates each cached path lists, so a changed Page re-renders only those paths. A date Field prints in the Page's language and has `raw()` and `day()`; `hasPassed()` takes it, and `dayHasPassed()` is true once that day is over. `$dates->year()` records New Year as a boundary, `$dates->now()` the next midnight in the Site's zone. A Kit sample fixes its moment and Pages with `$now` and `$pages`; `check` fails one that needs them and lacks them.
+- **Language:** `lang()` works on `$page`, Sections, Embeds and list items, for the words a template says itself.
+- **Templates read the clock only through Leporello's date helpers,** so every time boundary they depend on is known at render time (Dated Content). `$dates->hasPassed('YYYY-MM-DD' | 'YYYY-MM-DDTHH:MM')` (with `T24:00` as the end of that day, so a range ends after its last day) reads the time on the Site's wall clock and records each future boundary. The cache keeps each path's next boundary in `cache/.boundaries` and the next wake-up in `cache/.wake`. A path keeps a boundary that has passed until it is rendered again, so a crash in between loses none. Both are derived: a clear deletes them and the next refresh writes them again. Reading the current year or date (a "© 2027" footer) records the next year or day start as a boundary too.
 - **Re-rendering after Publish** is driven by "rendered at seq < head", so it converges after a crash.
 
 ### HTML cache and wake-up
@@ -438,9 +472,9 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 
 **What applies a due Change set**, in priority order (fu-23137d5b):
 
-1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the `%{TIME}` line is left out.
+1. **The `.htaccess` wake-up.** Each Publish, Export and wake-up writes the next wake-up time into the rule that serves the cache. The next wake-up is the earliest pending `publishAt` (scheduled reverts included) or Dated Content boundary. After it, the next visit reaches PHP, which applies what is due under the Site lock, re-renders and writes the next wake-up. That visitor already gets the new page. With nothing scheduled, the wake-up's `%{TIME}` line is left out. The doctor check's fixed probe line (`%{TIME} <20000101000000` to `cache/.time-probe`) always stays.
 2. **A due check on every PHP request** (panel, form post, cache miss). It compares a stored wake-up time with the clock. It is the only trigger on nginx.
-3. **Optional:** a ping at the wake-up time from a host cron URL. Later the Fleet takes this over.
+3. **Optional:** a ping at the wake-up time from a host cron URL, `GET /_leporello/tick`. It runs only the due check and answers `{"published": n}`. It runs at most once per 10 seconds for the whole Site, and other calls get 429. Page slugs can't contain an underscore, so the path needs no reservation. Later the Fleet takes this over.
 4. **Static CDN Exports:** CI or the Fleet runs a fresh Export at the wake-up time.
 
 The rule, from the schedule spike:
@@ -452,15 +486,18 @@ RewriteCond %{REQUEST_METHOD} =GET
 RewriteCond %{QUERY_STRING} =""
 # wake-up at 2026-12-20 21:00:00 UTC, written in zone Europe/Berlin
 RewriteCond %{TIME} <20261220220000
-RewriteCond %{DOCUMENT_ROOT}/cache%{REQUEST_URI}index.html -f
-RewriteRule ^ cache%{REQUEST_URI}index.html [END]
-RewriteRule ^ index.php [END,E=LEP_TIME:%{TIME}]
+RewriteRule ^(?:[a-z0-9-]+/)*$ cache/$0index.html [DPI,E=LEP_CACHE:1]
+RewriteCond %{ENV:LEP_CACHE} =1
+RewriteCond %{REQUEST_FILENAME} -f
+RewriteRule ^cache/ - [L]
+RewriteRule ^ index.php [L]
 ```
 
+- **Rules a shared host needs,** learned from the first real deploy, to a host that maps the domain with rewrite rules of its own and runs PHP through suexec. Rules end with `[L]`, never `[END]`, which gave a 404 there; they run again on the rewritten path, so a variable only the first pass sets lets the second serve from `cache/`, and no visitor reaches a file there by name. They never read `%{DOCUMENT_ROOT}`, which names another folder there. What PHP must know, `Authorization` and `%{TIME}`, is set on the second pass under `HTTP_` names, the only ones suexec passes, and a client that sends the clock's header gets no clock. The Apache tests run a stand-in for such a host, the doctor probes all three, and a failed first deploy says when the release answers at `/index.php` but not at `/`.
 - **Compare with `<`, never `-lt`.** mod_rewrite's `-lt` uses `atoi()`, which overflows on 14 digits, so the Site never wakes.
-- **Times are stored in UTC.** Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first.
+- **Times are stored in UTC.** `publishAt` and `revertAt` are RFC 3339 with seconds; anything looser is reported by `check` under `pending` and skipped by `due`. Dated Content boundaries are wall-clock dates in the Site's zone, turned into UTC first. The Site's zone is `zone` in `site/config.php` (UTC if unset).
 - **The `%{TIME}` string is written in Apache's own zone, by name.** Never PHP's `date.timezone`, never a fixed offset. A fixed offset goes live an hour late after the autumn change.
-- **PHP learns Apache's zone** from `LEP_TIME` on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result for Exports and CLI runs. If neither matches, the panel warns.
+- **PHP learns Apache's zone** from the time the rules pass on, on every PHP request: it reads `%{TIME}` as UTC, subtracts `time()`, rounds to 15 minutes, and picks the Site's zone or UTC, whichever has that offset now. It stores the result in `cache/.zone` (a full clear keeps it) for Exports and CLI runs. If neither matches, the last zone that matched stays in use, never a fixed offset, and `GET /panel/api/warnings` reports `{code: "apacheZone", offset, siteZone}` so the panel warns. The first request after a Deploy carries no that time, so the zone is learned on the next one.
 - **Late arrivals block on the Site lock** until the render ends, then get the new page.
 
 **How late a change goes live:** on Apache, at the first visit after the deadline. On nginx, at the first PHP request after it. With a ping, within a minute.
@@ -470,11 +507,19 @@ RewriteRule ^ index.php [END,E=LEP_TIME:%{TIME}]
 From fu-1a6b7373:
 
 - **Paths:** German at the root, English under `/en/`. Example: `/termine/brotbackkurs` and `/en/events/bread-class`.
-- **Slugs:** translated, stored in the translations block like any other Field.
-- **Missing Translation:** `/en/…` redirects to the German page. The English menu lists only translated pages.
-- **Slug changes:** the old URL gets a 301 automatically, built from the Change log.
-- **Search engines:** hreflang only between pages that exist in both languages. The sitemap lists every live URL.
-- **Static Export:** redirects are written as `.htaccess` rules, with a meta-refresh fallback for hosts without `.htaccess`.
+- **Slugs:** translated, stored in the translations block as `translations.en.$slug = {value, source}` and changed by `{field: "$slug", lang: "en"}`. The value matches the slug pattern, which allows a slug of digits only, such as `2027`. A slug names a Page rather than saying something, so it is never stale and Publish never restamps it.
+- **A Page exists in English** once it holds any English Translation. Each English URL segment is that Page's `$slug`, or its German folder name when it has none. Further translation languages get `/<lang>/` the same way. `Render\UrlTree` is the one place that knows every Page's URL in every language.
+- **Missing Translation:** `/en/…` redirects to the German page with a 302, not a 301, because the Translation may come later and browsers keep a 301 for good. `/en/` plus the German path of a translated Page goes to its English URL.
+- **Menu:** `$menu` lists listed top-level Pages, home first, in folder order until a ticket adds an order, labelled by their `title` Field. The English menu lists only Pages that exist in English.
+- **Links in English text** lead to the target's English URL, or to its German one when the target has no English.
+- **Reserved paths:** no Page sits at a top-level `content`, `storage`, `media`, `cache`, `pointers`, `releases`, `panel` or a language code, nor under `home/`. Publish refuses a move there, `check` reports a Page there, and no URL serves one. The home Page has only `/`, so `/home/` is a 404.
+- **Slug changes and moves:** the old URL gets a 301 automatically, straight to the newest URL, built by walking the Change log back from the current `content/`. The table is derived and kept in `cache/.redirects` with the seq it was built at. Children of a moved Page redirect too, in every language. A live Page at an old URL wins.
+  - A deleted Page's old URLs answer 410 Gone, so search engines drop them. A URL that never existed is a 404.
+  - After an English Translation is removed, the old English URL answers 302 to the German page, by the missing-Translation rule.
+  - A Page that is now a draft gets no redirect, so nothing points visitors at a draft.
+  - Two sibling Pages with the same English slug are refused by Publish and reported by `check`.
+- **Search engines:** hreflang only between pages that exist in both languages, printed by `$page->hreflang()` as absolute links. `/sitemap.xml` lists every live URL, listed and unlisted, in every language the Page exists in. The origin for both is `https://` plus the first host in `site/config.php`.
+- **Static Export:** redirects are written as `.htaccess` rules (`^old/?$`, so the slashless URL is one hop too), with a meta-refresh fallback page (`noindex`, canonical link) for hosts without `.htaccess`. The `/en/` form of every German-only Page is exported the way the webspace answers it. Gone URLs get no file, so a host without `.htaccess` answers 404.
 
 ### Media library
 
@@ -485,7 +530,11 @@ From fu-cded4993:
 - **References:** Content points at a file by its ID. Moving or renaming Pages never breaks an image. The library shows where each file is used, from a rebuildable index.
 - **Deleting:** a referenced file cannot be deleted until every reference is removed, and the panel lists them. Deleting a Page offers to delete the files only it used.
 - **History:** an upload or deletion is a Change set on the file record. Bytes are immutable: replacing a file creates a new version under the same ID, and the old bytes stay until history is pruned. `redact` purges bytes for GDPR erasure.
-- **Security:** the server chooses file names, sniffs the real type and allows only an allowlist of extensions. No SVG in v1. The media folder serves only allowlisted static types, never runs PHP, and sends `X-Content-Type-Options: nosniff`. Non-images go out with `Content-Disposition: attachment`.
+- **Record:** `media/md_<ULID>/media.json` holds `{format, id, file: {name, type, size, width?, height?}, fields: {title, alt, caption, credit}, translations?}`. Each version's bytes are stored as the first 16 hex characters of their SHA-256 plus `.jpg`, `.png`, `.webp` or `.pdf`, and bytes are only ever added. A Field change addresses the file by its `md_` ID in the `page` key: `$media` adds or deletes the file, `$file` replaces the current version, and `alt`, `title` and so on edit a Field. A replacement keeps the file's kind: an image can't become a PDF or the other way round.
+- **Library as built:** the panel's library lists every file with its uses and its draft. A file's set lives under `panel/api/media/<md_>/` (`change-set`, `change-set/publish`, `change-set/resolve`, `revert`, `revert/cancel`); `GET media/<md_>` gives its record, Fields, uses, versions and set, and `PUT media/<md_>/file` stores a new version without making it live. Metadata edits go through the editor's editing set with autosave, undo, Veröffentlichen and Rückgängig like any Field. Publish and autosave refuse `altRequired` where a use requires alt text, and `missingMedia` for a reference the set brings in. Deleting a used file is refused with its uses; deleting a Page offers the files only it used, unchecked. Replacing keeps the file's kind, and an earlier version can be restored. Prune keeps versions that pending sets name. Where a Field requires alt text, the card asks "Was ist auf dem Bild zu sehen?" under the picture and its buttons, so that nothing moves the buttons when the library arrives, and keeps the answer in the Page's own set, so one Publish puts photo and description online; it names the other Pages that show the file. Changing only the description of a photo that is already online still leads to the library. Image Embeds are in the rich text insert menu.
+- **Where used:** `storage/state/media-uses.json` catches up from the log like the HTML cache. A reference inside rich text, or one of its Embeds, names the rich text Field. Publish refuses a delete with every `{page, field, lang?}` that still uses the file, counted as it will be after the set applies. For that, and before an alt text is emptied, it reads every Page instead of the index, because a hand edit has no log entry to catch up from.
+- **CLI:** `media:import`, `media:replace`, `media:delete` and `media:uses [--rebuild]`, by `system:cli`. Any media change clears the whole HTML cache, because a file's URL changes with its version. An editing set may also carry changes on `md_` files (they name their file in `page`); a Page's set never holds media changes alone.
+- **Security:** the server chooses file names, sniffs the real type and allows only an allowlist of extensions. A file must end where its format says it ends and must not contain `<?php` or `__halt_compiler`, which refuses polyglots. No SVG in v1. The media folder serves only allowlisted static types, never runs PHP, and sends `X-Content-Type-Options: nosniff`. Non-images go out with `Content-Disposition: attachment`.
 
 ### Image pipeline
 
@@ -497,10 +546,13 @@ From fu-305d6f34:
   2. Resize with GD first. Use Imagick when GD is missing or the image is over GD's budget, for example from the CLI or MCP, which skip the browser step. Imagick always gets the `jpeg:size` hint, applies `autoOrient()`, and runs its output through `stripImage()`.
   3. Write widths 480, 960, 1600 and 2400, never wider than the master, as JPEG q82 and WebP q80. Skip WebP when `imagetypes()` lacks it. Serve them through `<picture>` and `srcset`.
   4. Otherwise refuse with "image too large for this host, max N MP".
+- **The stored master is re-encoded:** upright, at most 3200 px, stripped, JPEG q90 (a PNG stays PNG to keep transparency), and named by the hash of its own bytes. Derived files are named `<hash>-<width>.<ext>`, and the `.htaccess` media rule allows exactly those names. The width list is capped at the master's width and includes the master's own width.
+- **Templates** render an image value with `$value->img($sizes, $alt)`, which returns a `<picture>` with WebP and fallback `srcset`s and the alt text in the page's language, or nothing when there is no file. An image Field can `->requireAlt()`; `check` and Publish enforce it.
 - **Privacy:** EXIF and GPS are always stripped.
 - **No AVIF in v1.** It costs 4 to 5 times WebP's CPU, and its files were not smaller.
 - **No resizing on visitor requests.** Anonymous on-demand resizing is the Grav DoS class.
 - **Upload size:** at least 10 MB per request. The pixel budget is the real cap.
+- **Uploads as built:** the panel sends the shrunk file as the raw body of `PUT /panel/api/media`, with its name URI-encoded in `X-Leporello-File-Name`, behind a full login and the CSRF header. PUT, because PHP checks a POST body against `post_max_size` (8 MB by default) before `.user.ini` can raise it, and PHP doesn't check PUT bodies; a host's `LimitRequestBody` or a firewall rule on methods still applies. The body may be 16 MiB. The answer is 201 `{media: {id, type, url, thumbnail, title, alt}}`, or 413 `tooBig`, 422 `imageTooLarge` with `maxMp`, 422 `file`, or 400 for a bad name. The file goes live at once through the same import as `media:import`, titled by its file name. Image Fields upload or pick from the library. The admin's Server screen (`#/server`) shows the Site's warnings, the doctor's findings with "Jetzt prüfen", and the pixel budget in megapixels; editors don't see it. A PDF uploaded in the panel gets its text read after its version is live; if PHP runs out of memory, the upload stays live and the answer is still `201 {…, text: false}`, sent from the shutdown with an explicit status line.
 
 ### Site design
 
@@ -511,10 +563,11 @@ From fu-bfcbad29 (direction C, Schema tokens):
 - **The build fails on:**
   - any Tone colour pair below WCAG AA, with a suggested fix
   - a Variant without styles, or styles for a Variant the Schema does not declare
-  - a selector that reaches outside its Section
+  - a selector that reaches outside its Section, also one that steps from the Section to its neighbour, such as `.hero + .text`, nested or not. Siblings inside the Section and a neighbour of the same Section type (`.hero + .hero`) are fine.
   - a hard-coded colour literal
 - **The panel reads each Tone's swatches** from the dump.
 - **Self-hosted fonts.** No request to Google Fonts.
+- **As built:** plain PHP bundles and checks the CSS, so no Node runs anywhere. `build` writes `build/tokens.css`, `build/assets/site.<16 hex>.css` (named by the hash of its bytes, stable across builds), each file a `url()` names as `<stem>.<16 hex>.<ext>`, and `build/stylesheet.html` with the `<link>`; it deletes stale assets. The layout gets that `<link>` as `$stylesheet`. Each Section type has `site/sections/<type>.css`, the theme is `site/theme.css`. The build also refuses `@import`, a `url()` to another host or a missing file, and unbalanced braces. A design problem is `{file, line, message, fix}`. `/assets/` is served by PHP with `immutable` caching and `nosniff`.
 
 ### Starter Site
 
@@ -523,19 +576,25 @@ From fu-bfcbad29 (direction C, Schema tokens):
 - **The hero has a required alt text Field.**
 - **The crust colour is `#b46029`,** because `#b5602a` fails AA at 4.4955:1.
 - **One real custom Field type** proves the custom-type contract.
+- **Part 2 as built:** all 10 Section types have samples and render in the Kit in every Variant and both Tones. The custom Field type is `zeitraum` (`{von, bis}`, each a `YYYY-MM-DD` day, the end not before the start), used by aktuelles items and the termin Template; it renders as "24.–26. Dezember 2026", and an item leaves the Page after its last day. A `FieldType` prints through `render(fn ($value, $lang): string)`: plain text that Leporello escapes, in the language being rendered; a type without a render helper fails the render check with a message naming the fix. Templates get a typed `Site\<Type>Value` class from the shape. Custom Fields aren't translatable and aren't indexed for search. A listed `termine/` Page uses the new `seite` Template, and `check` flags a sample that names a media file missing from the library. The `termine` type lists upcoming event Pages, `aktuelles` lists news Pages of the `neuigkeit` Template, and `zeitraum` now serves `oeffnungszeiten`. An event stays listed through its last day.
 - **AGENTS.md** tells agents how to work on the Site with `check` and `build`.
+- **As built:** the Starter Site lives in this repository under `starter/`, a complete client Site requiring `leporello/cms` through a path repository. Every Section type has `site/sections/<type>.sample.json`, its sample Content (list items with `it_` IDs, empty values `null`); `check` validates the samples under `content` and renders the Kit under `render`, so a Section type no Page uses yet is still checked. The Kit preview is `/panel/kit/`: its own document with `$stylesheet`, for logged-in people only (401 otherwise), `noindex` and `no-store`. The hero's required alt text is the image's own, through `requireAlt()`, so it stays translatable in the media library.
 
 ### CLI
 
 - **One `leporello` command** with these subcommands, each with JSON output an agent can read:
   - `check`: builds the dump and typed classes, checks the Schema's rules (unique names, existing Tones and Variants, valid presets), runs PHPStan on templates, validates every Page against the dump, renders every Page as a smoke test, and reports drift between `page.json` and the log.
-  - `build`: the Schema dump, typed classes, tokens stylesheet and CSS bundle, with the design checks.
+  - `build`: the Schema dump, typed classes, tokens stylesheet and CSS bundle, with the design checks. It writes `build/schema.json`, `build/classes.php` and `build/phpstan.neon`, and writes nothing while the Schema has problems. A release ships `build/`, because the Renderer loads the typed classes.
+  - **`check` output** is JSON with the keys `config`, `schema`, `phpstan`, `content`, `drift`, `render`, `clockReads`, `pending` and `stale`, in that order. `render` renders every Page, drafts and English included, as a smoke test and names the Page and Section of each failure. While the config or the Schema has problems, only `config` and `schema` are printed, because the other checks need a sound Schema. A Schema problem is `{path, message}` with paths like `templates/termin/title`. Without PHPStan installed, `check` reports a `phpstan` problem rather than passing, so client Sites carry `phpstan/phpstan` as a dev dependency.
+  - **Typed classes** live in the namespace `Site`: `TerminPage`, `HeroSection`, `HinweisEmbed`, `…ZeitenItem`, and enums (`Tone`, `HeroSectionVariant`, `…KategorieOption`) with `label()`. A Section's `$tone` is narrowed to the Tones its type accepts. Text-like Fields are `Text`, rich text is `RichText`, links and images are `Url`, number is `int|float|null`, toggle is `bool`, select is a nullable enum, lists and sections are `list<…>`, and date and custom types are `mixed` until they render.
+  - **Names:** Templates, Section types, Embeds, Tones, Variants and options are lower-case letters and digits joined by single hyphens. Field names are letters and digits starting with a lower-case letter. A Section can't have a Field named `id`, `variant` or `tone`, nor a list item one named `id`.
   - `schema:diff`: what a Schema change does to Content: orphaned Fields, missing required values and Translations that would go stale.
   - `publish`: Publish a pending Change set.
-  - `export`: render every Page to static files, rebuild the search index, and write the next wake-up into the Export's manifest.
+  - `due`: publish every approved Change set whose `publishAt` has passed, scheduled reverts included, earliest first, and report the next wake-up time. The wake-up, the cron tick and the Fleet ping all call this.
+  - `export`: render every Page to static files, rebuild the search index, and write the next wake-up into the Export's manifest. It builds `public.part/` and swaps it in for `public/`: every live Page in each of its languages as `<url>index.html`, `sitemap.xml`, the current version and listed widths of each image the HTML names, `build/assets/` as `public/assets/`, `404.html` and `410.html` per language (chosen by `ErrorDocument` on `^/en/`), and the webspace's headers in `.htaccess`. The manifest `public/.export.json` is `{wakeUp, zone, pages, redirects}`, the wake-up in RFC 3339 on Apache's wall clock (`cache/.zone`, else UTC); an overdue `publishAt` stays the wake-up so CI exports now. A Page linking to a PHP-only path (`/panel`, `/_leporello/`, `/mcp`, OAuth) fails the Export and keeps the last one. `assets` is a reserved slug.
   - `adopt`: record drift as a Change set by `sync`.
   - `migrate`: run content format steps up or down.
-  - `redact`: rewrite matching values in old entries and purge media bytes for an erasure request.
+  - `redact`: rewrite matching values in old entries, purge media bytes and erase every copy on the webspace for an erasure request; name the copies out of its reach.
   - `preflight`, `rollback` and `pull`: see Releases and deploy.
 - **The first admin** is created from the CLI with a one-time setup secret.
 
@@ -543,39 +602,65 @@ From fu-bfcbad29 (direction C, Schema tokens):
 
 From fu-9b978ae6:
 
-- **Roles:** `admin` (the agency: users, settings, tokens), `editor` (the client: edits Content and publishes) and the Assistant token.
+- **Roles:** `admin` (the agency: users, settings, everyone's tokens), `editor` (the client: edits Content, publishes, and manages their own tokens) and the Assistant token.
 - **Login:** a password, plus an optional passkey (WebAuthn). Admins must use a second factor: a passkey or TOTP. One 2FA gate, with no privilege before the second factor.
-- **Accounts:** files outside the web root, or in a directory the web root denies. Passwords are hashed with `password_hash`, Argon2id where available and bcrypt otherwise. Password length is capped before hashing. Every failure gets the same response and timing, with a dummy hash for unknown users. Identifiers are normalized before counting. No email or display name is ever used as a file name.
-- **Sessions:** own random-ID session files. The cookie is Secure, HttpOnly and SameSite=Lax. The ID rotates on login. Changing a password, disabling an account and logging out revoke sessions.
-- **CSRF:** a per-session token in a custom header on the JSON API.
-- **Throttling:** counters per account and per IP, kept in files. The client IP comes only from a trusted-proxy list that is empty by default.
-- **Password reset:** a single-use link that expires after 30 minutes, stored hashed. It is built from the configured base URL, never from the `Host` header, and sent over the form-mail SMTP.
+  - A session has a `stage`: `full` (7 days), `secondFactor` or `enrol` (30 minutes each). Every route answers 403 with the stage as `code` unless it names that stage. `Users\SecondFactor` is the one gate; the panel login, the password link and the OAuth consent screen all pass it.
+  - Passkeys use `lbuchs/webauthn` (needs ext-openssl). The RP ID is the configured host the browser's origin names, never the `Host` header. A passkey login with user verification is a full login for anyone, admins included. Challenges live in `storage/challenges/`, last 5 minutes and work once.
+  - TOTP is Leporello's own RFC 6238: ±1 step, a used code never again, constant-time comparison, its own throttle. The secret is shown once at enrolment and never in an API answer afterwards; it sits in the account file in `storage/`. Editors may opt in. An admin can't remove their last second factor.
+  - The doctor's first run, which the first Deploy makes before the first admin can enrol, needs only the password; every later run needs a full login.
+- **Accounts:** files outside the web root, or in a directory the web root denies. Passwords are 12 to 72 bytes and hashed with `password_hash`: Argon2id at OWASP's setting (19 MiB, 2 passes, which cheap shared hosts can afford) where available, bcrypt cost 12 otherwise. Every failure gets the same response and timing, with a dummy hash for unknown users. Identifiers are normalized before counting. No email or display name is ever used as a file name.
+- **Accounts** are created by an admin in the panel, editors and admins alike (`POST accounts {email, role?}`). A new account is `invited` with no password, and the admin copies a one-time link `/panel/#/willkommen/<token>` to hand over. The token lives in the URL fragment so it never reaches a request line or log; the account stores only its SHA-256 and an expiry 72 hours out. Using it sets the password, logs in and ends other sessions; a newer link, expiry or disabling voids it, and "Neuer Link" issues a fresh one. Disabling an account ends its sessions at once and blocks its Assistant tokens (blocked, not revoked); enabling restores neither old sessions nor anything else. An admin can't disable their own account.
+- **Sessions:** own random-ID session files, stored under the hash of their ID, valid 7 days from login. The cookie `leporello_session` is Secure, HttpOnly and SameSite=Lax, scoped to `/panel/` so public pages stay cookie-free and cacheable. The ID rotates on login. Changing a password, disabling an account and logging out revoke sessions.
+- **CSRF:** a per-session token in the `X-Leporello-Csrf` header on every JSON API write. Login accepts only `application/json`.
+- **First admin:** `leporello setup:secret` mints the one-time setup secret (it refuses once an admin exists), and `leporello user:create --admin <email>` reads the secret and the password from environment variables, never from arguments, because other users on a shared host can read a process's arguments.
+- **Throttling:** counters per account and per IP, kept in files. The client IP comes only from a trusted-proxy list that is empty by default: walking `X-Forwarded-For` from its end, the first address that isn't a trusted proxy is the client. A trusted proxy's `X-Forwarded-Proto: https` makes the origin https; anyone else's is ignored.
+- **Password reset:** a single-use link that expires after 30 minutes, stored hashed. It is built from the configured base URL (the first host in `site/config.php`), never from the `Host` header, and sent over the form-mail SMTP. `POST /panel/api/password/reset {email}` answers 202 with no body whatever the address, and sends the mail after the answer where PHP-FPM allows it, so a known address answers as fast as an unknown one. It has its own throttle (5 per 15 minutes per address and per IP). The link opens `#/neues-passwort/<token>`. `POST password/change {current, password}` needs a session and CSRF and returns a fresh one. Every password change ends the account's other sessions and its OAuth refresh tokens; disabling an account blocks refresh without spending the token.
+- **The Site's config file** is `site/config.php` returning an array, denied over HTTP like the rest of the release: `hosts` (the first is the canonical origin), `zone`, `smtp` (`host`, `port`, `user`, `from`, `encryption` `tls` or `starttls`; unencrypted SMTP is refused), `trustedProxies` and `limits` (`mailsPerHour`, default 50). A misspelt key, or a password under `smtp`, is a `config` problem. The SMTP password lives in `storage/smtp.json` (0600), written by `leporello smtp:password` from `LEPORELLO_SMTP_PASSWORD`. Mail goes through Leporello's own small SMTP client: TLS always, certificate checked against the mailbox host, AUTH only after TLS.
 - **Tokens:** shown once, stored hashed, sent only in a header, revocable, with last-used tracking. No wildcard CORS. Every comparison uses `hash_equals`. The API never returns hashes, reset tokens or 2FA secrets.
 
 ### Panel JSON API
 
 - **Validates every write against the Schema dump** on the server.
 - **Takes no path from the client.** Resources are identified by IDs and slugs that match one strict pattern. Paths are built from server-held IDs, then the real path is checked to sit under the data root.
-- **Sends CORS only for the panel's own origin.**
-- **Editing Change set:** each editor has one autosaved `editing` Change set on the server, with a `rev` counter. An autosave with an old `rev` is refused, and that tab reloads. It remembers the head seq it started from, so the panel re-checks only its own Fields when the head moves and warns before Publish.
+- **Sends CORS only for the panel's own origin:** the Site's allowed hosts over `https://`, with no port.
+- **Routes** under `/panel/api/`: `GET schema`, `GET pages` (`{id, path, template, status, title, sections, urls}` each, `urls` by language and empty while visitors can't see the Page), `GET pages/<id>` (`{path, page, changeSet}`), `PUT pages/<id>/change-set` with `{changeSet, rev, changes: [{field, lang?, before, after}]}`, and `POST pages/<id>/change-set/publish` with `{changeSet, rev}`. Request bodies are limited to 2 MiB, because a long article's autosave runs to hundreds of KiB and holds the article before and after.
+- **Page operations** go through the editor's editing set: `POST pages {template, path, fields}` creates a Page (201 with the server-minted ID; on disk a `$page` and a `$path` change from `null`, later edits fold into `$page.after`). Autosave also takes `$path` (move or rename), `{field: "$slug", lang: "en", after}` (the server fills a missing source, since a slug never goes stale) and `$page`/`$path` set to `null` (delete; no Field edits alongside). A Page with child Pages can't be deleted. Refusals carry a `code` and a German `message` at their place: `reservedPath`, `urlClash`, `underHome`, `slug`, `template`, `taken`, `insideItself`, `noParent`, `hasChildren`, `displaced`. New Pages start `listed`.
+- **Editing Change set:** each editor has one autosaved `editing` Change set per Page on the server, with a `rev` counter. An autosave with an old `rev` is refused with 409 and the current set, and that tab reloads.
+  - Every request that builds on a set names its ID in `changeSet` beside the `rev`: autosave, publish, schedule and resolve, for Pages and media files. Without a set, `changeSet` is `null` or left out and `rev` is 0. Each set starts at `rev` 1, so the `rev` alone would let a tab on a published draft write into the next one.
+  - The panel sends the whole set every time. Each change names its `before`: the live value the person saw when they made it, for every kind of change (a Field, a Translation, a photo's description, a whole Section, an order, `$path`, `$slug`, a deletion). A Field enters the set with that `before` and keeps it, so what a colleague published since the tab read the Page is a conflict from the first autosave on. A made-up `before` puts nothing online, because Publish holds each against the live Page. A change without `before`, from a panel older than the server, is refused with 400; its edits stay in the browser and come back after a reload. A Field back at its `before` drops out, and an empty set is deleted.
+  - An order of Sections that was made on other Sections than there are now is read against those: one that is gone drops out, and one a colleague added goes right after the Section it follows. So keeping one's own order keeps the colleague's Section.
+  - Autosave refuses an invalid value with 422 `{problems: [{field, lang?, message}]}` and stores nothing, so the panel never autosaves a value its own Effect Schema rejects.
+  - A Translation autosave sends `lang`, and `before` and `after` are the whole `{value, source}`. Publish restamps `source` when the set also changes the source value.
+  - The set lists `moved`: its Fields whose live value no longer equals their `before`, so the panel warns before Publish. Comparing live values also catches hand edits.
+  - A set a panel Publish found conflicted stays the editor's. Publishing it again answers 409 while it is `conflicted`. The next autosave makes it `editing` again, and counts as the editor resolving it. Publish still checks every `before`.
+  - Publish through the API is the CLI's Publish (`Publish::of`), and a stale `rev`, or one of another set, gets `stale`.
 - **Accept** carries the hash of the Proposal the person reviewed.
+- **Proposals as built:** `GET proposals`, `GET proposals/<cs_>`, `GET …/preview/<pg_>`, `POST …/accept {hash}`, `…/reject {reason?}`, `…/resolve {hash, resolutions}` (see Conflicts) and `…/preview-links`; any logged-in person decides. The hash covers the ID, format, author, creation time, note, times and every change with `before` and `after`, not the status, conflicts or approver, so a retry still matches. It is compared under the same hold of the Site lock that approves the set; a revised one answers 409 `revised` and changes nothing. A conflicted Proposal is resolved per Field, which changes its hash. One with a `publishAt` to come is checked as if it went live now. `/panel/vorschlaege/<cs_>` redirects into the panel.
+- **Translations as built:** an autosave may send a Translation as `{value}`, and the server fills in `source`. Page and change-set answers carry `translations: {en: {path: state}}`, `GET pages` carries counts, and the preview takes `?lang=en`. German and English changed in one draft count as current, and "Übersetzung passt noch" settles a stale one unchanged. English whose German was emptied is stale. Removing a list item removes its Translations.
 
 ### Panel
 
 - **Stack:** React 19 + Effect. An Effect Schema is built at runtime from the Schema dump and decodes, validates and writes the ordered JSON. State lives in Effect atoms, one per Field path. dnd-kit handles drag, with keyboard sorting and screen-reader announcements.
-- **Rich text:** TipTap 3, storing ProseMirror JSON, generated per Field from its allowed nodes and marks. Restrict the Link mark to `href`. Add a paste rule so table cells don't run together. Use a link dialog, not `window.prompt`. Ship one editor.
+- **Rich text:** TipTap 3, storing ProseMirror JSON, generated per Field from its allowed nodes and marks. Restrict the Link mark to `href`. Add a paste rule so table cells don't run together. Use a link dialog, not `window.prompt`. Ship one editor. A pasted heading becomes the nearest allowed level, and a pasted spreadsheet row becomes one paragraph with cells joined by " · ". An Embed is offered for insertion only when the panel can edit all its required Fields. The editor writes the canonical ProseMirror form from MCP and keeps no undo history of its own: Mod-z steps the panel's one history.
+- **Links:** one picker for link Fields and rich text offers a Page by its title, a file, an email address, a phone number or a web address, never an ID, and says when the target is gone. **A link to a Section** is stored as `pg_…#se_…`. The open Page's Sections are a kind of their own, "Abschnitt auf dieser Seite", named as the outline names them ("Abschnitt 9: Kontakt") from the draft. On another Page the picker asks for the "Stelle auf der Seite", its start or one of its Sections as they are online. Two Sections of one type are told apart by the first text in them. `GET pages` lists each Page's Sections as `sections: [{id, type, text}]`, without hidden ones. An anchor that a Site's own templates set stays as stored. **The way to the website:** the workspace, the card's address and the message after publishing link to the public page at the address visitors use; a Page they can't see has no link and says so.
 - **IDs** for new Sections and items are minted as ULIDs, never from `Math.random`.
-- **Shipped prebuilt** inside each package release. The host never runs Node.
+- **Abschnitte:** the outline rail, the page preview and the docked fields card share one selection and one undo history; the draft holds a sections Field as one value. A new Section starts in its type's first Variant and first accepted Tone, goes last and is selected when the rail adds it; a duplicate goes right after its original with new IDs for itself, its items and its Embeds, and no Translations. Below 900 px the outline is a minimap rail and the card opens under its Section. The preview is `GET /panel/api/pages/<id>/preview`: the Site's own Renderer with the editor's saved set applied by Publish's own apply code (`Publish::preview()`), each Section tagged `data-section` only there, sent `no-store`, `noindex` and with a CSP of `script-src 'none'` and `frame-ancestors 'self'`, shown in a sandboxed frame that reloads after each autosave. A saved draft no longer reloads the frame: the panel fetches the new render and patches what differs, never the element being edited. The card switches a Section's Variant and Tone, each choice one undo step. One the Schema no longer allows selects nothing and says so, and other changes still publish. A Section that isn't on the page opens its card below the page.
+- **Shipped prebuilt** inside each package release. The host never runs Node. Vite builds `panel/dist/`, which `Http\PanelBundle` serves under `/panel/`; Bun installs the JS dependencies, which Nix fetches with one hash on every platform. The panel routes by URL hash (`#/seiten/<pg_id>`), so the Site serves one `index.html`. Its font, Instrument Sans, ships inside the bundle.
+- **Undo labels:** "Schritt zurück" steps back before Publish; "Rückgängig" is the undo after Publish. Its button says how much it takes back, by the count the bar showed before: "3 Änderungen rückgängig machen".
 - **Three Surfaces of one screen:** Formular is the fields card, Auf der Seite is the page canvas, Abschnitte is the outline rail. Clients get all three.
 - **Layout (A + D docking):**
   - On wide screens the outline rail is pinned, the page sits in the middle, and the fields card docks on the right as the inspector.
   - Below about 900 px the card opens in the flow under its Section, and the outline shrinks to a minimap rail.
   - A dock button switches between the two on a wide screen.
+  - **As built:** the minimap is a navigation landmark with one named button per Section, and "Alle Abschnitte" opens the full outline, where Sections are added and moved. The dock choice stays in the browser (`localStorage`, `leporello.card`), and a narrow window ignores it. The Kit and the rich text's "Einfügen" open the same menu: the focus goes to its first item, the arrow keys go round, Escape closes it and returns the focus, and it fits the window. On touch screens every control in the workspace is at least 44 px, a menu's items too, and everything a person types into is at least 16 px, or iOS Safari zooms in and stays zoomed. The canvas gives the Site's own text 16 px only while it takes the focus. The page scrolls the caret above the on-screen keyboard.
+  - **What stays within reach on a phone:** the bar's row with the status, "Schritt zurück" and "Veröffentlichen" sticks to the top while the page scrolls, in 60 px; the row with the names and "Einplanen" scrolls away. It sits at the top because Safari's own bar and the on-screen keyboard cover the bottom, and Safari takes the first tap there for itself. The format toolbar of a text edited on the page joins the bar below 900 px, so it never lies on the text. Both follow the screen when iOS moves it down the window for its keyboard. "Seite" in the minimap goes to the Page's card. When a Publish needs a decision or fails, the panel scrolls to the reason.
+  - **Publishing keeps the page in place:** the record is read again while it stays on the screen, inert for that moment, and the preview is patched, not loaded again.
+  - **The start page on a phone** opens with "Tipp auf die Seite, die du bearbeiten möchtest." above the list. One line counts the Pages that are not fully translated and shows what is missing on each when tapped. Below 900 px no text in the panel is smaller than 14 px.
 - **Shared across Surfaces:** one selection, jumping both ways between page and fields, one undo history, one "n Änderungen" count, and one identity per Section.
-- **Undo:** before Publish, undo edits the `after` values of the editing Change set. A Field whose `after` returns to `before` drops out, and the count is the number of Field changes. After Publish, "Rückgängig" creates a new Change set with `reverts`.
-- **Conflicts:** resolved per Field, keep theirs or keep mine (rebase `before` to the current value), then re-approve.
+- **Undo:** before Publish, undo edits the `after` values of the editing Change set. A Field whose `after` returns to `before` drops out, and the count is the number of Field changes. After Publish, "Rückgängig" creates a new Change set with `reverts`, approved by the person who asked; it also brings back a created, moved or deleted Page. When a colleague changed a Field since, it becomes a conflict that overwrites nothing until the person keeps theirs or keeps mine per Field (`POST pages/<id>/revert {id, resolutions?}`, `…/revert/cancel`). The same per-Field resolution settles an editing set the head moved under (`POST pages/<id>/change-set/resolve {changeSet, rev, resolutions}`), and the panel warns before Publish. Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y act on one panel-wide history, in which a typing session in rich text is one step. Unsaved edits survive an expired session in the browser and come back after the next login; each is kept with the `before` it was made on, however long ago, and goes onto the live value as it is now, so what a colleague published since conflicts and what the person never touched stays theirs. A session ended on purpose (disabled account, new password, logout) drops them, of every record. Logging out first saves what the server still takes, for 5 seconds at most. When the server does not hear of the logout, the panel shows no login: it says that the session is still alive and offers to try again, and whoever loads the panel next in that browser finishes the logout instead of getting in. Every problem carries a stable `code`; the panel words the codes it knows in German. It first names the Page, the time and the Fields it takes back, and asks. **What counts as saved:** the bar says "Gespeichert" only when the server holds everything, so not in the pause before an autosave either; what it refused stays in the browser, and the bar says so. **Publish and "Einplanen" save first:** while the server lacks any part of the draft, nothing goes online and the panel says why. What is typed while a Publish is on its way waits in the browser and is the next draft. **Late answers:** an answer for a record the person has left never changes the one open now, neither its draft nor which one is open; an upload that ends late stays in the library, and a new version of a file is not taken over, which the panel says.
+- **Conflicts:** resolved per Field, keep theirs or keep mine (rebase `before` to the current value), then re-approve. A resolution is `{page?, field, lang?, keep, now}`, where `now` is the live value the person was shown. When the live value is another one by then, nothing is resolved, for a draft, a Rückgängig or a Proposal: the answer is 409 `conflicted` with what is live now, and the panel asks again. The card shows both versions of any value as a person reads it: a list item by item, an order by its Sections' names, a Section with its Fields, and of a Page or file about to be deleted what the colleague changed. Keeping theirs for a Page about to be deleted drops the whole deletion. The decision holds in every undo and redo step too, for a path inside a sections Field as well, so "Schritt zurück" never brings back a value from before it.
 - **Proposals** land in the same review flow: before and after against the current `page.json`, a preview with the Change set applied in memory, accept and reject with an optional reason. The review page lives at a stable URL per Proposal, which the MCP result hands to the Assistant.
-- **Auf der Seite** (phase 4): inline editing in a preview that tags each element with its Field, inserting Sections from the Kit, moving them, and switching Variants and Tones.
+- **Auf der Seite** (phase 4): inline editing in a preview that tags each element with its Field, inserting Sections from the Kit, moving them, and switching Variants and Tones. **As built for texts:** a click edits the text in place and selects its Field in the card and the rail; times, numbers, dates, selects, links and images are selected on the page and edited in the card. The preview keeps `script-src 'none'` and its sandbox, and the panel listens from outside; WebKit also needs `allow-scripts`, where the CSP alone stops scripts. The panel's own CSP has `frame-src <host>/panel/api/pages/`. One "Deutsch | Englisch" switch turns the Formular, the rail and the page together. In another language a click opens that text's Translation in the card, so it never edits the German. **As built for Sections:** a "+" between two Sections opens the Kit's menu with only the types the Field allows, and the new Section is selected; a handle moves a Section by drag, by touch too, or by keyboard with the rail's announcements. Each is one undo step, and only the German view has them. The controls are drawn over the frame, never in it. While a new Section's required Fields are empty, the autosave waits, so the panel puts the page in the draft's order itself and shows a dashed stand-in for the new one. A sections Field without any Section has no "+" on the page; the rail adds the first.
 - **Uploads** run the browser downscale before sending.
 - **Doctor results** and the host's pixel budget show in the panel.
 
@@ -588,7 +673,7 @@ Decided by Hauke on 19 Dec (fu-bc84bbf2): direction A, **Passepartout**, in both
 - **German microcopy uses "du"** in A's calm register. It is warm but never chatty, and it stays consistent across the panel, mails and MCP messages to people.
 - **States stay quiet.** Unpublished changes, Proposals, conflicts and scheduled changes each show as a small marker with a text label, never as colour alone. This keeps them readable for colour-blind users and under the BFSG.
 - **Motion respects `prefers-reduced-motion`.**
-- **Not shown in the prototype:** undo after Publish, the dock toggle on wide screens, and adding Sonderzeiten by hand. Phase 3 designs these in the same language.
+- **Not shown in the prototype:** undo after Publish, and adding Sonderzeiten by hand. Phase 3 designs these in the same language.
 
 ### Preview links
 
@@ -599,6 +684,7 @@ From fu-df657344:
 - **Protection:** an unguessable 128-bit token in the URL, stored hashed. It expires after 7 days by default. The editor can revoke it, and it dies when the Change set is published or discarded. It is read-only.
 - **Out of search engines and the cache:** always served by PHP, never from the HTML cache, with `X-Robots-Tag: noindex` and `Cache-Control: private, no-store`. Forms and the MCP endpoint are switched off in preview.
 - **Banner:** a fixed banner says "Vorschau, noch nicht veröffentlicht".
+- **As built:** the token is `lpv_` plus 22 base64url characters (128 bits). `storage/preview-links/<sha256(token)>.json` holds `{id: pv_…, changeSet, author, createdAt, expiresAt}`, and nothing stores the token. A link lives while it hasn't expired and its Change set's pending file is still a draft, so Publish, discard and undoing every change end it without a hook; a Proposal's link lives while the Proposal is open. `GET /_leporello/vorschau/<token>` sets the cookie `leporello_preview` (Path=/, HttpOnly, Secure, SameSite=Lax, until expiry) and redirects with 303 to the Page the set changes, so menus and links stay in the preview without rewriting HTML; `…/vorschau/ende` clears it. The token appears in the host's access log for that one landing request. Any cookie already makes Apache and nginx skip the HTML cache, so every page request with the cookie renders through PHP: the whole Site with the set applied in memory (moves, creates and deletes included), under the banner fixed at the bottom with "Vorschau beenden". A dead cookie gets the live page and is cleared. In a preview, non-GET requests get 405 and `/mcp` gets 403. The panel's Teilen above the page preview creates (`POST pages/<id>/preview-links`, 409 `noDraft` without a draft), lists and revokes links; the URL, on the canonical origin, is shown once. A preview applies the set's media changes too.
 - **No preview token in MCP results.** The Assistant gets the review URL instead.
 
 ### Forms
@@ -611,6 +697,8 @@ From fu-37198177:
 - **No confirmation mail to the submitter.** The notification mail carries the submitter's address as Reply-To.
 - **Outgoing cap:** an hourly limit per Site, below the host caps.
 - **No file uploads through forms.**
+- **Forms as built:** `Form::make(name, label)->fields(...)->recipient(email)->retention(days)` in `Site::forms(...)`, placed by `SectionType::form(name)` or `Embed::form(name)`; the dump gains `forms` (`{label, recipient, retentionDays, fields}`) and a `form` key on a placing type. A form takes text, email, tel, select and toggle Fields; `website` (the honeypot) and, on a placing type, `form` are reserved names. A template prints `$section->form` or `$embed->form`; it posts to its own Page with `#formular-<id>`. Forms take posts only on a webspace's live Site; in a preview, the panel's preview, the Kit and an Export they show disabled and carry no token. A token signed with `storage/forms/.key` carries the render time: under 3 seconds or over a day old is refused, as is a filled honeypot (400). The per-IP limit is 5 a minute (IPv6 per /64), using the address `trustedProxies` allows, and the Site takes 100 messages a day, at most 10 of them from one address, so nobody closes a form for everyone alone (429 past any). The counters keep hashed addresses for a day and nothing else about the sender. The notification's subject is fixed text from the Schema; visitor text goes only into the body, except `Reply-To`, the first email Field's validated value, and a line break in a one-line Field is refused (422). One mail per submission through the Site's SMTP; past `limits.mailsPerHour` a submission is kept but not mailed. Each submission is `storage/forms/<form>/fs_<ULID>.json` `{id, form, path, receivedAt, fields, notified}`. A Page that prints a form gets no cache file and `Cache-Control: no-store`, so Apache and nginx hand it to PHP while other Pages stay cached; the starter's home Page is therefore uncached. Labels and the button follow the Page's language; `->translate('en', labels:, help:, options:)` gives the form's own words.
+- **Submissions as built:** the panel's Nachrichten screen, for editors and admins and never for Assistants, lists them per form (`GET forms`), exports CSV (`GET forms/<form>/export`), deletes one (`DELETE forms/<form>/submissions/<fs_>`) and sets the retention period, 1 to 3650 days (`PUT forms/<form>/retention {days}`), kept in `storage/forms/<form>/.retention.json` over the Schema's default. The end of the oldest submission's period is one of the Site's wake-ups, so with no visit and no tick a deletion comes late, never early. A form the Schema renames or drops keeps its submissions and the period the Schema last gave it, which `storage/forms/<form>/.schema-retention.json` `{days}` holds from the first submission on. Without that file, on a webspace from before it existed, the period is unknown: such submissions stay for 3650 days, or until an editor sets a period or deletes them. The CSV is UTF-8 with a byte order mark, semicolons and CRLF; a cell that starts like a formula, or an all-digit value with a leading zero, gets an apostrophe.
 
 ### News, events and scheduling
 
@@ -623,14 +711,17 @@ From fu-37198177:
 From fu-cc28fa80 and the search spike:
 
 - **Engine:** a pure-PHP index builder and a small JS client of Leporello's own. No Pagefind binary and no `exec()`.
-- **Stemmers:** German and English, generated from Snowball 3.1.1 (BSD-3) into both PHP and JS from the same `.sbl` files, so index and browser stem identically. ß folds to ss, and ae, oe and ue fold to umlauts.
+- **Stemmers:** German and English, generated from Snowball 3.1.1 (BSD-3) into both PHP and JS from the same `.sbl` files, so index and browser stem identically. ß folds to ss, and ae, oe and ue fold to umlauts. Other accents go on both sides by canonical decomposition, so "Cafe" finds "Café": the browser's `normalize`, and in PHP `Normalizer`, which `symfony/polyfill-intl-normalizer` provides on a host without intl. Both hosts build the same index.
 - **Index layout per language:** a manifest, term shards keyed by the stem's first two letters, and metadata buckets of 10 pages. Shards are gzip files that the client inflates with `DecompressionStream`.
 - **Query:** stem each word, fetch its shard, expand to indexed terms that start with the stem, and use the raw input as a prefix for the last word while typing. Score with BM25, one IDF per query word, plus a title bonus. All words must match.
 - **Missing words:** no fallback to shorter words. A word that is not there gives "no results" with the query echoed.
 - **Excerpts:** each hit shows the text around the match, highlighted. Every Page and PDF ships its text in its own fragment file, and the client loads fragments only for the hits it shows.
+- **Client as built:** the source is `js/search/`, bundled by Bun into the committed `js/search.min.js` (7.3 KB gzipped with its Snowball notice, both stemmers included). `nix run .#generate-search-client` rewrites it, and the check `search-client-built` fails when it drifts. `leporello build` writes `build/assets/search.<16 hex>.js` and the script tag a layout prints as `$search`. The client mounts every `<form data-search="/search/<lang>/" hidden>` that holds an `input[type=search]` and a `[data-search-results]`; the Site writes the visible texts into data attributes, and without JavaScript the form stays hidden. The last word counts as half typed until a space or Enter. It gives the same hits, order, scores and matched terms as `leporello search`, which a test proves over the spike's queries and more. Hits show five at a time, each with the 160-character passage that holds the most matched terms, and a `/media/` hit is labelled a PDF.
 - **PDFs:** full text is searchable. The text is extracted once at upload and stored with the file. The parser candidate is `smalot/pdfparser` (LGPL-3.0). If extraction fails or runs out of memory, the PDF is still found by its title and caption, and the doctor check says so.
-- **What is indexed:** Fields by type: titles, plain text, rich text, and the text parts of Sections and Embeds. Skip IDs, references, URLs, dates, colours, numbers and hidden Sections. A `search: false` switch on a Field or Template. Only published, listed Pages. Template text is not indexed.
-- **Publishing:** every Publish rebuilds the index for its language into a new version folder, then switches the manifest in one `rename`, under a lock. Versioned shards are immutable. The previous version stays until the next switch.
+- **PDFs as built:** a PDF is in a language's index only while a listed, published Page in that language links it, in a link Field or in rich text; links in hidden Sections or `search: false` Fields don't count. An uploaded PDF that nothing links stays out of public search, though its file URL works. The text is read with `smalot/pdfparser` after the version is stored and kept as `media/md_<ULID>/<hash>.txt`, named after that version, so `prune` and `redact` delete it with its bytes; it is never served. A fatal error while reading, such as running out of memory, still leaves the upload in place, and the CLI still prints its JSON (`text: false`). A current PDF without its `.txt` is found by title and caption, and the doctor's `pdfText` check lists it (`{ok, fallback: [{id, title}], message?}`). In the index, PDFs follow the Pages: a row is `["/media/<md_>/<hash>.pdf", title]` and the fragment holds the caption, then the text, so a client tells a PDF hit by its `/media/` URL. The index format is 3, and its freshness key also covers which PDF texts exist. Downloads are `application/pdf` with `Content-Disposition: attachment` and `nosniff`. In `search_content`, a PDF hit has the `md_` ID as `page` and `title`, `caption` or `$text` as `field`. Measured on generated PDFs: peak memory about 6.5 times the text size; real office PDFs on a 128 MB host are unmeasured.
+- **What is indexed:** Fields by type: titles, plain text, rich text, and the text parts of Sections and Embeds. Skip IDs, references, URLs, dates, colours, numbers, options, toggles, tel and email, and hidden Sections. A `search: false` switch on a Field or Template (`"search": false` in the dump). Only published, listed Pages. Template text is not indexed. An untranslated Field falls back to the source language in a translated index, as the page shows it.
+- **As built:** each Publish (and `export`) rebuilds `search/<lang>/` into a new version folder named by a hash of its files and switches `manifest.json` (`{version, previous, seq, schema, n, avgdl, dl, bucket, shards}`) in one rename under the lock; the previous version stays until the next switch or a `redact`, and a cut-short rebuild leaves the old one serving. Shard files are named by the hex of the UTF-8 key; postings are `[doc gap, tf×2 + title bit, …]`, bucket rows `[url, title]`, fragments gzipped text. `.htaccess` serves `/search/` statically (manifest `no-cache`, versions `immutable`, `RemoveEncoding .gz`); the Export writes `public/search/`. `leporello search [--lang] [--prefix] <words>` runs the PHP query, whose scoring constants the JS client must match. `search` is a reserved slug. A rebuild costs about 245 ms at 310 Pages; incremental rebuilds wait until about 1,000 Pages.
+- **Publishing:** every Publish rebuilds the index for its language into a new version folder, then switches the manifest in one `rename`, under a lock. Versioned shards are immutable. The previous version stays until the next switch, except that a `redact` deletes it at once. A search client whose version is gone (404 or 410) loads the manifest again and searches the new version.
 - **Known gap:** compound words are not split, so "Buch" does not find "Schulbuch".
 
 ### MCP server
@@ -639,7 +730,7 @@ From fu-22d1e983 and the MCP design doc.
 
 **Protocol**
 
-- **One endpoint, plain PHP, MCP 2026-07-28** over Streamable HTTP, answering every request with one JSON response. No SSE, no sessions, no `listChanged`.
+- **One endpoint at `/mcp`, plain PHP, MCP 2026-07-28** over Streamable HTTP, answering every request with one JSON response. `mcp` is a reserved slug. No SSE, no sessions, no `listChanged`.
 - **Dual-era:** the same endpoint also serves the legacy `initialize` handshake for 2025-11-25, 2025-06-18 and 2025-03-26, without a session ID.
 - **Headers:** every modern POST is checked for `MCP-Protocol-Version` (equal to the `_meta` version), `Mcp-Method` and, for `tools/call`, `Mcp-Name`, including its Base64 form. A mismatch gets 400 and `-32020`. An unsupported version gets `-32022`. GET and DELETE get 405 with `Allow: POST`. `subscriptions/listen` gets 404.
 - **Caching hints:** `tools/list` has `ttlMs` 300000 and `cacheScope: "private"`. `server/discover` has one hour and is public.
@@ -651,17 +742,23 @@ From fu-22d1e983 and the MCP design doc.
 | Tool | Annotations | Returns |
 |---|---|---|
 | `get_site` | read-only | Every Page with ID, path, URL, Template, title and Translation counts per language (current, stale, missing); Templates and Section types with Fields, Variants and Tones; images; the caller's open Proposals. Paged for large Sites. |
-| `get_page` | read-only | Every Field of one Page with its path, label, rules, value (rich text as Markdown), and each Translation with its state; IDs of pending Proposals that touch the Page. |
+| `get_page` | read-only | The Page's `version`, and every Field of it with its path, label, rules, value (rich text as Markdown), and each Translation with its state; IDs of pending Proposals that touch the Page. |
 | `search_content` | read-only | Hits across Pages and languages with Page, Field path, language and snippet, from the Site's search index. |
 | `get_schema` | read-only | JSON Schema for one Template or Section type, plus its Variants and Tones. |
 | `propose_change` | write, not destructive | Validates and writes one pending Change set; returns the Proposal with `reviewUrl` and a German `message`. |
 | `get_proposal` | read-only | Status (`proposed`, `approved`, `conflicted`, `rejected` or `live`), changes, conflicts, seq, review link, and the rejection reason. Only the caller's own Proposals, matched by person. |
-| `publish_proposal` | destructive, idempotent; **publish-enabled tokens only** | Publishes one of the token's own Proposals through the same Publish as the panel. A second call returns the same live entry. |
+| `publish_proposal` | destructive, idempotent; **publish-enabled tokens only** | Publishes one of the token's own Proposals through the same Publish as the panel. A second call returns the same live entry. It first approves the set as `mcp:<tk_>`, so the log names the token; a set with a later `publishAt` stays approved and goes live through `due`, and one that can't go live is written back as it was. |
 
+- **Rich text over MCP is a strict Markdown subset** that reads back to the identical ProseMirror document: a backslash escapes any character, a lone `*`, `[` or `]` is an error, an empty paragraph is a line holding only `<br>`, and adjacent lists of one kind alternate markers. Documents are stored in canonical form: adjacent text nodes differ in their marks, `marks` is left out when empty and ordered bold, italic, link, an empty paragraph or heading has no `content`, and an ordered list carries `attrs` only when it starts at a number other than 1. The panel's TipTap writes the same form. `leporello richtext:from-markdown <file>` converts for agents and tests.
+- **`search_content`** takes `{query}` alone and searches every language of the published index, so drafts stay out. It answers `{query, total, hits[]}`, each hit `{page, title, url, lang, field, snippet}`: one Field of one Page in one language, at the path `get_page` lists (an Embed's text counts toward its rich text, a list item's toward its list unless the item's Field is translatable). At most 20 hits, ordered by the Page's score with the source language first on a tie; a snippet is at most 160 characters, cut at spaces. A missing index is a tool error with its own message. `leporello search` prints the matched `terms` too, which #66's excerpts mark.
+- **`get_page`** answers `{id, path, url, template, status, version, fields[], sections[], pendingProposals[]}`. `fields` is flat: `{path, label, type, rules, value, translations?}`, where `rules` is one English sentence. `pendingProposals` lists every Assistant's open Proposals on the Page, not people's drafts. **`get_schema`** answers `{kind, name, label, description, variants, tones, schema}`, with rich text as a Markdown string.
 - **The tool names are stable across every Site.** Six tools are 7.3 KB of definitions, against 43.6 KB for 30 typed tools on the Backstube Möwe Schema.
 - **The tool list varies only by the token's publish switch.** A propose-only token that calls `publish_proposal` gets `-32602` "Unknown tool".
-- **`propose_change` takes `note`, `changes` (1 to 50), and optional `publishAt` and `revertAt`.** Each change is one of five operations: `set` (page, field, lang, value), `add_section` (page, field, type, variant, tone, fields, after), `remove_section`, `move_section` (section, after) and `create_page` (template, path, fields, translations). Templates and Section types appear as enums.
-- **The server turns operations into Field changes** and stamps `before`, source hashes and IDs. The Assistant never sends them.
+- **`propose_change` takes `note`, `changes` (1 to 50), and optional `publishAt` and `revertAt`.** Each change is one of five operations: `set` (page, version, field, lang, value), `add_section` (page, version, field, type, variant, tone, fields, after), `remove_section`, `move_section` (page, version, section, after) and `create_page` (template, path, fields, translations). Templates and Section types appear as enums.
+- **A Proposal replaces only what its Assistant read.** Each operation on a Page gives back the `version` that `get_page` gave with it, a hash of the whole Page. When the Page changed since, nothing is proposed, and the error tells the Assistant to read it again. A token that may publish could otherwise replace a colleague's value unseen.
+- **How operations read:** `after` takes a Section ID, `$start` or `$end` (`add_section` defaults to `$end`; `move_section` requires it). `field` may be left out when the Page has one sections Field. A Page made by `create_page` is `listed`. A `set` whose value is already live is dropped, and a call left with nothing is an error. Removing a Section or a list item removes its Translations in the same set. Translation hashes are stamped against the German the Proposal publishes, so German and English set together leave the English current.
+- **A Proposal is a pending Change set** `{id, status: "proposed", format, author: "mcp:tk_…", createdAt, publishAt?, revertAt?, note, changes}`, checked by the same rules Publish runs. The result shows each change with its label and rich text as Markdown.
+- **The server turns operations into Field changes** and stamps `before`, source hashes and IDs. The Assistant sends only the `version` of the Page it read.
 - **A list inside a Section is set as one value,** keeping item IDs.
 - **Every value is validated against the Schema.** Problems come back as one `isError` result listing every problem with its path, and nothing is written. Example:
 
@@ -673,16 +770,17 @@ Nothing was proposed. Fix these and call propose_change again:
 - changes[3]: "start" is not translatable; it is the same in every language
 ```
 
-- **Rich text over MCP is Markdown;** on disk it stays ProseMirror JSON. The subset covers paragraphs, `#` headings, `- ` lists, `**bold**`, `*italic*` and `[text](href)`, checked against each Field's allowed nodes, marks, heading levels and link schemes. Embeds need a Markdown form, which the build adds.
+- **Rich text over MCP is Markdown;** on disk it stays ProseMirror JSON. The subset covers paragraphs, `#` headings, `- ` lists, `**bold**`, `*italic*` and `[text](href)`, checked against each Field's allowed nodes, marks, heading levels and link targets. Embeds need a Markdown form, which the build adds.
 - **Every tool has an `outputSchema`.** Successes return `structuredContent` and the same JSON as text.
 - **No push to the Assistant.** It calls `get_proposal` when the person asks.
 
 **Auth**
 
 - **OAuth with Client ID Metadata Documents is in v1,** so ChatGPT and Claude connect through a login and consent screen. The panel's login is the consent screen. What it adds: Protected Resource Metadata and authorization-server metadata, an authorize page with PKCE in the panel, and a token endpoint with refresh rotation.
+- **OAuth as built:** `/.well-known/oauth-protected-resource` (also under `/mcp`), `/.well-known/oauth-authorization-server`, `/panel/oauth/authorize` and `/panel/oauth/token`. The 401 challenge carries `resource_metadata` and `scope="propose"`. Client IDs are fetched only from the allowlisted hosts `claude.ai` and `chatgpt.com` (https, no port, no userinfo), 5 s timeout, no redirects, 64 KB cap, cached 5 minutes; anything else is refused without a connection. Redirect URIs must match the document exactly (loopback port-blind). Only `none` is advertised for token auth, and `iss` comes back on every authorization response. The consent screen always asks for the password, leads with the client ID's host, and never grants publish. The metadata's `scopes_supported` is `propose` alone, because ChatGPT asks for every advertised scope. The consent form never checks `Origin`: the real Claude and ChatGPT logins arrive with `Origin: null` (the page sends no referrer), and the password on every consent is what protects it. Codes live 60 s and work once; access tokens are ordinary Assistant tokens named `<host> (<client_name>)` that live 1 hour; a refresh (`lrt_…`, valid 30 days from last use) gives the same `tk_` record a new secret, so one connection stays one token. A reused refresh token revokes the whole connection (RFC 9700). Codes, refresh tokens and the client cache sit in `storage/` keyed by SHA-256. The doctor's outbound probe opens the same connection to the first allowlisted host.
 - **OAuth issues the same Assistant token** behind the scenes: hashed, revocable, with the publish switch.
 - **The metadata fetch is limited to an allowlist** of known clients (Claude, ChatGPT), so the no-outbound-fetch rule still holds.
-- **The personal header token stays** for Claude and scripts: `lep_` plus 256 random bits in base64url, shown once, stored as SHA-256, sent as `Authorization: Bearer`. A token in the query string gets 400. An unknown or revoked token gets 401 with `error="invalid_token"`.
+- **The personal header token stays** for Claude and scripts: `lep_` plus 256 random bits in base64url, shown once, stored as SHA-256, sent as `Authorization: Bearer`. Each token has a `tk_` ID and writes as `mcp:<tk_>`. Its record lives in `storage/tokens/<sha256>.json` and its use in `storage/token-use/<tk_>.json`, so counting calls never rewrites the record. The panel API creates (`POST accounts/<us_>/tokens` with `{name, publish?}`), lists and revokes tokens, admin or self only. Call 61 within a minute gets 429 with `Retry-After` and JSON-RPC code `-32600`, because MCP defines no rate-limit code. A token in the query string gets 400. An unknown or revoked token gets 401 with `error="invalid_token"`. Creating a token that may publish, or turning that on later (`PUT accounts/<us_>/tokens/<tk_> {publish, password, code?}` or with `{credential}`), needs a fresh password and second factor, or a passkey, and only the token's owner can do it. An admin sees everyone's tokens, disabled accounts' included, and can turn publishing off or revoke. The answers carry `kind` (`connection` or `personal`), `state` (`active`, `blocked`, `expired`, `revoked`) and `expiresAt`.
 - **`X-Api-Key` is the fallback** where the doctor check finds Apache drops the `Authorization` header.
 - **The log records `approvedBy: "mcp:<token>"`** for an Assistant's own publish.
 
@@ -693,23 +791,31 @@ From fu-06e341c6 and the release design:
 - **Strict SemVer.** Patches only fix bugs. Minors may ship content migrations if they are automatic and reversible. Raising the PHP floor or a migration that cannot be reversed waits for a major. Deprecations are announced in a minor with a notice in the panel and in `check`, and removed in the next major.
 - **Support window:** the newest minor of the current major gets every fix. The previous major gets security fixes for 12 months after the next major ships.
 - **Release tags:** after all checks pass on main, Calder builds the panel, commits it only under the tag, and pushes the tag. The forge pushes tags to the GitHub mirror, and Packagist follows. The build commit includes a manifest with the source commit, the lockfile hash and the bundle hashes. Sources, tests and build config are `export-ignore`. An existing tag aborts the run.
+- **Release tags as built:** Calder's `release` step runs on pushes to main after every check and calls `scripts/release-tag.sh`. A release is a main commit that raises `Cli::VERSION`; `0.0.0` is never released, and a version already tagged skips the step. The tag `v<version>` points at a commit with the source tree plus `panel/dist/` and `release.json` (version, source commit, SHA-256 of `composer.lock`, `panel/bun.lock` and each bundle file), whose parent is the source commit. The script then waits up to 30 minutes for the GitHub mirror to show the tag. `.gitattributes` is an allowlist: only what a Site runs is exported, so a new development file never ships by accident.
 - **Deploy over SFTP, no SSH needed.** Each client Site is its own repository requiring `leporello/cms`. Calder deploys on a push to main:
   1. Build in CI: `composer install --no-dev --classmap-authoritative`, CSS with hashed names, a smoke render. The release ID is the UTC time plus the short commit.
   2. Upload to `<id>.part`, then rename it to `<id>`.
   3. Preflight over HTTPS with a per-Site deploy token (an HMAC over the release ID and a timestamp). The candidate release checks PHP, extensions, writable folders and the lock, and dry-runs every pending migration. Hosts with SSH can run the same check from the CLI.
   4. Switch by creating a higher-numbered pointer file, then remove older pointers.
   5. Migrate through the same token endpoint.
-  6. Health check through an `X-Leporello-Release` header, re-export, and keep the last 3 releases.
-- **The shim** reads the highest pointer on every request:
+  6. Health check through an `X-Leporello-Release` header, re-export, and keep 3 releases, healthy ones first.
+- **The shim** reads the highest pointer on every request. While a deploy checks the release it is about to switch to, it names it in `candidates/`, and the shim sends `/_leporello/deploy/*` there:
 
 ```php
 <?php
-$p = scandir(__DIR__ . '/pointers', SCANDIR_SORT_DESCENDING)[0];
-require __DIR__ . '/releases/' . substr($p, 9) . '/bootstrap.php';
+$pointers = scandir(__DIR__ . '/pointers', SCANDIR_SORT_DESCENDING) ?: [];
+$release = substr((string) reset($pointers), 9);
+if (str_starts_with($_SERVER['REQUEST_URI'] ?? '', '/_leporello/deploy/')) {
+    $candidates = array_filter(@scandir(__DIR__ . '/candidates', SCANDIR_SORT_DESCENDING) ?: [], fn ($n) => $n[0] !== '.');
+    $release = reset($candidates) ?: $release;
+}
+require __DIR__ . '/releases/' . $release . '/bootstrap.php';
 ```
 
 - **Why pointer files:** 0 of 13,005 requests mixed versions, against 4,983 of 13,612 for a directory swap and 7,688 of 9,853 for uploading over live files.
 - **A deploy never touches Content, media or the Change log.**
+- **As built:** `leporello deploy sftp://user@host/~/html` does the build checks, upload, rename, pointer switch (`pointers/%08d-<Ymd-His-<7 hex>>`), health check on `X-Leporello-Release` and pruning to 3 releases, and prints JSON. A failed health check goes back to the last healthy release. Every secret comes as a file path from CI: `LEPORELLO_SFTP_KNOWN_HOSTS_FILE`, `LEPORELLO_SFTP_KEY_FILE` or `LEPORELLO_SFTP_PASSWORD_FILE`, `LEPORELLO_ADMIN_EMAIL` with `LEPORELLO_ADMIN_PASSWORD_FILE`, and `LEPORELLO_SMTP_PASSWORD_FILE`; an unknown host key stops the deploy before any upload. The first deploy seeds `content/` and `media/`, creates the first admin through the setup secret without printing it, delivers the SMTP password (0600) when the config names a mailbox, and runs the doctor. A Site's CI decides when to deploy and runs `composer install --no-dev --classmap-authoritative`; the package does the rest. `SiteAssets` serves old hashed CSS names from kept releases, so pages cached during a switch keep their styles.
+- **Preflight and migrate as built:** `POST /_leporello/deploy/preflight`, `/snapshot` and `/migrate`, answered first in `Front`, before anything renders or migrates. The token is the header `X-Leporello-Deploy: <unix>.<hex>`, the HMAC-SHA256 of `<release>\n<unix>`, valid 300 s either way and for that release only. Its secret comes from CI as `LEPORELLO_DEPLOY_SECRET_FILE` (at least 32 characters), and every deploy uploads it to `storage/deploy.json` (0600), so a new secret takes effect with the next deploy. Preflight answers 200 or 409 with `{release, ok, checks: {php, extensions, writable, lock, format, migrations}}`, and refuses a release that reads an older format than the Content's. `migrate` answers 409 unless its release is live. The deploy's JSON gains `preflight`, `snapshot` and `migration`. `leporello preflight` prints the same JSON over SSH. The first deploy skips preflight, since no release routes the request yet; its health check and the doctor cover the host. Once a migration has run, a failed health check no longer points back, because the older release can't read the migrated Content; the error says so, and rollback (#56) takes it from there. Measured: one migration step at 2,000 Pages of the fixture's size logs 19.9 MB (2.7 times the Content) and peaks between 80 and 96 MB of PHP memory, so the 128 MB floor holds to about 2,600 such Pages.
 
 ### Content migrations
 
@@ -719,23 +825,28 @@ require __DIR__ . '/releases/' . substr($p, 9) . '/bootstrap.php';
 ```php
 return [
 	'from' => 1, 'to' => 2,
-	'up'   => fn (array $page) => $rename($page, 'bildunterschrift', 'unterschrift'),
-	'down' => fn (array $page) => $rename($page, 'unterschrift', 'bildunterschrift'),
-	'upPath'   => fn (string $field) => /* rewrite a pending Change set's path */,
-	'downPath' => fn (string $field) => /* the reverse */,
+	'up'   => fn (\stdClass $page) => $rename($page, 'bildunterschrift', 'unterschrift'),
+	'down' => fn (\stdClass $page) => $rename($page, 'unterschrift', 'bildunterschrift'),
+	'upPath'   => fn (string $field, \stdClass $page) => /* rewrite a pending Change set's path */,
+	'downPath' => fn (string $field, \stdClass $page) => /* the reverse */,
 ];
 ```
 
-- **One step is one Change set** by `system:migrate`, through the normal Publish journal. Its plan is derived from current state, so it runs any number of times. Pending Change sets are rewritten to the new paths. Old log entries keep their format and are never rewritten.
-- **Until the format matches,** Publish answers `format-mismatch`, and visitors keep the exported pages. The new release also runs `migrate` itself when a request finds the format behind.
-- **Rollback:** code moves back by writing a pointer to the previous release. Across a format change, the newer release migrates Content down first, then the pointer moves back. A migration that cannot be reversed (majors only) restores the pre-deploy snapshot.
+- **Where migrations live:** the package's `migrations/NNNN-name.php`. The format a release needs is the highest `to` its migrations reach, 1 when there are none. A Page is a `\stdClass`, not an array, so `{}` and `[]` survive and untouched Pages stay byte-identical. A path rewriter also gets the Page as it was before the step, so a rename limited to one Section type can tell its Field from another type's Field of the same name.
+- **One step is one Change set** by `system:migrate`, through the normal Publish journal. Each Page at the old format gets one whole-Page `$page` change, because a Field change can't remove a key; the entry carries `migration` and `to`. Media changes in pending sets never reach the path rewriters, since `media.json` has no format. Its plan is derived from current state, so it runs any number of times. Pending Change sets are rewritten to the new paths. Old log entries keep their format and are never rewritten.
+- **Until the format matches,** Publish answers `format-mismatch` (`{result, id, needs, site, changeSet}`; the panel API answers 409), and visitors keep the exported pages. The new release also runs `migrate` itself when a request finds the format behind. That request, and the cron tick, takes the Site lock without waiting; while another process holds it, or if the migration throws, visitors get the cached page, or a 503 with `Retry-After: 5` when none is cached. A request reads whether the wake-up has passed, migrates, then runs `due`, so a set that fell due during the release change goes live at the new format instead of being skipped.
+- **Rollback:** code moves back by writing a pointer to the last healthy release. Across a format change, the newer release migrates Content down first, then the pointer moves back. A migration that cannot be reversed (majors only) restores the pre-deploy snapshot. Only that restores it: any other failure stops the rollback, says what happened and leaves the live release and the Content as they are.
+- **Healthy releases:** a release is healthy once it was live and passed its health check, and until a rollback leaves it. The empty file `releases/<id>/.healthy` records that. A rollback, and a Deploy that fails after its switch, goes back to the newest healthy release older than the live one, never to one that failed its preflight or health check. Pruning keeps 3 releases, healthy ones before any other, so failed ones push none out.
+- **Webspaces without that record,** installed before it existed: the next Deploy checks the live release before its switch and records it when it passes, so a rollback after that Deploy finds it. A rollback before any such Deploy changes nothing: it lists the older releases on the webspace and asks for the one that worked, `leporello rollback <url> --to <release>`. The named release still has to pass its preflight and health check. A Deploy that fails there with no healthy release known goes back to the release that was live.
+- **Rollback as built:** `leporello rollback sftp://user@host/path` runs from the Site's repository with the deploy's credentials and goes back to the last healthy release, or to the older one `--to <release>` names. It names that release in `candidates/` and runs its preflight; when that refuses the Content's newer format, the live release migrates down through `POST /_leporello/deploy/migrate {"to": N}`, looking up every step before it writes, and the preflight runs again before the pointer moves. A migration declares it can't be reversed with `'down' => null, 'downPath' => null`; `migrate` then answers 500 with `irreversible: true` and has written nothing, and `POST /_leporello/deploy/restore {"to": N}` on the live release puts back the newest snapshot at format N or older, so one that an earlier failed Deploy left never wins, under the Site lock and with the format written last, after keeping the Content it replaces once in `storage/snapshots/<live>.replaced.zip`. That restore drops what was published, saved as pending or added to the media records since the deploy; the replaced zip keeps it, but no command brings it back yet. A restore that fails puts the Content back as it was. While `storage/rollback.json` names the live release, it doesn't migrate the Content up on a request or the tick, which closes the gap between migrating down and the switch. A rollback that stops lets the live release migrate the Content up again and says whether it still passes its health check. A deploy whose migration fails or whose health check fails rolls back the same way and says so under `rollback`. The JSON is `{release, from, pointer, preflight, migration, restored, replaced, health}`.
 
 ### Backups
 
-- **Snapshot endpoint:** token-protected, it zips Content (Pages, pending, log, format) under the Site lock.
+- **Snapshot endpoint:** `POST /_leporello/snapshot`, token-protected, it zips Content (Pages, pending, log, format and the media records `media/md_*/media.json`) read under the Site lock, and never `storage/`, the HTML cache or media bytes. Snapshot tokens are their own kind (`lps_` secrets, `sn_` IDs, `storage/snapshot-tokens/`), never Assistant tokens; admins make them in the panel or with `leporello snapshot-token:create|list|revoke`, and they are sent only in a header. It works while Content is behind a new release.
 - **Nightly Calder job per Site** stores it plus an SFTP mirror of media in a restic repository, keeping 30 daily and 12 monthly snapshots.
-- **Before every deploy with a format step,** the deploy takes a snapshot.
-- **`leporello pull`** uses the same endpoint plus the media mirror, also for local development.
+- **Backups as built:** `leporello backup <sftp-url>` runs in the Site's repository from a nightly CI job. It reads `LEPORELLO_SNAPSHOT_TOKEN_FILE`, the SFTP files of the deploy, `RESTIC_REPOSITORY_FILE` and `RESTIC_PASSWORD_FILE`; restic reads the last two itself, plain `RESTIC_REPOSITORY`/`RESTIC_PASSWORD` values are dropped, and the repository's location is masked in errors. It takes the Snapshot first, then mirrors `media/` bytes over SFTP, and refuses a backup whose records name a current version missing from the mirror. A version whose bytes on the webspace do not hash to its name is never stored: the mirror gets its good copy from the newest backup that has one, or goes without. The backup and its retention then finish, and the job exits 1 with `error` and `damaged: [{file, goodCopy}]`, where `goodCopy` is the restic snapshot or `null`. Widths carry no hash and are not checked. Each backup is one restic snapshot under the Site's canonical host, tagged `leporello`, holding `/snapshot.zip` and `/media/…`. Retention is `forget --host H --tag leporello --group-by host --keep-daily 30 --keep-monthly 12`, pruning only when something was forgotten, and every call waits up to 30 minutes for the repository lock, so Sites can share one repository. The answer is `{snapshot, host, time, head, mirrored, damaged, kept, forgotten}`; `head` is the newest seq the backup holds, the number `leporello prune` takes. `leporello restore [<snapshot>]` restores `latest`, the newest by time, or one of this host's snapshots into the repository's `content/` and `media/` (the first Deploy uploads them), keeping what it replaces once in `storage/snapshots/restic-<id>.replaced.zip`. A media file that is missing or whose bytes differ from the backup's gets the backup's, by a copy and a rename; `copied` counts them. A version whose bytes in the backup do not hash to its name was damaged before the backup: it is never written, `damaged` names it, and the exit code is 1. The restore then runs recovery and `check`, whose exit code it returns otherwise; a second run changes nothing. After a redaction, the next night's backup carries the rewritten log and lacks the purged bytes; older snapshots keep them until retention drops them. The mirror downloads all of `media/` each night. Restoring onto a webspace that still has Content, and calling `prune` after a backup, are not built yet.
+- **Before every deploy with a format step,** the deploy takes a snapshot through the candidate's `POST /_leporello/deploy/snapshot`. It stays on the webspace as `storage/snapshots/<release>.zip`, where rollback reaches it, until that release is pruned or a later snapshot supersedes it: a rollback restores the newest one its target can read, so a new snapshot deletes every older one at its own format or a newer. `*.replaced.zip`, the Content a restore replaced, is kept for 30 days for a person to look up a lost edit; the next holder of the Site lock deletes it after that, and temp files in `storage/tmp/` after a day. A `redact` deletes both kinds at once.
+- **`leporello pull <url>`** (token in `LEPORELLO_SNAPSHOT_TOKEN`) uses the same endpoint, then mirrors each record's current version and widths over the public `/media/` URLs. Every name in the zip and in each `media.json` is untrusted: entries are checked against one allowlist, bytes must hash to their name, a version at home whose bytes do not is fetched again, no redirect is followed, and nothing is written outside the Site before everything checks out.
 - **Restore:** upload Content, run recovery, then `check`. Both are idempotent.
 - **Secrets** (deploy, backup and SFTP credentials) live in each client Site's CI configuration, never in the public repo.
 
@@ -743,13 +854,21 @@ return [
 
 Live host facts were never probed (fu-4907a2b7 was dropped). Leporello checks the host itself at install and in the panel, and degrades when a capability is missing:
 
-- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib; intl optional; GD or Imagick).
+- PHP 8.3 or later, and the needed extensions (mbstring, json, zlib, ctype, tokenizer, zip; intl optional; GD or Imagick).
 - `memory_limit` of at least 128 MB, and the resulting pixel budget. GD's WebP support through `imagetypes()`.
 - `flock` excludes across concurrent requests; otherwise switch to the `mkdir` lock. `link()` works and is exclusive.
 - `.htaccess` deny rules apply, and the host honours `%{TIME}`: a probe path with a past deadline must come from PHP. The check also learns Apache's zone.
 - The `Authorization` header reaches PHP behind Apache with PHP-FPM; otherwise use `X-Api-Key`.
 - Outbound HTTPS works, for the OAuth metadata fetch.
 - PDF text extraction succeeded, or which PDFs fell back to title and caption.
+
+How it runs:
+
+- **Admin-only panel routes,** no CLI command, because the command-line PHP on a shared host often has other limits and extensions than the web's. `POST /panel/api/doctor` runs it (session and CSRF), and `GET /panel/api/doctor` returns the last report, or 404 before the first run.
+- **The report** is `storage/doctor/report.json`: `{checkedAt, lock: "flock"|"mkdir", checks}`. Each check has `ok` (true, false, or null when it can't tell, such as a host where PHP can't reach itself) and a German `message` when it isn't ok.
+- **The lock mode is chosen here and saved in the report.** `SiteLock::of()` reads it for web and CLI alike; until the first run the Site uses `flock`. A switch to `mkdir` is permanent, because a later probe may have landed on the same web node.
+- **Probes** that need a second, concurrent request go to the server's own address under `/_leporello/doctor/{flock,time,authorization}` and answer only to a one-time key that lives at most 60 seconds. They run before anything takes the Site lock.
+- **Outbound HTTPS** is probed against one fixed URL, `https://claude.ai/`, with certificate verification; nothing from a request or Content can change it.
 
 ### Security baseline
 
@@ -766,7 +885,7 @@ The v1 checklist from the security research, ordered by impact. Every module abo
 9. **CSRF** token in a custom header plus SameSite cookies.
 10. **No outbound fetch of user-supplied URLs.** The OAuth client allowlist is the one exception, and it is an allowlist.
 11. **Image limits** by pixel budget, and no anonymous resizing.
-12. **No leaks:** no system paths or versions in errors, HTML or JS globals, and `hash_equals` for every token compare.
+12. **No leaks:** no system paths or versions in errors, HTML or JS globals, and `hash_equals` for every token compare. A logged trace names the failed calls without their arguments, since a login's hold the password. A folder in the webspace answers like a path that doesn't exist.
 
 A security review comes before the first client goes live, with OAuth as its focus, since auth is where the baseline found critical CVEs.
 
@@ -775,7 +894,7 @@ A security review comes before the first client goes live, with OAuth as its foc
 ### What makes a good test
 
 - **Tests assert behaviour, never internals.** They drive a public seam and check what a user, an agent or a client would observe: files on disk, JSON output, HTTP responses and what a browser shows.
-- **Fewer seams are better.** v1 has three, confirmed with Hauke. No test reaches into a PHP class or a React component.
+- **Fewer seams are better.** v1 has three, confirmed with Hauke. No test reaches into a PHP class or a React component, with two exceptions: the stemmers' conformance to Snowball's word lists, and unit tests of the panel's pure functions.
 - **Every test runs against a fixture Site** built from the starter Site and the bake-off fixture, and resets it per test.
 - **Spike results are the bar.** Where a spike measured something, the test reproduces that measurement against the real code.
 
@@ -804,7 +923,7 @@ PHP's built-in server runs the Site for most tests. Apache runs in CI for every 
 - **Simulated clock:** the Christmas hours switch on and revert on their dates.
 - **Language routing:** `/en/` paths, the redirect for missing Translations, 301 after a slug change, hreflang and the sitemap.
 - **Panel JSON API:** login, uniform failures, throttling, session rotation and revocation, CSRF refusal, schema validation, the editing Change set's `rev` refusal, accept refusing a revised Proposal.
-- **MCP:** the official MCP TypeScript client connects in modern, auto and legacy modes on PHP 8.3 and 8.5; the MCP Inspector's strict check finds nothing; every HTTP status and error code from the spike's HTTP checks; tool list per token; publish refused without the switch and idempotent with it; rate limit; OAuth with CIMD end to end against the allowlist. Prior art: the MCP spike's client runner, Inspector runs and HTTP checks.
+- **MCP:** the official MCP TypeScript client connects in modern, auto and legacy modes on PHP 8.3 and the newest PHP; the MCP Inspector's strict check finds nothing; every HTTP status and error code from the spike's HTTP checks; tool list per token; publish refused without the switch and idempotent with it; rate limit; OAuth with CIMD end to end against the allowlist. Prior art: the MCP spike's client runner, Inspector runs and HTTP checks.
 - **Forms:** delivery through an SMTP test server, honeypot, minimum fill time, rate limit, hourly cap, Reply-To, 30-day deletion.
 - **Preview links:** render the Change set, carry noindex and no-store headers, never come from the cache, expire, can be revoked, and die on Publish.
 - **Doctor check:** reports a broken `flock`, a missing `%{TIME}`, a dropped `Authorization` header and low memory, each simulated on the test server.
@@ -812,7 +931,7 @@ PHP's built-in server runs the Site for most tests. Apache runs in CI for every 
 
 ### Seam 3: the prebuilt panel in a real browser
 
-agent-browser drives the built panel at 390 and 1440 px against a Site from seam 2. Prior art: the bake-off seats' drive scripts and the unified-panel prototype's test sequence.
+Playwright with nixpkgs' Chromium drives the built panel at 390 and 1440 px against a Site from seam 2, inside `nix flake check`; agent-browser stays the tool for exploring by hand. Prior art: the bake-off seats' drive scripts and the unified-panel prototype's test sequence.
 
 - **Editing flows:** select on the page and see it selected in card and rail; edit in each Surface; one undo history and one count; add, move and remove Sections; switch Variant and Tone; rich text limited to allowed nodes and marks; Publish; Rückgängig; resolve a conflict per Field.
 - **Layout:** card docked on wide screens, in the flow below about 900 px, the dock button on wide screens.
@@ -844,7 +963,7 @@ The phase 3 and 4 proofs add a human session on a real shared host and on a phon
 
 ### Assumptions that are local-only and untested
 
-No real shared host was probed. Hauke dropped the probe ticket, and every spike ran on Hauke's own machines.
+The spikes ran on Hauke's own machines. One real shared host has since been deployed to (Strato, Apache with PHP 8.3 as CGI); others are unknown.
 
 - **Locking:** the change-log spikes ran on local btrfs. Whether `flock` excludes across web nodes and NFS on real hosts is unknown. The doctor check and the `mkdir` fallback cover it.
 - **Deploy:** the pointer-file switch ran on PHP's built-in server with OpenSSH. Real hosts' SFTP servers and OPcache settings are unknown.
@@ -900,12 +1019,15 @@ No ticket decided these. The lead settled them under Hauke's handover, so phase 
   | `it_` | list item |
   | `md_` | media file |
   | `cs_` | Change set |
+  | `tk_` | Assistant token |
   | `rv_` | scheduled revert |
+  | `fs_` | form submission |
   | `mg_` | migration plan |
+  | `us_` | account |
 
   Each prefix is followed by a ULID. The bake-off's `bl_` is dropped.
 - **An empty optional value is stored as `null`.** The key stays, so the key order stays fixed. A required Field can't be `null` at Publish.
-- **Abandoned editing Change sets.** One untouched for 90 days is discarded. The discard is logged, and the author sees a notice in the panel. The panel shows each draft's age ("Entwurf von vor 12 Tagen").
+- **Abandoned editing Change sets.** One untouched for 90 days is discarded: it becomes a rejected set by `system:discard`, kept 30 days as the record (the Change log holds only sets that went live), and the author sees a notice naming the Page. The sweep runs when someone opens the panel. A pending file's `updatedAt`, `rejectedBy`, `rejectedAt` and `reason` never reach the log. The panel shows each draft's age ("Entwurf von vor 12 Tagen").
 - **Forms.**
   - Declared in the Schema with their own builder: name, Fields, recipient mailbox, retention.
   - Placed on a Page by a form Section type or a form Embed.

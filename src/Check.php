@@ -1,0 +1,189 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello;
+
+use Leporello\Content\Page;
+use Leporello\Content\Pages;
+use Leporello\Content\Translations;
+use Leporello\Media\Library;
+use Leporello\Media\Uses;
+use Leporello\Render\Kit;
+use Leporello\Render\Renderer;
+use Leporello\Render\Sample;
+use Leporello\Render\SectionError;
+use Leporello\Render\UrlState;
+use Leporello\Render\UrlTree;
+use Leporello\Schema\Site;
+
+/**
+ * The Content part of `leporello check`: every invalid value on every Page and in the Kit's sample
+ * Content, each named by its file and Field path, so an agent can fix them all in one pass, every
+ * reference to a media file that is not in the library, every URL two Pages share, and every Stale
+ * translation.
+ *
+ * @phpstan-type Problem array{file: string, page?: string, field?: string, lang?: string, message: string}
+ * @phpstan-type Stale array{file: string, page: string, lang: string, field: string}
+ */
+final readonly class Check
+{
+    /** @param string $content the Site's `content/` folder */
+    public function __construct(
+        private string $content,
+        private Site $schema,
+        private Library $library,
+    ) {}
+
+    /** @return array{list<Problem>, list<Stale>} */
+    public function __invoke(): array
+    {
+        $problems = [];
+        $stale = [];
+        foreach (Pages::files($this->content) as $path) {
+            [$found, $staleHere] = $this->page($path, 'content' . substr($path, strlen($this->content)));
+            array_push($problems, ...$found);
+            array_push($stale, ...$staleHere);
+        }
+        $urls = UrlState::of($this->content, $this->schema);
+        foreach ($urls->clashes() as $url => [$lang, $paths]) {
+            $ids = array_map(static fn (string $path) => (string) $urls->id($path), $paths);
+            foreach ($paths as $i => $path) {
+                $problems[] = ['file' => "content/$path/page.json"] + $urls->clash($ids[$i], $lang, $url, $ids);
+            }
+        }
+
+        return [$problems, $stale];
+    }
+
+    /**
+     * Every problem of the Kit preview's sample Content: a Section type without its sample file, each
+     * value in one that its Field does not accept, and each reference to a media file that is not in the library.
+     *
+     * @return list<Problem>
+     */
+    public static function samples(SiteFiles $site, Site $schema): array
+    {
+        $problems = [];
+        $library = Library::of($site);
+        foreach ($schema->sectionTypes() as $type) {
+            $file = "site/sections/$type->name.sample.json";
+            $sample = Sample::of($site->code, $type->name);
+            if (is_string($sample)) {
+                $problems[] = ['file' => $file, 'message' => $sample];
+                continue;
+            }
+            foreach ($sample->problems($type, $schema) as $problem) {
+                $problems[] = ['file' => $file] + $problem;
+            }
+            $references = Uses::inFields($sample->fields);
+            foreach ($sample->pages as $page) {
+                foreach (Uses::inFields((object) $page->fields()) as [$media, $field]) {
+                    $references[] = [$media, "\$pages/$page->id/$field"];
+                }
+            }
+            foreach ($references as [$media, $field]) {
+                if (!$library->holds($media)) {
+                    $problems[] = ['file' => $file, 'field' => $field, 'message' => "references $media, which is not in the media library"];
+                }
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, and
+     * the Kit preview. Each one that throws is named with its language when that is not the source
+     * language, and with the Section's path when a Section threw, and the message starts at the
+     * Site's file and line that failed.
+     *
+     * @return list<Problem>
+     */
+    public static function render(SiteFiles $site): array
+    {
+        $source = $site->schema()->sourceLanguage();
+        $problems = [];
+        foreach ((new Renderer($site))->failures() as [$at, $page, $lang, $e]) {
+            $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
+            $problems[] = ['file' => "content/$at/page.json", 'page' => $page->id]
+                + ($e instanceof SectionError ? ['field' => $e->field] : [])
+                + ($lang === $source ? [] : ['lang' => $lang])
+                + ['message' => self::where($thrown, $site->code) . $thrown->getMessage()];
+        }
+        foreach ((new Kit($site))->failures() as [$type, $label, $e]) {
+            $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
+            $problems[] = ['file' => "site/sections/$type.sample.json", 'message' => "in the Kit preview as $label: " . self::where($thrown, $site->code) . $thrown->getMessage()];
+        }
+
+        return $problems;
+    }
+
+    /** `site/…/x.php:12: `, the first file and line in the Site's own code that the throw passed, or ''. */
+    private static function where(\Throwable $e, string $code): string
+    {
+        foreach ([['file' => $e->getFile(), 'line' => $e->getLine()], ...$e->getTrace()] as $frame) {
+            $file = $frame['file'] ?? '';
+            if (str_starts_with($file, "$code/site/")) {
+                return substr($file, strlen($code) + 1) . ':' . ($frame['line'] ?? 0) . ': ';
+            }
+        }
+
+        return '';
+    }
+
+    /**
+     * @param string $file the path as the Site's people know it, from `content/` on
+     * @return array{list<Problem>, list<Stale>}
+     */
+    private function page(string $path, string $file): array
+    {
+        $json = file_get_contents($path);
+        if ($json === false) {
+            return [[['file' => $file, 'message' => 'cannot be read']], []];
+        }
+        try {
+            [$decoded, $invalidUtf8] = Json::decodeInvalidUtf8($json);
+            $page = Page::fromDecoded($decoded, $file);
+        } catch (\JsonException $e) {
+            return [[['file' => $file, 'message' => "is not valid JSON: {$e->getMessage()}"]], []];
+        } catch (ContentError $e) {
+            return [[['file' => $file, 'message' => $e->getMessage()]], []];
+        }
+
+        $problems = [];
+        $unreachable = UrlTree::unreachable(substr(dirname($file), strlen('content/')), $this->schema->translationLanguages());
+        if ($unreachable !== null) {
+            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $unreachable];
+        }
+        $found = [];
+        foreach ($invalidUtf8 as $at) {
+            if (count($at) >= 2 && $at[0] === 'fields') {
+                $found[(string) $at[1]] = ['is not valid UTF-8'];
+            } else {
+                $problems[] = ['file' => $file, 'page' => $page->id, 'message' => implode('.', $at) . ' is not valid UTF-8'];
+            }
+        }
+        $template = $this->schema->template($page->template);
+        if ($template === null) {
+            return [[...$problems, ['file' => $file, 'page' => $page->id, 'message' => "uses the Template $page->template, which the Schema does not declare"]], []];
+        }
+        foreach ($template->pageProblems((object) $page->fields(), $this->schema, $found) as $problem) {
+            $problems[] = ['file' => $file, 'page' => $page->id] + $problem;
+        }
+        foreach (Uses::inPage($page) as $media => $uses) {
+            if (!$this->library->holds($media)) {
+                foreach ($uses as $use) {
+                    $problems[] = ['file' => $file, 'page' => $page->id, 'field' => $use['field']] + (isset($use['lang']) ? ['lang' => $use['lang']] : [])
+                        + ['message' => "references $media, which is not in the media library"];
+                }
+            }
+        }
+        [$translationProblems, $stale] = Translations::check($page, $template, $this->schema);
+        foreach ($translationProblems as $problem) {
+            $problems[] = ['file' => $file, 'page' => $page->id] + $problem;
+        }
+
+        return [$problems, array_map(static fn (array $translation) => ['file' => $file, 'page' => $page->id] + $translation, $stale)];
+    }
+}

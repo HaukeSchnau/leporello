@@ -1,0 +1,480 @@
+import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
+import * as SchemaIssue from "effect/SchemaIssue"
+import * as SchemaTransformation from "effect/SchemaTransformation"
+import { FieldPath } from "./FieldPath.ts"
+import { Link } from "./Link.ts"
+import { RichText } from "./RichText.ts"
+import { Sections } from "./Sections.ts"
+import { ValueShape } from "./ValueShape.ts"
+
+// The Schema dump from `GET /panel/api/schema`, as far as the panel reads it. Field types the panel
+// cannot edit yet decode as an OtherField, so a new type on the server never breaks the panel.
+
+const common = {
+  name: Schema.String,
+  label: Schema.String,
+  help: Schema.optionalKey(Schema.String),
+  required: Schema.optionalKey(Schema.Boolean),
+  /** Whether its value differs per language, so it holds Translations. */
+  translatable: Schema.optionalKey(Schema.Boolean),
+}
+
+const TextField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("text"),
+  maxLength: Schema.optionalKey(Schema.Number),
+  multiline: Schema.optionalKey(Schema.Boolean),
+})
+export interface TextField extends Schema.Schema.Type<typeof TextField> {}
+
+/** The types whose rules are their type alone. */
+const PlainField = Schema.Struct({ ...common, type: Schema.Literals(["link", "time", "toggle", "tel", "email"]) })
+export interface PlainField extends Schema.Schema.Type<typeof PlainField> {}
+
+const DateField = Schema.Struct({ ...common, type: Schema.Literal("date"), withTime: Schema.optionalKey(Schema.Boolean) })
+export interface DateField extends Schema.Schema.Type<typeof DateField> {}
+
+const NumberField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("number"),
+  decimals: Schema.optionalKey(Schema.Number),
+  unit: Schema.optionalKey(Schema.String),
+})
+export interface NumberField extends Schema.Schema.Type<typeof NumberField> {}
+
+const SelectField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("select"),
+  options: Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+})
+export interface SelectField extends Schema.Schema.Type<typeof SelectField> {}
+
+const RichTextField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("richtext"),
+  marks: Schema.optionalKey(Schema.Array(Schema.Literals(RichText.MARKS))),
+  nodes: Schema.Array(Schema.Literals(RichText.NODES)),
+  headingLevels: Schema.optionalKey(Schema.Array(Schema.Number)),
+  /** The names of the Site's Embeds the Field may hold. */
+  embeds: Schema.optionalKey(Schema.Array(Schema.String)),
+  maxLength: Schema.optionalKey(Schema.Number),
+})
+export interface RichTextField extends Schema.Schema.Type<typeof RichTextField> {}
+
+export interface ListField {
+  readonly name: string
+  readonly label: string
+  readonly help?: string
+  readonly required?: boolean
+  readonly type: "list"
+  readonly fields: ReadonlyArray<Field>
+}
+
+/** A stack of Sections from the Kit, of the types `allow` names. The outline rail edits it. */
+export interface SectionsField {
+  readonly name: string
+  readonly label: string
+  readonly help?: string
+  readonly required?: boolean
+  readonly type: "sections"
+  readonly allow: ReadonlyArray<string>
+}
+
+/** A Field the panel shows but does not edit, such as an image, which it picks instead. */
+export interface OtherField {
+  readonly name: string
+  readonly label: string
+  readonly type: "other"
+  /** The type as the dump names it. */
+  readonly of: string
+  readonly help?: string
+  readonly required?: boolean
+  /** An image Field whose file must have alt text. */
+  readonly requireAlt?: boolean
+  readonly translatable?: boolean
+  /** Why the panel cannot edit a Field of a custom type the Site declares. */
+  readonly refused?: string
+}
+
+/**
+ * A Field of a custom type the Site declares: the Formular edits it with a form built from the type's
+ * value shape, or with the editor module the Site ships for the type.
+ */
+export interface CustomField {
+  readonly name: string
+  readonly label: string
+  readonly help?: string
+  readonly required?: boolean
+  readonly translatable?: boolean
+  readonly type: "custom"
+  /** The custom type's name. */
+  readonly of: string
+  readonly shape: ValueShape.Node
+  /** Why the generated form cannot edit it, when only an editor module can. */
+  readonly formRefusal?: string
+  /** The URL of the Site's editor module for the type. */
+  readonly editor?: string
+}
+
+export type Field = TextField | PlainField | DateField | NumberField | SelectField | RichTextField | ListField | SectionsField | CustomField | OtherField
+export type EditableField = Exclude<Field, OtherField>
+
+const otherCommon = {
+  name: Schema.String,
+  label: Schema.String,
+  help: Schema.optionalKey(Schema.String),
+  required: Schema.optionalKey(Schema.Boolean),
+  requireAlt: Schema.optionalKey(Schema.Boolean),
+  translatable: Schema.optionalKey(Schema.Boolean),
+}
+
+const OtherField = Schema.Struct({ ...otherCommon, type: Schema.String }).pipe(
+  Schema.decodeTo(
+    Schema.Struct({ ...otherCommon, type: Schema.Literal("other"), of: Schema.String }),
+    SchemaTransformation.transform({
+      decode: ({ type, ...rest }) => ({ ...rest, type: "other" as const, of: type }),
+      encode: ({ of, type: _, ...rest }) => ({ ...rest, type: of }),
+    }),
+  ),
+)
+
+const Field: Schema.Codec<Field, unknown> = Schema.Union([
+  TextField,
+  PlainField,
+  DateField,
+  NumberField,
+  SelectField,
+  RichTextField,
+  Schema.Struct({ ...common, type: Schema.Literal("list"), fields: Schema.Array(Schema.suspend(() => Field)) }),
+  Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String) }),
+  OtherField,
+])
+
+/** Fields as the dump lists them, such as a media file's metadata. */
+export const Fields = Schema.Array(Field)
+
+const Template = Schema.Struct({ label: Schema.String, fields: Schema.Array(Field) })
+export interface Template extends Schema.Schema.Type<typeof Template> {}
+
+const Embed = Schema.Struct({ label: Schema.String, fields: Schema.Array(Field) })
+/** A rich text node declared in the Schema, such as a notice or a button. */
+export interface Embed extends Schema.Schema.Type<typeof Embed> {}
+
+/** The Site's Embeds by name. */
+export type Embeds = Readonly<Record<string, Embed>>
+
+const SectionType = Schema.Struct({
+  label: Schema.String,
+  description: Schema.optionalKey(Schema.String),
+  /** Each Variant's label by its name, in the Schema's order. */
+  variants: Schema.Record(Schema.String, Schema.String),
+  /** The names of the Tones the type accepts. */
+  tones: Schema.Array(Schema.String),
+  fields: Schema.Array(Field),
+})
+/** A Section type of the Kit. */
+export interface SectionType extends Schema.Schema.Type<typeof SectionType> {}
+
+const Tone = Schema.Struct({
+  label: Schema.String,
+  /** The colour of each role a swatch shows, as `#rrggbb`. */
+  tokens: Schema.Struct({ bg: Schema.String, fg: Schema.String, accent: Schema.String, line: Schema.String }),
+})
+export interface Tone extends Schema.Schema.Type<typeof Tone> {}
+
+/** The Kit: the Site's Section types by name. */
+export type Kit = Readonly<Record<string, SectionType>>
+
+export const Shape = Schema.Struct({
+  sourceLanguage: Schema.String,
+  /** The Site's custom Field types by name, each with its value shape as JSON Schema. */
+  fieldTypes: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, shape: Schema.Unknown })),
+  languages: Schema.Array(Schema.String),
+  embeds: Schema.Record(Schema.String, Embed),
+  sectionTypes: Schema.Record(Schema.String, SectionType),
+  tones: Schema.Record(Schema.String, Tone),
+  templates: Schema.Record(Schema.String, Template),
+})
+export interface Shape extends Schema.Schema.Type<typeof Shape> {}
+
+export const isEditable = (field: Field): field is EditableField => field.type !== "other"
+
+/** An image Field, which the Formular uploads to or picks from the library. */
+export const isImage = (field: Field): boolean => field.type === "other" && field.of === "image"
+
+/** The Site's editor modules: each one's URL by the custom Field type it edits. */
+export type Editors = Readonly<Record<string, string>>
+
+/**
+ * The dump with each Field of a custom type the Site declares as a CustomField, and its editor
+ * module's URL when the Site ships one. A shape the panel cannot read stays an OtherField, which says why.
+ */
+export const resolve = (dump: Shape, editors: Editors): Shape => {
+  const field = (entry: Field): Field => {
+    if (entry.type === "list") return { ...entry, fields: entry.fields.map(field) }
+    const type = entry.type === "other" ? dump.fieldTypes[entry.of] : undefined
+    if (entry.type !== "other" || type === undefined) return entry
+    const parsed = ValueShape.parse(type.shape)
+    if ("refused" in parsed) return { ...entry, refused: parsed.refused }
+    const editor = editors[entry.of]
+    const formRefusal = ValueShape.formRefusal(parsed.node)
+    return {
+      ...entry,
+      type: "custom",
+      shape: parsed.node,
+      ...(formRefusal === undefined ? {} : { formRefusal }),
+      ...(editor === undefined ? {} : { editor }),
+    }
+  }
+  const fields = <A extends { readonly fields: ReadonlyArray<Field> }>(entries: Readonly<Record<string, A>>) =>
+    Object.fromEntries(Object.entries(entries).map(([name, entry]) => [name, { ...entry, fields: entry.fields.map(field) }]))
+  return { ...dump, templates: fields(dump.templates), sectionTypes: fields(dump.sectionTypes), embeds: fields(dump.embeds) }
+}
+
+/** The Embeds a rich text Field may hold, with their names, in the Field's order. */
+export const allowedEmbeds = (field: RichTextField, embeds: Embeds): ReadonlyArray<{ readonly name: string; readonly embed: Embed }> =>
+  (field.embeds ?? []).flatMap((name) => {
+    const embed = embeds[name]
+    return embed === undefined ? [] : [{ name, embed }]
+  })
+
+/** A Field's value schema, with the same rules the server checks on every autosave. */
+export type ValueSchema = Schema.Codec<unknown>
+
+const ULID = "[0-9A-HJKMNP-TV-Z]{26}"
+const ITEM_ID = new RegExp(`^it_${ULID}$`)
+const SECTION_ID = new RegExp(`^se_${ULID}$`)
+
+const check = (test: (value: string) => boolean, message: string) => Schema.makeFilter((value: string) => test(value) || message)
+const string = (...checks: ReadonlyArray<ReturnType<typeof check>>) => checks.reduce<Schema.Codec<string>>((schema, filter) => schema.check(filter), Schema.String)
+
+// The server stores an empty value as null; the Formular turns an emptied input into null.
+const notEmpty = check((text) => text !== "", "Ein leerer Wert wird als null gespeichert.")
+
+const isDate = (text: string, withTime: boolean) => {
+  const match = (withTime ? /^(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):[0-5]\d$/ : /^(\d{4})-(\d\d)-(\d\d)$/).exec(text)
+  if (match === null) return false
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const date = new Date(Date.UTC(year, month - 1, day))
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+}
+
+const textValue = (field: TextField) => {
+  const max = field.maxLength
+  return string(
+    notEmpty,
+    // Code points, like the server's mb_strlen.
+    ...(max === undefined ? [] : [Schema.makeFilter((text: string) => [...text].length <= max || `Höchstens ${max} Zeichen, jetzt ${[...text].length}.`)]),
+    ...(field.multiline === true ? [] : [check((text) => !/[\r\n]/.test(text), "Bitte nur eine Zeile.")]),
+  )
+}
+
+const numberValue = (field: NumberField) => {
+  const decimals = field.decimals
+  return Schema.Finite.check(
+    Schema.makeFilter((value: number) =>
+      decimals === undefined
+        ? Number.isInteger(value) || "Bitte gib eine ganze Zahl ein."
+        : Number(value.toFixed(decimals)) === value || `Höchstens ${decimals} Nachkommastellen.`,
+    ),
+  )
+}
+
+const fieldsValue = (fields: ReadonlyArray<Field>, embeds: Embeds, kit: Kit) =>
+  Schema.Struct(Object.fromEntries(fields.map((sub) => [sub.name, isEditable(sub) ? valueSchema(sub, embeds, kit) : Schema.Unknown])))
+
+const listValue = (field: ListField, embeds: Embeds, kit: Kit) =>
+  Schema.Array(
+    Schema.Struct({
+      id: string(check((id) => ITEM_ID.test(id), "Ein Eintrag braucht eine ID aus it_ und einer ULID.")),
+      fields: fieldsValue(field.fields, embeds, kit),
+    }),
+  ).check(Schema.makeFilter((items: ReadonlyArray<unknown>) => items.length > 0 || "Eine leere Liste wird als null gespeichert."))
+
+const SectionShape = Schema.Struct({ id: Schema.String, type: Schema.String, variant: Schema.Unknown, tone: Schema.Unknown, fields: Schema.Record(Schema.String, Schema.Unknown) })
+
+// A Section's own problem names its type, so the card's Field shows the same words on its own.
+const sectionsValue = (field: SectionsField, embeds: Embeds, kit: Kit) => {
+  const byType = new Map(
+    field.allow.flatMap((name) => {
+      const type = kit[name]
+      return type === undefined ? [] : [[name, { type, fields: type.fields.flatMap((sub) => (isEditable(sub) ? [{ sub, schema: valueSchema(sub, embeds, kit) }] : [])) }] as const]
+    }),
+  )
+  return Schema.Array(SectionShape).check(
+    Schema.makeFilter((sections: ReadonlyArray<typeof SectionShape.Type>) => {
+      if (sections.length === 0) return "Ohne Abschnitte wird null gespeichert."
+      for (const section of sections) {
+        if (!SECTION_ID.test(section.id)) return "Ein Abschnitt braucht eine ID aus se_ und einer ULID."
+        const known = byType.get(section.type)
+        if (known === undefined) return `Ein Abschnitt vom Typ ${section.type} ist hier nicht erlaubt.`
+        for (const { sub, schema } of known.fields) {
+          const message = problem(schema, section.fields[sub.name] ?? null)
+          if (message !== undefined) return `${known.type.label}, ${sub.label}: ${message}`
+        }
+      }
+      return true
+    }),
+  )
+}
+
+// The rich text a Field holds on its own, without its Embeds' Fields, which show in each Embed.
+const richTextOwn = (field: RichTextField) => {
+  const max = field.maxLength
+  return RichText.Doc.check(
+    Schema.makeFilter((doc: RichText.Doc) => {
+      const length = RichText.length(doc)
+      return max === undefined || length <= max || `Höchstens ${max} Zeichen, jetzt ${length}.`
+    }),
+  )
+}
+
+const richTextValue = (field: RichTextField, embeds: Embeds, kit: Kit) =>
+  richTextOwn(field).check(
+    Schema.makeFilter((doc: RichText.Doc) => {
+      for (const node of FieldPath.embeds(doc)) {
+        const embed = (field.embeds ?? []).includes(node.attrs.type) ? embeds[node.attrs.type] : undefined
+        if (embed === undefined) return `Ein ${node.attrs.type}-Element ist hier nicht erlaubt.`
+        for (const sub of embed.fields) {
+          const message = isEditable(sub) ? problem(valueSchema(sub, embeds, kit), node.attrs.fields[sub.name] ?? null) : undefined
+          if (message !== undefined) return `${embed.label}, ${sub.label}: ${message}`
+        }
+      }
+      return true
+    }),
+  )
+
+const required = Schema.makeFilter((value: unknown) => value !== null || "Bitte füll dieses Feld aus.")
+
+// The first problem anywhere in a custom value, which keeps autosave from sending it; each shows at its part.
+const customValue = (field: CustomField) =>
+  Schema.Unknown.check(Schema.makeFilter((value: unknown) => ValueShape.problems(field.shape, value)[0]?.message ?? true))
+
+// A custom value's problems with the whole of it; those with its parts show at the parts.
+const customOwn = (field: CustomField) =>
+  Schema.Unknown.check(Schema.makeFilter((value: unknown) => ValueShape.problems(field.shape, value).find((problem) => problem.path.length === 0)?.message ?? true))
+
+const valueOf = (field: EditableField, embeds: Embeds, kit: Kit): Schema.Codec<unknown> => {
+  switch (field.type) {
+    case "text":
+      return textValue(field)
+    case "link":
+      return string(check(Link.isHref, "Erlaubt sind Links mit https://, http://, mailto: oder tel:."))
+    case "date":
+      return string(check((text) => isDate(text, field.withTime === true), field.withTime === true ? "Bitte gib Datum und Uhrzeit an." : "Bitte gib ein Datum an."))
+    case "time":
+      return string(check((text) => /^([01]\d|2[0-3]):[0-5]\d$/.test(text), "Bitte gib eine Uhrzeit wie 09:45 an."))
+    case "number":
+      return numberValue(field)
+    case "select":
+      return Schema.Literals(field.options.map((option) => option.value)).annotate({ message: mismatch(field) })
+    case "toggle":
+      return Schema.Boolean
+    case "tel":
+      return string(check((text) => /^\+?[0-9 ()/-]{3,30}$/.test(text), "Bitte nur Ziffern, Leerzeichen und + / - ( )."))
+    case "email":
+      // Only the shape: the server's check is the authority, and its problem shows at the Field.
+      return string(check((text) => /^[^\s@]+@[^\s@]+$/.test(text), "Bitte gib eine E-Mail-Adresse wie name@beispiel.de an."))
+    case "richtext":
+      return richTextValue(field, embeds, kit)
+    case "list":
+      return listValue(field, embeds, kit)
+    case "sections":
+      return sectionsValue(field, embeds, kit)
+    case "custom":
+      return customValue(field)
+  }
+}
+
+/** What a value of the wrong type gets told, such as a number typed as "zwölf". */
+const mismatch = (field: EditableField) => {
+  switch (field.type) {
+    case "number":
+      return "Bitte gib eine Zahl ein."
+    case "select":
+      return "Bitte wähl eine der Möglichkeiten."
+    case "toggle":
+      return "Bitte wähl an oder aus."
+    case "richtext":
+      return "Das ist kein formatierter Text."
+    case "list":
+      return "Das ist keine Liste von Einträgen."
+    case "sections":
+      return "Das sind keine Abschnitte."
+    case "custom":
+      return "Das passt nicht zu diesem Feld."
+    default:
+      return "Bitte gib einen Text ein."
+  }
+}
+
+const nullable = (field: EditableField, value: Schema.Codec<unknown>): ValueSchema => {
+  const schema: ValueSchema = Schema.NullOr(value).annotate({ message: mismatch(field) })
+  return field.required === true ? schema.check(required) : schema
+}
+
+/** A Field's value schema, Embeds and Sections included; `embeds` and `kit` are the Site's. */
+export const valueSchema = (field: EditableField, embeds: Embeds = {}, kit: Kit = {}): ValueSchema => nullable(field, valueOf(field, embeds, kit))
+
+/**
+ * The schema of what shows as a Field's own problem. A list's and a rich text's leave out the
+ * Fields of their items and Embeds, which show at those Fields.
+ */
+export const ownSchema = (field: EditableField): ValueSchema | undefined => {
+  switch (field.type) {
+    case "list":
+    case "sections":
+      return undefined
+    case "richtext":
+      return nullable(field, richTextOwn(field))
+    case "custom":
+      return nullable(field, customOwn(field))
+    default:
+      return valueSchema(field)
+  }
+}
+
+/**
+ * The Field a path names in a Template's Fields: `ablauf` is a Field, `ablauf/it_…/zeit` a Field
+ * of that list's item, `text/em_…/text` a Field of an Embed in that rich text, and `inhalt/se_…/titel`
+ * a Field of that Section. An Embed's or a Section's type is in the value, so naming one takes the
+ * value of the path's first Field, and the Site's Embeds and Kit.
+ */
+export const fieldAt = (
+  fields: ReadonlyArray<Field>,
+  path: string,
+  within: { readonly value: unknown; readonly embeds: Embeds; readonly kit?: Kit } = { value: null, embeds: {} },
+): Field | undefined => {
+  const [name, id, ...rest] = path.split("/")
+  const field = fields.find((candidate) => candidate.name === name)
+  if (id === undefined || field === undefined) return field
+  const inner = rest.join("/")
+  const value = FieldPath.read(within.value, `${name}/${id}/${FieldPath.field(inner)}`)
+  switch (field.type) {
+    case "list":
+      return fieldAt(field.fields, inner, { ...within, value })
+    case "richtext": {
+      const type = FieldPath.embeds(within.value).find((node) => node.attrs.id === id)?.attrs.type
+      const embed = type === undefined || !(field.embeds ?? []).includes(type) ? undefined : within.embeds[type]
+      return embed === undefined ? undefined : fieldAt(embed.fields, inner, { ...within, value })
+    }
+    case "sections": {
+      const type = Sections.of(within.value).find((section) => section.id === id)?.type
+      const section = type === undefined || !field.allow.includes(type) ? undefined : within.kit?.[type]
+      return section === undefined ? undefined : fieldAt(section.fields, inner, { ...within, value })
+    }
+    default:
+      return undefined
+  }
+}
+
+const formatter = SchemaIssue.makeFormatterStandardSchemaV1()
+
+/** What is wrong with a value, in German, or undefined when the schema accepts it. */
+export const problem = (schema: ValueSchema, value: unknown): string | undefined => {
+  const result = Schema.decodeUnknownResult(schema)(value)
+  return Result.isSuccess(result) ? undefined : (formatter(result.failure.issue).issues[0]?.message ?? "Dieser Wert passt nicht.")
+}
+
+export * as Dump from "./Dump.ts"

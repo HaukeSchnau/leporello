@@ -16,9 +16,63 @@
         "type": "github"
       }
     },
+    "projects-sdk": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1797703355,
+        "narHash": "sha256-4+lzqgD9Lfgmqvl5V7cqSMkzhuB1szWhNAgMthm5ZjA=",
+        "owner": "HaukeSchnau",
+        "repo": "projects-sdk",
+        "rev": "3d7cc34645e3031888bc8c27fb06515ff46ad459",
+        "type": "github"
+      },
+      "original": {
+        "owner": "HaukeSchnau",
+        "ref": "v0.8.2",
+        "repo": "projects-sdk",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
-        "nixpkgs": "nixpkgs"
+        "nixpkgs": "nixpkgs",
+        "projects-sdk": "projects-sdk",
+        "snowball": "snowball",
+        "snowball-data": "snowball-data"
+      }
+    },
+    "snowball": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1780446145,
+        "narHash": "sha256-FpvV2brpjl0/l/EmrHN9tWFrXUUz9BDUH548MAjiTa8=",
+        "owner": "snowballstem",
+        "repo": "snowball",
+        "rev": "cd195b51e948a902a4312f023f4a14392516a543",
+        "type": "github"
+      },
+      "original": {
+        "owner": "snowballstem",
+        "ref": "v3.1.1",
+        "repo": "snowball",
+        "type": "github"
+      }
+    },
+    "snowball-data": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1779772009,
+        "narHash": "sha256-iyHW4iA1/7NEDJucMTpHb+qFVnEJqFhR2M4LHi5V36U=",
+        "owner": "snowballstem",
+        "repo": "snowball-data",
+        "rev": "13803281da204fbd56be5b6f62d3efb98f4d74c2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "snowballstem",
+        "repo": "snowball-data",
+        "rev": "13803281da204fbd56be5b6f62d3efb98f4d74c2",
+        "type": "github"
       }
     }
   },
