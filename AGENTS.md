@@ -19,7 +19,7 @@ A test drives one of three public seams and asserts what a user, an agent or a c
 ## Checks
 
 - `nix flake check` runs what CI runs. Calder makes each flake check a step (`.calder/ci.ts`). After adding or renaming a check, run `calder gen` to rewrite `.calder/flake.ts`.
-- The PHP floor is 8.3. The checks run PHPUnit on 8.3 and on the newest PHP nixpkgs ships. `config.platform.php` in `composer.json` keeps the lock installable on 8.3.
+- The PHP floor is 8.3. Pull requests run PHPUnit on 8.3. Main also runs it on the newest PHP nixpkgs ships, which takes about an hour; `nix build .#checks.<system>.phpunit-php86` runs it before a merge. `config.platform.php` in `composer.json` keeps the lock installable on 8.3.
 - PHPStan runs at level max. Fix the code rather than baselining or ignoring an error.
 - Dev dependencies are pinned to exact versions. A change to `composer.json` or `composer.lock` changes the vendor directory's hash: set `vendorHash` in `flake.nix` to the hash the failed build prints.
 - The panel's npm dependencies are pinned the same way, and Bun installs them. A change to `panel/package.json` or `panel/bun.lock` changes `bunDeps.hash` in `nix/panel.nix`: set it to the hash the failed build prints. The hash is the same on every system, and a nixpkgs update that moves Bun changes it too. `@playwright/test` stays at the version of nixpkgs' `playwright-driver`, whose Chromium the browser check runs.
