@@ -103,10 +103,9 @@ final readonly class Fields
             $path = $at === '' ? $name : "$at/$name";
             if (isset($found[$name])) {
                 $here = array_map(static fn (string $message) => ['field' => $path, 'message' => $message], $found[$name]);
-            } elseif (!array_key_exists($name, $values)) {
-                $here = [['field' => $path, 'message' => 'is missing; an empty value is stored as null']];
             } else {
-                $here = $this->problem($name, $values[$name], $path, $site, $owner);
+                // Content written before the Schema gained a Field has no key for it, which is an empty value.
+                $here = $this->problem($name, $values[$name] ?? null, $path, $site, $owner);
             }
             array_push($problems, ...$here);
         }

@@ -184,7 +184,6 @@ final class CheckTest extends TestCase
         self::assertSame([
             $this->problem('title', 'at most 70 characters, got 75'),
             $this->problem('untertitel', 'is not valid UTF-8'),
-            $this->problem('raum', 'is missing; an empty value is stored as null'),
             $this->problem('teaser', 'content[0]: heading level 1 is not allowed; allowed: 2, 3'),
             $this->problem('teaser', 'content[1].content[0].marks[0]: only http, https, mailto and tel links, or a pg_ or md_ ID with an optional #fragment, are allowed, got "javascript:alert(1)"'),
             $this->problem('bild', 'must be a media ID (md_ and a ULID), got "/media/brot.jpg"'),

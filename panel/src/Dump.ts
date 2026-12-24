@@ -282,7 +282,15 @@ const numberValue = (field: NumberField) => {
 }
 
 const fieldsValue = (fields: ReadonlyArray<Field>, embeds: Embeds, kit: Kit) =>
-  Schema.Struct(Object.fromEntries(fields.map((sub) => [sub.name, isEditable(sub) ? valueSchema(sub, embeds, kit) : Schema.Unknown])))
+  // Content written before the Schema gained a Field has no key for it, which is an empty value.
+  Schema.Struct(
+    Object.fromEntries(
+      fields.map((sub) => {
+        const value = isEditable(sub) ? valueSchema(sub, embeds, kit) : Schema.Unknown
+        return [sub.name, sub.required === true ? value : Schema.optionalKey(value)]
+      }),
+    ),
+  )
 
 const listValue = (field: ListField, embeds: Embeds, kit: Kit) =>
   Schema.Array(
