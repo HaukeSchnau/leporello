@@ -36,7 +36,7 @@ let
     # Every platform's optional builds, so every system shares one hash.
     os = "*";
     cpu = "*";
-    hash = "sha256-r4zNLeu+i7NMJbHGIEWdMX31S5+Qo6WxEm2bNtnb1bs=";
+    hash = "sha256-u1lzhvK8sp3OqRyuC9++y0UdelrNLDmV87LA7WS0hdI=";
   };
 
   # Runs `script` in the panel's sources with node_modules installed.
@@ -69,6 +69,17 @@ in
       buildPhase = script;
       installPhase = "touch $out";
     };
+
+  # Bun installs tsrs's glibc build, which loads glibc and libgcc from paths the build sandbox lacks.
+  typecheck = derivation "leporello-panel-typecheck" {
+    nativeBuildInputs = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.autoPatchelfHook;
+    buildInputs = lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.stdenv.cc.cc.lib;
+    buildPhase = ''
+      ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux "autoPatchelf node_modules/@tsrs"}
+      bun run typecheck
+    '';
+    installPhase = "touch $out";
+  };
 
   # `tree` is the PHP package with its vendor/, as the PHP checks use it. The tests lay out the
   # fixture Site from it and serve it with `php`. `mcpClients` holds the official MCP client that

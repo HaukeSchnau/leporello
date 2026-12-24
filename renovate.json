@@ -1,0 +1,9 @@
+{
+  "packageRules": [
+    {
+      "description": "@playwright/test stays at the version of nixpkgs' playwright-driver, whose Chromium the browser check runs (AGENTS.md).",
+      "matchPackageNames": ["@playwright/test"],
+      "enabled": false
+    }
+  ]
+}

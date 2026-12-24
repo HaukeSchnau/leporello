@@ -30,7 +30,7 @@ final class McpClientTest extends TestCase
     {
         $nodeModules = __DIR__ . '/mcp-clients/node_modules';
         if (!is_dir("$nodeModules/@modelcontextprotocol/client")) {
-            $missing = 'The MCP clients are not installed: run npm ci --ignore-scripts in tests/mcp-clients.';
+            $missing = 'The MCP clients are not installed: run bun install --frozen-lockfile in tests/mcp-clients.';
             getenv('LEPORELLO_TEST_MCP_CLIENTS') === 'required' ? self::fail($missing) : self::markTestSkipped($missing);
         }
         $this->nodeModules = $nodeModules;

@@ -22,8 +22,8 @@ A test drives one of three public seams and asserts what a user, an agent or a c
 - The PHP floor is 8.3. The checks run PHPUnit on 8.3 and on the newest PHP nixpkgs ships. `config.platform.php` in `composer.json` keeps the lock installable on 8.3.
 - PHPStan runs at level max. Fix the code rather than baselining or ignoring an error.
 - Dev dependencies are pinned to exact versions. A change to `composer.json` or `composer.lock` changes the vendor directory's hash: set `vendorHash` in `flake.nix` to the hash the failed build prints.
-- The panel's npm dependencies are pinned the same way, and Bun installs them. A change to `panel/package.json` or `panel/bun.lock` changes `bunDeps.hash` in `nix/panel.nix`: set it to the hash the failed build prints. The hash is the same on every system, and a nixpkgs update that moves Bun changes it too. `@playwright/test` stays at the version of nixpkgs' `playwright-driver`, whose Chromium the browser check runs.
-- `panel/package.json` lists in `trustedDependencies` the packages whose install scripts may run. It is empty, because no dependency needs one.
+- The panel's npm dependencies are pinned the same way, and Bun installs them. A change to `panel/package.json` or `panel/bun.lock` changes `bunDeps.hash` in `nix/panel.nix`: set it to the hash the failed build prints. The hash is the same on every system, and a nixpkgs update that moves Bun changes it too. The MCP clients in `tests/mcp-clients/` work the same way, with their hash in `nix/mcp-clients.nix`. `@playwright/test` stays at the version of nixpkgs' `playwright-driver`, whose Chromium the browser check runs.
+- `panel/package.json` and `tests/mcp-clients/package.json` list in `trustedDependencies` the packages whose install scripts may run. Both lists are empty, because no dependency needs one.
 
 ## A public repository
 

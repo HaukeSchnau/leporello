@@ -2,7 +2,7 @@
   description = "Leporello, a flat-file PHP CMS";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  # Only its Bun fetcher and install hook, which nix/panel.nix calls.
+  # Only its Bun fetcher and install hook, which nix/panel.nix and nix/mcp-clients.nix call.
   inputs.projects-sdk = {
     url = "github:HaukeSchnau/projects-sdk/v0.8.2";
     flake = false;
@@ -133,11 +133,9 @@
                 HOME=$TMPDIR COMPOSER_ROOT_VERSION=0.0.0 composer dump-autoload --no-interaction --quiet
               '';
 
-          # The official MCP clients McpClientTest runs. Each package is a fixed-output fetch, pinned by
-          # the hash in tests/mcp-clients/package-lock.json.
-          mcpClients = pkgs.importNpmLock.buildNodeModules {
-            npmRoot = ./tests/mcp-clients;
-            inherit (pkgs) nodejs;
+          mcpClients = import ./nix/mcp-clients.nix {
+            inherit pkgs;
+            sdk = projects-sdk;
           };
           # ImageTest runs the image pipeline on the PHPs a host may have besides the default one:
           # Imagick without GD, and PHP's bundled GD without WebP.
@@ -254,7 +252,7 @@
           '';
           stemmers-generated = stemmers.check src;
           search-client-built = (searchClientFor pkgs).check src;
-          panel-typecheck = panel.step "panel-typecheck" "bun run typecheck";
+          panel-typecheck = panel.typecheck;
           panel-test = panel.step "panel-test" "bun run test";
           # Seam 3: the built bundle in Chromium, against the fixture Site on PHP's built-in server.
           panel-browser = panel.browser {
