@@ -33,7 +33,7 @@ final class GrownSchemaTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['check']);
         self::assertSame(0, $exitCode, $stdout);
 
-        [$field, $value] = $this->filled($page, $path);
+        [$field, $value] = self::filled($path);
         $this->writePending($page, $field, $value);
         self::assertSame('live', self::decode($this->leporello(['publish', self::EDIT])[1])['result']);
         self::assertStringContainsString('"neu": "Mit Schürze"', $this->read(self::file($page)));
@@ -48,7 +48,9 @@ final class GrownSchemaTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['check']);
 
         self::assertSame(1, $exitCode);
-        self::assertContains(['file' => self::file($page), 'page' => $page, 'field' => $path, 'message' => 'is required'], self::decode($stdout)['content']);
+        $problems = self::decode($stdout)['content'];
+        self::assertIsArray($problems);
+        self::assertContains(['file' => self::file($page), 'page' => $page, 'field' => $path, 'message' => 'is required'], $problems);
     }
 
     private static function file(string $page): string
@@ -65,25 +67,16 @@ final class GrownSchemaTest extends TestCase
     }
 
     /** @return array{string, array{mixed, mixed}} the Field a Change set names to fill $path, and its value before and after */
-    private function filled(string $page, string $path): array
+    private static function filled(string $path): array
     {
         if (!str_contains($path, '/zeiten/')) {
             return [$path, [null, 'Mit Schürze']];
         }
         // A list changes as one value.
-        $inhalt = self::decode($this->read(self::file($page)))['fields'];
-        self::assertIsArray($inhalt);
-        self::assertIsArray($inhalt['inhalt']);
-        foreach ($inhalt['inhalt'] as $section) {
-            if (is_array($section) && 'inhalt/' . $section['id'] === self::ZEITEN) {
-                $zeiten = $section['fields']['zeiten'];
-                $after = $zeiten;
-                $after[0]['fields']['neu'] = 'Mit Schürze';
+        $before = json_decode('[{"id": "it_01JFQA0Z1T0000000000000000", "fields": {"tage": "Mo–Fr", "zeit": "7–18 Uhr"}}, {"id": "it_01JFQA0Z2T0000000000000000", "fields": {"tage": "So", "zeit": null}}]');
+        $after = json_decode('[{"id": "it_01JFQA0Z1T0000000000000000", "fields": {"neu": "Mit Schürze", "tage": "Mo–Fr", "zeit": "7–18 Uhr"}}, {"id": "it_01JFQA0Z2T0000000000000000", "fields": {"tage": "So", "zeit": null}}]');
 
-                return [self::ZEITEN . '/zeiten', [$zeiten, $after]];
-            }
-        }
-        self::fail('The fixture holds no opening hours.');
+        return [self::ZEITEN . '/zeiten', [$before, $after]];
     }
 
     /** @param array{mixed, mixed} $value */

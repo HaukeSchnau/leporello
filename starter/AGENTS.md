@@ -11,6 +11,8 @@ Run both from this folder after `composer install`.
 3. Fix every problem it lists, then run it again. Each problem names its file, and its Field path or line.
 4. Run `vendor/bin/leporello build`. It writes `build/` and fails on any design problem, each with a `fix`.
 
+To see the Site, run `vendor/bin/leporello serve`. It prints the address and a link that opens the panel as an admin. It builds again whenever `site/` or `assets/` changes, and what you publish there changes `content/` in this folder.
+
 Both must pass with every list empty before you hand the work back. `stale` lists English texts that fell behind the German. They are work for the client and don't fail `check`.
 
 ## Where things are

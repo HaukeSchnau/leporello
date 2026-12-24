@@ -1,0 +1,106 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\TestCase;
+
+/** Seam 1 and 2: `leporello serve` shows the Site in a repository to the person who builds it. */
+final class ServeTest extends TestCase
+{
+    use FixtureSite {
+        tearDown as private tearDownFixtureSite;
+    }
+
+    /** @var resource|null */
+    private $server;
+    private string $url;
+    private string $panel;
+
+    protected function tearDown(): void
+    {
+        if (is_resource($this->server)) {
+            proc_terminate($this->server);
+            proc_close($this->server);
+        }
+        // The fixture's removal would follow them into the Site.
+        array_map(unlink(...), array_filter(["$this->site/.leporello/releases/local", "$this->site/.leporello/content", "$this->site/.leporello/media"], is_link(...)));
+        $this->tearDownFixtureSite();
+    }
+
+    public function testAnEditToTheRepositoryShowsAtOnceAndAMistakeIsNamed(): void
+    {
+        $this->serve();
+        [$status, $home] = $this->get('/');
+        self::assertSame(200, $status, $home);
+        self::assertStringContainsString('Backstube Möwe', $home);
+        self::assertStringEndsWith("*\n", $this->read('.leporello/.gitignore'), 'Git sees nothing of it.');
+
+        $layout = "$this->site/site/layout.php";
+        file_put_contents($layout, str_replace('</footer>', '<p>Neues Layout</p></footer>', (string) file_get_contents($layout)));
+        self::assertStringContainsString('Neues Layout', $this->get('/')[1]);
+
+        $page = "$this->site/content/home/page.json";
+        file_put_contents($page, str_replace('Backstube Möwe', 'Backstube Lachmöwe', (string) file_get_contents($page)));
+        self::assertStringContainsString('Backstube Lachmöwe', $this->get('/')[1]);
+
+        file_put_contents("$this->site/site/theme.css", "\n.kopf { color: #123456; }\n", FILE_APPEND);
+        [$status, $body] = $this->get('/');
+        self::assertSame(500, $status);
+        self::assertStringContainsString('color uses the colour #123456', $body);
+    }
+
+    public function testItsLinkOpensThePanelAsAnAdminAndNoOtherDoes(): void
+    {
+        $this->serve();
+        self::assertSame(404, $this->get('/_leporello/serve/login/' . str_repeat('0', 32))[0]);
+        [$status, , $headers] = $this->get((string) parse_url($this->panel, PHP_URL_PATH));
+        self::assertSame(302, $status);
+        if (preg_match('/^Set-Cookie: (leporello_session=[^;]+)/mi', $headers, $cookie) !== 1) {
+            self::fail($headers);
+        }
+
+        [$status, $session] = $this->get('/panel/api/session', ["Cookie: $cookie[1]"]);
+
+        self::assertSame(200, $status);
+        self::assertSame('full', self::decode($session)['stage']);
+        self::assertSame(421, $this->get('/', ['Host: evil.test'])[0]);
+    }
+
+    private function serve(): void
+    {
+        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        self::assertIsResource($probe);
+        $port = (int) substr((string) strrchr((string) stream_socket_get_name($probe, false), ':'), 1);
+        fclose($probe);
+        $log = "$this->site.serve.log";
+        $server = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'serve', (string) $port], [1 => ['file', "$this->site/serve.json", 'w'], 2 => ['file', $log, 'w']], $pipes, $this->site);
+        self::assertIsResource($server);
+        $this->server = $server;
+        $deadline = microtime(true) + 30;
+        while (($socket = @fsockopen('localhost', $port)) === false && microtime(true) < $deadline) {
+            usleep(20_000);
+        }
+        self::assertIsResource($socket, (string) file_get_contents($log));
+        unlink($log);
+        $said = self::decode($this->read('serve.json'));
+        self::assertIsString($said['site']);
+        self::assertIsString($said['panel']);
+        [$this->url, $this->panel] = [rtrim($said['site'], '/'), $said['panel']];
+    }
+
+    /**
+     * @param list<string> $headers
+     * @return array{int, string, string} status, body and headers
+     */
+    private function get(string $path, array $headers = []): array
+    {
+        $context = stream_context_create(['http' => ['header' => $headers, 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 60]]);
+        $body = file_get_contents($this->url . $path, false, $context);
+        self::assertIsString($body);
+        $answer = $http_response_header;
+
+        return [(int) substr($answer[0], 9, 3), $body, implode("\n", $answer)];
+    }
+}

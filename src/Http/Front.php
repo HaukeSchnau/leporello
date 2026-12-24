@@ -15,6 +15,7 @@ use Leporello\Mcp\Server;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Rendered;
 use Leporello\Render\Renderer;
+use Leporello\Serve;
 use Leporello\SiteFiles;
 
 /**
@@ -58,7 +59,7 @@ final class Front
     /** @return array{int, string, array<string, string>} status, body and extra headers */
     private static function answer(SiteFiles $site): array
     {
-        if (!in_array(self::host(), $site->config()->hosts, true)) {
+        if (!in_array(self::host(), $site->config()->hosts, true) && !Serve::takes(self::host())) {
             return [421, self::statusPage('Misdirected Request'), []];
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);

@@ -64,6 +64,9 @@ final class Cli
           build          write the Schema dump, the typed template classes, the PHPStan config and the
                          Site's CSS to build/, after checking the design
           check          build, then report every problem in the Site and render every Page
+          serve [<port>]
+                         show the Site in this repository at http://localhost:8000 or <port>, with a
+                         link that opens the panel; builds again when site/ or assets/ changes
           schema:diff    what changing the Schema since the last build does to Content; writes nothing
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
@@ -146,6 +149,7 @@ final class Cli
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site),
                 $arguments === ['check'] => self::check($site),
+                $arguments[0] === 'serve' && count($arguments) <= 2 && ctype_digit($arguments[1] ?? '8000') => self::serve($site, (int) ($arguments[1] ?? 8000), $stdout),
                 $arguments === ['schema:diff'] => self::schemaDiff($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
@@ -224,6 +228,20 @@ final class Cli
             'stylesheet' => 'build/stylesheet.html',
             'search' => 'build/search.html',
         ]];
+    }
+
+    /**
+     * @param resource $stdout
+     * @return array{int, array<string, mixed>|null}
+     */
+    private static function serve(SiteFiles $site, int $port, $stdout): array
+    {
+        if ($site->webspace !== null) {
+            throw new UsageError('serve runs in a Site\'s repository. A webspace has a web server.');
+        }
+        [$exitCode, $output] = self::build($site);
+
+        return $exitCode === 0 ? [Serve::run($site->code, $port, $stdout), []] : [$exitCode, $output];
     }
 
     /**
