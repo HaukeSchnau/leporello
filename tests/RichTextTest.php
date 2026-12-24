@@ -48,6 +48,16 @@ final class RichTextTest extends TestCase
         );
     }
 
+    public function testALineBreakInsideAParagraphKeepsItsMarks(): void
+    {
+        $this->writeText([['type' => 'paragraph', 'content' => [
+            ['type' => 'text', 'text' => "Backstube Möwe\nHafenstraße 12 & 14\n"],
+            ['type' => 'text', 'marks' => [['type' => 'bold']], 'text' => "25980\nSylt"],
+        ]]]);
+
+        self::assertStringContainsString('<p>Backstube Möwe<br>Hafenstraße 12 &amp; 14<br><strong>25980<br>Sylt</strong></p>', $this->get('/aktuelles/')['body']);
+    }
+
     public function testEachEmbedRendersThroughItsTemplate(): void
     {
         $body = $this->get('/aktuelles/')['body'];

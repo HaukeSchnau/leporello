@@ -64,7 +64,9 @@ for (const width of [1440, 390]) {
       await expect(list.getByRole("textbox")).toHaveCount(0)
 
       await canvas(page).locator(`[data-leporello-field="${ERSTER}/tage"]`).click()
-      await expect(list.getByRole("group", { name: "Eintrag 1" }).getByLabel("Tage (Pflichtfeld)")).toBeInViewport()
+      const opened = list.getByRole("group", { name: "Eintrag 1" }).getByLabel("Tage (Pflichtfeld)")
+      // A phone keeps the page on screen, where the text itself is edited.
+      await (width === 390 ? expect(opened).toBeVisible() : expect(opened).toBeInViewport())
       await expect(line).toHaveAttribute("aria-expanded", "false")
     })
   })

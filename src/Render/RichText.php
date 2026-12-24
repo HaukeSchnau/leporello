@@ -90,7 +90,7 @@ final readonly class RichText implements \Stringable
                     $types[$type] = true;
                 }
             }
-            $text = self::escape($node->text);
+            $text = str_replace("\n", '<br>', self::escape($node->text));
             foreach (array_reverse(self::MARKS) as $type => $tag) {
                 $text = isset($types[$type]) ? "<$tag>$text</$tag>" : $text;
             }

@@ -65,6 +65,28 @@ function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: 
  * The editor's extensions for one Field: its nodes, marks and heading levels, its Embeds, and the
  * panel's keys. `embedView` shows an Embed between the text.
  */
+/** Shift+Enter: a new line in the same paragraph, which keeps the marks the text has there. */
+const LineBreak = Node.create({
+  name: "hardBreak",
+  inline: true,
+  group: "inline",
+  selectable: false,
+  linebreakReplacement: true,
+  parseHTML: () => [{ tag: "br" }],
+  renderHTML: () => ["br"],
+  renderText: () => "\n",
+  addKeyboardShortcuts() {
+    return {
+      "Shift-Enter": ({ editor }) =>
+        editor.commands.command(({ state, tr }) => {
+          const marks = state.storedMarks ?? state.selection.$from.marks()
+          tr.replaceSelectionWith(this.type.create(null, null, marks), false).ensureMarks(marks)
+          return true
+        }),
+    }
+  },
+})
+
 export const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { current: Hooks }, embedView: NodeViewRenderer) => {
   const nodes = new Set(field.nodes)
   const marks = new Set(field.marks ?? [])
@@ -75,6 +97,7 @@ export const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, ho
     Document.extend({ content: allowed.length === 0 ? "block+" : "(block | embed)+" }),
     Paragraph,
     Text,
+    LineBreak,
     ...(nodes.has("heading") && levels.length > 0
       ? [
           // Every pasted heading becomes the nearest level the Field allows.

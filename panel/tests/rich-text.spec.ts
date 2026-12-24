@@ -96,6 +96,30 @@ for (const width of [1440, 390]) {
       })
     })
 
+    test("Shift+Enter starts a new line in the same paragraph, as a pasted line break does", async ({ page, site }) => {
+      const formular = await open(page, site, "Brotbackkurs")
+      const editor = formular.getByRole("textbox", { name: "Kurztext" })
+      await clear(page, editor)
+      await page.keyboard.type("Backstube Möwe")
+      await page.keyboard.press("Shift+Enter")
+      await page.keyboard.press("ControlOrMeta+b")
+      await page.keyboard.type("Hafenstraße 12")
+      await page.keyboard.press("Shift+Enter")
+      await page.keyboard.type("Sylt")
+      await page.keyboard.press("Enter")
+      await paste(editor, "<p>Montag<br>geschlossen</p>", "Montag\ngeschlossen")
+      await editor.blur()
+      const stored = { type: "doc", content: [paragraph(text("Backstube Möwe\n"), text("Hafenstraße 12\nSylt", { type: "bold" })), paragraph(text("Montag\ngeschlossen"))] }
+      await expect.poll(() => after(page, KURS, "teaser")).toEqual(stored)
+
+      await publish(page)
+      await page.reload()
+      await expect(editor.locator("p").first().locator("br:not(.ProseMirror-trailingBreak)")).toHaveCount(2)
+      await expect(status(page), "Opening the text again changes nothing.").toContainText("Alles ist veröffentlicht")
+      expect((await live(site, "termine/brotbackkurs")).teaser).toEqual(stored)
+      expect(await site.check()).toEqual([])
+    })
+
     test("a link is set through the picker and stores only its href, whatever is typed", async ({ page, site }) => {
       const formular = await open(page, site, "Neu in der Backstube")
       const editor = formular.getByRole("textbox", { name: "Text" })
