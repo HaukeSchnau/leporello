@@ -1,7 +1,10 @@
 import { Calder, Nix, On, Secret, Step, Task, cmd } from "@calder-ci/core";
 import { flake } from "./flake.ts";
 
-const checks = Object.entries(flake.checks).map(([name, ref]) => Nix.build(ref, { name }));
+const { "phpunit-php86": newestPhp, ...others } = flake.checks;
+const pullRequestChecks = Object.entries(others).map(([name, ref]) => Nix.build(ref, { name }));
+/** PHPUnit on the newest PHP takes about an hour, so only main runs it. A failure there holds back the release. */
+const checks = [...pullRequestChecks, Nix.build(newestPhp)];
 const panel = Nix.build(flake.packages.panel, { name: "panel" });
 
 /**
@@ -21,5 +24,5 @@ const releaseTag = Task.make("release", {
 }).pipe(Step.timeout("45 minutes"));
 
 export default Calder.project({
-  rules: [On.pullRequest(checks), On.push("main", [...checks, releaseTag])],
+  rules: [On.pullRequest(pullRequestChecks), On.push("main", [...checks, releaseTag])],
 });
