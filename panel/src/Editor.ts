@@ -320,6 +320,15 @@ export const selectedFieldAtom = Atom.make((get) => {
   return open !== undefined && path !== null && sectionOf(open, path) === get(selectedAtom) && fieldOf(open, path) !== undefined ? path : null
 })
 
+/** Whether something inside a list item needs to be seen: its selected Field, or a value the server refused. */
+export const itemWantedAtom = Atom.family((path: string) =>
+  Atom.make((get) => {
+    const open = editing(get(openAtom))
+    const inside = (candidate: string) => candidate.startsWith(`${path}/`)
+    return open !== undefined && (inside(get(selectedFieldAtom) ?? "") || Object.keys(open.refused).some((refused) => inside(refused) && refusalAt(open, refused, valueAt(open, refused)) !== undefined))
+  }),
+)
+
 /** The state of the Translation at a path in another language, or undefined when its German is empty and so is it. */
 export const translationStateAtom = Atom.family((path: string) =>
   Atom.make((get) => {

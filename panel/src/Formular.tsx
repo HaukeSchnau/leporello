@@ -360,11 +360,25 @@ function ToggleInput({ field, path, controller }: EditorProps<Dump.PlainField>) 
 
 const itemLabel = (position: number) => `Eintrag ${position}`
 
+/** Whether a list's items are tall, so each shows as one line until the person opens it. */
+const folds = (list: Dump.ListField) => list.fields.length > 2 || list.fields.some((sub) => sub.type === "richtext" || sub.type === "list")
+
+/** What an item is called: its first text, or undefined while it has none. */
+const itemName = (list: Dump.ListField, item: FieldPath.Item) =>
+  list.fields.filter((sub) => sub.type === "text").map((sub) => item.fields[sub.name]).find((value): value is string => Predicate.isString(value) && value.trim() !== "")
+
 function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
   const id = useId()
   const items = FieldPath.items(useAtomValue(Editor.valueAtom(path)))
   const ids = items.map((item) => item.id)
   const position = (item: UniqueIdentifier) => ids.indexOf(String(item)) + 1
+  // The item just added, which opens and takes the focus.
+  const [added, setAdded] = useState<string | null>(null)
+  const add = (place: (now: ReadonlyArray<FieldPath.Item>, item: FieldPath.Item) => ReadonlyArray<FieldPath.Item>) => {
+    const item = FieldPath.newItem(field)
+    setAdded(item.id)
+    controller.changeItems(path, (now) => place(now, item))
+  }
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -383,6 +397,11 @@ function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
         {field.label}
         {field.required === true && <span className="req"> (Pflichtfeld)</span>}
       </legend>
+      {folds(field) && items.length > 0 && (
+        <button className="btn-sm lst-first" type="button" onClick={() => add((now, item) => [item, ...now])}>
+          Oben hinzufügen
+        </button>
+      )}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -400,12 +419,12 @@ function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
           <ol className="lst-items">
             {items.map((item, index) => (
-              <ItemCard key={item.id} list={field} path={path} item={item} position={index + 1} controller={controller} />
+              <ItemCard key={item.id} list={field} path={path} item={item} position={index + 1} added={item.id === added} controller={controller} />
             ))}
           </ol>
         </SortableContext>
       </DndContext>
-      <button className="btn-sm" type="button" onClick={() => controller.changeItems(path, (now) => [...now, FieldPath.newItem(field)])}>
+      <button className="btn-sm" type="button" onClick={() => add((now, item) => [...now, item])}>
         Eintrag hinzufügen
       </button>
       <About id={id} field={field} path={path} />
@@ -418,10 +437,25 @@ function ItemCard(props: {
   readonly path: string
   readonly item: FieldPath.Item
   readonly position: number
+  readonly added: boolean
   readonly controller: Editor.Controller
 }) {
   const sortable = useSortable({ id: props.item.id })
   const label = itemLabel(props.position)
+  const name = itemName(props.list, props.item)
+  const wanted = useAtomValue(Editor.itemWantedAtom(`${props.path}/${props.item.id}`))
+  const [opened, setOpened] = useState(props.added || wanted)
+  // Opening follows what the person selects on the page, and stays when they select something else.
+  const [seen, setSeen] = useState(wanted)
+  if (wanted !== seen) {
+    setSeen(wanted)
+    if (wanted) setOpened(true)
+  }
+  const open = opened || !folds(props.list)
+  const fields = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (props.added) fields.current?.querySelector<HTMLElement>("input, textarea, select, [contenteditable=true]")?.focus()
+  }, [props.added])
   return (
     <li
       ref={sortable.setNodeRef}
@@ -436,7 +470,13 @@ function ItemCard(props: {
             <path d="M3 3h.01M7 3h.01M3 8h.01M7 8h.01M3 13h.01M7 13h.01" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
           </svg>
         </button>
-        <span className="li-n">{label}</span>
+        {folds(props.list) ? (
+          <button className="li-n li-t" type="button" aria-expanded={open} onClick={() => setOpened(!open)}>
+            {name ?? label}
+          </button>
+        ) : (
+          <span className="li-n">{label}</span>
+        )}
         <button
           className="li-x"
           type="button"
@@ -446,11 +486,13 @@ function ItemCard(props: {
           Entfernen
         </button>
       </div>
-      <div className="li-fs">
-        {props.list.fields.map((sub) => (
-          <FieldEditor key={sub.name} field={sub} path={FieldPath.join(props.path, props.item.id, sub.name)} controller={props.controller} />
-        ))}
-      </div>
+      {open && (
+        <div className="li-fs" ref={fields}>
+          {props.list.fields.map((sub) => (
+            <FieldEditor key={sub.name} field={sub} path={FieldPath.join(props.path, props.item.id, sub.name)} controller={props.controller} />
+          ))}
+        </div>
+      )}
     </li>
   )
 }

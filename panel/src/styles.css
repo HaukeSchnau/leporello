@@ -479,6 +479,7 @@ p.hint {
   margin: 0 0 8px;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
 }
 
@@ -506,6 +507,37 @@ p.hint {
 
 .li-n {
   flex: 1;
+}
+
+.li-t {
+  min-width: 0;
+  padding: 6px 0;
+  overflow: hidden;
+  color: var(--c-ink);
+  font-size: calc(13.5px + var(--up));
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Drawn, not written, so it stays out of the button's name. */
+.li-t::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 9px 2px 2px;
+  border: solid var(--c-mute);
+  border-width: 0 1.3px 1.3px 0;
+  transform: rotate(-45deg);
+}
+
+.li-t[aria-expanded="true"]::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+
+.lst-first {
+  margin-bottom: 8px;
 }
 
 .handle {
@@ -552,6 +584,10 @@ p.hint {
 
 .li-fs .fld {
   margin-bottom: 6px;
+}
+
+.li-fs > .fe:has(.rt) {
+  grid-column: 1 / -1;
 }
 
 .btn-sm {
