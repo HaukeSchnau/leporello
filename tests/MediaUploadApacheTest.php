@@ -73,6 +73,14 @@ final class MediaUploadApacheTest extends TestCase
         self::assertSame(['error' => 'Die Datei ist größer als 16 MB.', 'code' => 'tooBig'], self::decode($response['body']));
     }
 
+    public function testARecordingThatIsTooLargeSaysToSaveItAsMp3(): void
+    {
+        $response = $this->upload('Chorprobe.WAV', str_repeat("\0", 16 * 1024 * 1024 + 1));
+
+        self::assertSame(413, $response['status'], $response['body'] . $this->serverLog());
+        self::assertSame(['error' => 'Die Datei ist größer als 16 MB. Speichere die Aufnahme als MP3, dann ist sie etwa zehnmal kleiner.', 'code' => 'tooBig'], self::decode($response['body']));
+    }
+
     public function testARecordingCutOffOnItsWayIsNotStoredAsAShorterOne(): void
     {
         $mp3 = str_repeat((string) file_get_contents(__DIR__ . '/fixtures/media/gespraech.mp3'), 200);

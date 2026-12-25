@@ -1177,7 +1177,9 @@ final readonly class PanelApi
                 return self::json(400, ['error' => 'Die Datei ist nicht vollständig angekommen.', 'code' => 'cutShort']);
             }
             if ($path === null || filesize($path) > $limit) {
-                return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', $limit >> 20), 'code' => 'tooBig']);
+                $isWav = strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'wav';
+
+                return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', $limit >> 20) . ($isWav ? ' Speichere die Aufnahme als MP3, dann ist sie etwa zehnmal kleiner.' : ''), 'code' => 'tooBig']);
             }
 
             return $store($path, $name);
