@@ -112,22 +112,31 @@ test.describe("on a phone", () => {
     await expect(card(page).getByRole("heading", { name: "Sortiment" })).toBeVisible()
     await page.waitForTimeout(300)
     expect(await scrolled(page)).toBeGreaterThan(HEIGHT)
-    /** How far the page moved on the screen at most, frame by frame, until two seconds later. */
-    const moved = page.locator("iframe").evaluate(
-      (frame: HTMLIFrameElement) =>
-        new Promise<number>((done) => {
-          const top = () => (frame.isConnected ? frame.getBoundingClientRect().top + (frame.contentDocument?.querySelectorAll("[data-section]")[4]?.getBoundingClientRect().top ?? 0) : Number.POSITIVE_INFINITY)
-          const [from, until] = [top(), performance.now() + 2000]
-          let most = 0
-          const look = () => {
-            most = Math.max(most, Math.abs(top() - from))
-            // After the frame is laid out and painted, as the eye sees it.
-            if (performance.now() < until) requestAnimationFrame(() => setTimeout(look))
-            else done(most)
-          }
-          look()
-        }),
-    )
+    /**
+     * How far the page moved on the screen at most, frame by frame, until two seconds later. An
+     * IntersectionObserver gives the places the browser is about to paint. A timer may run between a change and
+     * the panel's answer to it, which come in one frame, and sees a jump nobody else does.
+     */
+    const moved = page.locator("iframe").evaluate(async (frame: HTMLIFrameElement) => {
+      const painted = (element: Element) =>
+        new Promise<number>((done) =>
+          new IntersectionObserver(([entry], observer) => {
+            observer.disconnect()
+            done(entry?.boundingClientRect.top ?? Number.POSITIVE_INFINITY)
+          }).observe(element),
+        )
+      const top = async () => {
+        await new Promise(requestAnimationFrame)
+        const section = frame.contentDocument?.querySelectorAll("[data-section]")[4]
+        if (!frame.isConnected || section === undefined) return Number.POSITIVE_INFINITY
+        const [outer, inner] = await Promise.all([painted(frame), painted(section)])
+        return outer + inner
+      }
+      const [from, until] = [await top(), performance.now() + 2000]
+      let most = 0
+      while (performance.now() < until) most = Math.max(most, Math.abs((await top()) - from))
+      return most
+    })
     const sortiment = canvas(page).locator("[data-section]").nth(4)
     const place = (await box(sortiment)).y
 
