@@ -472,6 +472,31 @@ final class CacheTest extends TestCase
         unlink($renders);
     }
 
+    public function testAKillWhileAPublishClearsTheCacheConvergesOnTheNextRequest(): void
+    {
+        $this->get('/');
+        $this->get('/termine/');
+        $home = static fn (string $from, string $to): array => [self::title(self::HOME, $from, $to), self::title(self::TERMINE, "Termine $from", "Termine $to")];
+        [, $stdout, $trace] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [self::title(self::HOME, self::HOME_TITLE, 'eins'), self::title(self::TERMINE, 'Termine', 'Termine eins')], ['LEPORELLO_TEST_TRACE' => '1']);
+        // The cache's seq is the first file written once the set is finished: the kill comes when the Pages are gone and it still says the old seq.
+        self::assertSame(1, preg_match('/ finished \d+\ncrash point (\d+) temp-written/', $trace, $seq), $stdout . $trace);
+        $this->get('/');
+        $this->get('/termine/');
+
+        [$exitCode] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A', $home('eins', 'zwei'), ['LEPORELLO_TEST_CRASH_AT' => $seq[1] ?? '']);
+
+        self::assertSame(9, $exitCode);
+        self::assertSame("1\n", $this->read('cache/.seq'));
+        self::assertFileDoesNotExist("$this->site/cache/index.html");
+        foreach (['/' => 'zwei', '/termine/' => 'Termine zwei'] as $path => $title) {
+            for ($visit = 0; $visit < 2; $visit++) {
+                self::assertStringContainsString("<h1 data-field=\"title\">$title</h1>", $this->get($path)['body']);
+            }
+            self::assertStringStartsWith('cache/', $this->lastServed());
+        }
+        self::assertSame("2\n", $this->read('cache/.seq'));
+    }
+
     public function testAVisitBetweenAKillAndItsRecoveryLeavesNoStaleMenuBehind(): void
     {
         $this->get('/');

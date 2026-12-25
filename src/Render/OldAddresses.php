@@ -83,6 +83,12 @@ final readonly class OldAddresses
         return array_merge(...array_values($this->byPath));
     }
 
+    /** Whether Leporello itself answers at $path, which ends in a slash. */
+    public static function isTaken(string $path): bool
+    {
+        return preg_match(self::TAKEN, $path) === 1;
+    }
+
     /** $location with $query added, before its `#anchor`. */
     public static function withQuery(string $location, string $query): string
     {
@@ -102,7 +108,7 @@ final readonly class OldAddresses
         if (preg_match('~[\x00-\x1f\x7f\\\\]|/\.{0,2}/~', $path) === 1 || !mb_check_encoding($path, 'UTF-8')) {
             return 'has an empty segment, a . or .. segment or a control character';
         }
-        if (preg_match(self::TAKEN, $path) === 1) {
+        if (self::isTaken($path)) {
             return 'is an address Leporello answers itself';
         }
         parse_str($query, $parameters);

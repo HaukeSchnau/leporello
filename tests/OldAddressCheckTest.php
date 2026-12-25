@@ -28,6 +28,14 @@ final class OldAddressCheckTest extends TestCase
             '/skript' => 'javascript:alert(1)',
             '/kontakt' => '/backstube/',
             '/niemand' => 'pg_01JFQ9N0B0DY00000000000000',
+            '/a' => '/b',
+            '/b' => '/a',
+            '/alt' => '/alt/',
+            '/kurz' => '/?p=1',
+            '/leer' => '/gibt-es-nicht/?x=1',
+            '/start' => '/',
+            '/tag' => '/termine/?tag=brot#liste',
+            '/karte' => '/sitemap.xml',
             '/datei.pdf' => 'md_01JFQ9N0B0DY00000000000000',
         ]);
 
@@ -46,6 +54,11 @@ final class OldAddressCheckTest extends TestCase
             ['path' => '/skript', 'message' => $target],
             ['path' => '/kontakt', 'message' => 'never redirects, because a Page has this URL'],
             ['path' => '/niemand', 'message' => 'leads to pg_01JFQ9N0B0DY00000000000000, which is no Page'],
+            ['path' => '/a', 'message' => 'leads to /b, which is an old address itself: name where that one leads'],
+            ['path' => '/b', 'message' => 'leads to /a, which is an old address itself: name where that one leads'],
+            ['path' => '/alt', 'message' => 'leads to /alt/, which is an old address itself: name where that one leads'],
+            ['path' => '/kurz', 'message' => 'leads to /?p=1, which is an old address itself: name where that one leads'],
+            ['path' => '/leer', 'message' => 'leads to /gibt-es-nicht/?x=1, where no Page is'],
             ['path' => '/datei.pdf', 'message' => 'leads to md_01JFQ9N0B0DY00000000000000, which the media library does not have'],
         ], self::decode($stdout)['redirects']);
     }

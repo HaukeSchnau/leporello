@@ -299,6 +299,22 @@ final class WakeUpTest extends TestCase
         self::assertSame('cache/en/events/index.html', $this->lastServed());
     }
 
+    public function testAPageWhoseBoundaryComesWhileItRendersIsNotStored(): void
+    {
+        $this->offerUntil(['Kontakt' => '2027-12-20']);
+        $this->clockAt('2027-12-19T22:59:59Z');
+        $slow = "$this->site.slow";
+        file_put_contents($slow, (string) strtotime('2027-12-19T23:00:01Z'));
+        $template = $this->release() . '/site/templates/seite.php';
+        file_put_contents($template, sprintf("\n<?php if (is_file(%1\$s)) { copy(%1\$s, %2\$s . '.tmp'); rename(%2\$s . '.tmp', %2\$s); unlink(%1\$s); } ?>\n", var_export($slow, true), var_export($this->clockFile(), true)), FILE_APPEND);
+
+        self::assertStringContainsString('Angebot', $this->get('/kontakt/')['body']);
+        self::assertFileDoesNotExist($slow, 'The render took the clock past the end of the offer.');
+
+        self::assertFileDoesNotExist("$this->site/cache/kontakt/index.html");
+        self::assertStringNotContainsString('Angebot', $this->get('/kontakt/')['body']);
+    }
+
     public function testClearingTheWholeCacheKeepsSeqAndTheWakeUpTrueToWhatIsRendered(): void
     {
         $this->offerUntil(['Kontakt' => '2027-12-20', 'Termine' => '2027-12-22']);

@@ -11,6 +11,7 @@ use Leporello\Content\Translations;
 use Leporello\Media\Library;
 use Leporello\Media\Uses;
 use Leporello\Render\Kit;
+use Leporello\Render\OldAddresses;
 use Leporello\Render\Renderer;
 use Leporello\Render\Sample;
 use Leporello\Render\SectionError;
@@ -131,11 +132,13 @@ final readonly class Check
         [$addresses, $problems] = $site->oldAddresses();
         $tree = UrlTree::of($site);
         $library = Library::of($site);
+        $renderer = new Renderer($site, $tree);
         foreach ($addresses->all() as ['path' => $path, 'query' => $query, 'to' => $to]) {
             $id = substr($to, 0, strcspn($to, '?#'));
             $message = match (true) {
                 $query === [] && $tree->page($path) !== null => 'never redirects, because a Page has this URL',
                 Ids::isMedia($id) => $library->url($id) === null ? "leads to $id, which the media library does not have" : null,
+                str_starts_with($to, '/') => self::deadEnd($to, $addresses, $tree, $renderer),
                 !str_starts_with($id, 'pg_') => null,
                 $tree->byId($id) === null => "leads to $id, which is no Page",
                 $tree->byId($id)[0]->status === 'draft' => "leads to $id, which is a draft, so visitors get a 404",
@@ -147,6 +150,22 @@ final readonly class Check
         }
 
         return $problems;
+    }
+
+    /** What is wrong with the path $to that an old address leads to, or null. What only a request can tell, such as a file's URL, passes. */
+    private static function deadEnd(string $to, OldAddresses $addresses, UrlTree $tree, Renderer $renderer): ?string
+    {
+        [$path, $query] = explode('?', explode('#', $to)[0], 2) + [1 => ''];
+        parse_str($query, $parameters);
+        $page = rtrim($path, '/') . '/';
+
+        return match (true) {
+            $parameters !== [] && $addresses->at($path, $parameters) !== null,
+            $tree->page($page) === null && $addresses->at($path) !== null => "leads to $to, which is an old address itself: name where that one leads",
+            $tree->page($page) !== null, str_contains(basename($path), '.'), OldAddresses::isTaken($page) => null,
+            $renderer->redirect($page) === null => "leads to $to, where no Page is",
+            default => null,
+        };
     }
 
     /** `site/…/x.php:12: `, the first file and line in the Site's own code that the throw passed, or ''. */

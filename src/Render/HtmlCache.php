@@ -189,10 +189,12 @@ final readonly class HtmlCache
      */
     public function store(string $path, Rendered $rendered, ?int $boundary): void
     {
-        if (!$rendered->hasForm) {
+        $now = TestHooks::time();
+        // A boundary that came while the Page rendered would be no wake-up any more, so nothing would end what the Page shows.
+        if (!$rendered->hasForm && ($boundary === null || $boundary > $now)) {
             $this->storeHtml($path, $rendered, $boundary);
         }
-        $this->writeWakeUp(TestHooks::time());
+        $this->writeWakeUp($now);
     }
 
     /** Makes the next refresh() drop all cached HTML, as it does for a cache whose seq it does not know. */

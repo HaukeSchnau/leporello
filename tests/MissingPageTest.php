@@ -55,11 +55,24 @@ final class MissingPageTest extends TestCase
         foreach (['/a/', '/b', '/c.php?x=1', '/d/'] as $path) {
             self::assertSame(404, $this->get($path)['status']);
         }
+        self::assertSame(404, $this->request('POST', '/xmlrpc.php', [], 'x=1')['status']);
+        self::assertSame(404, $this->get('/e/', ['Cookie' => 'a=b'])['status']);
         self::assertSame('x', file_get_contents("$this->site/releases/test/site/templates/renders"));
 
         $this->publish([[self::MISSING, 'title', null, 'Hier ist nichts', 'Verlaufen?']]);
 
         self::assertStringContainsString('Verlaufen?', $this->get('/b')['body'], 'A path without its slash shows the change too.');
+    }
+
+    public function testOneThatFailsToRenderLeavesThePlainPage(): void
+    {
+        $this->publishMissingPage();
+        file_put_contents("$this->site/releases/test/site/templates/seite.php", '<?php throw new \RuntimeException("kaputt") ?>');
+
+        $answer = $this->get('/gab-es-nie/');
+
+        self::assertSame(404, $answer['status']);
+        self::assertStringContainsString('<h1>Seite nicht gefunden</h1>', $answer['body']);
     }
 
     public function testADraftOfItChangesNothing(): void

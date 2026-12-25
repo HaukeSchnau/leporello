@@ -223,7 +223,7 @@ final readonly class Renderer
      * @param OldAddress $address
      * @return array{301|302, string}|array{410, null}|null null when it leads to a draft, which nothing may give away
      */
-    private function leadsTo(array $address): ?array
+    public function leadsTo(array $address): ?array
     {
         $to = substr($address['to'], 0, strcspn($address['to'], '?#'));
         if (Ids::isMedia($to)) {

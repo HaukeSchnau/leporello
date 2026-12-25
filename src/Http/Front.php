@@ -194,11 +194,16 @@ final class Front
         return self::redirected($renderer->redirect($path), $withQuery, $missing);
     }
 
-    /** The Page at $path, rendered and stored in the HTML cache, or null when there is none. */
+    /** The Page at $path from the HTML cache, or rendered and stored there. Null when there is none. */
     private static function stored(SiteFiles $site, string $path, Renderer $renderer, HtmlCache $cache): ?Rendered
     {
         // Under the lock, so a Publish cannot let go of this Page between our read and our store.
         return Publish::of($site, $site->schema())->onceCaughtUp(static function () use ($cache, $renderer, $path): ?Rendered {
+            $html = $cache->cached($path);
+            if ($html !== null) {
+                // Whoever had the lock before us rendered it.
+                return new Rendered($html, false, []);
+            }
             $dates = $renderer->dates();
             $rendered = $renderer->render($path, $dates);
             if ($rendered !== null) {
@@ -211,7 +216,8 @@ final class Front
 
     /**
      * What a visitor sees at $path, which serves no Page: the Site's own Page for that, or Leporello's.
-     * The Page comes from the HTML cache where it can, since scanners ask for hundreds of paths that never were.
+     * The Page comes from the HTML cache whatever the request is, since scanners ask for hundreds of paths
+     * that never were, and one whose template fails must not make each of them a 500.
      */
     private static function missing(SiteFiles $site, string $path, Renderer $renderer, ?HtmlCache $cache, bool $gone): string
     {
@@ -219,9 +225,14 @@ final class Front
         if ($page === null) {
             return $renderer->missing($path, $gone);
         }
-        $html = $cache === null || !self::isAnonymousGet('')
-            ? $renderer->render($page)?->html
-            : ($cache->isStale() ? null : $cache->cached($page)) ?? self::stored($site, $page, $renderer, $cache)?->html;
+        try {
+            $html = $cache === null || self::cookie(Preview::COOKIE) !== ''
+                ? $renderer->render($page)?->html
+                : ($cache->isStale() ? null : $cache->cached($page)) ?? self::stored($site, $page, $renderer, $cache)?->html;
+        } catch (\Throwable $e) {
+            error_log("Leporello: the Page for a missing path failed: $e");
+            $html = null;
+        }
 
         return $html ?? $renderer->missing($path, $gone);
     }

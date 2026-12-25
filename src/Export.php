@@ -61,7 +61,8 @@ final readonly class Export
     {
         $schema = $this->site->schema();
         $tree = UrlTree::of($this->site);
-        $renderer = new Renderer($this->site);
+        // With the tree, so it isn't read again for each Page and each old address.
+        $renderer = new Renderer($this->site, $tree);
         $source = $schema->sourceLanguage();
         $translations = $schema->translationLanguages();
 
@@ -179,9 +180,10 @@ final readonly class Export
 
     /**
      * What the webspace answers at each URL that serves no Page but leads somewhere: every old URL a Page
-     * had (Redirects) or that `site/redirects.php` names without a query, and the source-language path of each Page under `/<lang>/`, which goes to the Page
-     * in that language or, without a Translation, in the source language. A static host can't match
-     * paths that were never Pages, so these are all the URLs the webspace redirects.
+     * had (Redirects) or that `site/redirects.php` names without a query, and the source-language path of
+     * each Page under `/<lang>/`, which goes to the Page in that language or, without a Translation, in the
+     * source language. A static host can't match paths that were never Pages, so these are all the URLs the
+     * webspace redirects.
      *
      * @param list<string> $translations
      * @return array<string, Redirect> by URL, sorted
@@ -192,8 +194,11 @@ final readonly class Export
         foreach (Redirects::of($this->site, $tree)->all() as $url => [$status, $location]) {
             $redirects[$url] = ['status' => $status, 'location' => $location];
         }
-        foreach ($this->site->oldAddresses()[0]->all() as ['path' => $url, 'query' => $query]) {
-            $to = $query === [] && $tree->page($url) === null ? $renderer->redirect($url) : null;
+        foreach ($this->site->oldAddresses()[0]->all() as $address) {
+            $url = $address['path'];
+            // The order of Renderer::redirect(): a Page, then where a Page that was here went, then this.
+            $open = $address['query'] === [] && $tree->page($url) === null && ($redirects[$url]['location'] ?? null) === null;
+            $to = $open ? $renderer->leadsTo($address) : null;
             if ($to !== null) {
                 $redirects[$url] = ['status' => $to[0], 'location' => $to[1]];
             }
@@ -221,17 +226,17 @@ final readonly class Export
     private function queryRules(Renderer $renderer): string
     {
         $rules = '';
-        foreach ($this->site->oldAddresses()[0]->all() as ['path' => $path, 'query' => $query]) {
-            $to = $query === [] ? null : $renderer->redirectQuery($path, http_build_query($query));
+        foreach ($this->site->oldAddresses()[0]->all() as $address) {
+            $to = $address['query'] === [] ? null : $renderer->leadsTo($address);
             if ($to === null) {
                 continue;
             }
-            foreach ($query as $name => $value) {
+            foreach ($address['query'] as $name => $value) {
                 // A space comes as + or as %20.
                 $given = str_replace('%20', '(?:\+|%20)', preg_quote(http_build_query([$name => $value], encoding_type: PHP_QUERY_RFC3986)));
                 $rules .= "RewriteCond %{QUERY_STRING} (?:^|&)$given(?:&|$)\n";
             }
-            $rules .= self::rule($path, $to[0], $to[1], 'QSD');
+            $rules .= self::rule($address['path'], $to[0], $to[1], 'QSD');
         }
 
         return $rules;
