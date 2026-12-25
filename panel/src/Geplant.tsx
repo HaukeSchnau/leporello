@@ -11,7 +11,7 @@ import { Typed } from "./Typed.ts"
 // Scheduling: a draft gets a start and an optional end, and every scheduled change shows where it
 // stands, on its own screen and on its Page. Conflicts show on every screen, so the next login sees them.
 
-const labels: Readonly<Record<Schedule.State, string>> = { planned: "Geplant", warning: "Konflikt droht", conflict: "Konflikt", stuck: "Nicht online gegangen", missed: "Zeit verpasst" }
+const labels: Readonly<Record<Schedule.State, string>> = { planned: "Geplant", warning: "Konflikt droht", conflict: "Konflikt", stuck: "Nicht online gegangen", missed: "Zeit verpasst", lost: "Geht nicht online" }
 
 function Tag({ state }: { readonly state: Schedule.State }) {
   return (
@@ -28,6 +28,14 @@ const sentence = (entry: Api.Scheduled): string => {
   const start = entry.start === null ? "" : Schedule.shown(entry.start)
   const end = entry.end === null ? "" : Schedule.shown(entry.end)
   const state = Schedule.stateOf(entry)
+  if (state === "lost") {
+    const isPast = entry.status !== "approved"
+    const gone = `${entry.lost.map((name) => `„${name}“`).join(", ")} gibt es auf der Website nicht mehr`
+    if (entry.kind === "revert") return `${isPast ? `Sollte am ${end}` : `Soll am ${end}`} wieder zurückgenommen werden. Das geht nicht mehr: ${gone}. Heb das Ende auf, dann bleibt alles online, wie es ist.`
+    return `${isPast ? `Sollte am ${start} online gehen` : `Soll am ${start} online gehen`}. Das geht so nicht: ${gone}. Hol die Änderung ${
+      entry.by === "assistant" ? "zurück zur Prüfung" : "in den Entwurf. Dort siehst du, was darin stand, und alles andere kannst du neu einplanen"
+    }.`
+  }
   if (entry.kind === "revert") {
     if (state === "conflict") return `Sollte am ${end} wieder zurückgenommen werden. Jemand hat dieselben Felder inzwischen geändert, deshalb ist alles online geblieben, wie es war.`
     if (state === "stuck") return `Sollte am ${end} wieder zurückgenommen werden, das lässt sich aber nicht veröffentlichen.`
@@ -164,12 +172,12 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
         <Times name={`zeiten ${entry.id}`} start={entry.start} end={entry.end ?? ""} submit="Zeiten speichern" onSubmit={move} onClose={() => setEditing(false)} />
       ) : (
         <div className="gpl-acts">
-          {state !== "conflict" && (
+          {state !== "conflict" && state !== "lost" && (
             <button className="btn-sm" type="button" onClick={() => setEditing(true)}>
               {revert ? "Ende ändern" : "Zeiten ändern"}
             </button>
           )}
-          {entry.end !== null && (revert || (state !== "conflict" && state !== "missed")) && (
+          {entry.end !== null && (revert || (state !== "conflict" && state !== "missed" && state !== "lost")) && (
             <button className="btn-sm" type="button" onClick={cancelEnd}>
               Ende aufheben
             </button>
@@ -275,7 +283,7 @@ export function GeplantNotice(props: { readonly quiet: boolean }) {
   }, [registry])
   if (props.quiet) return null
   return scheduled
-    .filter((entry) => entry.status !== "approved")
+    .filter((entry) => entry.status !== "approved" || entry.lost.length > 0)
     .map((entry) => (
       <p className="notice gpl-notice" role="status" key={entry.id}>
         <Tag state={Schedule.stateOf(entry)} /> „{nameOf(entry)}“: {sentence(entry)}{" "}

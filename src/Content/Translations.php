@@ -37,6 +37,9 @@ use Leporello\Schema\Template;
  */
 final class Translations
 {
+    /** How a problem says that a Translation lies in a Section whose type the Kit has no more. */
+    public const string NO_TYPE = 'has no Section type of the Kit';
+
     private const string NOT_A_PATH = 'is not a Translation path: it names a Field, and inside sections and lists a Section or list item by its se_ or it_ ID';
 
     /** Why a Translation gets no source: its source text is empty. */
@@ -249,7 +252,7 @@ final class Translations
                 try {
                     $holder = $site->sectionType(is_string($item->type ?? null) ? $item->type : '');
                 } catch (SchemaError) {
-                    return [null, null, "has nothing to translate: the Section $id has no Section type of the Kit", false];
+                    return [null, null, "has nothing to translate: the Section $id " . self::NO_TYPE, false];
                 }
                 $owner = "the Section type $holder->name";
             }

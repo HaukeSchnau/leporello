@@ -32,11 +32,12 @@ final readonly class ScheduleApi
 
     private EditingChangeSets $sets;
     private Scheduled $scheduled;
+    private Publish $publish;
 
     public function __construct(private SiteFiles $site)
     {
         $schema = $site->schema();
-        $publish = Publish::of($site, $schema);
+        $publish = $this->publish = Publish::of($site, $schema);
         $clock = new WallClock($site->config()->zone);
         $this->sets = new EditingChangeSets($site->content, $schema, $publish);
         $this->scheduled = new Scheduled($site->content, $schema, $clock, $publish, $this->sets);
@@ -147,6 +148,8 @@ final readonly class ScheduleApi
             ...$this->scheduled->shownTimes($set),
             'changes' => count($this->sets->shown($set)),
             'moved' => count($this->sets->moved($set)),
+            // What an update of the Site removed, which keeps the whole set from going live.
+            'lost' => array_column($this->publish->lost($set->changes), 'name'),
         ];
     }
 

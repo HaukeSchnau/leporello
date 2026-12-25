@@ -140,7 +140,7 @@ final class RichText extends Field
                 $problems[] = ['field' => "$path/$id", 'message' => 'is the ID of two Embeds; each needs its own'];
             } elseif (!in_array($type, $this->embeds, true)) {
                 $seen[$id] = true;
-                $problems[] = ['field' => "$path/$id", 'message' => self::show($type) . " is not allowed in $this->name; allowed: " . implode(', ', $this->embeds)];
+                $problems[] = ['field' => "$path/$id", 'message' => self::show($type) . self::NOT_ALLOWED . " $this->name; allowed: " . implode(', ', $this->embeds)];
             } else {
                 $seen[$id] = true;
                 array_push($problems, ...$site->embed($type)->problems($attrs, "$path/$id", $site));

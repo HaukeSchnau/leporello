@@ -123,6 +123,36 @@ final readonly class FieldPath
     }
 
     /**
+     * What lies at a path inside a value: $inside names Sections, list items and Embeds by ID, each followed by
+     * the Field in it, as in `[se_…, zeiten, it_…, tage]`. Null when nothing is there.
+     *
+     * @param list<string> $inside
+     */
+    public static function inside(mixed $value, array $inside): mixed
+    {
+        if ($inside === []) {
+            return $value;
+        }
+        $found = null;
+        $look = static function (mixed $node) use (&$look, &$found, $inside): void {
+            foreach (is_array($node) ? $node : [] as $child) {
+                $item = $child instanceof \stdClass && ($child->type ?? null) === 'embed' ? $child->attrs ?? null : $child;
+                if ($item instanceof \stdClass && ($item->id ?? null) === $inside[0]) {
+                    $found = $item;
+                } elseif ($child instanceof \stdClass) {
+                    $look($child->content ?? null);
+                }
+            }
+        };
+        $look($value instanceof \stdClass ? $value->content ?? null : $value);
+        if (!$found instanceof \stdClass || !isset($inside[1])) {
+            return $found;
+        }
+
+        return self::inside($found->fields->{$inside[1]} ?? null, array_slice($inside, 2));
+    }
+
+    /**
      * A top-level Field's value with $after at this path. Input objects are never changed.
      *
      * @throws ContentError when $after cannot go there

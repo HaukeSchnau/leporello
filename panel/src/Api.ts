@@ -791,6 +791,8 @@ const Scheduled = Schema.Struct({
   changes: Schema.Number,
   /** How many of its Fields someone changed on the live Site since. */
   moved: Schema.Number,
+  /** What it fills that an update of the Site removed, which keeps all of it from going live. */
+  lost: Schema.Array(Schema.String),
 })
 /** A change that goes live, or back, by itself. */
 export interface Scheduled extends Schema.Schema.Type<typeof Scheduled> {}

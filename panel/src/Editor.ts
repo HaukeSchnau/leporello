@@ -11,6 +11,7 @@ import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
 import type { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
+import { Lost } from "./Lost.ts"
 import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
 import { Uploads } from "./Uploads.ts"
@@ -547,6 +548,9 @@ const isUnsaved = Schema.is(
     labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   }),
 )
+const isGone = Schema.is(Schema.Struct({ gone: Schema.Array(Schema.Struct({ key: Schema.String, path: Schema.String, label: Schema.String, value: Schema.Unknown })) }))
+/** What ends the key of edits whose Fields are gone. */
+const GONE = ".gone"
 // A panel from before an update kept the values alone, or did not say on which set they were made.
 const isValues = Schema.is(Values)
 
@@ -623,13 +627,20 @@ export const make = (options: {
       return []
     }
   }
-  /** What the browser keeps of a record, from every tab, oldest first. */
-  const copiesOf = (page: string): ReadonlyArray<Copy> => {
+  const readGone = (key: string): ReadonlyArray<Gone> => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
+      return isGone(value) ? value.gone : []
+    } catch {
+      return []
+    }
+  }
+  /** Where the browser keeps something of a record, from every tab, oldest first. */
+  const keysOf = (page: string): ReadonlyArray<string> => {
     try {
       return Object.keys(localStorage)
         .filter((key) => key === backups + page || key.startsWith(`${backups}${page}.`))
         .toSorted()
-        .flatMap(readCopy)
     } catch {
       return []
     }
@@ -667,39 +678,43 @@ export const make = (options: {
     }
   }
 
-  /**
-   * Takes out of a copy what was typed in Fields the Schema no longer has. It stays in the browser under the
-   * copy's key until the person drops it, and the rest gets a key of its own, which goes once it is saved.
-   */
-  const sortOut = (loaded: Omit<Editing, "draft" | "offered" | "gone">, live: Draft, copy: Copy): { readonly copy?: Copy; readonly gone: ReadonlyArray<Gone> } => {
-    const at = { embeds: loaded.embeds, kit: loaded.kit }
-    const { rest, gone, paths } = Draft.apart(live, copy, ({ path, value }) => {
-      if (isPageKey(path)) return false
-      const translation = FieldPath.translation(path)
-      if (translation !== undefined) return Dump.fieldAt(loaded.fields, translation.field, { ...at, values: live.values }) === undefined
-      const [field = path, section, part] = path.split("/")
-      if (section === undefined) return !loaded.fields.some(({ name }) => name === field)
-      if (part === undefined) return Sections.of([value]).some(({ type }) => !(type in loaded.kit))
-      return !part.startsWith("$") && Dump.fieldAt(loaded.fields, path, { ...at, values: { [field]: copy.values[field] } }) === undefined
-    })
-    if (paths.length === 0) return { copy, gone: [] }
-    const shown = paths.map(({ path, value }) => ({ key: copy.key, path, label: copy.labels[path] ?? path.slice(path.lastIndexOf("/") + 1), value }))
-    if (Object.keys(rest.values).length === 0) return { gone: shown }
-    const { changeSet, rev, offered, labels } = copy
-    const own = { ...rest, changeSet, rev, offered, labels, key: newKey(loaded.page) }
+  /** Keeps what was typed in Fields that are gone until the person drops it, once for each place it was found in. */
+  const keepGone = (key: string, lost: ReadonlyArray<Gone>): boolean => {
     try {
-      localStorage.setItem(own.key, JSON.stringify(own))
-      localStorage.setItem(copy.key, JSON.stringify({ ...gone, changeSet, rev, offered, labels }))
+      const known = readGone(key)
+      const more = lost.filter((entry) => !known.some((other) => other.path === entry.path && Draft.equal(other.value, entry.value)))
+      if (more.length > 0) localStorage.setItem(key, JSON.stringify({ gone: [...known, ...more] }))
+      return true
     } catch {
-      // Without room for both, the copy stays whole for the next time.
-      return { gone: shown }
+      return false
     }
-    return { copy: own, gone: shown }
+  }
+
+  /** Takes out of a copy what the Schema has no place for any more. The rest stays under its key. */
+  const sortOut = (known: Lost.Known, live: Readonly<Record<string, unknown>>, draft: Draft, copy: Copy): { readonly copy?: Copy; readonly gone: ReadonlyArray<Gone> } => {
+    const entries = Draft.pathsOf(draft, copy)
+    const { kept, lost } = Lost.sort(known, live, { ...draft.values, ...copy.values }, entries)
+    if (lost.length === 0 && kept.length === entries.length) return { copy, gone: [] }
+    const gone = lost.map(({ path, name, value }) => ({ key: `${copy.key}${GONE}`, path, label: copy.labels[path] ?? name, value }))
+    // Without room for it, the copy stays whole for the next time.
+    if (!keepGone(`${copy.key}${GONE}`, gone)) return { gone }
+    const rest = { ...copy, ...Draft.narrowed(draft, copy, kept) }
+    if (kept.length === 0) {
+      dropCopy(copy.key)
+      return { gone }
+    }
+    try {
+      localStorage.setItem(copy.key, JSON.stringify(rest))
+    } catch {
+      // Without room, the copy stays whole, and is sorted again the next time.
+    }
+    return { copy: rest, gone }
   }
 
   /** Drops what was typed in Fields that are gone. */
   const dropGone = () => {
-    for (const { key } of current()?.gone ?? []) dropCopy(key)
+    const page = current()?.page
+    if (page !== undefined) for (const key of keysOf(page)) if (key.endsWith(GONE)) dropCopy(key)
     registry.update(openAtom, (now) => {
       const open = editing(now)
       return open === undefined ? now : { ...open, gone: [] }
@@ -756,16 +771,39 @@ export const make = (options: {
    * another state of it, because another tab saved since, are offered instead: they would overwrite that. Once
    * offered, they stay so: a Page without a draft is at the same state again after each Publish.
    */
-  const opened = (loaded: Omit<Editing, "draft" | "offered" | "gone">, live: Draft, notice: string | null) => {
-    const kept = copiesOf(loaded.page).map((copy) => sortOut(loaded, live, copy))
-    const copies = kept.flatMap(({ copy }) => copy ?? [])
+  const opened = (loaded: Omit<Editing, "draft" | "offered" | "gone">, record: Parameters<typeof Draft.make>[0], notice: string | null) => {
+    const { changeSet } = record
+    const whole = Draft.make(record)
+    // A new Page has nothing online.
+    const online = loaded.created ? {} : record.live
+    const inSet = (changeSet?.changes ?? []).map((change) => ({ change, path: Draft.keyOf(change), value: change.after }))
+    const { kept, lost } = Lost.sort(loaded, online, whole.values, inSet)
+    const changes = inSet.flatMap(({ change, path }) => {
+      const stays = kept.find((entry) => entry.path === path)
+      return stays === undefined || Draft.equal(stays.value, change.before) ? [] : [{ ...change, after: stays.value }]
+    })
+    const behind =
+      changes.length < inSet.length ||
+      changes.some((change, index) => !Draft.equal(change.after, inSet[index]?.value)) ||
+      (loaded.created && Object.keys(loaded.content).some((name) => !loaded.fields.some((field) => field.name === name)))
+    const live = behind && changeSet !== null ? Draft.make({ ...record, changeSet: { ...changeSet, changes }, behind }) : whole
+    const setKey = `${backups}${loaded.page}.${changeSet?.id}${GONE}`
+    const fromSet = lost.map(({ path, name, value }) => ({ key: setKey, path, label: name, value }))
+    // Only what is safe in the browser is taken out of the server's set unasked.
+    const isSafe = fromSet.length === 0 || keepGone(setKey, fromSet)
+    const sorted = keysOf(loaded.page)
+      .filter((key) => !key.endsWith(GONE))
+      .flatMap(readCopy)
+      .map((copy) => sortOut(loaded, online, live, copy))
+    const copies = sorted.flatMap(({ copy }) => copy ?? [])
+    const gone = [...fromSet, ...sorted.flatMap((one) => one.gone), ...keysOf(loaded.page).filter((key) => key.endsWith(GONE)).flatMap(readGone)]
     const own = copies.findLast((copy) => !copy.offered && copy.changeSet === live.changeSet && copy.rev === live.rev)
     const draft = own === undefined ? live : Draft.restored(live, own)
     const restored = draft !== live
     const offered = copies.filter((copy) => copy !== own && Draft.differences(draft, Draft.restored(draft, copy)).length > 0)
     // What came back is kept under a new key before the old ones go.
     ownKeys.delete(loaded.page)
-    registry.set(openAtom, { ...loaded, draft, offered, gone: kept.flatMap(({ gone }) => gone) })
+    registry.set(openAtom, { ...loaded, draft, offered, gone: gone.filter((entry, at) => gone.findIndex((other) => other.path === entry.path && Draft.equal(other.value, entry.value)) === at) })
     registry.update(leftAtom, (left) => left.filter(({ page }) => page !== loaded.page))
     for (const copy of copies) {
       if (!offered.includes(copy)) dropCopy(copy.key)
@@ -776,7 +814,7 @@ export const make = (options: {
     registry.update(savesAtom, (saves) => saves + 1)
     registry.set(savingAtom, "saved")
     registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : notice)
-    if (restored) schedule()
+    if (restored || (behind && isSafe)) schedule()
     uploads.deliver()
   }
 
@@ -823,7 +861,7 @@ export const make = (options: {
         translations: {},
         media: detail,
       },
-      Draft.make({ keys, live, changeSet }),
+      { keys, live, changeSet },
       notice,
     )
   }
@@ -895,7 +933,7 @@ export const make = (options: {
         translations,
         media: null,
       },
-      Draft.make({ keys, live, changeSet, stacks }),
+      { keys, live, changeSet, stacks },
       notice,
     )
   }
