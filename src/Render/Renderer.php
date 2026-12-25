@@ -208,19 +208,21 @@ final readonly class Renderer
     /**
      * Where an address with a query from before the Site ran on Leporello leads, such as `/?p=1003`, or
      * null. It goes before the Page at $path, which would ignore the query. The parameters that name the
-     * address are gone from the `Location`, and the others stay.
+     * address are gone from the `Location`, and the others stay. One that leads to a draft is a 404, not
+     * the Page at $path.
      *
-     * @return array{301|302, string}|array{410, null}|null
+     * @return array{301|302, string}|array{404|410, null}|null
      */
     public function redirectQuery(string $path, string $query): ?array
     {
-        parse_str($query, $given);
+        $given = OldAddresses::parameters($query);
         $address = $given === [] ? null : $this->site->oldAddresses()[0]->at($path, $given);
-        $to = $address === null ? null : $this->leadsTo($address);
+        if ($address === null) {
+            return null;
+        }
+        $to = $this->leadsTo($address) ?? [404, null];
 
-        return $address === null || $to === null || $to[0] === 410
-            ? $to
-            : [$to[0], OldAddresses::withQuery($to[1], http_build_query(array_diff_key($given, $address['query'])))];
+        return $to[1] === null ? $to : [$to[0], OldAddresses::withQuery($to[1], OldAddresses::without($query, $address['query']))];
     }
 
     /**

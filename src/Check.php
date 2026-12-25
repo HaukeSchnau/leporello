@@ -155,7 +155,10 @@ final readonly class Check
         $tree = UrlTree::of($site);
         $library = Library::of($site);
         $renderer = new Renderer($site, $tree);
-        foreach ($addresses->all() as ['path' => $path, 'query' => $query, 'to' => $to]) {
+        foreach ($addresses->all() as $address) {
+            ['path' => $path, 'query' => $query, 'to' => $to] = $address;
+            // The Site's own URL in full leads where its path does.
+            $to = str_starts_with($to, "$tree->origin/") ? substr($to, strlen($tree->origin)) : $to;
             $id = substr($to, 0, strcspn($to, '?#'));
             $message = match (true) {
                 $query === [] && $tree->page($path) !== null => 'never redirects, because a Page has this URL',
@@ -164,7 +167,7 @@ final readonly class Check
                 !str_starts_with($id, 'pg_') => null,
                 $tree->byId($id) === null => "leads to $id, which is no Page",
                 $tree->byId($id)[0]->status === 'draft' => "leads to $id, which is a draft, so visitors get a 404",
-                default => null,
+                default => self::deadEnd((string) ($renderer->leadsTo($address)[1] ?? ''), $addresses, $tree, $renderer),
             };
             if ($message !== null) {
                 $problems[] = ['path' => rtrim($path, '/') . ($query === [] ? '' : '/?' . http_build_query($query)), 'message' => $message];
@@ -178,7 +181,7 @@ final readonly class Check
     private static function deadEnd(string $to, OldAddresses $addresses, UrlTree $tree, Renderer $renderer): ?string
     {
         [$path, $query] = explode('?', explode('#', $to)[0], 2) + [1 => ''];
-        parse_str($query, $parameters);
+        $parameters = OldAddresses::parameters($query);
         $page = rtrim($path, '/') . '/';
 
         return match (true) {

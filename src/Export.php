@@ -229,19 +229,33 @@ final readonly class Export
     {
         $rules = '';
         foreach ($this->site->oldAddresses()[0]->all() as $address) {
-            $to = $address['query'] === [] ? null : $renderer->leadsTo($address);
-            if ($to === null) {
+            if ($address['query'] === []) {
                 continue;
             }
             foreach ($address['query'] as $name => $value) {
-                // A space comes as + or as %20.
-                $given = str_replace('%20', '(?:\+|%20)', preg_quote(http_build_query([$name => $value], encoding_type: PHP_QUERY_RFC3986)));
+                $given = self::asSent((string) $name) . ($value === '' ? '=?' : '=' . self::asSent($value));
                 $rules .= "RewriteCond %{QUERY_STRING} (?:^|&)$given(?:&|$)\n";
             }
-            $rules .= self::rule($address['path'], $to[0], $to[1], 'QSD');
+            [$status, $location] = $renderer->leadsTo($address) ?? [404, null];
+            $rules .= self::rule($address['path'], $status, $location, 'QSD');
         }
 
         return $rules;
+    }
+
+    /** A pattern for $text as a browser sends it in a query: a space as + or %20, and other signs percent-encoded or, where that is allowed, as they are. */
+    private static function asSent(string $text): string
+    {
+        return (string) preg_replace_callback('/[^A-Za-z0-9_-]/', static function (array $sign): string {
+            $encoded = '(?i:' . rawurlencode($sign[0]) . ')';
+
+            return match (true) {
+                $sign[0] === ' ' => '(?:\+|%20)',
+                $sign[0] === '.', $sign[0] === '~' => preg_quote($sign[0]),
+                str_contains("!$'()*,/:;=?@[]^`{|}", $sign[0]) => '(?:' . preg_quote($sign[0]) . "|$encoded)",
+                default => $encoded,
+            };
+        }, $text);
     }
 
     /** The rule for one URL that serves no Page. */
@@ -250,7 +264,7 @@ final readonly class Export
         // `/?`: the same rule takes the URL without its slash, so that is one hop too.
         $pattern = '^' . strtr(preg_quote(trim($url, '/')), [' ' => '\x20', '"' => '\x22']) . ($url === '/' ? '$' : '/?$');
         if ($location === null) {
-            return "RewriteRule $pattern - [G]\n";
+            return "RewriteRule $pattern - [" . ($status === 404 ? 'R=404,L' : 'G') . "]\n";
         }
         // mod_rewrite reads % and $ in a target as references, and escapes a # unless told not to.
         $to = strtr($location, ['%' => '\%', '$' => '\$']);

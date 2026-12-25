@@ -100,6 +100,10 @@ final class StaticHostTest extends TestCase
         '/bild.jpg' => ['md_01JFQB00000000000000000000', 302, '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg'],
         '/index.html' => ['/', 301, '/'],
         '/?p=1003' => ['pg_01JFQ9K0NTAKT0000000000000', 301, '/impressum/'],
+        '/?foo.bar=1' => ['pg_01JFQ9K0NTAKT0000000000000', 301, '/impressum/'],
+        '/?print' => ['/backstube/', 301, '/backstube/'],
+        '/?datei=a/b:(c),%C3%BC' => ['/backstube/', 301, '/backstube/'],
+        '/?p=77' => ['pg_01JFQ9ENTWVRF0000000000000', 404, null],
         '/backstube?id=7&x=a%20b' => ['https://laden.example/?y=1', 301, 'https://laden.example/?y=1'],
     ];
 
@@ -111,7 +115,9 @@ final class StaticHostTest extends TestCase
             self::markTestSkipped('Set LEPORELLO_TEST_HTTPD to an Apache httpd binary.');
         }
         $this->writeHistory();
-        $this->redirectOldAddresses(array_map(static fn (array $old): string => $old[0], self::OLD));
+        $this->redirectOldAddresses(array_map(static fn (array $old): string => $old[0], self::OLD) + ['/sitemap.xml' => '/backstube/']);
+        mkdir("$this->site/content/entwurf");
+        file_put_contents("$this->site/content/entwurf/page.json", '{"format": 2, "id": "pg_01JFQ9ENTWVRF0000000000000", "template": "seite", "status": "draft", "fields": {"title": "Entwurf"}}');
         self::assertSame(0, $this->leporello(['export'])[0]);
         $this->address = self::freeAddress();
         file_put_contents("$this->site.httpd.conf", $this->httpdConf(dirname($httpd, 2)));
@@ -128,7 +134,13 @@ final class StaticHostTest extends TestCase
                 continue;
             }
             $answer = $this->get(str_replace('Ü', '%C3%9C', $asked));
-            self::assertSame([$status, (str_starts_with($location, '/') ? "http://$this->address" : '') . $location], [$answer['status'], $answer['headers']['location'] ?? null], $asked);
+            self::assertSame([$status, str_starts_with((string) $location, '/') ? "http://$this->address$location" : $location], [$answer['status'], $answer['headers']['location'] ?? null], $asked);
+        }
+        foreach (['/?x=1&print=', '/?datei=a%2fb%3A%28c%29%2C%c3%bc&x=1'] as $asked) {
+            self::assertSame("http://$this->address/backstube/", $this->get($asked)['headers']['location'] ?? null, "$asked is the same address.");
+        }
+        foreach (['/?fooxbar=1', '/?foo_bar=1', '/?print=1', '/sitemap.xml'] as $asked) {
+            self::assertSame(200, $this->get($asked)['status'], $asked);
         }
         self::assertSame(200, $this->get('/?p=10031')['status']);
         self::assertSame(200, $this->get('/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg')['status'], 'The file only an old address leads to is there.');

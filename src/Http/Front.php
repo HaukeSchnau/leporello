@@ -240,7 +240,7 @@ final class Front
     }
 
     /**
-     * @param array{301|302, string}|array{410, null}|null $redirect status and `Location`, or null for none
+     * @param array{301|302, string}|array{404|410, null}|null $redirect status and `Location`, or null for none
      * @param \Closure(string): string $withQuery
      * @param \Closure(bool): string $missing the page for a path with no Page, 410 Gone when given true; a 404 when there is no redirect
      * @return array{int, string, array<string, string>}
