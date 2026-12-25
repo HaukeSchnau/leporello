@@ -41,6 +41,10 @@ final class Front
         }
 
         http_response_code($status);
+        if ($status === 200 && self::isCacheGone()) {
+            // Apache has begun to answer 403 or 404 here, and PHP names a status only when it is another than 200.
+            header('Status: 200 OK');
+        }
         if ($body === '' && !isset($headers['Content-Type'])) {
             // An empty answer, such as a 202 or a 405, has nothing to type.
             ini_set('default_mimetype', '');
@@ -65,6 +69,10 @@ final class Front
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
         $path = is_string($path) && $path !== '' ? $path : '/';
+        if (self::isCacheGone()) {
+            // Some hosts name the cached file here, and not what the visitor asked for.
+            $path = (string) preg_replace('~\A/cache(/(?:[a-z0-9-]+/)*)index\.html\z~', '$1', $path);
+        }
         if (str_starts_with($path, DeployEndpoint::PREFIX)) {
             // First: before the switch, this release is a candidate, which must not touch what the live one serves.
             return (new DeployEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
@@ -291,6 +299,12 @@ final class Front
         $value = $_COOKIE[$name] ?? '';
 
         return is_string($value) ? $value : '';
+    }
+
+    /** Whether a refresh deleted the cached file while Apache was serving it to this visitor. */
+    private static function isCacheGone(): bool
+    {
+        return self::server(Htaccess::CACHE_GONE_VARIABLE) !== '';
     }
 
     private static function server(string $name): string

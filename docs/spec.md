@@ -509,6 +509,7 @@ From fu-0b8bc7b8 and its design doc, with the paths that fu-22d1e983 carried int
 - **Cache only anonymous, cookie-free GET responses without a query string,** keyed by an allowlisted host and path. Refuse unknown hosts. Never cache a page that carries form input or a preview.
 - **HTML is sent with `Cache-Control: no-cache`,** so a browser revalidation cannot keep a stale page past a deadline.
 - **Leporello owns `.htaccess`** and rewrites it from a template by temp file and `rename`, under the Site lock.
+- **A cached file may go while Apache is serving it,** since a refresh deletes files at any time. Apache would answer 403 when it finds the file and then can't open it, and 404 when the file goes a moment earlier. So `.htaccess` hands both to PHP, for `cache/` alone, and PHP renders the Page and answers 200. A 403 for any other reason, such as a host's firewall, stays the host's.
 
 **What applies a due Change set**, in priority order (fu-23137d5b):
 

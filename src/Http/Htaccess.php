@@ -24,7 +24,8 @@ use Leporello\Media\Upload;
  * - What PHP must know is set on the second pass, under names that start with `HTTP_`: suexec passes no
  *   others, and it drops the `REDIRECT_` copies of what the first pass set.
  * - A request reaches `index.php` in one rewrite. After a second one, PHP there takes the path in between
- *   for the visitor's. So the first pass checks whether a cached file exists.
+ *   for the visitor's. So the first pass checks whether a cached file exists. One that goes after that check
+ *   takes a second rewrite, and CACHE_GONE_VARIABLE tells PHP.
  */
 final readonly class Htaccess
 {
@@ -34,6 +35,12 @@ final readonly class Htaccess
      * value, so the rule sets it only on a request without that header.
      */
     public const string TIME_VARIABLE = 'HTTP_leporello_time';
+
+    /**
+     * Tells PHP that a refresh deleted the cached file while Apache was serving it. Named like
+     * TIME_VARIABLE, so no client can send it either.
+     */
+    public const string CACHE_GONE_VARIABLE = 'HTTP_leporello_cache_gone';
 
     /**
      * @param list<string> $hosts the host names the config allows
@@ -53,6 +60,7 @@ final readonly class Htaccess
         $mediaExtensions = Upload::EXTENSION;
         $mediaTypes = self::mediaTypes();
         $time = self::TIME_VARIABLE;
+        $cacheGone = self::CACHE_GONE_VARIABLE;
         $timeProbe = Doctor::TIME_PROBE_FILE;
         $timeProbePath = ltrim(Doctor::PROBES, '/') . 'time';
 
@@ -79,6 +87,14 @@ final readonly class Htaccess
             RewriteCond %{ENV:REDIRECT_LEP_CACHE} =1
             RewriteCond %{REQUEST_FILENAME} -f
             RewriteRule ^cache/ - [L]
+
+            # Apache answers 403 when it can't open a file it has just found. A refresh deletes cached files at
+            # any time, so PHP renders the page then, as it does when the file is gone a moment earlier.
+            <Files "index.html">
+            	ErrorDocument 403 /index.php
+            </Files>
+            RewriteCond %{ENV:REDIRECT_REDIRECT_LEP_CACHE} =1
+            RewriteRule ^index\\.php$ - [E=$cacheGone:1]
 
             # A media file of the library, or one of the widths written beside an image, by the name it
             # was stored under, while its record exists beside it.

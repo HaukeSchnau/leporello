@@ -519,6 +519,25 @@ final class CacheTest extends TestCase
         self::assertSame("2\n", $this->read('cache/.seq'));
     }
 
+    public function testAVisitorGetsThePageWhileItsCachedFileIsDeleted(): void
+    {
+        $this->get('/');
+        $cached = "$this->site/cache/index.html";
+        copy($cached, "$cached.kept");
+        // A Publish deletes the file once. Here it comes and goes all the time, so some requests find it and can't open it.
+        $code = 'for ($end = microtime(true) + 4; microtime(true) < $end; usleep(50)) { @link("$argv[1].kept", $argv[1]); usleep(50); @unlink($argv[1]); }';
+        $publishes = proc_open([PHP_BINARY, '-r', $code, '--', $cached], [], $pipes);
+        self::assertIsResource($publishes);
+
+        $visitors = new Hammer($this->address, 'backstube-moewe.test', ['/']);
+        $visitors->runWhile(static fn (): bool => proc_get_status($publishes)['running']);
+        proc_close($publishes);
+
+        $report = $visitors->report([]);
+        self::assertGreaterThan(100, $report['pages']);
+        self::assertSame([], $report['failed'], $this->serverLog());
+    }
+
     public function testAVisitBetweenAKillAndItsRecoveryLeavesNoStaleMenuBehind(): void
     {
         $this->get('/');
