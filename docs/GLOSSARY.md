@@ -52,6 +52,14 @@ _Avoid_: input type, control
 The set of **Section types** a **Site**'s design offers. Clients compose pages only from the kit.
 _Avoid_: library, component set, Baukasten (in code)
 
+**Part**:
+A function that several templates of a **Site** share, with the styles of what it prints. It sees only what its caller passes, and clients never see it in the panel.
+_Avoid_: component, partial, snippet, block
+
+**Asset**:
+A file of a **Site**'s design that ships with its code, such as a font, an icon or a logo. A photo or a PDF that a client may replace is Content and lives in the media library.
+_Avoid_: media, resource
+
 **Variant**:
 One of the fixed layouts a **Section type** offers.
 _Avoid_: style, layout option

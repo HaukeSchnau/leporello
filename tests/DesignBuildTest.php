@@ -49,7 +49,7 @@ final class DesignBuildTest extends TestCase
         self::assertSame(self::TOKENS, $this->read('build/tokens.css'));
     }
 
-    public function testBuildBundlesTheThemeTheTokensAndEachSectionTypesStylesInKitOrderUnderAHashedName(): void
+    public function testBuildBundlesTheTokensTheThemeAndEachSectionTypesStylesInKitOrderUnderAHashedName(): void
     {
         [$exitCode, $stdout] = $this->leporello(['build']);
 
@@ -62,7 +62,8 @@ final class DesignBuildTest extends TestCase
 
         $order = array_map(
             static fn (string $part): int|false => strpos($bundle, $part),
-            ['/* site/theme.css */', '[data-tone="hell"]', '/* site/sections/hero.css */', '/* site/sections/oeffnungszeiten.css */', '/* site/sections/text.css */', '/* site/sections/zitat.css */'],
+            // The tokens go first, or `[data-tone]` takes the background from a class of the theme as specific as itself.
+            ['[data-tone] {', '[data-tone="hell"]', '/* site/theme.css */', '/* site/sections/hero.css */', '/* site/sections/oeffnungszeiten.css */', '/* site/sections/text.css */', '/* site/sections/zitat.css */'],
         );
         self::assertNotContains(false, $order, $bundle);
         $sorted = $order;

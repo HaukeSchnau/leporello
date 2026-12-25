@@ -225,6 +225,7 @@ final class Cli
             'schema' => 'build/schema.json',
             'classes' => 'build/classes.php',
             'phpstan' => 'build/phpstan.neon',
+            'assets' => 'build/assets.php',
             'tokens' => 'build/tokens.css',
             'css' => "build/$design->bundle",
             'stylesheet' => 'build/stylesheet.html',
@@ -251,7 +252,7 @@ final class Cli
     }
 
     /**
-     * What `build` writes from a Schema without problems: the files built from the dump, the search
+     * What `build` writes from a Schema without problems: the files the templates need, the search
      * client, and the design.
      *
      * @return array{array<string, string>, Design}
@@ -260,14 +261,16 @@ final class Cli
     {
         $dump = Json::encode($schema->toDump());
         $decoded = (array) json_decode($dump, true);
+        $design = Design::of($site->code, $schema, $decoded);
 
         return [
             [
                 'schema.json' => $dump,
                 'classes.php' => TemplateClasses::php($decoded),
                 'phpstan.neon' => TemplateAnalysis::CONFIG,
+                'assets.php' => $design->names,
             ] + SearchClient::files(),
-            Design::of($site->code, $schema, $decoded),
+            $design,
         ];
     }
 

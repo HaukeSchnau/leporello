@@ -7,7 +7,7 @@ namespace Leporello\Http;
 use Leporello\SiteFiles;
 
 /**
- * The Site's CSS bundle, the fonts and images it names, and the search client, under `/assets/`,
+ * The Site's CSS bundle, its fonts, pictures and scripts, and the search client, under `/assets/`,
  * from the `build/assets/` that CI built into the live release. Only a name from one strict pattern
  * reaches the disk: a stem, the hash of the bytes and an extension the build writes.
  *

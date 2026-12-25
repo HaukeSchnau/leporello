@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Leporello\Design;
 
-use Leporello\Http\SiteAssets;
 use Leporello\Schema\Site;
 
 /**
  * The Site's CSS as `leporello build` writes it: the tokens stylesheet from the Tones, and one
- * bundle of `site/theme.css`, the tokens and each Section type's `site/sections/<type>.css` in Kit
- * order, under a name made from its bytes. Every file a `url()` names is copied beside it, also
- * under a hashed name. The build refuses a design that breaks the Site's rules, and names the file,
- * the line and a fix for each problem.
+ * bundle of the tokens, `site/theme.css`, each part's `site/parts/<name>.css` and each Section type's
+ * `site/sections/<type>.css` in Kit order, under a name made from its bytes. The tokens go first, so a
+ * class that sets its own background wins over the Tone's. Beside it go the files that a `url()` or a
+ * template names (Assets), also under hashed names. The build refuses a design that breaks the Site's
+ * rules, and names the file, the line and a fix for each problem.
  *
  * @phpstan-type DesignProblem array{file: string, line: int, message: string, fix: string}
  * @phpstan-import-type Rule from Stylesheet
@@ -50,11 +50,13 @@ final readonly class Design
      * @param list<DesignProblem> $problems
      * @param array<string, string> $files each file to write, by its path under `build/`, when there are no problems
      * @param string $bundle the bundle's path under `build/`
+     * @param string $names the PHP through which templates name a file of `assets/` or a script, whatever the problems
      */
     private function __construct(
         public array $problems,
         public array $files,
         public string $bundle,
+        public string $names,
     ) {}
 
     /**
@@ -83,42 +85,52 @@ final readonly class Design
         }
         $tokens = self::tokens($tones);
 
-        $parts = [self::THEME => '', 'tokens' => $tokens];
-        $assets = [];
+        $bundled = [$tokens];
+        $named = Assets::of($code);
+        $problems = [...$problems, ...$named->problems];
+        $assets = $named->files;
+        $sectionTypes = is_array($dump['sectionTypes'] ?? null) ? $dump['sectionTypes'] : [];
         $sources = [self::THEME => null];
-        foreach (is_array($dump['sectionTypes'] ?? null) ? $dump['sectionTypes'] : [] as $type => $entry) {
+        foreach (glob("$code/site/parts/*.css") ?: [] as $path) {
+            $name = basename($path, '.css');
+            $sources["site/parts/$name.css"] = [$name, null];
+            if (isset($sectionTypes[$name])) {
+                $problems[] = ['file' => "site/parts/$name.css", 'line' => 1, 'message' => "has the name of the Section type $name, so its rules would style those Sections", 'fix' => 'give the part another name'];
+            }
+        }
+        foreach ($sectionTypes as $type => $entry) {
             $variants = is_array($entry) && is_array($entry['variants'] ?? null) ? array_map(strval(...), array_keys($entry['variants'])) : [];
             $sources["site/sections/$type.css"] = [(string) $type, $variants];
         }
-        foreach ($sources as $file => $section) {
+        foreach ($sources as $file => $scope) {
             $source = @file_get_contents("$code/$file");
             if ($source === false) {
-                if ($section !== null) {
+                if ($scope !== null) {
                     $problems[] = [
                         'file' => $file,
                         'line' => 1,
                         'message' => "is missing; every Section type has a stylesheet beside its template",
-                        'fix' => "create it with a rule for each Variant: " . implode(', ', array_map(static fn (string $v): string => self::variantSelector($section[0], $v), $section[1])),
+                        'fix' => "create it with a rule for each Variant: " . implode(', ', array_map(static fn (string $v): string => self::variantSelector($scope[0], $v), $scope[1] ?? [])),
                     ];
                 }
                 continue;
             }
             $css = Stylesheet::read($source);
-            $problems = [...$problems, ...self::fileProblems($file, $css, $section, $tones)];
+            $problems = [...$problems, ...self::fileProblems($file, $css, $scope, $tones)];
             [$urlProblems, $rewritten, $fileAssets] = self::assets($code, $file, $css);
             $problems = [...$problems, ...$urlProblems];
             $assets += $fileAssets;
-            $parts[$file] = "/* $file */\n" . rtrim($rewritten) . "\n";
+            $bundled[] = "/* $file */\n" . rtrim($rewritten) . "\n";
         }
 
-        $bytes = implode("\n", array_filter($parts));
-        $bundle = 'assets/site.' . self::hash($bytes) . '.css';
+        $bytes = implode("\n", $bundled);
+        $bundle = 'assets/site.' . Assets::hash($bytes) . '.css';
         $files = ['tokens.css' => $tokens, $bundle => $bytes, 'stylesheet.html' => '<link rel="stylesheet" href="/' . $bundle . "\">\n"];
         foreach ($assets as $name => $assetBytes) {
             $files["assets/$name"] = $assetBytes;
         }
 
-        return new self($problems, $files, $bundle);
+        return new self($problems, $files, $bundle, $named->php);
     }
 
     /**
@@ -144,13 +156,13 @@ final readonly class Design
     /**
      * What breaks the rules in one stylesheet: colour literals and `@import` everywhere, and in a
      * Section type's stylesheet a selector outside the Section and a Variant without styles or
-     * without a declaration.
+     * without a declaration. A part's stylesheet is held to its class as a Section type's is.
      *
-     * @param array{string, list<string>}|null $section the Section type and its Variants, or null for the theme
+     * @param array{string, list<string>|null}|null $scope the Section type and its Variants, a part and null, or null for the theme
      * @param array<string, array<string, string>> $tones
      * @return list<DesignProblem>
      */
-    private static function fileProblems(string $file, Stylesheet $css, ?array $section, array $tones): array
+    private static function fileProblems(string $file, Stylesheet $css, ?array $scope, array $tones): array
     {
         $problems = [];
         $problem = static function (int $line, string $message, string $fix) use ($file, &$problems): void {
@@ -171,14 +183,15 @@ final readonly class Design
                 $problem($declaration['line'], "{$declaration['property']} uses the colour $literal; colours come from the Tones", self::colourFix($literal, $tones));
             }
         }
-        if ($section === null) {
+        if ($scope === null) {
             return $problems;
         }
 
-        [$type, $variants] = $section;
+        [$type, $variants] = $scope;
+        $kind = $variants === null ? 'part' : 'Section';
         $styled = [];
         foreach ($css->rules as $rule) {
-            if (preg_match_all('~\[data-variant\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([\w-]+))\s*\]~', $rule['selector'], $found, PREG_SET_ORDER) > 0) {
+            if ($variants !== null && preg_match_all('~\[data-variant\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([\w-]+))\s*\]~', $rule['selector'], $found, PREG_SET_ORDER) > 0) {
                 foreach ($found as $match) {
                     $variant = ($match[1] ?? '') . ($match[2] ?? '') . ($match[3] ?? '');
                     $styled[$variant] = true;
@@ -188,13 +201,13 @@ final readonly class Design
                 }
             }
             foreach (self::outsideSection($type, $rule) as $selector) {
-                $problem($rule['line'], "the selector $selector reaches outside the Section $type", preg_match('~\A(?:&|[>+\~]|\.' . preg_quote($type, '~') . '(?![\w-]))~', $selector) === 1
-                    ? 'select only what is inside the Section; what stands next to it is styled in its own stylesheet or in ' . self::THEME
-                    : "start it with the Section's class, as in .$type " . ltrim($selector, '&'));
+                $problem($rule['line'], "the selector $selector reaches outside the $kind $type", preg_match('~\A(?:&|[>+\~]|\.' . preg_quote($type, '~') . '(?![\w-]))~', $selector) === 1
+                    ? "select only what is inside the $kind; what stands next to it is styled in its own stylesheet or in " . self::THEME
+                    : "start it with the $kind's class, as in .$type " . ltrim($selector, '&'));
             }
         }
         $lastLine = substr_count(rtrim($css->source), "\n") + 1;
-        foreach ($variants as $variant) {
+        foreach ($variants ?? [] as $variant) {
             if (!isset($styled[$variant])) {
                 $problem($lastLine, "has no styles for the Variant $variant of the Section type $type", 'add a rule for ' . self::variantSelector($type, $variant));
             }
@@ -375,12 +388,11 @@ final readonly class Design
                 if ($bytes === false) {
                     $message .= 'names no file in the Site';
                     $fix = "put the file into assets/ and name it relative to $file";
-                } elseif ($extension === 'css' || !isset(SiteAssets::TYPES[$extension])) {
+                } elseif (!in_array($extension, Assets::endings(), true)) {
                     $message .= "is a .$extension file, which the Site does not serve";
-                    $fix = 'use one of ' . implode(', ', array_diff(array_keys(SiteAssets::TYPES), ['css']));
+                    $fix = 'use one of ' . implode(', ', Assets::endings());
                 } else {
-                    $stem = (string) preg_replace('~[^A-Za-z0-9_-]+~', '-', pathinfo($path, PATHINFO_FILENAME));
-                    $name = "$stem." . self::hash($bytes) . ".$extension";
+                    $name = Assets::name($path, $bytes);
                     $assets[$name] = $bytes;
                     $names[$url] = $name;
                 }
@@ -401,12 +413,6 @@ final readonly class Design
     private static function variantSelector(string $type, string $variant): string
     {
         return ".$type" . '[data-variant="' . $variant . '"]';
-    }
-
-    /** The first 16 hex digits of the SHA-256 of $bytes: a name that changes exactly when the bytes do. */
-    private static function hash(string $bytes): string
-    {
-        return substr(hash('sha256', $bytes), 0, 16);
     }
 
     private static function relative(string $code, string $file): string

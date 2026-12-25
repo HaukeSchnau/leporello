@@ -78,14 +78,19 @@ final class TemplateClasses
             . implode("\n", $classes->code);
     }
 
-    /** Loads the classes `leporello build` wrote for the Site whose code is in $code. */
+    /**
+     * Loads what the templates of the Site in $code call: the classes and the functions `leporello build`
+     * wrote (Design\Assets), and the Site's own parts.
+     */
     public static function load(string $code): void
     {
-        $file = "$code/build/classes.php";
-        if (!is_file($file)) {
-            throw new ContentError('build/classes.php is missing: run leporello build.');
+        foreach (['classes.php', 'assets.php'] as $file) {
+            if (!is_file("$code/build/$file")) {
+                throw new ContentError("build/$file is missing: run leporello build.");
+            }
+            require_once "$code/build/$file";
         }
-        require_once $file;
+        Parts::load($code);
     }
 
     /** @return class-string<PageView> the class of a Page of the Template $name */

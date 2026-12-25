@@ -16,10 +16,10 @@ use Leporello\Search\SearchIndex;
 
 /**
  * The Export: the whole Site as static files in `public/`, for a host without PHP. It holds every live
- * Page in every language it exists in, the media files and widths those Pages show, the built CSS and
- * fonts, the sitemap, the 404 and 410 pages of each language, and the redirects twice: as `.htaccess`
- * rules for Apache, and as meta-refresh pages for hosts that read no `.htaccess`, where a gone URL is
- * simply not found.
+ * Page in every language it exists in, the media files and widths those Pages show, the built CSS,
+ * scripts, pictures and fonts, the sitemap, the 404 and 410 pages of each language, and the redirects
+ * twice: as `.htaccess` rules for Apache, and as meta-refresh pages for hosts that read no `.htaccess`,
+ * where a gone URL is simply not found.
  *
  * `public/.export.json`, the manifest, lists the Pages and redirects and carries the next wake-up:
  * the earliest pending `publishAt`, or the earliest date boundary a Page compared with. A static host
@@ -288,6 +288,7 @@ final readonly class Export
             $errors
             AddType "text/html; charset=utf-8" .html
             AddType "text/css; charset=utf-8" .css
+            AddType "text/javascript; charset=utf-8" .js
             AddType "application/xml; charset=utf-8" .xml
             AddType font/woff2 .woff2
             AddType font/woff .woff

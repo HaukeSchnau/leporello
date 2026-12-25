@@ -12,6 +12,7 @@ final class ServeTest extends TestCase
     use FixtureSite {
         tearDown as private tearDownFixtureSite;
     }
+    use SiteParts;
 
     /** @var resource|null */
     private $server;
@@ -67,6 +68,26 @@ final class ServeTest extends TestCase
         self::assertSame('full', self::decode($session)['stage']);
         foreach (['/', '/search/de/manifest.json', (string) parse_url($this->panel, PHP_URL_PATH)] as $path) {
             self::assertSame(421, $this->get($path, ['Host: evil.test'])[0], $path);
+        }
+    }
+
+    public function testAPartAnIconAndAScriptShowOnThePageInTheKitAndInThePanelsPreview(): void
+    {
+        self::addParts($this->site);
+        $this->serve();
+        $cookie = preg_match('/^Set-Cookie: (leporello_session=[^;]+)/mi', $this->get((string) parse_url($this->panel, PHP_URL_PATH))[2], $found) === 1 ? $found[1] : self::fail('The link logs nobody in.');
+
+        self::assertShowsParts($this->get('/backstube/')[1]);
+        self::assertShowsParts($this->get('/panel/kit/', ["Cookie: $cookie"])[1]);
+        [$status, $preview] = $this->get('/panel/api/pages/pg_01JFQ9ABSCHN1TTE0000000000/preview', ["Cookie: $cookie"]);
+        self::assertSame(200, $status, $preview);
+        self::assertShowsParts((string) preg_replace('~<span data-leporello-field="[^"]*">([^<]*)</span>~', '$1', $preview));
+
+        foreach ([['held', self::SCRIPT, 'js', 'text/javascript; charset=utf-8'], ['telefon', self::ICON, 'svg', 'image/svg+xml']] as [$stem, $bytes, $ending, $type]) {
+            [$status, $body, $headers] = $this->get('/assets/' . self::hashed($stem, $bytes, $ending));
+            self::assertSame([200, $bytes], [$status, $body]);
+            self::assertStringContainsStringIgnoringCase("Content-Type: $type", $headers);
+            self::assertStringContainsString('Cache-Control: public, max-age=31536000, immutable', $headers);
         }
     }
 
