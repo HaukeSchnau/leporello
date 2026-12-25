@@ -27,6 +27,12 @@ export function Minimap(props: {
   const list = useRef<HTMLDivElement>(null)
   const view = useRef<HTMLSpanElement>(null)
   const stacks = editing.fields.filter((field): field is Dump.SectionsField => field.type === "sections")
+  // A Page that needs a first Section gets it in the outline, whose button then takes the focus.
+  const wanted = useAtomValue(Editor.focusAtom)
+  const wantsSection = stacks.some((field) => field.name === wanted)
+  useEffect(() => {
+    if (wantsSection) setOpen(true)
+  }, [wantsSection])
 
   // The page's height changes with everything that changes a Section's.
   useEffect(() => {

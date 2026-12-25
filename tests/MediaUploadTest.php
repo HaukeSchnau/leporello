@@ -17,6 +17,7 @@ final class MediaUploadTest extends TestCase
     use FirstAdmin;
     use TestFilms;
     use TestImages;
+    use TestPdfs;
     use Webspace {
         setUp as private setUpWebspace;
     }
@@ -90,6 +91,47 @@ final class MediaUploadTest extends TestCase
             self::assertSame([$type, pathinfo($file, PATHINFO_FILENAME)], [$media['type'], $media['title']]);
             self::assertSame($type === 'image/gif' ? $media['url'] : null, $media['thumbnail'], 'A GIF is its own thumbnail.');
         }
+    }
+
+    public function testAFileSentAgainIsTheOneTheLibraryHas(): void
+    {
+        foreach (['Hafen.jpg' => self::photo(1600, 1200), 'film.mp4' => (string) file_get_contents(__DIR__ . '/fixtures/media/film.mp4')] as $name => $bytes) {
+            $first = $this->upload($name, $bytes);
+            self::assertSame(201, $first['status'], $first['body']);
+
+            $again = $this->upload("Kopie von $name", $bytes);
+
+            self::assertSame(200, $again['status'], $again['body']);
+            self::assertSame(self::decode($first['body']) + ['known' => true], self::decode($again['body']));
+        }
+        self::assertSame(['00000001.json', '00000002.json'], array_values(array_diff(scandir("$this->site/content/.changes/log/0000") ?: [], ['.', '..'])));
+    }
+
+    public function testAPdfThatAPageLinksWhileItsTextIsReadIsFoundByThatText(): void
+    {
+        $this->restartServer(['LEPORELLO_TEST_PAUSE_AT' => 'pdfRead:3'], []);
+        $pdf = self::textPdf(['Roggenmischbrot 4,20 €']);
+        $socket = stream_socket_client("tcp://$this->address");
+        self::assertIsResource($socket);
+        $port = substr($this->address, strrpos($this->address, ':') + 1);
+        fwrite($socket, "PUT /panel/api/media HTTP/1.0\r\nHost: " . self::HOST . ":$port\r\nCookie: {$this->anna['cookie']}\r\nX-Leporello-Csrf: {$this->anna['csrf']}\r\n"
+            . "Content-Type: application/octet-stream\r\nX-Leporello-File-Name: preise.pdf\r\nContent-Length: " . strlen($pdf) . "\r\n\r\n$pdf");
+        $log = "$this->site/content/.changes/log/0000/00000001.json";
+        for ($until = microtime(true) + 10; !is_file($log) && microtime(true) < $until; clearstatcache()) {
+            usleep(20_000);
+        }
+        $changes = self::decode((string) file_get_contents($log))['changes'];
+        self::assertIsArray($changes);
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+        $link = ['page' => 'pg_01JFQ9BR0T0000000000000000', 'field' => 'anmeldung', 'before' => 'mailto:kurse@example.org', 'after' => array_column($changes, 'page')[0]];
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:ben', 'changes' => [$link]]));
+
+        [$exitCode, $stdout] = $this->leporello(['publish', $id]);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(0, self::decode($this->leporello(['search', 'Roggenmischbrot'])[1])['total'], 'The text is not read yet.');
+        self::assertStringContainsString('"text":true', (string) stream_get_contents($socket));
+        self::assertSame(1, self::decode($this->leporello(['search', 'Roggenmischbrot'])[1])['total']);
     }
 
     public function testAFilmLargerThanPhpsMemoryIsTakenIn(): void

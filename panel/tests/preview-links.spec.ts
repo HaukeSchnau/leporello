@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Preview links: Anna shares her draft of the Brotbackkurs, and whoever opens the link sees the whole
 // Site with the draft applied, logged out and under a banner, until she revokes it.
@@ -12,6 +12,7 @@ const openKurs = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
 }
 

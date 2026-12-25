@@ -128,7 +128,7 @@ final readonly class HtmlCache
                 foreach ($changes as $change) {
                     $touched[$change->page] = true;
                     $clearAll = $clearAll
-                        || in_array($change->field, ['$path', '$page', Page::SORT, UrlTree::SLUG], true)
+                        || in_array($change->field, ['$path', '$page', UrlTree::SLUG, ...Page::OWN], true)
                         || ($change->translates($source) && ($change->before === null || $change->after === null))
                         || Ids::isMedia($change->page)
                         || !str_contains($pages->pathOf($change->page) ?? '/', '/');

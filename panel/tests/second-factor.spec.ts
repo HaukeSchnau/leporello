@@ -35,7 +35,7 @@ for (const width of [1440, 390]) {
         expect(secret).toMatch(/^[A-Z2-7]{32}$/)
         await page.getByLabel("Code aus der App").fill(await site.code(secret))
         await page.getByRole("button", { name: "Bestätigen" }).click()
-        await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
+        await expect(rail(page).getByRole("link", { name: "Termine" })).toBeVisible()
 
         await rail(page).getByRole("button", { name: "Abmelden" }).click()
         await logIn(page, site, EMAIL, PASSWORD)
@@ -50,7 +50,7 @@ for (const width of [1440, 390]) {
 
         await page.getByLabel("Code aus der Authenticator-App").fill(await site.code(secret))
         await page.getByRole("button", { name: "Bestätigen" }).click()
-        await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
+        await expect(rail(page).getByRole("link", { name: "Termine" })).toBeVisible()
       })
     })
 
@@ -79,7 +79,7 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "Passkey statt Passwort" }).click()
       const signed = (await login).postData() ?? ""
       expect(signed).not.toContain(BENS_PASSWORD)
-      await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
+      await expect(rail(page).getByRole("link", { name: "Termine" })).toBeVisible()
       const session = await (await page.request.get(`${site.url}/panel/api/session`)).json()
       expect([session.account.email, session.stage]).toEqual([BEN, "full"])
       await expect(page.getByLabel("Passwort")).toHaveCount(0)

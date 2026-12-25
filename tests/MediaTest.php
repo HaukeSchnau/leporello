@@ -119,6 +119,151 @@ final class MediaTest extends TestCase
         self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000001.json");
     }
 
+    public function testManyFilesAndFoldersAreImportedInOneChangeSetWithoutTheOnesRefused(): void
+    {
+        $folder = "$this->site.upload";
+        mkdir("$folder/kurse", 0777, true);
+        copy(self::FIXTURES . '/foto.jpg', "$folder/1 Brot.jpg");
+        copy(self::FIXTURES . '/logo.svg', "$folder/2 Logo.svg");
+        copy(self::FIXTURES . '/foto-neu.jpg', "$folder/3 Zwei\nZeilen.jpg");
+        copy(self::FIXTURES . '/foto.jpg', "$folder/4 Brot noch einmal.jpg");
+        copy(self::FIXTURES . '/film.mp4', "$folder/kurse/Film.mp4");
+        file_put_contents("$folder/.versteckt", 'x');
+        // The fixture's library has the flyer as it is.
+        $pdf = "$this->site.pdf";
+        file_put_contents($pdf, $this->fixture('flyer.pdf') . "\n");
+
+        try {
+            [$exitCode, $stdout, $stderr] = $this->leporello(['media:import', $folder, $pdf, "$folder/fehlt.jpg"]);
+        } finally {
+            self::removeTree($folder);
+            unlink($pdf);
+        }
+
+        self::assertSame([1, ''], [$exitCode, $stderr], $stdout);
+        $answer = self::decode($stdout);
+        self::assertSame(['live', 1], [$answer['result'], $answer['seq']]);
+        self::assertIsArray($answer['files']);
+        self::assertIsArray($answer['refused']);
+        $ids = array_column($answer['files'], 'media');
+        self::assertSame(["$folder/1 Brot.jpg", "$folder/4 Brot noch einmal.jpg", "$folder/kurse/Film.mp4", $pdf], array_column($answer['files'], 'file'));
+        self::assertSame([true, false, true, true], array_column($answer['files'], 'new'));
+        self::assertSame($ids[0], $ids[1], 'The same photo twice is one file.');
+        self::assertSame(["$folder/2 Logo.svg", "$folder/3 Zwei\nZeilen.jpg", "$folder/fehlt.jpg"], array_column($answer['refused'], 'file'));
+        self::assertStringContainsString('SVG', self::string(self::at($answer, 'refused', 0, 'error')));
+        self::assertFalse(self::at($answer, 'files', 3, 'text'), 'Every PDF says whether its text was read.');
+
+        $new = [$ids[0], $ids[2], $ids[3]];
+        self::assertEqualsCanonicalizing($new, $this->folders('media'), 'A refused file leaves no folder behind.');
+        $changes = self::decode($this->read('content/.changes/log/0000/00000001.json'))['changes'];
+        self::assertIsArray($changes);
+        self::assertSame($new, array_column($changes, 'page'));
+        self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000002.json");
+        $this->assertCheckIsClean();
+    }
+
+    public function testAFileWhosePublishIsRefusedLeavesNoFolderBehind(): void
+    {
+        file_put_contents("$this->site/content/.changes/format.json", '{"format": 1}');
+
+        [$exitCode, $stdout] = $this->leporello(['media:import', self::FIXTURES . '/foto.jpg']);
+
+        self::assertSame([1, 'format-mismatch'], [$exitCode, self::decode($stdout)['result'] ?? null], $stdout);
+        self::assertSame([], $this->folders('media'));
+    }
+
+    public function testALaterImportTakesAwayWhatAKilledOneLeftADayAgo(): void
+    {
+        $folder = "$this->site.upload";
+        mkdir($folder);
+        copy(self::FIXTURES . '/foto.jpg', "$folder/1.jpg");
+        copy(self::FIXTURES . '/film.mp4', "$folder/2.mp4");
+        copy(self::FIXTURES . '/gespraech.mp3', "$folder/3.mp3");
+        // Bytes a Page names, though their record was taken away by hand, and a file deleted a while ago.
+        rename("$this->site/media/" . self::OLD_IMAGE . '/media.json', "$this->site.record");
+        $deleted = $this->import('ton.m4a');
+        self::assertSame(0, $this->leporello(['media:delete', $deleted])[0]);
+        $kept = [self::OLD_IMAGE, $deleted];
+        $everyFolder = fn (): array => array_map(basename(...), glob("$this->site/media/md_*") ?: []);
+        $before = $everyFolder();
+        $left = fn (): array => array_values(array_diff($everyFolder(), $before));
+
+        // Killed once every file is stored, and again once their Change set is written but not live.
+        $site = $this->snapshot();
+        $points = self::crashPoints($this->leporello(['media:import', $folder], ['LEPORELLO_TEST_TRACE' => '1'])[2]);
+        $this->restore($site);
+        $stored = array_keys($points, 'stored', true)[2];
+        self::assertSame(9, $this->leporello(['media:import', $folder], ['LEPORELLO_TEST_CRASH_AT' => (string) $stored])[0]);
+        self::assertCount(3, $left());
+        $written = array_keys(array_filter($points, static fn (string $name, int $point): bool => $name === 'linked' && $point > $stored, ARRAY_FILTER_USE_BOTH))[0];
+        self::assertSame(9, $this->leporello(['media:import', $folder], ['LEPORELLO_TEST_CRASH_AT' => (string) $written])[0]);
+        self::assertCount(1, $this->files('content/.changes/pending'));
+        $orphans = $left();
+        self::assertCount(6, $orphans);
+        self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000003.json");
+
+        $first = $this->import('gespraech.wav');
+        self::assertEqualsCanonicalizing([...$orphans, $first], $left(), 'It may still run, so it gets a day.');
+
+        foreach ([...$orphans, ...$kept] as $id) {
+            touch("$this->site/media/$id", time() - 2 * 86400);
+        }
+        $second = $this->import('bewegt.gif');
+
+        self::assertEqualsCanonicalizing([$first, $second], $left());
+        self::assertSame([], $this->files('content/.changes/pending'));
+        foreach ($kept as $id) {
+            self::assertDirectoryExists("$this->site/media/$id");
+        }
+        self::removeTree($folder);
+        rename("$this->site.record", "$this->site/media/" . self::OLD_IMAGE . '/media.json');
+        $this->assertCheckIsClean();
+    }
+
+    public function testAnImportThatStillRunsKeepsItsFoldersHoweverOldTheyAre(): void
+    {
+        $env = ['LEPORELLO_TEST_PAUSE_AT' => 'stored:3', 'LEPORELLO_TEST_PHPSTAN' => 'skip'] + getenv();
+        $running = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'media:import', self::FIXTURES . '/film.mp4', self::FIXTURES . '/foto.jpg'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->site, $env);
+        self::assertIsResource($running);
+        $until = microtime(true) + 10;
+        while ($this->folders('media') === [] && microtime(true) < $until) {
+            usleep(20_000);
+        }
+        [$film] = $this->folders('media');
+        touch("$this->site/media/$film", time() - 2 * 86400);
+
+        $this->import('gespraech.mp3');
+        $answer = self::decode((string) stream_get_contents($pipes[1]));
+        proc_close($running);
+
+        self::assertSame('live', $answer['result']);
+        self::assertSame($film, self::at($answer, 'files', 0, 'media'));
+        $this->assertCheckIsClean();
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function filesSentAgain(): iterable
+    {
+        yield 'a photo, whose master is made again' => ['foto.jpg'];
+        yield 'a film' => ['film.mp4'];
+        yield 'a recording' => ['gespraech.mp3'];
+    }
+
+    #[DataProvider('filesSentAgain')]
+    public function testAFileTheLibraryHasIsNotStoredAgain(string $fixture): void
+    {
+        $id = $this->import($fixture);
+
+        [$exitCode, $stdout] = $this->leporello(['media:import', self::FIXTURES . "/$fixture"]);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(['result' => 'known', 'media' => $id], self::decode($stdout));
+        self::assertSame([$id], $this->folders('media'));
+
+        self::assertSame(0, $this->leporello(['media:delete', $id])[0]);
+        self::assertNotSame($id, $this->import($fixture), 'A deleted file is no longer in the library.');
+    }
+
     public function testDeletingAReferencedFileIsRefusedWithEveryReferenceUntilTheyAreGone(): void
     {
         $id = $this->import('foto.jpg');
@@ -327,7 +472,7 @@ final class MediaTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['media:uses']);
         self::assertSame(0, $exitCode, $stdout);
         self::assertSame(1, self::decode($stdout)['seq']);
-        $second = $this->import('flyer.pdf');
+        $second = $this->import('film.mp4');
         $this->publish(self::FIRST, [
             ['page' => self::BACKSTUBE, 'field' => self::HERO_BILD, 'lang' => 'de', 'before' => self::OLD_IMAGE, 'after' => $first],
             ['page' => self::KURS, 'field' => 'anmeldung', 'lang' => 'de', 'before' => 'mailto:kurse@example.org', 'after' => $second],

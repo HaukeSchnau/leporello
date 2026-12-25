@@ -1,7 +1,7 @@
-import { access, readdir } from "node:fs/promises"
+import { access, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // The media library in the panel. The fixture's photo "Ein Laib Brot" is the Brotbackkurs's image
 // and the Titelbild of "Über die Backstube"; its "Preisliste" PDF is on no Page. A file opens like a
@@ -41,6 +41,7 @@ const openFile = async (page: Page, name: string) => {
 
 const openPage = async (page: Page, title: string) => {
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   await expect(formular(page)).toBeVisible()
 }
@@ -258,7 +259,7 @@ test("a PDF uploaded to the library has its text read, and one that can't be rea
   const fixtures = join(import.meta.dirname, "../../tests/fixtures")
   await logIn(page, site)
   await openLibrary(page)
-  await library(page).getByLabel("Datei hochladen").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: textPdf("Roggenmischbrot 4,80 EUR") })
+  await library(page).getByLabel("Dateien hochladen").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: textPdf("Roggenmischbrot 4,80 EUR") })
   await expect(fileView(page).getByRole("heading", { name: "Preise 2027" })).toBeVisible()
   const [id] = await uploaded(site)
   const pdf = (await record(site, id ?? "")).file.name
@@ -266,7 +267,9 @@ test("a PDF uploaded to the library has its text read, and one that can't be rea
 
   // The parser can't read this one: the file is in the library all the same, and the panel says what that means.
   await openLibrary(page)
-  await library(page).getByLabel("Datei hochladen").setInputFiles(join(fixtures, "media/flyer.pdf"))
+  // With one byte more, since the fixture's library has the flyer as it is.
+  const flyer = Buffer.concat([await readFile(join(fixtures, "media/flyer.pdf")), Buffer.from("\n")])
+  await library(page).getByLabel("Dateien hochladen").setInputFiles({ name: "flyer.pdf", mimeType: "application/pdf", buffer: flyer })
   await expect(fileView(page).getByRole("heading", { name: "flyer" })).toBeVisible()
   await expect(page.getByRole("status").filter({ hasText: "Den Text dieser PDF konnte Leporello nicht lesen." })).toBeVisible()
   expect(await uploaded(site)).toHaveLength(2)

@@ -37,6 +37,7 @@ final readonly class UrlTree
      * @param array<string, array{string, string}> $routes public URL => path in `content/` and language
      * @param list<string> $languages the source language first
      * @param Page $site the Page of the Site Fields, which has no URL
+     * @param list<string> $shown the IDs of the drafts a URL serves all the same
      */
     private function __construct(
         private array $pages,
@@ -44,10 +45,14 @@ final readonly class UrlTree
         private array $languages,
         public string $origin,
         public Page $site,
+        private array $shown,
     ) {}
 
-    /** @param ?array<int|string, Page> $pages by path in `content/`, in place of the Pages there now: a preview's */
-    public static function of(SiteFiles $site, ?array $pages = null): self
+    /**
+     * @param ?array<int|string, Page> $pages by path in `content/`, in place of the Pages there now: a preview's
+     * @param list<string> $shown the IDs of the Pages a URL serves though they are drafts: those a previewed Change set touches
+     */
+    public static function of(SiteFiles $site, ?array $pages = null, array $shown = []): self
     {
         $schema = $site->schema();
         $languages = [$schema->sourceLanguage(), ...$schema->translationLanguages()];
@@ -63,15 +68,15 @@ final readonly class UrlTree
 
         $withUrls = [];
         $routes = [];
-        foreach (Pages::inOrder($pages) as $tree => $page) {
+        foreach (Pages::inOrder($pages, $schema) as $tree => $page) {
             $withUrls[$tree] = [$page, $urls[$tree]];
-            foreach ($page->status === 'draft' ? [] : $urls[$tree] as $lang => $url) {
+            foreach ($page->status === 'draft' && !in_array($page->id, $shown, true) ? [] : $urls[$tree] as $lang => $url) {
                 // Of two Pages with one URL, the first in order wins. Publish refuses a second one, and `check` reports it.
                 $routes[$url] ??= [(string) $tree, $lang];
             }
         }
 
-        return new self($withUrls, $routes, $languages, $site->config()->origin(), $siteFields);
+        return new self($withUrls, $routes, $languages, $site->config()->origin(), $siteFields, $shown);
     }
 
     /** The status of a new Page at $tree in `content/`: public and in menus, but for the one that answers paths without a Page. */
@@ -140,7 +145,7 @@ final readonly class UrlTree
     public function href(string $id, string $lang): ?string
     {
         foreach ($this->pages as [$page, $urls]) {
-            if ($page->id === $id && $page->status !== 'draft') {
+            if ($page->id === $id && ($page->status !== 'draft' || in_array($id, $this->shown, true))) {
                 return $urls[$lang] ?? $urls[$this->languages[0]];
             }
         }

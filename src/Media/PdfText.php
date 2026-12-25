@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Media;
 
+use Leporello\TestHooks;
 use Smalot\PdfParser\Config;
 use Smalot\PdfParser\Parser;
 
@@ -47,6 +48,7 @@ final class PdfText
         if ($text === null) {
             return false;
         }
+        TestHooks::crashPoint('pdfRead');
         $library->store($id, [self::name($version['name']) => $text]);
 
         return true;

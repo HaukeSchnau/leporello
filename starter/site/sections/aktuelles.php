@@ -1,7 +1,6 @@
 <?php /** @var \Site\AktuellesSection $section */ /** @var \Leporello\Render\Listing $pages */ /** @var \Leporello\Render\Dates $dates */ ?>
 <?php
 $neuigkeiten = array_filter($pages->of(\Site\NeuigkeitPage::class), static fn ($neuigkeit): bool => !$dates->dayHasPassed($neuigkeit->bis));
-usort($neuigkeiten, static fn ($a, $b): int => $b->datum->raw() <=> $a->datum->raw());
 $neuigkeiten = $section->anzahl > 0 ? array_slice($neuigkeiten, 0, (int) $section->anzahl) : $neuigkeiten;
 ?>
 <div class="aktuelles-inner">

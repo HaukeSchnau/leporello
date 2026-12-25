@@ -511,4 +511,10 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
   },
 })
 
+/** Opens a folder in the list of Pages, where its Pages lie folded away. The browser keeps it open. */
+export const unfold = async (page: Page, folder = "Termine") => {
+  const toggle = page.getByRole("navigation", { name: "Seiten" }).getByRole("button", { name: `in „${folder}“` })
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
+}
+
 export { expect } from "@playwright/test"

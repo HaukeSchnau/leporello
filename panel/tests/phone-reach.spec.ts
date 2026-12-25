@@ -194,6 +194,7 @@ test.describe("on a phone", () => {
 test("on a wide screen Publish keeps the page in place too, and the list of Pages is as it was", async ({ page, site }) => {
   await logIn(page, site)
   await expect(page.getByText("Wähl links eine Seite aus, die du bearbeiten möchtest.")).toBeVisible()
+  await seiten(page).getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ }).click()
   await expect(seiten(page).getByText(/^\W*\d+ nicht übersetzt$/)).toHaveCount(8)
   await seiten(page).getByRole("link", { name: "Backstube Möwe" }).click()
   await expect(canvas(page).locator("h1").first()).toBeVisible()

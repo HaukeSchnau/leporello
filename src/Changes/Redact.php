@@ -328,8 +328,8 @@ final readonly class Redact
         }
         FieldPath::parse($field);
         $parts = explode('/', $field);
-        if ($field === Page::SORT) {
-            throw new ContentError("$field is not a Field: redact rewrites the old values of one Field, not a Page's place.");
+        if (in_array($field, Page::OWN, true)) {
+            throw new ContentError("$field is not a Field: redact rewrites the old values of one Field, not a Page's place or who sees it.");
         }
         if (count($parts) !== 1 && (count($parts) !== 3 || str_starts_with($parts[2], '$'))) {
             throw new ContentError("$field is not a Field: redact rewrites the old values of one Field, not a Page's Sections or their order, Variant or Tone.");

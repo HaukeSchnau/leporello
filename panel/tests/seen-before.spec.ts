@@ -1,5 +1,5 @@
 import type { Browser, BrowserContext, Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Two people on one Page: Anna's tab shows what was live when she opened it, and Jonas publishes in the
 // meantime. Whatever she then edits, moves or deletes, she sees his version beside hers before either
@@ -24,6 +24,7 @@ const rail = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const openPage = async (page: Page, title: string) => {
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await rail(page).getByRole("link", { name: title }).click()
   await expect(card(page)).toBeVisible()
 }

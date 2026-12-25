@@ -77,7 +77,7 @@ final class Proposal
 
     private readonly string $source;
 
-    public function __construct(private readonly Site $schema, private readonly Pages $pages, private readonly int $format)
+    public function __construct(private readonly Site $schema, private readonly Pages $pages, private readonly int $format, private readonly \DateTimeImmutable $now)
     {
         $this->source = $schema->sourceLanguage();
     }
@@ -88,7 +88,7 @@ final class Proposal
      */
     public static function ofChangeSet(Site $schema, Pages $pages, ChangeSet $set): self
     {
-        $proposal = new self($schema, $pages, $set->format);
+        $proposal = new self($schema, $pages, $set->format, new \DateTimeImmutable());
         $proposal->changes = $set->changes;
         $created = [];
         foreach ($set->changes as $change) {
@@ -127,6 +127,9 @@ final class Proposal
                 '$path' => 'Adresse der neuen Seite',
                 default => $change->field,
             }, null];
+        }
+        if ($change->field === Page::STATUS) {
+            return ['Sichtbarkeit', null];
         }
         $sections = $template->field($segments[0]);
         if (count($segments) === 2 && $segments[1] === '$order') {
@@ -418,7 +421,11 @@ final class Proposal
         if ($problem !== null) {
             $this->problem("changes[$i].path", $problem);
         }
-        $fields = $template === null ? null : $this->fields($i, $op->fields ?? null, $template->toDump()['fields'], $template->field(...));
+        $given = $op->fields ?? null;
+        if ($template !== null && ($given === null || $given === [] || $given instanceof \stdClass)) {
+            $given = (object) ((array) $given + $template->defaults($this->now));
+        }
+        $fields = $template === null ? null : $this->fields($i, $given, $template->toDump()['fields'], $template->field(...));
         if ($template === null || $problem !== null || $fields === null || !is_string($path)) {
             return;
         }

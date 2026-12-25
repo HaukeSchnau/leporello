@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // A link leads to one Section of a Page: on the open Page by the number and name the outline shows, on
 // another Page as a place on it. The published link lands there. The link Field and the rich text's
@@ -16,6 +16,7 @@ const open = async (page: Page, site: Site, title: string) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   await expect(card(page)).toBeVisible()
 }

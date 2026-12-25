@@ -204,12 +204,55 @@ final readonly class Library
     public function add(string $id, string $path, array $upload, string $name): array
     {
         [$version, $files] = ImagePipeline::files($path, $upload, $name);
+        $this->keep($id, $path, $version, $files);
+
+        return $version;
+    }
+
+    /**
+     * Stores what ImagePipeline::files() made of the temp file $path, or moves it there when it made nothing.
+     *
+     * @param Version $version
+     * @param array<string, string> $files the bytes by name
+     */
+    public function keep(string $id, string $path, array $version, array $files): void
+    {
         $this->store($id, $files);
         if ($files === []) {
             $this->files->move($path, $this->path($id, $version));
         }
+    }
 
-        return $version;
+    /** The file whose current version has the name $name, and so the same bytes, or null when there is none. */
+    public function named(string $name): ?MediaFile
+    {
+        foreach (glob("$this->folder/md_*/$name") ?: [] as $path) {
+            $file = $this->get(basename(dirname($path)));
+            if ($file !== null && $file->file()['name'] === $name) {
+                return $file;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return list<string> the ID of every folder that holds no record and changed last before $time, sorted */
+    public function withoutRecord(int $time): array
+    {
+        $ids = array_map(basename(...), glob("$this->folder/md_*", GLOB_ONLYDIR) ?: []);
+
+        return array_values(array_filter($ids, fn (string $id): bool => Ids::isMedia($id) && !is_file($this->record($id)) && filemtime("$this->folder/$id") < $time));
+    }
+
+    /** Deletes the bytes stored for a file that never went live. */
+    public function discard(string $id): void
+    {
+        if ($this->holds($id)) {
+            throw new \LogicException("$id is in the library, so its bytes stay.");
+        }
+        if (is_dir("$this->folder/$id")) {
+            $this->files->removeFolder("$this->folder/$id");
+        }
     }
 
     /**

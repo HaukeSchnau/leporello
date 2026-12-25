@@ -73,7 +73,7 @@ for (const width of [1440, 390]) {
     test("they are translated like a Page's texts, without an address", async ({ page, site }) => {
       await logIn(page, site)
       await rail(page).getByRole("link", { name: "Auf allen Seiten" }).click()
-      await page.getByRole("button", { name: "Englisch" }).click()
+      await page.getByRole("group", { name: "Sprache der Seite" }).getByRole("button", { name: "Englisch" }).click()
 
       const address = form(page).getByRole("textbox", { name: "Adresse (Englisch)", exact: true })
       await expect(address).toHaveValue("Hafenstraße 12\n25980 Sylt\nGermany")

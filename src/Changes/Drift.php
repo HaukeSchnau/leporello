@@ -215,6 +215,11 @@ final readonly class Drift
 
             return $page;
         }
+        if ($path->field === Page::STATUS) {
+            $page->status = $after;
+
+            return $page;
+        }
         $page->fields = $page->fields instanceof \stdClass ? clone $page->fields : new \stdClass();
         $page->fields->{$path->field} = $path->write($page->fields->{$path->field} ?? null, $after);
 

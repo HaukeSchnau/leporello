@@ -53,6 +53,8 @@ export function Seite(props: {
   const card = useRef<HTMLDivElement>(null)
   // The frame's document once it is parsed. A click must select before images finish loading.
   const [document, setDocument] = useState<Document | null>(null)
+  // Whether the frame has the height of a page. Until then the column keeps the room it has while loading.
+  const [fitted, setFitted] = useState(false)
   const [anchor, setAnchor] = useState<number | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   // The render the canvas took over last, with the Embeds it shows in the edited text. Marks and measures are set again after each.
@@ -66,6 +68,7 @@ export function Seite(props: {
   const held = useRef<{ readonly element: Element; readonly top: number } | null>(null)
   // Counts the clicks on the page, so one on what is selected already brings its card into view again too.
   const [clicks, setClicks] = useState(0)
+  const afterPress = useAfterPress()
   const topOf = (element: Element) => element.getBoundingClientRect().top + (frame.current?.getBoundingClientRect().top ?? 0)
 
   // A frame fires no event when its document is parsed, so the panel looks each frame until it is.
@@ -138,9 +141,12 @@ export function Seite(props: {
   useEffect(() => {
     const element = frame.current
     if (element === null || document === null) return
-    const fit = () => {
-      element.style.height = `${document.documentElement.scrollHeight}px`
-    }
+    // A longer page gives the card beside it another place, and a shorter one moves what the window shows.
+    const fit = () =>
+      afterPress(() => {
+        element.style.height = `${document.documentElement.scrollHeight}px`
+        setFitted(true)
+      })
     fit()
     const observer = new ResizeObserver(fit)
     observer.observe(document.documentElement)
@@ -202,9 +208,8 @@ export function Seite(props: {
       document.removeEventListener("click", onClick, { capture: true })
       document.removeEventListener("keydown", controller.onHistoryKey, { capture: true })
     }
-  }, [document, controller, registry, lang])
+  }, [document, controller, registry, lang, afterPress])
 
-  const afterPress = useAfterPress()
   useAboveKeyboard(frame, session !== null, afterPress)
 
   // The record is read again and takes no edits meanwhile.
@@ -325,7 +330,7 @@ export function Seite(props: {
   const editable = session === null || open.kind !== "editing" ? undefined : Editor.fieldOf(open, session.path)
 
   return (
-    <div className="seite" data-loading={document === null ? "" : undefined}>
+    <div className="seite" data-loading={fitted ? undefined : ""}>
       <div ref={header}>{props.header}</div>
       <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox={Canvas.sandbox()} />
       {document !== null && <SectionControls document={document} frame={frame} controller={controller} />}

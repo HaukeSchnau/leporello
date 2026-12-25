@@ -119,7 +119,7 @@ final readonly class Renderer
         // A Page that a list shows gets no tags: its Fields belong to that Page, not to the one being edited.
         $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null): Values
             => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags, $forms, $siteFields ?? $tree->site, $siteTags);
-        $pages = new Listing(array_map(strval(...), array_keys($templates)), $tree->pages(), $lang, $tree->origin, $page->id, $values);
+        $pages = new Listing($schema, $tree->pages(), $lang, $tree->origin, $page->id, $values);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);

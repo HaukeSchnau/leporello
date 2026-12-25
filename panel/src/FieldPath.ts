@@ -54,11 +54,11 @@ export const read = (value: unknown, path: string): unknown => {
   return fields === undefined ? null : read(fields[field(step.rest)], step.rest)
 }
 
-/** Whether the value of `path`'s Field holds every Section and list item `path` goes through. */
+/** Whether the value of `path`'s Field holds every Section, list item and Embed `path` goes through. */
 export const has = (value: unknown, path: string): boolean => {
   const step = descend(path)
   if (step === undefined) return true
-  const item = items(value).find((candidate) => candidate.id === step.id)
+  const item = isDoc(value) ? embeds(value).find((node) => node.attrs.id === step.id)?.attrs : items(value).find((candidate) => candidate.id === step.id)
   return item !== undefined && has(item.fields[field(step.rest)], step.rest)
 }
 

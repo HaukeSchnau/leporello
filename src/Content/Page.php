@@ -14,6 +14,15 @@ final readonly class Page
     /** The field of a Change set's change that sets a Page's place among its siblings. */
     public const string SORT = '$sort';
 
+    /** The field of a Change set's change that sets who sees the Page, one of STATUSES. */
+    public const string STATUS = '$status';
+
+    /** What a Change set sets on the Page itself, which reads and writes like a Field (field(), withField()). */
+    public const array OWN = [self::SORT, self::STATUS];
+
+    /** Public and in menus and lists, public only, and not public. */
+    public const array STATUSES = ['listed', 'unlisted', 'draft'];
+
     /** The ID of the one Page without an address, which holds the Site Fields. It is the same on every Site, so it can be edited before its file exists. */
     public const string SITE = 'pg_0000000000000000000000S1TE';
 
@@ -85,10 +94,14 @@ final readonly class Page
         return substr(hash('sha256', $this->toJson()), 0, 12);
     }
 
-    /** A Field's value, or the Page's place at SORT, which a Change set reads and writes like a Field. */
+    /** A Field's value, or what OWN names. */
     public function field(string $name): mixed
     {
-        return $name === self::SORT ? $this->sort : $this->fields->{$name} ?? null;
+        return match ($name) {
+            self::SORT => $this->sort,
+            self::STATUS => $this->status,
+            default => $this->fields->{$name} ?? null,
+        };
     }
 
     /** A Field's value in $lang: its Translation's value, or the source value when it has none. Null is the source language. */
@@ -110,13 +123,16 @@ final readonly class Page
         return $fields;
     }
 
-    /** @throws ContentError when $value is no place, at SORT */
+    /** @throws ContentError when $value is no place, at SORT, or no status, at STATUS */
     public function withField(string $name, mixed $value): self
     {
         if ($name === self::SORT) {
             $sort = $value === null || self::isSort($value) ? $value : throw new ContentError('must be a whole number from 1, or null');
 
             return new self($this->format, $this->id, $this->template, $this->status, $sort, $this->fields, $this->translations);
+        }
+        if ($name === self::STATUS) {
+            return new self($this->format, $this->id, $this->template, self::status($value), $this->sort, $this->fields, $this->translations);
         }
         $fields = clone $this->fields;
         $fields->{$name} = $value;
@@ -178,6 +194,12 @@ final readonly class Page
         }
 
         return Json::encode($page);
+    }
+
+    /** @throws ContentError when $value is none of STATUSES */
+    public static function status(mixed $value): string
+    {
+        return is_string($value) && in_array($value, self::STATUSES, true) ? $value : throw new ContentError('must be one of ' . implode(', ', self::STATUSES));
     }
 
     /** @phpstan-assert-if-true int<1, max> $value */

@@ -316,7 +316,7 @@ final class SoundAndFilmTest extends TestCase
         $name = $this->version($sound)['name'];
         $html = $this->read('public/termine/brotbackkurs/index.html');
         self::assertStringContainsString("<audio controls src=\"/media/$sound/$name\" data-type=\"audio/mpeg\"></audio> gespraech, MP3, 24 KB", $html);
-        self::assertStringContainsString('flyer, PDF', $html);
+        self::assertStringContainsString('Preisliste, PDF', $html, 'The library had the flyer under this title.');
         self::assertFileEquals("$this->site/media/$sound/$name", "$this->site/public/media/$sound/$name", 'The Export carries the sound file.');
         self::assertStringContainsString("AddType audio/mpeg .mp3\nAddType audio/mp4 .m4a\nAddType audio/wav .wav\nAddType video/mp4 .mp4\n", $this->read('public/.htaccess'));
 

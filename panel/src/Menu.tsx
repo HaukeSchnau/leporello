@@ -7,7 +7,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react"
  * Opens a popover beside the button before it, below or above, wherever the window has more room, and
  * keeps it inside the window while the page scrolls. What does not fit scrolls in it.
  */
-const useFitsWindow = (ref: { readonly current: HTMLElement | null }) => {
+export const useFitsWindow = (ref: { readonly current: HTMLElement | null }) => {
   useLayoutEffect(() => {
     const popover = ref.current
     const button = popover?.parentElement?.querySelector<HTMLElement>("[aria-expanded]")

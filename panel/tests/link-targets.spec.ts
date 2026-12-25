@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Link Fields show where they lead in a person's words, never an ID: a Page and a file by name, an
 // email address, a phone number or a website. The rich text's dialog shares the picker
@@ -21,6 +21,7 @@ const status = (page: Page) => page.getByRole("status").filter({ has: page.locat
 
 const openKurs = async (page: Page, site: Site) => {
   await logIn(page, site)
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
   await expect(anmeldung(page)).toBeVisible()
 }

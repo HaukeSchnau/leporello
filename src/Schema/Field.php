@@ -22,6 +22,7 @@ abstract class Field
     private ?string $help = null;
     private bool $required = false;
     private bool $searched = true;
+    private string|int|float|bool|null $default = null;
     /** @var list<string> what a builder call got wrong, reported by `check` rather than thrown */
     private array $mistakes = [];
 
@@ -57,12 +58,27 @@ abstract class Field
         return $this;
     }
 
-    /** @return array<string, mixed> the dump entry: name, type, label, help, required, translatable, search, then the type's rules */
+    /** What the Field of a new Page starts with. A date Field takes `today` too. */
+    public function default(string|int|float|bool $value): static
+    {
+        $this->default = $value;
+
+        return $this;
+    }
+
+    /** The value a new Page made at $now, on the Site's clock, starts with; null for an empty one. */
+    public function start(\DateTimeImmutable $now): string|int|float|bool|null
+    {
+        return $this->default;
+    }
+
+    /** @return array<string, mixed> the dump entry: name, type, label, help, required, default, translatable, search, then the type's rules */
     final public function toDump(): array
     {
         return ['name' => $this->name, 'type' => $this->type(), 'label' => $this->label]
             + ($this->help === null ? [] : ['help' => $this->help])
             + ($this->required ? ['required' => true] : [])
+            + ($this->default === null ? [] : ['default' => $this->default])
             + ($this->isTranslatable() ? ['translatable' => true] : [])
             + ($this->searched ? [] : ['search' => false])
             + $this->rules();
@@ -94,8 +110,17 @@ abstract class Field
     {
         return [
             ...array_map(static fn (string $message) => ['path' => $path, 'message' => $message], $this->mistakes),
+            ...array_map(static fn (array $problem) => ['path' => $path, 'message' => "its default {$problem['message']}"], $this->problemsOfDefault($path, $site)),
             ...$this->ruleProblems($path, $site),
         ];
+    }
+
+    /** @return list<Problem> */
+    private function problemsOfDefault(string $path, Site $site): array
+    {
+        $start = $this->start(new \DateTimeImmutable());
+
+        return $start === null ? [] : $this->problemsAt($path, $start, $site);
     }
 
     abstract protected function type(): string;

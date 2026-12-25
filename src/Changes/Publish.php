@@ -316,9 +316,10 @@ final readonly class Publish
             (new AtomicFiles(dirname($this->content) . '/storage/tmp'))->deleteOldTemps();
             (new Snapshots($this->content))->deleteOldReplaced();
             $this->recover();
+            $from = $this->log->head();
             $result = $work();
             $wakeUp = $this->cache?->refresh();
-            $this->search?->refresh($this->log->head());
+            $this->search?->refresh($this->log->head(), $from);
 
             return [$result, $wakeUp];
         };
@@ -352,7 +353,48 @@ final readonly class Publish
             ...$this->valueProblems(array_values($sound), $schema),
             ...($mediaProblems === [] ? [...$this->media->valueProblems($mediaChanges), ...$this->altRequired($changes, fn (): array => Uses::merged($this->uses->now()))] : []),
             ...$this->missingMedia($changes),
+            ...$this->placeProblems($pageChanges),
         ];
+    }
+
+    /**
+     * Each Page the changes create or move to a folder where its Template lets none lie (Template::under()), and
+     * each they create from a Template the Site has a Page of already (Template::once()).
+     *
+     * @param list<FieldChange> $changes
+     * @return list<Problem>
+     */
+    private function placeProblems(array $changes): array
+    {
+        $created = [];
+        foreach ($changes as $change) {
+            if ($change->field === '$page' && $change->after !== null) {
+                $created[$change->page] = Page::fromDecoded($change->after, "$change->page \$page")->template;
+            }
+        }
+        $problems = [];
+        foreach ($changes as $change) {
+            if ($change->field !== '$path' || !is_string($change->after)) {
+                continue;
+            }
+            $live = $this->pages->pathOf($change->page);
+            $name = $created[$change->page] ?? ($live === null ? null : $this->pages->get($change->page)->template);
+            $template = $name === null ? null : $this->schema->template($name);
+            $folders = $template?->folders(array_values($this->pages->paths())) ?? [];
+            $folder = dirname($change->after);
+            if ($folders !== [] && !in_array($folder, $folders, true) && ($live === null || dirname($live) !== $folder)) {
+                $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => "is no place for the Template $name, whose Pages lie right under " . implode(' or ', $folders), 'code' => 'wrongPlace'];
+            }
+            if ($live !== null || $template?->isOnce() !== true) {
+                continue;
+            }
+            $there = array_filter(array_keys($this->pages->paths()), fn (string $id): bool => $this->pages->get($id)->template === $name);
+            if (count($there) + count(array_keys($created, $name, true)) > 1) {
+                $problems[] = ['page' => $change->page, 'field' => '$page', 'message' => "is a second Page of the Template $name, of which a Site has one at most", 'code' => 'once'];
+            }
+        }
+
+        return $problems;
     }
 
     /**
@@ -488,6 +530,8 @@ final readonly class Publish
             ...$this->altRequired($changeSet->changes, $uses),
             ...$this->stillUsed($changeSet->changes, $uses),
             ...$this->clashesAfter($changeSet->changes),
+            // A revert puts a Page back where it was, whatever the Schema says by now.
+            ...($changeSet->reverts() === null ? $this->placeProblems($changeSet->changes) : []),
         ];
         if ($problems !== []) {
             return ['result' => 'invalid', 'id' => $id, 'problems' => $problems];
@@ -598,6 +642,10 @@ final readonly class Publish
                 if ($unreachable !== null) {
                     $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable, 'code' => 'reservedPath'];
                 }
+                continue;
+            }
+            if ($change->field === Page::STATUS && $this->pages->pathOf($change->page) === 'home') {
+                $problems[] = ['page' => $change->page, 'field' => Page::STATUS, 'message' => 'does not apply to the home Page, which visitors always see', 'code' => 'homeStatus'];
                 continue;
             }
             if ($change->field === '$page' && $change->after === null) {
@@ -900,7 +948,7 @@ final readonly class Publish
      */
     private static function pathProblems(string $field, Template $template): array
     {
-        if ($field === Page::SORT) {
+        if (in_array($field, Page::OWN, true)) {
             return [];
         }
         try {
@@ -934,8 +982,8 @@ final readonly class Publish
             [$after, $cannot] = self::applied($before, $fieldChanges, $translationChanges);
             array_push($problems, ...$cannot);
             $template = $this->schema->template($before->template) ?? throw new \LogicException('problems() checks the Template.');
-            // applied() already refused a `sort` that is no place, and the Schema knows nothing of it.
-            foreach (array_diff(array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)), [Page::SORT]) as $field) {
+            // applied() already refused a `sort` that is no place and a status there is none of, and the Schema knows nothing of them.
+            foreach (array_diff(array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)), Page::OWN) as $field) {
                 $had = $template->problems($field, $before->field($field), $this->schema);
                 foreach ($template->problems($field, $after->field($field), $schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
