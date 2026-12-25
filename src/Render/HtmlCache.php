@@ -36,10 +36,11 @@ use Leporello\TestHooks;
  *   - a Page's place among its siblings orders the menu and lists, those its child Pages are in too
  *   - a Page at the top of the URL tree is in the menu on every Page
  *   - the Site Fields, whose Page sits at the top too, may show on every Page
- *   - a media file's URL changes with its version, and any Page may show it or its Fields
  * - `cache/.lists` maps each cached path to what it shows of other Pages (Listing::shown()): the Templates
- *   whose Pages it lists, and single Pages such as its parent, its children or a link's target. refresh()
- *   deletes the paths that show a touched Page or list its Template, and leaves the rest.
+ *   whose Pages it lists, and single Pages such as its parent, its children or a link's target. Beside them
+ *   are the media files its render read (Links::read()), for their URL, which changes with the version, or
+ *   for their Fields. refresh() deletes the paths that show a touched Page or file or list its Template, and
+ *   leaves the rest.
  * - `cache/.release` names the release that rendered it. A Deploy brings new templates and a new
  *   layout, so the first PHP request on another release clears the whole cache.
  *
@@ -127,10 +128,12 @@ final readonly class HtmlCache
             foreach ($this->log->since($rendered) as [, , $changes]) {
                 foreach ($changes as $change) {
                     $touched[$change->page] = true;
+                    if (Ids::isMedia($change->page)) {
+                        continue;
+                    }
                     $clearAll = $clearAll
                         || in_array($change->field, ['$path', '$page', UrlTree::SLUG, ...Page::OWN], true)
                         || ($change->translates($source) && ($change->before === null || $change->after === null))
-                        || Ids::isMedia($change->page)
                         || !str_contains($pages->pathOf($change->page) ?? '/', '/');
                 }
             }
@@ -233,9 +236,10 @@ final readonly class HtmlCache
     }
 
     /**
-     * The cached paths of these Pages, and those that show one of them or list a Template one of them has.
+     * The cached paths of these Pages, and those that show one of them or of these media files, or list a
+     * Template one of the Pages has.
      *
-     * @param list<string> $ids Page IDs
+     * @param list<string> $ids Page and media IDs
      * @return list<string>
      */
     private function showing(Pages $pages, array $ids): array
@@ -244,6 +248,10 @@ final readonly class HtmlCache
         $own = [];
         $seen = [];
         foreach ($ids as $id) {
+            if (Ids::isMedia($id)) {
+                $seen[] = $id;
+                continue;
+            }
             $path = $pages->pathOf($id);
             if ($path !== null) {
                 array_push($own, ...array_values($tree->urls($path)));
@@ -356,7 +364,7 @@ final readonly class HtmlCache
         return $boundaries;
     }
 
-    /** @return array<string, list<string>> what each cached path shows of other Pages; a path no longer cached may still be here */
+    /** @return array<string, list<string>> what each cached path shows of other Pages and of the media library; a path no longer cached may still be here */
     private function lists(): array
     {
         $decoded = json_decode((string) @file_get_contents("$this->folder/.lists"), true);

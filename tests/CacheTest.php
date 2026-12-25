@@ -382,7 +382,7 @@ final class CacheTest extends TestCase
         self::assertStringContainsString('<a href="/kontakt/">So finden Sie uns</a>', $this->get('/termine/')['body']);
     }
 
-    public function testAMediaChangeTakesEveryPageOutOfTheCacheAndOldUrlsStillRedirect(): void
+    public function testAMediaChangeTakesThePagesThatShowItOutOfTheCacheAndOldUrlsStillRedirect(): void
     {
         $image = $this->showTheCourseImage();
         [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
@@ -400,7 +400,9 @@ final class CacheTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         self::assertSame('', $stderr, 'Re-rendering after a media change fails on nothing.');
 
-        self::assertSame([], glob("$this->site/cache/{,*/,*/*/}index.html", GLOB_BRACE), 'A media change clears the whole cache.');
+        foreach ($paths as $path) {
+            self::assertSame($path !== '/termine/brotbackkurs/', is_file("$this->site/cache{$path}index.html"), "Only the course shows the photo, not $path.");
+        }
         $course = $this->get('/termine/brotbackkurs/');
         self::assertSame('index.php', $this->lastServed());
         $record = self::decode($this->read("media/$image/media.json"));

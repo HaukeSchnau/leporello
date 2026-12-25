@@ -97,10 +97,11 @@ final readonly class Check
     }
 
     /**
-     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, and
-     * the Kit preview. Each one that throws is named with its language when that is not the source
-     * language, and with the Section's path when a Section threw, and the message starts at the
-     * Site's file and line that failed. When the parts don't load, no template can run, so that is all it says.
+     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, each
+     * Template as a new Page starts, with nothing in it but its defaults, and the Kit preview. Each one
+     * that throws is named with its language when that is not the source language, and with the Section's
+     * path when a Section threw, and the message starts at the Site's file and line that failed. When the
+     * parts don't load, no template can run, so that is all it says.
      *
      * @return list<Problem>
      */
@@ -112,16 +113,18 @@ final readonly class Check
         }
         $source = $site->schema()->sourceLanguage();
         $problems = [];
-        foreach ((new Renderer($site))->failures() as [$at, $page, $lang, $e]) {
-            $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
+        $renderer = new Renderer($site);
+        foreach ($renderer->failures() as [$at, $page, $lang, $e]) {
             $problems[] = ['file' => "content/$at/page.json", 'page' => $page->id]
                 + ($e instanceof SectionError ? ['field' => $e->field] : [])
                 + ($lang === $source ? [] : ['lang' => $lang])
-                + ['message' => self::where($thrown, $site->code) . $thrown->getMessage()];
+                + ['message' => self::reason($e, $site->code)];
+        }
+        foreach ($renderer->newPageFailures() as $template => $e) {
+            $problems[] = ['file' => "site/templates/$template.php", 'message' => 'on a new Page: ' . self::reason($e, $site->code)];
         }
         foreach ((new Kit($site))->failures() as [$type, $label, $e]) {
-            $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
-            $problems[] = ['file' => "site/sections/$type.sample.json", 'message' => "in the Kit preview as $label: " . self::where($thrown, $site->code) . $thrown->getMessage()];
+            $problems[] = ['file' => "site/sections/$type.sample.json", 'message' => "in the Kit preview as $label: " . self::reason($e, $site->code)];
         }
 
         return $problems;
@@ -190,17 +193,32 @@ final readonly class Check
         };
     }
 
-    /** `site/…/x.php:12: `, the first file and line in the Site's own code that the throw passed, or ''. */
-    private static function where(\Throwable $e, string $code): string
+    /** What a render threw, after the place in the Site's code when there is one: `site/…/x.php:12: message`. */
+    private static function reason(\Throwable $e, string $code): string
     {
+        $where = self::where($e, $code);
+
+        return ($where === null ? '' : "$where: ") . self::cause($e)->getMessage();
+    }
+
+    /** What a Section's template threw, for a SectionError around it. */
+    private static function cause(\Throwable $e): \Throwable
+    {
+        return $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
+    }
+
+    /** `site/…/x.php:12`, the first file and line in the Site's own code that what a render threw passed, or null. */
+    public static function where(\Throwable $e, string $code): ?string
+    {
+        $e = self::cause($e);
         foreach ([['file' => $e->getFile(), 'line' => $e->getLine()], ...$e->getTrace()] as $frame) {
             $file = $frame['file'] ?? '';
             if (str_starts_with($file, "$code/site/")) {
-                return substr($file, strlen($code) + 1) . ':' . ($frame['line'] ?? 0) . ': ';
+                return substr($file, strlen($code) + 1) . ':' . ($frame['line'] ?? 0);
             }
         }
 
-        return '';
+        return null;
     }
 
     /**

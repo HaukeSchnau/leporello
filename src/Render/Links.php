@@ -9,15 +9,22 @@ use Leporello\Media\Library;
 use Leporello\Media\Picture;
 use Leporello\Schema\Link;
 
-/** Turns a stored link target into the URL a visitor follows, as it is at render time. */
-final readonly class Links
+/**
+ * Turns a stored link target into the URL a visitor follows, as it is at render time. Everything a render
+ * reads from the media library goes through here, whichever Field it comes from, and is noted, so the
+ * HTML cache lets go of the Page when one of those files changes.
+ */
+final class Links
 {
+    /** @var array<string, true> */
+    private array $read = [];
+
     /** @param string $lang the language of the text that holds the links */
     public function __construct(
-        private UrlTree $tree,
-        private string $lang,
-        private Library $library,
-        private Replacements $replacements,
+        private readonly UrlTree $tree,
+        private readonly string $lang,
+        private readonly Library $library,
+        private readonly Replacements $replacements,
     ) {}
 
     /**
@@ -44,12 +51,15 @@ final readonly class Links
     /** The URL of the media file's current version, or null when no file in the library has the ID. */
     public function media(string $id): ?string
     {
+        $this->read[$id] = true;
+
         return $this->library->url($id);
     }
 
     /** The media file as a template reads it, or null when no file in the library has the ID. */
     public function file(string $id): ?File
     {
+        $this->read[$id] = true;
         $file = $this->library->get($id);
 
         return $file === null ? null : new File($file, new Url($id, '$file', $this->media($id), $this->tree->origin), $this->lang, fn (): ?string => $this->replacements->of($id));
@@ -58,6 +68,14 @@ final readonly class Links
     /** The image as a page in the text's language shows it, or null when no image in the library has the ID. */
     public function picture(string $id): ?Picture
     {
+        $this->read[$id] = true;
+
         return $this->library->picture($id, $this->lang);
+    }
+
+    /** @return list<string> the IDs of the media files the render read so far, those the library lacks too, since an undone deletion brings them back */
+    public function read(): array
+    {
+        return array_keys($this->read);
     }
 }

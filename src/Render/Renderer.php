@@ -7,6 +7,7 @@ namespace Leporello\Render;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Design\ScreenUnits;
 use Leporello\Forms\Inbox;
 use Leporello\Forms\Outcome;
 use Leporello\Media\Library;
@@ -21,6 +22,9 @@ use Leporello\TestHooks;
  */
 final readonly class Renderer
 {
+    /** The ID of the Page that newPageFailures() renders. It is never stored, so it never clashes with a real one. */
+    private const string NEW_PAGE = 'pg_00000000000000000000000000';
+
     /**
      * @param ?UrlTree $tree the Pages to render in place of the live ones, for a preview link
      * @param ?Library $library the media library to show in place of the live one, for a preview
@@ -54,7 +58,8 @@ final readonly class Renderer
      * $page as the panel previews it, whether or not it is live yet, in the source language or in
      * $translation. Each Section's `<section>` names its path in `data-section`, and each element that
      * shows a Field's value names that Field in `data-leporello-field` (FieldTags). The Site Fields show on
-     * the first Page, the home Page, whose own values get no tag then.
+     * the first Page, the home Page, whose own values get no tag then. Its styles measure the visitor's
+     * screen and not the frame (ScreenUnits).
      */
     public function preview(Page $page, ?string $translation = null): string
     {
@@ -67,7 +72,7 @@ final readonly class Renderer
             [$page] = array_values($tree->pages())[0] ?? throw new ContentError('The Site has no Page to show its Site Fields on.');
         }
 
-        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $this->dates(), $pageTags, siteFields: $siteFields, siteTags: $siteTags)->html);
+        return ScreenUnits::html($tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $this->dates(), $pageTags, siteFields: $siteFields, siteTags: $siteTags)->html));
     }
 
     /**
@@ -91,6 +96,42 @@ final readonly class Renderer
                 } catch (\Throwable $e) {
                     $failures[] = [(string) $at, $page, $lang, $e];
                 }
+            }
+        }
+
+        return $failures;
+    }
+
+    /**
+     * Renders each Template a new Page can still have as the panel previews that Page before anyone fills it
+     * in: each Field that has a default holds it, the others are empty, and no URL serves it yet.
+     *
+     * @return array<string, \Throwable> what each Template that failed threw, by its name
+     */
+    public function newPageFailures(): array
+    {
+        $tree = $this->tree();
+        $schema = $this->site->schema();
+        $dump = self::dump($schema);
+        $replacements = new Replacements($this->site);
+        $taken = array_map(static fn (array $entry): string => $entry[0]->template, $tree->pages());
+        $failures = [];
+        foreach ($schema->templateNames() as $name) {
+            $template = $schema->template($name);
+            if ($template === null || ($template->isOnce() && in_array($name, $taken, true))) {
+                continue;
+            }
+            $page = Page::fromDecoded((object) [
+                'format' => 1,
+                'id' => self::NEW_PAGE,
+                'template' => $name,
+                'status' => 'listed',
+                'fields' => (object) $template->defaults($this->site->now()),
+            ], 'a new Page');
+            try {
+                $this->page($tree, $schema, $dump, $page, $schema->sourceLanguage(), $this->dates(), replacements: $replacements);
+            } catch (\Throwable $e) {
+                $failures[$name] = $e;
             }
         }
 
@@ -141,7 +182,7 @@ final readonly class Renderer
             'search' => self::built($this->site, 'search.html'),
         ]);
 
-        return new Rendered($html, $forms->takesPosts(), $pages->shown());
+        return new Rendered($html, $forms->takesPosts(), [...$pages->shown(), ...$links->read()]);
     }
 
     /** The `<link>` to the hashed bundle that `leporello build` writes; a Site without a design build has none. */

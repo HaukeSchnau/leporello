@@ -7,7 +7,7 @@ This is a Leporello Site: Backstube Möwe, the starter every client Site begins 
 Run both from this folder after `composer install`.
 
 1. Change the Schema, a template, a stylesheet or a sample.
-2. Run `vendor/bin/leporello check`. It builds the Schema dump and the typed template classes, runs PHPStan on `site/`, validates every Page and every sample against the Schema, renders every Page and the Kit preview, and reports drift. It prints JSON and exits 1 when any list holds a problem.
+2. Run `vendor/bin/leporello check`. It builds the Schema dump and the typed template classes, runs PHPStan on `site/`, validates every Page and every sample against the Schema, renders every Page, each Template as a new Page and the Kit preview, and reports drift. It prints JSON and exits 1 when any list holds a problem.
 3. Fix every problem it lists, then run it again. Each problem names its file, and its Field path or line.
 4. Run `vendor/bin/leporello build`. It writes `build/` and fails on any design problem, each with a `fix`.
 
@@ -41,6 +41,8 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
 - **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library and loads lazily. Pass `fetchpriority: 'high'` for the one large image at the top. Style the `img`, never the `picture` around it, which has no box of its own: a width, a ratio or a grid place set on `picture` does nothing.
 - **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form.
+- **A new Page is empty.** The panel shows it as soon as it is created, when only its title and the Fields with a `->default(…)` have a value, required ones too. Ask `isEmpty()`, or `=== null` for a number, a select or a file, before you calculate with a value. `check` renders each Template this way and says "on a new Page" where one fails.
+- **`100vh` works in the panel's preview** as on a visitor's screen, and so do `svh`, `dvh` and `html { height: 100% }`. A media query on the height or the orientation doesn't: the preview's frame is as tall as its page.
 - **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
 - **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add files with `vendor/bin/leporello media:import <path>...`, which takes many files and whole folders in one run, names what it refused and gives the ID of a file the library already has: JPEG, PNG, WebP, GIF, PDF, MP3, M4A, WAV and MP4 with H.264. It removes the place a phone wrote into a photo or a film.
 

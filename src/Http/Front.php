@@ -89,7 +89,7 @@ final class Front
         }
         if (str_starts_with($path, SiteAssets::PREFIX)) {
             // Before migrating and the wake-up: the bundle belongs to the release, not to Content.
-            return SiteAssets::of($site)->answer($path);
+            return SiteAssets::of($site)->answer($path, self::server('QUERY_STRING'));
         }
         if ($path === SnapshotEndpoint::PATH) {
             // Before migrating too: a backup must work while the Content is behind the release.
