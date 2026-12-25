@@ -283,7 +283,7 @@ final readonly class PanelApi
     }
 
     /**
-     * What the panel warns about the host the Site runs on.
+     * What the panel warns about: the host the Site runs on, scheduled changes that can't go live, and a Page at the Site Fields' place.
      *
      * @return list<array<string, string>>
      */
@@ -299,7 +299,31 @@ final readonly class PanelApi
             'reason' => $set['code'],
         ], Publish::of($this->site, $schema)->overdue());
 
-        return [...($warning === null ? [] : [$warning]), ...$overdue];
+        return [...($warning === null ? [] : [$warning]), ...$overdue, ...$this->siteFieldsTaken()];
+    }
+
+    /** @return list<array<string, string>> the warning that a Page sits where the Site Fields go, which keeps them empty and out of the panel */
+    private function siteFieldsTaken(): array
+    {
+        $label = $this->site->schema()->siteFields()?->label;
+        $pages = $this->livePages();
+        if ($label === null || $pages->pathOf(Page::SITE) !== null) {
+            return [];
+        }
+        foreach ($pages->all() as $path => $page) {
+            if (str_starts_with("$path/", Template::SITE . '/')) {
+                $title = $page->field('title');
+                $name = is_string($title) ? " „{$title}“" : '';
+
+                return [[
+                    'code' => 'siteFieldsTaken',
+                    'message' => "Unter der Adresse /$path/ liegt die Seite$name. Diesen Platz braucht Leporello für „{$label}“, also für Angaben wie die Telefonnummer. Sie bleiben leer, bis du der Seite eine andere Adresse gibst.",
+                    'page' => $page->id,
+                ]];
+            }
+        }
+
+        return [];
     }
 
     /**

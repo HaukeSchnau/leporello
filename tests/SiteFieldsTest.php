@@ -101,6 +101,23 @@ final class SiteFieldsTest extends TestCase
         self::assertSame([0, []], $this->problems());
     }
 
+    public function testARollbackMakesThemADraftWithEveryValueAndTheStepUpBringsThemBack(): void
+    {
+        $this->publish(self::FIRST, [self::change('telefon', null, '04651 000000'), self::change('slogan', null, 'Brot'), ['lang' => 'en'] + self::change('slogan', null, ['value' => 'Bread', 'source' => ''])]);
+        $before = $this->read(self::SITE_FILE);
+        $kontakt = $this->read('content/kontakt/page.json');
+
+        self::assertSame(0, $this->leporello(['migrate', '1'])[0]);
+
+        // The older release knows no Page without an address, and gives a draft none.
+        self::assertSame(str_replace(['"format": 2', '"unlisted"'], ['"format": 1', '"draft"'], $before), $this->read(self::SITE_FILE));
+        self::assertSame(str_replace('"format": 2', '"format": 1', $kontakt), $this->read('content/kontakt/page.json'));
+
+        self::assertSame(0, $this->leporello(['migrate'])[0]);
+        self::assertSame([$before, $kontakt], [$this->read(self::SITE_FILE), $this->read('content/kontakt/page.json')]);
+        self::assertSame([0, []], $this->problems());
+    }
+
     /** @return iterable<string, array{list<array<string, mixed>>, string}> */
     public static function refused(): iterable
     {

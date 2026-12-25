@@ -56,6 +56,13 @@ A phone number, an address, footer links, a slogan, social profiles, a banner: w
 - Never write such a text into `site/layout.php`, where the client can't change it, and don't put it on the home Page. The client finds the Site Fields in the panel as "Auf allen Seiten", above the Pages.
 - They take every Field type but `Sections`, and they are translated like a Page's Fields. Lists such as footer links are `Items`.
 - Their values are in `content/site/page.json`, which the first edit in the panel writes. Until then every value is empty, so ask `isEmpty()` before you print what goes around one.
+- **Moving a text of a live Site out of a template:** a Deploy never touches Content, so the new Field is empty online until someone fills it. Print the old text as long as it is:
+
+  ```php
+  <?= $site->telefon->isEmpty() ? '04651 000000' : $site->telefon ?>
+  ```
+
+  Deploy that, fill in the Field in the panel under "Auf allen Seiten" and publish, then take the old text out of the template and deploy again.
 - `$page->telefon` is a Field of the Page, `$site->telefon` one of the Site.
 
 ## What a value can tell you

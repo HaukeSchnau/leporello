@@ -5,7 +5,7 @@
     "author": "system:migrate",
     "createdAt": "2026-12-25T00:00:00Z",
     "appliedAt": "2026-12-25T00:00:00Z",
-    "migration": "0002-page-order",
+    "migration": "0002-order-and-site-fields",
     "to": 2,
     "changes": [
         {
