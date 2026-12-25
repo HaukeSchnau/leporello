@@ -121,6 +121,8 @@ final class PanelPreviewTest extends TestCase
             .w-100vh { background: url(bild-100vh.png); height: 100vh; margin-top: -2.5dvh; width: 50vw } /* 1vh */
             @media (min-width: 10px) and (min-height: 50vh) { .a::before { content: "100vh"; height: 10vmax; margin: -10vmin } }
             /* a; b */ html, body { height: 100% } html p { height: 100% }
+            @layer base { html { height: 100%; & p { height: 100% } } } .h-\[100vh\], [data-h=50vh] { height: 1vh }
+            .c { background: url("data:image/svg+xml,<g transform='rotate(45)'/>") } .d { height: 2vh }
             CSS . $picture);
 
         $preview = $this->api('GET', 'pages/' . self::BACKSTUBE . '/preview')['body'];
@@ -137,6 +139,8 @@ final class PanelPreviewTest extends TestCase
             .w-100vh { background: url(bild-100vh.png); height: calc(var(--leporello-vh, 1vh) * 100); margin-top: calc(var(--leporello-vh, 1vh) * -2.5); width: 50vw } /* 1vh */
             @media (min-width: 10px) and (min-height: 50vh) { .a::before { content: "100vh"; height: calc(max(1vw, var(--leporello-vh, 1vh)) * 10); margin: calc(min(1vw, var(--leporello-vh, 1vh)) * -10) } }
             /* a; b */ html, body { height: calc(var(--leporello-vh, 1vh) * 100) } html p { height: 100% }
+            @layer base { html { height: calc(var(--leporello-vh, 1vh) * 100); & p { height: 100% } } } .h-\[100vh\], [data-h=50vh] { height: calc(var(--leporello-vh, 1vh) * 1) }
+            .c { background: url("data:image/svg+xml,<g transform='rotate(45)'/>") } .d { height: calc(var(--leporello-vh, 1vh) * 2) }
             CSS . $picture, $css['body']);
         self::assertSame(file_get_contents($bundle), $this->get($link[1])['body'], 'Visitors get the bundle as it was built.');
     }

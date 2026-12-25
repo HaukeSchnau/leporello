@@ -217,6 +217,12 @@ final readonly class HtmlCache
         array_map($this->forgetPath(...), [...$this->urls($tree), ...array_keys($showing)]);
     }
 
+    /** Deletes the cached HTML that shows the media file $id. Call it before the file changes. */
+    public function forgetMedia(string $id): void
+    {
+        array_map($this->forgetPath(...), array_keys(array_filter($this->lists(), static fn (array $shown): bool => in_array($id, $shown, true))));
+    }
+
     /**
      * Deletes the cached HTML of the Page at $tree and of every Page below it, in every language. Call
      * it before the Page moves or goes, or its slug changes. In each language the Pages below it sit

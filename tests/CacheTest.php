@@ -499,6 +499,23 @@ final class CacheTest extends TestCase
         unlink($renders);
     }
 
+    public function testAKillAfterAFileChangedLeavesNoCachedPageFromBefore(): void
+    {
+        $image = $this->showTheCourseImage();
+        $alt = static fn (?string $from, string $to): array => [['page' => $image, 'field' => 'alt', 'before' => $from, 'after' => $to]];
+        [, $stdout, $trace] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D', $alt(null, 'Ein Dinkelbrot'), ['LEPORELLO_TEST_TRACE' => '1']);
+        self::assertSame(1, preg_match('/crash point (\d+) finished/', $trace, $finished), $stdout . $trace);
+        $this->get('/termine/brotbackkurs/');
+        $this->get('/termine/brotbackkurs/');
+        self::assertSame('cache/termine/brotbackkurs/index.html', $this->lastServed());
+
+        [$exitCode] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y5E', $alt('Ein Dinkelbrot', 'Ein Roggenbrot'), ['LEPORELLO_TEST_CRASH_AT' => $finished[1] ?? '']);
+
+        self::assertSame(9, $exitCode);
+        self::assertSame(200, $this->get('/termine/brotbackkurs/')['status']);
+        self::assertSame('index.php', $this->lastServed(), 'Apache no longer has the page from before.');
+    }
+
     public function testAKillWhileAPublishClearsTheCacheConvergesOnTheNextRequest(): void
     {
         $this->get('/');

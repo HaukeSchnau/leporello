@@ -547,7 +547,11 @@ final readonly class Publish
         // A hand edit leaves no log entry for refresh() to follow, so what a file's deletion depends on is read from every Page.
         $uses = fn (): array => $this->uses->rebuild()['uses'];
         $problems = [
-            ...$this->valueProblems($changeSet->changes, $schema),
+            ...array_filter(
+                $this->valueProblems($changeSet->changes, $schema),
+                // A person who takes back a language's own list gets the Translations of single items again that it replaced, as `check` names them.
+                static fn (array $problem): bool => $changeSet->reverts() === null || !str_starts_with($problem['message'], Translations::INSIDE_OWN_LIST),
+            ),
             ...$this->media->valueProblems($mediaChanges),
             ...$this->missingMedia($changeSet->changes),
             ...$this->altRequired($changeSet->changes, $uses),
@@ -1039,7 +1043,7 @@ final readonly class Publish
      * idempotent: a value equal to `after` is done, and one equal to `before` gets `after`. When a
      * recovery finds any other value, someone edited it by hand since the crash. That value stays, and
      * `check` and `adopt` find it as drift, because the log says `after`. A Page's cached HTML goes
-     * before its file changes, and a Page that moves, goes or changes a slug takes the cache below it
+     * before its file changes, that of the Pages that show a media file before the file's record does, and a Page that moves, goes or changes a slug takes the cache below it
      * along.
      *
      * @param list<FieldChange> $changes
@@ -1069,6 +1073,9 @@ final readonly class Publish
             // A Page may use the file by now, through a hand edit or because it stayed itself. Then the file stays too.
             $used = Uses::merged($this->uses->now());
             $changes = array_values(array_filter($changes, static fn (FieldChange $change): bool => !in_array($change->page, $deleted, true) || !isset($used[$change->page])));
+        }
+        foreach (array_filter($changes, MediaChanges::addresses(...)) as $change) {
+            $this->cache?->forgetMedia($change->page);
         }
         $this->media->apply($changes);
     }

@@ -96,6 +96,34 @@ final class PagedListTest extends TestCase
         self::assertSame(1, substr_count($this->get('/sitemap.xml')['body'], '/aktuelles/oberstufe/</loc>'));
     }
 
+    public function testCheckNamesAPageThatHidesANumberedPageOfTheList(): void
+    {
+        $id = $this->writePage('aktuelles/seite-2', 'seite', 'listed', ['title' => 'Zwei']);
+
+        self::assertSame([['file' => 'content/aktuelles/seite-2/page.json', 'page' => $id, 'field' => '$path', 'message' => 'its URL /aktuelles/seite-2/ hides page 2 of the list at /aktuelles/']], self::decode($this->leporello(['check'])[1])['content']);
+    }
+
+    public function testTheSitemapHasTheFiltersOfASelectWithSeveralOptionsWhereItShows(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        $before = (string) file_get_contents($schema);
+        $after = preg_replace("/(Select::make\\('stufe'(?:(?!Select::make).)*?->options\\([^)]*\\))/s", "Toggle::make('ohne', 'Ohne Stufe'), $1->multiple()->when('ohne', false)", $before, 1);
+        self::assertNotSame($before, $after);
+        file_put_contents($schema, $after);
+        foreach (glob("$this->site/content/aktuelles/*/page.json") ?: [] as $file) {
+            $page = self::decode((string) file_get_contents($file));
+            self::assertIsArray($page['fields']);
+            $isHidden = basename(dirname($file)) === 'a';
+            $page['fields'] = ['ohne' => $isHidden, 'stufe' => [$isHidden ? 'unterstufe' : 'oberstufe']] + $page['fields'];
+            file_put_contents($file, json_encode($page, JSON_THROW_ON_ERROR));
+        }
+        self::assertSame(0, $this->leporello(['build'])[0]);
+
+        $sitemap = $this->get('/sitemap.xml')['body'];
+        self::assertStringContainsString('/aktuelles/oberstufe/</loc>', $sitemap);
+        self::assertStringNotContainsString('unterstufe', $sitemap, 'The one entry that chose it hides the select.');
+    }
+
     public function testThePartsAreInEachLanguageAndGoWhereTheirPageGoes(): void
     {
         $changes = [];

@@ -152,8 +152,8 @@ final readonly class Renderer
                 for ($i = 0; $i < count($addresses); $i++) {
                     $address = $addresses[$i];
                     $url = $address->under($base);
-                    if ($i > 0 && $tree->page($url) !== null) {
-                        // A Page of its own is there.
+                    if (($i > 0 && $tree->page($url) !== null) || ($address->format !== null && !Feed::isReachable($base, $address->format))) {
+                        // A Page of its own is there, or something else that wins.
                         continue;
                     }
                     $dates = $this->dates();
@@ -257,8 +257,8 @@ final readonly class Renderer
         if ($address->format === null) {
             $html = self::include($layout, $variables + ['body' => $html, 'stylesheet' => self::stylesheet($this->site), 'search' => self::built($this->site, 'search.html')]);
         } elseif ($address->format === 'xml') {
-            // A control character pasted into a text, which HTML bears, would make the whole file unreadable.
-            $html = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $html);
+            // A control character or a noncharacter pasted into a text, which HTML bears, would make the whole file unreadable.
+            $html = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]|\xEF\xBF[\xBE\xBF]/', '', $html);
         }
         if ($address->format !== null || $address->part->path($lang) !== '') {
             // The cache knows a Page by its own URL. What else shows it goes with it this way.
@@ -469,6 +469,23 @@ final readonly class Renderer
         return "$xml</urlset>\n";
     }
 
+    /** @return list<array{string, Page, string, string}> each public Page whose Feed nobody can reach: its place in `content/`, the Page, the language and the Feed's URL */
+    public function unreachableFeeds(): array
+    {
+        $unreachable = [];
+        foreach ($this->tree()->pages() as $at => [$page, $urls]) {
+            foreach ($urls as $lang => $url) {
+                foreach (array_keys(Feed::TYPES) as $format) {
+                    if (self::hasFeed($this->site->code, $page->template, $format) && !Feed::isReachable($url, $format)) {
+                        $unreachable[] = [(string) $at, $page, $lang, Feed::at($url, $format)];
+                    }
+                }
+            }
+        }
+
+        return $unreachable;
+    }
+
     /** @return list<string> the URLs that filter the list of the Page at $url, for the options that a listed Page in its language chose */
     private function filled(UrlTree $tree, string $url): array
     {
@@ -478,7 +495,9 @@ final readonly class Renderer
         $chosen = [];
         foreach ($of === null ? [] : $tree->pages() as [$entry, $urls]) {
             if ($entry->template === $of && $entry->status === 'listed' && isset($urls[$lang])) {
-                $chosen[] = $entry->field($field);
+                $isHidden = isset($schema->template($of)?->hidden((object) $entry->fields())[$field]);
+                // A select with several options holds a list.
+                array_push($chosen, ...($isHidden ? [] : array_values((array) $entry->field($field))));
             }
         }
         $chosen = array_filter($chosen, is_string(...));
