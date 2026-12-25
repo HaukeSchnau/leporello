@@ -1,7 +1,11 @@
-import { Calder, Nix, On, Secret, Step, Task, cmd } from "@calder-ci/core";
+import { Calder, Flake, Nix, On, Secret, Step, Task, cmd } from "@calder-ci/core";
 import { flake } from "./flake.ts";
 
-const checks = Object.entries(flake.checks).map(([name, ref]) => Nix.build(ref, { name }));
+/** The suites that took 20 to 55 minutes each on srv-2, which serves other projects too. Tower takes 4 to 6. */
+const slow = new Set(["panel-browser", "phpunit-apache", "phpunit-apache-suexec", "phpunit-php83", "phpunit-php86"]);
+const checks = Object.entries(flake.checks).map(([name, ref]) =>
+  slow.has(name) ? Nix.build(Flake.attr(`checks.x86_64-linux.${name}`), { name, prefer: "tower" }) : Nix.build(ref, { name }),
+);
 const panel = Nix.build(flake.packages.panel, { name: "panel" });
 
 /**
