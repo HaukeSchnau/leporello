@@ -90,12 +90,15 @@ final class Template
     }
 
     /**
-     * @param list<string> $paths what the Site has in `content/`
+     * @param list<string> $paths the path of every Page in `content/`; a folder without a Page of its own is there as long as it holds one
      * @return list<string> the folders its Pages may lie in; empty when they may lie anywhere
      */
     public function folders(array $paths): array
     {
-        return array_values(array_intersect($this->folders, $paths));
+        return array_values(array_filter(
+            $this->folders,
+            static fn (string $folder): bool => array_filter($paths, static fn (string $path): bool => str_starts_with("$path/", "$folder/")) !== [],
+        ));
     }
 
     /** @return array<string, mixed> what a new Page holds from the start, by Field: each default */

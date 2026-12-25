@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 use Leporello\Content\Page;
+use Leporello\Content\Pages;
 use Leporello\ContentError;
+use Leporello\Schema\Site;
 
 /**
  * `$pages` in a template: the Pages of a Template, for a list such as the upcoming events. Behind
@@ -27,7 +29,6 @@ final class Listing
     private array $folders = [];
 
     /**
-     * @param list<string> $templates the names of the Schema's Templates
      * @param array<int|string, array{Page, array<string, string>}> $pages each Page and its URL in each language it exists in, by path in `content/`, in order (Pages::inOrder())
      * @param string $lang the language being rendered
      * @param string $origin what makes those URLs absolute
@@ -35,7 +36,7 @@ final class Listing
      * @param \Closure(Page, self): Values $values reads a Page's Fields as part of this render
      */
     public function __construct(
-        private readonly array $templates,
+        private readonly Site $schema,
         private readonly array $pages,
         private readonly string $lang,
         public readonly string $origin,
@@ -49,7 +50,8 @@ final class Listing
     }
 
     /**
-     * Every listed Page of a Template that exists in the language being rendered, in the order the editors
+     * Every listed Page of a Template that exists in the language being rendered: the newest first when the
+     * Template lists them by a date, whichever folder each lies in, and otherwise in the order the editors
      * gave them (Pages::inOrder()). As in the menu, drafts and unlisted Pages stay out. A template sorts and filters the list by the Pages'
      * own Fields:
      *
@@ -64,13 +66,16 @@ final class Listing
     {
         $template = $this->template($class);
         $this->listed[$template] = true;
+        $pages = array_filter($this->pages, fn (array $entry): bool => $entry[0]->template === $template && $this->isListed(...$entry));
+        $dated = $this->schema->template($template)?->dateField();
+        if ($dated !== null) {
+            uasort($pages, static fn (array $a, array $b): int => strcmp(Pages::dateKey($a[0]->field($dated)), Pages::dateKey($b[0]->field($dated))));
+        }
         $views = [];
-        foreach ($this->pages as [$page, $urls]) {
-            if ($page->template === $template && $this->isListed($page, $urls)) {
-                $view = $this->view($page);
-                if ($view instanceof $class) {
-                    $views[] = $view;
-                }
+        foreach ($pages as [$page]) {
+            $view = $this->view($page);
+            if ($view instanceof $class) {
+                $views[] = $view;
             }
         }
 
@@ -171,7 +176,7 @@ final class Listing
 
     private function template(string $class): string
     {
-        foreach ($this->templates as $name) {
+        foreach ($this->schema->templateNames() as $name) {
             if (TemplateClasses::page($name) === $class) {
                 return $name;
             }

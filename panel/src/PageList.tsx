@@ -229,13 +229,14 @@ function Siblings(props: SiblingsProps) {
   const [all, setAll] = useState(false)
   const isDated = ({ page }: PageTree.Folder) => page !== null && PageTree.isDated(page)
   const dated = folders.filter(isDated)
-  const rest = all ? [] : dated.slice(NEWEST).filter(({ path, page }) => page?.id !== props.current && !props.isOnTheWay(path))
+  // The open Page and one with a draft always show, however old.
+  const rest = all ? [] : dated.slice(NEWEST).filter((folder) => folder.page?.id !== props.current && !props.isOnTheWay(folder.path) && ![folder.page, ...pagesIn(folder)].some((page) => page?.draft !== undefined))
   const movable = folders.flatMap(({ page }) => (page !== null && PageTree.isMovable(page) ? [page] : []))
   const ids = movable.map((page) => page.id)
   const position = (id: UniqueIdentifier) => ids.indexOf(String(id)) + 1
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: onePlaceAlong(ids) }),
+    useSensor(KeyboardSensor, { coordinateGetter: onePlaceAlong(ids), scrollBehavior: "auto" }),
   )
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     const page = movable.find((candidate) => candidate.id === active.id)

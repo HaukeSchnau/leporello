@@ -129,7 +129,7 @@ $termine = array_filter($pages->of(\Site\TerminPage::class), static fn ($termin)
 usort($termine, static fn ($a, $b): int => $a->start->raw() <=> $b->start->raw());
 ```
 
-- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them. Drafts and unlisted Pages stay out. Filter in the template, and sort there only when a list needs another order.
+- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them, and with `newestFirst()` by that date across all folders. Drafts and unlisted Pages stay out. Filter in the template, and sort there only when a list needs another order.
 - Each entry is that Page, typed as in its own template, and `$termin->url()` links to it.
 - A date Field prints in the Page's language. `raw()` is the stored value, for `<time datetime>` and for sorting.
 - Leporello renders the list again when one of the Pages changes and when a date it compared passes. You don't clear any cache.

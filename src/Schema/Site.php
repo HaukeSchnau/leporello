@@ -159,6 +159,12 @@ final class Site
         return $this->library;
     }
 
+    /** @return list<string> */
+    public function templateNames(): array
+    {
+        return array_column($this->templates, 'name');
+    }
+
     /** The Template a Page names, that of the Site Fields included. */
     public function template(string $name): ?Template
     {

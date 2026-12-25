@@ -73,6 +73,25 @@ final class PreviewLinkTest extends TestCase
         self::assertStringContainsString('<a href="/kontakt/">Kontakt</a>', $this->get('/')['body']);
     }
 
+    public function testAPageThatIsNotPublicShowsInThePreviewOfItsOwnDraftAlone(): void
+    {
+        foreach ([self::KONTAKT => ['$status', 'listed', 'draft', '/kontakt/'], self::KURS => ['title', 'Brotbackkurs', 'Brotbackkurs am Hafen', self::KURS_URL]] as $page => [$field, $before, $after, $url]) {
+            $file = "$this->site/content{$url}page.json";
+            $page === self::KURS && file_put_contents($file, str_replace('"status": "listed"', '"status": "draft"', (string) file_get_contents($file)));
+            $saved = $this->api('PUT', "pages/$page/change-set", ['rev' => 0, 'changes' => [['field' => $field, 'before' => $before, 'after' => $after]]]);
+            self::assertSame(200, $saved['status'], $saved['body']);
+
+            $landing = $this->get(self::pathOf($this->createLink($page)['url']));
+            self::assertSame($url, $landing['headers']['location']);
+            $shown = $this->get($url, ['Cookie' => self::previewCookie($landing)]);
+            self::assertSame(200, $shown['status'], $shown['body']);
+            self::assertStringContainsString(self::BANNER, $shown['body']);
+        }
+        self::assertSame(404, $this->get(self::KURS_URL)['status'], 'Visitors get none.');
+        $kontakt = $this->get(self::pathOf($this->createLink(self::KONTAKT)['url']));
+        self::assertSame(404, $this->get(self::KURS_URL, ['Cookie' => self::previewCookie($kontakt)])['status'], 'Nor does the preview of another Page.');
+    }
+
     public function testAListOfPagesShowsTheDraftInThePreviewOnly(): void
     {
         file_put_contents($this->release() . '/site/templates/seite.php', '<?php foreach ($pages->of(\Site\TerminPage::class) as $termin): ?><li><?= $termin->title ?></li><?php endforeach ?>');

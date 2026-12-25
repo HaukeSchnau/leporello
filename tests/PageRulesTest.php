@@ -85,6 +85,17 @@ final class PageRulesTest extends TestCase
         self::assertSame(['alt', 'neu', 'fest', 'leer'], $this->listed('/aktuelles/'));
     }
 
+    public function testAListOfNewsGoesByItsDateAcrossFolders(): void
+    {
+        $this->news('alt', 1, '2026-12-24');
+        $this->news('neu', 2, '2027-02-20');
+        $this->page('termine/fest', 'pg_01JFQ9NE000000000000000003', 'neuigkeit', ['title' => 'fest', 'datum' => '2027-02-27', 'oben' => null]);
+        $this->page('termine/markt', 'pg_01JFQ9NE000000000000000004', 'neuigkeit', ['title' => 'markt', 'datum' => '2027-01-10', 'oben' => null]);
+
+        self::assertSame(['fest', 'neu', 'markt', 'alt'], $this->listed('/aktuelles/'));
+        self::assertSame(['neu', 'alt'], $this->folder('aktuelles'), 'A folder still holds its own.');
+    }
+
     public function testNobodyGivesADatedPageAPlace(): void
     {
         $this->news('fest', 1, '2027-02-10');
@@ -128,6 +139,17 @@ final class PageRulesTest extends TestCase
         // A client who moves the folder is not left without a place for news.
         $this->publish(self::AKTUELLES, ['$path' => 'news']);
         self::assertSame(201, $this->create('neuigkeit', 'news/markt', ['title' => 'Markt'])['status']);
+    }
+
+    public function testAFolderWithoutAPageOfItsOwnIsAPlaceToo(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        file_put_contents($schema, str_replace("->under('aktuelles')", "->under('aktuelles', 'presse')", (string) file_get_contents($schema)));
+        $this->page('presse/anfang', 'pg_01JFQ9ANFANG00000000000000', 'neuigkeit', ['title' => 'Anfang', 'datum' => '2027-01-01', 'oben' => null]);
+        self::assertSame(201, $this->create('neuigkeit', 'presse/markt', ['title' => 'Markt'])['status']);
+
+        rename("$this->site/content/aktuelles", "$this->site/content/news");
+        self::assertSame([422, '$path', 'Seiten mit dieser Vorlage liegen woanders. Wähl bitte eine andere Stelle.'], $this->refusal($this->create('neuigkeit', 'markt', ['title' => 'Markt'])), 'With that folder alone the rule holds.');
     }
 
     public function testATemplateASiteHasOnceTakesNoSecondPage(): void

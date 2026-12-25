@@ -64,6 +64,8 @@ for (const width of [1440, 390]) {
       await handle(page, "Kontakt").focus()
       await page.keyboard.press("Space")
       await announced(page, "„Kontakt“ ist jetzt an Stelle 4.")
+      // dnd-kit hears no key in the first milliseconds after the lift.
+      await page.waitForTimeout(100)
       await page.keyboard.press("Escape")
       await announced(page, "Verschieben abgebrochen. „Kontakt“ bleibt, wo sie war.")
       await expect(titles(page)).toHaveText(after)

@@ -6,6 +6,7 @@ namespace Leporello\Search;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
+use Leporello\Content\Page;
 use Leporello\Media\Library;
 use Leporello\Media\Upload;
 use Leporello\Render\UrlTree;
@@ -25,8 +26,9 @@ use Leporello\TestHooks;
  * into the temp folder and renamed into place, then the manifest switches to it in one `rename`.
  * A crash before that leaves the old manifest serving the old version, and the next lock holder
  * sees the index behind the head and builds it again. The version before the current one stays
- * until the next switch, for visitors whose page loaded the old manifest. A redaction deletes it at
- * once (dropPrevious()).
+ * until the next switch, for visitors whose page loaded the old manifest. It is public, so it goes at
+ * once when it could tell what is gone: after a redaction (dropPrevious()), and when a Page went offline
+ * or was deleted (previous()).
  *
  * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept
  * out of the menus and out of search. A PDF, a sound file or a film is searched in a language while a
@@ -59,7 +61,16 @@ final readonly class SearchIndex
     {
         $dump = self::dump($this->site);
         $schema = self::hash($dump, $this->site);
-        $stale = array_filter(self::languages($dump), fn (string $lang) => !$this->isCurrent($lang, $seq, $schema));
+        $stale = [];
+        foreach (self::languages($dump) as $lang) {
+            $manifest = $this->isCurrent($lang, $seq, $schema) ? self::manifestIn("$this->folder/$lang") : null;
+            if ($manifest === null) {
+                $stale[] = $lang;
+            } else {
+                // A run that died right after its switch left the versions it was about to delete.
+                $this->removeAllBut("$this->folder/$lang", [$manifest['version'], $manifest['previous']]);
+            }
+        }
         if ($stale === []) {
             return;
         }
@@ -171,12 +182,12 @@ final readonly class SearchIndex
         $dump = self::dump($site);
         $schema = self::hash($dump, $site);
         $indexes = self::indexes($site, $dump);
-        $seq = (new ChangeLog("$site->content/.changes/log", new AtomicFiles("$site->content/.changes/tmp")))->head();
+        $seq = self::log($site)->head();
         $files = [];
         $copies = [];
         foreach ($indexes as $lang => $index) {
             $last = "$public/" . self::FOLDER . "/$lang";
-            $previous = $public === null ? null : self::previous(self::manifestIn($last), $index->version, $last);
+            $previous = $public === null ? null : self::previous($site, self::manifestIn($last), $index->version, $last);
             $prefix = '/' . self::FOLDER . "/$lang";
             $files["$prefix/manifest.json"] = $index->manifest($seq, $schema, $previous);
             foreach ($index->files as $path => $bytes) {
@@ -207,7 +218,7 @@ final readonly class SearchIndex
     {
         $dir = "$this->folder/$lang";
         self::ensureFolder($dir);
-        $previous = self::previous(self::manifestIn($dir), $index->version, $dir);
+        $previous = self::previous($this->site, self::manifestIn($dir), $index->version, $dir);
         if (!is_dir("$dir/$index->version")) {
             $temp = "$this->tmp/" . bin2hex(random_bytes(8)) . '.tmp';
             self::ensureFolder($temp);
@@ -242,19 +253,39 @@ final readonly class SearchIndex
 
     /**
      * The version a switch to $version keeps: the one $old names, or the one $old kept when it names
-     * $version already, if it is still there.
+     * $version already, if it is still there. None once a Page went offline or was deleted since $old,
+     * whose title and words it may hold.
      *
      * @param array{version: string, previous: ?string, seq: int, schema: string}|null $old the manifest in $dir
      */
-    private static function previous(?array $old, string $version, string $dir): ?string
+    private static function previous(SiteFiles $site, ?array $old, string $version, string $dir): ?string
     {
         $previous = match (true) {
-            $old === null => null,
+            $old === null || self::hidSince($site, $old['seq']) => null,
             $old['version'] === $version => $old['previous'],
             default => $old['version'],
         };
 
         return $previous !== null && is_dir("$dir/$previous") ? $previous : null;
+    }
+
+    /** Whether a Page went offline or was deleted after $seq. */
+    private static function hidSince(SiteFiles $site, int $seq): bool
+    {
+        foreach (self::log($site)->since($seq) as [, , $changes]) {
+            foreach ($changes as $change) {
+                if (($change->field === Page::STATUS && $change->after === 'draft') || ($change->field === '$page' && $change->after === null)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static function log(SiteFiles $site): ChangeLog
+    {
+        return new ChangeLog("$site->content/.changes/log", new AtomicFiles("$site->content/.changes/tmp"));
     }
 
     /** @return array{version: string, previous: ?string, seq: int, schema: string}|null the manifest of the language folder $dir */

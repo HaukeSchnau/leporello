@@ -94,7 +94,6 @@ final readonly class Kit
         $live = UrlTree::of($this->site);
         $links = new Links($live, $lang, Library::of($this->site), new Replacements($this->site));
         $headings = new HeadingIds();
-        $templates = array_map(strval(...), array_keys(is_array($dump['templates'] ?? null) ? $dump['templates'] : []));
         TemplateClasses::load($this->site->code);
 
         $kit = [];
@@ -110,7 +109,7 @@ final readonly class Kit
             foreach ($sample->pages ?? [] as $i => $below) {
                 $tree["kit/$i"] = [$below, [$lang => '#']];
             }
-            $pages = new Listing($templates, $tree, $lang, '', $page->id, $values);
+            $pages = new Listing($schema, $tree, $lang, '', $page->id, $values);
             $variants = is_array($entry['variants'] ?? null) ? $entry['variants'] : [];
             $accepts = array_filter(is_array($entry['tones'] ?? null) ? $entry['tones'] : [], is_string(...));
             foreach ($variants as $variant => $variantLabel) {

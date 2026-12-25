@@ -117,6 +117,32 @@ for (const width of [1440, 390]) {
       if (width === 1440) await expect(news).toHaveCount(21)
     })
 
+    test("an old piece of news with a draft shows, and the others stay folded", async ({ page, site }) => {
+      await logIn(page, site)
+      await search(page).fill("meldung 150")
+      await search(page).press("Enter")
+      await card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)" }).fill("Meldung aus dem Archiv")
+      await expect(page.getByText("Gespeichert")).toBeVisible()
+      await page.getByRole("link", { name: "Leporello" }).click()
+      await page.reload()
+      await unfold(page, "Aktuelles")
+      await expect(links(page).filter({ hasText: /^Meldung 150/ })).toContainText("Entwurf von heute")
+      await expect(rail(page).getByRole("button", { name: "181 ältere zeigen" })).toBeVisible()
+    })
+
+    test("quick arrow keys each move a Page one place in a list that scrolls", async ({ page, site }) => {
+      await logIn(page, site)
+      await folder(page, "publikationen").click()
+      const handle = rail(page).getByRole("button", { name: "Heft 25 verschieben", exact: true })
+      await handle.focus()
+      await page.keyboard.press("Space")
+      await expect(page.getByText("„Heft 25“ ist jetzt an Stelle 25.", { exact: true })).toBeAttached()
+      await page.waitForTimeout(100)
+      for (let press = 0; press < 5; press++) await page.keyboard.press("ArrowUp", { delay: 20 })
+      await expect(page.getByText("„Heft 25“ ist jetzt an Stelle 20.", { exact: true })).toBeAttached()
+      await page.keyboard.press("Escape")
+    })
+
     test("by keyboard alone a person opens folders, finds a Page and moves one", async ({ page, site }) => {
       await logIn(page, site)
       await search(page).focus()

@@ -171,9 +171,8 @@ final class Pages
                 if ($page === null || $dated === null) {
                     $key .= sprintf('%019d', $page->sort ?? PHP_INT_MAX);
                 } else {
-                    $date = $page->field($dated);
-                    // `:` follows every digit, and with its digits turned round a later date comes first.
-                    $key .= ':' . (is_string($date) ? strtr($date, '0123456789', '9876543210') : '~');
+                    // `:` follows every digit.
+                    $key .= ':' . self::dateKey($page->field($dated));
                 }
                 $key .= "\0" . self::nameKey($segment) . "\0";
             }
@@ -182,6 +181,12 @@ final class Pages
         uksort($pages, static fn (int|string $a, int|string $b): int => strcmp($keys[$a], $keys[$b]));
 
         return $pages;
+    }
+
+    /** What puts dates the newest first when compared byte by byte, and an empty one last: the date with its digits turned round. */
+    public static function dateKey(mixed $date): string
+    {
+        return is_string($date) ? strtr($date, '0123456789', '9876543210') : '~';
     }
 
     /**
