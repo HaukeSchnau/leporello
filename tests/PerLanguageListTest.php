@@ -124,6 +124,22 @@ final class PerLanguageListTest extends TestCase
         $this->assertCheck([], []);
     }
 
+    public function testTakingBackTheFirstOwnListBringsTheOldTranslationsBack(): void
+    {
+        $this->editSchema(self::OWN, self::SHARED);
+        $item = self::LIST . '/' . self::MO_FR . '/tage';
+        $old = self::translation('Weekdays', 'Mo–Fr');
+        $this->publish(self::FIRST, [[$item, 'en', null, $old]]);
+        $this->editSchema(self::SHARED, self::OWN);
+        $own = self::translation($this->english(), $this->german());
+        $this->publish(self::SECOND, [[self::LIST, 'en', null, $own], [$item, 'en', $old, null]]);
+        self::assertSame(['Saturdays', 'Mon–Fri'], $this->shown('/en/backstube/'));
+
+        $this->publish(self::THIRD, [[self::LIST, 'en', $own, null], [$item, 'en', null, $old]], ['reverts' => self::SECOND]);
+
+        self::assertSame(['Weekdays', 'So'], $this->shown('/en/backstube/'));
+    }
+
     /** As a hand edit or an import may leave them. */
     public function testATranslationOfASingleItemCountsForNothingBesideTheOwnList(): void
     {

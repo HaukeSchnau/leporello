@@ -20,8 +20,8 @@ final readonly class ScreenUnits
     /** A hundredth of the screen's height. Until the panel has named it, the frame's. */
     private const string UNIT = 'var(--leporello-vh, 1vh)';
 
-    /** What holds no length: strings, comments, `url()` and the conditions of at-rules. */
-    private const string SKIPPED = '"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|/\*.*?\*/|\burl\([^)]*\)|@(?:media|container|supports)\b[^{;]*';
+    /** What holds no length: strings, comments, `url()`, the conditions of at-rules, and in selectors escaped names and attributes. */
+    private const string SKIPPED = '"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|/\*.*?\*/|\burl\(\s*(?:"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|[^)]*+)\s*\)|\\\\[^\s{}]*+|\[[^\]{};]*\]|@(?:media|container|supports)\b[^{;]*';
 
     /** A stylesheet, or the declarations of a `style` attribute. */
     public static function css(string $css): string
@@ -37,7 +37,8 @@ final readonly class ScreenUnits
 
         // `html { height: 100% }` starts a chain of percentages that ends in a Section as tall as the screen.
         return self::replace(
-            '~(?<![^{};])([^{};]++)\{[^{}]*+~',
+            // Up to its end or the last declaration before a nested rule. After `@media … {` comes a rule, so that is none.
+            '~(?<![^{};])([^{};]++)\{(?:[^{}]*+(?=\}|\z)|[^{}]*;)~',
             static fn (array $rule): string => preg_match('~(?:^|,|\*/)\s*(?:html|:root)(?![\w-])[^\s,>+\~]*\s*(?:,|\z)~i', $rule[1]) !== 1 ? $rule[0] : self::replace(
                 '~(?<![\w-])((?:min-|max-)?(?:height|block-size)\s*:\s*)(\d+(?:\.\d+)?|\.\d+)%~i',
                 static fn (array $height): string => "$height[1]calc(" . self::UNIT . " * $height[2])",

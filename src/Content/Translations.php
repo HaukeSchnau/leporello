@@ -39,6 +39,9 @@ final class Translations
 {
     private const string NOT_A_PATH = 'is not a Translation path: it names a Field, and inside sections and lists a Section or list item by its se_ or it_ ID';
 
+    /** How insideOwnList() starts. */
+    public const string INSIDE_OWN_LIST = 'has no Translation of its own:';
+
     /** Why a Translation gets no source: its source text is empty. */
     public const string NOTHING = 'translates nothing: the text in the source language is empty';
 
@@ -295,7 +298,7 @@ final class Translations
     /** Why nothing inside the list $name has a Translation: the list is one itself. */
     public static function insideOwnList(string $name): string
     {
-        return "has no Translation of its own: each language has its own list $name, translated as a whole";
+        return self::INSIDE_OWN_LIST . " each language has its own list $name, translated as a whole";
     }
 
     /** Whether a Translation is `{value}` alone, which says it is made from the source value it is saved with. */

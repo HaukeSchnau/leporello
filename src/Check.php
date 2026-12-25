@@ -11,6 +11,7 @@ use Leporello\Content\Translations;
 use Leporello\Media\Library;
 use Leporello\Media\Uses;
 use Leporello\Render\Kit;
+use Leporello\Render\ListPart;
 use Leporello\Render\OldAddresses;
 use Leporello\Render\Parts;
 use Leporello\Render\Renderer;
@@ -64,7 +65,7 @@ final readonly class Check
 
     /**
      * Each public Page whose URL is where another Page's list would show the entries of one option: the
-     * Page wins, so nobody could reach that filter.
+     * Page wins, so nobody could reach that filter. The same goes for a numbered page of the list.
      *
      * @return list<Problem>
      */
@@ -81,6 +82,15 @@ final readonly class Check
         $problems = [];
         foreach ($urls as $path => $byLang) {
             $page = $pages[$path] ?? null;
+            foreach ($page !== null && $this->schema->template($page->template)?->pageSize() !== null ? $byLang : [] as $lang => $url) {
+                foreach ($at as $candidate => [$by, $its]) {
+                    if (preg_match('~\A' . preg_quote($url . ListPart::word($lang), '~') . '-([2-9]|[1-9][0-9]+)/\z~', (string) $candidate, $number) === 1) {
+                        $problems[] = ['file' => "content/$by/page.json", 'page' => (string) $state->id((string) $by)]
+                            + ($its === $this->schema->sourceLanguage() ? ['field' => '$path'] : ['field' => UrlTree::SLUG, 'lang' => $its])
+                            + ['message' => "its URL $candidate hides page $number[1] of the list at $url"];
+                    }
+                }
+            }
             foreach ($page === null ? [] : $this->schema->template($page->template)?->filters($this->schema) ?? [] as $option) {
                 foreach ($byLang as $lang => $url) {
                     [$by, $its] = $at["$url$option/"] ?? [null, $lang];
@@ -159,6 +169,11 @@ final readonly class Check
                 + ($e instanceof SectionError ? ['field' => $e->field] : [])
                 + ($lang === $source ? [] : ['lang' => $lang])
                 + ['message' => self::reason($e, $site->code)];
+        }
+        foreach ($renderer->unreachableFeeds() as [$at, $page, $lang, $url]) {
+            $problems[] = ['file' => "content/$at/page.json", 'page' => $page->id]
+                + ($lang === $source ? ['field' => '$path'] : ['field' => UrlTree::SLUG, 'lang' => $lang])
+                + ['message' => "its Feed would be at $url, which is " . ($url === '/sitemap.xml' ? 'the sitemap' : "the home Page's") . ', so nobody can reach it; give the Page another address'];
         }
         foreach ($renderer->newPageFailures() as $template => $e) {
             $problems[] = ['file' => "site/templates/$template.php", 'message' => 'on a new Page: ' . self::reason($e, $site->code)];

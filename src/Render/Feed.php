@@ -35,6 +35,14 @@ final class Feed
         return isset(self::TYPES[$format]) && self::at($url, $format) === $path ? [$url, $format] : null;
     }
 
+    /** Whether a request for the Feed in $format of the Page at $url gets it: `/index.ics` is the home Page's, and `/sitemap.xml` the Site's own. */
+    public static function isReachable(string $url, string $format): bool
+    {
+        $at = self::at($url, $format);
+
+        return $at !== '/sitemap.xml' && self::split($at) === [$url, $format];
+    }
+
     /** @return array{'Content-Type'?: string} the header that says what the answer at $path is; empty for HTML, which needs none */
     public static function headers(string $path): array
     {

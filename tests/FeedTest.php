@@ -175,11 +175,31 @@ final class FeedTest extends TestCase
         self::assertStringContainsString("\r\nDTSTART;VALUE=DATE:20270327\r\nDTEND;VALUE=DATE:20270329\r\n", $calendar, 'Also over the night the clocks change.');
     }
 
+    public function testAFeedThatSomethingElseCoversIsNamedAndNotExported(): void
+    {
+        file_put_contents($this->release() . '/site/templates/seite.xml.php', '<page><?= $page->title ?></page>');
+        foreach (['index' => 'Verzeichnis', 'sitemap' => 'Karte'] as $slug => $title) {
+            $this->writePage($slug, 'seite', 'listed', ['title' => $title]);
+        }
+
+        $render = self::decode($this->leporello(['check'])[1])['render'];
+        self::assertIsArray($render);
+        self::assertSame([
+            "its Feed would be at /index.ics, which is the home Page's, so nobody can reach it; give the Page another address",
+            "its Feed would be at /index.xml, which is the home Page's, so nobody can reach it; give the Page another address",
+            'its Feed would be at /sitemap.xml, which is the sitemap, so nobody can reach it; give the Page another address',
+        ], array_column($render, 'message'));
+        self::assertStringNotContainsString('Verzeichnis', $this->get('/index.xml')['body']);
+        self::assertSame(0, $this->leporello(['export'])[0]);
+        self::assertStringNotContainsString('Verzeichnis', $this->read('public/index.xml'));
+        self::assertStringContainsString('<urlset', $this->read('public/sitemap.xml'));
+    }
+
     /** RSS 2.0's required elements, in XML that a strict parser takes. */
     public function testTheRssFeedIsWellFormedWhateverTheTextsHold(): void
     {
         $title = "Käse & <b>Brot</b> 'gut'";
-        $this->publish([[$this->pageId('aktuelles/g'), 'title', null, 'G', "$title\x0B"]]);
+        $this->publish([[$this->pageId('aktuelles/g'), 'title', null, 'G', "$title\x0B\u{FFFE}\u{FFFF}"]]);
         $rss = $this->get('/aktuelles.xml');
 
         $document = new \DOMDocument();

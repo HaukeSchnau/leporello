@@ -67,6 +67,19 @@ final class StampTranslationsTest extends TestCase
     }
 
     /** `adopt` records what the log knows about, so a stamped hand edit is one Change set. */
+    public function testALanguageTheSiteDoesNotHaveGetsNoSource(): void
+    {
+        $page = self::decode($this->read(self::FILE));
+        $page['translations'] = ['fr' => ['title' => ['value' => 'La boulangerie']], 'de' => ['title' => ['value' => 'Die Backstube']]];
+        file_put_contents("$this->site/" . self::FILE, json_encode($page, JSON_THROW_ON_ERROR));
+
+        [$exitCode, $stdout] = $this->leporello(['translations:stamp']);
+
+        $answer = self::decode($stdout);
+        self::assertIsArray($answer['left']);
+        self::assertSame([1, [], ['the Site does not translate into fr', 'the Site does not translate into de']], [$exitCode, $answer['stamped'], array_column($answer['left'], 'message')]);
+    }
+
     public function testAdoptRecordsAStampedHandEdit(): void
     {
         @mkdir("$this->site/content/.changes/pending");
