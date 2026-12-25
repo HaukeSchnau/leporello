@@ -113,7 +113,7 @@ final class SectionRenderTest extends TestCase
             [self::PAGE, '$slug', 'en', null, self::translation('bakery', 'backstube')],
             [self::IMAGE, 'alt', 'en', null, self::translation('A loaf of bread', 'Ein Laib Brot')],
         ]);
-        $picture = static fn (string $alt): string => '<picture style="display:contents"><img src="' . self::MASTER . "\" width=\"12\" height=\"8\" alt=\"$alt\" loading=\"lazy\"></picture>";
+        $picture = static fn (string $alt): string => '<picture data-leporello-bild><img src="' . self::MASTER . "\" width=\"12\" height=\"8\" alt=\"$alt\" loading=\"lazy\"></picture>";
 
         self::assertStringContainsString($picture('Ein Laib Brot'), $this->get('/backstube/')['body']);
         self::assertStringContainsString($picture('A loaf of bread'), $this->get('/en/bakery/')['body']);
