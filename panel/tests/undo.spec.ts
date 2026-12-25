@@ -348,18 +348,15 @@ test("edits made after the session ran out come back after the next login", asyn
   await titel(page).blur()
   await saved(page)
 
-  // Eight days on, past the session's 7: on the server and in the browser.
+  // The session runs out on the server, which says so. The browser's clock plays no part.
   const sessions = join(site.root, "storage/sessions")
   for (const file of await readdir(sessions)) {
     const record = JSON.parse(await readFile(join(sessions, file), "utf8"))
     await writeFile(join(sessions, file), JSON.stringify({ ...record, expiresAt: Math.floor(Date.now() / 1000) - 60 }))
   }
-  await page.clock.setFixedTime(Date.now() + 8 * 86_400_000)
   await raum(page).fill("Hafenspeicher")
   await expect(page.getByText("Deine Sitzung ist abgelaufen.")).toBeVisible()
 
-  // The new session runs out 7 days from the server's now, which is the browser's now again.
-  await page.clock.setFixedTime(Date.now())
   await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
@@ -399,7 +396,6 @@ test("a save that hears only after the next login that the session ran out neith
     await later
     await route.fulfill({ response })
   })
-  await page.clock.setFixedTime(Date.now() + 8 * 86_400_000)
   const sent = page.waitForRequest((request) => request.method() === "PUT")
   await raum(page).fill("Hafenspeicher")
   await sent
@@ -407,7 +403,6 @@ test("a save that hears only after the next login that the session ran out neith
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await expect(page.getByText("Deine Sitzung ist abgelaufen.")).toBeVisible()
 
-  await page.clock.setFixedTime(Date.now())
   await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()

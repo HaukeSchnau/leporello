@@ -122,7 +122,7 @@ const failed = (failure: TooLarge | WrongKind | Downscale.Unreadable | Refusal):
   }
 }
 
-export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; readonly csrf: string; readonly account: string; readonly onUnauthorized: () => void }) => {
+export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; readonly csrf: string; readonly account: string; readonly onUnauthorized: (failure: Api.Unauthorized) => void }) => {
   const { registry, csrf } = options
   /** What sends each file that is not settled, or failed and may be sent again. */
   const jobs = new Map<number, (signal: AbortSignal) => Promise<State>>()
@@ -213,7 +213,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
         const exit = await Effect.runPromiseExit(Effect.result(prepared(file, kinds).pipe(Effect.flatMap((ready) => transmit(ready, onProgress)))), { signal })
         if (Exit.isFailure(exit)) return failed(new Api.Offline({ cause: exit.cause }))
         if (Result.isSuccess(exit.value)) return done(exit.value.success, index, id)
-        if (exit.value.failure._tag === "Api.Unauthorized") options.onUnauthorized()
+        if (exit.value.failure._tag === "Api.Unauthorized") options.onUnauthorized(exit.value.failure)
         return failed(exit.value.failure)
       })
       return { id, name: file.name, place, list, state: { kind: "waiting" } }

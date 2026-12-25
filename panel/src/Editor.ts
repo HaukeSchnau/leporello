@@ -71,6 +71,15 @@ export interface Editing {
   readonly translations: Api.TranslationStates
   /** The open media file as the library shows it, or null for a Page. */
   readonly media: Api.MediaDetail | null
+  /** Unsaved edits the browser keeps that were made on another state of the set than the server's: the person decides on each. */
+  readonly offered: ReadonlyArray<Copy>
+}
+
+/** Edits the server does not hold, as the browser keeps them. `key` is where, and the set is the one they were made on. */
+export interface Copy extends Draft.Unsaved {
+  readonly key: string
+  readonly changeSet: string | null
+  readonly rev: number
 }
 
 export type Open =
@@ -426,6 +435,9 @@ export const pageChangeAtom = Atom.make((get): "create" | "delete" | null => {
   return open === undefined ? null : open.created ? "create" : Draft.deletes(open.draft) ? "delete" : null
 })
 
+/** Records the person left whose last edits the server did not take. The browser keeps those until the record opens again. */
+export const leftAtom = Atom.make<ReadonlyArray<{ readonly page: string; readonly title: string }>>([]).pipe(Atom.keepAlive)
+
 /** A Page the editor deleted with their last Publish, which "Rückgängig" brings back. */
 export const goneAtom = Atom.make<{ readonly page: string; readonly id: string } | null>(null).pipe(Atom.keepAlive)
 
@@ -462,8 +474,8 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
 const MOVED_AGAIN = "Online hat sich inzwischen noch einmal etwas geändert. Schau dir die neue Fassung an und entscheide noch einmal."
 
 const Values = Schema.Record(Schema.String, Schema.Unknown)
-const isUnsaved = Schema.is(Schema.Struct({ before: Values, values: Values }))
-// A panel from before an update kept the values alone.
+const isUnsaved = Schema.is(Schema.Struct({ before: Values, saved: Schema.optionalKey(Values), values: Values, changeSet: Schema.optionalKey(Schema.NullOr(Schema.String)), rev: Schema.optionalKey(Schema.Number) }))
+// A panel from before an update kept the values alone, or did not say on which set they were made.
 const isValues = Schema.is(Values)
 
 /** Why nothing goes online while the server lacks part of the draft. */
@@ -477,14 +489,12 @@ const RECHECK_MS = 30_000
  * Opens Pages, autosaves the open one, publishes it and takes a Publish back ("Rückgängig"). At most
  * one autosave is in flight; edits made meanwhile go out right after it, on top of the set it returned.
  * What the server doesn't hold yet is kept in the browser too, so an expired session or a lost save
- * loses nothing: opening the Page again brings it back.
+ * loses nothing: opening the Page again brings it back, or offers it when another tab saved since.
  */
 export const make = (options: {
   readonly registry: AtomRegistry.AtomRegistry
   readonly csrf: string
   readonly account: string
-  /** When the session runs out. */
-  readonly expiresAt: string | undefined
   readonly dump: Dump.Shape
   readonly onUnauthorized: () => void
   readonly onPublished: () => void
@@ -496,7 +506,9 @@ export const make = (options: {
   let timer: ReturnType<typeof setTimeout> | undefined
   let running: Promise<string | null> | undefined
   let again = false
-  let inFlight: Draft.Request | undefined
+  // The autosave sent last, while the tab has not heard whether the server took it: on its way, or its
+  // answer got lost. The next one names it, so the server takes that one on top of it either way.
+  let unheard: { readonly page: string; readonly request: Draft.Request } | undefined
   // Saves are numbered as they are sent. An answer older than one already applied, or one a save
   // sent as the tab hid overtook, changes nothing.
   let sent = 0
@@ -520,33 +532,48 @@ export const make = (options: {
 
   const current = () => editing(registry.get(openAtom))
 
-  // Local storage can be missing or full; the server copy is the one that counts.
+  // Local storage can be missing or full; the server copy is the one that counts. Every tab keeps its
+  // edits under keys of its own, so none overwrites or drops what another keeps.
   const backups = `leporello.unsaved.${options.account}.`
-  const backupKey = (page: string) => backups + page
-  const readBackup = (page: string): Draft.Unsaved => {
+  const ownKeys = new Map<string, string>()
+  const ownKey = (page: string) => {
+    const key = ownKeys.get(page) ?? `${backups}${page}.${FieldPath.ulid()}`
+    ownKeys.set(page, key)
+    return key
+  }
+  const readCopy = (key: string): ReadonlyArray<Copy> => {
     try {
-      const stored = localStorage.getItem(backupKey(page))
-      const value: unknown = stored === null ? null : JSON.parse(stored)
-      return isUnsaved(value) ? value : { before: {}, values: isValues(value) ? value : {} }
+      const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
+      const unsaved = isUnsaved(value) ? value : isValues(value) ? { before: {}, values: value } : undefined
+      return unsaved === undefined ? [] : [{ saved: {}, changeSet: null, rev: 0, ...unsaved, key }]
     } catch {
-      return { before: {}, values: {} }
+      return []
     }
   }
-  /** The record whose edits gave way to another tab's. Until it opens again, what is still on the screen must not bring them back. */
-  let gaveWay: string | undefined
+  /** What the browser keeps of a record, from every tab, oldest first. */
+  const copiesOf = (page: string): ReadonlyArray<Copy> => {
+    try {
+      return Object.keys(localStorage)
+        .filter((key) => key === backups + page || key.startsWith(`${backups}${page}.`))
+        .toSorted()
+        .flatMap(readCopy)
+    } catch {
+      return []
+    }
+  }
   const writeBackup = (open: Editing) => {
-    if (forgotten || open.page === gaveWay) return
+    if (forgotten) return
     try {
       const unsaved = Draft.unsaved(open.draft)
-      if (Object.keys(unsaved.values).length === 0) localStorage.removeItem(backupKey(open.page))
-      else localStorage.setItem(backupKey(open.page), JSON.stringify(unsaved))
+      if (Object.keys(unsaved.values).length === 0) localStorage.removeItem(ownKey(open.page))
+      else localStorage.setItem(ownKey(open.page), JSON.stringify({ ...unsaved, ...Draft.seen(open.draft) }))
     } catch {
       // Without storage, an expired session still loses what it could not save.
     }
   }
-  const dropBackup = (page: string) => {
+  const dropCopy = (key: string) => {
     try {
-      localStorage.removeItem(backupKey(page))
+      localStorage.removeItem(key)
     } catch {
       // Nothing was stored.
     }
@@ -568,11 +595,10 @@ export const make = (options: {
    * answer that says so counts: a later one may come when the person has logged in again already.
    */
   let ended = false
-  const unauthorized = () => {
+  const unauthorized = ({ ranOut }: Api.Unauthorized) => {
     if (ended) return
     ended = true
     looks++
-    const ranOut = options.expiresAt !== undefined && Date.now() >= Date.parse(options.expiresAt)
     if (!ranOut) forget()
     options.onUnauthorized()
   }
@@ -585,18 +611,27 @@ export const make = (options: {
 
   const failedToLoad = (page: string, failure: Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline) => {
     registry.set(reopeningAtom, false)
-    if (failure._tag === "Api.Unauthorized") return unauthorized()
+    if (failure._tag === "Api.Unauthorized") return unauthorized(failure)
     if (failure._tag === "Api.Refused" && failure.status === 404) lost(page)
     const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen."
     registry.set(openAtom, { kind: "failed", page, message })
   }
 
-  /** Shows the record as loaded, with what an earlier session could not save brought back. */
-  const opened = (loaded: Omit<Editing, "draft">, live: Draft, notice: string | null) => {
-    gaveWay = undefined
-    const draft = Draft.restored(live, readBackup(loaded.page))
+  /**
+   * Shows the record as loaded. Unsaved edits made on the set the server holds come back. Those made on
+   * another state of it, because another tab saved since, are offered instead: they would overwrite that.
+   */
+  const opened = (loaded: Omit<Editing, "draft" | "offered">, live: Draft, notice: string | null) => {
+    const copies = copiesOf(loaded.page)
+    const own = copies.findLast((copy) => copy.changeSet === live.changeSet && copy.rev === live.rev)
+    const draft = own === undefined ? live : Draft.restored(live, own)
     const restored = draft !== live
-    registry.set(openAtom, { ...loaded, draft })
+    const offered = copies.filter((copy) => copy !== own && Draft.differences(draft, Draft.restored(draft, copy)).length > 0)
+    // What came back is kept under a new key before the old ones go.
+    ownKeys.delete(loaded.page)
+    registry.set(openAtom, { ...loaded, draft, offered })
+    registry.update(leftAtom, (left) => left.filter(({ page }) => page !== loaded.page))
+    for (const copy of copies) if (!offered.includes(copy)) dropCopy(copy.key)
     registry.set(reopeningAtom, false)
     // A record that stayed on the screen may show other values now, so its preview renders again.
     registry.update(savesAtom, (saves) => saves + 1)
@@ -604,6 +639,17 @@ export const make = (options: {
     registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : notice)
     if (restored) schedule()
     uploads.deliver()
+  }
+
+  /** Puts offered edits into the draft, as one undo step where the live Site did not move under them, or drops them. */
+  const decide = (copy: Copy, keep: "theirs" | "mine") => {
+    registry.update(openAtom, (now) => {
+      const open = editing(now)
+      if (open === undefined || !open.offered.includes(copy)) return now
+      return { ...open, offered: open.offered.filter((other) => other !== copy), draft: keep === "mine" ? Draft.restored(open.draft, copy) : open.draft }
+    })
+    dropCopy(copy.key)
+    void flush()
   }
 
   /** A media file opens with its metadata Fields, their Translations, its version and its record as a whole. */
@@ -716,9 +762,6 @@ export const make = (options: {
   const reloadAfterStale = async (page: string) => {
     // Someone who went on to another record stays there.
     if (current()?.page !== page) return
-    // This tab's edits give way to what the other tab saved, so they must not come back.
-    gaveWay = page
-    dropBackup(page)
     return open(page, "In einem anderen Tab wurde diese Seite inzwischen gespeichert. Du siehst jetzt den neuesten Stand.")
   }
 
@@ -748,13 +791,29 @@ export const make = (options: {
     writeBackup(next)
   }
 
-  /** Sends an autosave, and remembers it is on its way. */
-  const send = async (options: Parameters<typeof Api.save>[0]) => {
-    const saving = run(Api.save(options))
-    flying.set(options.page, saving)
-    const result = await saving
-    if (flying.get(options.page) === saving) flying.delete(options.page)
+  /** Sends an autosave, on top of the one before when the tab has not heard whether the server took that. */
+  const send = async (page: string, request: Draft.Request, keepalive: boolean) => {
+    const before = unheard?.page === page ? { inFlight: unheard.request.changes } : {}
+    unheard = { page, request }
+    const result = await run(Api.save({ csrf, page, request, keepalive, ...before }))
+    const isHeard = Result.isSuccess(result) || result.failure._tag !== "Api.Offline"
+    if (isHeard && unheard?.request === request) unheard = undefined
     return result
+  }
+
+  /** Remembers that a save for the record is on its way until `saving` is done. */
+  const track = async <A>(page: string, saving: Promise<A>): Promise<A> => {
+    flying.set(page, saving)
+    const result = await saving
+    if (flying.get(page) === saving) flying.delete(page)
+    return result
+  }
+
+  /** Says that the server lacks the last edits on a record the person left, until they open it again. */
+  const tellLeft = (page: string) => {
+    const left = seen.get(page)
+    if (ended || left === undefined || current()?.page === page || Object.keys(Draft.unsaved(left.draft).values).length === 0) return
+    registry.update(leftAtom, (now) => [...now.filter((other) => other.page !== page), { page, title: titleOf(left) }])
   }
 
   /** Whether the person described the photo `value` after the autosave of `sent` left, so that a refusal of it says nothing any more. */
@@ -779,29 +838,36 @@ export const make = (options: {
       return null
     }
     say("saving")
-    inFlight = request
     const number = ++sent
-    const result = await send({ csrf, page: before.page, request })
-    inFlight = undefined
+    const result = await track(before.page, send(before.page, request, false))
     if (Result.isSuccess(result)) {
       apply(before.page, number, result.success, request)
       say("saved")
       return null
     }
+    if (result.failure._tag !== "Api.Unauthorized") {
+      // A save sent as the tab hid or the person left may have overtaken this one. Only its answer says who saved.
+      await flying.get(before.page)
+      if (current()?.page !== before.page) {
+        tellLeft(before.page)
+        return null
+      }
+    }
     switch (result.failure._tag) {
       case "Api.Stale":
-        // A save sent as the tab hid overtook this one: reload what it saved, without a word.
-        if (number < applied || current()?.page !== before.page) return null
+        if (number < applied) {
+          again = true
+          return null
+        }
         await reloadAfterStale(before.page)
         return null
       case "Api.Unauthorized":
-        unauthorized()
+        unauthorized(result.failure)
         return null
       case "Api.Invalid": {
         const refusedDelete = result.failure.problems.find((problem) => problem.field === "$page")
         if (refusedDelete !== undefined && Draft.deletes(before.draft)) {
           again = true
-          if (current()?.page !== before.page) return null
           looks++
           registry.update(openAtom, (open) => updateDraft(open, keep))
           registry.set(noticeAtom, refusedDelete.message)
@@ -837,7 +903,8 @@ export const make = (options: {
   /** Saves the draft now. The answer is why the last autosave failed, or null. */
   const flush = (): Promise<string | null> => {
     clearTimeout(timer)
-    if (publishing) return Promise.resolve(null)
+    // A save now could land behind the answer that is about to show. The edits wait in the browser and come back with it.
+    if (publishing || registry.get(reopeningAtom)) return Promise.resolve(null)
     if (running !== undefined) {
       again = true
       return running
@@ -862,20 +929,26 @@ export const make = (options: {
   }
 
   /**
-   * Sends the draft at once, as the person or the tab goes away. An autosave still in flight is named,
-   * so the server takes this save on top of it whichever arrives first.
+   * Sends the draft at once, as the person or the tab goes away, without waiting for an autosave still
+   * on its way: the server takes this one on top of that whichever arrives first.
    */
   const sendNow = (keepalive: boolean) => {
     const open = current()
     const request = open === undefined ? null : requestOf(open)
-    if (open === undefined || request === null || (inFlight !== undefined && Draft.sameChanges(inFlight.changes, request.changes))) return
+    // A tab that hides while its record is read again keeps its edits in the browser, as an autosave does.
+    if (open === undefined || request === null || (keepalive && registry.get(reopeningAtom))) return
+    const isOnItsWay = flying.has(open.page) && unheard?.page === open.page && Draft.sameChanges(unheard.request.changes, request.changes)
+    if (isOnItsWay) return
     clearTimeout(timer)
     const number = ++sent
-    void send({ csrf, page: open.page, request, keepalive, ...(inFlight === undefined ? {} : { inFlight: inFlight.changes }) }).then((result) => {
+    const saving = send(open.page, request, keepalive).then((result) => {
+      if (Result.isSuccess(result)) return apply(open.page, number, result.success, request)
+      if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
       // A tab that only hid lives on, and its next autosave builds on this one, or tries again.
-      if (Result.isSuccess(result)) apply(open.page, number, result.success, request)
-      else if (current()?.page === open.page) schedule()
+      if (current()?.page === open.page) return schedule()
+      return tellLeft(open.page)
     })
+    void track(open.page, saving)
   }
 
   /** The tab goes away: the request outlives it. */
@@ -909,7 +982,7 @@ export const make = (options: {
     // An autosave or a resolution answered since, or another record is open: this answer is the older one.
     if (Result.isSuccess(result) && (!here() || before !== applied)) return current()?.moved ?? []
     if (Result.isFailure(result)) {
-      if (result.failure._tag === "Api.Unauthorized") unauthorized()
+      if (result.failure._tag === "Api.Unauthorized") unauthorized(result.failure)
       return target.moved
     }
     const { changeSet, translations } = result.success
@@ -1002,7 +1075,7 @@ export const make = (options: {
         return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved })))
       }
       case "Api.Unauthorized":
-        return unauthorized()
+        return unauthorized(result.failure)
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
@@ -1027,10 +1100,13 @@ export const make = (options: {
     if (Result.isSuccess(result)) {
       options.onPublished()
       const notice = "Eingeplant. Deine Änderungen gehen von selbst online."
+      // What was typed since was typed on the set that is scheduled now, so it is a new draft.
+      updateLeft(target.page, Draft.scheduled)
       if (!here()) {
         registry.set(noticeAtom, notice)
         return null
       }
+      registry.update(openAtom, (now) => updateDraft(now, Draft.scheduled))
       if (!target.created) {
         await open(target.page, notice)
         return null
@@ -1050,7 +1126,7 @@ export const make = (options: {
         await recheck()
         return moved
       case "Api.Unauthorized":
-        unauthorized()
+        unauthorized(result.failure)
         return null
       case "Api.Refused":
         return result.failure.message
@@ -1097,7 +1173,7 @@ export const make = (options: {
       case "Api.Stale":
         return reloadAfterStale(target.page)
       case "Api.Unauthorized":
-        return unauthorized()
+        return unauthorized(result.failure)
       case "Api.Conflicted": {
         const moved = result.failure.changeSet?.moved ?? []
         registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, moved })))
@@ -1135,7 +1211,7 @@ export const make = (options: {
         return registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, revert: conflicted })))
       }
       case "Api.Unauthorized":
-        return unauthorized()
+        return unauthorized(result.failure)
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
@@ -1153,7 +1229,7 @@ export const make = (options: {
     const here = look()
     const result = await run(Api.revert({ csrf, page: gone.page, id: gone.id }))
     if (Result.isFailure(result)) {
-      if (result.failure._tag === "Api.Unauthorized") return unauthorized()
+      if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
       // A conflict means someone put a Page there since: the panel can't show it without a Page to open.
       return registry.set(noticeAtom, result.failure._tag === "Api.Refused" ? result.failure.message : "Rückgängig hat nicht geklappt. Versuch es gleich noch einmal.")
     }
@@ -1310,7 +1386,7 @@ export const make = (options: {
     if (target === undefined || !here() || !target.created) return
     const result = await run(Api.save({ csrf, page: target.page, request: { ...Draft.seen(target.draft), changes: [] } }))
     if (Result.isFailure(result)) {
-      if (result.failure._tag === "Api.Unauthorized") return unauthorized()
+      if (result.failure._tag === "Api.Unauthorized") return unauthorized(result.failure)
       return registry.set(noticeAtom, "Verwerfen hat nicht geklappt. Versuch es gleich noch einmal.")
     }
     gone(here(), "Die neue Seite ist verworfen.", target.page)
@@ -1342,6 +1418,7 @@ export const make = (options: {
       looks++
       uploads.stop()
       registry.set(openAtom, { kind: "none" })
+      registry.set(leftAtom, [])
     }
   }
 
@@ -1463,6 +1540,7 @@ export const make = (options: {
     revert,
     revertGone,
     cancelRevert,
+    decide,
     changeItems,
     changeSections,
     select,

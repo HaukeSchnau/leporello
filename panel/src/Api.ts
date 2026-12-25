@@ -42,7 +42,6 @@ const Session = Schema.Struct({
   account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String }),
   csrf: Schema.String,
   /** When the session runs out, unless something ends it first. */
-  expiresAt: Schema.optionalKey(Schema.String),
   /** How far the login got. Only a full session reaches anything besides finishing it. */
   stage: Schema.Literals(["full", "secondFactor", "enrol"]),
   /** At the second factor: how the account can give it. */
@@ -166,7 +165,11 @@ const Page = Schema.Struct({
 export interface Page extends Schema.Schema.Type<typeof Page> {}
 
 /** No session, or it ended: the panel shows the login. */
-export class Unauthorized extends Data.TaggedError("Api.Unauthorized")<{ readonly message: string }> {}
+export class Unauthorized extends Data.TaggedError("Api.Unauthorized")<{
+  readonly message: string
+  /** Whether the session ran out, rather than being ended or never there. */
+  readonly ranOut: boolean
+}> {}
 
 /** Another tab saved the editing Change set since this one last saw it. */
 export class Stale extends Data.TaggedError("Api.Stale")<{ readonly changeSet: ChangeSet | null }> {}
@@ -297,6 +300,7 @@ const refusalTexts: Readonly<Record<string, string>> = {
   kind: "Eine Datei ersetzt du nur durch eine Datei derselben Art, zum Beispiel ein Bild durch ein Bild oder einen Film durch einen Film.",
   alreadyReverted: "Diese Änderung ist schon rückgängig gemacht.",
 }
+const RanOutBody = Schema.Struct({ code: Schema.Literal("sessionRanOut") })
 const CodeBody = Schema.Struct({ code: Schema.String })
 const TooLargeBody = Schema.Struct({ code: Schema.Literal("imageTooLarge"), maxMp: Schema.Number })
 
@@ -312,7 +316,7 @@ const refused = (answer: Answer) =>
 export const decode =
   <S extends Schema.Decoder<unknown>>(schema: S) =>
   (answer: Answer): Effect.Effect<S["Type"], Unauthorized | Stale | Conflicted | Invalid | Refused> => {
-    if (answer.status === 401) return Effect.fail(new Unauthorized({ message: refused(answer).message }))
+    if (answer.status === 401) return Effect.fail(new Unauthorized({ message: refused(answer).message, ranOut: Schema.is(RanOutBody)(answer.body) }))
     if (answer.status === 409 && Schema.is(StaleBody)(answer.body)) return Effect.fail(new Stale({ changeSet: answer.body.changeSet }))
     if (answer.status === 409 && Schema.is(ConflictedBody)(answer.body))
       return Effect.fail(new Conflicted({ changeSet: answer.body.changeSet ?? null, revert: answer.body.revert ?? null }))
@@ -598,7 +602,7 @@ export const changeSet = (page: string) =>
 
 /**
  * Saves the whole editing Change set. An empty one deletes it, and the answer's changeSet is null.
- * A save sent as the tab closes names the changes of the autosave still in flight, if any.
+ * It names the changes of the autosave before it while the panel has not heard whether the server took that.
  */
 export const save = (options: {
   readonly csrf: string

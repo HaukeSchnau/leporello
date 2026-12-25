@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import { Api } from "./Api.ts"
@@ -94,7 +94,6 @@ function Shell(props: {
         registry,
         csrf: props.session.csrf,
         account: props.session.account.id,
-        expiresAt: props.session.expiresAt,
         dump: props.dump,
         onUnauthorized: () => Panel.signedOut(registry),
         onPublished: () => {
@@ -109,7 +108,7 @@ function Shell(props: {
           registry.set(Editor.noticeAtom, notice)
         },
       }),
-    [registry, props.session.csrf, props.session.account.id, props.session.expiresAt, props.dump],
+    [registry, props.session.csrf, props.session.account.id, props.dump],
   )
 
   useEffect(() => controller.start(), [controller])
@@ -217,6 +216,7 @@ function Shell(props: {
           <UploadsLeft uploads={controller.uploads} />
           <GeplantNotice quiet={scheduled} />
           <Notice controller={controller} />
+          <LeftUnsaved />
           {accounts && <Accounts session={props.session} />}
           {server && <Server session={props.session} />}
           {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
@@ -239,6 +239,7 @@ function Shell(props: {
             </p>
           )}
           {open.kind === "editing" && <RevertConflict editing={open} controller={controller} context={props} />}
+          {open.kind === "editing" && open.offered[0] !== undefined && <Offered key={open.offered[0].key} editing={open} copy={open.offered[0]} controller={controller} context={props} />}
           {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
           {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={props.session.csrf} />}
           {open.kind === "editing" &&
@@ -403,6 +404,43 @@ function MovedConflict({ editing, controller, context }: { readonly editing: Edi
   )
 }
 
+/** Unsaved edits another tab saved over: the person sees both versions and puts theirs back in or drops them. */
+function Offered({ editing, copy, controller, context }: { readonly editing: Editor.Editing; readonly copy: Editor.Copy; readonly controller: Editor.Controller; readonly context: Context }) {
+  const mine = { ...editing, draft: Draft.restored(editing.draft, copy) }
+  const id = useId()
+  return (
+    <section className="card conflicts" aria-labelledby={id}>
+      <h2 className="cf-h" id={id}>
+        Hier steht noch etwas, das nicht gespeichert ist
+      </h2>
+      <p className="cf-p">{editing.media === null ? "Diese Seite" : "Diese Datei"} wurde inzwischen an anderer Stelle gespeichert. Was du davor geschrieben hast, ist noch da. Soll es wieder hinein?</p>
+      {Draft.differences(editing.draft, mine.draft).map((difference) => (
+        <div className="cf-row" key={Draft.keyOf(difference)}>
+          <div className="cf-l">{stackLabel(mine, difference) ?? labelOf(mine, difference.field, difference.lang, difference.page)}</div>
+          <div className="cf-opts">
+            {([["Jetzt gespeichert", editing, difference.now], ["Deine Fassung", mine, difference.mine]] as const).map(([label, shown, value]) => (
+              <div className="opt" key={label}>
+                <span className="opt-l">{label}</span>
+                <span className="opt-v">
+                  <Fassung editing={shown} at={difference} value={value} context={context} />
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      <div className="cf-acts">
+        <button className="btn-pri" type="button" onClick={() => controller.decide(copy, "mine")}>
+          Meine Fassung einsetzen
+        </button>
+        <button className="btn-sec" type="button" onClick={() => controller.decide(copy, "theirs")}>
+          Meine Fassung verwerfen
+        </button>
+      </div>
+    </section>
+  )
+}
+
 /** A "Rückgängig" that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
 function RevertConflict({ editing, controller, context }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly context: Context }) {
   const revert = editing.revert
@@ -491,6 +529,16 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
       )}
     </p>
   )
+}
+
+/** The records the person left before their last edits were saved, each with the way back. */
+function LeftUnsaved() {
+  return useAtomValue(Editor.leftAtom).map(({ page, title }) => (
+    <p key={page} className="notice notice-now" role="status">
+      Deine letzten Änderungen an „{title}“ sind noch nicht gespeichert.{" "}
+      <a href={page.startsWith("md_") ? `#/medien/${page}` : `#/seiten/${page}`}>{page.startsWith("md_") ? "Datei öffnen" : "Seite öffnen"}</a>
+    </p>
+  ))
 }
 
 function Mark() {
