@@ -51,6 +51,8 @@ final class PullTest extends TestCase
     public function testPullBringsTheSitesContentAndMediaHomeAndCheckPassesOnIt(): void
     {
         $photo = $this->importPhoto();
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/film.mp4']);
+        self::assertSame(0, $exitCode, $stdout);
         $this->publishTitle();
         $this->plantProposal();
         // The developer's copy is out of date: a Page and a media file the Site no longer has, no media
@@ -65,7 +67,7 @@ final class PullTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->pull($this->createSnapshotToken());
 
         self::assertSame(0, $exitCode, $stdout . $stderr);
-        self::assertSame(['pages' => 5, 'pending' => 1, 'log' => 2, 'media' => 3, 'fetched' => 5], self::decode($stdout));
+        self::assertSame(['pages' => 5, 'pending' => 1, 'log' => 3, 'media' => 4, 'fetched' => 6], self::decode($stdout));
         $content = $this->contentFiles($this->site);
         self::assertSame($content, $this->contentFiles($this->local), 'Pages, pending, log and format are the Site\'s, byte for byte, and nothing else.');
         self::assertContains('content/.changes/pending/' . self::PROPOSAL . '.json', array_keys($content));
@@ -137,7 +139,7 @@ final class PullTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
             'id' => $id,
             'status' => $status,
-            'format' => 1,
+            'format' => 2,
             'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000',
             'createdAt' => '2026-12-20T10:00:00Z',
             'changes' => [['page' => self::HOME, 'field' => 'title', 'before' => $before, 'after' => $after]],

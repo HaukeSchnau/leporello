@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 const NEW_PASSWORD = "Dinkelbrot am Morgen"
 
@@ -39,7 +39,7 @@ for (const width of [390, 1440]) {
       await page.getByRole("button", { name: "Passwort speichern" }).click()
       // A new password is the password alone: Anna's code still follows it.
       await site.secondFactor(page)
-      await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
+      await expect(rail(page).getByRole("link", { name: "Termine" })).toBeVisible()
       expect(new URL(page.url()).hash).not.toContain("neues-passwort")
 
       await rail(page).getByRole("button", { name: "Abmelden" }).click()
@@ -48,7 +48,7 @@ for (const width of [390, 1440]) {
       await page.getByLabel("Passwort", { exact: true }).fill(NEW_PASSWORD)
       await page.getByRole("button", { name: "Anmelden" }).click()
       await site.secondFactor(page)
-      await expect(rail(page).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
+      await expect(rail(page).getByRole("link", { name: "Termine" })).toBeVisible()
 
       await page.goto(`${site.url}/panel/${link?.[1]}`)
       await page.getByLabel("Neues Passwort").fill("Noch ein neues Passwort")
@@ -62,7 +62,7 @@ for (const width of [390, 1440]) {
       const phone = await device(browser, width)
       await logIn(phone, site, PASSWORD)
       await site.secondFactor(phone)
-      await expect(rail(phone).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
+      await expect(rail(phone).getByRole("link", { name: "Termine" })).toBeVisible()
 
       await rail(page).getByRole("link", { name: "Passwort ändern" }).click()
       await expect(page.getByRole("heading", { name: "Passwort ändern" })).toBeVisible()
@@ -79,6 +79,7 @@ for (const width of [390, 1440]) {
       expect((await phone.request.get(`${site.url}/panel/api/session`)).status()).toBe(401)
       // This device keeps working on its fresh session. A phone shows no rail beside a screen, so back goes through the bar.
       await page.getByRole("banner").getByRole("link", { name: "Leporello" }).click()
+      await unfold(page)
       await rail(page).getByRole("link", { name: "Brotbackkurs" }).click()
       await page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Brotbackkurs am Hafen")
       await page.getByRole("button", { name: "Veröffentlichen" }).click()

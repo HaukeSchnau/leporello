@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Translating the starter Site in the panel: the language switch turns the card, the rail and the
 // preview to English, every English Field says whether it is current, stale or missing, and each Page
@@ -24,6 +24,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const open = async (page: Page, site: Site, title: string) => {
   await logIn(page, site)
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   await expect(card(page)).toBeVisible()
 }

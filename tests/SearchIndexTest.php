@@ -144,6 +144,61 @@ final class SearchIndexTest extends TestCase
         }
     }
 
+    public function testAPageThatGoesOfflineLeavesNothingOfItInThePublicIndex(): void
+    {
+        $this->leporello(['build']);
+        $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
+        $this->publish('cs_01JFZ000000000000000000002', self::COURSE, 'title', 'Brotbackkurs', 'Geheimtreffen');
+        $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => self::NOW]);
+        self::assertTrue($this->tells('search', 'Geheimtreffen') && $this->tells('public/search', 'Geheimtreffen'));
+        $start = $this->snapshot();
+        $id = 'cs_01JFZ000000000000000000003';
+
+        $this->publish($id, self::COURSE, '$status', 'listed', 'draft');
+        $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => self::NOW]);
+
+        foreach (['search', 'public/search'] as $index) {
+            self::assertFalse($this->tells($index, 'Geheimtreffen'), $index);
+            self::assertSame([null, [$this->manifest('de', $index)['version']]], [$this->manifest('de', $index)['previous'], $this->versions('de', $index)]);
+        }
+        $offline = $this->manifest('de')['version'];
+        $this->publish('cs_01JFZ000000000000000000004', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt');
+        self::assertSame($offline, $this->manifest('de')['previous'], 'The next Publish keeps the version before again.');
+
+        $this->restore($start);
+        $this->writePending($id, self::COURSE, '$status', 'listed', 'draft');
+        $pending = $this->snapshot();
+        [, , $trace] = $this->leporello(['publish', $id], ['LEPORELLO_TEST_NOW' => self::NOW, 'LEPORELLO_TEST_TRACE' => '1']);
+        foreach (self::crashPoints($trace) as $n => $name) {
+            $this->restore($pending);
+            $this->leporello(['publish', $id], ['LEPORELLO_TEST_NOW' => self::NOW, 'LEPORELLO_TEST_CRASH_AT' => (string) $n]);
+            $this->leporello(['publish', $id], ['LEPORELLO_TEST_NOW' => self::NOW]);
+            self::assertFalse($this->tells('search', 'Geheimtreffen'), "killed at crash point $n ($name)");
+        }
+    }
+
+    public function testADeletedPageLeavesNothingOfItInThePublicIndex(): void
+    {
+        $this->publish('cs_01JFZ000000000000000000001', self::COURSE, 'title', 'Brotbackkurs', 'Geheimtreffen');
+        self::assertTrue($this->tells('search', 'Geheimtreffen'));
+        $page = json_decode($this->read('content/termine/brotbackkurs/page.json'));
+        file_put_contents("$this->site/content/.changes/pending/cs_01JFZ000000000000000000002.json", json_encode(['id' => 'cs_01JFZ000000000000000000002', 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', 'changes' => [
+            ['page' => self::COURSE, 'field' => '$page', 'before' => $page, 'after' => null],
+            ['page' => self::COURSE, 'field' => '$path', 'before' => 'termine/brotbackkurs', 'after' => null],
+        ]], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+
+        [$exitCode, $stdout] = $this->leporello(['publish', 'cs_01JFZ000000000000000000002'], ['LEPORELLO_TEST_NOW' => self::NOW]);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertFalse($this->tells('search', 'Geheimtreffen'));
+    }
+
+    /** Whether any public file of the index holds $text. */
+    private function tells(string $index, string $text): bool
+    {
+        return array_filter(self::filesIn("$this->site/$index"), static fn (string $bytes): bool => str_contains(str_starts_with($bytes, "\x1f\x8b") ? (string) gzdecode($bytes) : $bytes, $text)) !== [];
+    }
+
     public function testTheExportWritesTheIndexAndKeepsTheVersionBefore(): void
     {
         $this->leporello(['build']);
@@ -178,7 +233,7 @@ final class SearchIndexTest extends TestCase
 
     private function writePending(string $id, string $page, string $field, mixed $before, mixed $after): void
     {
-        $changeSet = ['id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'changes' => [
+        $changeSet = ['id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', 'changes' => [
             ['page' => $page, 'field' => $field, 'before' => $before, 'after' => $after],
         ]];
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode($changeSet, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");

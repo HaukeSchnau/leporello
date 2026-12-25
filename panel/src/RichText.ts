@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema"
 // Link mark's own attributes and an ordered list's `type`, so the editor's JSON goes through
 // `fromEditor` before it is stored. Anything else would show as a change nobody made when an
 // Assistant reads the text as Markdown and writes it back.
+// A line break inside a paragraph is a "\n" in its text, and a `hardBreak` node in the editor alone.
 
 export const MARKS = ["bold", "italic", "link"] as const
 export const NODES = ["paragraph", "heading", "bulletList", "orderedList"] as const
@@ -66,16 +67,25 @@ const canonicalAttrs = (node: Node): Readonly<Record<string, unknown>> | undefin
   }
 }
 
+const BREAK = "hardBreak"
+
 const canonical = (node: Node): Node => {
   const attrs = canonicalAttrs(node)
   const marks = [...(node.marks ?? [])].sort((a, b) => rank(a) - rank(b)).map(canonicalMark)
+  const text = node.type === BREAK ? "\n" : node.text
   return {
-    type: node.type,
+    type: node.type === BREAK ? "text" : node.type,
     ...(attrs === undefined ? {} : { attrs }),
-    ...(node.content === undefined || node.content.length === 0 ? {} : { content: node.content.map(canonical) }),
+    ...(node.content === undefined || node.content.length === 0 ? {} : { content: node.content.map(canonical).reduce(joined, []) }),
     ...(marks.length === 0 ? {} : { marks }),
-    ...(node.text === undefined ? {} : { text: node.text }),
+    ...(text === undefined ? {} : { text }),
   }
+}
+
+/** Adds a node, or its text to the text before it when both have the same marks. */
+const joined = (nodes: ReadonlyArray<Node>, node: Node): ReadonlyArray<Node> => {
+  const last = nodes.at(-1)
+  return last?.text !== undefined && node.text !== undefined && JSON.stringify(last.marks) === JSON.stringify(node.marks) ? [...nodes.slice(0, -1), { ...last, text: last.text + node.text }] : [...nodes, node]
 }
 
 /** The value to store for what the editor holds: an editor with nothing in it stores null, as every emptied input does. */
@@ -84,11 +94,18 @@ export const fromEditor = (json: JSONContent): Doc | null => {
   return content.length === 1 && content[0]?.type === "paragraph" && content[0].content === undefined ? null : { type: "doc", content }
 }
 
+/** A text with line breaks as the editor holds it: each line a text, with a break between two. */
+const lines = (node: Node): ReadonlyArray<Node> => {
+  if (node.text?.includes("\n") !== true) return [node]
+  const { text, ...rest } = node
+  return text.split(/(\n)/).filter((part) => part !== "").map((part) => (part === "\n" ? { ...rest, type: BREAK } : { ...rest, text: part }))
+}
+
 // TipTap's JSON is mutable, so the stored value is copied into it.
 const toJSON = (node: Node): JSONContent => ({
   type: node.type,
   ...(node.attrs === undefined ? {} : { attrs: { ...node.attrs } }),
-  ...(node.content === undefined ? {} : { content: node.content.map(toJSON) }),
+  ...(node.content === undefined ? {} : { content: node.content.flatMap(lines).map(toJSON) }),
   ...(node.marks === undefined ? {} : { marks: node.marks.map((mark) => ({ type: mark.type, ...(mark.attrs === undefined ? {} : { attrs: { ...mark.attrs } }) })) }),
   ...(node.text === undefined ? {} : { text: node.text }),
 })

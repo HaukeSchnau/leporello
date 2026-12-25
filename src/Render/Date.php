@@ -20,6 +20,11 @@ final readonly class Date implements \Stringable
         'en' => ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
     ];
 
+    private const array DAYS = [
+        'de' => ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'],
+        'en' => ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'],
+    ];
+
     /** @param string $lang the language it prints in: German, or English for any other */
     public function __construct(
         public string $page,
@@ -51,6 +56,30 @@ final readonly class Date implements \Stringable
     public function raw(): string
     {
         return $this->value ?? '';
+    }
+
+    public function isEmpty(): bool
+    {
+        return $this->value === null;
+    }
+
+    /**
+     * The date in a format of PHP's `date()`, with the names of days and months in the language it
+     * prints in: `format('D, d.m.')` is `So, 14.02.`. An empty value is ''.
+     */
+    public function format(string $format): Text
+    {
+        if ($this->value === null) {
+            return new Text($this->page, $this->field, null);
+        }
+        $at = new \DateTimeImmutable($this->value, new \DateTimeZone('UTC'));
+        $lang = $this->lang === 'de' ? 'de' : 'en';
+        $month = self::MONTHS[$lang][(int) $at->format('n') - 1];
+        $day = self::DAYS[$lang][(int) $at->format('w')];
+        $names = ['F' => $month, 'M' => mb_substr($month, 0, 3), 'l' => $day, 'D' => substr($day, 0, $lang === 'de' ? 2 : 3)];
+        $text = preg_replace_callback('/\\\\.|[^\\\\]/su', static fn (array $sign): string => $names[$sign[0]] ?? $at->format($sign[0]), $format);
+
+        return new Text($this->page, $this->field, $text, $this->tags);
     }
 
     /** The day alone, `YYYY-MM-DD`. An empty value is ''. */

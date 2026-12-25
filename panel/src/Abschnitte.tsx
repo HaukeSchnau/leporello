@@ -7,7 +7,7 @@ import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Menu, MenuItem } from "./Menu.tsx"
 import { Sections } from "./Sections.ts"
-import { SectionOpen } from "./Uebersetzung.tsx"
+import { SectionOpen, useFocus } from "./Uebersetzung.tsx"
 
 /**
  * The Abschnitte Surface: the outline rail. It lists the Page and each Section of its sections
@@ -178,8 +178,10 @@ function Kit(props: KitProps) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const button = useRef<HTMLButtonElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  useFocus(props.field.name, box)
   return (
-    <div className="ol-kit">
+    <div className="ol-kit" ref={box}>
       <button ref={button} className="btn-sm" type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         Abschnitt hinzufügen
       </button>

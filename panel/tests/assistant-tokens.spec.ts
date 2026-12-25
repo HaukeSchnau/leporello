@@ -101,7 +101,7 @@ for (const width of [1440, 390]) {
       expect((await listTools(site, secret)).body).not.toContain("publish_proposal")
 
       await row.getByRole("button", { name: "Claude auf dem Laptop widerrufen" }).click()
-      await expect(page.getByRole("status")).toContainText("„Claude auf dem Laptop“ ist widerrufen")
+      await expect(page.getByRole("status").filter({ hasText: "„Claude auf dem Laptop“ ist widerrufen" })).toBeVisible()
       expect((await listTools(site, secret)).status).toBe(401)
       await page.getByText("Widerrufene Zugänge (1)").click()
       await expect(page.getByRole("list", { name: "Widerrufene Zugänge" }).getByRole("listitem")).toContainText("Widerrufen")

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello;
 
 use Leporello\Media\Library;
+use Leporello\Render\OldAddresses;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 
@@ -75,6 +76,12 @@ final readonly class SiteFiles
         throw new ConfigError(($problem['path'] === '' ? $problem['message'] : "site/config.php, at {$problem['path']}, {$problem['message']}") . '. leporello check lists every problem.');
     }
 
+    /** The time now on the Site's clock, whatever zone the host runs in. */
+    public function now(): \DateTimeImmutable
+    {
+        return (new \DateTimeImmutable(TestHooks::now()))->setTimezone($this->config()->zone);
+    }
+
     /**
      * The problems of `site/config.php`, each at its path in the config.
      *
@@ -96,6 +103,19 @@ final readonly class SiteFiles
         }
 
         return Config::parse((static fn () => require $file)());
+    }
+
+    /**
+     * The addresses the Site had before it ran on Leporello, from `site/redirects.php`, and that file's
+     * problems. A Site without the file has none.
+     *
+     * @return array{OldAddresses, list<array{path: string, message: string}>}
+     */
+    public function oldAddresses(): array
+    {
+        $file = "$this->code/site/redirects.php";
+
+        return OldAddresses::parse(is_file($file) ? (static fn () => require $file)() : []);
     }
 
     /**

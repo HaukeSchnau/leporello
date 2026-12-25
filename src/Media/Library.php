@@ -96,15 +96,14 @@ final readonly class Library
             return null;
         }
         $sources = $this->sources($id, $version);
-        $translation = $file->translation($lang, 'alt');
-        $alt = $translation instanceof \stdClass ? $translation->value ?? null : $file->field('alt');
+        $alt = $file->fieldIn('alt', $lang);
 
         return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
     }
 
     /**
      * The URL of a version of the file and of its narrowest derived width, which the panel shows as
-     * a thumbnail: the version's own URL for a PDF.
+     * a thumbnail: the version's own URL for a file without widths.
      *
      * @param Version $version
      * @return array{url: string, thumbnail: string}
@@ -179,7 +178,91 @@ final readonly class Library
      */
     public function has(string $id, array $version): bool
     {
-        return Ids::isMedia($id) && is_file("$this->folder/$id/{$version['name']}");
+        return Ids::isMedia($id) && is_file($this->path($id, $version));
+    }
+
+    /**
+     * Copies an upload to a temp file beside the library, for Upload::check() and add(). Whoever asks
+     * for it deletes it.
+     *
+     * @param resource $from
+     * @return ?string null when it is larger than $maxBytes
+     */
+    public function receive($from, ?int $maxBytes = null): ?string
+    {
+        return $this->files->receive($from, $maxBytes);
+    }
+
+    /**
+     * Stores a checked upload in the file's folder: a photo as its master and widths, anything else as
+     * it is, which moves the temp file there.
+     *
+     * @param Version $upload what Upload::check() found
+     * @param string $name the client's file name, for messages
+     * @return Version the stored version
+     */
+    public function add(string $id, string $path, array $upload, string $name): array
+    {
+        [$version, $files] = ImagePipeline::files($path, $upload, $name);
+        $this->keep($id, $path, $version, $files);
+
+        return $version;
+    }
+
+    /**
+     * Stores what ImagePipeline::files() made of the temp file $path, or moves it there when it made nothing.
+     *
+     * @param Version $version
+     * @param array<string, string> $files the bytes by name
+     */
+    public function keep(string $id, string $path, array $version, array $files): void
+    {
+        $this->store($id, $files);
+        if ($files === []) {
+            $this->files->move($path, $this->path($id, $version));
+        }
+    }
+
+    /** The file whose current version has the name $name, and so the same bytes, or null when there is none. */
+    public function named(string $name): ?MediaFile
+    {
+        foreach (glob("$this->folder/md_*/$name") ?: [] as $path) {
+            $file = $this->get(basename(dirname($path)));
+            if ($file !== null && $file->file()['name'] === $name) {
+                return $file;
+            }
+        }
+
+        return null;
+    }
+
+    /** @return list<string> the ID of every folder that holds no record and changed last before $time, sorted */
+    public function withoutRecord(int $time): array
+    {
+        $ids = array_map(basename(...), glob("$this->folder/md_*", GLOB_ONLYDIR) ?: []);
+
+        return array_values(array_filter($ids, fn (string $id): bool => Ids::isMedia($id) && !is_file($this->record($id)) && filemtime("$this->folder/$id") < $time));
+    }
+
+    /** Deletes the bytes stored for a file that never went live. */
+    public function discard(string $id): void
+    {
+        if ($this->holds($id)) {
+            throw new \LogicException("$id is in the library, so its bytes stay.");
+        }
+        if (is_dir("$this->folder/$id")) {
+            $this->files->removeFolder("$this->folder/$id");
+        }
+    }
+
+    /**
+     * Where a version's bytes are.
+     *
+     * @param Version $version
+     */
+    public function path(string $id, array $version): string
+    {
+        return "$this->folder/$id/{$version['name']}";
     }
 
     /**
@@ -221,7 +304,7 @@ final readonly class Library
      * A file of bytes in a file's folder: a version's master, a file derived from it at a width, or
      * the text read from a PDF.
      */
-    private const string BYTES = '/\A([0-9a-f]{16})(?:-\d+)?\.(?:jpg|png|webp|pdf|txt)\z/';
+    private const string BYTES = '/\A([0-9a-f]{16})(?:-\d+)?\.(?:' . Upload::EXTENSION . '|txt)\z/';
 
     /**
      * Deletes the bytes of one version: its master and every file derived from it. Only pruning and

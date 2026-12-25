@@ -22,24 +22,25 @@ interface Record {
   readonly draft: { readonly values: Readonly<{ [name: string]: unknown }> }
 }
 
-const showsWhereRequired = (record: Record, fields: ReadonlyArray<Dump.Field>, values: Readonly<{ [name: string]: unknown }>, file: string): boolean =>
-  fields.some((field) => {
+const requiringIn = (record: Record, fields: ReadonlyArray<Dump.Field>, values: Readonly<{ [name: string]: unknown }>, file: string, at: string): ReadonlyArray<string> =>
+  fields.flatMap((field) => {
     const value = values[field.name]
+    const path = `${at}${field.name}`
     switch (field.type) {
       case "other":
-        return field.requireAlt === true && value === file
+        return field.requireAlt === true && value === file ? [path] : []
       case "list":
-        return FieldPath.items(value).some((item) => showsWhereRequired(record, field.fields, item.fields, file))
+        return FieldPath.items(value).flatMap((item) => requiringIn(record, field.fields, item.fields, file, `${path}/${item.id}/`))
       case "sections":
-        return Sections.of(value).some((section) => showsWhereRequired(record, record.kit[section.type]?.fields ?? [], section.fields, file))
+        return Sections.of(value).flatMap((section) => requiringIn(record, record.kit[section.type]?.fields ?? [], section.fields, file, `${path}/${section.id}/`))
       case "richtext":
-        return FieldPath.embeds(value).some((node) => showsWhereRequired(record, record.embeds[node.attrs.type]?.fields ?? [], node.attrs.fields, file))
+        return FieldPath.embeds(value).flatMap((node) => requiringIn(record, record.embeds[node.attrs.type]?.fields ?? [], node.attrs.fields, file, `${path}/${node.attrs.id}/`))
       default:
-        return false
+        return []
     }
   })
 
-/** Whether `key` is the alt text of a file the draft shows in an image Field that requires alt text. */
-export const isRequired = (record: Record, key: string): boolean => isKey(key) && showsWhereRequired(record, record.fields, record.draft.values, file(key))
+/** The first image Field that requires alt text and shows the file whose alt text `key` is, if the draft has one. */
+export const requiring = (record: Record, key: string): string | undefined => (isKey(key) ? requiringIn(record, record.fields, record.draft.values, file(key), "")[0] : undefined)
 
 export * as AltText from "./AltText.ts"

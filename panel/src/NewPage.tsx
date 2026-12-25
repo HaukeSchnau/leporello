@@ -4,6 +4,7 @@ import * as Result from "effect/Result"
 import { type FormEvent, type ReactNode, useContext, useId, useState } from "react"
 import { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
+import { PagePicker } from "./PagePicker.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
@@ -20,10 +21,13 @@ const placeOf = (problem: Api.Problem): Place => (problem.field === "template" ?
 export function NewPage(props: { readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary> }) {
   const registry = useContext(RegistryContext)
   const id = useId()
-  const templates = Object.entries(props.dump.templates)
+  const templates = Object.entries(props.dump.templates).filter(([name, entry]) => entry.once !== true || !props.pages.some((page) => page.template === name))
   const [template, setTemplate] = useState(templates[0]?.[0] ?? "")
   const [title, setTitle] = useState("")
-  const [under, setUnder] = useState<string | null>(null)
+  const [chosen, setChosen] = useState<string | null>(null)
+  const places = PageTree.places(props.pages, props.dump.templates[template]?.under)
+  // A place another Template doesn't have gives way to its first.
+  const under = places.some((place) => place.path === chosen) ? chosen : (places[0]?.path ?? null)
   const [typed, setTyped] = useState<string | null>(null)
   const [problems, setProblems] = useState<ReadonlyArray<Api.Problem>>([])
   const [busy, setBusy] = useState(false)
@@ -90,7 +94,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
           </Choice>
         )}
         <Choice id={`${id}-under`} label="Liegt unter">
-          <ParentSelect id={`${id}-under`} pages={props.pages} value={under} onChange={setUnder} />
+          <PagePicker id={`${id}-under`} places={places} value={under} onChange={setChosen} />
         </Choice>
         <Choice id={`${id}-slug`} label="Adresse" problem={problemAt("path")}>
           <span className="addr">
@@ -131,38 +135,5 @@ function Choice(props: { readonly id: string; readonly label: string; readonly p
         )}
       </div>
     </div>
-  )
-}
-
-/** The Page another sits under: the top level, or any live Page but the start page. */
-export function ParentSelect(props: {
-  readonly id: string
-  readonly pages: ReadonlyArray<Api.PageSummary>
-  readonly value: string | null
-  readonly onChange: (under: string | null) => void
-  /** The path of the Page that moves, which cannot sit under itself. */
-  readonly moving?: string
-  readonly describedBy?: string
-  readonly invalid?: boolean
-}) {
-  return (
-    <select
-      id={props.id}
-      className={props.invalid === true ? "in bad" : "in"}
-      aria-invalid={props.invalid === true}
-      aria-describedby={props.describedBy}
-      value={props.value ?? ""}
-      onChange={(event) => props.onChange(event.currentTarget.value === "" ? null : event.currentTarget.value)}
-    >
-      <option value="">Oberste Ebene</option>
-      {PageTree.parents(props.pages)
-        .filter((entry) => entry.page.path !== props.moving)
-        .map((entry) => (
-          <option key={entry.page.id} value={entry.page.path}>
-            {"\u2003".repeat(entry.depth)}
-            {entry.page.title ?? entry.page.path}
-          </option>
-        ))}
-    </select>
   )
 }

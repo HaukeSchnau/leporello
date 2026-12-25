@@ -65,6 +65,28 @@ function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: 
  * The editor's extensions for one Field: its nodes, marks and heading levels, its Embeds, and the
  * panel's keys. `embedView` shows an Embed between the text.
  */
+/** Shift+Enter: a new line in the same paragraph, which keeps the marks the text has there. */
+const LineBreak = Node.create({
+  name: "hardBreak",
+  inline: true,
+  group: "inline",
+  selectable: false,
+  linebreakReplacement: true,
+  parseHTML: () => [{ tag: "br" }],
+  renderHTML: () => ["br"],
+  renderText: () => "\n",
+  addKeyboardShortcuts() {
+    return {
+      "Shift-Enter": ({ editor }) =>
+        editor.commands.command(({ state, tr }) => {
+          const marks = state.storedMarks ?? state.selection.$from.marks()
+          tr.replaceSelectionWith(this.type.create(null, null, marks), false).ensureMarks(marks)
+          return true
+        }),
+    }
+  },
+})
+
 export const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { current: Hooks }, embedView: NodeViewRenderer) => {
   const nodes = new Set(field.nodes)
   const marks = new Set(field.marks ?? [])
@@ -75,6 +97,7 @@ export const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, ho
     Document.extend({ content: allowed.length === 0 ? "block+" : "(block | embed)+" }),
     Paragraph,
     Text,
+    LineBreak,
     ...(nodes.has("heading") && levels.length > 0
       ? [
           // Every pasted heading becomes the nearest level the Field allows.
@@ -314,8 +337,8 @@ export function RichTextTools(
   const marks = new Set(field.marks ?? [])
   const nodes = new Set(field.nodes)
   const levels = nodes.has("heading") ? (field.headingLevels ?? []).filter(isLevel) : []
-  // An Embed with a required Field the panel can't edit yet waits for that Field's editor. An image picks from the library.
-  const insertable = Dump.allowedEmbeds(field, props.embeds).filter(({ embed }) => embed.fields.every((sub) => Dump.isEditable(sub) || Dump.isImage(sub) || sub.required !== true))
+  // An Embed with a required Field the panel can't edit yet waits for that Field's editor. An image or a file picks from the library.
+  const insertable = Dump.allowedEmbeds(field, props.embeds).filter(({ embed }) => embed.fields.every((sub) => Dump.isEditable(sub) || Dump.picks(sub) !== undefined || sub.required !== true))
   const editingNode = editing === null ? undefined : FieldPath.embeds(props.value).find((node) => node.attrs.id === editing)
 
   // Toolbar buttons keep the editor's selection: they act on mouse down without taking focus.

@@ -35,6 +35,14 @@ final class PanelPagesTest extends TestCase
         $this->anna = $this->logIn();
     }
 
+    public function testThePageForPathsWithoutOneStartsOutsideTheMenu(): void
+    {
+        $created = $this->api('POST', 'pages', ['template' => 'seite', 'path' => '404', 'fields' => ['title' => 'Hier ist nichts']]);
+
+        self::assertSame(201, $created['status'], $created['body']);
+        self::assertStringContainsString('"status": "unlisted"', $this->read(self::string($this->pendingFile())));
+    }
+
     public function testAnEditorCreatesATerminFromItsTemplateAndItGoesLiveOnPublish(): void
     {
         $created = $this->api('POST', 'pages', ['template' => 'termin', 'path' => 'termine/osterbacken', 'fields' => ['title' => 'Osterbacken']]);
@@ -50,7 +58,7 @@ final class PanelPagesTest extends TestCase
         ], $set['changes'], 'The panel sees a new Page as its Fields set from nothing.');
 
         $onDisk = self::decode($this->read(self::string($this->pendingFile())));
-        $page = ['format' => 1, 'id' => $id, 'template' => 'termin', 'status' => 'listed', 'fields' => [
+        $page = ['format' => 2, 'id' => $id, 'template' => 'termin', 'status' => 'listed', 'fields' => [
             'title' => 'Osterbacken', 'untertitel' => null, 'raum' => null, 'teaser' => null, 'bild' => null, 'anmeldung' => null,
             'start' => null, 'ende' => null, 'einlass' => null, 'preis' => null, 'plaetze' => null, 'kategorie' => null,
             'ausgebucht' => null, 'telefon' => null, 'email' => null,
@@ -240,7 +248,7 @@ final class PanelPagesTest extends TestCase
         $entry = self::decode((string) file_get_contents("$this->site/content/.changes/log/0000/00000001.json"));
         $revert = 'cs_01JFQ8M3XK7T9V2B5N4R6WREV0';
         file_put_contents("$this->site/content/.changes/pending/$revert.json", (string) json_encode([
-            'id' => $revert, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'reverts' => $entry['id'],
+            'id' => $revert, 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', 'reverts' => $entry['id'],
             'changes' => array_map(static fn (mixed $change): array => ['page' => self::list($change)['page'], 'field' => self::list($change)['field'], 'before' => self::list($change)['after'], 'after' => self::list($change)['before']], self::list($entry['changes'])),
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout] = $this->leporello(['publish', $revert]);
@@ -260,16 +268,16 @@ final class PanelPagesTest extends TestCase
         self::assertNull($this->pendingFile());
     }
 
-    public function testTheMediaListOffersTheLibrarysFiles(): void
+    public function testTheMediaListOffersTheLibrarysFilesNewestFirst(): void
     {
         $media = self::decode($this->api('GET', 'media')['body'])['media'];
 
         self::assertSame([
+            ['id' => 'md_01JFQD00000000000000000000', 'type' => 'application/pdf', 'url' => '/media/md_01JFQD00000000000000000000/0c57c5334ee55103.pdf', 'thumbnail' => null, 'title' => 'Preisliste', 'alt' => null, 'record' => self::decode($this->read('media/md_01JFQD00000000000000000000/media.json')), 'uses' => []],
             ['id' => self::FOTO, 'type' => 'image/jpeg', 'url' => '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg', 'thumbnail' => '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg', 'title' => null, 'alt' => 'Ein Laib Brot', 'record' => self::decode($this->read('media/' . self::FOTO . '/media.json')), 'uses' => [
                 ['page' => 'pg_01JFQ9ABSCHN1TTE0000000000', 'path' => 'backstube', 'title' => 'Über die Backstube'],
                 ['page' => 'pg_01JFQ9BR0T0000000000000000', 'path' => 'termine/brotbackkurs', 'title' => 'Brotbackkurs'],
             ]],
-            ['id' => 'md_01JFQD00000000000000000000', 'type' => 'application/pdf', 'url' => '/media/md_01JFQD00000000000000000000/0c57c5334ee55103.pdf', 'thumbnail' => null, 'title' => 'Preisliste', 'alt' => null, 'record' => self::decode($this->read('media/md_01JFQD00000000000000000000/media.json')), 'uses' => []],
         ], $media);
     }
 

@@ -196,7 +196,7 @@ final class ChangeSetRulesTest extends TestCase
     {
         @mkdir($this->site . '/content/.changes/pending');
         file_put_contents($this->site . '/content/.changes/pending/' . self::ID . '.json', json_encode(
-            ['id' => self::ID, 'status' => $status, 'format' => 1, 'author' => 'user:anna', 'changes' => $changes],
+            ['id' => self::ID, 'status' => $status, 'format' => 2, 'author' => 'user:anna', 'changes' => $changes],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         ) . "\n");
     }

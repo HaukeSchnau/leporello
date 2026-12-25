@@ -45,7 +45,7 @@ final class StarterSiteTest extends TestCase
         self::assertSame('', $stderr);
         self::assertSame(0, $exitCode, $stdout);
         $built = self::decode($stdout);
-        self::assertSame(['schema', 'classes', 'phpstan', 'tokens', 'css', 'stylesheet', 'search'], array_keys($built));
+        self::assertSame(['schema', 'classes', 'phpstan', 'assets', 'tokens', 'css', 'stylesheet', 'search'], array_keys($built));
         self::assertStringContainsString('--accent: #b46029;', $this->read('build/tokens.css'));
         self::assertIsString($built['css']);
         $css = $this->read($built['css']);
@@ -63,7 +63,7 @@ final class StarterSiteTest extends TestCase
         $id = 'cs_01MAC74TRFA1TREM0VED000000';
         @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(
-            ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => [
+            ['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => [
                 ['page' => self::LAIBE, 'field' => 'alt', 'lang' => 'de', 'before' => $alt, 'after' => null],
             ]],
             JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,

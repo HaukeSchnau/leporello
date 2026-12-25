@@ -38,14 +38,24 @@ final class RichTextTest extends TestCase
         $body = $this->get('/aktuelles/')['body'];
 
         self::assertStringContainsString(
-            '<h2>Dinkelbrot</h2>'
+            '<h2 id="dinkelbrot">Dinkelbrot</h2>'
             . '<p>Ab Montag <strong>frisch</strong> und <em>warm</em>, <strong><em>jeden Tag</em></strong>. '
             . '<a href="https://example.org/dinkel?sorte=1&amp;gross=ja">Mehr</a></p>'
-            . '<h3>Sorten</h3>'
+            . '<h3 id="sorten">Sorten</h3>'
             . '<ul><li><p>Dinkel</p></li><li><p>Roggen</p></li></ul>'
             . '<ol start="3"><li><p>Teig</p></li><li><p>Ofen</p></li></ol>',
             $body,
         );
+    }
+
+    public function testALineBreakInsideAParagraphKeepsItsMarks(): void
+    {
+        $this->writeText([['type' => 'paragraph', 'content' => [
+            ['type' => 'text', 'text' => "Backstube Möwe\nHafenstraße 12 & 14\n"],
+            ['type' => 'text', 'marks' => [['type' => 'bold']], 'text' => "25980\nSylt"],
+        ]]]);
+
+        self::assertStringContainsString('<p>Backstube Möwe<br>Hafenstraße 12 &amp; 14<br><strong>25980<br>Sylt</strong></p>', $this->get('/aktuelles/')['body']);
     }
 
     public function testEachEmbedRendersThroughItsTemplate(): void
@@ -94,7 +104,7 @@ final class RichTextTest extends TestCase
         $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
         @mkdir("$this->site/content/.changes/pending", 0777, true);
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
-            'id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => [
+            'id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => [
                 ['page' => $termine, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => $translation('events', 'termine')],
                 ['page' => $kurs, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => $translation('bread-class', 'brotbackkurs')],
                 ['page' => 'pg_01JFQ9NEWS0000000000000000', 'field' => 'text', 'lang' => 'en', 'before' => null, 'after' => $translation($text, self::at($article, 'fields', 'text'))],
@@ -158,6 +168,30 @@ final class RichTextTest extends TestCase
             . '</div>',
             $response['body'],
         );
+    }
+
+    public function testEachHeadingHasAnIdFromItsWordsUniqueOnThePageAndTheTextListsThem(): void
+    {
+        file_put_contents($this->release() . '/site/templates/artikel.php', <<<'PHP'
+            <?php /** @var \Site\ArtikelPage $page */ ?>
+            <ol><?php foreach ($page->text->headings() as $heading): ?><li><?= $heading->level ?> <a href="#<?= $heading->id ?>"><?= $heading->text ?></a></li><?php endforeach ?></ol>
+            <div class="erst"><?= $page->text ?></div>
+            <div class="noch"><?= $page->text ?></div>
+            <?php foreach ($page->children() as $child): ?><?php if ($child instanceof \Site\ArtikelPage): ?><div class="kind"><?= $child->text ?></div><?php endif ?><?php endforeach ?>
+            PHP);
+        $heading = static fn (int $level, string ...$words): array => ['type' => 'heading', 'attrs' => ['level' => $level], 'content' => array_map(static fn (string $text): array => ['type' => 'text', 'text' => $text], $words)];
+        $this->writeText([$heading(2, 'Über ', 'uns & Café'), $heading(3, 'Größe'), $heading(2, 'Größe'), $heading(2, '…'), ['type' => 'heading', 'attrs' => ['level' => 2]]]);
+        mkdir("$this->site/content/aktuelles/mehr");
+        $child = self::decode($this->read(self::PAGE));
+        file_put_contents("$this->site/content/aktuelles/mehr/page.json", json_encode(['id' => 'pg_01JFQ9MEHR0000000000000000'] + $child, JSON_THROW_ON_ERROR));
+
+        $body = $this->get('/aktuelles/')['body'];
+
+        self::assertStringContainsString('<ol><li>2 <a href="#ueber-uns-cafe">Über uns &amp; Café</a></li><li>3 <a href="#groesse">Größe</a></li><li>2 <a href="#groesse-2">Größe</a></li><li>2 <a href="#h">…</a></li></ol>', $body, $this->serverLog());
+        $html = '<h2 id="ueber-uns-cafe%1$s">Über uns &amp; Café</h2><h3 id="groesse%2$s">Größe</h3><h2 id="groesse-%3$s">Größe</h2><h2 id="h%1$s">…</h2><h2></h2>';
+        self::assertStringContainsString('<div class="erst">' . sprintf($html, '', '', '2') . '</div>', $body);
+        self::assertStringContainsString('<div class="noch">' . sprintf($html, '', '', '2') . '</div>', $body, 'A heading printed twice stays one heading.');
+        self::assertStringContainsString('<div class="kind">' . sprintf($html, '-2', '-3', '4') . '</div>', $body, 'The same words in another text get an ID of their own.');
     }
 
     /** @param list<array<string, mixed>> $content the rich text document's blocks, written past validation */

@@ -85,7 +85,7 @@ trait PanelClient
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
             'id' => $id,
             'status' => 'approved',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:ben',
             'changes' => array_map(static fn (string $field, array $values) => ['page' => self::KURS, 'field' => $field, 'before' => $values[0], 'after' => $values[1]], array_keys($changes), $changes),
         ]));

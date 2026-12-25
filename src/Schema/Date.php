@@ -16,6 +16,13 @@ final class Date extends Field
         return $this;
     }
 
+    public function start(\DateTimeImmutable $now): string|int|float|bool|null
+    {
+        $default = parent::start($now);
+
+        return $default === 'today' ? $now->format($this->withTime ? 'Y-m-d\TH:i' : 'Y-m-d') : $default;
+    }
+
     protected function type(): string
     {
         return 'date';

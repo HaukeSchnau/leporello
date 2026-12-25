@@ -73,7 +73,7 @@ final class ReplayTest extends TestCase
     private function publishHistory(): array
     {
         $order = [self::HERO, self::HOURS, self::TEXT];
-        $newPage = (object) ['format' => 1, 'id' => self::NEW, 'template' => 'seite', 'status' => 'draft', 'fields' => (object) ['title' => 'Öffnungszeiten']];
+        $newPage = (object) ['format' => 2, 'id' => self::NEW, 'template' => 'seite', 'status' => 'draft', 'fields' => (object) ['title' => 'Öffnungszeiten']];
         $history = [
             [['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Backstube Möwe']],
             [
@@ -109,7 +109,7 @@ final class ReplayTest extends TestCase
      */
     private function publish(string $id, array $changes, array $extra = [], string $at = ''): void
     {
-        $changeSet = ['id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', ...$extra, 'changes' => $changes];
+        $changeSet = ['id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', ...$extra, 'changes' => $changes];
         @mkdir($this->site . '/content/.changes/pending');
         file_put_contents(
             $this->site . "/content/.changes/pending/$id.json",

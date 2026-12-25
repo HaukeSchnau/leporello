@@ -21,8 +21,8 @@ final class BuildTest extends TestCase
         self::assertSame(0, $exitCode);
         $output = self::decode($stdout);
         self::assertSame(
-            ['schema' => 'build/schema.json', 'classes' => 'build/classes.php', 'phpstan' => 'build/phpstan.neon', 'tokens' => 'build/tokens.css'],
-            array_slice($output, 0, 4),
+            ['schema' => 'build/schema.json', 'classes' => 'build/classes.php', 'phpstan' => 'build/phpstan.neon', 'assets' => 'build/assets.php', 'tokens' => 'build/tokens.css'],
+            array_slice($output, 0, 5),
         );
 
         $dump = self::decode($this->read('build/schema.json'));
@@ -50,7 +50,7 @@ final class BuildTest extends TestCase
 
     public function testARebuildWithoutASchemaChangeWritesIdenticalFiles(): void
     {
-        $files = ['build/schema.json', 'build/classes.php', 'build/phpstan.neon'];
+        $files = ['build/schema.json', 'build/classes.php', 'build/assets.php', 'build/phpstan.neon'];
         $this->leporello(['build']);
         $first = array_map($this->read(...), $files);
 

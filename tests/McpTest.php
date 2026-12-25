@@ -364,8 +364,8 @@ final class McpTest extends TestCase
 
         self::assertSame(['url' => 'https://backstube-moewe.test', 'sourceLanguage' => 'de', 'languages' => ['de', 'en']], self::at($site, 'site'));
         self::assertSame([
-            ['id' => self::BACKSTUBE, 'path' => 'backstube', 'url' => 'https://backstube-moewe.test/backstube/', 'template' => 'abschnitte', 'status' => 'listed', 'title' => 'Über die Backstube', 'translations' => ['en' => ['current' => 1, 'stale' => 1, 'missing' => 5]]],
             ['id' => self::HOME, 'path' => 'home', 'url' => 'https://backstube-moewe.test/', 'template' => 'seite', 'status' => 'listed', 'title' => 'Backstube Möwe – Brot & Kuchen', 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 1]]],
+            ['id' => self::BACKSTUBE, 'path' => 'backstube', 'url' => 'https://backstube-moewe.test/backstube/', 'template' => 'abschnitte', 'status' => 'listed', 'title' => 'Über die Backstube', 'translations' => ['en' => ['current' => 1, 'stale' => 1, 'missing' => 5]]],
             ['id' => 'pg_01JFQ9K0NTAKT0000000000000', 'path' => 'kontakt', 'url' => 'https://backstube-moewe.test/kontakt/', 'template' => 'seite', 'status' => 'listed', 'title' => 'Kontakt', 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 1]]],
             ['id' => 'pg_01JFQ9TERM0000000000000000', 'path' => 'termine', 'url' => 'https://backstube-moewe.test/termine/', 'template' => 'seite', 'status' => 'listed', 'title' => 'Termine', 'translations' => ['en' => ['current' => 0, 'stale' => 0, 'missing' => 1]]],
             // title, untertitel, teaser: raum opted out of translation.
@@ -405,11 +405,22 @@ final class McpTest extends TestCase
         ]], self::at($this->getSite(), 'images'));
         self::assertSame([], self::at($site, 'openProposals'));
         self::assertArrayNotHasKey('nextCursor', $site);
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/film.mp4']);
+        self::assertSame(0, $exitCode, $stdout);
+        $film = self::decode($stdout)['media'];
+        self::assertIsString($film);
+        $files = self::array(self::at($this->getSite(), 'files'));
+        self::assertSame(['pdf', 'pdf', 'video'], array_column($files, 'kind'));
+        self::assertIsArray($files[2]);
+        self::assertSame(['id' => $film, 'kind' => 'video', 'bytes' => 42394, 'title' => 'film', 'caption' => null, 'credit' => null, 'usedOn' => []], array_diff_key($files[2], ['url' => true]));
     }
 
     private function importPdf(): void
     {
-        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/flyer.pdf']);
+        // The fixture's library has the flyer as it is.
+        file_put_contents("$this->site.pdf", file_get_contents(__DIR__ . '/fixtures/media/flyer.pdf') . "\n");
+        [$exitCode, $stdout] = $this->leporello(['media:import', "$this->site.pdf"]);
+        unlink("$this->site.pdf");
         self::assertSame(0, $exitCode, $stdout);
     }
 
@@ -438,7 +449,7 @@ final class McpTest extends TestCase
         for ($i = 0; $i < 130; $i++) {
             $id = sprintf('pg_01JFQ9M00000000000000%05d', $i);
             mkdir(sprintf('%s/content/termine/kurs-%03d', $this->site, $i));
-            file_put_contents(sprintf('%s/content/termine/kurs-%03d/page.json', $this->site, $i), (string) json_encode(['format' => 1, 'id' => $id, 'template' => 'seite', 'status' => 'listed', 'fields' => ['title' => "Kurs $i"]]));
+            file_put_contents(sprintf('%s/content/termine/kurs-%03d/page.json', $this->site, $i), (string) json_encode(['format' => 2, 'id' => $id, 'template' => 'seite', 'status' => 'listed', 'fields' => ['title' => "Kurs $i"]]));
         }
 
         $first = $this->getSite();
@@ -984,7 +995,7 @@ final class McpTest extends TestCase
             'id' => $id,
             'status' => $status,
             ...($status === 'editing' ? ['rev' => 1, 'baseSeq' => 0] : []),
-            'format' => 1,
+            'format' => 2,
             'author' => $author,
             'createdAt' => '2026-12-20T10:00:00Z',
             'changes' => [['page' => $page, 'field' => 'title', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Backstube Möwe']],

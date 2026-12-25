@@ -9,6 +9,7 @@ use Leporello\Changes\ChangeLog;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
+use Leporello\Changes\PageOrder;
 use Leporello\Changes\PreviewLink;
 use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
@@ -22,12 +23,12 @@ use Leporello\Doctor;
 use Leporello\Json;
 use Leporello\Mail\Mailer;
 use Leporello\Mail\Message;
-use Leporello\Media\ImagePipeline;
 use Leporello\Media\ImageTooLarge;
 use Leporello\Media\Import;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\PdfText;
+use Leporello\Media\Refused;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\OAuth\Grants;
@@ -36,6 +37,7 @@ use Leporello\Render\Kit;
 use Leporello\Render\Renderer;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
+use Leporello\Schema\Template;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
 use Leporello\Users\AccountEntry;
@@ -59,6 +61,8 @@ use Leporello\Users\TooManyFailures;
 /**
  * The panel's JSON API under `/panel/api/`. A session cookie authenticates; every write also needs
  * the session's CSRF token in the `X-Leporello-Csrf` header. Answers are never cached.
+ *
+ * @phpstan-import-type Answer from Publish
  */
 final readonly class PanelApi
 {
@@ -89,8 +93,12 @@ final readonly class PanelApi
         'displaced' => 'Diese Seite wandert mit einer anderen gleich weiter. Veröffentliche die Schritte bitte einzeln.',
         'urlClash' => 'Diese Adresse hat schon eine andere Seite.',
         'template' => 'Diese Vorlage gibt es nicht.',
+        'wrongPlace' => 'Seiten mit dieser Vorlage liegen woanders. Wähl bitte eine andere Stelle.',
+        'once' => 'Von dieser Vorlage hat die Website höchstens eine Seite, und die gibt es schon.',
+        'homeStatus' => 'Die Startseite ist immer für alle da.',
         'altRequired' => 'Beschreib bitte, was zu sehen ist. Eine Seite zeigt diese Datei an einer Stelle, die eine Beschreibung braucht.',
         'stillUsed' => 'Diese Datei wird noch verwendet. Nimm sie zuerst überall heraus.',
+        'wrongKind' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus der Mediathek oder lade eine hoch.',
         'missingMedia' => 'Diese Datei ist nicht mehr in der Mediathek.',
     ];
 
@@ -113,7 +121,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Diese Adresse ist ungültig.']);
         }
         $parts = explode('/', $route);
-        $page = $parts[0] === 'pages' ? $parts[1] ?? null : null;
+        $page = $parts[0] === 'pages' && $route !== 'pages/order' ? $parts[1] ?? null : null;
         if ($page !== null && !Ids::isPage($page)) {
             return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
         }
@@ -232,6 +240,7 @@ final readonly class PanelApi
             ),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
+            ['POST', 'pages/order'] => $write(fn (Account $account): array => $this->orderPages($request, $account)),
             ['GET', 'media'] => $read(fn (Account $account): array => $this->media($account)),
             // PUT, because PHP checks a POST body against `post_max_size`, 8 MB by default, before a
             // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
@@ -277,7 +286,7 @@ final readonly class PanelApi
     }
 
     /**
-     * What the panel warns about the host the Site runs on.
+     * What the panel warns about: the host the Site runs on, scheduled changes that can't go live, and a Page at the Site Fields' place.
      *
      * @return list<array<string, string>>
      */
@@ -293,7 +302,31 @@ final readonly class PanelApi
             'reason' => $set['code'],
         ], Publish::of($this->site, $schema)->overdue());
 
-        return [...($warning === null ? [] : [$warning]), ...$overdue];
+        return [...($warning === null ? [] : [$warning]), ...$overdue, ...$this->siteFieldsTaken()];
+    }
+
+    /** @return list<array<string, string>> the warning that a Page sits where the Site Fields go, which keeps them empty and out of the panel */
+    private function siteFieldsTaken(): array
+    {
+        $label = $this->site->schema()->siteFields()?->label;
+        $pages = $this->livePages();
+        if ($label === null || $pages->pathOf(Page::SITE) !== null) {
+            return [];
+        }
+        foreach ($pages->all($this->site->schema()) as $path => $page) {
+            if (str_starts_with("$path/", Template::SITE . '/')) {
+                $title = $page->field('title');
+                $name = is_string($title) ? " „{$title}“" : '';
+
+                return [[
+                    'code' => 'siteFieldsTaken',
+                    'message' => "Unter der Adresse /$path/ liegt die Seite$name. Diesen Platz braucht Leporello für „{$label}“, also für Angaben wie die Telefonnummer. Sie bleiben leer, bis du der Seite eine andere Adresse gibst.",
+                    'page' => $page->id,
+                ]];
+            }
+        }
+
+        return [];
     }
 
     /**
@@ -693,9 +726,38 @@ final readonly class PanelApi
     }
 
     /**
-     * The live Pages in path order, and after them the Pages the editor creates, which are not live
-     * yet. Each carries the editor's draft of it if there is one. The editor's drafts that were
-     * discarded lately come along, so the panel tells them.
+     * Gives the Pages of one folder the order of `{under, pages}`, live at once: `under` is the folder,
+     * null for the top, and `pages` every Page in it but the home Page and those listed by a date. "Rückgängig" reverts the answer's
+     * `id` through any Page.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function orderPages(Request $request, Account $account): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $under = $input->under ?? null;
+        $sent = is_array($input->pages ?? null) ? array_values($input->pages) : null;
+        $pages = array_values(array_filter($sent ?? [], static fn (mixed $id): bool => is_string($id) && Ids::isPage($id)));
+        if (!($under === null || (is_string($under) && Pages::isPath($under))) || $pages !== $sent) {
+            return self::json(400, ['error' => 'Die Reihenfolge braucht under, einen Ordner oder null, und pages, die IDs seiner Seiten.']);
+        }
+        $answer = (new PageOrder($this->site->content, $this->site->schema(), Publish::of($this->site, $this->site->schema())))(self::author($account), $under, $pages);
+
+        return match ($answer['result']) {
+            'unchanged' => self::json(200, $answer),
+            'otherPages' => self::json(409, ['error' => 'Inzwischen gibt es hier andere Seiten. Schau dir die Liste an und versuch es noch einmal.', 'code' => 'otherPages', 'pages' => $answer['pages']]),
+            default => self::published($answer),
+        };
+    }
+
+    /**
+     * The live Pages, and among them the Pages the editor creates, which are not live yet, in order:
+     * Pages::inOrder(). The Page of the Site Fields comes apart from them, as `site`. Each carries the
+     * editor's draft of it if there is one. The editor's drafts that were discarded lately come along, so
+     * the panel tells them.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -708,21 +770,38 @@ final readonly class PanelApi
         $schema = $this->site->schema();
         $summary = static function (string $id, string $path, Page $page) use ($schema): array {
             $title = $page->field('title');
+            // What its Template lists it by, null while it is empty. Only such a Page has the key.
+            $listedBy = $schema->template($page->template)?->dateField();
+            $date = $listedBy === null ? [] : ['date' => $page->field($listedBy)];
 
-            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null, 'sections' => LinkableSections::of($page, $schema)];
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + $date + ['sections' => LinkableSections::of($page, $schema)];
         };
         // How much there is to translate on each Page, once the editor's draft of it is published.
         $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
         $tree = UrlTree::of($this->site);
         // Where visitors find the Page, by language; empty while they can't.
         $urls = static fn (string $path, Page $page): array => ['urls' => (object) ($page->status === 'draft' ? [] : $tree->urls($path))];
-        $list = [];
-        foreach ($pages->paths() as $id => $path) {
-            $page = $pages->get($id);
-            $list[] = $summary($id, $path, $page) + $urls($path, $page) + $translations($page, $drafts[$id] ?? null) + $this->draft($sets, $drafts[$id] ?? null);
+        $siteFields = null;
+        if ($schema->siteFields() !== null && $pages->pathOf(Page::SITE) !== null) {
+            $page = $pages->get(Page::SITE);
+            $draft = $drafts[Page::SITE] ?? null;
+            // Its preview is the home Page, so that is where to see it online.
+            $siteFields = ['title' => $schema->siteFields()->label] + $summary(Page::SITE, Template::SITE, $page)
+                + ['urls' => (object) $tree->urls('home')] + $translations($page, $draft) + $this->draft($sets, $draft);
         }
+        $live = $all = $pages->all($schema);
+        $created = [];
         foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
-            $list[] = $summary($id, $path, $page) + ['urls' => new \stdClass()] + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
+            $all[$path] ??= $page;
+            $created[$path][] = $summary($id, $path, $page) + ['urls' => new \stdClass()] + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
+        }
+        $list = [];
+        foreach (Pages::inOrder($all, $schema) as $path => $page) {
+            if (isset($live[$path])) {
+                $path = (string) $path;
+                $list[] = $summary($page->id, $path, $page) + $urls($path, $page) + $translations($page, $drafts[$page->id] ?? null) + $this->draft($sets, $drafts[$page->id] ?? null);
+            }
+            array_push($list, ...$created[$path] ?? []);
         }
         $discarded = array_map(fn (ChangeSet $set): array => [
             'id' => $set->id,
@@ -733,7 +812,7 @@ final readonly class PanelApi
             'discardedAt' => $set->rejectedAt(),
         ], $sets->discarded(self::author($account)));
 
-        return self::json(200, ['pages' => $list, 'discarded' => $discarded]);
+        return self::json(200, ['pages' => $list, 'site' => $siteFields, 'discarded' => $discarded]);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -896,7 +975,7 @@ final readonly class PanelApi
             $edits[] = ['field' => (string) $field, 'lang' => null, 'before' => null, 'after' => $after];
         }
         $sets = $this->editingSets();
-        $saved = $sets->create(self::author($account), $template, $path, $edits);
+        $saved = $sets->create(self::author($account), $template, $path, $edits, $this->site->now());
         if ($saved['result'] !== 'saved' || $saved['changeSet'] === null) {
             return self::invalid($saved['problems'] ?? []);
         }
@@ -906,8 +985,9 @@ final readonly class PanelApi
     }
 
     /**
-     * The library's files, for an image Field to pick from and for the library to list: each with the
-     * Pages that use it, and the editor's draft of it if there is one.
+     * The library's files, newest first, for an image Field to pick from and for the library to list: each with the
+     * Pages that use it, and the editor's draft of it if there is one. `maxBytes` says how large an
+     * upload of each kind may be, so the panel tells the person before it sends one.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -917,15 +997,20 @@ final readonly class PanelApi
         $uses = $this->uses();
         $sets = $this->editingSets();
         $drafts = $sets->drafts(self::author($account));
+        $pages = $this->livePages()->all($this->site->schema());
+        $lang = $this->site->schema()->sourceLanguage();
         $media = [];
-        foreach ($library->ids() as $id) {
+        foreach (array_reverse($library->ids()) as $id) {
             $file = $library->get($id);
             if ($file !== null) {
-                $media[] = $this->mediaEntry($library, $file) + ['uses' => $this->usedOn($uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
+                $media[] = self::mediaEntry($library, $file, $lang) + ['uses' => $this->usedOn($pages, $uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
             }
         }
 
-        return self::json(200, ['media' => $media]);
+        // A thousand files make 600 KB of JSON that shrinks to a tenth, and not every host compresses what PHP answers.
+        ini_set('zlib.output_compression', '1');
+
+        return self::json(200, ['media' => $media, 'maxBytes' => Doctor::uploadLimits($this->site)]);
     }
 
     /**
@@ -955,10 +1040,10 @@ final readonly class PanelApi
         );
 
         return self::json(200, [
-            'media' => $this->mediaEntry($library, $file),
+            'media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage()),
             'record' => $file->decoded(),
             'fields' => $fields,
-            'uses' => $this->usedOn($this->uses()[$id] ?? []),
+            'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
             'versions' => $this->versions($library, $file),
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
@@ -978,20 +1063,20 @@ final readonly class PanelApi
     }
 
     /**
-     * The Pages a file's uses are on, once each, in path order, as the library lists them.
+     * The Pages a file's uses are on, once each, in order, as the library lists them, the Site Fields first.
      *
+     * @param array<int|string, Page> $pages every Page by path, read once for all files
      * @param list<array{page: string, field: string, lang?: string}> $uses
      * @return list<array{page: string, path: string, title: ?string}>
      */
-    private function usedOn(array $uses): array
+    private function usedOn(array $pages, array $uses): array
     {
-        $pages = $this->livePages();
         $on = array_flip(array_column($uses, 'page'));
-        $list = [];
-        foreach ($pages->paths() as $id => $path) {
-            if (isset($on[$id])) {
-                $title = $pages->get($id)->field('title');
-                $list[] = ['page' => $id, 'path' => $path, 'title' => is_string($title) ? $title : null];
+        $list = isset($on[Page::SITE]) ? [['page' => Page::SITE, 'path' => Template::SITE, 'title' => $this->site->schema()->siteFields()?->label]] : [];
+        foreach ($pages as $path => $page) {
+            if (isset($on[$page->id])) {
+                $title = $page->field('title');
+                $list[] = ['page' => $page->id, 'path' => (string) $path, 'title' => is_string($title) ? $title : null];
             }
         }
 
@@ -1045,34 +1130,60 @@ final readonly class PanelApi
      */
     private function newVersion(Request $request, string $id): array
     {
-        if ($request->file === null) {
-            return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', Request::MAX_FILE_BYTES >> 20), 'code' => 'tooBig']);
-        }
-        $name = self::fileName($request);
-        if ($name === null) {
-            return self::json(400, ['error' => 'Eine Datei braucht ihren Namen in X-Leporello-File-Name.']);
-        }
         $library = Library::of($this->site);
         $current = $library->get($id)?->file();
         if ($current === null) {
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
         }
-        try {
-            $upload = Upload::check($request->file, $name);
-            $kind = MediaFile::replacementProblem($current, $upload);
-            if ($kind !== null) {
-                return self::json(422, ['error' => $current['type'] === 'application/pdf' ? 'Eine PDF ersetzt du nur durch eine PDF.' : 'Ein Bild ersetzt du nur durch ein Bild.', 'code' => 'kind']);
+
+        return $this->received($request, function (string $path, string $name) use ($library, $id, $current): array {
+            $upload = Upload::check($path, $name);
+            if (MediaFile::replacementProblem($current, $upload) !== null) {
+                return self::json(422, ['error' => 'Eine Datei ersetzt du nur durch eine Datei derselben Art.', 'code' => 'kind']);
             }
-            [$version, $files] = ImagePipeline::files($request->file, $upload, $name);
+            $version = $library->add($id, $path, $upload, $name);
+            $answer = ['version' => $version] + $library->urls($id, $version);
+
+            return self::json(201, $answer + $this->text($library, $id, $version, $answer));
+        });
+    }
+
+    /**
+     * What $store answers for the uploaded file, which it gets as a temp file with the name the person
+     * gave it, or the answer that refuses it.
+     *
+     * @param \Closure(string, string): array{int, string, array<string, string>} $store
+     * @return array{int, string, array<string, string>}
+     */
+    private function received(Request $request, \Closure $store): array
+    {
+        $name = self::fileName($request);
+        if ($name === null) {
+            return self::json(400, ['error' => 'Eine Datei braucht ihren Namen in X-Leporello-File-Name.']);
+        }
+        $most = max(Upload::MAX_BYTES);
+        // Refused before it is copied, when the browser says how much it sends.
+        $path = (int) $request->header('Content-Length') > $most ? null : Library::of($this->site)->receive(Request::upload(), $most);
+        try {
+            $limit = $path === null ? $most : Upload::maxBytes($path);
+            // A cut-off MP3 would pass as a shorter one.
+            if ($path !== null && $request->header('Content-Length') !== '' && filesize($path) !== (int) $request->header('Content-Length')) {
+                return self::json(400, ['error' => 'Die Datei ist nicht vollständig angekommen.', 'code' => 'cutShort']);
+            }
+            if ($path === null || filesize($path) > $limit) {
+                return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', $limit >> 20), 'code' => 'tooBig']);
+            }
+
+            return $store($path, $name);
         } catch (ImageTooLarge $e) {
             return self::json(422, ['error' => $e->getMessage(), 'code' => 'imageTooLarge', 'maxMp' => $e->maxMp]);
-        } catch (ContentError $e) {
-            return self::json(422, ['error' => $e->getMessage(), 'code' => 'file']);
+        } catch (Refused $e) {
+            return self::json(422, ['error' => $e->refusal->german(), 'code' => $e->refusal->value]);
+        } finally {
+            if ($path !== null) {
+                @unlink($path);
+            }
         }
-        $library->store($id, $files);
-        $answer = ['version' => $version] + $library->urls($id, $version);
-
-        return self::json(201, $answer + $this->text($library, $id, $version, $request->file, $answer));
     }
 
     /**
@@ -1083,14 +1194,14 @@ final readonly class PanelApi
      * @param array<string, mixed> $answer what the request answers besides
      * @return array{text?: bool} whether the text was read, for a PDF
      */
-    private function text(Library $library, string $id, array $version, string $bytes, array $answer): array
+    private function text(Library $library, string $id, array $version, array $answer): array
     {
         if ($version['type'] !== 'application/pdf') {
             return [];
         }
         [, $body, $headers] = self::json(201, $answer + ['text' => false]);
 
-        return ['text' => PdfText::store($library, $id, $version, $bytes, static function () use ($body, $headers): void {
+        return ['text' => PdfText::store($library, $id, $version, static function () use ($body, $headers): void {
             if (!headers_sent()) {
                 // PHP's fatal error set a 500 status line, which only another status line replaces.
                 header('HTTP/1.1 201 Created');
@@ -1113,36 +1224,33 @@ final readonly class PanelApi
     /**
      * Adds the body to the library as the file `X-Leporello-File-Name` names, live at once, as
      * `media:import` does. The panel has shrunk a photo before it sent it. The file's title is its
-     * name without the extension, so the person recognises it in the library.
+     * name without the extension, so the person recognises it in the library. For a file the library
+     * has already, the answer is that one, with `known`.
      *
      * @return array{int, string, array<string, string>}
      */
     private function upload(Request $request, Account $account): array
     {
-        if ($request->file === null) {
-            return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', Request::MAX_FILE_BYTES >> 20), 'code' => 'tooBig']);
-        }
-        $name = self::fileName($request);
-        if ($name === null) {
-            return self::json(400, ['error' => 'Eine Datei braucht ihren Namen in X-Leporello-File-Name.']);
-        }
-        $title = trim(pathinfo($name, PATHINFO_FILENAME));
-        try {
-            [$id, $version, $answer] = Import::file($this->site, $request->file, $name, self::author($account), $title === '' ? null : $title);
-        } catch (ImageTooLarge $e) {
-            return self::json(422, ['error' => $e->getMessage(), 'code' => 'imageTooLarge', 'maxMp' => $e->maxMp]);
-        } catch (ContentError $e) {
-            return self::json(422, ['error' => $e->getMessage(), 'code' => 'file']);
-        }
-        if ($answer['result'] !== 'live') {
+        return $this->received($request, fn (string $path, string $name): array => $this->imported(...(new Import($this->site, self::author($account)))->file($path, $name)));
+    }
+
+    /**
+     * @param ?Answer $answer null when the library had the file
+     * @return array{int, string, array<string, string>}
+     */
+    private function imported(MediaFile $file, ?array $answer): array
+    {
+        if ($answer !== null && $answer['result'] !== 'live') {
             return self::published($answer);
         }
         $library = Library::of($this->site);
-        $file = $library->get($id) ?? throw new \LogicException("The upload $id went live without its record.");
-        $entry = ['media' => $this->mediaEntry($library, $file)];
-        $text = $this->text($library, $id, $version, $request->file, $entry);
+        $entry = ['media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage())];
+        if ($answer === null) {
+            return self::json(200, $entry + ['known' => true]);
+        }
+        $text = $this->text($library, $file->id, $file->file(), $entry);
         if ($text['text'] ?? false) {
-            // The search index takes in the text the Publish before it could not see yet.
+            // A Page may use the file by now, and its Publish indexed it without the text.
             Publish::of($this->site, $this->site->schema())->hold(static fn () => null);
         }
 
@@ -1154,10 +1262,10 @@ final readonly class PanelApi
      *
      * @return array{id: string, type: string, url: ?string, thumbnail: ?string, title: mixed, alt: mixed, record: \stdClass}
      */
-    private function mediaEntry(Library $library, MediaFile $file): array
+    private static function mediaEntry(Library $library, MediaFile $file, string $lang): array
     {
         $url = $library->url($file->id);
-        $picture = $library->picture($file->id, $this->site->schema()->sourceLanguage());
+        $picture = $library->picture($file->id, $lang);
 
         return [
             'id' => $file->id,
@@ -1371,12 +1479,19 @@ final readonly class PanelApi
         $reverts = $this->reverts($sets);
         $answer = $reverts->revert(self::author($account), $page, $id, $resolutions);
 
+        if ($answer['result'] === 'conflicted' && $reverts->pending(self::author($account), $id)?->ordersPages() === true) {
+            // An order is one thing: there are no Fields to choose from, so the newer order stays.
+            $reverts->cancel(self::author($account), $id);
+            $answer = ['result' => 'orderMoved', 'id' => $id];
+        }
+
         return match ($answer['result']) {
             'conflicted' => self::json(409, [
                 'error' => 'Jemand hat dieselben Felder inzwischen geändert. Entscheide bei jedem, welche Fassung gilt.',
                 'code' => 'conflicted',
                 'revert' => $this->revertView($sets, $reverts->pending(self::author($account), $id) ?? throw new \LogicException('A conflicted revert stays pending.')),
             ]),
+            'orderMoved' => self::json(409, ['error' => 'Die Reihenfolge hat sich seitdem noch einmal geändert. Es bleibt alles, wie es jetzt ist.', 'code' => 'orderMoved']),
             'unknown' => self::json(404, ['error' => 'Diese Änderung ist nicht veröffentlicht.', 'code' => 'unknown']),
             'cannot' => self::json(422, ['error' => 'Diese Änderung lässt sich hier nicht rückgängig machen.', 'code' => 'cannot']),
             'alreadyReverted' => self::json(409, ['error' => 'Diese Änderung wurde schon rückgängig gemacht.', 'code' => 'alreadyReverted'] + $answer),

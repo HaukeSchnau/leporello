@@ -1,6 +1,6 @@
 <?php /** @var \Site\BildreiheSection $section */ ?>
 <div class="bildreihe-inner">
-<?php if ($section->titel->raw() !== ''): ?>
+<?php if (!$section->titel->isEmpty()): ?>
 <h2 class="bildreihe-titel" data-field="<?= $section->titel->field ?>"><?= $section->titel ?></h2>
 <?php endif ?>
 <ul class="bildreihe-bilder">

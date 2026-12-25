@@ -1,0 +1,30 @@
+.seitenkopf {
+	container-type: inline-size;
+}
+
+.seitenkopf .seitenkopf-inner {
+	display: grid;
+	gap: var(--space-3);
+	max-width: var(--text-max);
+	margin-inline: auto;
+	padding: var(--space-section) var(--gutter) 0;
+}
+
+/* An event or a news item may have no Sections, so nothing below it keeps the footer away. */
+.seitenkopf:last-child .seitenkopf-inner {
+	padding-bottom: var(--space-section);
+}
+
+.seitenkopf h1 {
+	font-size: var(--text-display);
+}
+
+.seitenkopf .seitenkopf-marke {
+	justify-self: start;
+	padding: 0.2em 0.8em;
+	border-radius: 999px;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-size: var(--text-sm);
+	font-weight: 600;
+}

@@ -6,21 +6,47 @@ namespace Leporello\Content;
 
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Schema\Template;
 
 /** One `page.json`: the truth for a Page's current state, always written in this key order. */
 final readonly class Page
 {
-    private const array KEYS = ['format', 'id', 'template', 'status', 'fields', 'translations'];
+    /** The field of a Change set's change that sets a Page's place among its siblings. */
+    public const string SORT = '$sort';
 
-    /** @param \stdClass $fields Field values in their stored order; never changed after construction */
+    /** The field of a Change set's change that sets who sees the Page, one of STATUSES. */
+    public const string STATUS = '$status';
+
+    /** What a Change set sets on the Page itself, which reads and writes like a Field (field(), withField()). */
+    public const array OWN = [self::SORT, self::STATUS];
+
+    /** Public and in menus and lists, public only, and not public. */
+    public const array STATUSES = ['listed', 'unlisted', 'draft'];
+
+    /** The ID of the one Page without an address, which holds the Site Fields. It is the same on every Site, so it can be edited before its file exists. */
+    public const string SITE = 'pg_0000000000000000000000S1TE';
+
+    private const array KEYS = ['format', 'id', 'template', 'status', 'sort', 'fields', 'translations'];
+
+    /**
+     * @param ?int $sort the Page's place among the Pages of its folder, from 1; null when no one gave it one (Pages::inOrder())
+     * @param \stdClass $fields Field values in their stored order; never changed after construction
+     */
     private function __construct(
         public int $format,
         public string $id,
         public string $template,
         public string $status,
+        public ?int $sort,
         private \stdClass $fields,
         private ?\stdClass $translations,
     ) {}
+
+    /** The Page of the Site Fields while it has no file: every value is empty. */
+    public static function emptySite(int $format): self
+    {
+        return new self($format, self::SITE, Template::SITE, 'unlisted', null, new \stdClass(), null);
+    }
 
     public static function fromJson(string $json, string $path): self
     {
@@ -54,7 +80,12 @@ final readonly class Page
             throw new ContentError("$path needs format, a pg_ id, template, status and fields.");
         }
 
-        return new self($page->format, $page->id, $page->template, $page->status, $page->fields, $translations);
+        $sort = null;
+        if (property_exists($page, 'sort')) {
+            $sort = self::isSort($page->sort) ? $page->sort : throw new ContentError("$path: sort must be a whole number from 1.");
+        }
+
+        return new self($page->format, $page->id, $page->template, $page->status, $sort, $page->fields, $translations);
     }
 
     /** Names the Page as it is, so that a reader can say later which state they read. Any change to it gives another. */
@@ -63,9 +94,14 @@ final readonly class Page
         return substr(hash('sha256', $this->toJson()), 0, 12);
     }
 
+    /** A Field's value, or what OWN names. */
     public function field(string $name): mixed
     {
-        return $this->fields->{$name} ?? null;
+        return match ($name) {
+            self::SORT => $this->sort,
+            self::STATUS => $this->status,
+            default => $this->fields->{$name} ?? null,
+        };
     }
 
     /** A Field's value in $lang: its Translation's value, or the source value when it has none. Null is the source language. */
@@ -87,12 +123,21 @@ final readonly class Page
         return $fields;
     }
 
+    /** @throws ContentError when $value is no place, at SORT, or no status, at STATUS */
     public function withField(string $name, mixed $value): self
     {
+        if ($name === self::SORT) {
+            $sort = $value === null || self::isSort($value) ? $value : throw new ContentError('must be a whole number from 1, or null');
+
+            return new self($this->format, $this->id, $this->template, $this->status, $sort, $this->fields, $this->translations);
+        }
+        if ($name === self::STATUS) {
+            return new self($this->format, $this->id, $this->template, self::status($value), $this->sort, $this->fields, $this->translations);
+        }
         $fields = clone $this->fields;
         $fields->{$name} = $value;
 
-        return new self($this->format, $this->id, $this->template, $this->status, $fields, $this->translations);
+        return new self($this->format, $this->id, $this->template, $this->status, $this->sort, $fields, $this->translations);
     }
 
     /** @return array<string, mixed> each language's Translations, as stored, by language */
@@ -131,7 +176,7 @@ final readonly class Page
             $translations->{$lang} = $byPath;
         }
 
-        return new self($this->format, $this->id, $this->template, $this->status, $this->fields, get_object_vars($translations) === [] ? null : $translations);
+        return new self($this->format, $this->id, $this->template, $this->status, $this->sort, $this->fields, get_object_vars($translations) === [] ? null : $translations);
     }
 
     public function toJson(): string
@@ -141,12 +186,25 @@ final readonly class Page
             'id' => $this->id,
             'template' => $this->template,
             'status' => $this->status,
-            'fields' => $this->fields,
-        ];
+        ]
+            + ($this->sort === null ? [] : ['sort' => $this->sort])
+            + ['fields' => $this->fields];
         if ($this->translations !== null) {
             $page['translations'] = $this->translations;
         }
 
         return Json::encode($page);
+    }
+
+    /** @throws ContentError when $value is none of STATUSES */
+    public static function status(mixed $value): string
+    {
+        return is_string($value) && in_array($value, self::STATUSES, true) ? $value : throw new ContentError('must be one of ' . implode(', ', self::STATUSES));
+    }
+
+    /** @phpstan-assert-if-true int<1, max> $value */
+    private static function isSort(mixed $value): bool
+    {
+        return is_int($value) && $value >= 1;
     }
 }

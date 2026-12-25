@@ -79,16 +79,23 @@ final readonly class Sftp
      */
     public function run(array $commands): string
     {
-        $process = proc_open([...$this->command, '-b', '-', $this->destination], [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $this->env);
+        // Files, not pipes: sftp prints each command it gets, and a pipe holds 64 KB, or 8 KB for a user with
+        // many of them open. Deleting a release takes a command for each file, so sftp would wait for us to
+        // read while we wait for it to take the next command.
+        [$input, $errors] = [tmpfile(), tmpfile()];
+        if ($input === false || $errors === false) {
+            throw new DeployError('Could not create a temp file for the sftp commands.');
+        }
+        fwrite($input, implode("\n", ['cd ' . self::quote($this->root), ...$commands]) . "\n");
+        rewind($input);
+        $process = proc_open([...$this->command, '-b', '-', $this->destination], [0 => $input, 1 => ['pipe', 'w'], 2 => $errors], $pipes, null, $this->env);
         if (!is_resource($process)) {
             throw new DeployError('Could not start sftp. A Deploy needs OpenSSH\'s sftp on the PATH.');
         }
-        fwrite($pipes[0], implode("\n", ['cd ' . self::quote($this->root), ...$commands]) . "\n");
-        fclose($pipes[0]);
         $stdout = (string) stream_get_contents($pipes[1]);
-        $stderr = (string) stream_get_contents($pipes[2]);
         if (proc_close($process) !== 0) {
-            throw new DeployError(self::failure($stderr));
+            rewind($errors);
+            throw new DeployError(self::failure((string) stream_get_contents($errors)));
         }
 
         return $stdout;

@@ -29,7 +29,7 @@ for (const width of [1440, 390]) {
         JSON.stringify({
           id: OVERDUE,
           status: "approved",
-          format: 1,
+          format: 2,
           author: "user:ben",
           publishAt: "2026-01-05T07:00:00Z",
           changes: [{ page: KURS, field: "title", before: "Brotbackkurs", after: "x".repeat(71) }],
@@ -53,7 +53,7 @@ for (const width of [1440, 390]) {
       await site.createEditor(BEN, BENS_PASSWORD)
       const ben = await (await browser.newContext({ viewport: { width, height: 900 }, locale: "de-DE" })).newPage()
       await logIn(ben, site, BEN, BENS_PASSWORD)
-      await expect(rail(ben).getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
+      await expect(rail(ben).getByRole("link", { name: "Termine" })).toBeVisible()
       await expect(rail(ben).getByRole("link", { name: "Server" })).toHaveCount(0)
       await ben.goto(`${site.url}/panel/#/server`)
       await expect(ben.getByText(/^(Wähl links eine Seite aus|Tipp auf die Seite), die du bearbeiten möchtest\.$/)).toBeVisible()

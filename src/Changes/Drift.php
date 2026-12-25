@@ -207,6 +207,19 @@ final readonly class Drift
     private static function withField(\stdClass $page, FieldPath $path, mixed $after): \stdClass
     {
         $page = clone $page;
+        if ($path->field === Page::SORT) {
+            unset($page->sort);
+            if ($after !== null) {
+                $page->sort = $after;
+            }
+
+            return $page;
+        }
+        if ($path->field === Page::STATUS) {
+            $page->status = $after;
+
+            return $page;
+        }
         $page->fields = $page->fields instanceof \stdClass ? clone $page->fields : new \stdClass();
         $page->fields->{$path->field} = $path->write($page->fields->{$path->field} ?? null, $after);
 

@@ -5,6 +5,7 @@ import * as Result from "effect/Result"
 import { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
 import { Latest } from "./Latest.ts"
+import { PageTree } from "./PageTree.ts"
 import { Passkey } from "./Passkey.ts"
 
 // Who is logged in, and what the panel loaded for them: the dump and the list of Pages.
@@ -23,6 +24,7 @@ export type Auth =
       readonly session: Api.Session
       readonly dump: Dump.Shape
       readonly pages: ReadonlyArray<Api.PageSummary>
+      readonly site: Api.PageSummary | null
       /** The editor's drafts the server discarded lately, which the panel tells them about. */
       readonly discarded: ReadonlyArray<Api.Discarded>
     }
@@ -62,7 +64,7 @@ const enter = (session: Api.Session): Effect.Effect<Auth, Api.Unauthorized | Api
       // A list asked for in an earlier session names that person's drafts.
       askPages()
       return Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(
-        Effect.map(([dump, { pages, discarded }]) => ({ kind: "in", session, dump, pages, discarded }) as const),
+        Effect.map(([dump, { pages, site, discarded }]) => ({ kind: "in", session, dump, pages, site, discarded }) as const),
       )
   }
 }
@@ -134,6 +136,10 @@ export const refreshPages = async (registry: AtomRegistry.AtomRegistry) => {
   const result = await Effect.runPromise(Effect.result(Api.pages))
   if (Result.isSuccess(result) && isNewest()) registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, ...result.success } : auth))
 }
+
+/** Shows the Pages of one folder in the order `ids` until the server's list comes. */
+export const reorderPages = (registry: AtomRegistry.AtomRegistry, ids: ReadonlyArray<string>) =>
+  registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, pages: PageTree.reordered(auth.pages, ids) } : auth))
 
 export const signedOut = (registry: AtomRegistry.AtomRegistry) =>
   registry.set(authAtom, { kind: "out", message: "Deine Sitzung ist abgelaufen. Melde dich bitte neu an." })

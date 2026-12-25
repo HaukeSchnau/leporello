@@ -9,6 +9,7 @@ use Leporello\Http\Request;
 use Leporello\Media\ImagePipeline;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
+use Leporello\Media\Upload;
 use Leporello\OAuth\ClientMetadata;
 use Leporello\Render\HtmlCache;
 
@@ -39,6 +40,9 @@ final readonly class Doctor
     public const array EXTENSIONS = ['mbstring', 'json', 'zlib', 'ctype', 'tokenizer', 'zip'];
     private const int MEMORY_FLOOR_MB = 128;
     private const int TIMEOUT = 5;
+
+    /** How long the upload probe waits for the server to take in a body as large as the largest film. */
+    private const int UPLOAD_TIMEOUT = 20;
 
     /** A probe key older than this opens nothing, even if a run died before deleting it. */
     private const int KEY_LIFETIME = 60;
@@ -127,7 +131,7 @@ final readonly class Doctor
      *
      * @param bool $apacheTime whether Apache's `%{TIME}` arrived with the request
      * @param bool $rewritten whether Apache rewrote the request before PHP got it, as `.htaccess` does
-     * @return array<string, bool>|null
+     * @return array<string, bool|int>|null
      */
     public static function answerProbe(SiteFiles $site, string $path, Request $request, bool $apacheTime, bool $rewritten): ?array
     {
@@ -142,6 +146,7 @@ final readonly class Doctor
             'flock' => ['excluded' => SiteLock::flock("$site->content/.changes")->holdIfFree(static fn (): bool => true) === null],
             'time' => ['apacheTime' => $apacheTime, 'htaccess' => $apacheTime || $rewritten],
             'authorization' => ['authorization' => hash_equals("Bearer $key", $request->header('Authorization'))],
+            'upload' => ['bytes' => self::length(Request::upload())],
             default => null,
         };
     }
@@ -150,13 +155,16 @@ final readonly class Doctor
     private function checks(): array
     {
         [$time, $apacheTime] = $this->time();
+        $flock = $this->flock();
 
         return [
             'php' => self::php(),
             'extensions' => self::extensions(),
             'memory' => self::memory(),
             'webp' => self::webp(),
-            'flock' => $this->flock(),
+            // A server that answered no small request would only make a large one wait.
+            'upload' => $flock['ok'] === null ? self::unknown(self::UNREACHABLE) : $this->upload(),
+            'flock' => $flock,
             'link' => $this->link(),
             'htaccessDeny' => $this->htaccessDeny(),
             'cache' => $this->cache($apacheTime !== null),
@@ -229,6 +237,87 @@ final readonly class Doctor
     private static function webp(): array
     {
         return self::check(extension_loaded('gd') && (imagetypes() & IMG_WEBP) !== 0, [], 'GD kann kein WebP schreiben. Bilder werden nur als JPEG oder PNG ausgeliefert.');
+    }
+
+    /**
+     * How large a body reaches PHP. A host may cap it in the web server, which PHP cannot read, so a
+     * request as large as the largest film goes out, then half as large, until one arrives.
+     *
+     * @return HostCheck
+     */
+    private function upload(): array
+    {
+        $most = max(Upload::MAX_BYTES);
+        for ($bytes = $most; $bytes >= 1 << 20; $bytes >>= 1) {
+            $answer = $this->send($bytes);
+            if ($answer === null) {
+                return self::unknown(self::UNREACHABLE);
+            }
+            if (($answer['bytes'] ?? null) === $bytes) {
+                return self::check($bytes === $most, ['maxBytes' => $bytes], sprintf('Der Webserver nimmt keine Datei an, die größer als %d MB ist. Leporello nimmt Filme und Tonaufnahmen bis %d MB, wenn der Hoster es erlaubt.', $bytes >> 20, $most >> 20));
+            }
+        }
+
+        return self::check(false, ['maxBytes' => 1 << 20], 'Der Webserver nimmt nicht einmal eine Datei von 1 MB an, deshalb schlägt das Hochladen fehl.');
+    }
+
+    /** @return array<string, int> the most bytes an upload of each kind may have: what Leporello takes, or less where the last check found that the host takes less */
+    public static function uploadLimits(SiteFiles $site): array
+    {
+        $checks = self::report($site)['checks'] ?? null;
+        $upload = is_array($checks) ? $checks['upload'] ?? null : null;
+        $host = is_array($upload) && is_int($upload['maxBytes'] ?? null) ? $upload['maxBytes'] : PHP_INT_MAX;
+
+        return array_map(static fn (int $bytes): int => min($bytes, $host), Upload::MAX_BYTES);
+    }
+
+    /**
+     * Sends the upload probe a body of $bytes zeros.
+     *
+     * @return array<string, mixed>|null what PHP answered, empty when the server refused the body, null when it can't be reached or takes too long
+     */
+    private function send(int $bytes): ?array
+    {
+        $socket = self::connect($this->server, $this->host);
+        if ($socket === false) {
+            return null;
+        }
+        stream_set_timeout($socket, self::UPLOAD_TIMEOUT);
+        $deadline = microtime(true) + self::UPLOAD_TIMEOUT;
+        fwrite($socket, 'PUT ' . self::PROBES . "upload HTTP/1.0\r\nHost: $this->host\r\nX-Leporello-Probe: $this->key\r\nContent-Type: application/octet-stream\r\nContent-Length: $bytes\r\n\r\n");
+        $block = str_repeat("\0", 1 << 16);
+        // Without blocking, since a server that stops reading but stays connected would hold the check for ever.
+        stream_set_blocking($socket, false);
+        for ($sent = 0; $sent < $bytes; $sent += $written) {
+            [$read, $write, $except] = [null, [$socket], null];
+            if (stream_select($read, $write, $except, self::UPLOAD_TIMEOUT) !== 1 || microtime(true) > $deadline) {
+                fclose($socket);
+
+                return null;
+            }
+            // A server that refuses the body closes the connection, and then a write fails.
+            $written = @fwrite($socket, $block, max(0, $bytes - $sent));
+            if ($written === false) {
+                break;
+            }
+        }
+        stream_set_blocking($socket, true);
+        $response = @stream_get_contents($socket);
+        $timedOut = stream_get_meta_data($socket)['timed_out'];
+        fclose($socket);
+        if ($timedOut) {
+            return null;
+        }
+
+        return self::answer(self::parsed($response) ?? [0, '']) ?? [];
+    }
+
+    /** @param resource $stream */
+    private static function length($stream): int
+    {
+        for ($length = 0; !feof($stream); $length += strlen((string) fread($stream, 1 << 16)));
+
+        return $length;
     }
 
     /**
@@ -483,11 +572,14 @@ final readonly class Doctor
         fwrite($socket, "$request\r\n");
         $response = stream_get_contents($socket);
         fclose($socket);
-        if (!is_string($response) || preg_match('~\AHTTP/1\.[01] (\d{3})[^\r\n]*\r\n.*?\r\n\r\n(.*)\z~s', $response, $match) !== 1) {
-            return null;
-        }
 
-        return [(int) $match[1], $match[2]];
+        return self::parsed($response);
+    }
+
+    /** @return array{int, string}|null the status and body */
+    private static function parsed(string|false $response): ?array
+    {
+        return $response !== false && preg_match('~\AHTTP/1\.[01] (\d{3})[^\r\n]*\r\n.*?\r\n\r\n(.*)\z~s', $response, $match) === 1 ? [(int) $match[1], $match[2]] : null;
     }
 
     /**

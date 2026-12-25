@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import { useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
+import { Kind } from "./Kind.ts"
 import { Panel } from "./Panel.ts"
 
 // The admin's Server screen: what the doctor check found on the host, the largest image it resizes,
@@ -15,6 +16,7 @@ const checkLabels: Readonly<Record<string, string>> = {
   extensions: "PHP-Erweiterungen",
   memory: "Arbeitsspeicher",
   webp: "WebP-Bilder",
+  upload: "Hochladen",
   flock: "Dateisperre",
   link: "Sicheres Speichern",
   htaccessDeny: "Geschützte Ordner",
@@ -92,6 +94,12 @@ export function Server({ session }: { readonly session: Api.Session }) {
           <dl className="srv-facts">
             <dt>Bilder bis</dt>
             <dd>{budget === undefined || budget === null ? "ohne Grenze" : `${megapixels(budget)} Megapixel`}</dd>
+            {doctor.checks.upload?.maxBytes !== undefined && (
+              <>
+                <dt>Dateien bis</dt>
+                <dd>{Kind.size(doctor.checks.upload.maxBytes)}</dd>
+              </>
+            )}
             <dt>Zuletzt geprüft</dt>
             <dd>{checkedAt(doctor.checkedAt)}</dd>
           </dl>

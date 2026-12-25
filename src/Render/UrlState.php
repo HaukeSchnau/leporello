@@ -7,8 +7,10 @@ namespace Leporello\Render;
 use Leporello\Changes\FieldChange;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Content\Unreadable;
 use Leporello\ContentError;
 use Leporello\Schema\Site;
+use Leporello\Schema\Template;
 
 /**
  * What decides each Page's URLs, and nothing else: where it sits in `content/`, the Translation paths it
@@ -36,20 +38,23 @@ final readonly class UrlState
     }
 
     /**
-     * @param array<int|string, Page> $pages by path in `content/`
+     * @param array<int|string, Page> $pages by path in `content/`; that of the Site Fields has no URL and is left out
      * @param list<string> $languages the source language first
      */
     public static function fromPages(array $pages, array $languages): self
     {
-        return new self(self::sorted(array_map(self::entry(...), $pages)), $languages);
+        return new self(self::sorted(array_map(self::entry(...), array_filter($pages, static fn (Page $page): bool => $page->id !== Page::SITE))), $languages);
     }
 
     /**
-     * Every Page in `content/` that a URL may reach, by path in path order. A page.json that does not
+     * Every Page in `content/` that a URL may reach, and the one of the Site Fields, by path in path order. A page.json that does not
      * parse is left out: `check` reports it, and one broken file must not take every other Page down with it.
+     * A read that fails is different. The Page is there, so leaving it out would answer 404 for it, and
+     * other Pages would be cached without it in their menu.
      *
      * @param list<string> $translationLanguages
      * @return array<int|string, Page>
+     * @throws Unreadable when the host fails to read a page.json or to look into a folder
      */
     public static function pagesIn(string $content, array $translationLanguages): array
     {
@@ -59,12 +64,22 @@ final readonly class UrlState
             if ($tree === '' || UrlTree::unreachable($tree, $translationLanguages) !== null) {
                 continue;
             }
+            $json = @file_get_contents($file);
+            if ($json === false) {
+                if (Unreadable::isThere($file)) {
+                    throw new Unreadable($file);
+                }
+                // Moved or deleted since the folder was listed.
+                continue;
+            }
             try {
-                $pages[$tree] = Page::fromJson((string) file_get_contents($file), "content/$tree/page.json");
+                $pages[$tree] = Page::fromJson($json, "content/$tree/page.json");
             } catch (ContentError) {
                 continue;
             }
         }
+        // Never written from here, so its format says nothing.
+        $pages[Template::SITE] ??= Page::emptySite(1);
         ksort($pages, SORT_STRING);
 
         return $pages;

@@ -6,6 +6,7 @@ namespace Leporello\Render;
 
 use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Json;
 use Leporello\Media\Library;
 use Leporello\SiteFiles;
 
@@ -90,8 +91,9 @@ final readonly class Kit
 
         $lang = $schema->sourceLanguage();
         $page = Page::fromDecoded((object) ['format' => 1, 'id' => self::PAGE, 'template' => '', 'status' => 'draft', 'fields' => new \stdClass()], 'the Kit preview');
-        $links = new Links(UrlTree::of($this->site), $lang, Library::of($this->site));
-        $templates = array_map(strval(...), array_keys(is_array($dump['templates'] ?? null) ? $dump['templates'] : []));
+        $live = UrlTree::of($this->site);
+        $links = new Links($live, $lang, Library::of($this->site), new Replacements($this->site));
+        $headings = new HeadingIds();
         TemplateClasses::load($this->site->code);
 
         $kit = [];
@@ -101,15 +103,21 @@ final readonly class Kit
             $sample = Sample::of($this->site->code, $type);
             $sample = $sample instanceof Sample ? $sample : null;
             $dates = (new Renderer($this->site))->dates($sample?->now);
-            $values = fn (Page $page, Listing $pages): Values => new Values($links, $dump, $schema, $this->site->code, $page, null, $dates, $pages);
-            // A sample Page has no URL, so a link to it stays on the preview.
-            $pages = new Listing($templates, array_map(static fn (Page $page): array => [$page, [$lang => '#']], $sample->pages ?? []), $lang, '', $values);
+            $values = fn (Page $page, Listing $pages): Values => new Values($links, $dump, $schema, $this->site->code, $page, null, $dates, $pages, $headings, site: $live->site);
+            // The sample's Pages sit below the one the Section stands on. They have no URL, so a link to one stays on the preview.
+            $tree = ['kit' => [$page, []]];
+            foreach ($sample->pages ?? [] as $i => $below) {
+                $tree["kit/$i"] = [$below, [$lang => '#']];
+            }
+            $pages = new Listing($schema, $tree, $lang, '', $page->id, $values);
             $variants = is_array($entry['variants'] ?? null) ? $entry['variants'] : [];
             $accepts = array_filter(is_array($entry['tones'] ?? null) ? $entry['tones'] : [], is_string(...));
             foreach ($variants as $variant => $variantLabel) {
                 foreach ($accepts as $tone) {
                     $id = sprintf('se_%026d', count($kit));
-                    $section = new (TemplateClasses::section($type))($values($page, $pages), "\$kit/$id", $sample->fields ?? new \stdClass(), Values::fields($entry), $id, $type, (string) $variant, $tone);
+                    // A copy, since a heading's ID belongs to its node, and each Section shows it again.
+                    $fields = Json::decode(Json::encode($sample->fields ?? new \stdClass()));
+                    $section = new (TemplateClasses::section($type))($values($page, $pages), "\$kit/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), Values::fields($entry), $id, $type, (string) $variant, $tone);
                     $kit[] = [implode(' · ', [$label($entry, $type), is_string($variantLabel) ? $variantLabel : (string) $variant, $label($tones[$tone] ?? null, $tone)]), $section, $type, $sample, $dates, $pages];
                 }
             }

@@ -14,11 +14,20 @@ use PHPUnit\Framework\TestCase;
  */
 final class MigrateHttpTest extends TestCase
 {
-    use Webspace;
+    use Webspace {
+        setUp as private setUpWebspace;
+    }
 
     private const string BACKSTUBE = 'pg_01JFQ9ABSCHN1TTE0000000000';
     private const string HERO = 'inhalt/se_01JFQA0HER0000000000000000';
     private const string LATER = 'cs_01JFZ000000000000000000002';
+
+    protected function setUp(): void
+    {
+        $this->setUpWebspace();
+        $this->releaseWithoutSteps();
+        $this->restartServer([]);
+    }
 
     /** @return array<string, array{'flock'|'mkdir'}> */
     public static function lockModes(): array
@@ -119,7 +128,11 @@ final class MigrateHttpTest extends TestCase
         self::assertSame("1\n", $this->read('cache/.seq'), 'The step\'s one cache refresh did not catch up with the log.');
         self::assertSame($wake, $this->read('cache/.wake'));
         self::assertSame($htaccess, $this->read('.htaccess'));
-        self::assertSame($cached, $this->cached());
+        foreach (['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'] as $path) {
+            $this->get($path);
+        }
+        self::assertSame($cached, $this->cached(), 'Every Page renders as it did before the step.');
+        self::assertSame($wake, $this->read('cache/.wake'));
     }
 
     /** @return array<string, string> each cached page's HTML by its path in `cache/` */

@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // "Rückgängig" after Publish, conflicts resolved Field by Field, the warning before Publish when the
 // live Site moved under a draft, old drafts, and the undo history on the keyboard.
@@ -16,6 +16,7 @@ const logIn = async (page: Page, site: Site, hash = "") => {
 
 const openKurs = async (page: Page, site: Site) => {
   await logIn(page, site)
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
@@ -261,7 +262,7 @@ for (const width of [1440, 390]) {
             status: "editing",
             rev: 3,
             baseSeq: 0,
-            format: 1,
+            format: 2,
             author: `user:${account}`,
             createdAt: daysAgo(days + 5),
             updatedAt: daysAgo(days),
@@ -278,11 +279,11 @@ for (const width of [1440, 390]) {
           status: "editing",
           rev: 1,
           baseSeq: 0,
-          format: 1,
+          format: 2,
           author: `user:${account}`,
           createdAt: daysAgo(95),
           changes: [
-            { page: created, field: "$page", before: null, after: { format: 1, id: created, template: "seite", status: "listed", fields: { title: "Osterbacken", inhalt: [] } } },
+            { page: created, field: "$page", before: null, after: { format: 2, id: created, template: "seite", status: "listed", fields: { title: "Osterbacken", inhalt: [] } } },
             { page: created, field: "$path", before: null, after: "osterbacken" },
           ],
         }),
@@ -296,6 +297,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Osterbacken" })).toHaveCount(0)
       const rail = page.getByRole("navigation", { name: "Seiten" })
       await expect(rail.getByRole("link", { name: "Kontakt" })).toContainText("Entwurf von vor 12 Tagen")
+      await unfold(page)
       await expect(rail.getByRole("link", { name: "Brotbackkurs" })).not.toContainText("Entwurf")
 
       await rail.getByRole("link", { name: "Brotbackkurs" }).click()
@@ -378,6 +380,46 @@ test("edits made after the session ran out come back after the next login", asyn
       ["title", "Brotbackkurs am Hafen"],
       ["raum", "Hafenspeicher"],
     ])
+})
+
+test("a save that hears only after the next login that the session ran out neither loses edits nor ends the new session", async ({ page, site }) => {
+  await openKurs(page, site)
+  const sessions = join(site.root, "storage/sessions")
+  for (const file of await readdir(sessions)) {
+    const record = JSON.parse(await readFile(join(sessions, file), "utf8"))
+    await writeFile(join(sessions, file), JSON.stringify({ ...record, expiresAt: Math.floor(Date.now() / 1000) - 60 }))
+  }
+  let answer = () => {}
+  const later = new Promise<void>((resolve) => (answer = resolve))
+  let isLate = true
+  await page.route(/\/change-set$/, async (route) => {
+    if (!isLate) return route.continue()
+    isLate = false
+    const response = await route.fetch()
+    await later
+    await route.fulfill({ response })
+  })
+  await page.clock.setFixedTime(Date.now() + 8 * 86_400_000)
+  const sent = page.waitForRequest((request) => request.method() === "PUT")
+  await raum(page).fill("Hafenspeicher")
+  await sent
+  // The window comes back, and the panel asks the server how things stand.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(page.getByText("Deine Sitzung ist abgelaufen.")).toBeVisible()
+
+  await page.clock.setFixedTime(Date.now())
+  await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
+  await page.getByLabel("Passwort").fill(PASSWORD)
+  await page.getByRole("button", { name: "Anmelden" }).click()
+  await site.secondFactor(page)
+  await expect(raum(page)).toHaveValue("Hafenspeicher")
+  const answered = page.waitForResponse((response) => response.request().method() === "PUT" && response.status() === 401)
+  answer()
+  await answered
+
+  await saved(page)
+  await page.reload()
+  await expect(raum(page)).toHaveValue("Hafenspeicher")
 })
 
 test("typing a whole session in rich text is one undo step, and redo brings it back", async ({ page, site }) => {

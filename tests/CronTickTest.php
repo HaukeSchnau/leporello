@@ -38,7 +38,7 @@ final class CronTickTest extends TestCase
         self::assertSame([1], $this->logged());
         self::assertSame('2027-12-20T00:00:30Z', self::decode($this->read('content/.changes/log/0000/00000001.json'))['appliedAt']);
         self::assertStringContainsString($this->title(self::NEW_TITLE), $this->get('/')['body']);
-        self::assertSame('cache/index.html', $this->lastServed(), 'The tick re-rendered the cache before anyone visited.');
+        self::assertSame('index.php', $this->lastServed(), 'The tick took the old Page out of the cache.');
 
         $files = $this->files();
         $this->clockAt('2027-12-20T00:01:30Z');

@@ -3,21 +3,26 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities"
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { type ReactNode, useContext, useEffect, useId, useRef, useState } from "react"
+import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { CustomInput } from "./CustomField.tsx"
-import type { Dump } from "./Dump.ts"
+import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
 import { ImageDescription } from "./ImageDescription.tsx"
+import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { LinkPicker } from "./LinkPicker.tsx"
 import { Deleting, PageSettings } from "./PageSettings.tsx"
+import { Player, Thumb } from "./Player.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { Sections } from "./Sections.ts"
-import { TranslationCard } from "./Uebersetzung.tsx"
+import { Shelf, START } from "./Shelf.tsx"
+import { TranslationCard, useFocus } from "./Uebersetzung.tsx"
+import { UploadList } from "./UploadList.tsx"
+import { Uploads } from "./Uploads.ts"
 import { VariantAndTone } from "./VariantAndTone.tsx"
 import { Address } from "./Website.tsx"
 
@@ -30,6 +35,7 @@ export function Formular(props: {
   readonly controller: Editor.Controller
   readonly title: string | null
   readonly pages: ReadonlyArray<Api.PageSummary>
+  readonly dump: Dump.Shape
 }) {
   const { editing, controller } = props
   const pageChange = useAtomValue(Editor.pageChangeAtom)
@@ -41,13 +47,15 @@ export function Formular(props: {
     <section className="card formular" aria-label="Formular">
       <header className="card-h">
         <h1 className="card-t">{props.title ?? editing.path}</h1>
-        {editing.created ? <span className="card-sub">Neue Seite, noch nicht online</span> : <Address page={props.pages.find((page) => page.id === editing.page)} path={editing.path} />}
+        {editing.page === Api.SITE ? (
+          <span className="card-sub">Gilt für die ganze Website. Die Vorschau zeigt die Startseite.</span>
+        ) : editing.created ? <span className="card-sub">Neue Seite, noch nicht online</span> : <Address page={props.pages.find((page) => page.id === editing.page)} path={editing.path} />}
       </header>
       {pageChange === "delete" ? (
         <Deleting editing={editing} controller={controller} />
       ) : (
         <>
-          <PageSettings editing={editing} controller={controller} pages={props.pages} />
+          <PageSettings editing={editing} controller={controller} pages={props.pages} dump={props.dump} />
           {editing.fields.map((field) => (
             <FieldEditor key={field.name} field={field} path={field.name} controller={controller} />
           ))}
@@ -110,6 +118,8 @@ export function FieldEditor(props: EditorProps<Dump.Field>) {
     // Only the card scrolls, so the page beside it stays where the person clicked.
     if (top < 0 || bottom > 0) card.scrollTop += top - 24
   }, [selected])
+  // A Translation's own box takes its cursor, with the German below it in view, and the outline that of a sections Field.
+  useFocus(FieldPath.translation(path) === undefined && props.field.type !== "sections" ? path : null, ref)
   if (props.field.type === "sections") return null
   return (
     <div
@@ -156,7 +166,7 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
     case "custom":
       return <CustomInput field={field} path={path} controller={controller} />
     case "other":
-      return field.of === "image" ? <ImageInput field={field} path={path} controller={controller} /> : <ReadOnly field={field} />
+      return Dump.picks(field) === undefined ? <ReadOnly field={field} /> : <MediaInput field={field} path={path} controller={controller} />
   }
 }
 
@@ -360,11 +370,29 @@ function ToggleInput({ field, path, controller }: EditorProps<Dump.PlainField>) 
 
 const itemLabel = (position: number) => `Eintrag ${position}`
 
+/** Whether a list's items are tall, so each shows as one line until the person opens it. */
+const folds = (list: Dump.ListField) => list.fields.length > 2 || list.fields.some((sub) => sub.type === "richtext" || sub.type === "list")
+
+/** What an item is called: its first text, or undefined while it has none. */
+const itemName = (list: Dump.ListField, item: FieldPath.Item) =>
+  list.fields.filter((sub) => sub.type === "text").map((sub) => item.fields[sub.name]).find((value): value is string => Predicate.isString(value) && value.trim() !== "")
+
 function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
   const id = useId()
   const items = FieldPath.items(useAtomValue(Editor.valueAtom(path)))
   const ids = items.map((item) => item.id)
   const position = (item: UniqueIdentifier) => ids.indexOf(String(item)) + 1
+  // The item just added, which opens and takes the focus.
+  const [added, setAdded] = useState<string | null>(null)
+  const add = (place: (now: ReadonlyArray<FieldPath.Item>, item: FieldPath.Item) => ReadonlyArray<FieldPath.Item>) => {
+    const item = FieldPath.newItem(field)
+    setAdded(item.id)
+    controller.changeItems(path, (now) => place(now, item))
+  }
+  // The Field of an entry that several files at once fill, an entry each.
+  const filled = field.fields.find((sub) => Dump.picks(sub) !== undefined)
+  const kinds = (filled === undefined ? undefined : Dump.picks(filled)) ?? []
+  const place = Uploads.at(useAtomValue(Editor.recordAtom), path)
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -383,6 +411,11 @@ function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
         {field.label}
         {field.required === true && <span className="req"> (Pflichtfeld)</span>}
       </legend>
+      {folds(field) && items.length > 0 && (
+        <button className="btn-sm lst-first" type="button" onClick={() => add((now, item) => [item, ...now])}>
+          Oben hinzufügen
+        </button>
+      )}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -400,14 +433,32 @@ function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
           <ol className="lst-items">
             {items.map((item, index) => (
-              <ItemCard key={item.id} list={field} path={path} item={item} position={index + 1} controller={controller} />
+              <ItemCard key={item.id} list={field} path={path} item={item} position={index + 1} added={item.id === added} controller={controller} />
             ))}
           </ol>
         </SortableContext>
       </DndContext>
-      <button className="btn-sm" type="button" onClick={() => controller.changeItems(path, (now) => [...now, FieldPath.newItem(field)])}>
-        Eintrag hinzufügen
-      </button>
+      <div className="lst-add">
+        <button className="btn-sm" type="button" onClick={() => add((now, item) => [...now, item])}>
+          Eintrag hinzufügen
+        </button>
+        {filled !== undefined && (
+          <label className="btn-sm img-up">
+            <input
+              type="file"
+              multiple
+              accept={kinds.map((kind) => Kind.ACCEPT[kind]).join(",")}
+              onChange={(event) => {
+                const chosen = [...(event.currentTarget.files ?? [])]
+                event.currentTarget.value = ""
+                controller.addFiles(path, field, filled.name, kinds, chosen)
+              }}
+            />
+            Mehrere hinzufügen
+          </label>
+        )}
+      </div>
+      <UploadList uploads={controller.uploads} place={place} />
       <About id={id} field={field} path={path} />
     </fieldset>
   )
@@ -418,10 +469,26 @@ function ItemCard(props: {
   readonly path: string
   readonly item: FieldPath.Item
   readonly position: number
+  readonly added: boolean
   readonly controller: Editor.Controller
 }) {
   const sortable = useSortable({ id: props.item.id })
   const label = itemLabel(props.position)
+  const name = itemName(props.list, props.item)
+  const wanted = useAtomValue(Editor.itemWantedAtom(`${props.path}/${props.item.id}`))
+  const incomplete = useAtomValue(Editor.itemIncompleteAtom(`${props.path}/${props.item.id}`))
+  const [opened, setOpened] = useState(props.added || wanted)
+  // Opening follows what the person selects on the page, and stays when they select something else.
+  const [seen, setSeen] = useState(wanted)
+  if (wanted !== seen) {
+    setSeen(wanted)
+    if (wanted) setOpened(true)
+  }
+  const open = opened || !folds(props.list)
+  const fields = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (props.added) fields.current?.querySelector<HTMLElement>("input, textarea, select, [contenteditable=true]")?.focus()
+  }, [props.added])
   return (
     <li
       ref={sortable.setNodeRef}
@@ -436,7 +503,14 @@ function ItemCard(props: {
             <path d="M3 3h.01M7 3h.01M3 8h.01M7 8h.01M3 13h.01M7 13h.01" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
           </svg>
         </button>
-        <span className="li-n">{label}</span>
+        {folds(props.list) ? (
+          <button className="li-n li-t" type="button" aria-expanded={open} onClick={() => setOpened(!open)}>
+            {name ?? label}
+            {!open && incomplete && <span className="li-bad"> (unvollständig)</span>}
+          </button>
+        ) : (
+          <span className="li-n">{label}</span>
+        )}
         <button
           className="li-x"
           type="button"
@@ -446,11 +520,13 @@ function ItemCard(props: {
           Entfernen
         </button>
       </div>
-      <div className="li-fs">
-        {props.list.fields.map((sub) => (
-          <FieldEditor key={sub.name} field={sub} path={FieldPath.join(props.path, props.item.id, sub.name)} controller={props.controller} />
-        ))}
-      </div>
+      {open && (
+        <div className="li-fs" ref={fields}>
+          {props.list.fields.map((sub) => (
+            <FieldEditor key={sub.name} field={sub} path={FieldPath.join(props.path, props.item.id, sub.name)} controller={props.controller} />
+          ))}
+        </div>
+      )}
     </li>
   )
 }
@@ -499,46 +575,50 @@ function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextFie
 }
 
 /** How the panel names a file: by its title, else its alt text. */
-const nameOf = (file: Api.MediaFile) => file.title ?? file.alt ?? "Bild ohne Titel"
-
-type Sending = { readonly kind: "idle" } | { readonly kind: "sending" } | { readonly kind: "failed"; readonly message: string }
+const nameOf = (file: Api.MediaFile) => file.title ?? file.alt ?? `${Kind.short(file.type)} ohne Titel`
 
 /**
- * An image Field: the image it shows, a new one uploaded from this device, or one picked from the
- * library. The browser shrinks a photo before it goes to the server.
+ * An image or a file Field: the file it holds, a new one uploaded from this device, or one picked from
+ * the library, of the kinds it takes. The browser shrinks a photo before it goes to the server.
  */
-function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
+function MediaInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
   const registry = useContext(RegistryContext)
   const id = useId()
   const [value, setValue] = useAtom(Editor.valueAtom(path))
   const problem = useAtomValue(Editor.problemAtom(path))
   const library = useAtomValue(Library.libraryAtom)
   const [picking, setPicking] = useState(false)
-  const [sending, setSending] = useState<Sending>({ kind: "idle" })
+  const [view, setView] = useState(START)
+  const place = Uploads.at(useAtomValue(Editor.recordAtom), path)
+  const busy = useAtomValue(Uploads.uploadsAtom).some((upload) => upload.place === place && Uploads.isActive(upload))
   useEffect(() => Library.load(registry), [registry])
-  const images = library.kind === "loaded" ? library.files.filter((file) => file.type.startsWith("image/")) : []
-  const chosen = images.find((file) => file.id === value)
+  const kinds = Dump.picks(field) ?? []
+  const files = useMemo(() => (library.kind === "loaded" ? library.files.filter((file) => (Dump.picks(field) ?? []).includes(Kind.of(file.type))) : []), [library, field])
+  const chosen = files.find((file) => file.id === value)
+  const onlyImages = field.of === "image"
 
   const choose = (next: string | null) => {
     setValue(next)
     controller.settle()
     setPicking(false)
-    setSending({ kind: "idle" })
   }
-  const send = async (file: File) => {
-    setSending({ kind: "sending" })
+  const send = (file: File) => {
     const record = registry.get(Editor.recordAtom)
-    const answer = await controller.upload(file)
-    // Another record may have a Field at the same path, which must not take this image.
-    if (registry.get(Editor.recordAtom) !== record) return registry.set(Editor.noticeAtom, Editor.IN_LIBRARY)
-    if (typeof answer === "string") return setSending({ kind: "failed", message: answer })
-    choose(answer.media.id)
+    controller.uploads.toLibrary([file], {
+      place,
+      kinds,
+      done: ({ id: next }) => {
+        // Another record may have a Field at the same path, and the person may have picked another file by now.
+        if (!controller.holds(record, path) || registry.get(Editor.valueAtom(path)) !== value) return registry.set(Editor.noticeAtom, Editor.IN_LIBRARY)
+        choose(next)
+      },
+    })
   }
   const shown = chosen === undefined ? null : nameOf(chosen)
   const alt = useAtomValue(Editor.altAtom(chosen?.id ?? ""))
   // The server refuses a file without alt text here, and the description below it says so.
   const needsAlt = field.requireAlt === true && chosen !== undefined && alt === null
-  const message = sending.kind === "failed" ? sending.message : needsAlt ? undefined : problem
+  const message = needsAlt ? undefined : problem
 
   return (
     <fieldset className="fld img" aria-describedby={`${id}-about`}>
@@ -547,24 +627,33 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
         {field.required === true && <span className="req"> (Pflichtfeld)</span>}
       </legend>
       <div className="img-now">
-        {chosen?.thumbnail !== undefined && chosen.thumbnail !== null ? <img className="img-thumb" src={chosen.thumbnail} alt="" /> : <span className="img-thumb" />}
+        {chosen?.thumbnail != null ? <img className="img-thumb" src={chosen.thumbnail} alt="" /> : onlyImages && <span className="img-thumb" />}
         <span className="img-name">
-          {shown ?? (Predicate.isString(value) ? (library.kind === "loaded" ? "Dieses Bild ist nicht mehr in der Mediathek." : "") : "Kein Bild")}
+          {shown ??
+            (Predicate.isString(value)
+              ? library.kind === "loaded"
+                ? `${onlyImages ? "Dieses Bild" : "Diese Datei"} ist nicht mehr in der Mediathek.`
+                : ""
+              : onlyImages
+                ? "Kein Bild"
+                : "Keine Datei")}
+          {chosen !== undefined && !onlyImages && <small className="hint"> {Kind.measures(chosen.record.file)}</small>}
         </span>
       </div>
+      {chosen?.url != null && <Player type={chosen.type} url={chosen.url} name={nameOf(chosen)} />}
       <div className="img-acts">
-        <label className="btn-sm img-up" data-busy={sending.kind === "sending" ? "" : undefined}>
+        <label className="btn-sm img-up" data-busy={busy ? "" : undefined}>
           <input
             type="file"
-            accept="image/*"
-            disabled={sending.kind === "sending"}
+            accept={kinds.map((kind) => Kind.ACCEPT[kind]).join(",")}
+            disabled={busy}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0]
               event.currentTarget.value = ""
-              if (file !== undefined) void send(file)
+              if (file !== undefined) send(file)
             }}
           />
-          Bild hochladen
+          {onlyImages ? "Bild hochladen" : "Datei hochladen"}
         </label>
         <button className="btn-sm" type="button" aria-expanded={picking} aria-controls={`${id}-library`} onClick={() => setPicking(!picking)}>
           Aus der Mediathek
@@ -575,32 +664,50 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
           </button>
         )}
       </div>
+      <UploadList uploads={controller.uploads} place={place} />
       {picking && (
-        <div className="img-lib" id={`${id}-library`} role="radiogroup" aria-label="Mediathek">
-          {library.kind === "loading" && <span className="hint">Die Bilder werden geladen …</span>}
-          {library.kind === "loaded" && images.length === 0 && <span className="hint">In der Mediathek sind noch keine Bilder.</span>}
-          {images.map((file) => (
-            <label className="img-pick" key={file.id}>
-              <input type="radio" name={`${id}-library`} checked={file.id === value} onChange={() => choose(file.id)} />
-              {file.thumbnail !== null && <img src={file.thumbnail} alt="" loading="lazy" />}
-              <span>{nameOf(file)}</span>
-            </label>
-          ))}
+        <div className="img-shelf" id={`${id}-library`} role="radiogroup" aria-label="Mediathek">
+          {library.kind === "loading" && <span className="hint">Die {onlyImages ? "Bilder" : "Dateien"} werden geladen …</span>}
+          {library.kind === "loaded" && files.length === 0 && (
+            <span className="hint">In der Mediathek sind noch keine {onlyImages ? "Bilder" : "Dateien, die hierher passen"}.</span>
+          )}
+          <Shelf files={files} view={view} onView={setView}>
+            {(shown) => (
+              <div className={onlyImages ? "img-lib" : "img-lib img-rows"}>
+                {shown.map((file) => (
+                  <div className="img-row" key={file.id}>
+                    <label className="img-pick">
+                      <input type="radio" name={`${id}-library`} checked={file.id === value} onChange={() => choose(file.id)} />
+                      <Thumb type={file.type} src={file.thumbnail} />
+                      <span>
+                        {nameOf(file)}
+                        {!onlyImages && <small> {Kind.measures(file.record.file)}</small>}
+                      </span>
+                    </label>
+                    {file.url !== null && <Player type={file.type} url={file.url} name={nameOf(file)} inList />}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Shelf>
         </div>
       )}
       {/* Below the buttons: it comes with the library, and must not push them away from under a press. */}
       {field.requireAlt === true && chosen !== undefined && <ImageDescription key={chosen.id} file={chosen} controller={controller} />}
       <div className="fld-about" id={`${id}-about`}>
-        {sending.kind === "sending" ? (
-          <span className="hint" role="status">
-            Das Bild wird verkleinert und hochgeladen …
-          </span>
-        ) : message !== undefined ? (
+        {message !== undefined ? (
           <span className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {message}
           </span>
         ) : (
-          library.kind === "failed" && <span className="hint">Die Mediathek ließ sich gerade nicht laden.</span>
+          <>
+            {library.kind === "failed" && <span className="hint">Die Mediathek ließ sich gerade nicht laden.</span>}
+            {library.kind === "loaded" && !onlyImages && (
+              <span className="hint">
+                {field.help} {Kind.limits(kinds, library.maxBytes)}.
+              </span>
+            )}
+          </>
         )}
       </div>
     </fieldset>

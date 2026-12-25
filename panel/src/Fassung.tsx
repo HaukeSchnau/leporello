@@ -3,10 +3,11 @@ import type { ReactNode } from "react"
 import type { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
-import { sizeOf } from "./Mediathek.tsx"
+import { Kind } from "./Kind.ts"
 import { SectionLinks } from "./SectionLinks.ts"
 import { Sections } from "./Sections.ts"
 import { choiceAt } from "./VariantAndTone.tsx"
+import { Visibility } from "./Visibility.ts"
 import { Abschnitt, type Context, Felder, Wert } from "./Wert.tsx"
 
 // One version of what conflicts, as a person tells it from the other: a list item by item, an order by
@@ -65,12 +66,14 @@ export function Fassung(props: { readonly editing: Editor.Editing; readonly at: 
     return <Felder fields={editing.fields} values={changed(Object.fromEntries(Object.entries(value.fields)), seen)} context={context} />
   }
   if (at.field === "$path") return `/${String(value)}`
+  if (at.field === "$status") return Visibility.label(value)
+  if (at.field === "$sort") return value === null ? "Kein fester Platz" : `Stelle ${String(value)}`
   if (at.field === "$file" && isVersion(value)) {
     const stored = editing.media?.versions.find((entry) => entry.version.name === value.name)
     return (
       <span className="wt-file">
         {stored !== undefined && value.type.startsWith("image/") && <img className="img-thumb" src={stored.thumbnail} alt="" />}
-        <span>{sizeOf(value)}</span>
+        <span>{Kind.measures(value)}</span>
       </span>
     )
   }

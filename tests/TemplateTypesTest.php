@@ -20,7 +20,11 @@ final class TemplateTypesTest extends TestCase
         <?php foreach ($other->inhalt as $section): ?>
           <?php if ($section instanceof \Site\TextSection && $section->tone === \Site\Tone::Dunkel): ?>dark<?php endif ?>
         <?php endforeach ?>
-        <p><?= $page->start->format('d.m.Y') ?></p>
+        <p><?= $page->start->formt('d.m.Y') ?></p>
+        <p><?= $page->parent()->title() ?></p>
+        <p><?= $page->anmeldung->target()?->size() ?></p>
+        <?= $page->bild->img(loading: 'spaet') ?>
+        <?php foreach ($page->children() as $child): ?><?= $child->start ?><?php endforeach ?>
 
         PHP;
 
@@ -46,8 +50,12 @@ final class TemplateTypesTest extends TestCase
         <h1 data-field="<?= $page->title->field ?>"><?= $page->title ?></h1>
         <p><?= $page->kategorie?->label() ?><?= $page->ausgebucht ? ' · Ausgebucht' : '' ?></p>
         <?php if (!$dates->dayHasPassed($page->start)): ?>
-          <time datetime="<?= $page->start->raw() ?>"><?= $page->start ?></time>
+          <time datetime="<?= $page->start->raw() ?>"><?= $page->start->format('d.m.Y') ?></time>
         <?php endif ?>
+        <a href="<?= $page->anmeldung ?>"><?= $page->anmeldung->target()?->title() ?> <?= $page->anmeldung->file()?->size() ?></a>
+        <?= $page->bild->img('50vw', class: 'gross', fetchpriority: 'high') ?>
+        <?php foreach ($page->children() as $child): ?><?= $child instanceof \Site\TerminPage ? $child->start : $child->title() ?><?php endforeach ?>
+        <?php foreach ($page->teaser->headings() as $heading): ?><a href="#<?= $heading->id ?>"><?= $heading->text ?></a><?php endforeach ?>
 
         PHP;
 
@@ -83,7 +91,11 @@ final class TemplateTypesTest extends TestCase
         }
         self::assertContains('site/templates/termin.php:2: Access to an undefined property Site\TerminPage::$strat.', $found);
         self::assertContains('site/templates/termin.php:3: Cannot call method label() on Site\TerminPageKategorieOption|null.', $found);
-        self::assertContains('site/templates/termin.php:8: Call to an undefined method Leporello\Render\Date::format().', $found);
+        self::assertContains('site/templates/termin.php:8: Call to an undefined method Leporello\Render\Date::formt().', $found);
+        self::assertContains('site/templates/termin.php:9: Cannot call method title() on Leporello\Render\PageView|null.', $found);
+        self::assertContains('site/templates/termin.php:10: Call to an undefined method Leporello\Render\File|Leporello\Render\PageView::size().', $found);
+        self::assertContains("site/templates/termin.php:11: Parameter \$loading of method Leporello\Render\Image::img() expects 'eager'|'lazy'|null, 'spaet' given.", $found);
+        self::assertContains('site/templates/termin.php:12: Access to an undefined property Leporello\Render\PageView::$start.', $found);
         self::assertContains('site/templates/angebot.php:2: Access to an undefined property Site\\ZeitraumValue::$bsi.', $found);
         self::assertContains('site/templates/angebot.php:3: Parameter #1 $string of function strlen expects string, string|null given.', $found);
         self::assertContains('site/templates/termin.php:6: Strict comparison using === between Site\Tone::Hell and Site\Tone::Dunkel will always evaluate to false.', $found);

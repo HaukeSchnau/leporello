@@ -121,10 +121,10 @@ final class PanelPreviewTest extends TestCase
         self::assertSame([], self::tagged($html, 'inhalt/' . self::ZEITEN . '/zeiten/it_01JFQA0Z2T0000000000000000/zeit'));
         self::assertStringContainsString('<dd>geschlossen</dd>', $html);
         // Rich text is tagged on the element that holds nothing else, and names where each Embed starts and ends.
-        self::assertMatchesRegularExpression('~<div [^>]*data-leporello-field="inhalt/' . self::TEXT . '/text"><h2>Unser Brot</h2><!--leporello:em_01JFQA0H1NWE1S000000000000--><aside~', $html);
+        self::assertMatchesRegularExpression('~<div [^>]*data-leporello-field="inhalt/' . self::TEXT . '/text"><h2 id="unser-brot">Unser Brot</h2><!--leporello:em_01JFQA0H1NWE1S000000000000--><aside~', $html);
         self::assertStringContainsString('</aside>' . "\n" . '<!--/leporello:em_01JFQA0H1NWE1S000000000000-->', $html);
         // An image carries its tag itself, so no element comes between it and the template's CSS.
-        self::assertMatchesRegularExpression('~</h2>\s*<picture data-leporello-field="inhalt/' . self::HERO . '/bild">~', $html);
+        self::assertMatchesRegularExpression('~</h2>\s*<picture [^>]*><img data-leporello-field="inhalt/' . self::HERO . '/bild" ~', $html);
         self::assertDoesNotMatchRegularExpression(self::NONCHARACTERS, $html);
     }
 

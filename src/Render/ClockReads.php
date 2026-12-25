@@ -60,7 +60,7 @@ final class ClockReads
             $name = strtolower(ltrim($token->text, '\\'));
             if (in_array($name, self::FUNCTIONS, true) && $next?->text === '(' && !$previous?->is(self::NOT_A_CALL)) {
                 $reads[] = [$token->line, "$name()"];
-            } elseif (in_array($name, self::CLASSES, true) && $previous?->is(T_NEW)) {
+            } elseif (in_array($name, self::CLASSES, true) && $previous?->is(T_NEW) && !self::namesItsMoment(array_slice($tokens, $i + 1))) {
                 $reads[] = [$token->line, 'new ' . ltrim($token->text, '\\')];
             } elseif (in_array($name, self::CLASSES, true) && $next?->is(T_DOUBLE_COLON) && ($tokens[$i + 3] ?? null)?->text === '(') {
                 $reads[] = [$token->line, ltrim($token->text, '\\') . '::'];
@@ -68,5 +68,34 @@ final class ClockReads
         }
 
         return $reads;
+    }
+
+    /**
+     * Whether `new DateTimeImmutable(…)` is given its moment: by a variable, such as a stored date, or by a
+     * literal that begins with a day. Anything else, such as `'tomorrow'` or `'10:00'`, counts from now.
+     *
+     * @param list<\PhpToken> $after the tokens after the class name
+     */
+    private static function namesItsMoment(array $after): bool
+    {
+        if (($after[0] ?? null)?->text !== '(') {
+            return false;
+        }
+        $depth = 0;
+        foreach ($after as $token) {
+            $depth += match ($token->text) {
+                '(', '[' => 1,
+                ')', ']' => -1,
+                default => 0,
+            };
+            if ($depth === 0 || ($depth === 1 && $token->text === ',')) {
+                return false;
+            }
+            if ($token->is(T_VARIABLE) || ($token->is(T_CONSTANT_ENCAPSED_STRING) && preg_match('/\A.(?:@|\d{4}-\d\d-\d\d)/', $token->text) === 1)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

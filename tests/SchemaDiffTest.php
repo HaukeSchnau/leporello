@@ -184,7 +184,7 @@ final class SchemaDiffTest extends TestCase
         $this->writeTranslations(self::BACKSTUBE_FILE, ['title' => 'About the bakery']);
         @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json", json_encode([
-            'id' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', 'status' => 'editing', 'format' => 1, 'author' => 'user:anna',
+            'id' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', 'status' => 'editing', 'format' => 2, 'author' => 'user:anna',
             'changes' => [['page' => self::KURS, 'field' => 'untertitel', 'before' => 'Sauerteig von Grund auf\nmit Anna aus der Backstube', 'after' => null]],
         ]));
         $this->editSchema(["Text::make('untertitel', 'Untertitel')->help('Steht unter dem Titel.')->multiline()->maxLength(200),\n" => '']);

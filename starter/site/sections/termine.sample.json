@@ -2,7 +2,7 @@
     "$now": "2026-12-21T10:00",
     "$pages": [
         {
-            "format": 1,
+            "format": 2,
             "id": "pg_01MACD8PK90000000000000004",
             "template": "termin",
             "status": "listed",
@@ -17,7 +17,7 @@
             }
         },
         {
-            "format": 1,
+            "format": 2,
             "id": "pg_01MACD8PK90000000000000005",
             "template": "termin",
             "status": "listed",
@@ -32,7 +32,7 @@
             }
         },
         {
-            "format": 1,
+            "format": 2,
             "id": "pg_01MACD8PK90000000000000006",
             "template": "termin",
             "status": "listed",

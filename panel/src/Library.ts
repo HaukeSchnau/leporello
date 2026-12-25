@@ -5,14 +5,14 @@ import * as Result from "effect/Result"
 import { Api } from "./Api.ts"
 import { Latest } from "./Latest.ts"
 
-// The media library's files, as the library lists them and image Fields pick from them. Read once per
-// panel load; an upload adds its file, and a Publish reads them again, since it may change their
-// metadata or where they are used.
+// The media library's files, newest first, as the library lists them and image Fields pick from them.
+// Read once per panel load; an upload adds its file, and a Publish reads them again, since it may change
+// their metadata or where they are used.
 
 export type Library =
   | { readonly kind: "loading" }
   | { readonly kind: "failed" }
-  | { readonly kind: "loaded"; readonly files: ReadonlyArray<Api.MediaFile> }
+  | ({ readonly kind: "loaded" } & Api.Media)
 
 export const libraryAtom = Atom.make<Library>({ kind: "loading" }).pipe(Atom.keepAlive)
 
@@ -27,7 +27,7 @@ export const load = (registry: AtomRegistry.AtomRegistry) => {
   reading = Effect.runPromise(Effect.result(Api.media)).then((result) => {
     if (!isNewest()) return
     reading = undefined
-    registry.set(libraryAtom, Result.isSuccess(result) ? { kind: "loaded", files: result.success } : { kind: "failed" })
+    registry.set(libraryAtom, Result.isSuccess(result) ? { kind: "loaded", ...result.success } : { kind: "failed" })
   })
 }
 
@@ -37,14 +37,19 @@ export const refresh = (registry: AtomRegistry.AtomRegistry) => {
   reading = Effect.runPromise(Effect.result(Api.media)).then((result) => {
     if (!isNewest()) return
     reading = undefined
-    if (Result.isSuccess(result)) registry.set(libraryAtom, { kind: "loaded", files: result.success })
+    if (Result.isSuccess(result)) registry.set(libraryAtom, { kind: "loaded", ...result.success })
   })
 }
 
-/** A file just uploaded. An answer still on its way may lack it, so the library is read again. */
-export const added = (registry: AtomRegistry.AtomRegistry, file: Api.MediaFile) => {
-  registry.update(libraryAtom, (library): Library => (library.kind === "loaded" ? { kind: "loaded", files: [...library.files, { uses: [], ...file }] } : library))
-  if (reading !== undefined) refresh(registry)
+/**
+ * A file just uploaded, or one the library had, as `known` says. An answer still on its way may lack it, and
+ * where a file that a colleague uploaded is used is not known here, so then the library is read again.
+ */
+export const added = (registry: AtomRegistry.AtomRegistry, file: Api.MediaFile, known: boolean) => {
+  const library = registry.get(libraryAtom)
+  const isNew = library.kind === "loaded" && !library.files.some((entry) => entry.id === file.id)
+  if (isNew) registry.set(libraryAtom, { ...library, files: [{ uses: [], ...file }, ...library.files] })
+  if (reading !== undefined || (isNew && known)) refresh(registry)
 }
 
 /** A file's live alt text, or null when it has none or the library is not read yet. */
@@ -55,7 +60,32 @@ export const described = (registry: AtomRegistry.AtomRegistry, file: string, alt
   registry.update(
     libraryAtom,
     (library): Library =>
-      library.kind === "loaded" ? { kind: "loaded", files: library.files.map((entry) => (entry.id === file ? { ...entry, alt: typeof alt === "string" ? alt : null } : entry)) } : library,
+      library.kind === "loaded" ? { ...library, files: library.files.map((entry) => (entry.id === file ? { ...entry, alt: typeof alt === "string" ? alt : null } : entry)) } : library,
   )
+
+/** A text as the search compares it: without case and accents, which some devices store as characters of their own. */
+const plain = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+
+/** The name a file has on the website, as its address or that of one of its widths gives it. */
+const STORED = /^[0-9a-f]{16}(?=[-.]|$)/
+
+/**
+ * Finds the files that hold every word of a query in their title, their description or the title of a
+ * Page that uses them. A file's title is the name it was uploaded with until someone changes it.
+ */
+export const search = (files: ReadonlyArray<Api.MediaFile>) => {
+  const texts = files.map((file) => ({ file, text: plain([file.title, file.alt, ...(file.uses ?? []).map((use) => use.title ?? use.path)].join("\n")) }))
+  return (query: string): ReadonlyArray<Api.MediaFile> => {
+    const words = plain(query).split(/\s+/).filter((word) => word !== "")
+    return texts
+      .filter(({ file, text }) =>
+        words.every((word) => {
+          const name = STORED.exec(word.slice(word.lastIndexOf("/") + 1))?.[0]
+          return text.includes(word) || (name !== undefined && file.record.file.name.startsWith(name))
+        }),
+      )
+      .map(({ file }) => file)
+  }
+}
 
 export * as Library from "./Library.ts"

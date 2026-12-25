@@ -30,6 +30,18 @@ final class FieldTags
     private array $values = [];
 
     /**
+     * @param string $prefix goes before each Field path
+     * @param ?self $into the tags of the whole render, when these are for some of its values
+     */
+    public function __construct(private readonly string $prefix = '', private readonly ?self $into = null) {}
+
+    /** These tags for the Site Fields on a Page: their paths start with `$site/`, which no Field of the Page does. */
+    public function forSite(): self
+    {
+        return new self('$site/', $this);
+    }
+
+    /**
      * $html, what a Field's value prints, between its markers. An empty value stays '', so a
      * template that compares it still sees that.
      *
@@ -39,6 +51,9 @@ final class FieldTags
     {
         if ($html === '') {
             return '';
+        }
+        if ($this->into !== null) {
+            return $this->into->mark($this->prefix . $field, $html, $blocks);
         }
         $this->values[] = [$field, $html, $blocks];
         $index = '';
@@ -86,8 +101,9 @@ final class FieldTags
                 continue;
             }
             $tag = sprintf(' data-leporello-field="%s"', htmlspecialchars($field, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8'));
-            if (str_starts_with($value, '<picture>')) {
-                $inserts[$from + strlen('<picture')] = $tag;
+            if (str_starts_with($value, '<picture ')) {
+                // On the <img>, since the <picture> makes no box to outline or scroll to.
+                $inserts[$from + (int) strpos($value, '<img') + strlen('<img')] = $tag;
                 continue;
             }
             $holder = self::holder($html, $tokens, $open, $at);

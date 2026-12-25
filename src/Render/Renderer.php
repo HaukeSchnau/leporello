@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\ContentError;
 use Leporello\Forms\Inbox;
@@ -13,7 +14,11 @@ use Leporello\Schema\Site;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
-/** Renders the Page at a URL path, in the language the path is in, through its Template. */
+/**
+ * Renders the Page at a URL path, in the language the path is in, through its Template.
+ *
+ * @phpstan-import-type OldAddress from OldAddresses
+ */
 final readonly class Renderer
 {
     /**
@@ -37,27 +42,32 @@ final readonly class Renderer
         if ($found === null) {
             return null;
         }
-        [$page, $lang, $urls] = $found;
+        [$page, $lang] = $found;
 
         $schema = $this->site->schema();
         $forms = new Forms($this->tree === null && $this->site->webspace !== null ? Inbox::of($this->site) : null, $outcome);
 
-        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $urls, $dates ?? $this->dates(), forms: $forms);
+        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $dates ?? $this->dates(), forms: $forms);
     }
 
     /**
      * $page as the panel previews it, whether or not it is live yet, in the source language or in
      * $translation. Each Section's `<section>` names its path in `data-section`, and each element that
-     * shows a Field's value names that Field in `data-leporello-field` (FieldTags).
+     * shows a Field's value names that Field in `data-leporello-field` (FieldTags). The Site Fields show on
+     * the first Page, the home Page, whose own values get no tag then.
      */
     public function preview(Page $page, ?string $translation = null): string
     {
         $tree = $this->tree();
         $schema = $this->site->schema();
-
         $tags = new FieldTags();
+        [$siteFields, $pageTags, $siteTags] = [$tree->site, $tags, $tags->forSite()];
+        if ($page->id === Page::SITE) {
+            [$siteFields, $pageTags, $siteTags] = [$page, null, $tags];
+            [$page] = array_values($tree->pages())[0] ?? throw new ContentError('The Site has no Page to show its Site Fields on.');
+        }
 
-        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), $tags)->html);
+        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $this->dates(), $pageTags, siteFields: $siteFields, siteTags: $siteTags)->html);
     }
 
     /**
@@ -71,11 +81,13 @@ final readonly class Renderer
         $tree = $this->tree();
         $schema = $this->site->schema();
         $dump = self::dump($schema);
+        // Nothing goes live meanwhile, so the Change log is read once for all.
+        $replacements = new Replacements($this->site);
         $failures = [];
         foreach ($tree->pages() as $at => [$page, $urls]) {
             foreach (array_keys($urls) as $lang) {
                 try {
-                    $this->page($tree, $schema, $dump, $page, $lang, $urls, $this->dates());
+                    $this->page($tree, $schema, $dump, $page, $lang, $this->dates(), replacements: $replacements);
                 } catch (\Throwable $e) {
                     $failures[] = [(string) $at, $page, $lang, $e];
                 }
@@ -91,9 +103,9 @@ final readonly class Renderer
      * `<script>` as `$search`.
      *
      * @param array<mixed> $dump the Schema dump, decoded to arrays
-     * @param array<string, string> $urls the Page's URL in each language it exists in
+     * @param ?Page $siteFields the Page of the Site Fields to show in place of the tree's, for a preview
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms()): Rendered
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms(), ?Replacements $replacements = null, ?Page $siteFields = null, ?FieldTags $siteTags = null): Rendered
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -102,24 +114,26 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site));
+        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site), $replacements ?? new Replacements($this->site));
+        $headings = new HeadingIds();
         // A Page that a list shows gets no tags: its Fields belong to that Page, not to the one being edited.
         $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null): Values
-            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $tags, $forms);
-        $pages = new Listing(array_map(strval(...), array_keys($templates)), array_values($tree->pages()), $lang, $tree->origin, $values);
+            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags, $forms, $siteFields ?? $tree->site, $siteTags);
+        $pages = new Listing($schema, $tree->pages(), $lang, $tree->origin, $page->id, $values);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);
-            $menu[] = new MenuItem(new Url($item->id, '$path', $url), new Text($item->id, 'title', is_string($title) ? $title : null));
+            $menu[] = new MenuItem(new Url($item->id, '$path', $url, $tree->origin), new Text($item->id, 'title', is_string($title) ? $title : null), static fn (): PageView => $values($item, $pages)->view());
         }
 
         TemplateClasses::load($this->site->code);
+        $shown = $values($page, $pages, $tags);
         $variables = [
-            'page' => $values($page, $pages, $tags)->view($urls, $tree->origin),
+            'page' => $shown->view(),
             'pages' => $pages,
             'dates' => $dates,
             'menu' => $menu,
-        ];
+        ] + $shown->site();
 
         $html = self::include($layout, $variables + [
             'body' => self::include($template, $variables),
@@ -127,7 +141,7 @@ final readonly class Renderer
             'search' => self::built($this->site, 'search.html'),
         ]);
 
-        return new Rendered($html, $forms->takesPosts(), $pages->templates());
+        return new Rendered($html, $forms->takesPosts(), $pages->shown());
     }
 
     /** The `<link>` to the hashed bundle that `leporello build` writes; a Site without a design build has none. */
@@ -171,23 +185,91 @@ final readonly class Renderer
 
     /**
      * Where a canonical $path that serves no Page sends its visitor, with the status to send. An old URL
-     * of a Page goes where the Page is now (Redirects). A path under `/<lang>/` whose Page is there only
-     * in the source language goes to it with a 302: a Page without a Translation is never an empty page,
-     * and the Translation may come.
+     * of a Page goes where the Page is now (Redirects), and one from before the Site ran on Leporello
+     * where `site/redirects.php` says, which may also give a deleted Page's URL a new place. A path under
+     * `/<lang>/` whose Page is there only in the source language goes to it with a 302: a Page without a
+     * Translation is never an empty page, and the Translation may come.
      *
      * @return array{301|302, string}|array{410, null}|null
      */
     public function redirect(string $path): ?array
     {
         $tree = $this->tree();
+        $moved = Redirects::of($this->site, $tree)->at($path);
+        if ($moved !== null && $moved[0] !== 410) {
+            return $moved;
+        }
+        $address = $this->site->oldAddresses()[0]->at($path);
         $location = $tree->redirect($path);
 
-        return Redirects::of($this->site, $tree)->at($path) ?? ($location === null ? null : [302, $location]);
+        return ($address === null ? null : $this->leadsTo($address)) ?? $moved ?? ($location === null ? null : [302, $location]);
     }
 
     /**
-     * The 404 or 410 page in the language $path is in: the source language at the root, another
-     * language under `/<lang>/`. It names no Page, so it needs no template, and it links to the home Page.
+     * Where an address with a query from before the Site ran on Leporello leads, such as `/?p=1003`, or
+     * null. It goes before the Page at $path, which would ignore the query. The parameters that name the
+     * address are gone from the `Location`, and the others stay.
+     *
+     * @return array{301|302, string}|array{410, null}|null
+     */
+    public function redirectQuery(string $path, string $query): ?array
+    {
+        parse_str($query, $given);
+        $address = $given === [] ? null : $this->site->oldAddresses()[0]->at($path, $given);
+        $to = $address === null ? null : $this->leadsTo($address);
+
+        return $address === null || $to === null || $to[0] === 410
+            ? $to
+            : [$to[0], OldAddresses::withQuery($to[1], http_build_query(array_diff_key($given, $address['query'])))];
+    }
+
+    /**
+     * The status and `Location` for an old address: for a Page as for its own old URLs, in the language of
+     * the address. A media file's URL changes with its version, so a browser must not keep it: 302.
+     *
+     * @param OldAddress $address
+     * @return array{301|302, string}|array{410, null}|null null when it leads to a draft, which nothing may give away
+     */
+    public function leadsTo(array $address): ?array
+    {
+        $to = substr($address['to'], 0, strcspn($address['to'], '?#'));
+        if (Ids::isMedia($to)) {
+            $url = Library::of($this->site)->url($to);
+
+            return $url === null ? [410, null] : [302, $url];
+        }
+        if (!str_starts_with($to, 'pg_')) {
+            return [301, $address['to']];
+        }
+        $schema = $this->site->schema();
+        $source = $schema->sourceLanguage();
+        $lang = self::language($address['path'], $source, $schema->translationLanguages());
+        [$page, $urls] = $this->tree()->byId($to) ?? [null, []];
+
+        return match (true) {
+            $page === null => [410, null],
+            $page->status === 'draft' => null,
+            default => [isset($urls[$lang]) ? 301 : 302, ($urls[$lang] ?? $urls[$source]) . substr($address['to'], strlen($to))],
+        };
+    }
+
+    /**
+     * The URL of the Page that visitors see at a $path that serves none, in the language $path is in if
+     * the Page has it: the one at `content/404/`. Null when the Site has none, or only a draft.
+     */
+    public function missingPage(string $path): ?string
+    {
+        $schema = $this->site->schema();
+        $tree = $this->tree();
+        $urls = $tree->urls(UrlTree::MISSING);
+        $url = $urls[self::language($path, $schema->sourceLanguage(), $schema->translationLanguages())] ?? $urls[$schema->sourceLanguage()] ?? null;
+
+        return $url === null || $tree->page($url) === null ? null : $url;
+    }
+
+    /**
+     * The 404 or 410 page of a Site without a Page of its own for it (missingPage()), in the language $path
+     * is in: the source language at the root, another language under `/<lang>/`. It links to the home Page.
      *
      * @param bool $gone whether the path had a Page that is gone (410) rather than none (404)
      */
@@ -221,12 +303,13 @@ final readonly class Renderer
         return $this->tree()->page($path) !== null;
     }
 
-    /** The sitemap: every URL that serves a Page, in every language. */
+    /** The sitemap: every URL that serves a Page, in every language, but not the Page for paths without one. */
     public function sitemap(): string
     {
         $tree = $this->tree();
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
-        foreach ($tree->live() as $url) {
+        $missing = $tree->urls(UrlTree::MISSING);
+        foreach (array_diff($tree->live(), $missing) as $url) {
             $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
         }
 

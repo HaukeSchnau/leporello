@@ -17,6 +17,7 @@ final class MediaUploadApacheTest extends TestCase
 {
     use SecondFactorLogin;
     use FirstAdmin;
+    use TestFilms;
     use ApacheWebspace {
         setUp as private setUpWebspace;
     }
@@ -51,12 +52,42 @@ final class MediaUploadApacheTest extends TestCase
         self::assertSame(['image/png', 1900, 1850], [$record['file']['type'], $record['file']['width'], $record['file']['height']]);
     }
 
+    public function testAFilmMayBeLargerThanAPhoto(): void
+    {
+        self::writeLongFilm("$this->site.mp4", 30);
+
+        $response = $this->upload('hafen.mp4', (string) file_get_contents("$this->site.mp4"));
+        unlink("$this->site.mp4");
+
+        self::assertSame(201, $response['status'], $response['body'] . $this->serverLog());
+        $media = self::decode($response['body'])['media'];
+        self::assertIsArray($media);
+        self::assertSame(['video/mp4', 'hafen', null], [$media['type'], $media['title'], $media['thumbnail']]);
+    }
+
     public function testAFileOverSixteenMegabytesIsRefused(): void
     {
         $response = $this->upload('riesig.png', str_repeat("\0", 16 * 1024 * 1024 + 1));
 
         self::assertSame(413, $response['status'], $response['body'] . $this->serverLog());
         self::assertSame(['error' => 'Die Datei ist größer als 16 MB.', 'code' => 'tooBig'], self::decode($response['body']));
+    }
+
+    public function testARecordingCutOffOnItsWayIsNotStoredAsAShorterOne(): void
+    {
+        $mp3 = str_repeat((string) file_get_contents(__DIR__ . '/fixtures/media/gespraech.mp3'), 200);
+        $before = glob("$this->site/media/*");
+        $socket = stream_socket_client("tcp://$this->address");
+        self::assertIsResource($socket);
+        fwrite($socket, "PUT /panel/api/media HTTP/1.1\r\nHost: " . self::HOST . "\r\nOrigin: https://" . self::HOST . "\r\nCookie: {$this->anna['cookie']}\r\nX-Leporello-Csrf: {$this->anna['csrf']}\r\n"
+            . "Content-Type: application/octet-stream\r\nX-Leporello-File-Name: gespraech.mp3\r\nContent-Length: " . strlen($mp3) . "\r\n\r\n" . substr($mp3, 0, intdiv(strlen($mp3), 2)));
+        stream_socket_shutdown($socket, STREAM_SHUT_WR);
+        $answer = stream_get_contents($socket);
+        fclose($socket);
+
+        // Apache answers at once, while PHP still works on what it got.
+        sleep(2);
+        self::assertSame($before, glob("$this->site/media/*"), (string) $answer);
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */

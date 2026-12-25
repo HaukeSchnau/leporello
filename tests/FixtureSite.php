@@ -19,6 +19,8 @@ trait FixtureSite
 
     protected function setUp(): void
     {
+        // What releaseWithoutSteps() of the test before set.
+        putenv('LEPORELLO_TEST_MIGRATIONS');
         $this->site = sys_get_temp_dir() . '/leporello-test-' . bin2hex(random_bytes(6));
         self::copyTree(static::siteFixture(), $this->site);
     }
@@ -76,6 +78,28 @@ trait FixtureSite
     {
         @mkdir("$this->site/storage/doctor", 0777, true);
         file_put_contents("$this->site/storage/doctor/report.json", json_encode(['lock' => $mode], JSON_THROW_ON_ERROR) . "\n");
+    }
+
+    /** Takes the fixture's Content back to format 1, for a release that ships steps of its own from there. */
+    private function toFormat1(): void
+    {
+        foreach (['.changes/format', 'home/page', 'backstube/page', 'kontakt/page', 'termine/page', 'termine/brotbackkurs/page'] as $file) {
+            $path = "$this->site/content/$file.json";
+            file_put_contents($path, str_replace('"format": 2', '"format": 1', (string) file_get_contents($path)));
+        }
+    }
+
+    /** Runs this test's `leporello` and servers as a release that ships no content format step, on Content at format 1. */
+    private function releaseWithoutSteps(): void
+    {
+        putenv('LEPORELLO_TEST_MIGRATIONS=' . __DIR__ . '/fixtures/migrations/none');
+        $this->toFormat1();
+    }
+
+    /** The format the Site's Content is at, which every Change set carries. */
+    private function siteFormat(): mixed
+    {
+        return self::decode($this->read('content/.changes/format.json'))['format'];
     }
 
     /** @return array<mixed> */

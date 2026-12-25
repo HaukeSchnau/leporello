@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Custom Field types in the Formular: a form built from the type's value shape, and the editor
 // module a Site ships for its type, which the prebuilt panel loads from the live release.
@@ -15,6 +15,7 @@ const logIn = async (page: Page, site: Site) => {
 }
 
 const open = async (page: Page, title: string) => {
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   return page.getByRole("region", { name: "Formular" })
 }
@@ -40,7 +41,9 @@ for (const width of [1440, 390]) {
         await logIn(page, site)
         const formular = await open(page, "Backstube Möwe")
         await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt \d+: Öffnungszeiten/ }).click()
-        const zeitraum = formular.getByRole("group", { name: "Sonderzeiten" }).getByRole("group", { name: "Eintrag 1" }).getByRole("group", { name: "Zeitraum (Pflichtfeld)" })
+        const eintrag = formular.getByRole("group", { name: "Sonderzeiten" }).getByRole("group", { name: "Eintrag 1" })
+        await eintrag.locator("[aria-expanded]").click()
+        const zeitraum = eintrag.getByRole("group", { name: "Zeitraum (Pflichtfeld)" })
         const von = zeitraum.getByLabel("Von (Pflichtfeld)")
         const bis = zeitraum.getByLabel("Bis (Pflichtfeld)")
         await expect(von).toHaveValue("2026-12-24")

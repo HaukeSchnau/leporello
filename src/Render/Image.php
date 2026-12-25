@@ -7,8 +7,8 @@ namespace Leporello\Render;
 use Leporello\Media\Picture;
 
 /**
- * An image Field's value in a template. Printing it gives its master's URL, escaped, as a link
- * Field's value does. `img()` writes the whole `<picture>`, from which the browser picks a width;
+ * An image Field's value in a template. Printing it gives its master's URL, escaped, as `url()`
+ * does. `img()` writes the whole `<picture>`, from which the browser picks a width;
  * `alt()`, `width()` and `height()` are there for markup of the template's own. An empty value, or
  * one that names no image in the library, prints ''.
  *
@@ -24,19 +24,49 @@ final readonly class Image implements \Stringable
         public string $page,
         public string $field,
         private ?string $media,
-        private ?string $url,
+        private Url $url,
         private ?Picture $picture,
+        private ?File $file,
         private ?FieldTags $tags = null,
     ) {}
 
     public function __toString(): string
     {
-        return self::escaped($this->raw());
+        return (string) $this->url;
     }
 
     public function raw(): string
     {
-        return $this->url ?? '';
+        return $this->url->raw();
+    }
+
+    public function isEmpty(): bool
+    {
+        return $this->url->isEmpty();
+    }
+
+    /** Its master's URL. `url()->absolute()` is the one for Open Graph. */
+    public function url(): Url
+    {
+        return $this->url;
+    }
+
+    /** What the library knows of the file: its title, type, size and when it was last replaced. */
+    public function file(): ?File
+    {
+        return $this->file;
+    }
+
+    /** The file's caption in the page's language. */
+    public function caption(): Text
+    {
+        return $this->file?->caption() ?? new Text($this->page, "$this->field/caption", null);
+    }
+
+    /** Who took the photo or drew the graphic. */
+    public function credit(): Text
+    {
+        return $this->file?->credit() ?? new Text($this->page, "$this->field/credit", null);
     }
 
     /** The file's alt text in the page's language, or in the source language when it has no Translation. */
@@ -58,12 +88,17 @@ final readonly class Image implements \Stringable
 
     /**
      * The image as `<picture>`: WebP for browsers that read it, the JPEG (or PNG) for the rest, and the
-     * file's alt text in the page's language.
+     * file's alt text in the page's language. The `<picture>` makes no box, so CSS lays the `<img>` out as
+     * a child of the element the template puts it in. Its `<source>` is hidden, since Chrome gives it a
+     * box of its own there, which takes a grid's first cell.
      *
      * @param string $sizes how wide the image shows, as the `sizes` attribute says it, such as `(min-width: 60rem) 50vw, 100vw`
      * @param Text|string|null $alt alt text to use instead of the file's own
+     * @param ?string $class the `<img>`'s class
+     * @param 'lazy'|'eager'|null $loading lazy unless $fetchpriority is high
+     * @param 'high'|'low'|'auto'|null $fetchpriority `high` for the one large image a visitor sees first
      */
-    public function img(string $sizes = '100vw', Text|string|null $alt = null): string
+    public function img(string $sizes = '100vw', Text|string|null $alt = null, ?string $class = null, ?string $loading = null, ?string $fetchpriority = null): string
     {
         $picture = $this->picture;
         if ($picture === null) {
@@ -77,9 +112,14 @@ final readonly class Image implements \Stringable
             }
         }
 
-        $html = '<picture>'
-            . ($picture->webp === [] ? '' : '<source type="image/webp"' . self::srcset($picture->webp, $sizes) . '>')
-            . sprintf('<img src="%s"%s width="%d" height="%d" alt="%s">', self::escaped($src), self::srcset($picture->fallback, $sizes), $picture->width, $picture->height, self::escaped($alt))
+        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority];
+        $more = '';
+        foreach (array_filter($attributes, is_string(...)) as $name => $value) {
+            $more .= " $name=\"" . self::escaped($value) . '"';
+        }
+        $html = '<picture style="display:contents">'
+            . ($picture->webp === [] ? '' : '<source hidden type="image/webp"' . self::srcset($picture->webp, $sizes) . '>')
+            . sprintf('<img src="%s"%s width="%d" height="%d" alt="%s"%s>', self::escaped($src), self::srcset($picture->fallback, $sizes), $picture->width, $picture->height, self::escaped($alt), $more)
             . '</picture>';
 
         return $this->tags?->mark($this->field, $html) ?? $html;

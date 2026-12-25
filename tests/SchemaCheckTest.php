@@ -39,6 +39,21 @@ final class SchemaCheckTest extends TestCase
             ["Number::make('preis', 'Preis')->unit('€')->decimals(2)" => "Number::make('preis', 'Preis')->unit('€')->decimals(101)"],
             [['path' => 'templates/termin/preis', 'message' => 'takes 1 to 10 decimals, got 101']],
         ];
+        yield 'a default its Field does not take' => [
+            ["Date::make('ende', 'Ende')" => "Date::make('ende', 'Ende')->default('heute')"],
+            [['path' => 'templates/termin/ende', 'message' => 'its default must be a date as YYYY-MM-DD, got "heute"']],
+        ];
+        yield 'a default where no new Page starts with it' => [
+            ["Text::make('zeit', 'Uhrzeit')" => "Text::make('zeit', 'Uhrzeit')->default('9 bis 18 Uhr')"],
+            [['path' => 'sectionTypes/oeffnungszeiten/zeiten/zeit', 'message' => 'has a default, which only a Field of a Template can have: a new Page starts with it']],
+        ];
+        yield 'Pages under an address and listed by a text' => [
+            ["Template::make('seite', 'Seite')" => "Template::make('seite', 'Seite')->under('/aktuelles/')->newestFirst('title')"],
+            [
+                ['path' => 'templates/seite', 'message' => 'lies under /aktuelles/, which is no path in content/, such as aktuelles'],
+                ['path' => 'templates/seite', 'message' => 'is listed by title, which is not one of its date Fields'],
+            ],
+        ];
         yield 'an invalid preset, used in every Template' => [
             ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],
             [

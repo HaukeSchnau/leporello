@@ -4,18 +4,22 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\Media\Library;
 use Leporello\Media\Uses;
 use Leporello\Render\Kit;
+use Leporello\Render\OldAddresses;
+use Leporello\Render\Parts;
 use Leporello\Render\Renderer;
 use Leporello\Render\Sample;
 use Leporello\Render\SectionError;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
+use Leporello\Schema\Template;
 
 /**
  * The Content part of `leporello check`: every invalid value on every Page and in the Kit's sample
@@ -96,12 +100,16 @@ final readonly class Check
      * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, and
      * the Kit preview. Each one that throws is named with its language when that is not the source
      * language, and with the Section's path when a Section threw, and the message starts at the
-     * Site's file and line that failed.
+     * Site's file and line that failed. When the parts don't load, no template can run, so that is all it says.
      *
      * @return list<Problem>
      */
     public static function render(SiteFiles $site): array
     {
+        $broken = Parts::problem($site->code);
+        if ($broken !== null) {
+            return [$broken];
+        }
         $source = $site->schema()->sourceLanguage();
         $problems = [];
         foreach ((new Renderer($site))->failures() as [$at, $page, $lang, $e]) {
@@ -117,6 +125,69 @@ final readonly class Check
         }
 
         return $problems;
+    }
+
+    /**
+     * Why the Page can't sit at $path in `content/`, or null when it can. A Page that was at the Site Fields'
+     * place before the Schema declared them stays online, and they stay empty until it moves.
+     */
+    private function misplaced(Page $page, string $path): ?string
+    {
+        $declared = $this->schema->siteFields() !== null;
+
+        return match (true) {
+            $page->id === Page::SITE => $path === Template::SITE && $page->template === Template::SITE ? null : 'has the ID of the Site Fields, which sit at content/site/ with the Template site',
+            $declared && $page->template === Template::SITE => 'has the Template of the Site Fields, which only the Page ' . Page::SITE . ' at content/site/ holds',
+            $declared && $path === Template::SITE => 'sits where the Site Fields go, so they stay empty and nobody can edit them; give this Page another address',
+            default => UrlTree::unreachable($path, $this->schema->reservedSlugs()),
+        };
+    }
+
+    /**
+     * The problems of `site/redirects.php`, each at its address: those of the file, a target that is not
+     * there or that visitors can't reach, and an address where a Page sits, which wins.
+     *
+     * @return list<array{path: string, message: string}>
+     */
+    public static function oldAddresses(SiteFiles $site): array
+    {
+        [$addresses, $problems] = $site->oldAddresses();
+        $tree = UrlTree::of($site);
+        $library = Library::of($site);
+        $renderer = new Renderer($site, $tree);
+        foreach ($addresses->all() as ['path' => $path, 'query' => $query, 'to' => $to]) {
+            $id = substr($to, 0, strcspn($to, '?#'));
+            $message = match (true) {
+                $query === [] && $tree->page($path) !== null => 'never redirects, because a Page has this URL',
+                Ids::isMedia($id) => $library->url($id) === null ? "leads to $id, which the media library does not have" : null,
+                str_starts_with($to, '/') => self::deadEnd($to, $addresses, $tree, $renderer),
+                !str_starts_with($id, 'pg_') => null,
+                $tree->byId($id) === null => "leads to $id, which is no Page",
+                $tree->byId($id)[0]->status === 'draft' => "leads to $id, which is a draft, so visitors get a 404",
+                default => null,
+            };
+            if ($message !== null) {
+                $problems[] = ['path' => rtrim($path, '/') . ($query === [] ? '' : '/?' . http_build_query($query)), 'message' => $message];
+            }
+        }
+
+        return $problems;
+    }
+
+    /** What is wrong with the path $to that an old address leads to, or null. What only a request can tell, such as a file's URL, passes. */
+    private static function deadEnd(string $to, OldAddresses $addresses, UrlTree $tree, Renderer $renderer): ?string
+    {
+        [$path, $query] = explode('?', explode('#', $to)[0], 2) + [1 => ''];
+        parse_str($query, $parameters);
+        $page = rtrim($path, '/') . '/';
+
+        return match (true) {
+            $parameters !== [] && $addresses->at($path, $parameters) !== null,
+            $tree->page($page) === null && $addresses->at($path) !== null => "leads to $to, which is an old address itself: name where that one leads",
+            $tree->page($page) !== null, str_contains(basename($path), '.'), OldAddresses::isTaken($page) => null,
+            $renderer->redirect($page) === null => "leads to $to, where no Page is",
+            default => null,
+        };
     }
 
     /** `site/…/x.php:12: `, the first file and line in the Site's own code that the throw passed, or ''. */
@@ -152,9 +223,9 @@ final readonly class Check
         }
 
         $problems = [];
-        $unreachable = UrlTree::unreachable(substr(dirname($file), strlen('content/')), $this->schema->translationLanguages());
-        if ($unreachable !== null) {
-            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $unreachable];
+        $misplaced = $this->misplaced($page, substr(dirname($file), strlen('content/')));
+        if ($misplaced !== null) {
+            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $misplaced];
         }
         $found = [];
         foreach ($invalidUtf8 as $at) {

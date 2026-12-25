@@ -21,9 +21,9 @@ use Leporello\Users\AssistantToken;
  * which Fields hold the words the query matched. A hit is one Field of one Page in one language,
  * with the text around the first match.
  *
- * A PDF the index holds comes back the same way, as the media file a Field change addresses: its
- * `md_` ID as `page`, and `title` or `caption` as `field`, or `$text` for the text read from the PDF,
- * which is no Field. Its `url` downloads the PDF.
+ * A PDF, a sound file or a film the index holds comes back the same way, as the media file a Field
+ * change addresses: its `md_` ID as `page`, and `title` or `caption` as `field`, or `$text` for the text
+ * read from a PDF, which is no Field. Its `url` is the file's.
  *
  * The index holds what is published and listed, so drafts and unlisted Pages are not found.
  */
@@ -48,7 +48,7 @@ final readonly class SearchContent implements Tool
             'description' => 'Searches the published pages in every language, as the site\'s own search does: German and English word forms, ß and ae, oe, ue spellings, '
                 . 'every word must match, and a word that is nowhere finds nothing. Each hit is one field of a page in one language, best pages first, '
                 . 'with the field\'s path for get_page and propose_change and the text around the match. Drafts and unlisted pages are not searched. '
-                . 'A PDF a page links is a hit too: its page is the PDF\'s md_ ID and its field is title, caption or $text, the text read from the PDF.',
+                . 'A PDF, a sound file or a film a page holds or links is a hit too: its page is the file\'s md_ ID and its field is title, caption or $text, the text read from a PDF.',
             'inputSchema' => [
                 'type' => 'object',
                 'properties' => ['query' => ['type' => 'string', 'description' => 'The words to search for, such as Brotbackkurs Sauerteig']],
@@ -108,10 +108,10 @@ final readonly class SearchContent implements Tool
         foreach ($found as [$hit, $lang, , $terms]) {
             $translation = $lang === $source ? null : $lang;
             $page = $tree->page($hit['url'])[0] ?? null;
-            $pdf = $page === null && preg_match('~\A/media/([^/]+)/~', $hit['url'], $media) === 1 && Ids::isMedia($media[1]) ? $library->get($media[1]) : null;
+            $file = $page === null && preg_match('~\A/media/([^/]+)/~', $hit['url'], $media) === 1 && Ids::isMedia($media[1]) ? $library->get($media[1]) : null;
             [$id, $fields] = match (true) {
                 $page !== null => [$page->id, $text->fields($page, $translation)],
-                $pdf !== null => [$pdf->id, PageText::pdf($pdf, $translation, $library->text($pdf->id))],
+                $file !== null => [$file->id, PageText::file($file, $translation, $library->text($file->id))],
                 default => ['', []],
             };
             foreach ($fields as $field => $value) {

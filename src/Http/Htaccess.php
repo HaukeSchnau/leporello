@@ -6,6 +6,7 @@ namespace Leporello\Http;
 
 use Leporello\AtomicFiles;
 use Leporello\Doctor;
+use Leporello\Media\Upload;
 
 /**
  * The webspace's `.htaccess`, which Leporello owns and rewrites from this template. Its rules run
@@ -49,6 +50,8 @@ final readonly class Htaccess
     {
         $hosts = implode('|', array_map(static fn (string $host): string => str_replace('.', '\.', $host), $this->hosts));
         $cacheConditions = implode("\n", $this->cacheConditions());
+        $mediaExtensions = Upload::EXTENSION;
+        $mediaTypes = self::mediaTypes();
         $time = self::TIME_VARIABLE;
         $timeProbe = Doctor::TIME_PROBE_FILE;
         $timeProbePath = ltrim(Doctor::PROBES, '/') . 'time';
@@ -82,7 +85,7 @@ final readonly class Htaccess
             RewriteCond %{REQUEST_FILENAME} -f
             RewriteCond %{REQUEST_FILENAME} ^(.+/)[^/]+$
             RewriteCond %1media.json -f
-            RewriteRule ^media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\\.(?:jpg|png|webp|pdf)$ - [L]
+            RewriteRule ^media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\\.(?:$mediaExtensions)$ - [L]
 
             # The search index: each language's manifest, and the gzip files of its versions.
             RewriteCond %{REQUEST_FILENAME} -f
@@ -110,10 +113,7 @@ final readonly class Htaccess
             RewriteRule ^ index.php [L]
 
             AddType "text/html; charset=utf-8" .html
-            AddType image/jpeg .jpg
-            AddType image/png .png
-            AddType image/webp .webp
-            AddType application/pdf .pdf
+            $mediaTypes
             AddType application/json .json
             AddType application/gzip .gz
             # The search client inflates the index itself, so no host may have the browser inflate it first.
@@ -133,6 +133,12 @@ final readonly class Htaccess
             </IfModule>
 
             HTACCESS;
+    }
+
+    /** The type Apache sends each file of the media library as. */
+    public static function mediaTypes(): string
+    {
+        return implode("\n", array_map(static fn (string $extension, string $type): string => "AddType $type .$extension", Upload::EXTENSIONS, array_keys(Upload::EXTENSIONS)));
     }
 
     public function isWrittenTo(string $docroot): bool

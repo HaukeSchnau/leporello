@@ -38,7 +38,7 @@ final class RenderTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => [['page' => self::PAGE, 'field' => 'title', 'lang' => 'de', 'before' => self::TITLE, 'after' => 'Frisch aus dem Ofen']],
         ], JSON_THROW_ON_ERROR));
@@ -71,6 +71,38 @@ final class RenderTest extends TestCase
         self::assertSame(404, $response['status']);
         self::assertSame('text/html; charset=utf-8', $response['headers']['content-type']);
         $this->assertLeaksNothing($response);
+    }
+
+    /** @return iterable<string, array{string, int}> what loses its access rights, and the rights it is left with */
+    public static function unreadable(): iterable
+    {
+        yield 'its page.json' => ['content/kontakt/page.json', 0];
+        yield 'its folder, which can still be listed' => ['content/kontakt', 0600];
+        yield 'its folder, which can no longer be listed' => ['content/kontakt', 0];
+    }
+
+    #[DataProvider('unreadable')]
+    public function testAPageTheHostFailsToReadIsAnErrorAndNeverNotFound(string $path, int $rights): void
+    {
+        $file = "$this->site/$path";
+        $before = fileperms($file) & 0777;
+        chmod($file, $rights);
+        if (@file_get_contents("$this->site/content/kontakt/page.json") !== false) {
+            self::markTestSkipped('This user reads every file.');
+        }
+
+        try {
+            self::assertSame(500, $this->get('/kontakt/')['status'], 'A search engine drops a Page that answers 404.');
+            self::assertSame(500, $this->get('/')['status'], 'The home Page would be cached without the Kontakt in its menu.');
+            self::assertStringContainsString("The host cannot read $this->site/content/kontakt", $this->serverLog());
+            [$exitCode, $stdout] = $this->leporello(['check']);
+            self::assertSame(1, $exitCode);
+            self::assertMatchesRegularExpression('~"content": \[\s*\{\s*"file": "content/kontakt(?:/page\.json)?",\s*"message": "cannot be read"~', $stdout);
+        } finally {
+            chmod($file, $before);
+        }
+        self::assertSame(200, $this->get('/kontakt/')['status']);
+        self::assertStringContainsString('/kontakt/', $this->get('/')['body']);
     }
 
     public function testADraftIsNotFound(): void
