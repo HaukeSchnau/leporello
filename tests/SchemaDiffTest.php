@@ -188,6 +188,9 @@ final class SchemaDiffTest extends TestCase
             'changes' => [['page' => self::KURS, 'field' => 'untertitel', 'before' => 'Sauerteig von Grund auf\nmit Anna aus der Backstube', 'after' => null]],
         ]));
         $this->editSchema(["Text::make('untertitel', 'Untertitel')->help('Steht unter dem Titel.')->multiline()->maxLength(200),\n" => '']);
+        foreach (['log', 'tmp'] as $folder) {
+            is_dir("$this->site/content/.changes/$folder") && self::removeTree("$this->site/content/.changes/$folder");
+        }
         $before = $this->tree();
 
         [$exitCode, $stdout, $stderr] = $this->leporello(['schema:diff']);
@@ -196,6 +199,7 @@ final class SchemaDiffTest extends TestCase
         self::assertSame('', $stderr);
         self::assertNotSame(self::NOTHING, self::decode($stdout));
         self::assertSame($before, $this->tree());
+        self::assertSame([], array_intersect(['log', 'tmp'], scandir("$this->site/content/.changes") ?: []), 'No folder either.');
     }
 
     public function testWithoutABuiltSchemaThereIsNothingToCompareWith(): void

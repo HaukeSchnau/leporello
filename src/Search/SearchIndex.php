@@ -81,7 +81,8 @@ final readonly class SearchIndex
         foreach (self::languages($dump) as $lang) {
             $manifest = self::manifestIn("$this->folder/$lang");
             $isDone = $isDone && $manifest !== null && $this->isCurrent($lang, $seq, $schema) && $this->others("$this->folder/$lang", [$manifest['version'], $manifest['previous']]) === [];
-            $hides = $hides || ($manifest !== null && self::hidSince($this->site, $manifest['seq'], ['draft', 'unlisted']));
+            // Without a manifest the first build may still be running, and would bring in a Page hidden meanwhile.
+            $hides = $hides || self::hidSince($this->site, $manifest['seq'] ?? $from ?? 0, ['draft', 'unlisted']);
         }
         if ($isDone) {
             return null;

@@ -306,7 +306,10 @@ final readonly class Library
             }
         }
         foreach ($files as $name => $bytes) {
-            $this->files->create("$this->folder/$id/$name", $bytes);
+            // The name holds the hash of the bytes. Never half a file, on a host without `link` neither: its name would count as done.
+            if (!is_file("$this->folder/$id/$name")) {
+                $this->files->replace("$this->folder/$id/$name", $bytes);
+            }
         }
     }
 

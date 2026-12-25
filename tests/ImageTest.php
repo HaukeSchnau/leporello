@@ -204,6 +204,22 @@ final class ImageTest extends TestCase
         }
     }
 
+    public function testASmallWebpHasAJpegForBrowsersWithoutWebp(): void
+    {
+        $image = imagecreatetruecolor(640, 400);
+        self::assertNotFalse($image);
+        ob_start();
+        imagewebp($image);
+
+        [$exitCode, $stdout] = $this->leporello(['media:import', $this->upload('klein.webp', (string) ob_get_clean())]);
+
+        self::assertSame(0, $exitCode, $stdout);
+        [$id, $master] = $this->imported($stdout);
+        self::assertSame([[240, 480, 640], [640]], [array_keys($this->derived($id, $master, 'webp')), array_keys($this->derived($id, $master, 'jpg'))]);
+        self::assertSame(0, self::decode($this->leporello(['media:resize'])[1])['deleted']);
+        self::assertSame([640], array_keys($this->derived($id, $master, 'jpg')));
+    }
+
     #[DataProvider('hosts')]
     public function testAPngKeepsItsTransparencyInPngAndWebp(string $host): void
     {

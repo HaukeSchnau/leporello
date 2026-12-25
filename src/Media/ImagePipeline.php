@@ -24,7 +24,7 @@ final class ImagePipeline
     /** The widths a page may ask for. Each is capped at the master's width. */
     public const array WIDTHS = [240, 480, 960, 1600, 2400];
 
-    /** The width that is there as JPEG beside the WebP files. A master that is no wider stands in for it. */
+    /** The width that is there as JPEG beside the WebP files. A JPEG or PNG master that is no wider stands in for it. */
     private const int FALLBACK_WIDTH = 960;
 
     private const int MASTER = 3200;
@@ -83,7 +83,7 @@ final class ImagePipeline
         $width = max(1, $master['width'] ?? 1);
         $names = [];
         foreach (self::widths($width) as $w) {
-            foreach (self::extensions($w, $width, $webp, self::fallbackExtension($master['type'])) as $extension) {
+            foreach (self::extensions($w, $width, $webp, $master['type']) as $extension) {
                 $names[] = self::derivedName($master['name'], $w, $extension);
             }
         }
@@ -108,15 +108,19 @@ final class ImagePipeline
     }
 
     /**
-     * The extensions of the files written at $width for a master $master wide.
+     * The extensions of the files written at $width for a master of $type, $master wide.
      *
      * @return non-empty-list<string>
      */
-    private static function extensions(int $width, int $master, bool $webp, string $fallback): array
+    private static function extensions(int $width, int $master, bool $webp, string $type): array
     {
+        $fallback = self::fallbackExtension($type);
+        // A JPEG or PNG master stands in for a fallback of its own width, a WebP master can't.
+        $isStandIn = $master <= self::FALLBACK_WIDTH && $type !== 'image/webp';
+
         return match (true) {
             !$webp => [$fallback],
-            $width === self::FALLBACK_WIDTH && $master > $width => ['webp', $fallback],
+            $width === min(self::FALLBACK_WIDTH, $master) && !$isStandIn => ['webp', $fallback],
             default => ['webp'],
         };
     }
@@ -230,14 +234,13 @@ final class ImagePipeline
         $master = self::gdResized($image, $width, $height);
         unset($image);
         $webp = (imagetypes() & IMG_WEBP) !== 0;
-        $fallback = self::fallbackExtension($type);
 
         $derived = [];
         $source = $master;
         foreach (array_reverse(self::widths($width)) as $w) {
             // Each width comes from the next larger one, which costs a fraction of resampling the master each time.
             $source = self::gdResized($source, $w, self::scaled($width, $height, $w, byWidth: true)[1]);
-            foreach (self::extensions($w, $width, $webp, $fallback) as $extension) {
+            foreach (self::extensions($w, $width, $webp, $type) as $extension) {
                 $derived[] = [$w, $extension, self::gdEncoded($source, $extension, $extension === 'webp' ? self::WEBP_QUALITY : self::JPEG_QUALITY)];
             }
         }
@@ -320,13 +323,12 @@ final class ImagePipeline
             $image->resizeImage($width, $height, \Imagick::FILTER_TRIANGLE, 1);
         }
         $webp = \Imagick::queryFormats('WEBP') !== [];
-        $fallback = self::fallbackExtension($type);
 
         $derived = [];
         foreach (self::widths($width) as $w) {
             $resized = clone $image;
             $resized->resizeImage($w, self::scaled($width, $height, $w, byWidth: true)[1], \Imagick::FILTER_TRIANGLE, 1);
-            foreach (self::extensions($w, $width, $webp, $fallback) as $extension) {
+            foreach (self::extensions($w, $width, $webp, $type) as $extension) {
                 $derived[] = [$w, $extension, self::imagickEncoded($resized, $extension, $extension === 'webp' ? self::WEBP_QUALITY : self::JPEG_QUALITY)];
             }
             $resized->clear();

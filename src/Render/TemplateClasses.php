@@ -74,24 +74,28 @@ final class TemplateClasses
             $embed = self::map($embed);
             $classes->record($class, EmbedView::class, [...$classes->properties($class, $embed['fields']), ...self::form($embed)]);
         }
-        $shared = [];
-        $spelled = [];
+        $templates = [];
         foreach (self::map($dump['templates']) as $name => $template) {
-            $class = self::studly($name) . 'Page';
             $template = self::map($template);
-            $properties = $classes->properties($class, $template['fields']);
+            $class = self::studly($name) . 'Page';
+            $templates[$class] = [$classes->properties($class, $template['fields']), self::filter($template)];
+        }
+        // PHP takes `HasUntertitel` and `HasUnterTitel` for one name. The Field met first has it, unless a class
+        // has it already, such as that of a Template `has-…`.
+        $spelled = array_fill_keys(array_map(strtolower(...), [...array_keys($classes->code), ...array_keys($templates)]), '');
+        $shared = [];
+        foreach ($templates as $class => [$properties, $filter]) {
             $interfaces = [];
             foreach ($properties as $property) {
                 [$type, $field] = explode(' $', $property);
                 $interface = 'Has' . ucfirst($field);
-                // PHP takes `HasUntertitel` and `HasUnterTitel` for one name, so the Field met first has it.
                 $spelled[strtolower($interface)] ??= $interface;
                 if ($spelled[strtolower($interface)] === $interface) {
                     $interfaces[] = $interface;
                     $shared[$interface][$field]["($type)"] = true;
                 }
             }
-            $classes->record($class, PageView::class, $properties, self::filter($template), $interfaces);
+            $classes->record($class, PageView::class, $properties, $filter, $interfaces);
         }
 
         if (isset($dump['site'])) {

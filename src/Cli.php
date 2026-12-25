@@ -410,7 +410,7 @@ final class Cli
     private static function lostInPending(SiteFiles $site, Site $schema): array
     {
         $lost = [];
-        $publish = Publish::of($site, $schema);
+        $publish = Publish::reading($site, $schema);
         foreach (Migration::sets("$site->content/.changes/pending") as $set) {
             foreach ($set->status === 'rejected' ? [] : $publish->lost($set->changes) as $at) {
                 unset($at['name']);

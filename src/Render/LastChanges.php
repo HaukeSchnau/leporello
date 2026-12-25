@@ -13,7 +13,7 @@ use Leporello\SiteFiles;
  * When each Page last changed, for the sitemap, as the Change log has it. A content format step changes no Page a
  * visitor sees, so it doesn't count. A Page whose entries were all pruned has no date.
  *
- * On a webspace the dates are kept in `cache/.changed` for the log's head, so only the first sitemap after a
+ * On a webspace the dates are kept in `cache/.changed` for the log as it is, so only the first sitemap after a
  * Publish reads the whole log. It is derived: a cleared cache builds it again.
  */
 final class LastChanges
@@ -23,10 +23,11 @@ final class LastChanges
     {
         $files = new AtomicFiles("$site->content/.changes/tmp");
         $log = new ChangeLog("$site->content/.changes/log", $files);
-        $head = $log->head();
+        // A prune takes entries away and leaves the head as it is.
+        $of = [$log->oldest(), $log->head()];
         $stored = $site->webspace === null ? null : "$site->webspace/cache/.changed";
         $kept = $stored === null ? null : json_decode((string) @file_get_contents($stored), true);
-        if (is_array($kept) && ($kept['seq'] ?? null) === $head && is_array($kept['pages'] ?? null)) {
+        if (is_array($kept) && ($kept['log'] ?? null) === $of && is_array($kept['pages'] ?? null)) {
             return array_filter($kept['pages'], static fn (mixed $at, mixed $id): bool => is_string($at) && is_string($id), ARRAY_FILTER_USE_BOTH);
         }
         $moments = [];
@@ -42,7 +43,11 @@ final class LastChanges
             }
         }
         if ($stored !== null && is_dir(dirname($stored)) && is_dir("$site->content/.changes/tmp")) {
-            $files->replace($stored, Json::encode(['seq' => $head, 'pages' => (object) $moments]));
+            try {
+                $files->replace($stored, Json::encode(['log' => $of, 'pages' => (object) $moments]));
+            } catch (\Throwable) {
+                // Without room for it, the next sitemap reads the log again.
+            }
         }
 
         return $moments;

@@ -184,12 +184,19 @@ final class LanguageRoutingTest extends TestCase
         $this->publishAt('2026-12-05T08:00:00Z', self::SECOND, [[self::KONTAKT, 'title', 'de', 'Kontakt', 'Anfahrt']]);
         self::assertSame(['/' => '2026-12-05T08:00:00Z', '/kontakt/' => '2026-12-05T08:00:00Z'] + $course, array_replace(['/' => '', '/kontakt/' => ''], $this->lastmods()));
 
-        // What was kept for the last sitemap is derived.
+        // What was kept for the last sitemap is derived, and a sitemap needs no room for it.
         unlink("$this->site/cache/.changed");
+        mkdir("$this->site/cache/.changed");
+        self::assertSame('2026-12-01T08:00:00Z', $this->lastmods()['/termine/']);
+        rmdir("$this->site/cache/.changed");
         self::assertSame('2026-12-01T08:00:00Z', $this->lastmods()['/termine/']);
 
         file_put_contents("$this->site/content/kontakt/page.json", str_replace('"status": "listed"', '"status": "draft"', $this->read('content/kontakt/page.json')));
         self::assertSame(array_diff_key($course, ['/kontakt/' => true]), $this->lastmods(), 'A draft gives nothing away.');
+
+        // As a prune does.
+        unlink("$this->site/content/.changes/log/0000/00000001.json");
+        self::assertSame('', $this->lastmods()['/termine/']);
     }
 
     /** @param list<array{string, string, string, mixed, mixed}> $changes */

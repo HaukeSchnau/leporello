@@ -128,6 +128,21 @@ final class RemovedFieldTest extends TestCase
         self::assertSame($lost === [] ? [] : ['content/.changes/pending/cs_01JFQC0THER000000000000001.json', 'content/.changes/pending/cs_01JFQC0THER000000000000002.json'], array_column($diff, 'file'));
     }
 
+    public function testALanguageThatGoesIsNamedForPagesAndFiles(): void
+    {
+        $english = static fn (string $record, string $field): array => ['page' => $record, 'field' => $field, 'lang' => 'en', 'before' => null, 'after' => ['value' => 'Bread', 'source' => '0123456789abcdef']];
+        foreach ([1 => $english(self::BACKSTUBE, 'title'), 2 => $english('md_01JFQB00000000000000000000', 'alt')] as $n => $change) {
+            $this->pending("cs_01JFQC0THER00000000000000$n", ['status' => 'approved', 'author' => 'user:ben', 'publishAt' => '2099-01-01T00:00:00Z'], [$change]);
+        }
+        $update = ["->languages('de', 'en')", "->languages('de')"];
+
+        self::assertSame(['title', 'alt'], array_column($this->schemaDiff($update), 'field'));
+        $this->update($update);
+        $scheduled = self::body($this->api('GET', 'scheduled'))['scheduled'];
+        self::assertIsArray($scheduled);
+        self::assertSame([['Englisch'], ['Englisch']], array_column($scheduled, 'lost'));
+    }
+
     public function testSchemaDiffNamesTheDraftsAnUpdateTakesSomethingFrom(): void
     {
         self::assertSame(200, $this->autosave(0, ['raum' => 'Hafenspeicher', 'title' => 'Kurs am Hafen'])['status']);

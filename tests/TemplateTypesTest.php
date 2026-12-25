@@ -145,11 +145,13 @@ final class TemplateTypesTest extends TestCase
         self::assertContains('site/templates/termin.php:6: Strict comparison using === between Site\Tone::Hell and Site\Tone::Dunkel will always evaluate to false.', $found);
     }
 
-    public function testFieldsWhoseNamesDifferOnlyInCaseLeaveTheClassesLoadable(): void
+    public function testFieldsWhoseInterfaceWouldHaveATakenNameLeaveTheClassesLoadable(): void
     {
         $schema = "$this->site/site/schema.php";
         $before = (string) file_get_contents($schema);
-        $after = str_replace("Template::make('termin', 'Termin')->fields(\n            \$titel(),", "Template::make('termin', 'Termin')->fields(\n            \$titel(), Text::make('tiTle', 'Zweiter Titel'),", $before);
+        $after = str_replace("Template::make('termin', 'Termin')->fields(\n            \$titel(),", "Template::make('termin', 'Termin')->fields(\n            \$titel(), Text::make('tiTle', 'Zweiter Titel'), Text::make('contactPage', 'Kontakt'),", $before);
+        $after = str_replace("    ->templates(\n", "    ->templates(\n        Template::make('has-contact', 'Mit Kontakt')->fields(\$titel()),\n", $after);
+        file_put_contents("$this->site/site/templates/has-contact.php", '<h1><?= $page->title ?></h1>');
         self::assertNotSame($before, $after);
         file_put_contents($schema, $after);
 

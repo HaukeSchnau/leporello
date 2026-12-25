@@ -99,7 +99,7 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | The Pages below or beside it | `$page->children()`, `$page->siblings()`, which holds the Page itself: `$page->isCurrent()` |
 | A second level in the menu | `foreach ($item->page()->children() as $child)` |
 | A Field of one of those Pages | `if ($child instanceof \Site\TerminPage)`, then `$child->start` |
-| A Field that several Templates have | `$page instanceof \Site\HasKurztext ? $page->kurztext : null`. `build` writes such an interface for each Field of a Template; of names that differ only in case, the first one gets it. A part that needs two takes a `HasTitle&HasKurztext $page` |
+| A Field that several Templates have | `$page instanceof \Site\HasKurztext ? $page->kurztext : null`. `build` writes such an interface for each Field of a Template; of names that differ only in case, the first one gets it, and none whose name a class has, such as `HasContactPage` beside a Template `has-contact`. A part that needs two takes a `HasTitle&HasKurztext $page` |
 | The title of a link's target | `$section->ziel->target()?->title()`, `null` for an external address |
 | A download's type, size and date | `$datei = $section->ziel->file()`, then `$datei?->type()`, `$datei?->size()`, `$datei?->replaced()` |
 | A recording, a film or a PDF | `File::make('ton', 'Aufnahme')->types('audio')` in the Schema, of `audio`, `video`, `pdf` and `image`. Its value is `null` or a file: `<?php if ($section->ton !== null): ?><audio controls src="<?= $section->ton->url() ?>"></audio>` |

@@ -62,12 +62,12 @@ final readonly class Publish
     private Uses $uses;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
         $this->pages = new Pages($content, $this->files);
-        foreach (['pending', 'log', 'tmp'] as $folder) {
+        foreach ($writes ? ['pending', 'log', 'tmp'] : [] as $folder) {
             $path = "$this->changes/$folder";
             if (!is_dir($path) && !mkdir($path, 0777, true) && !is_dir($path)) {
                 throw new \RuntimeException("Could not create $path.");
@@ -103,6 +103,12 @@ final readonly class Publish
     public static function of(SiteFiles $site, Site $schema): self
     {
         return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site));
+    }
+
+    /** For a caller that only asks, such as lost(): it creates no folder, so it works on Content nobody may write to. */
+    public static function reading(SiteFiles $site, Site $schema): self
+    {
+        return new self($site->content, $schema, SiteLock::of($site), writes: false);
     }
 
     /**
@@ -1119,8 +1125,12 @@ final readonly class Publish
         foreach ($problems as $problem) {
             if (self::isGone($problem)) {
                 $field = $problem['field'] ?? '';
-                // A Section or an Embed is named by its type, since its path ends in an ID.
-                $name = preg_match('/\A"([^"]+)"/', $problem['message'], $type) === 1 ? $type[1] : substr((string) strrchr("/$field", '/'), 1);
+                // A Section or an Embed is named by its type, since its path ends in an ID, and a language by its name.
+                $name = match (true) {
+                    $problem['code'] === 'unknownLanguage' => ['en' => 'Englisch'][$problem['lang'] ?? ''] ?? strtoupper($problem['lang'] ?? ''),
+                    preg_match('/\A"([^"]+)"/', $problem['message'], $type) === 1 => $type[1],
+                    default => substr((string) strrchr("/$field", '/'), 1),
+                };
                 $lost[] = ['page' => $problem['page'], 'field' => $field] + (isset($problem['lang']) ? ['lang' => $problem['lang']] : []) + ['name' => $name];
             }
         }

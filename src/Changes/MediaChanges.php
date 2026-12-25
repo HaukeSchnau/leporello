@@ -59,7 +59,8 @@ final readonly class MediaChanges
                 default => null,
             };
             if ($message !== null) {
-                $problems[] = ['page' => $change->page, 'field' => $change->field] + ($change->lang === null ? [] : ['lang' => $change->lang]) + ['message' => $message, 'code' => 'invalidValue'];
+                $code = str_starts_with($message, 'the Site does not translate into') ? 'unknownLanguage' : 'invalidValue';
+                $problems[] = ['page' => $change->page, 'field' => $change->field] + ($change->lang === null ? [] : ['lang' => $change->lang]) + ['message' => $message, 'code' => $code];
             }
         }
 

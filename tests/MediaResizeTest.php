@@ -63,6 +63,17 @@ final class MediaResizeTest extends TestCase
         self::assertSame(["$stem-1600.jpg", "$stem-240.jpg", "$stem-480.jpg", "$stem-960.jpg", "$stem.jpg", 'media.json'], $this->files($id));
     }
 
+    public function testAKillOnAHostWithoutLinkLeavesNoHalfFile(): void
+    {
+        [$id] = $this->olderPhoto();
+        foreach (range(1, 6) as $point) {
+            $this->leporello(['media:resize'], ['LEPORELLO_TEST_CRASH_AT' => (string) $point], ['-d', 'disable_functions=link']);
+            foreach (glob("$this->site/media/$id/*.{jpg,webp}", GLOB_BRACE) ?: [] as $file) {
+                self::assertNotFalse(@getimagesize($file), basename($file) . " after point $point");
+            }
+        }
+    }
+
     /** @return array{string, string} the hero of /backstube/ as an older release stored it: its ID and its master's stem */
     private function olderPhoto(): array
     {
