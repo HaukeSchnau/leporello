@@ -208,6 +208,9 @@ const refusalAt = (open: Editing, path: string, value: unknown) => {
   return refusal !== undefined && Draft.equal(refusal.value, value) ? refusal : undefined
 }
 
+/** Whether the server refused what a Field's `value` holds at `inner`. A refusal in a list entry or Section that is gone counts no more. */
+const isRefusedIn = (open: Editing, path: string, value: unknown, inner: string) => FieldPath.has(value, inner) && refusalAt(open, path, FieldPath.read(value, inner)) !== undefined
+
 // The draft keys for the record itself rather than one of its Fields: `$path`, `$page`, `$media`, `$file`,
 // a slug in another language, and a change on a media file a Page's set holds besides.
 const isPageKey = (key: string) => key.startsWith("$") || key.endsWith(":$slug") || key.startsWith("md_")
@@ -228,7 +231,7 @@ const isValidTranslation = (open: Editing, { key, field }: FieldPath.Translation
     (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(open, definition), value) === undefined) &&
     Object.keys(open.refused).every((path) => {
       const refused = FieldPath.translation(path)
-      return refused?.key !== key || refusalAt(open, path, FieldPath.read(value, refused.inner)) === undefined
+      return refused?.key !== key || !isRefusedIn(open, path, value, refused.inner)
     })
   )
 }
@@ -241,7 +244,7 @@ const isValid = (open: Editing, field: string, value: unknown) => {
   const definition = Dump.fieldAt(open.fields, field)
   return (
     (definition === undefined || !Dump.isEditable(definition) || Dump.problem(schemaOf(open, definition), value) === undefined) &&
-    Object.keys(open.refused).every((path) => FieldPath.field(path) !== field || refusalAt(open, path, FieldPath.read(value, path)) === undefined)
+    Object.keys(open.refused).every((path) => FieldPath.field(path) !== field || !isRefusedIn(open, path, value, path))
   )
 }
 
@@ -392,9 +395,13 @@ export const obstacleAtom = Atom.make((get): Obstacle | null => {
   const alt = AltText.requiring(open, key)
   if (alt !== undefined) return { path: alt, missing: false }
   const field = open.fields.find((candidate) => candidate.name === key)
-  const refused = Object.keys(open.refused).find((path) => (FieldPath.translation(path)?.key ?? FieldPath.field(path)) === key && refusalAt(open, path, valueAt(open, path)) !== undefined)
+  const refused = Object.keys(open.refused).find((path) => {
+    const translation = FieldPath.translation(path)
+    if (translation !== undefined) return translation.key === key && isRefusedIn(open, path, translatedValue(values[key]), translation.inner)
+    return FieldPath.field(path) === key && isRefusedIn(open, path, values[key], path)
+  })
   const path = refused ?? (field === undefined ? undefined : Dump.firstProblem(field, values[key], key, open.embeds, open.kit)) ?? key
-  return { path, missing: refused === undefined && valueAt(open, path) === null }
+  return { path, missing: valueAt(open, path) === null }
 })
 
 export const hasProblemsAtom = Atom.make((get) => get(obstacleAtom) !== null)

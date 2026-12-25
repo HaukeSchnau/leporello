@@ -170,6 +170,25 @@ for (const width of [1440, 390]) {
       expect(await uploaded(site)).toEqual([])
     })
 
+    test("an empty entry that was added and removed again keeps nothing after it from going online", async ({ page, site }) => {
+      await logIn(page, site)
+      await withGallery(page, site)
+      await open(page, "Brotbackkurs")
+      const gallery = formular(page).getByRole("group", { name: "Galerie" })
+      const answered = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/change-set"))
+      await gallery.getByRole("button", { name: "Eintrag hinzufügen" }).click()
+      await answered
+      await expect(status(page)).toContainText("fehlt noch")
+      await gallery.getByRole("button", { name: /entfernen/i }).click()
+
+      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles([await site.photo("Eins.jpg", 1200, 800)])
+
+      await expect(gallery.locator(".li .img-name")).toHaveText(["Eins"])
+      await expect(status(page)).toContainText("Gespeichert")
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(status(page)).toContainText("online")
+    })
+
     test("a list whose entries hold an image gets one entry per file, in the order chosen", async ({ page, site }) => {
       const photos = [await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200), await site.photo("Drei.jpg", 1000, 1000)]
       await logIn(page, site)
