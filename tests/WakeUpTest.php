@@ -303,16 +303,27 @@ final class WakeUpTest extends TestCase
     {
         $this->offerUntil(['Kontakt' => '2027-12-20']);
         $this->clockAt('2027-12-19T22:59:59Z');
-        $slow = "$this->site.slow";
-        file_put_contents($slow, (string) strtotime('2027-12-19T23:00:01Z'));
-        $template = $this->release() . '/site/templates/seite.php';
-        file_put_contents($template, sprintf("\n<?php if (is_file(%1\$s)) { copy(%1\$s, %2\$s . '.tmp'); rename(%2\$s . '.tmp', %2\$s); unlink(%1\$s); } ?>\n", var_export($slow, true), var_export($this->clockFile(), true)), FILE_APPEND);
+        $this->clockPassesDuringTheNextRender('2027-12-19T23:00:01Z');
 
         self::assertStringContainsString('Angebot', $this->get('/kontakt/')['body']);
-        self::assertFileDoesNotExist($slow, 'The render took the clock past the end of the offer.');
 
         self::assertFileDoesNotExist("$this->site/cache/kontakt/index.html");
         self::assertStringNotContainsString('Angebot', $this->get('/kontakt/')['body']);
+    }
+
+    public function testACachedPageWhoseBoundaryComesWhileAnotherPageRendersEndsAtTheNextVisit(): void
+    {
+        $this->offerUntil(['Kontakt' => '2027-12-20']);
+        $this->clockAt('2027-12-19T22:59:59Z');
+        self::assertStringContainsString('Angebot', $this->get('/kontakt/')['body']);
+        $this->clockPassesDuringTheNextRender('2027-12-19T23:00:01Z');
+
+        self::assertSame(200, $this->get('/termine/')['status']);
+
+        self::assertStringNotContainsString('Angebot', $this->get('/kontakt/')['body'], 'Its offer is over.');
+        self::assertSame('index.php', $this->lastServed());
+        $this->get('/kontakt/');
+        self::assertSame('cache/kontakt/index.html', $this->lastServed(), 'Cached again, with nothing ahead.');
     }
 
     public function testClearingTheWholeCacheKeepsSeqAndTheWakeUpTrueToWhatIsRendered(): void
@@ -397,6 +408,14 @@ final class WakeUpTest extends TestCase
             <?php $until = %s[$page->title->raw()] ?? null; if ($until !== null && !$dates->hasPassed($until)) { echo "<p>Angebot bis $until</p>\n"; } ?>
 
             PHP, var_export($this->rendersFile(), true), var_export($untilByTitle, true)));
+    }
+
+    /** Makes the next render of `seite` take the clock to $instant before it ends. */
+    private function clockPassesDuringTheNextRender(string $instant): void
+    {
+        $next = $this->clockFolder() . '/next';
+        file_put_contents($next, (string) strtotime($instant));
+        file_put_contents($this->release() . '/site/templates/seite.php', sprintf("\n<?php if (is_file(%1\$s)) { rename(%1\$s, %2\$s); } ?>\n", var_export($next, true), var_export($this->clockFile(), true)), FILE_APPEND);
     }
 
     private function rendersFile(): string

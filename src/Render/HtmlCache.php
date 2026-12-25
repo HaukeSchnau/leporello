@@ -44,10 +44,10 @@ use Leporello\TestHooks;
  *   layout, so the first PHP request on another release clears the whole cache.
  *
  * It also keeps the next wake-up: the earliest `publishAt` still pending, the earliest date
- * boundary ahead that a cached Page compared with (see Dates), or the earliest end of a form
+ * boundary that a cached Page compared with (see Dates), or the earliest end of a form
  * submission's retention period (see Submissions), whichever comes first. A `publishAt`
- * that has passed stays the wake-up until `due` applies its set, so a writer other than `due`
- * never moves the wake-up past it. `.htaccess` serves the
+ * that has passed stays the wake-up until `due` applies its set, and a boundary until refresh()
+ * lets go of its Page, so no other writer ever moves the wake-up past them. `.htaccess` serves the
  * cache only until then, and `cache/.wake` holds it for PHP. `cache/.boundaries` maps each cached
  * path to its next boundary; it lives and dies with the cache, and storing a Page adds its own.
  * `.htaccess` writes the wake-up on Apache's wall clock, in the zone `cache/.zone` holds: what PHP
@@ -307,17 +307,13 @@ final readonly class HtmlCache
     /**
      * Stores the next wake-up for PHP, then writes it into `.htaccess`. A crash between the two
      * leaves `.htaccess` stale, which the next PHP request sees and fixes. Submissions are deleted
-     * here, where the next one's end is asked for, so no wake-up ever moves past one that is due.
+     * here, where the next one's end is asked for, so no wake-up ever moves past one that is due. A
+     * boundary that came since the last refresh() stays the wake-up too, until a refresh lets go of its Page.
      */
     private function writeWakeUp(int $now): ?int
     {
-        $wakeUp = $this->schedule->next();
-        $submissionEnds = $this->submissions->deleteExpired($now);
-        foreach ([...array_values($this->boundaries()), ...($submissionEnds === null ? [] : [$submissionEnds])] as $at) {
-            if ($at > $now) {
-                $wakeUp = min($wakeUp ?? $at, $at);
-            }
-        }
+        $ends = array_filter([$this->schedule->next(), $this->submissions->deleteExpired($now), ...array_values($this->boundaries())], is_int(...));
+        $wakeUp = $ends === [] ? null : min($ends);
         $stored = $wakeUp === null ? "none\n" : "$wakeUp\n";
         if (@file_get_contents("$this->folder/.wake") !== $stored) {
             $this->files->replace("$this->folder/.wake", $stored);
