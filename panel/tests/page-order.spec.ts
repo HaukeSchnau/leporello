@@ -110,6 +110,8 @@ for (const width of [1440, 390]) {
 
     test("an order made on an old list changes nothing and shows the list as it is now", async ({ page, site }) => {
       await logIn(page, site)
+      // The panel asks for the Pages twice while it opens, and the second answer would hold the new one.
+      await page.waitForLoadState("networkidle")
       await mkdir(join(site.root, "content/anfahrt"))
       await site.write("content/anfahrt/page.json", JSON.stringify({ format: 2, id: "pg_01JFQ9ANFAHRT0000000000000", template: "seite", status: "listed", fields: { title: "Anfahrt" } }))
 

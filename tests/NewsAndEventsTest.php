@@ -94,13 +94,13 @@ final class NewsAndEventsTest extends TestCase
         self::assertSame(array_slice($news, 0, 2), $this->listed('/aktuelles/'), 'Stollen was shown until 23 December.');
         $page = $this->get('/aktuelles/zwischen-den-jahren/')['body'];
         self::assertStringContainsString('<time datetime="2026-12-22" data-field="datum">22. Dezember 2026</time>', $page);
-        self::assertStringContainsString('<address>© 2026 Backstube Möwe', $page);
+        self::assertStringContainsString('<p>© 2026 Backstube Möwe', $page);
 
         $this->clockAt('2026-12-31T23:00:00Z');
         self::assertSame(['Neu: Möwenkruste'], $this->listed('/aktuelles/'));
         $page = $this->get('/aktuelles/zwischen-den-jahren/')['body'];
         self::assertSame('index.php', $this->lastServed(), 'The first visit of the year took every Page that names the year out of the cache.');
-        self::assertStringContainsString('<address>© 2027 Backstube Möwe', $page);
+        self::assertStringContainsString('<p>© 2027 Backstube Möwe', $page);
     }
 
     /** What #77 has Claude and ChatGPT do. */
