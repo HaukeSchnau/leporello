@@ -454,15 +454,32 @@ final readonly class Renderer
      * The sitemap: every URL that serves a Page, in every language, but not the Page for paths without
      * one, and each filter of its list that a Page chose. The numbered pages stay out: they hold nothing
      * but links to Pages that are in it themselves.
+     *
+     * `lastmod` is when the Page or one below it last changed, since a Page usually lists those below it, and
+     * the home Page shows some of all. A date that is too old would keep a search engine away from new entries.
      */
     public function sitemap(): string
     {
         $tree = $this->tree();
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
         $missing = $tree->urls(UrlTree::MISSING);
+        $changed = LastChanges::of($this->site);
+        $below = [];
+        foreach ($tree->pages() as $at => [$page]) {
+            // A draft's change gives nothing away.
+            for ($path = (string) $at; $path !== '.' && $page->status !== 'draft' && isset($changed[$page->id]); $path = dirname($path)) {
+                $below[$path] = max($below[$path] ?? '', $changed[$page->id]);
+            }
+        }
+        $changes = [];
+        foreach ($tree->pages() as $at => [$page]) {
+            $changes[$page->id] = $at === 'home' && $below !== [] ? max($below) : $below[$at] ?? null;
+        }
         foreach (array_diff($tree->live(), $missing) as $url) {
+            $at = $changes[$tree->page($url)[0]->id ?? ''] ?? null;
+            $lastmod = $at === null ? '' : '<lastmod>' . htmlspecialchars($at, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</lastmod>';
             foreach ([$url, ...$this->filled($tree, $url)] as $loc) {
-                $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $loc, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
+                $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $loc, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc>$lastmod</url>\n";
             }
         }
 
