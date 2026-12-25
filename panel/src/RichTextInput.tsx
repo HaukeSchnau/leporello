@@ -83,14 +83,23 @@ const LineBreak = Node.create({
   },
 })
 
+export const takenBy = (field: Dump.RichTextField, embeds: Dump.Embeds): RichText.Holds => ({
+  nodes: field.nodes,
+  marks: field.marks ?? [],
+  levels: field.nodes.includes("heading") ? (field.headingLevels ?? []) : [],
+  embeds: Dump.allowedEmbeds(field, embeds).length > 0,
+})
+
 /** What the editor of a Field holds for `value`: what the Field takes, and what the text has besides. */
-export const holdsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, value: unknown): RichText.Holds =>
-  RichText.holdingAlso({ nodes: field.nodes, marks: field.marks ?? [], levels: field.headingLevels ?? [], embeds: Dump.allowedEmbeds(field, embeds).length > 0 }, value)
+export const holdsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, value: unknown): RichText.Holds => RichText.holdingAlso(takenBy(field, embeds), value)
+
+/** An extension for what only the text still has: no paste, no shortcut and no typed sign brings more of it. */
+const heldOnly = { parseHTML: () => [], addInputRules: () => [], addPasteRules: () => [], addKeyboardShortcuts: () => ({}) }
 
 /** Whether an editor that holds `holds` can show `value` at all. A hand edit or an import may leave a node no editor knows. */
 export const canShow = (holds: RichText.Holds, value: unknown): boolean => {
   try {
-    getSchema(extensionsFor(holds, { current: { openLink: () => {}, editEmbed: () => {} } }, () => ({ dom: document.createElement("div") }))).nodeFromJSON(RichText.toEditor(value))
+    getSchema(extensionsFor(holds, holds, { current: { openLink: () => {}, editEmbed: () => {} } }, () => ({ dom: document.createElement("div") }))).nodeFromJSON(RichText.toEditor(value))
     return true
   } catch {
     return false
@@ -99,36 +108,38 @@ export const canShow = (holds: RichText.Holds, value: unknown): boolean => {
 
 /**
  * The editor's extensions for what it holds, nodes, marks, heading levels and Embeds, and the
- * panel's keys. `embedView` shows an Embed between the text.
+ * panel's keys. Only what the Field `takes` can be typed or pasted. `embedView` shows an Embed between the text.
  */
-export const extensionsFor = (holds: RichText.Holds, hooks: { current: Hooks }, embedView: NodeViewRenderer) => {
+export const extensionsFor = (holds: RichText.Holds, takes: RichText.Holds, hooks: { current: Hooks }, embedView: NodeViewRenderer) => {
   const nodes = new Set(holds.nodes)
   const marks = new Set(holds.marks)
   const lists = (["bulletList", "orderedList"] as const).filter((list) => nodes.has(list))
-  const levels = holds.levels.filter(isLevel)
+  const levels = takes.levels.filter(isLevel)
+  const only = (name: string) => (takes.nodes.includes(name) || takes.marks.includes(name) ? {} : heldOnly)
   return [
     Document.extend({ content: holds.embeds ? "(block | embed)+" : "block+" }),
     Paragraph,
     Text,
     LineBreak,
-    ...(nodes.has("heading") && levels.length > 0
+    ...(nodes.has("heading") && holds.levels.some(isLevel)
       ? [
-          // Every pasted heading becomes the nearest level the Field allows.
+          // Every pasted heading becomes the nearest level the Field allows. An old one shows at its own.
           Heading.extend({
-            parseHTML: () => [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, attrs: { level: RichText.nearestLevel(level, levels) } })),
+            parseHTML: () => (levels.length === 0 ? [] : [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, attrs: { level: RichText.nearestLevel(level, levels) } }))),
+            renderHTML: ({ node }) => [`h${node.attrs["level"]}`, 0],
           }).configure({ levels }),
         ]
       : []),
     // A list item holds paragraphs and the Field's lists, as the server checks.
     ...(lists.length === 0 ? [] : [ListItem.extend({ content: `paragraph (paragraph | ${lists.join(" | ")})*` }), ListKeymap]),
-    ...(nodes.has("bulletList") ? [BulletList] : []),
-    ...(nodes.has("orderedList") ? [OrderedList] : []),
-    ...(marks.has("bold") ? [Bold] : []),
-    ...(marks.has("italic") ? [Italic] : []),
+    ...(nodes.has("bulletList") ? [BulletList.extend(only("bulletList"))] : []),
+    ...(nodes.has("orderedList") ? [OrderedList.extend(only("orderedList"))] : []),
+    ...(marks.has("bold") ? [Bold.extend(only("bold"))] : []),
+    ...(marks.has("italic") ? [Italic.extend(only("italic"))] : []),
     ...(marks.has("link")
       ? [
           // fromEditor keeps only a link's href, whatever attributes TipTap's Link mark carries.
-          LinkMark.configure({
+          LinkMark.extend(only("link")).configure({
             openOnClick: false,
             autolink: false,
             isAllowedUri: (href) => Link.isHref(href),
@@ -289,7 +300,7 @@ function RichTextEditor(props: InputProps & { readonly holds: RichText.Holds }) 
 
   const editor = useEditor(
     {
-      extensions: extensionsFor(props.holds, hooks, ReactNodeViewRenderer((view: ReactNodeViewProps) => <EmbedCard view={view} embeds={embeds} hooks={hooks} />)),
+      extensions: extensionsFor(props.holds, takenBy(props.field, embeds), hooks, ReactNodeViewRenderer((view: ReactNodeViewProps) => <EmbedCard view={view} embeds={embeds} hooks={hooks} />)),
       content: RichText.toEditor(props.value),
       shouldRerenderOnTransaction: false,
       // useEditor hands these options to the editor on every render, so the attributes stay current.

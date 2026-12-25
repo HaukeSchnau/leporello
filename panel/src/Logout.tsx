@@ -18,8 +18,8 @@ export function Logout(props: { readonly csrf: string; readonly pages: ReadonlyA
 
   const leave = () => {
     controller.forget()
-    Typed.forget()
-    void Panel.logOut(registry, props.csrf)
+    // A form that closes until the server has answered would still leave its text.
+    void Panel.logOut(registry, props.csrf).then(Typed.forget)
   }
   const ask = async () => {
     setBusy(true)

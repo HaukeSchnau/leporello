@@ -157,6 +157,17 @@ final class RemovedFieldTest extends TestCase
         self::assertSame(200, $published['status'], $published['body']);
     }
 
+    public function testAnAutosaveKeepsWhatIsHeldOfATextThatBecameAList(): void
+    {
+        $this->publishAsAnna(['raum' => null]);
+        self::assertSame(200, $this->autosave(0, ['raum' => 'Hafenspeicher'])['status']);
+        $this->update([self::RAUM[0], "            Items::make('raum', 'Raum')->fields(Text::make('name', 'Name')),\n"]);
+
+        self::assertSame(200, $this->autosave(1, ['raum' => 'Hafenspeicher', 'untertitel' => 'Mit Blick aufs Wasser'])['status']);
+        self::assertSame(['raum' => 'Hafenspeicher', 'untertitel' => 'Mit Blick aufs Wasser'], $this->held());
+        self::assertSame(422, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2])['status']);
+    }
+
     public function testANewPageKeepsWhatItsDraftHoldsOfARemovedField(): void
     {
         $created = self::body($this->api('POST', 'pages', ['template' => 'termin', 'path' => 'termine/osterbacken', 'fields' => ['title' => 'Osterbacken', 'raum' => 'Hafenspeicher']]));

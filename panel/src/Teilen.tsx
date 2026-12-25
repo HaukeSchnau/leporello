@@ -60,7 +60,7 @@ export function PreviewLinks(props: {
       }
       switch (result.failure._tag) {
         case "Api.Unauthorized":
-          return Panel.signedOut(registry)
+          return Panel.signedOut(registry, result.failure)
         case "Api.Refused":
           return setProblem(result.failure.message)
         default:

@@ -12,15 +12,18 @@ use Leporello\SiteFiles;
  * came. The panel names an upload by a ULID of its own, and asks for it after the next login.
  *
  * A receipt is `storage/state/uploads/<ULID>`. It is locked while the server takes the file in, so whoever asks
- * meanwhile waits for the end, also when the process dies. It only grows, by a line each time: the file's ID
+ * meanwhile waits for the end, also when the process dies. It only grows, by a line each time: `begun`, the file's ID
  * before anything is stored, and `stored` once it is in the library or waits to go online with others. A process killed between
- * the two leaves the ID, and the library says whether the file made it.
+ * the last two leaves the ID, and the library says whether the file made it. `alone` comes from another request, one that
+ * puts the person's files online while this one is still under way: nobody comes for it any more.
  */
 final readonly class Receipts
 {
     /** The panel asks no longer than this after it sent a file (panel/src/Uploads.ts). */
     private const int KEPT_DAYS = 30;
 
+    private const string BEGUN = 'begun';
+    private const string ALONE = 'alone';
     private const string STORED = 'stored';
 
     private string $folder;
@@ -56,6 +59,7 @@ final readonly class Receipts
                 fwrite($receipt, "$this->author $line\n");
                 fflush($receipt);
             };
+            $note(self::BEGUN);
             $response = $answer($note);
             if ($response[0] < 300) {
                 $note(self::STORED);
@@ -83,11 +87,39 @@ final readonly class Receipts
         fclose($receipt);
         foreach ($lines as $line) {
             [$author, $what] = [...explode(' ', $line, 2), ''];
-            if ($author === $this->author && ($what === self::STORED || $holds($what))) {
+            if ($author === $this->author && !in_array($what, [self::BEGUN, self::ALONE], true) && ($what === self::STORED || $holds($what))) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Tells the person's uploads that are still under way to put their files online themselves. Called before
+     * asking which files wait, as an upload asks isAlone() after its file does: so one of the two sees the other.
+     */
+    public function leaveAlone(): void
+    {
+        foreach (glob("$this->folder/*") ?: [] as $path) {
+            $receipt = @filemtime($path) < time() - 86400 ? false : @fopen($path, 'r');
+            if ($receipt === false) {
+                continue;
+            }
+            $isUnderWay = !flock($receipt, LOCK_SH | LOCK_NB);
+            if ($isUnderWay && str_contains((string) stream_get_contents($receipt), "$this->author " . self::BEGUN . "\n")) {
+                file_put_contents($path, "$this->author " . self::ALONE . "\n", FILE_APPEND);
+            }
+            fclose($receipt);
+        }
+    }
+
+    /** Whether the upload under way with $key puts its file online itself. The same file may have been sent before under that key. */
+    public function isAlone(string $key): bool
+    {
+        $lines = explode("\n", (string) @file_get_contents("$this->folder/$key"));
+        $begun = array_search("$this->author " . self::BEGUN, array_reverse($lines, true), true);
+
+        return in_array("$this->author " . self::ALONE, array_slice($lines, (int) $begun), true);
     }
 }

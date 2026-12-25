@@ -257,7 +257,7 @@ for (const width of [1440, 390]) {
 
       await page.reload()
 
-      const gone = page.getByRole("region", { name: "Das Feld „Raum“ gibt es nicht mehr" })
+      const gone = page.getByRole("region", { name: "Das Feld „Raum“ gibt es so nicht mehr" })
       await expect(gone).toContainText("Hafenspeicher, zweiter Stock")
       await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
       await expect.poll(() => draftTitle(page)).toBe("Brotbackkurs am Hafen")
@@ -626,7 +626,7 @@ test("what was typed in a Section's Field the website has no more is shown to co
 
   await page.reload()
 
-  const gone = page.getByRole("region", { name: "Das Feld „Überschrift“ gibt es nicht mehr" })
+  const gone = page.getByRole("region", { name: "Das Feld „Überschrift“ gibt es so nicht mehr" })
   await expect(gone).toContainText("Offen ab sechs")
   await expect(status(page)).toContainText("Alles ist veröffentlicht")
   await titel(page).fill("Die Backstube")

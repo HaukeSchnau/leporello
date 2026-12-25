@@ -58,7 +58,7 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
         setProblem(null)
         then(value)
       },
-      (shown) => (shown === null ? Panel.signedOut(registry) : setProblem(shown)),
+      (shown) => (typeof shown === "string" ? setProblem(shown) : Panel.signedOut(registry, shown)),
     )
     setBusy(false)
   }
@@ -281,7 +281,7 @@ function Confirm(props: {
   const registry = useContext(RegistryContext)
   const [security, setSecurity] = useState<Api.Security | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  useEffect(() => void Attempt.run(Api.security, setSecurity, (shown) => (shown === null ? Panel.signedOut(registry) : setProblem(shown))), [])
+  useEffect(() => void Attempt.run(Api.security, setSecurity, (shown) => (typeof shown === "string" ? setProblem(shown) : Panel.signedOut(registry, shown))), [])
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()

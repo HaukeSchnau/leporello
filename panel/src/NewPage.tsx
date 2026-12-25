@@ -23,7 +23,9 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
   const registry = useContext(RegistryContext)
   const id = useId()
   const templates = Object.entries(props.dump.templates).filter(([name, entry]) => entry.once !== true || !props.pages.some((page) => page.template === name))
-  const [template, setTemplate] = Typed.useTyped("neue-seite vorlage", templates[0]?.[0] ?? "")
+  const [wanted, setTemplate] = Typed.useTyped("neue-seite vorlage", "")
+  // An update may have removed the one chosen before the login.
+  const template = templates.some(([name]) => name === wanted) ? wanted : (templates[0]?.[0] ?? "")
   const [title, setTitle] = Typed.useTyped("neue-seite titel", "")
   const [chosen, setChosen] = Typed.useTyped<string | null>("neue-seite ort", null)
   const places = PageTree.places(props.pages, props.dump.templates[template]?.under)
@@ -61,7 +63,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
     }
     switch (result.failure._tag) {
       case "Api.Unauthorized":
-        return Panel.signedOut(registry)
+        return Panel.signedOut(registry, result.failure)
       case "Api.Invalid":
         return setProblems(result.failure.problems)
       case "Api.Refused":

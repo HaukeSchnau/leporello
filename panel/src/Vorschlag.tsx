@@ -99,7 +99,7 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
     (error: Failure): string => {
       switch (error._tag) {
         case "Api.Unauthorized":
-          Panel.signedOut(registry)
+          Panel.signedOut(registry, error)
           return error.message
         case "Api.Refused":
           return error.message

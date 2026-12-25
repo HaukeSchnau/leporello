@@ -454,8 +454,18 @@ export const obstacleAtom = Atom.make((get): Obstacle | null => {
   if (open === undefined || Draft.deletes(open.draft)) return null
   const { values } = open.draft
   const order = [...Object.keys(values).filter((key) => key.startsWith("$") || key.endsWith(":$slug")), ...open.fields.map((field) => field.name).filter((name) => name in values)]
-  const key = [...new Set([...order, ...Object.keys(values)])].find((candidate) => !isValid(open, candidate, values[candidate]))
-  if (key === undefined) return null
+  for (const key of new Set([...order, ...Object.keys(values)])) {
+    if (isValid(open, key, values[key])) continue
+    const obstacle = obstacleIn(open, key)
+    // What waits for the person to dismiss it can't be put right in its Field.
+    if (!open.holdsGone || !open.gone.some(({ path }) => path === obstacle.path)) return obstacle
+  }
+  return null
+})
+
+/** Where the value at a draft key that is not valid goes wrong. */
+const obstacleIn = (open: Editing, key: string): Obstacle => {
+  const { values } = open.draft
   const alt = AltText.requiring(open, key)
   if (alt !== undefined) return { path: alt, missing: false }
   const field = open.fields.find((candidate) => candidate.name === key)
@@ -468,7 +478,7 @@ export const obstacleAtom = Atom.make((get): Obstacle | null => {
   const [shown, value] = translated?.type === "list" ? [translated, translatedValue(values[key])] : [field, values[key]]
   const path = refused ?? (shown === undefined ? undefined : Dump.firstProblem(shown, value, key, open.embeds, open.kit)) ?? key
   return { path, missing: valueAt(open, path) === null }
-})
+}
 
 export const hasProblemsAtom = Atom.make((get) => get(obstacleAtom) !== null)
 
@@ -560,7 +570,7 @@ const isValues = Schema.is(Values)
 const UNSAVED = "Deine letzten Änderungen ließen sich gerade nicht speichern. Versuch es gleich noch einmal."
 const HAS_PROBLEMS = "In einem Feld steht etwas, das sich nicht speichern lässt. Der Hinweis steht beim Feld."
 
-const HOLDS_GONE = "Hier steht noch etwas aus einem Feld, das es nicht mehr gibt. Kopier es dir, wenn du es noch brauchst, und schließ den Hinweis."
+const HOLDS_GONE = "Hier steht noch etwas aus einem Feld, das es so nicht mehr gibt. Kopier es dir, wenn du es noch brauchst, und schließ den Hinweis."
 
 /** Every few seconds while a draft is open, the panel asks whether the live Site moved under it. */
 const RECHECK_MS = 30_000
@@ -576,7 +586,7 @@ export const make = (options: {
   readonly csrf: string
   readonly account: string
   readonly dump: Dump.Shape
-  readonly onUnauthorized: () => void
+  readonly onUnauthorized: (failure: Api.Unauthorized) => void
   readonly onPublished: () => void
   /** The open record is gone, deleted or discarded; `notice` says so. */
   readonly onGone: (notice: string, record: string) => void
@@ -667,14 +677,17 @@ export const make = (options: {
       // Without storage, an expired session still loses what it could not save.
     }
   }
-  const markOffered = ({ key, ...copy }: Copy) => {
+  /** Stores a copy in place of what is under its key, or leaves that where the browser refuses. */
+  const writeCopy = ({ key, ...copy }: Copy): boolean => {
     try {
-      localStorage.setItem(key, JSON.stringify({ ...copy, offered: true }))
+      localStorage.setItem(key, JSON.stringify(copy))
+      return true
     } catch {
-      // It stays as it was stored.
+      return false
     }
   }
   const dropCopy = (key: string) => {
+    if (unsorted.has(key)) return
     try {
       localStorage.removeItem(key)
     } catch {
@@ -700,38 +713,44 @@ export const make = (options: {
     const { kept, lost } = Lost.sort(known, live, { ...draft.values, ...copy.values }, entries)
     if (lost.length === 0 && kept.length === entries.length) return { copy, gone: [] }
     const gone = lost.map(({ path, name, value }) => ({ key: `${copy.key}${GONE}`, path, label: copy.labels[path] ?? name, value }))
-    // Without room for it, the copy stays whole for the next time.
-    if (!keepGone(`${copy.key}${GONE}`, gone)) return { gone }
-    const rest = { ...copy, ...Draft.narrowed(draft, copy, kept) }
-    if (kept.length === 0) {
-      dropCopy(copy.key)
-      return { gone }
-    }
-    try {
-      localStorage.setItem(copy.key, JSON.stringify(rest))
-    } catch {
-      // Without room, the copy stays whole, and is sorted again the next time.
-    }
-    return { copy: rest, gone }
+    const rest = kept.length === 0 ? {} : { copy: { ...copy, ...Draft.narrowed(draft, copy, kept) } }
+    if (dismissed.has(copy.key)) return { ...rest, gone: [] }
+    // Without room for it, the copy stays whole until the person has read it. The rest of it is offered all the same.
+    if (!keepGone(`${copy.key}${GONE}`, gone)) unsorted.add(copy.key)
+    else if (rest.copy === undefined) dropCopy(copy.key)
+    else writeCopy(rest.copy)
+    return { ...rest, gone }
   }
 
-  /** The sets whose leftovers the person has dismissed, while the browser could not keep them. */
+  // What the browser could not keep apart: the copies that still hold it, and the copies and sets where the person has dismissed it.
+  const unsorted = new Set<string>()
   const dismissed = new Set<string>()
 
   /** Drops what was typed in Fields that are gone. */
   const dropGone = async () => {
     const shown = current()
-    if (shown?.holdsGone === true && shown.draft.changeSet !== null) {
-      // What was typed beside it is on the server before the draft is read again without it: the browser keeps no copy.
+    if (shown === undefined) return
+    const copies = keysOf(shown.page)
+    const sources = copies.filter((key) => unsorted.has(key))
+    if (shown.holdsGone || sources.length > 0) {
+      // What was typed beside it is on the server before its source goes: the browser keeps no other copy.
       const here = look()
       const why = await saveAll()
-      if (!here()) return
-      if (why !== null) return registry.set(noticeAtom, `Der Hinweis bleibt noch stehen. ${why}`)
+      const now = current()
+      if (!here() || now === undefined) return
+      if (why !== null || Object.keys(Draft.unsaved(now.draft).values).length > 0) return registry.set(noticeAtom, `Der Hinweis bleibt noch stehen. ${why ?? HAS_PROBLEMS}`)
+    }
+    for (const key of sources) {
+      unsorted.delete(key)
+      const offered = current()?.offered.find((copy) => copy.key === key)
+      if (offered === undefined) dropCopy(key)
+      else if (!writeCopy(offered)) dismissed.add(key)
+    }
+    for (const key of copies) if (key.endsWith(GONE)) dropCopy(key)
+    if (shown.holdsGone && shown.draft.changeSet !== null) {
       dismissed.add(shown.draft.changeSet)
       return open(shown.page)
     }
-    const page = shown?.page
-    if (page !== undefined) for (const key of keysOf(page)) if (key.endsWith(GONE)) dropCopy(key)
     registry.update(openAtom, (now) => {
       const open = editing(now)
       return open === undefined ? now : { ...open, gone: [] }
@@ -754,12 +773,12 @@ export const make = (options: {
    * answer that says so counts: a later one may come when the person has logged in again already.
    */
   let ended = false
-  const unauthorized = ({ ranOut }: Api.Unauthorized) => {
+  const unauthorized = (failure: Api.Unauthorized) => {
     if (ended) return
     ended = true
     looks++
-    if (!ranOut) forget()
-    options.onUnauthorized()
+    if (!failure.ranOut) forget()
+    options.onUnauthorized(failure)
   }
 
   /** Before logging out: saves what the server still takes, for a few seconds at most. The answer is every record whose edits it lacks, from any tab. */
@@ -825,7 +844,7 @@ export const make = (options: {
     registry.update(leftAtom, (left) => left.filter(({ page }) => page !== loaded.page))
     for (const copy of copies) {
       if (!offered.includes(copy)) dropCopy(copy.key)
-      else if (!copy.offered) markOffered(copy)
+      else if (!copy.offered && !unsorted.has(copy.key)) writeCopy({ ...copy, offered: true })
     }
     registry.set(reopeningAtom, false)
     // A record that stayed on the screen may show other values now, so its preview renders again.

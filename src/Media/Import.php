@@ -32,7 +32,7 @@ final readonly class Import
         $this->schema = $site->schema();
         $publish = Publish::of($site, $this->schema);
         $this->sets = new EditingChangeSets($site->content, $this->schema, $publish);
-        $this->library = $publish->media()->library($this->sets->arriving($author)->changes ?? []);
+        $this->library = $publish->media()->library($this->sets->arriving($author));
     }
 
     /**
@@ -40,7 +40,7 @@ final readonly class Import
      *
      * @param string $path the file from Library::receive()
      * @param string $name the client's file name, which is the file's first title
-     * @param bool $waits whether it goes live with the files that follow (EditingChangeSets::arriving())
+     * @param bool $waits whether it goes live with the files that follow (EditingChangeSets::arrive())
      * @param ?\Closure(string): void $note hears the file's ID before anything of it is stored
      * @return array{MediaFile, Answer|array{result: 'known'|'waits'}} the file, and what Publish answered,
      *     or that the library had it, or that it waits

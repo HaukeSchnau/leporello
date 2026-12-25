@@ -3,7 +3,7 @@ import type { Editor } from "./Editor.ts"
 import { Sections } from "./Sections.ts"
 import { Abschnitt, type Context, Wert } from "./Wert.tsx"
 
-/** What the person typed last in Fields the website has no more, so that nothing vanishes without a word: they copy what they still need. */
+/** What the person typed last in Fields the website has no more, or has as another kind, so that nothing vanishes without a word: they copy what they still need. */
 export function GoneFields(props: { readonly gone: ReadonlyArray<Editor.Gone>; readonly controller: Editor.Controller; readonly context: Context }) {
   const id = useId()
   if (props.gone.length === 0) return null
@@ -11,7 +11,7 @@ export function GoneFields(props: { readonly gone: ReadonlyArray<Editor.Gone>; r
   return (
     <section className="card conflicts" aria-labelledby={id}>
       <h2 className="cf-h" id={id}>
-        {one === undefined ? `${props.gone.length} Felder gibt es nicht mehr` : `Das Feld „${one.label}“ gibt es nicht mehr`}
+        {one === undefined ? `${props.gone.length} Felder gibt es so nicht mehr` : `Das Feld „${one.label}“ gibt es so nicht mehr`}
       </h2>
       <p className="cf-p">Du hattest hier etwas geschrieben, das noch nicht online war. Inzwischen wurde die Website umgebaut. Brauchst du den Text noch, kopier ihn dir und setz ihn an anderer Stelle ein.</p>
       {props.gone.map((entry) => (

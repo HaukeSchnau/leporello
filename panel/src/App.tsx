@@ -99,7 +99,7 @@ function Shell(props: {
         csrf: props.session.csrf,
         account: props.session.account.id,
         dump: props.dump,
-        onUnauthorized: () => Panel.signedOut(registry),
+        onUnauthorized: (failure) => Panel.signedOut(registry, failure),
         onPublished: () => {
           void Panel.refreshPages(registry)
           // A Publish may change a file's metadata or where files are used.

@@ -205,9 +205,12 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     drop((upload) => upload.place !== LIBRARY && !open.has(upload.place) && upload.state.kind === "done" && upload.state.note === null)
   }
 
-  /** Names the files that could not go online because the server has no more than their record. */
-  const tellLost = (titles: ReadonlyArray<string>) => {
+  /** The files the person was told of that lost their bytes. The server names each until it hears that they have read it. */
+  const named = new Set<string>()
+  const tellLost = (lost: ReadonlyArray<{ readonly id: string; readonly title: string }>) => {
+    const titles = lost.filter(({ id }) => !named.has(id)).map(({ title }) => title)
     if (titles.length === 0) return
+    for (const { id } of lost) named.add(id)
     const names = titles.map((title) => `„${title}“`).join(", ")
     const sentence = `${names} ${titles.length === 1 ? "ist" : "sind"} auf dem Server nicht mehr vollständig und konnte${titles.length === 1 ? "" : "n"} nicht online gehen. Lade ${titles.length === 1 ? "die Datei" : "die Dateien"} bitte noch einmal hoch.`
     registry.update(leftAtom, (left) => [...left, sentence])
@@ -244,8 +247,8 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     if (!registry.get(uploadsAtom).some(isActive)) void publishWaiting()
   }
 
-  /** Whether other files go up beside the one that is about to, or wait for it already. */
-  const isOneOfSeveral = () => registry.get(waitingAtom) || registry.get(uploadsAtom).filter(isActive).length > 1
+  /** Whether other files go up beside the one that is about to, or wait for it already, as far as the panel knows. */
+  const isOneOfSeveral = () => registry.get(waitingAtom) || mayWait || registry.get(uploadsAtom).filter(isActive).length > 1
 
   const waits = () => {
     stored++
@@ -444,21 +447,23 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     publishWaiting,
     /** The tab goes away: what is stored goes online without the rest. The request outlives the tab. */
     publishOnExit: () => {
-      if (registry.get(waitingAtom)) void Effect.runPromise(Effect.result(Api.publishFiles({ csrf, keepalive: true })))
+      if (registry.get(waitingAtom) || mayWait || running.size > 0) void Effect.runPromise(Effect.result(Api.publishFiles({ csrf, keepalive: true })))
     },
     /** Shows what the account's last session in this tab left undone, and puts online what any of its visits left stored. */
     start: () => {
       isOver = false
+      named.clear()
       registry.set(leftAtom, [])
       void tell()
-      void Effect.runPromise(Effect.result(Api.publishFiles({ csrf }))).then((result) => {
-        if (!isOver && Result.isSuccess(result)) tellLost(result.success)
-      })
+      mayWait = true
+      void publishWaiting()
     },
     /** The person has read what the last session left undone. */
     read: () => {
       writeLeft([])
       registry.set(leftAtom, [])
+      // When the server doesn't hear it, the next visit names them again.
+      if (named.size > 0) void Effect.runPromise(Effect.result(Api.forgetLost({ csrf, files: [...named] })))
     },
     /** The session is over: nothing more goes up. The same person hears of it at the next login, and another one sees none of it. */
     stop: () => {

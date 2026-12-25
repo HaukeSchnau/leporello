@@ -523,13 +523,17 @@ export const storedUploads = (options: { readonly csrf: string; readonly keys: R
 
 /**
  * Puts the files online that wait for the rest of their upload, in one Change set. It succeeds too when there are none.
- * The answer names those the server dropped, since their bytes are gone. A tab that closes hears no answer, so then they wait on.
+ * One the server is still at follows by itself. The answer names those whose bytes are gone, each time until forgetLost().
  */
 export const publishFiles = (options: { readonly csrf: string; readonly keepalive?: boolean }) =>
-  send("POST", "media/publish", options.keepalive === true ? options : { ...options, body: {} }).pipe(
-    Effect.flatMap(decode(Schema.Struct({ result: Schema.String, lost: Schema.Array(Schema.String) }))),
+  send("POST", "media/publish", options).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.String, lost: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })) }))),
     Effect.map(({ lost }) => lost),
   )
+
+/** Says that the person has read which files lost their bytes. */
+export const forgetLost = (options: { readonly csrf: string; readonly files: ReadonlyArray<string> }) =>
+  send("POST", "media/lost", { csrf: options.csrf, body: { files: options.files } }).pipe(Effect.asVoid)
 
 const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
 /** A version whose bytes the library keeps, with where to see it. */
