@@ -81,8 +81,16 @@ One of the fixed layouts a **Section type** offers.
 _Avoid_: style, layout option
 
 **Tone**:
-One of the fixed background treatments from the **Site**'s palette that a section may take.
+One of the fixed background treatments from the **Site**'s palette. A **Section** has one of its own, or takes the one of its **Page** when its **Section type** offers none.
 _Avoid_: color, theme
+
+**Named colour**:
+A colour or a gradient the **Site**'s design declares under a name, beside its **Tones**. Stylesheets use it, and a colour **Field** may offer it.
+_Avoid_: swatch, token, variable
+
+**Hidden Field**:
+A **Field** that does not show at the moment, because another **Field** beside it holds a value at which it is not needed. It keeps its value. A hidden **Section** is something else: an editor hid it.
+_Avoid_: conditional field, disabled field, dependent field
 
 **Translation**:
 A **Field** value in a language other than the **Site**'s source language. It records which source text it was made from.

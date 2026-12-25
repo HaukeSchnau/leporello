@@ -27,6 +27,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 | `site/sections/<type>.php` | One per Section type. It sees `$section`, `$page`, `$site`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
 | `site/sections/<type>.css` | The Section type's styles |
 | `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview, with the moment and the Pages it shows |
+| `site/embeds/<embed>.php` | One per Embed, an element inside rich text. It sees `$embed`, `$page` and `$site` |
 | `site/parts/<name>.php`, `<name>.css` | What several templates share: functions, and the styles of what they print |
 | `site/scripts/<name>.js` | The Site's own JavaScript |
 | `site/theme.css` | Type, spacing and shape for the whole Site. No colours |
@@ -36,7 +37,8 @@ Both must pass with every list empty before you hand the work back. `stale` list
 
 ## Rules
 
-- **Colours come only from the Tones** in `site/schema.php`, through `var(--bg)`, `var(--fg)`, `var(--muted)`, `var(--accent)`, `var(--on-accent)` and `var(--line)`. `build` refuses a colour literal and any Tone below WCAG AA. To change the colours of an element with `data-tone`, give it another Tone, not a `background` or `color` in CSS, which would win over half of the Tone where the contrast check can't see it.
+- **Colours come only from `site/schema.php`,** from the Tones, through `var(--bg)`, `var(--fg)`, `var(--muted)`, `var(--accent)`, `var(--on-accent)` and `var(--line)`. `build` refuses a colour literal and any Tone below WCAG AA. To change the colours of an element with `data-tone`, give it another Tone, not a `background` or `color` in CSS, which would win over half of the Tone where the contrast check can't see it.
+- **When six roles are too few, name more colours:** `->colours(blau: '#1e3a4c', himmel: 'linear-gradient(135deg, var(--blau), #3b566a)')` on the Site gives every stylesheet `var(--blau)` and `var(--himmel)`. Set `color` and `background` in one rule, both to a named colour, and `build` holds the pair to WCAG AA. It can't see a pair split over two rules or inherited, a Tone's role beside a named colour, transparency, pictures or a `style` in a template: check those yourself.
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
 - **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library and loads lazily. Pass `fetchpriority: 'high'` for the one large image at the top. Style the `img`, never the `picture` around it, which has no box of its own: a width, a ratio or a grid place set on `picture` does nothing.
@@ -65,6 +67,23 @@ A phone number, an address, footer links, a slogan, social profiles, a banner: w
   Deploy that, fill in the Field in the panel under "Auf allen Seiten" and publish, then take the old text out of the template and deploy again.
 - `$page->telefon` is a Field of the Page, `$site->telefon` one of the Site.
 
+## Fields for the less common case
+
+| You need | Write in the Schema |
+|---|---|
+| A colour the client picks | `Colour::make('farbe', 'Farbe')`. Offer the design's own with `->options(blau: 'Blau')`, each a name from `colours()`, and any other too with `->free()` |
+| Several of a few options | `Select::make('tage', 'Tage')->options(mo: 'Montag', …)->multiple()` |
+| A Field that is needed only sometimes | `Text::make('ortsname', 'Name des Ortes')->required()->when('ort', 'anderer')`, below the select or toggle it follows. While it is hidden it keeps its value, isn't required and is empty in the template |
+| One background for the whole Page | Leave `tones()` off the Section types, and set the Tone on the Template: `->tone('dunkel')`, or `->toneField('grund')` for a select whose options are Tones. `<body data-tone="<?= $page->tone() ?>">` gives it to the layout |
+| Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid |
+| A table | `Items` with a Field for each column, printed as a `<table>`. There is no table Field |
+
+A client may pick yellow, so text on a picked colour takes the one of black and white that reads on it:
+
+```php
+<p style="background: <?= $section->farbe ?>; color: <?= $section->farbe->readable() ?>">
+```
+
 ## What a value can tell you
 
 Never cut a URL apart or type a title a second time. A cached Page renders again when anything it shows this way changes, and `check` knows every type.
@@ -84,6 +103,8 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | A date in your own format | `$page->start->format('D, d.m.Y')`, with day and month names in the Page's language |
 | A table of contents | `foreach ($section->text->headings() as $heading)`, then `$heading->id`, `$heading->text`, `$heading->level` |
 | A canonical link or `og:image` | `$page->url()->absolute()`, `$page->bild->url()->absolute()` |
+| Several options | `foreach ($section->tage as $tag)`, then `$tag->label()` |
+| The Page an Embed is on | `$page` in `site/embeds/<embed>.php`, beside `$embed` |
 | Whether there is anything to print | `$section->titel->isEmpty()`, on every value but numbers, toggles, selects, lists and files |
 
 A heading's `id` never holds an underscore, so give your own `id`s one, such as `suche_feld`.
@@ -102,7 +123,7 @@ Templates, the layout and parts name all three, and `check` finds a wrong name o
 
 ## Adding a Section type
 
-1. Declare it in `site/schema.php` with `SectionType::make()`, its Variants, its Tones and its Fields, and allow it in a sections Field.
+1. Declare it in `site/schema.php` with `SectionType::make()`, its Variants, its Tones (none when it takes the Page's) and its Fields, and allow it in a sections Field.
 2. Write `site/sections/<type>.php`, `site/sections/<type>.css` with a rule for each Variant, and `site/sections/<type>.sample.json` with a value for each Field. Missing values are `null`, and list items need an `it_` ID.
 3. Run `check`, then `build`.
 
