@@ -39,6 +39,15 @@ final class PagedListTest extends TestCase
         self::assertSame(301, $this->get('/aktuelles/seite-2')['status']);
     }
 
+    public function testTheLayoutKnowsThePageNumberAndAFilterLeadsBackToAll(): void
+    {
+        $layout = $this->release() . '/site/layout.php';
+        file_put_contents($layout, '<p class="wo"><?= $page->pageNumber() ?> <?= $page->filterUrl(null) ?></p>', FILE_APPEND);
+
+        self::assertStringContainsString('<p class="wo">2 /aktuelles/</p>', $this->get('/aktuelles/oberstufe/seite-2/')['body']);
+        self::assertStringContainsString('<p class="wo">1 /kontakt/</p>', $this->get('/kontakt/')['body']);
+    }
+
     public function testAPathThatIsNoPartOfTheListIsNotFound(): void
     {
         foreach (['/aktuelles/seite-4/', '/aktuelles/seite-1/', '/aktuelles/seite-0/', '/aktuelles/seite-02/', '/aktuelles/page-2/', '/aktuelles/mittelstufe/', '/aktuelles/oberstufe/seite-3/', '/aktuelles/seite-2/oberstufe/', '/aktuelles/seite-2.xml', '/kontakt/seite-2/', '/seite-2/', '/aktuelles/g/seite-2/'] as $path) {

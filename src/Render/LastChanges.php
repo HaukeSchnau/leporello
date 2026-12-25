@@ -6,12 +6,13 @@ namespace Leporello\Render;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
+use Leporello\Changes\ChangeSet;
 use Leporello\Json;
 use Leporello\SiteFiles;
 
 /**
  * When each Page last changed, for the sitemap, as the Change log has it. A content format step changes no Page a
- * visitor sees, so it doesn't count. A Page whose entries were all pruned has no date.
+ * visitor sees, so it doesn't count. A Page whose entries were all pruned has no date, nor has one that an adoption found there.
  *
  * On a webspace the dates are kept in `cache/.changed` for the log as it is, so only the first sitemap after a
  * Publish reads the whole log. It is derived: a cleared cache builds it again.
@@ -37,7 +38,7 @@ final class LastChanges
                 continue;
             }
             foreach ($entry->changes as $change) {
-                if ($change instanceof \stdClass && is_string($change->page ?? null)) {
+                if ($change instanceof \stdClass && is_string($change->page ?? null) && !ChangeSet::onlyAdopts($entry, $change)) {
                     $moments[$change->page] = $at;
                 }
             }

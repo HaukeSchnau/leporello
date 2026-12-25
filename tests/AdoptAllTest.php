@@ -52,6 +52,20 @@ final class AdoptAllTest extends TestCase
         self::assertSame([], $this->drift());
     }
 
+    public function testItGivesNoPageAndNoFileTheDayOfTheAdoption(): void
+    {
+        $template = $this->release() . '/site/templates/termin.php';
+        file_put_contents($template, '<p>Stand <?= $page->bild->file()?->replaced()?->format(\'d.m.Y\') ?>.</p>', FILE_APPEND);
+        $this->adoptAll();
+
+        self::assertStringContainsString('<p>Stand .</p>', $this->get('/termine/brotbackkurs/')['body']);
+        self::assertStringNotContainsString('<lastmod>', $this->get('/sitemap.xml')['body']);
+
+        $this->replaceIn(self::KURS_FILE, '"raum": "Backstube"', '"raum": "Hafenspeicher"');
+        $this->adoptAll();
+        self::assertStringContainsString('<lastmod>', $this->get('/sitemap.xml')['body'], 'What changed since has its day.');
+    }
+
     public function testASecondImportReachesVisitorsAndTheSearch(): void
     {
         $this->adoptAll();

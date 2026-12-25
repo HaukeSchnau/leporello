@@ -216,6 +216,7 @@ for ($seite = 1; $seite <= $liste->count; $seite++) { … $liste->url($seite) �
 foreach (\Site\NeuigkeitPageStufeOption::cases() as $option) { … $page->filterUrl($option) … $option->label() … }
 ```
 
+- `$page->filterUrl(null)` leads back to all entries, and `$page->pageNumber()` says which page of the list this is, in the layout too.
 - Give `paged()` the whole list, filtered and in order. A Template without `->paged()` gets all of it back, so the Section `aktuelles` works on every Page.
 - A Page of its own at the same address wins and hides that option, so `check` names a piece of news called `oberstufe`. Give it another address.
 - Old addresses with a number need a line each in `site/redirects.php`: `foreach (range(2, 25) as $n) { $alt["/aktuelles?seite=$n"] = "/aktuelles/seite-$n/"; }`

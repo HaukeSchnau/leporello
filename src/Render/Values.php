@@ -126,6 +126,12 @@ final readonly class Values
             : $this->option(TemplateClasses::option(TemplateClasses::page($by[0]), $by[1]), $this->part->filter, '$path');
     }
 
+    /** For PageView::pageNumber(). */
+    public function pageNumber(): int
+    {
+        return $this->part->number;
+    }
+
     /** Where a part of the Page's list is. */
     public function url(ListPart $part): Url
     {
