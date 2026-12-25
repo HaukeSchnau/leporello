@@ -34,6 +34,11 @@ abstract readonly class Custom implements \Stringable
         return $this->value;
     }
 
+    public function isEmpty(): bool
+    {
+        return $this->value === null;
+    }
+
     /** A property of an object value, or null when the value or the property is empty. */
     public function __get(string $name): mixed
     {

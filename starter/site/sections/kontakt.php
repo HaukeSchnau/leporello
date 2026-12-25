@@ -1,21 +1,21 @@
 <?php /** @var \Site\KontaktSection $section */ ?>
 <div class="kontakt-inner">
-<?php if ($section->titel->raw() !== ''): ?>
+<?php if (!$section->titel->isEmpty()): ?>
 <h2 class="kontakt-titel" data-field="<?= $section->titel->field ?>"><?= $section->titel ?></h2>
 <?php endif ?>
 <div class="kontakt-daten">
 <address data-field="<?= $section->adresse->field ?>"><?= $section->adresse ?></address>
-<?php if ($section->telefon->raw() !== '' || $section->email->raw() !== ''): ?>
+<?php if (!$section->telefon->isEmpty() || !$section->email->isEmpty()): ?>
 <ul class="kontakt-wege">
-<?php if ($section->telefon->raw() !== ''): ?>
+<?php if (!$section->telefon->isEmpty()): ?>
 <li><a href="tel:<?= $section->telefon ?>" data-field="<?= $section->telefon->field ?>"><?= $section->telefon ?></a></li>
 <?php endif ?>
-<?php if ($section->email->raw() !== ''): ?>
+<?php if (!$section->email->isEmpty()): ?>
 <li><a href="mailto:<?= $section->email ?>" data-field="<?= $section->email->field ?>"><?= $section->email ?></a></li>
 <?php endif ?>
 </ul>
 <?php endif ?>
-<?php if ($section->hinweis->raw() !== ''): ?>
+<?php if (!$section->hinweis->isEmpty()): ?>
 <p class="kontakt-hinweis" data-field="<?= $section->hinweis->field ?>"><?= $section->hinweis ?></p>
 <?php endif ?>
 </div>

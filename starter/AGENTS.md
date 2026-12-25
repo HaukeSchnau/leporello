@@ -21,7 +21,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 | `site/config.php` | Hosts (the first is the canonical origin), time zone, SMTP |
 | `site/layout.php` | The HTML around every Page. It gets `$page`, `$pages`, `$dates`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
 | `site/templates/<template>.php` | One per Template. It sees `$page`, `$pages`, `$dates` and `$menu` |
-| `site/sections/<type>.php` | One per Section type. It sees `$section`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
+| `site/sections/<type>.php` | One per Section type. It sees `$section`, `$page`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
 | `site/sections/<type>.css` | The Section type's styles |
 | `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview, with the moment and the Pages it shows |
 | `site/theme.css` | Type, spacing and shape for the whole Site. No colours |
@@ -34,10 +34,31 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **Colours come only from the Tones** in `site/schema.php`, through `var(--bg)`, `var(--fg)`, `var(--muted)`, `var(--accent)`, `var(--on-accent)` and `var(--line)`. `build` refuses a colour literal and any Tone below WCAG AA.
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
-- **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library.
+- **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library and loads lazily. Pass `fetchpriority: 'high'` for the one large image at the top.
 - **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form.
 - **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
 - **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add images with `vendor/bin/leporello media:import <file>`.
+
+## What a value can tell you
+
+Never cut a URL apart or type a title a second time. A cached Page renders again when anything it shows this way changes, and `check` knows every type.
+
+| You need | Write |
+|---|---|
+| The Page above, or a breadcrumb | `$page->parent()?->title()`, `foreach ($page->ancestors() as $above)` |
+| The Pages below or beside it | `$page->children()`, `$page->siblings()`, which holds the Page itself: `$page->isCurrent()` |
+| A second level in the menu | `foreach ($item->page()->children() as $child)` |
+| A Field of one of those Pages | `if ($child instanceof \Site\TerminPage)`, then `$child->start` |
+| The title of a link's target | `$section->ziel->target()?->title()`, `null` for an external address |
+| A download's type, size and date | `$datei = $section->ziel->file()`, then `$datei?->type()`, `$datei?->size()`, `$datei?->replaced()` |
+| An image's caption and credit | `$section->bild->caption()`, `$section->bild->credit()` |
+| An image with a class, loaded first | `$section->bild->img('100vw', class: 'gross', fetchpriority: 'high')` |
+| A date in your own format | `$page->start->format('D, d.m.Y')`, with day and month names in the Page's language |
+| A table of contents | `foreach ($section->text->headings() as $heading)`, then `$heading->id`, `$heading->text`, `$heading->level` |
+| A canonical link or `og:image` | `$page->url()->absolute()`, `$page->bild->url()->absolute()` |
+| Whether there is anything to print | `$section->titel->isEmpty()`, on every value but numbers, toggles, selects and lists |
+
+A heading's `id` never holds an underscore, so give your own `id`s one, such as `suche_feld`.
 
 ## Adding a Section type
 
@@ -75,7 +96,7 @@ A template prints the value with `<?= $sonder->zeitraum ?>` and reads its parts 
 `/panel/kit/` shows every Section type in every Variant and Tone it accepts, filled from its sample. It needs a panel login and is never indexed. The preview never shows the Site's own Pages or today's date, so it doesn't go stale. A sample names both itself, beside its Fields, and `check` asks for them when a template reads them:
 
 - `"$now": "2026-12-21T10:00"` is the moment the Section shows at. A Section type that reads `$dates` needs it.
-- `"$pages": [ … ]` holds the Pages `$pages` lists, each as a whole `page.json`.
+- `"$pages": [ … ]` holds the Pages `$pages` lists, each as a whole `page.json`. They are also the children of the Section's `$page`, which is empty otherwise.
 
 Take screenshots of it at 390 and 1440 px wide to review a design change.
 

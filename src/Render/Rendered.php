@@ -9,7 +9,7 @@ final readonly class Rendered
 {
     /**
      * @param bool $hasForm whether it holds a form that takes posts, which the HTML cache never stores
-     * @param list<string> $lists the Templates whose Pages it lists, so a change to one of them changes it too
+     * @param list<string> $lists what it shows of other Pages, as Listing::shown() names it, so a change to one of them changes it too
      */
     public function __construct(
         public string $html,

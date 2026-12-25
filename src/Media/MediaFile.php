@@ -136,6 +136,14 @@ final readonly class MediaFile
         return $this->fields->{$name} ?? null;
     }
 
+    /** A Field's value in $lang: its Translation's, or the stored one when it has none. */
+    public function fieldIn(string $name, string $lang): mixed
+    {
+        $translation = $this->translation($lang, $name);
+
+        return $translation instanceof \stdClass ? $translation->value ?? null : $this->field($name);
+    }
+
     /** @return array<string, mixed> every stored Field value by name */
     public function storedFields(): array
     {

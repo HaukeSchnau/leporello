@@ -97,6 +97,10 @@ final class CheckTest extends TestCase
         yield 'a fully qualified call' => ['<?= \strtotime("tomorrow") ?>', 'strtotime()'];
         yield 'a call in another case' => ['<?= MicroTime(true) ?>', 'microtime()'];
         yield 'new DateTimeImmutable' => ['<?= (new \DateTimeImmutable())->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable for a day counted from now' => ['<?= (new \DateTimeImmutable("tomorrow"))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTime for a time of today' => ['<?= (new \DateTime("10:00"))->format("c") ?>', 'new DateTime'];
+        yield 'new DateTimeImmutable for now, spelled out' => ['<?= (new \DateTimeImmutable(null ?? "now"))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable in a zone only' => ['<?= (new \DateTimeImmutable(timezone: new \DateTimeZone("UTC")))->format("Y") ?>', 'new DateTimeImmutable'];
         yield 'a static DateTime constructor' => ['<?= DateTime::createFromFormat("H:i", "10:00")->format("c") ?>', 'DateTime::'];
         yield 'the request time' => ['<?= $_SERVER["REQUEST_TIME"] ?>', 'REQUEST_TIME'];
     }
@@ -135,6 +139,9 @@ final class CheckTest extends TestCase
             echo $slot->time();
             $format = static fn (\DateTimeImmutable $at): string => $at->format('Y');
             echo $format($dates->now());
+            // A moment the Content holds is no clock read.
+            echo $format(new \DateTimeImmutable($page->title->raw() === '' ? '2027-02-14' : '2027-02-15'));
+            echo $format(new DateTimeImmutable('2027-02-14 10:00', new \DateTimeZone('UTC')));
             ?>
 
             PHP);

@@ -76,9 +76,9 @@ final class StarterWebspaceTest extends TestCase
             'karte' => [htmlspecialchars($first($sample('karte'), 'sorten', 'name')), '4,80 €'],
             'kontakt' => [htmlspecialchars($text($sample('kontakt'), 'adresse'))],
             'zitat' => [htmlspecialchars($text($sample('zitat'), 'text'))],
-            'bildreihe' => ['<picture>'],
+            'bildreihe' => ['<picture '],
             'text' => [htmlspecialchars($text($sample('text'), 'titel'))],
-            'bild' => ['<picture>'],
+            'bild' => ['<picture '],
             'faq' => ['<details class="faq-frage">'],
         ];
         foreach ($sections as $key => $html) {
@@ -88,10 +88,10 @@ final class StarterWebspaceTest extends TestCase
             }
         }
         self::assertSame(count($fragen), substr_count($sections['faq liste hell'], '<details class="faq-frage">'));
-        self::assertSame(count($bilder), substr_count($sections['bildreihe drei hell'], '<picture>'));
+        self::assertSame(count($bilder), substr_count($sections['bildreihe drei hell'], '<picture '));
         self::assertStringContainsString('<p class="kit-label">Termine · Liste · Hell · Stand 21. Dezember 2026, 10:00 Uhr</p>', $kit['body']);
-        self::assertStringContainsString('<picture>', $sections['hero geteilt hell'], 'The hero shows its photo beside the text.');
-        self::assertStringNotContainsString('<picture>', $sections['hero schlicht hell'], 'Nur Text shows no photo.');
+        self::assertStringContainsString('<picture ', $sections['hero geteilt hell'], 'The hero shows its photo beside the text.');
+        self::assertStringNotContainsString('<picture ', $sections['hero schlicht hell'], 'Nur Text shows no photo.');
     }
 
     public function testEveryPageHasASearchBoxForItsLanguageAndLoadsTheSearchClientServedAsJavaScriptForAYear(): void

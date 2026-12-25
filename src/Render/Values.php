@@ -7,6 +7,7 @@ namespace Leporello\Render;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Schema\Link as LinkField;
 use Leporello\Schema\Site;
 
 /**
@@ -30,7 +31,8 @@ final readonly class Values
         private Page $page,
         private ?string $translation,
         private Dates $dates,
-        private Listing $pages,
+        public Listing $pages,
+        public HeadingIds $headings,
         /** For the panel's preview: tags what shows a Field, and each Section's `<section>` names its path in `data-section`. */
         private ?FieldTags $tags = null,
         private Forms $forms = new Forms(),
@@ -49,19 +51,19 @@ final readonly class Values
     }
 
     /**
-     * What a template reads the Page through: an instance of its Template's typed class.
-     *
-     * @param array<string, string> $urls the Page's URL in each language it exists in
-     * @param string $origin what makes those URLs absolute, for hreflang
+     * What a template reads the Page through: an instance of its Template's typed class. A Page without a
+     * Translation into the language being rendered has its source-language URL, as links to it do.
      */
-    public function view(array $urls, string $origin): PageView
+    public function view(): PageView
     {
-        return new (TemplateClasses::page($this->page->template))(
+        $urls = $this->pages->urls($this->page->id);
+
+        return new ($this->page->template === '' ? KitPage::class : TemplateClasses::page($this->page->template))(
             $this,
             (object) $this->page->fields(),
             self::fields($this->entry('templates', $this->page->template) ?? []),
-            $urls[$this->lang()] ?? null,
-            new Hreflang(array_map(static fn (string $url) => $origin . $url, $urls)),
+            $urls[$this->lang()] ?? $urls[$this->schema->sourceLanguage()] ?? null,
+            new Hreflang(array_map(fn (string $url) => $this->pages->origin . $url, $urls)),
         );
     }
 
@@ -85,10 +87,10 @@ final readonly class Values
             in_array($type, ['text', 'tel', 'email', 'time'], true) && ($value === null || is_string($value)) => new Text($id, $path, $value, $this->tags),
             $type === 'date' && ($value === null || (is_string($value) && preg_match(Date::STORED, $value) === 1)) => new Date($id, $path, $value, $this->lang(), $this->tags),
             $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($id, $path, $value, $this, $this->tags),
-            $type === 'link' && ($value === null || is_string($value)) => new Url($id, $path, $this->links->href($value)),
+            $type === 'link' && ($value === null || is_string($value)) => new Link($id, $path, $this->links->href($value), $this->pages->origin, fn (): PageView|File|null => $this->target($value)),
             $type === 'image' && ($value === null || is_string($value)) => is_string($value)
-                ? new Image($id, $path, $value, $this->links->media($value), $this->links->picture($value), $this->tags)
-                : new Image($id, $path, null, null, null),
+                ? new Image($id, $path, $value, new Url($id, $path, $this->links->media($value), $this->pages->origin), $this->links->picture($value), $this->links->file($value), $this->tags)
+                : new Image($id, $path, null, new Url($id, $path, null), null, null),
             $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $value,
             $type === 'toggle' && ($value === null || is_bool($value)) => $value === true,
             $type === 'select' && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
@@ -118,6 +120,18 @@ final readonly class Values
         return $enum::tryFrom($value) ?? throw new ContentError("{$this->page->id} $path: \"$value\" is not one of its options.");
     }
 
+    /** The Page or the file a stored link leads to, or null when it leads out of the Site or nowhere. */
+    private function target(?string $link): PageView|File|null
+    {
+        [$id] = ($link === null ? null : LinkField::reference($link)) ?? [null];
+
+        return match (true) {
+            $id === null => null,
+            Ids::isPage($id) => $this->pages->page($id),
+            default => $this->links->file($id),
+        };
+    }
+
     public function href(mixed $target): ?string
     {
         return $this->links->href($target);
@@ -136,7 +150,7 @@ final readonly class Values
             if (!is_file($file)) {
                 throw new ContentError("The Section type $type has no site/sections/$type.php.");
             }
-            $html = Renderer::include($file, ['section' => $section, 'dates' => $this->dates, 'pages' => $this->pages]);
+            $html = Renderer::include($file, ['section' => $section, 'page' => $this->view(), 'dates' => $this->dates, 'pages' => $this->pages]);
         } catch (\Throwable $e) {
             throw new SectionError($path, $e);
         }

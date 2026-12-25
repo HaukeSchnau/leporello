@@ -18,8 +18,8 @@
     ? ['Suchen', 'Keine Treffer für „{query}“', '1 Treffer', '{total} Treffer', 'Weitere Treffer']
     : ['Search', 'No results for “{query}”', '1 result', '{total} results', 'More results'] ?>
 <form class="suche" role="search" data-search="/search/<?= $page->lang() ?>/" hidden data-none="<?= $keine ?>" data-one="<?= $einer ?>" data-count="<?= $treffer ?>" data-more="<?= $weitere ?>">
-<label class="suche-label" for="suche"><?= $suchen ?></label>
-<input id="suche" type="search" autocomplete="off" placeholder="<?= $suchen ?>">
+<label class="suche-label" for="suche_feld"><?= $suchen ?></label>
+<input id="suche_feld" type="search" autocomplete="off" placeholder="<?= $suchen ?>">
 <div class="suche-ergebnisse" data-search-results></div>
 </form>
 </div>

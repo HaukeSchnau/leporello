@@ -26,4 +26,9 @@ final readonly class Text implements \Stringable
     {
         return $this->value ?? '';
     }
+
+    public function isEmpty(): bool
+    {
+        return $this->raw() === '';
+    }
 }

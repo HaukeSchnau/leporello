@@ -37,12 +37,12 @@ final readonly class Renderer
         if ($found === null) {
             return null;
         }
-        [$page, $lang, $urls] = $found;
+        [$page, $lang] = $found;
 
         $schema = $this->site->schema();
         $forms = new Forms($this->tree === null && $this->site->webspace !== null ? Inbox::of($this->site) : null, $outcome);
 
-        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $urls, $dates ?? $this->dates(), forms: $forms);
+        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $dates ?? $this->dates(), forms: $forms);
     }
 
     /**
@@ -57,7 +57,7 @@ final readonly class Renderer
 
         $tags = new FieldTags();
 
-        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $tree->byId($page->id)[1] ?? [], $this->dates(), $tags)->html);
+        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $this->dates(), $tags)->html);
     }
 
     /**
@@ -75,7 +75,7 @@ final readonly class Renderer
         foreach ($tree->pages() as $at => [$page, $urls]) {
             foreach (array_keys($urls) as $lang) {
                 try {
-                    $this->page($tree, $schema, $dump, $page, $lang, $urls, $this->dates());
+                    $this->page($tree, $schema, $dump, $page, $lang, $this->dates());
                 } catch (\Throwable $e) {
                     $failures[] = [(string) $at, $page, $lang, $e];
                 }
@@ -91,9 +91,8 @@ final readonly class Renderer
      * `<script>` as `$search`.
      *
      * @param array<mixed> $dump the Schema dump, decoded to arrays
-     * @param array<string, string> $urls the Page's URL in each language it exists in
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, array $urls, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms()): Rendered
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms()): Rendered
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -102,20 +101,21 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site));
+        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site), new Replacements($this->site));
+        $headings = new HeadingIds();
         // A Page that a list shows gets no tags: its Fields belong to that Page, not to the one being edited.
         $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null): Values
-            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $tags, $forms);
-        $pages = new Listing(array_map(strval(...), array_keys($templates)), array_values($tree->pages()), $lang, $tree->origin, $values);
+            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags, $forms);
+        $pages = new Listing(array_map(strval(...), array_keys($templates)), $tree->pages(), $lang, $tree->origin, $page->id, $values);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);
-            $menu[] = new MenuItem(new Url($item->id, '$path', $url), new Text($item->id, 'title', is_string($title) ? $title : null));
+            $menu[] = new MenuItem(new Url($item->id, '$path', $url, $tree->origin), new Text($item->id, 'title', is_string($title) ? $title : null), static fn (): PageView => $values($item, $pages)->view());
         }
 
         TemplateClasses::load($this->site->code);
         $variables = [
-            'page' => $values($page, $pages, $tags)->view($urls, $tree->origin),
+            'page' => $values($page, $pages, $tags)->view(),
             'pages' => $pages,
             'dates' => $dates,
             'menu' => $menu,
@@ -127,7 +127,7 @@ final readonly class Renderer
             'search' => self::built($this->site, 'search.html'),
         ]);
 
-        return new Rendered($html, $forms->takesPosts(), $pages->templates());
+        return new Rendered($html, $forms->takesPosts(), $pages->shown());
     }
 
     /** The `<link>` to the hashed bundle that `leporello build` writes; a Site without a design build has none. */

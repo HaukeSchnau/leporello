@@ -31,6 +31,75 @@ final readonly class RichText implements \Stringable
         return $this->tags?->mark($this->field, $html, blocks: true) ?? $html;
     }
 
+    /** Whether it shows nothing: no text and no Embed. */
+    public function isEmpty(): bool
+    {
+        return !self::shows($this->document->content ?? null);
+    }
+
+    /**
+     * Its headings in order, for a table of contents, each with the `id` it prints.
+     *
+     * @return list<Heading>
+     */
+    public function headings(): array
+    {
+        $headings = [];
+        $nodes = $this->document->content ?? null;
+        foreach (is_array($nodes) ? $nodes : [] as $node) {
+            $level = $node instanceof \stdClass ? self::level($node) : null;
+            if ($node instanceof \stdClass && $level !== null && self::shows($node->content ?? null)) {
+                $text = self::text($node);
+                $headings[] = new Heading($this->values->headings->of($node, $text), new Text($this->page, $this->field, $text), $level);
+            }
+        }
+
+        return $headings;
+    }
+
+    private static function shows(mixed $nodes): bool
+    {
+        foreach (is_array($nodes) ? $nodes : [] as $node) {
+            if ($node instanceof \stdClass && (($node->type ?? null) === 'embed' || trim(self::text($node)) !== '' || self::shows($node->content ?? null))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** The words of a text node, or of the text nodes in a heading. */
+    private static function text(\stdClass $node): string
+    {
+        $text = is_string($node->text ?? null) ? $node->text : '';
+        foreach (is_array($node->content ?? null) ? $node->content : [] as $inner) {
+            $text .= $inner instanceof \stdClass && is_string($inner->text ?? null) ? $inner->text : '';
+        }
+
+        return $text;
+    }
+
+    /** The level of a heading node, or null for any other node. */
+    private static function level(\stdClass $node): ?int
+    {
+        $attrs = $node->attrs ?? null;
+        $level = $attrs instanceof \stdClass ? $attrs->level ?? null : null;
+
+        return ($node->type ?? null) === 'heading' && is_int($level) && $level >= 1 && $level <= 6 ? $level : null;
+    }
+
+    private function heading(\stdClass $node): string
+    {
+        $level = self::level($node);
+        $content = $node->content ?? null;
+        if ($level === null) {
+            return '<p>' . $this->inline($content) . '</p>';
+        }
+        $id = self::shows($content) ? ' id="' . $this->values->headings->of($node, self::text($node)) . '"' : '';
+
+        return "<h$level$id>" . $this->inline($content) . "</h$level>";
+    }
+
     private function blocks(mixed $nodes): string
     {
         $html = '';
@@ -45,14 +114,11 @@ final readonly class RichText implements \Stringable
     {
         $content = $node->content ?? null;
         $attrs = $node->attrs ?? null;
-        $level = $attrs instanceof \stdClass ? $attrs->level ?? null : null;
         $start = $attrs instanceof \stdClass ? $attrs->start ?? null : null;
 
         return match ($node->type ?? null) {
             'paragraph' => '<p>' . $this->inline($content) . '</p>',
-            'heading' => is_int($level) && $level >= 1 && $level <= 6
-                ? "<h$level>" . $this->inline($content) . "</h$level>"
-                : '<p>' . $this->inline($content) . '</p>',
+            'heading' => $this->heading($node),
             'bulletList' => '<ul>' . $this->items($content) . '</ul>',
             'orderedList' => (is_int($start) && $start !== 1 ? "<ol start=\"$start\">" : '<ol>') . $this->items($content) . '</ol>',
             'embed' => $this->values->embed($attrs, $this->field),

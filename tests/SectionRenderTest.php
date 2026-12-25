@@ -85,7 +85,7 @@ final class SectionRenderTest extends TestCase
         self::assertStringContainsString('<h2 data-field="inhalt/' . self::ZTS . '/titel">Öffnungszeiten</h2>', $body);
         self::assertStringContainsString('<dt data-field="inhalt/' . self::ZTS . '/zeiten/it_01JFQA0Z1T0000000000000000/tage">Mo–Fr</dt><dd>7–18 Uhr</dd>', $body);
         self::assertStringContainsString('<dt data-field="inhalt/' . self::ZTS . '/zeiten/it_01JFQA0Z2T0000000000000000/tage">So</dt><dd>geschlossen</dd>', $body);
-        self::assertStringContainsString('<div data-field="inhalt/' . self::TXT . '/text"><h2>Unser Brot</h2>', $body);
+        self::assertStringContainsString('<div data-field="inhalt/' . self::TXT . '/text"><h2 id="unser-brot">Unser Brot</h2>', $body);
         self::assertStringContainsString('<aside class="hinweis"><p data-field="inhalt/' . self::TXT . '/text/em_01JFQA0H1NWE1S000000000000/text">Montags backen wir nur Brot.</p></aside>', $body);
         self::assertStringContainsString('<p>Mit <strong>Sauerteig</strong></p></div>', $body);
     }
@@ -113,7 +113,7 @@ final class SectionRenderTest extends TestCase
             [self::PAGE, '$slug', 'en', null, self::translation('bakery', 'backstube')],
             [self::IMAGE, 'alt', 'en', null, self::translation('A loaf of bread', 'Ein Laib Brot')],
         ]);
-        $picture = static fn (string $alt): string => '<picture><img src="' . self::MASTER . "\" width=\"12\" height=\"8\" alt=\"$alt\"></picture>";
+        $picture = static fn (string $alt): string => '<picture style="display:contents"><img src="' . self::MASTER . "\" width=\"12\" height=\"8\" alt=\"$alt\" loading=\"lazy\"></picture>";
 
         self::assertStringContainsString($picture('Ein Laib Brot'), $this->get('/backstube/')['body']);
         self::assertStringContainsString($picture('A loaf of bread'), $this->get('/en/bakery/')['body']);

@@ -27,7 +27,8 @@ final class Upload
     /** The extension a stored file gets for its type. */
     public const array EXTENSIONS = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf'];
 
-    private const array NAMES = ['image/jpeg' => 'JPEG', 'image/png' => 'PNG', 'image/webp' => 'WebP', 'application/pdf' => 'PDF'];
+    /** What people call each type. */
+    public const array NAMES = ['image/jpeg' => 'JPEG', 'image/png' => 'PNG', 'image/webp' => 'WebP', 'application/pdf' => 'PDF'];
 
     /** A stored file's name: the start of its bytes' SHA-256, so a version never changes under its name. */
     public const string STORED_NAME = '/\A[0-9a-f]{16}\.(?:jpg|png|webp|pdf)\z/';

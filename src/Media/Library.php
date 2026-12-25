@@ -96,8 +96,7 @@ final readonly class Library
             return null;
         }
         $sources = $this->sources($id, $version);
-        $translation = $file->translation($lang, 'alt');
-        $alt = $translation instanceof \stdClass ? $translation->value ?? null : $file->field('alt');
+        $alt = $file->fieldIn('alt', $lang);
 
         return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
     }
