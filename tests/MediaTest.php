@@ -172,6 +172,75 @@ final class MediaTest extends TestCase
         self::assertSame([], $this->folders('media'));
     }
 
+    public function testALaterImportTakesAwayWhatAKilledOneLeftADayAgo(): void
+    {
+        $folder = "$this->site.upload";
+        mkdir($folder);
+        copy(self::FIXTURES . '/foto.jpg', "$folder/1.jpg");
+        copy(self::FIXTURES . '/film.mp4', "$folder/2.mp4");
+        copy(self::FIXTURES . '/gespraech.mp3', "$folder/3.mp3");
+        // Bytes a Page names, though their record was taken away by hand, and a file deleted a while ago.
+        rename("$this->site/media/" . self::OLD_IMAGE . '/media.json', "$this->site.record");
+        $deleted = $this->import('ton.m4a');
+        self::assertSame(0, $this->leporello(['media:delete', $deleted])[0]);
+        $kept = [self::OLD_IMAGE, $deleted];
+        $everyFolder = fn (): array => array_map(basename(...), glob("$this->site/media/md_*") ?: []);
+        $before = $everyFolder();
+        $left = fn (): array => array_values(array_diff($everyFolder(), $before));
+
+        // Killed once every file is stored, and again once their Change set is written but not live.
+        $site = $this->snapshot();
+        $points = self::crashPoints($this->leporello(['media:import', $folder], ['LEPORELLO_TEST_TRACE' => '1'])[2]);
+        $this->restore($site);
+        $stored = array_keys($points, 'stored', true)[2];
+        self::assertSame(9, $this->leporello(['media:import', $folder], ['LEPORELLO_TEST_CRASH_AT' => (string) $stored])[0]);
+        self::assertCount(3, $left());
+        $written = array_keys(array_filter($points, static fn (string $name, int $point): bool => $name === 'linked' && $point > $stored, ARRAY_FILTER_USE_BOTH))[0];
+        self::assertSame(9, $this->leporello(['media:import', $folder], ['LEPORELLO_TEST_CRASH_AT' => (string) $written])[0]);
+        self::assertCount(1, $this->files('content/.changes/pending'));
+        $orphans = $left();
+        self::assertCount(6, $orphans);
+        self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000003.json");
+
+        $first = $this->import('gespraech.wav');
+        self::assertEqualsCanonicalizing([...$orphans, $first], $left(), 'It may still run, so it gets a day.');
+
+        foreach ([...$orphans, ...$kept] as $id) {
+            touch("$this->site/media/$id", time() - 2 * 86400);
+        }
+        $second = $this->import('bewegt.gif');
+
+        self::assertEqualsCanonicalizing([$first, $second], $left());
+        self::assertSame([], $this->files('content/.changes/pending'));
+        foreach ($kept as $id) {
+            self::assertDirectoryExists("$this->site/media/$id");
+        }
+        self::removeTree($folder);
+        rename("$this->site.record", "$this->site/media/" . self::OLD_IMAGE . '/media.json');
+        $this->assertCheckIsClean();
+    }
+
+    public function testAnImportThatStillRunsKeepsItsFoldersHoweverOldTheyAre(): void
+    {
+        $env = ['LEPORELLO_TEST_PAUSE_AT' => 'stored:3', 'LEPORELLO_TEST_PHPSTAN' => 'skip'] + getenv();
+        $running = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'media:import', self::FIXTURES . '/film.mp4', self::FIXTURES . '/foto.jpg'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->site, $env);
+        self::assertIsResource($running);
+        $until = microtime(true) + 10;
+        while ($this->folders('media') === [] && microtime(true) < $until) {
+            usleep(20_000);
+        }
+        [$film] = $this->folders('media');
+        touch("$this->site/media/$film", time() - 2 * 86400);
+
+        $this->import('gespraech.mp3');
+        $answer = self::decode((string) stream_get_contents($pipes[1]));
+        proc_close($running);
+
+        self::assertSame('live', $answer['result']);
+        self::assertSame($film, self::at($answer, 'files', 0, 'media'));
+        $this->assertCheckIsClean();
+    }
+
     /** @return iterable<string, array{string}> */
     public static function filesSentAgain(): iterable
     {

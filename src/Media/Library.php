@@ -236,6 +236,14 @@ final readonly class Library
         return null;
     }
 
+    /** @return list<string> the ID of every folder that holds no record and changed last before $time, sorted */
+    public function withoutRecord(int $time): array
+    {
+        $ids = array_map(basename(...), glob("$this->folder/md_*", GLOB_ONLYDIR) ?: []);
+
+        return array_values(array_filter($ids, fn (string $id): bool => Ids::isMedia($id) && !is_file($this->record($id)) && filemtime("$this->folder/$id") < $time));
+    }
+
     /** Deletes the bytes stored for a file that never went live. */
     public function discard(string $id): void
     {

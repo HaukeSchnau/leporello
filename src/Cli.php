@@ -739,6 +739,10 @@ final class Cli
                 exit($exitCode);
             });
         }
+        if ($pdfs !== []) {
+            // A Page may use one by now, and its Publish indexed it without the text.
+            Publish::of($site, $site->schema())->hold(static fn () => null);
+        }
 
         return [$exitCode, $answer];
     }

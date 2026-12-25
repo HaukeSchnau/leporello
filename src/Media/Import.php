@@ -11,6 +11,7 @@ use Leporello\Content\Ids;
 use Leporello\ContentError;
 use Leporello\Schema\Site;
 use Leporello\SiteFiles;
+use Leporello\TestHooks;
 
 /**
  * New files in the library, from `media:import` or the panel's upload. Bytes the library has already
@@ -39,9 +40,11 @@ final readonly class Import
      */
     public function file(string $path, string $name): array
     {
-        [$file, $isNew] = $this->add($path, $name, []);
+        return (new DeadImports($this->site, $this->schema))->clearedFor(function () use ($path, $name): array {
+            [$file, $isNew] = $this->add($path, $name, []);
 
-        return [$file, $isNew ? $this->publish([$file]) : null];
+            return [$file, $isNew ? $this->publish([$file]) : null];
+        });
     }
 
     /**
@@ -53,6 +56,15 @@ final readonly class Import
      *     or null when no file was new
      */
     public function files(array $paths): array
+    {
+        return (new DeadImports($this->site, $this->schema))->clearedFor(fn (): array => $this->all($paths));
+    }
+
+    /**
+     * @param list<string> $paths
+     * @return array{list<array{string, MediaFile, bool}>, list<array{string, ContentError}>, ?Answer}
+     */
+    private function all(array $paths): array
     {
         $files = [];
         $refused = [];
@@ -104,6 +116,7 @@ final readonly class Import
         }
         try {
             $this->library->keep($file->id, $path, $version, $bytes);
+            TestHooks::crashPoint('stored');
         } catch (\Throwable $e) {
             $this->library->discard($file->id);
             throw $e;

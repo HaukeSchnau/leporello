@@ -119,6 +119,40 @@ final class PdfSearchTest extends TestCase
         self::assertSame(["$new.pdf", "$new.txt", 'media.json'], $this->filesIn($id));
     }
 
+    /** @return iterable<string, array{list<string>}> what is imported beside the PDF */
+    public static function importsOfAPdf(): iterable
+    {
+        yield 'alone' => [[]];
+        yield 'with another file' => [[__DIR__ . '/fixtures/media/foto.jpg']];
+    }
+
+    /** @param list<string> $beside */
+    #[DataProvider('importsOfAPdf')]
+    public function testAPdfThatAPageLinksWhileItsTextIsReadIsFoundByThatText(array $beside): void
+    {
+        file_put_contents("$this->site.pdf", self::textPdf(...self::PREISLISTE));
+        $env = ['LEPORELLO_TEST_PAUSE_AT' => 'pdfRead:3'] + getenv();
+        $import = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'media:import', "$this->site.pdf", ...$beside], [1 => ['pipe', 'w']], $pipes, $this->site, $env);
+        self::assertIsResource($import);
+        $log = "$this->site/content/.changes/log/0000/00000001.json";
+        $until = microtime(true) + 10;
+        while (!is_file($log) && microtime(true) < $until) {
+            usleep(20_000);
+            clearstatcache();
+        }
+        $changes = self::decode((string) file_get_contents($log))['changes'];
+        self::assertIsArray($changes);
+        $id = array_column($changes, 'page')[0];
+
+        $this->publish([['page' => self::KURS, 'field' => 'anmeldung', 'before' => self::ANMELDUNG, 'after' => $id]]);
+        self::assertSame(0, $this->search('Roggenmischbrot')['total'], 'The text is not read yet.');
+        self::assertStringContainsString('"text": true', (string) stream_get_contents($pipes[1]));
+        proc_close($import);
+        unlink("$this->site.pdf");
+
+        self::assertSame(1, $this->search('Roggenmischbrot')['total']);
+    }
+
     public function testAFileThatNoPageUsesLeavesTheSearchIndexAsItIs(): void
     {
         $this->publish([['page' => self::KURS, 'field' => 'anmeldung', 'before' => self::ANMELDUNG, 'after' => 'mailto:backstube@example.org']]);

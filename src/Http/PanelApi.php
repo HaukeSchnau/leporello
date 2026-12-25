@@ -1242,8 +1242,13 @@ final readonly class PanelApi
         if ($answer === null) {
             return self::json(200, $entry + ['known' => true]);
         }
+        $text = $this->text($library, $file->id, $file->file(), $entry);
+        if ($text['text'] ?? false) {
+            // A Page may use the file by now, and its Publish indexed it without the text.
+            Publish::of($this->site, $this->site->schema())->hold(static fn () => null);
+        }
 
-        return self::json(201, $entry + $this->text($library, $file->id, $file->file(), $entry));
+        return self::json(201, $entry + $text);
     }
 
     /**
