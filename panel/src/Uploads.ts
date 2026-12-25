@@ -7,6 +7,7 @@ import * as Atom from "effect/reactivity/Atom"
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import { Api } from "./Api.ts"
 import { Downscale } from "./Downscale.ts"
+import { FieldPath } from "./FieldPath.ts"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 
@@ -36,6 +37,10 @@ export interface Upload {
   readonly place: string
   /** The list that gets an entry for it, with its Page and the files chosen with it. */
   readonly list?: List | undefined
+  /** Whether it is a new version of a file rather than a file of its own. */
+  readonly version: boolean
+  /** What the server knows it by, however often it is sent. */
+  readonly key: string
   readonly state: State
 }
 
@@ -63,22 +68,51 @@ export const isPending = (upload: Upload) => isActive(upload) || upload.state.ki
 /** Whether files are stored that go online with the rest of their upload. */
 export const waitingAtom = Atom.make(false).pipe(Atom.keepAlive)
 
-/** What the last session left undone, a sentence each, until the person has read it. */
+/** What the last session left undone, a sentence each, until the person has read it. Empty while the panel still asks the server. */
 export const leftAtom = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive)
 
-const Left = Schema.fromJsonString(Schema.Array(Schema.String))
+/**
+ * A file the last session didn't finish with. `fate` is what the panel knew as the session ended: whether the
+ * server has the file, or `unsure` when its answer never came. The panel says nothing of it before it has asked.
+ */
+const LeftFile = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  /** When the session ended, in milliseconds. */
+  at: Schema.Number,
+  fate: Schema.Literals(["missing", "stored", "unsure"]),
+  /** Where it was to go: the library alone, a list on a Page, another Field, or into the place of a file as its new version. */
+  into: Schema.Literals(["library", "list", "field", "version"]),
+  /** What the list's Page is called. */
+  title: Schema.NullOr(Schema.String),
+})
+interface LeftFile extends Schema.Schema.Type<typeof LeftFile> {}
+const Left = Schema.fromJsonString(Schema.Array(LeftFile))
 
-/** What a session that ends leaves undone, for the person's next login. */
-const leftOf = (uploads: ReadonlyArray<Upload>): ReadonlyArray<string> => {
-  const names = (some: ReadonlyArray<Upload>) => some.map((upload) => `„${upload.name}“`).join(", ")
-  const unsent = uploads.filter((upload) => isActive(upload) || (upload.state.kind === "failed" && upload.state.again))
-  const held = uploads.filter((upload) => upload.state.kind === "held")
+/** How long the server can say what became of an upload (src/Media/Receipts.php). */
+const KNOWN_DAYS = 30
+
+const names = (some: ReadonlyArray<LeftFile>) => some.map(({ name }) => `„${name}“`).join(", ")
+const countOf = (some: ReadonlyArray<LeftFile>, verb: readonly [string, string]) => (some.length === 1 ? `1 Datei ${verb[0]}` : `${some.length} Dateien ${verb[1]}`)
+
+/** What a session that ended left undone, a sentence each. */
+const told = (files: ReadonlyArray<LeftFile>): ReadonlyArray<string> => {
+  const versions = files.filter(({ into }) => into === "version")
+  const others = files.filter(({ into }) => into !== "version")
+  const missing = others.filter(({ fate }) => fate === "missing")
+  const unsure = others.filter(({ fate }) => fate === "unsure")
+  const stored = others.filter(({ fate }) => fate === "stored")
+  const loose = stored.filter(({ into }) => into === "field")
+  const listed = stored.filter(({ into }) => into === "list")
   return [
-    ...(unsent.length === 0 ? [] : [`Als deine Sitzung endete, ${unsent.length === 1 ? "war 1 Datei" : `waren ${unsent.length} Dateien`} noch nicht hochgeladen: ${names(unsent)}.`]),
-    ...[...new Set(held.map((upload) => upload.list?.title))].map((title) => {
-      const some = held.filter((upload) => upload.list?.title === title)
-      return `${some.length === 1 ? "1 Datei ist" : `${some.length} Dateien sind`} in der Mediathek, aber noch nicht auf der Seite „${title}“: ${names(some)}.`
+    ...(missing.length === 0 ? [] : [`Als deine Sitzung endete, ${missing.length === 1 ? "war 1 Datei" : `waren ${missing.length} Dateien`} noch nicht hochgeladen: ${names(missing)}.`]),
+    ...[...new Set(listed.map(({ title }) => title))].map((title) => {
+      const some = listed.filter((file) => file.title === title)
+      return `${countOf(some, ["ist", "sind"])} in der Mediathek, aber noch nicht auf der Seite „${title}“: ${names(some)}.`
     }),
+    ...(loose.length === 0 ? [] : [`${countOf(loose, ["ist", "sind"])} in der Mediathek, aber noch nicht eingesetzt: ${names(loose)}.`]),
+    ...(unsure.length === 0 ? [] : [`Ob ${names(unsure)} noch hochgeladen ${unsure.length === 1 ? "wurde" : "wurden"}, lässt sich nicht mehr sagen. Schau bitte in der Mediathek nach.`]),
+    ...versions.map(({ name }) => `Die neue Fassung aus „${name}“ ist nicht übernommen. Lade sie bei der Datei bitte noch einmal hoch.`),
   ]
 }
 
@@ -100,7 +134,7 @@ interface Ready {
   readonly bytes: Blob
   readonly name: string
 }
-type Transmit<A> = (file: Ready, onProgress: (sent: number) => void) => Effect.Effect<A, Refusal>
+type Transmit<A> = (file: Ready, onProgress: (sent: number) => void, key: string) => Effect.Effect<A, Refusal>
 
 /** One being sent, and one the server has. More would each hold a PHP process of the host while they wait. */
 const AT_ONCE = 2
@@ -144,6 +178,12 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
   /** Counts the files that wait to go online, so that one stored while others go is not taken for one of them. */
   let stored = 0
   let retry: ReturnType<typeof setTimeout> | undefined
+  /** The files the server may have though no answer says so: on their way, or their answer got lost. */
+  const unsure = new Set<number>()
+  // Such a file may wait on the server for the rest of its upload, so going online asks for it too.
+  let mayWait = false
+  let isOver = false
+  let asking: ReturnType<typeof setTimeout> | undefined
 
   const change = (id: number, state: State) => registry.update(uploadsAtom, (uploads) => uploads.map((upload) => (upload.id === id ? { ...upload, state } : upload)))
   const drop = (gone: (upload: Upload) => boolean) =>
@@ -168,11 +208,14 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
   /** Puts every stored file online that waits, as one Change set, and tries again while the server can't be reached. */
   const publishWaiting = async (): Promise<void> => {
     clearTimeout(retry)
-    if (!registry.get(waitingAtom)) return
+    if (!registry.get(waitingAtom) && !mayWait) return
     const upTo = stored
     const result = await Effect.runPromise(Effect.result(Api.publishFiles({ csrf })))
+    if (isOver) return
     if (Result.isSuccess(result)) {
-      if (upTo === stored) registry.set(waitingAtom, false)
+      if (upTo !== stored) return
+      registry.set(waitingAtom, false)
+      mayWait = false
       return
     }
     const failure = result.failure
@@ -182,6 +225,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       return
     }
     registry.set(waitingAtom, false)
+    mayWait = false
     registry.update(leftAtom, (left) => [...left, `Deine Dateien sind hochgeladen, aber noch nicht online. ${failure._tag === "Api.Refused" ? failure.message : "Lade das Panel neu, um es noch einmal zu versuchen."}`])
   }
 
@@ -220,7 +264,8 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     for (const [id, stop] of running) {
       if (!gone(id)) continue
       stop.abort()
-      waits()
+      stored++
+      mayWait = true
     }
   }
 
@@ -238,20 +283,47 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
 
   // Kept in this tab alone, so a reload at the login doesn't lose it.
   const leftKey = `leporello.unsent.${options.account}`
-  const readLeft = (): ReadonlyArray<string> => {
+  const readLeft = (): ReadonlyArray<LeftFile> => {
     try {
-      return Schema.decodeUnknownSync(Left)(sessionStorage.getItem(leftKey) ?? "[]")
+      return Schema.decodeUnknownSync(Left)(sessionStorage.getItem(leftKey) ?? "[]").filter(({ at }) => Date.now() - at < KNOWN_DAYS * 86_400_000)
     } catch {
       return []
     }
   }
-  const writeLeft = (left: ReadonlyArray<string>) => {
+  const writeLeft = (left: ReadonlyArray<LeftFile>) => {
     try {
       if (left.length === 0) sessionStorage.removeItem(leftKey)
       else sessionStorage.setItem(leftKey, JSON.stringify(left))
     } catch {
       // Without storage the next login hears nothing of it.
     }
+  }
+
+  /** What becomes of the files as the session ends. A refused one was told as it was refused, and one that is where it belongs needs no word. */
+  const leftNow = (): ReadonlyArray<LeftFile> =>
+    registry.get(uploadsAtom).flatMap(({ id, key, name, place, list, version, state }) => {
+      if (state.kind === "done" || (state.kind === "failed" && !state.again)) return []
+      const fate = state.kind === "held" ? "stored" : unsure.has(id) ? "unsure" : "missing"
+      return [{ key, name, at: Date.now(), fate, into: version ? "version" : list !== undefined ? "list" : place === LIBRARY ? "library" : "field", title: list?.title ?? null } as const]
+    })
+
+  /** Says what the last session left undone, once the server said which files it has. */
+  const tell = async (): Promise<void> => {
+    const left = readLeft()
+    const keys = left.filter(({ fate, into }) => fate === "unsure" && into !== "version").map(({ key }) => key)
+    const answer = keys.length === 0 ? Result.succeed<ReadonlyArray<string>>([]) : await Effect.runPromise(Effect.result(Api.storedUploads({ csrf, keys })))
+    if (isOver) return
+    if (Result.isFailure(answer)) {
+      const failure = answer.failure
+      if (failure._tag === "Api.Unauthorized") return options.onUnauthorized(failure)
+      if (failure._tag === "Api.Offline" || (failure._tag === "Api.Refused" && failure.status >= 500)) {
+        asking = setTimeout(() => void tell(), RETRY_MS)
+        return
+      }
+    }
+    const settled = Result.isFailure(answer) ? left : left.map((file) => (keys.includes(file.key) ? { ...file, fate: answer.success.includes(file.key) ? ("stored" as const) : ("missing" as const) } : file))
+    writeLeft(settled.filter((file) => told([file]).length > 0))
+    registry.update(leftAtom, (now) => [...told(settled), ...now])
   }
 
   /** Queues the files. `done` gets each answer as it comes, with the file's place among `files`, and says what became of it. */
@@ -261,24 +333,36 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     kinds: ReadonlyArray<Kind.Kind>,
     transmit: Transmit<A>,
     done: (answer: A, index: number, id: number) => State,
-    list?: List,
+    more: { readonly list?: List | undefined; readonly version: boolean },
   ) => {
     clear(place)
     const added = files.map((file, index): Upload => {
       const id = ++ids
+      const key = FieldPath.ulid()
       const onProgress = (sent: number) => {
         change(id, sent === 1 ? { kind: "storing" } : { kind: "sending", percent: Math.floor(sent * 100) })
         work()
       }
       jobs.set(id, async (signal) => {
         change(id, { kind: "preparing" })
-        const exit = await Effect.runPromiseExit(Effect.result(prepared(file, kinds).pipe(Effect.flatMap((ready) => transmit(ready, onProgress)))), { signal })
+        const wasSent = unsure.has(id)
+        const sending = (ready: Ready) => {
+          unsure.add(id)
+          return transmit(ready, onProgress, key)
+        }
+        const exit = await Effect.runPromiseExit(Effect.result(prepared(file, kinds).pipe(Effect.flatMap(sending))), { signal })
         if (Exit.isFailure(exit)) return failed(new Api.Offline({ cause: exit.cause }))
         if (Result.isSuccess(exit.value)) return done(exit.value.success, index, id)
-        if (exit.value.failure._tag === "Api.Unauthorized") options.onUnauthorized(exit.value.failure)
-        return failed(exit.value.failure)
+        const failure = exit.value.failure
+        // A gateway that gave up, or an answer the panel can't read, says nothing of the file.
+        const isHeard = failure._tag !== "Api.Offline" && !(failure._tag === "Api.Refused" && (failure.status < 400 || failure.status >= 500))
+        // An answer that says no counts for this time alone: one sent before may have arrived.
+        if (isHeard && !wasSent) unsure.delete(id)
+        if (!isHeard && unsure.has(id)) mayWait = true
+        if (failure._tag === "Api.Unauthorized") options.onUnauthorized(failure)
+        return failed(failure)
       })
-      return { id, name: file.name, place, list, state: { kind: "waiting" } }
+      return { id, key, name: file.name, place, ...more, state: { kind: "waiting" } }
     })
     registry.update(uploadsAtom, (uploads) => [...uploads, ...added])
     work()
@@ -302,7 +386,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
         files,
         from.place,
         from.kinds ?? Kind.ALL,
-        (file, onProgress) => Api.upload({ csrf, file, onProgress, more: isOneOfSeveral() }),
+        (file, onProgress, key) => Api.upload({ csrf, file, onProgress, key, more: isOneOfSeveral() }),
         (answer, index, id) => {
           if (answer.waits === true) waits()
           Library.added(registry, answer.media, answer.known === true)
@@ -312,7 +396,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
           takers.set(id, take)
           return { kind: "held", file: answer.media.id, note }
         },
-        from.list,
+        { list: from.list, version: false },
       ),
     /** A Page opened: its lists take the files that waited for it, in the order chosen. */
     deliver: () => {
@@ -333,7 +417,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       add([file], place, Kind.ALL, (ready, onProgress) => Api.newVersion({ csrf, id, file: ready, onProgress }), (answer) => {
         done(answer)
         return { kind: "done", file: id, note: answer.text === false ? PDF_UNREAD : null }
-      }),
+      }, { version: true }),
     /** Breaks off a file, or takes one that is settled off the list. */
     remove: (id: number) => {
       breakOff((other) => other === id)
@@ -354,7 +438,9 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     },
     /** Shows what the account's last session in this tab left undone, and puts online what any of its visits left stored. */
     start: () => {
-      registry.set(leftAtom, readLeft())
+      isOver = false
+      registry.set(leftAtom, [])
+      void tell()
       void Effect.runPromise(Effect.result(Api.publishFiles({ csrf })))
     },
     /** The person has read what the last session left undone. */
@@ -364,10 +450,13 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     },
     /** The session is over: nothing more goes up. The same person hears of it at the next login, and another one sees none of it. */
     stop: () => {
+      isOver = true
+      writeLeft([...readLeft(), ...leftNow()])
       breakOff(() => true)
       clearTimeout(retry)
+      clearTimeout(asking)
       registry.set(waitingAtom, false)
-      writeLeft([...readLeft(), ...leftOf(registry.get(uploadsAtom))])
+      mayWait = false
       registry.set(leftAtom, [])
       drop(() => true)
     },

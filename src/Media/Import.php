@@ -41,13 +41,14 @@ final readonly class Import
      * @param string $path the file from Library::receive()
      * @param string $name the client's file name, which is the file's first title
      * @param bool $waits whether it goes live with the files that follow (EditingChangeSets::arriving())
+     * @param ?\Closure(string): void $note hears the file's ID before anything of it is stored
      * @return array{MediaFile, Answer|array{result: 'known'|'waits'}} the file, and what Publish answered,
      *     or that the library had it, or that it waits
      */
-    public function file(string $path, string $name, bool $waits = false): array
+    public function file(string $path, string $name, bool $waits = false, ?\Closure $note = null): array
     {
-        return (new DeadImports($this->site, $this->schema))->clearedFor(function () use ($path, $name, $waits): array {
-            [$file, $isNew] = $this->add($path, $name, []);
+        return (new DeadImports($this->site, $this->schema))->clearedFor(function () use ($path, $name, $waits, $note): array {
+            [$file, $isNew] = $this->add($path, $name, [], $note);
             if (!$isNew) {
                 return [$file, ['result' => 'known']];
             }
@@ -144,9 +145,10 @@ final readonly class Import
      * import before it, has them.
      *
      * @param array<string, MediaFile> $new the files this import stored so far, by their version's name
+     * @param ?\Closure(string): void $note
      * @return array{MediaFile, bool} the file, and whether it is new
      */
-    private function add(string $path, string $name, array $new): array
+    private function add(string $path, string $name, array $new, ?\Closure $note = null): array
     {
         [$version, $bytes] = ImagePipeline::files($path, Upload::check($path, $name), $name);
         $known = $new[$version['name']] ?? $this->library->named($version['name']);
@@ -157,6 +159,9 @@ final readonly class Import
         $file = MediaFile::new(ChangeSet::siteFormat("{$this->site->content}/.changes"), Ids::new('md'), $version, $title === '' ? null : $title);
         foreach (Library::problems($file, $this->schema)[0] as $problem) {
             throw new ContentError("$name: " . ($problem['field'] ?? '') . " {$problem['message']}.");
+        }
+        if ($note !== null) {
+            $note($file->id);
         }
         try {
             $this->library->keep($file->id, $path, $version, $bytes);

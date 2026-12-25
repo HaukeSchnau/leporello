@@ -251,6 +251,8 @@ interface FileToSend {
   readonly onProgress: (sent: number) => void
   /** Whether other files belong to the same upload, with which it goes online. */
   readonly more?: boolean
+  /** Names the upload, so that storedUploads() can say what became of it when its answer never came. */
+  readonly key?: string
 }
 
 /** Sends a file as the raw body. By XMLHttpRequest, because fetch doesn't say how much of a body it sent. */
@@ -263,6 +265,7 @@ const sendFile = (route: string, options: FileToSend) =>
     request.setRequestHeader("X-Leporello-File-Name", encodeURIComponent(options.file.name))
     request.setRequestHeader("X-Leporello-Csrf", options.csrf)
     if (options.more === true) request.setRequestHeader("X-Leporello-More", "1")
+    if (options.key !== undefined) request.setRequestHeader("X-Leporello-Upload", options.key)
     request.upload.onprogress = (event) => options.onProgress(event.total === 0 ? 0 : event.loaded / event.total)
     request.onerror = (cause) => resume(Effect.fail(new Offline({ cause })))
     request.onload = () => {
@@ -510,6 +513,13 @@ const Uploaded = Schema.Struct({
 
 /** Adds a file to the library, live at once or with those that belong to it. Its title is its name without the extension. */
 export const upload = (options: FileToSend) => sendFile("media", options).pipe(Effect.flatMap(decode(Uploaded)))
+
+/** Which of the uploads the server stored. It waits for one the server is still at. */
+export const storedUploads = (options: { readonly csrf: string; readonly keys: ReadonlyArray<string> }) =>
+  send("POST", "media/received", { csrf: options.csrf, body: { uploads: options.keys } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ stored: Schema.Array(Schema.String) }))),
+    Effect.map(({ stored }) => stored),
+  )
 
 /** Puts the files online that wait for the rest of their upload, in one Change set. It succeeds too when there are none. */
 export const publishFiles = (options: { readonly csrf: string; readonly keepalive?: boolean }) =>

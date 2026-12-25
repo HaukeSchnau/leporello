@@ -172,6 +172,96 @@ final class UploadTogetherTest extends TestCase
         self::assertStringContainsString('"text":true', (string) stream_get_contents($socket), 'The first has its answer by then.');
     }
 
+    public function testThePanelLearnsWhichUploadsTheServerStored(): void
+    {
+        [$stored, $again, $refused, $never] = [self::key(1), self::key(2), self::key(3), self::key(4)];
+        self::assertSame(201, $this->put('Hafen.jpg', self::photo(1200, 800), true, $stored)['status']);
+        self::assertSame(200, $this->put('Kopie.jpg', self::photo(1200, 800), true, $again)['status']);
+        self::assertSame(422, $this->put('kaputt.jpg', substr(self::photo(1200, 800), 0, 9000), true, $refused)['status']);
+
+        self::assertSame([$stored, $again], $this->stored([$stored, $again, $refused, $never]));
+
+        // Sent again after its answer got lost, and refused this time, it is stored all the same.
+        self::assertSame(422, $this->put('Hafen.jpg', 'kaputt', true, $stored)['status']);
+        self::assertSame([$stored], $this->stored([$stored]));
+        $ben = $this->ben();
+        self::assertSame([], $this->stored([$stored], $ben), 'Nobody else learns of it.');
+        self::assertSame(400, $this->api('POST', 'media/received', ['uploads' => ['../accounts']])['status']);
+        self::assertSame(400, $this->put('Laden.jpg', self::photo(800, 1200), true, '../../x')['status']);
+    }
+
+    /** The host may end a request once its file is stored, before anything says so. */
+    public function testAnUploadWhoseRequestDiedCountsAsStoredOnlyWhenTheFileIsThere(): void
+    {
+        $this->restartServer(['LEPORELLO_TEST_TRACE' => '1']);
+        self::assertSame(201, $this->put('Probe.jpg', self::photo(600, 400), false, self::key(1))['status']);
+        $trace = (string) strrchr(str_replace('crash point 1 ', "\0", $this->serverLog()), "\0");
+        preg_match_all('/crash point (\d+) (\S+)/', $trace, $points);
+        $names = array_combine(array_map(intval(...), $points[1]), $points[2]);
+        $applied = array_search('applied', $names, true);
+        $live = array_filter($names, static fn (string $name, int $number): bool => $name === 'linked' && $number < $applied, ARRAY_FILTER_USE_BOTH);
+        // Its bytes are in their folder, its Change set went live, and that is applied.
+        $crashes = [[array_search('stored', $names, true), false], [array_key_last($live), true], [$applied, true]];
+
+        foreach ($crashes as $i => [$point, $isStored]) {
+            self::assertIsInt($point);
+            $this->restartServer(['LEPORELLO_TEST_CRASH_AT' => (string) $point]);
+            $socket = stream_socket_client("tcp://$this->address");
+            self::assertIsResource($socket);
+            fwrite($socket, $this->raw(self::key(10 + $i), self::photo(700 + 100 * $i, 500)));
+            self::assertSame('', (string) stream_get_contents($socket), 'It died before it could answer.');
+            $this->restartServer([]);
+
+            self::assertSame($isStored ? [self::key(10 + $i)] : [], $this->stored([self::key(10 + $i)]), $names[$point]);
+        }
+    }
+
+    public function testWhoAsksWhileTheServerIsStillAtAFileWaitsForTheEnd(): void
+    {
+        $this->restartServer(['LEPORELLO_TEST_PAUSE_AT' => 'stored:2', 'PHP_CLI_SERVER_WORKERS' => '4']);
+        $sockets = [];
+        // The second waits for its turn while the first is resized.
+        foreach ([self::key(1), self::key(2)] as $i => $key) {
+            $socket = stream_socket_client("tcp://$this->address");
+            self::assertIsResource($socket);
+            fwrite($socket, $this->raw($key, self::photo(300 + 100 * $i, 200)));
+            $sockets[] = $socket;
+            for ($until = microtime(true) + 5; !is_file("$this->site/storage/state/uploads/$key") && microtime(true) < $until; clearstatcache()) {
+                usleep(10_000);
+            }
+        }
+
+        self::assertSame([self::key(1), self::key(2)], $this->stored([self::key(1), self::key(2)]));
+    }
+
+    private static function key(int $number): string
+    {
+        return sprintf('01JFQZ%020d', $number);
+    }
+
+    /**
+     * @param list<string> $keys
+     * @param ?array{cookie: string, csrf: string} $as
+     * @return mixed which of them the server says it stored, to Anna or to $as
+     */
+    private function stored(array $keys, ?array $as = null): mixed
+    {
+        $session = $as ?? $this->anna;
+        $answer = $this->request('POST', '/panel/api/media/received', ['Cookie' => $session['cookie'], 'X-Leporello-Csrf' => $session['csrf'], 'Content-Type' => 'application/json'], (string) json_encode(['uploads' => $keys]));
+        self::assertSame(200, $answer['status'], $answer['body']);
+
+        return self::body($answer)['stored'];
+    }
+
+    /** An upload as it goes over the wire, for a test that doesn't wait for its answer. */
+    private function raw(string $key, string $bytes): string
+    {
+        $port = substr($this->address, strrpos($this->address, ':') + 1);
+
+        return "PUT /panel/api/media HTTP/1.0\r\nHost: " . self::HOST . ":$port\r\nCookie: {$this->anna['cookie']}\r\nX-Leporello-Csrf: {$this->anna['csrf']}\r\n"
+            . "Content-Type: application/octet-stream\r\nX-Leporello-File-Name: foto.jpg\r\nX-Leporello-Upload: $key\r\nContent-Length: " . strlen($bytes) . "\r\n\r\n$bytes";
+    }
+
     /** Sends a file that others follow. The answer is its ID. */
     private function send(string $name, string $bytes): string
     {
@@ -183,9 +273,9 @@ final class UploadTogetherTest extends TestCase
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */
-    private function put(string $name, string $bytes, bool $more = false): array
+    private function put(string $name, string $bytes, bool $more = false, string $key = ''): array
     {
-        return $this->request('PUT', '/panel/api/media', ($more ? ['X-Leporello-More' => '1'] : []) + ['Cookie' => $this->anna['cookie'], 'X-Leporello-Csrf' => $this->anna['csrf'], 'Content-Type' => 'application/octet-stream', 'X-Leporello-File-Name' => rawurlencode($name)], $bytes);
+        return $this->request('PUT', '/panel/api/media', ($more ? ['X-Leporello-More' => '1'] : []) + ($key === '' ? [] : ['X-Leporello-Upload' => $key]) + ['Cookie' => $this->anna['cookie'], 'X-Leporello-Csrf' => $this->anna['csrf'], 'Content-Type' => 'application/octet-stream', 'X-Leporello-File-Name' => rawurlencode($name)], $bytes);
     }
 
     /**

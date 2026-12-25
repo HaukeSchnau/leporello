@@ -97,7 +97,7 @@ const holdBack = async (page: Page) => {
     if (name === undefined) return route.fallback()
     await gate(decodeURIComponent(name)).promise
     // One that was cancelled meanwhile has no request to go on with.
-    await route.continue().catch(() => undefined)
+    await route.fallback().catch(() => undefined)
   })
   return { arrive: (name: string) => gate(name).resolve() }
 }
@@ -473,6 +473,97 @@ const fill = async (site: Site, count: number) => {
     await site.write(`media/${id}/media.json`, JSON.stringify({ format: 2, id, file, fields: { title: `Foto ${i}`, alt: null, caption: null, credit: null } }))
   }
 }
+
+/** How the upload of each file ends: the server takes it as ever, says that the session is over, or the line breaks before or after the server has the file. */
+type End = "taken" | "sessionOver" | "neverArrives" | "answerLost"
+const ending = (page: Page, ends: Readonly<Record<string, End>>) =>
+  page.route("**/panel/api/media", async (route) => {
+    const end = ends[decodeURIComponent(route.request().headers()["x-leporello-file-name"] ?? "")]
+    if (end === "sessionOver") return route.fulfill({ status: 401, json: { error: "Bitte melde dich an." } })
+    if (end === "neverArrives") return route.abort("connectionreset")
+    if (end !== "answerLost") return route.fallback()
+    await route.fetch()
+    return route.abort("connectionreset")
+  })
+
+test.describe("when the session ends in the middle of an upload", () => {
+  // The first photo is stored, and its answer still on its way, when the second hears that the session is over.
+  test.use({ pauseAt: "stored:3" })
+
+  const MISSING = (names: string) => `noch nicht hochgeladen: ${names}.`
+  const EINS_WAITS = "1 Datei ist in der Mediathek, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“."
+  const cases: ReadonlyArray<{ readonly name: string; readonly eins: End; readonly says: ReadonlyArray<string>; readonly not: ReadonlyArray<string> }> = [
+    { name: "a photo the server was still storing is in the library", eins: "taken", says: [MISSING("„Zwei.jpg“, „Drei.jpg“"), EINS_WAITS], not: [] },
+    { name: "a photo whose answer got lost is in the library", eins: "answerLost", says: [MISSING("„Zwei.jpg“, „Drei.jpg“"), EINS_WAITS], not: [] },
+    { name: "a photo that never arrived is not", eins: "neverArrives", says: [MISSING("„Eins.jpg“, „Zwei.jpg“, „Drei.jpg“")], not: ["Mediathek, aber"] },
+  ]
+  for (const { name, eins, says, not } of cases) {
+    test(`the next login knows that ${name}`, async ({ page, site }) => {
+      const photos = (await four(site)).slice(0, 3)
+      await logIn(page, site)
+      await withGallery(page, site)
+      await ending(page, { "Eins.jpg": eins, "Zwei.jpg": "sessionOver" })
+      const { arrive } = await holdBack(page)
+      await open(page, "Brotbackkurs")
+      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Mehrere hinzufügen").setInputFiles(photos)
+      await open(page, "Kontakt")
+      await expect(formular(page).getByRole("heading", { name: "Kontakt" })).toBeVisible()
+      arrive("Eins.jpg")
+      arrive("Zwei.jpg")
+      await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
+      await page.context().clearCookies()
+
+      await logIn(page, site)
+
+      const left = page.getByRole("status").filter({ hasText: "Als deine Sitzung endete" })
+      for (const sentence of says) await expect(left).toContainText(sentence)
+      for (const sentence of not) await expect(left).not.toContainText(sentence)
+      expect(await titles(site)).toEqual(eins === "neverArrives" ? [] : ["Eins"])
+    })
+  }
+
+  test("the panel says nothing of the files before the server has answered, and asks until it has", async ({ page, site }) => {
+    const photos = (await four(site)).slice(0, 2)
+    await logIn(page, site)
+    await open(page, "Mediathek")
+    await expect(files(page)).toHaveCount(2)
+    await ending(page, { "Zwei.jpg": "sessionOver" })
+    await library(page).getByLabel("Dateien hochladen").setInputFiles(photos)
+    await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
+    await page.context().clearCookies()
+    let isBroken = true
+    const asked = page.waitForRequest("**/panel/api/media/received")
+    await page.route("**/panel/api/media/received", (route) => (isBroken ? route.abort("connectionreset") : route.continue()))
+
+    await logIn(page, site)
+    await asked
+    await open(page, "Mediathek")
+    const left = page.getByText(/noch nicht hochgeladen/)
+    await expect(files(page)).toHaveCount(3)
+    await expect(left).toHaveCount(0)
+
+    // Asked again, also by a tab that was reloaded meanwhile.
+    await page.reload()
+    await expect(files(page)).toHaveCount(3)
+    await expect(left).toHaveCount(0)
+    isBroken = false
+    await expect(left).toHaveText("Als deine Sitzung endete, war 1 Datei noch nicht hochgeladen: „Zwei.jpg“.")
+  })
+
+  test("a new version that was not taken over says so, whether the server has it or not", async ({ page, site }) => {
+    await logIn(page, site)
+    await page.goto(`${site.url}/panel/#/medien/${FIXTURE_MEDIA[0]}`)
+    const photo = await site.photo("Neu.jpg", 1200, 800)
+    await page.route("**/panel/api/media/*/file", (route) => route.fulfill({ status: 401, json: { error: "Bitte melde dich an." } }))
+    await page.getByLabel(/ersetzen|Neue Fassung/i).setInputFiles(photo)
+    await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
+    await page.context().clearCookies()
+
+    await logIn(page, site)
+
+    await expect(page.getByText("Die neue Fassung aus „Neu.jpg“ ist nicht übernommen. Lade sie bei der Datei bitte noch einmal hoch.")).toBeVisible()
+  })
+})
 
 test("files dropped on the library go up, and a picture dragged out of it does not", async ({ page, site }) => {
   await logIn(page, site)

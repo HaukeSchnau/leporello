@@ -29,6 +29,7 @@ use Leporello\Media\Import;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\PdfText;
+use Leporello\Media\Receipts;
 use Leporello\Media\Refused;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
@@ -128,7 +129,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
         }
         // A media file is edited through the same routes as a Page, under media/ and by its ID.
-        $media = $parts[0] === 'media' && $route !== 'media/publish' ? $parts[1] ?? null : null;
+        $media = $parts[0] === 'media' && !in_array($route, ['media/publish', 'media/received'], true) ? $parts[1] ?? null : null;
         if ($media !== null && !Ids::isMedia($media)) {
             return self::json(400, ['error' => 'Das ist keine Datei-ID.']);
         }
@@ -248,6 +249,7 @@ final readonly class PanelApi
             // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
             ['PUT', 'media'] => $write(fn (Account $account): array => $this->upload($request, $account)),
             ['POST', 'media/publish'] => $write(fn (Account $account): array => $this->publishArriving($account)),
+            ['POST', 'media/received'] => $write(fn (Account $account): array => $this->receivedFiles($request, $account)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
             ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $media)),
             ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($request, $account, (string) $page)),
@@ -1251,12 +1253,48 @@ final readonly class PanelApi
      * name without the extension, so the person recognises it in the library. For a file the library
      * has already, the answer is that one, with `known`. `X-Leporello-More` says that others belong to the
      * same upload: the file goes live with them through publishArriving(), and the answer says that it `waits`.
+     * `X-Leporello-Upload` names the upload, so that receivedFiles() can say what became of it.
      *
      * @return array{int, string, array<string, string>}
      */
     private function upload(Request $request, Account $account): array
     {
-        return $this->received($request, fn (string $path, string $name): array => $this->imported(...(new Import($this->site, self::author($account)))->file($path, $name, $request->header('X-Leporello-More') !== '')));
+        $key = $request->header('X-Leporello-Upload');
+        if ($key !== '' && !Receipts::isKey($key)) {
+            return self::json(400, ['error' => 'X-Leporello-Upload ist eine ULID.']);
+        }
+
+        $answer = fn (?\Closure $note = null): array => $this->received(
+            $request,
+            fn (string $path, string $name): array => $this->imported(...(new Import($this->site, self::author($account)))->file($path, $name, $request->header('X-Leporello-More') !== '', $note)),
+        );
+
+        return $key === '' ? $answer() : (new Receipts($this->site, self::author($account)))->during($key, $answer);
+    }
+
+    /**
+     * Which of the uploads `{uploads: [<ULID>]}` the server stored, for a panel that never got their answers. One
+     * the server is still at is waited for.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function receivedFiles(Request $request, Account $account): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $keys = $input->uploads ?? null;
+        if (!is_array($keys) || array_filter($keys, Receipts::isKey(...)) !== $keys) {
+            return self::json(400, ['error' => 'uploads ist eine Liste von ULIDs.']);
+        }
+        $receipts = new Receipts($this->site, self::author($account));
+        // Under the Site lock, which first finishes what a request that died had put online.
+        $holds = fn (string $id): bool => Publish::of($this->site, $this->site->schema())->hold(
+            fn (): bool => Library::of($this->site)->holds($id) || in_array($id, array_column($this->editingSets()->arriving(self::author($account))->changes ?? [], 'page'), true),
+        );
+
+        return self::json(200, ['stored' => array_values(array_filter($keys, static fn (mixed $key): bool => is_string($key) && $receipts->has($key, $holds)))]);
     }
 
     /**
