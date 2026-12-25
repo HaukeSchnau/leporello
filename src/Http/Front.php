@@ -175,7 +175,7 @@ final class Front
         }
 
         if ($cache !== null && self::isAnonymousGet($query)) {
-            // Under the lock, so a Publish cannot re-render this Page between our read and our store.
+            // Under the lock, so a Publish cannot let go of this Page between our read and our store.
             $rendered = Publish::of($site, $site->schema())->onceCaughtUp(static function () use ($cache, $renderer, $path): ?Rendered {
                 $dates = $renderer->dates();
                 $rendered = $renderer->render($path, $dates);

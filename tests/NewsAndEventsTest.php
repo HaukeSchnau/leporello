@@ -70,9 +70,9 @@ final class NewsAndEventsTest extends TestCase
 
         $this->publishNow([['page' => self::KURS, 'field' => 'start', 'before' => '2027-03-13T10:00', 'after' => '2027-03-27T10:00']]);
 
-        self::assertSame(['RewriteCond %{TIME} <20270320230000'], $this->wakeUpConditions(), 'The Hoffest now ends first.');
         self::assertSame([self::EVENTS[1], self::EVENTS[0], self::EVENTS[2]], $this->listed('/termine/'));
-        self::assertSame('cache/termine/index.html', $this->lastServed(), 'Publish rendered the list again.');
+        self::assertSame('index.php', $this->lastServed(), 'Publish took the list out of the cache.');
+        self::assertSame(['RewriteCond %{TIME} <20270320230000'], $this->wakeUpConditions(), 'The Hoffest now ends first.');
     }
 
     public function testAktuellesListsTheNewestNewsFirstUntilTheLastDayItShows(): void
@@ -99,7 +99,7 @@ final class NewsAndEventsTest extends TestCase
         $this->clockAt('2026-12-31T23:00:00Z');
         self::assertSame(['Neu: Möwenkruste'], $this->listed('/aktuelles/'));
         $page = $this->get('/aktuelles/zwischen-den-jahren/')['body'];
-        self::assertSame('cache/aktuelles/zwischen-den-jahren/index.html', $this->lastServed(), 'The first visit of the year rendered every cached Page that names the year.');
+        self::assertSame('index.php', $this->lastServed(), 'The first visit of the year took every Page that names the year out of the cache.');
         self::assertStringContainsString('<address>© 2027 Backstube Möwe', $page);
     }
 

@@ -128,7 +128,11 @@ final class MigrateHttpTest extends TestCase
         self::assertSame("1\n", $this->read('cache/.seq'), 'The step\'s one cache refresh did not catch up with the log.');
         self::assertSame($wake, $this->read('cache/.wake'));
         self::assertSame($htaccess, $this->read('.htaccess'));
-        self::assertSame($cached, $this->cached());
+        foreach (['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'] as $path) {
+            $this->get($path);
+        }
+        self::assertSame($cached, $this->cached(), 'Every Page renders as it did before the step.');
+        self::assertSame($wake, $this->read('cache/.wake'));
     }
 
     /** @return array<string, string> each cached page's HTML by its path in `cache/` */

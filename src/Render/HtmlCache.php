@@ -22,11 +22,13 @@ use Leporello\TestHooks;
  *
  * - A Page's cache file is deleted before its `page.json` changes, so a crash never leaves a
  *   cached page older than the file it came from.
- * - `cache/.seq` holds the seq the cache was last rendered at. While it is below the log's head,
- *   refresh() re-renders the Pages the newer entries touched, in every language they exist in.
+ * - `cache/.seq` holds the seq the cache is true at. While it is below the log's head, refresh() deletes
+ *   what the newer entries make stale, and the next visit renders it. It never renders itself: a change
+ *   can show on every Page, and a request that rendered them all would run into the host's time limit.
  *   Only Publish runs it, once the head is applied in full, for itself and for every PHP request
- *   that finds the cache behind, so a re-render a crash cut short finishes on the next one. Some
- *   entries clear the rest of the cache too, because other Pages show what they change:
+ *   that finds the cache behind, so one that a crash cut short finishes on the next one.
+ *   An entry touches its Pages in every language. Some clear the whole cache, because any Page may show
+ *   what they change:
  *   - creating, moving or deleting a Page, or replacing it whole, and changing its slug
  *     Translation, change its URL, and any Page may link to it
  *   - adding or removing a Translation can make a Page exist in a language or stop, which changes
@@ -36,9 +38,7 @@ use Leporello\TestHooks;
  *   - a media file's URL changes with its version, and any Page may show it or its Fields
  * - `cache/.lists` maps each cached path to what it shows of other Pages (Listing::shown()): the Templates
  *   whose Pages it lists, and single Pages such as its parent, its children or a link's target. refresh()
- *   re-renders the paths that list a touched Page's Template along with the Page, and leaves the rest.
- *   The paths that show the Page itself are only deleted, and rendered at their next visit: a Page in
- *   a menu's second level is on every Page.
+ *   deletes the paths that show a touched Page or list its Template, and leaves the rest.
  * - `cache/.release` names the release that rendered it. A Deploy brings new templates and a new
  *   layout, so the first PHP request on another release clears the whole cache.
  *
@@ -48,7 +48,7 @@ use Leporello\TestHooks;
  * that has passed stays the wake-up until `due` applies its set, so a writer other than `due`
  * never moves the wake-up past it. `.htaccess` serves the
  * cache only until then, and `cache/.wake` holds it for PHP. `cache/.boundaries` maps each cached
- * path to its next boundary; it lives and dies with the cache, so re-rendering rebuilds it.
+ * path to its next boundary; it lives and dies with the cache, and storing a Page adds its own.
  * `.htaccess` writes the wake-up on Apache's wall clock, in the zone `cache/.zone` holds: what PHP
  * last learned from Apache (see ApacheZone). Clearing the cache keeps it, and without it the
  * wake-up is written in UTC until the next PHP request through Apache learns the zone again.
@@ -63,7 +63,6 @@ final readonly class HtmlCache
     private string $folder;
     private AtomicFiles $files;
     private ChangeLog $log;
-    private Renderer $renderer;
     private Schedule $schedule;
     private Submissions $submissions;
 
@@ -74,7 +73,6 @@ final readonly class HtmlCache
         self::ensureFolder($tmp);
         $this->files = new AtomicFiles($tmp);
         $this->log = new ChangeLog("$site->content/.changes/log", $this->files);
-        $this->renderer = new Renderer($site);
         $this->schedule = new Schedule("$site->content/.changes/pending", $site->schema()->sourceLanguage());
         $this->submissions = Submissions::of($site);
     }
@@ -127,14 +125,9 @@ final readonly class HtmlCache
             $clearAll = false;
             foreach ($this->log->since($rendered) as [, , $changes]) {
                 foreach ($changes as $change) {
-                    if ($change->field === Page::SORT) {
-                        // An order touches every Page of its folder, too many to render now: their next visits do.
-                        $clearAll = true;
-                        continue;
-                    }
                     $touched[$change->page] = true;
                     $clearAll = $clearAll
-                        || in_array($change->field, ['$path', '$page', UrlTree::SLUG], true)
+                        || in_array($change->field, ['$path', '$page', Page::SORT, UrlTree::SLUG], true)
                         || ($change->translates($source) && ($change->before === null || $change->after === null))
                         || Ids::isMedia($change->page)
                         || !str_contains($pages->pathOf($change->page) ?? '/', '/');
@@ -142,19 +135,14 @@ final readonly class HtmlCache
             }
             if ($clearAll) {
                 $this->clear($this->folder);
-            }
-            // After a clear, nothing cached is left that lists anything.
-            [$lists, $shows] = $clearAll ? [[], []] : $this->showing($pages, array_keys($touched));
-            array_map($this->forgetPath(...), $shows);
-            $rerendered = $this->rerender($pages, array_keys($touched));
-            foreach (array_diff($lists, $rerendered) as $path) {
-                $this->rerenderPath($path);
+            } else {
+                array_map($this->forgetPath(...), $this->showing($pages, array_keys($touched)));
             }
         }
         if ($rendered !== $head) {
             $this->files->replace("$this->folder/.seq", "$head\n");
         }
-        $this->rerenderPassedBoundaries($now);
+        $this->forgetPassedBoundaries($now);
 
         return $this->writeWakeUp($now);
     }
@@ -242,65 +230,40 @@ final readonly class HtmlCache
     }
 
     /**
-     * The cached paths that list a Template one of these Pages has, and those that show one of the Pages.
+     * The cached paths of these Pages, and those that show one of them or list a Template one of them has.
      *
      * @param list<string> $ids Page IDs
-     * @return array{list<string>, list<string>}
+     * @return list<string>
      */
     private function showing(Pages $pages, array $ids): array
     {
-        $templates = [];
-        $paths = [];
+        $tree = UrlTree::of($this->site);
+        $own = [];
+        $seen = [];
         foreach ($ids as $id) {
             $path = $pages->pathOf($id);
             if ($path !== null) {
-                $templates[] = $pages->get($id)->template;
-                array_push($paths, "/$path", '/' . Listing::folder($path) . '/');
+                array_push($own, ...array_values($tree->urls($path)));
+                array_push($seen, $pages->get($id)->template, "/$path", '/' . Listing::folder($path) . '/');
             }
         }
-        $shown = $this->lists();
+        $shown = array_filter($this->lists(), static fn (array $here): bool => array_intersect($here, $seen) !== []);
 
-        return [
-            array_keys(array_filter($shown, static fn (array $here): bool => array_intersect($here, $templates) !== [])),
-            array_keys(array_filter($shown, static fn (array $here): bool => array_intersect($here, $paths) !== [])),
-        ];
+        return array_values(array_unique([...$own, ...array_keys($shown)]));
     }
 
-    /**
-     * @param list<string> $ids Page IDs
-     * @return list<string> the paths it rendered
-     */
-    private function rerender(Pages $pages, array $ids): array
-    {
-        $rerendered = [];
-        foreach ($ids as $id) {
-            $tree = $pages->pathOf($id);
-            if ($tree === null) {
-                continue;
-            }
-            $this->forget($tree);
-            foreach (UrlTree::of($this->site)->urls($tree) as $url) {
-                $this->rerenderPath($url);
-                $rerendered[] = $url;
-            }
-        }
-
-        return $rerendered;
-    }
-
-    /**
-     * Re-renders the cached Pages whose boundary has come, and forgets boundaries of paths no longer
-     * cached. A path keeps its passed boundary until it is rendered again, so a run cut short leaves
-     * the rest for the next one.
-     */
-    private function rerenderPassedBoundaries(int $now): void
+    /** Lets go of the cached Pages whose boundary has come, and of the boundaries of paths no longer cached. */
+    private function forgetPassedBoundaries(int $now): void
     {
         $boundaries = $this->boundaries();
-        $passed = array_keys(array_filter($boundaries, static fn (int $at): bool => $at <= $now));
-        foreach ($passed as $path) {
-            $this->rerenderPath($path);
+        $kept = [];
+        foreach ($boundaries as $path => $at) {
+            if ($at <= $now) {
+                $this->forgetPath($path);
+            } elseif (is_file("$this->folder{$path}index.html")) {
+                $kept[$path] = $at;
+            }
         }
-        $kept = array_filter($this->boundaries(), fn (int $at, string $path): bool => $at > $now && is_file("$this->folder{$path}index.html"), ARRAY_FILTER_USE_BOTH);
         if ($kept !== $boundaries) {
             $this->writeBoundaries($kept);
         }
@@ -311,23 +274,6 @@ final readonly class HtmlCache
         $file = "$this->folder{$path}index.html";
         if (is_file($file) && !unlink($file)) {
             throw new \RuntimeException("Could not delete the cached $file.");
-        }
-    }
-
-    private function rerenderPath(string $path): void
-    {
-        $this->forgetPath($path);
-        $dates = $this->renderer->dates();
-        try {
-            $rendered = $this->renderer->render($path, $dates);
-        } catch (\Throwable $e) {
-            // The Change set is live either way. A Page that fails stays uncached, and its next visit renders it again.
-            error_log("Leporello: re-rendering $path failed: $e");
-
-            return;
-        }
-        if ($rendered !== null && !$rendered->hasForm) {
-            $this->storeHtml($path, $rendered, $dates->nextBoundary());
         }
     }
 
@@ -471,7 +417,7 @@ final readonly class HtmlCache
     }
 
     /**
-     * Deletes everything inside $folder but three of the cache's own files: `.seq`, so a re-render a
+     * Deletes everything inside $folder but three of the cache's own files: `.seq`, so a refresh a
      * crash cuts short after a clear starts again from the same seq; `.release`, which says what a
      * clear after a Deploy is for; and `.zone`, which comes from Apache, not from Content.
      */

@@ -28,8 +28,8 @@ use Leporello\TestHooks;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
- * scheduler and the wake-up all go through this one function. On a webspace it also re-renders
- * the Pages it touched into the HTML cache.
+ * scheduler and the wake-up all go through this one function. On a webspace it also lets go of
+ * the cached Pages that show what it touched.
  *
  * It is a journal: the exclusive create of the seq file makes a Change set live, and deleting its
  * pending file marks it finished. A Publish that dies in between leaves the head half-applied,
@@ -81,7 +81,7 @@ final readonly class Publish
     }
 
     /**
-     * The Publish of the Site's live Content, which re-renders the Pages it touches when the Site has
+     * The Publish of the Site's live Content, which lets go of the cached Pages it touches when the Site has
      * an HTML cache, and rebuilds the search index.
      */
     public static function of(SiteFiles $site, Site $schema): self
