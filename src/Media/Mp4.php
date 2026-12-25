@@ -292,7 +292,7 @@ final class Mp4
                 $run += 12;
             }
             $samples = min(self::number($perChunk, $run + 4), $count - $sample);
-            $length = $size > 0 ? $size * $samples : array_sum(unpack('N*', substr($sizes, 12 + 4 * $sample, 4 * $samples)) ?: []);
+            $length = $size > 0 ? $size * $samples : self::sum($sizes, 12 + 4 * $sample, $samples);
             $sample += $samples;
             if ($at < 0 || $at + $length > $this->size) {
                 throw $this->damaged();
@@ -303,6 +303,17 @@ final class Mp4
         }
 
         return $sample === $count && ($size > 0 || strlen($sizes) >= 12 + 4 * $count) && ($count > 0 || strlen($offsets) <= 8);
+    }
+
+    /** The sum of $count numbers in $table from $at on, a few at a time: PHP takes 16 bytes for each it unpacks, and a chunk may hold millions. */
+    private static function sum(string $table, int $at, int $count): int
+    {
+        $sum = 0;
+        for ($end = $at + 4 * $count; $at < $end; $at += 1 << 16) {
+            $sum += (int) array_sum(unpack('N*', substr($table, $at, min(1 << 16, $end - $at))) ?: []);
+        }
+
+        return $sum;
     }
 
     /** Whether the bytes $at to $end lie in one `mdat`, where samples are. */

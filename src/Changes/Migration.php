@@ -115,7 +115,7 @@ final readonly class Migration
         $aside = "$changes/" . self::SET_ASIDE;
         foreach ($this->pending($changes) as $file => $set) {
             $rewritten = $this->rewritten($set, $live);
-            if ($this->isDown() && count($rewritten->changes ?? []) < count($set->changes)) {
+            if ($this->isDown() && (count($rewritten->changes ?? []) < count($set->changes) || $this->dropsKeys($set))) {
                 // Whole, since a set goes live as one unit or not at all.
                 if ((!is_dir($aside) && !mkdir($aside) && !is_dir($aside)) || !rename($file, "$aside/" . basename($file))) {
                     throw new \RuntimeException("Could not move $file to $aside.");
@@ -235,6 +235,20 @@ final readonly class Migration
         $path = $this->call($this->path, $field, $field, $page, $id);
 
         return $path === null || is_string($path) ? $path : throw new ContentError("The migration $this->name turned the path $field into something that is not a path.");
+    }
+
+    /** Whether a Page that $set creates or deletes has a key of its own, such as its place in the order, that the new format has none for. */
+    private function dropsKeys(ChangeSet $set): bool
+    {
+        foreach ($set->changes as $change) {
+            foreach ($change->field === '$page' ? [$change->before, $change->after] : [] as $page) {
+                if ($page instanceof \stdClass && array_diff_key(get_object_vars($page), get_object_vars($this->migrated($page))) !== []) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private function migratedOrNull(mixed $page): mixed

@@ -257,6 +257,27 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(titel(page)).toHaveValue("Brotbackkurs im Winter")
     })
+
+    test("what was offered stays an offer when the Page has no draft again, after a Publish or another tab's undo", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      await saveElsewhere(page, "Brotbackkurs im Winter")
+      await titel(page).fill("Brotbackkurs am Hafen")
+      await expect(offer(page)).toContainText("Brotbackkurs am Hafen")
+
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(status(page)).toContainText("Veröffentlicht")
+      await page.reload()
+      await expect(offer(page)).toContainText("Brotbackkurs am Hafen")
+      await expect(titel(page)).toHaveValue("Brotbackkurs im Winter")
+      // As long as an autosave takes to start.
+      await page.waitForTimeout(1500)
+      expect(await draftTitle(page)).toBeUndefined()
+
+      await offer(page).getByRole("button", { name: "Meine Fassung verwerfen" }).click()
+      await expect(offer(page)).toHaveCount(0)
+      expect(await kept(page)).toEqual([])
+    })
   })
 }
 

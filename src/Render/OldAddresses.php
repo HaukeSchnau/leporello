@@ -20,7 +20,7 @@ final readonly class OldAddresses
     /** What Leporello answers itself, before it looks for a Page: these prefixes and the sitemap. */
     private const string TAKEN = '~\A/(?:(?:_leporello|\.well-known|assets|mcp|panel)/|sitemap\.xml/\z)~';
 
-    private const string TARGET = '~\A(?:pg_[0-9A-HJKMNP-TV-Z]{26}(?:\?[^\s#]+)?(?:#[^\s#]+)?|md_[0-9A-HJKMNP-TV-Z]{26}|/(?!/)[^\s\\\\]*|https?://[^\s/\\\\]+[^\s\\\\]*)\z~';
+    private const string TARGET = '~\A(?!.*[\x00-\x1f\x7f])(?:pg_[0-9A-HJKMNP-TV-Z]{26}(?:\?[^\s#]+)?(?:#[^\s#]+)?|md_[0-9A-HJKMNP-TV-Z]{26}|/(?!/)[^\s\\\\]*|https?://[^\s/\\\\]+[^\s\\\\]*)\z~';
 
     /** @param array<string, list<OldAddress>> $byPath in the order of the file */
     private function __construct(private array $byPath) {}

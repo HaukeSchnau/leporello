@@ -113,6 +113,25 @@ final class RollbackTest extends TestCase
         self::assertSame(['draft', 1], [self::decode($this->read('content/backstube/page.json'))['status'], $this->sort('kontakt')]);
     }
 
+    public function testAScheduledSetThatCreatesOrDeletesASortedPageWaitsOutARollback(): void
+    {
+        $this->publish(1, [[self::KONTAKT, '$sort', null, 3]]);
+        $kontakt = json_decode($this->read('content/kontakt/page.json'));
+        $new = json_decode((string) json_encode(['id' => 'pg_01JFQ9NEV00000000000000000', 'sort' => 5] + (array) $kontakt));
+        $this->schedule(2, [[self::KONTAKT, '$page', $kontakt, null], [self::KONTAKT, '$path', 'kontakt', null]], '2028-02-01T00:00:00Z');
+        $this->schedule(3, [['pg_01JFQ9NEV00000000000000000', '$page', null, $new], ['pg_01JFQ9NEV00000000000000000', '$path', null, 'neu']], '2028-02-01T00:00:00Z');
+        $before = $this->pending();
+
+        self::assertCount(2, self::list($this->migrate(1)['setAside']));
+        self::assertSame([], $this->migrate()['setAside']);
+
+        self::assertEquals($before, $this->pending());
+        $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2028-02-01T00:00:00Z']);
+        self::assertSame([], $this->pending(), 'Nobody edited the Pages, so nothing conflicts.');
+        self::assertFileDoesNotExist("$this->site/content/kontakt/page.json");
+        self::assertSame(5, $this->sort('neu'));
+    }
+
     public function testAPageMovedToAnotherFolderMeanwhileHasNoPlaceThere(): void
     {
         $this->publish(1, [[self::KURS, '$sort', null, 2], [self::KONTAKT, '$sort', null, 1]]);

@@ -82,6 +82,8 @@ export interface Copy extends Draft.Unsaved {
   readonly key: string
   readonly changeSet: string | null
   readonly rev: number
+  /** Whether the person was asked about it already. Then only they put it back, also when the server is at that set again. */
+  readonly offered: boolean
 }
 
 export type Open =
@@ -516,7 +518,7 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
 const MOVED_AGAIN = "Online hat sich inzwischen noch einmal etwas geändert. Schau dir die neue Fassung an und entscheide noch einmal."
 
 const Values = Schema.Record(Schema.String, Schema.Unknown)
-const isUnsaved = Schema.is(Schema.Struct({ before: Values, saved: Schema.optionalKey(Values), values: Values, changeSet: Schema.optionalKey(Schema.NullOr(Schema.String)), rev: Schema.optionalKey(Schema.Number) }))
+const isUnsaved = Schema.is(Schema.Struct({ before: Values, saved: Schema.optionalKey(Values), values: Values, changeSet: Schema.optionalKey(Schema.NullOr(Schema.String)), rev: Schema.optionalKey(Schema.Number), offered: Schema.optionalKey(Schema.Boolean) }))
 // A panel from before an update kept the values alone, or did not say on which set they were made.
 const isValues = Schema.is(Values)
 
@@ -587,7 +589,7 @@ export const make = (options: {
     try {
       const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
       const unsaved = isUnsaved(value) ? value : isValues(value) ? { before: {}, values: value } : undefined
-      return unsaved === undefined ? [] : [{ saved: {}, changeSet: null, rev: 0, ...unsaved, key }]
+      return unsaved === undefined ? [] : [{ saved: {}, changeSet: null, rev: 0, offered: false, ...unsaved, key }]
     } catch {
       return []
     }
@@ -611,6 +613,13 @@ export const make = (options: {
       else localStorage.setItem(ownKey(open.page), JSON.stringify({ ...unsaved, ...Draft.seen(open.draft) }))
     } catch {
       // Without storage, an expired session still loses what it could not save.
+    }
+  }
+  const markOffered = ({ key, ...copy }: Copy) => {
+    try {
+      localStorage.setItem(key, JSON.stringify({ ...copy, offered: true }))
+    } catch {
+      // It stays as it was stored.
     }
   }
   const dropCopy = (key: string) => {
@@ -661,11 +670,12 @@ export const make = (options: {
 
   /**
    * Shows the record as loaded. Unsaved edits made on the set the server holds come back. Those made on
-   * another state of it, because another tab saved since, are offered instead: they would overwrite that.
+   * another state of it, because another tab saved since, are offered instead: they would overwrite that. Once
+   * offered, they stay so: a Page without a draft is at the same state again after each Publish.
    */
   const opened = (loaded: Omit<Editing, "draft" | "offered">, live: Draft, notice: string | null) => {
     const copies = copiesOf(loaded.page)
-    const own = copies.findLast((copy) => copy.changeSet === live.changeSet && copy.rev === live.rev)
+    const own = copies.findLast((copy) => !copy.offered && copy.changeSet === live.changeSet && copy.rev === live.rev)
     const draft = own === undefined ? live : Draft.restored(live, own)
     const restored = draft !== live
     const offered = copies.filter((copy) => copy !== own && Draft.differences(draft, Draft.restored(draft, copy)).length > 0)
@@ -673,7 +683,10 @@ export const make = (options: {
     ownKeys.delete(loaded.page)
     registry.set(openAtom, { ...loaded, draft, offered })
     registry.update(leftAtom, (left) => left.filter(({ page }) => page !== loaded.page))
-    for (const copy of copies) if (!offered.includes(copy)) dropCopy(copy.key)
+    for (const copy of copies) {
+      if (!offered.includes(copy)) dropCopy(copy.key)
+      else if (!copy.offered) markOffered(copy)
+    }
     registry.set(reopeningAtom, false)
     // A record that stayed on the screen may show other values now, so its preview renders again.
     registry.update(savesAtom, (saves) => saves + 1)

@@ -293,6 +293,19 @@ final class SoundAndFilmTest extends TestCase
         self::assertGreaterThan(60 << 20, $this->version(self::string(self::decode($stdout)['media']))['size']);
     }
 
+    public function testAFilmOfMillionsOfSamplesStaysInMemory(): void
+    {
+        $head = self::box('ftyp', 'isom', "\0\0\2\0", 'isommp41');
+        $sizes = str_repeat("\0", 4 * 4_000_000);
+        $table = self::box('stbl', self::box('stsd', pack('N*', 0, 1), self::box('avc1', str_repeat("\0", 78))), self::box('stsc', pack('N*', 0, 1, 1, 4_000_000, 1)), self::box('stsz', pack('N*', 0, 0, 4_000_000), $sizes), self::box('stco', pack('N*', 0, 1, strlen($head) + 8)));
+        $track = self::box('trak', self::box('tkhd', str_repeat("\0", 84)), self::box('mdia', self::box('mdhd', str_repeat("\0", 24)), self::box('hdlr', str_repeat("\0", 8), 'vide', str_repeat("\0", 13)), self::box('minf', $table)));
+        file_put_contents("$this->site.upload/viele.mp4", $head . self::box('mdat', 'x') . self::box('moov', self::box('mvhd', str_repeat("\0", 100)), $track));
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['media:import', "$this->site.upload/viele.mp4"], php: ['-d', 'memory_limit=64M']);
+
+        self::assertSame([0, ''], [$exitCode, $stderr], $stdout);
+    }
+
     public function testAReplacementKeepsTheKind(): void
     {
         $sound = $this->imported(self::FIXTURES . '/gespraech.mp3');

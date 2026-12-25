@@ -200,8 +200,10 @@ final readonly class Check
         $renderer = new Renderer($site, $tree);
         foreach ($addresses->all() as $address) {
             ['path' => $path, 'query' => $query, 'to' => $to] = $address;
-            // The Site's own URL in full leads where its path does.
-            $to = str_starts_with($to, "$tree->origin/") ? substr($to, strlen($tree->origin)) : $to;
+            // The Site's own URL in full, on any of its hosts, leads where its path does.
+            if (preg_match('~\Ahttps?://([^/?#]+)(.*)\z~i', $to, $url) === 1 && in_array(strtolower($url[1]), $site->config()->hosts, true)) {
+                $to = str_starts_with($url[2], '/') ? $url[2] : "/$url[2]";
+            }
             $id = substr($to, 0, strcspn($to, '?#'));
             $message = match (true) {
                 $query === [] && ($renderer->has($path) || $renderer->has(rtrim($path, '/'))) => 'never redirects, because a Page has this URL',
