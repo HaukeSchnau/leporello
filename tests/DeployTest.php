@@ -133,18 +133,24 @@ final class DeployTest extends TestCase
         $this->assertNoSecretIn($stdout . $stderr . $this->serverLog() . $this->sftpLog());
     }
 
-    public function testAReleaseWithThousandsOfFilesArrivesWhole(): void
+    public function testAReleaseWithThousandsOfFilesArrivesWholeAndIsDeletedWhole(): void
     {
-        // sftp prints each command it gets, so its input and its output both pass what a pipe holds.
         $folder = "$this->site.repo/site/daten";
         mkdir($folder);
         for ($i = 0; $i < 2000; $i++) {
             file_put_contents(sprintf('%s/%s-%04d.txt', $folder, str_repeat('lang', 20), $i), (string) $i);
         }
 
-        $release = $this->deployRelease();
+        $first = $this->deployRelease();
+        self::assertCount(2000, glob("$this->site/releases/$first/site/daten/*.txt") ?: []);
+        self::removeTree($folder);
+        // Three releases stay. Deleting the first takes a command for each file, and sftp prints each one it
+        // gets, so its input and its output both pass the 64 KB a pipe holds.
+        for ($i = 0; $i < 3; $i++) {
+            $this->deployRelease();
+        }
 
-        self::assertCount(2000, glob("$this->site/releases/$release/site/daten/*.txt") ?: []);
+        self::assertDirectoryDoesNotExist("$this->site/releases/$first");
     }
 
     public function testADeployNeverTouchesContentMediaOrTheChangeLog(): void

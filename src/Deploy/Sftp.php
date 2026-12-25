@@ -79,8 +79,9 @@ final readonly class Sftp
      */
     public function run(array $commands): string
     {
-        // Files, not pipes: sftp echoes each command, and a pipe holds 64 KB. With more than that both ways,
-        // it would wait for us to read while we wait for it to take the next command.
+        // Files, not pipes: sftp prints each command it gets, and a pipe holds 64 KB, or 8 KB for a user with
+        // many of them open. Deleting a release takes a command for each file, so sftp would wait for us to
+        // read while we wait for it to take the next command.
         [$input, $errors] = [tmpfile(), tmpfile()];
         if ($input === false || $errors === false) {
             throw new DeployError('Could not create a temp file for the sftp commands.');
