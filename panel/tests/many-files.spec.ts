@@ -1,7 +1,7 @@
 import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Many files: several chosen at once, in the library and in a list, how far each is, what becomes of a
 // refused, a known and a broken-off one, and a library of a thousand. With LEPORELLO_SHOTS set to a
@@ -27,6 +27,7 @@ const formular = (page: Page) => page.getByRole("region", { name: "Formular" })
 const open = async (page: Page, title: string) => {
   // On a phone the rail hides while something is open; the start screen shows it again.
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
 }
 
