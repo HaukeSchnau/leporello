@@ -71,8 +71,6 @@ const requireAltOnTheKurs = async (page: Page, site: Site) => {
   const schema = "releases/test/site/schema.php"
   const php = await site.read(schema)
   await site.write(schema, php.replace("Image::make('bild', 'Bild')->required(),\n            Link::make('anmeldung'", "Image::make('bild', 'Bild')->required()->requireAlt(),\n            Link::make('anmeldung'"))
-  // PHP's opcache looks at a changed file again only every few seconds.
-  await expect.poll(async () => (await page.request.get(`${site.url}/panel/api/schema`)).text()).toContain('"requireAlt":true')
   // The panel reads the Schema once, as a new release brings it.
   await page.reload()
   await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()

@@ -67,9 +67,6 @@ const shot = async (page: Page, name: string, width: number) => {
   await page.emulateMedia({ colorScheme: null })
 }
 
-// PHP reads the changed Schema at once.
-test.use({ ini: { "opcache.revalidate_freq": "0" } })
-
 for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } })

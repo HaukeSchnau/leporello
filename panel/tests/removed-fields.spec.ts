@@ -48,15 +48,12 @@ const save = (page: Page, record: string, changes: ReadonlyArray<{ readonly page
 
 /** The update: each piece of the Schema gives way to another, and the panel opens again on it. */
 const update = async (page: Page, site: Site, pieces: Readonly<Record<string, string>>) => {
-  const before = await (await page.request.get(`${site.url}/panel/api/schema`)).text()
   let php = await site.read(SCHEMA)
   for (const [piece, instead] of Object.entries(pieces)) {
     expect(php, piece).toContain(piece)
     php = php.replace(piece, instead)
   }
   await site.write(SCHEMA, php)
-  // PHP's opcache looks at a changed file again only every few seconds.
-  await expect.poll(async () => (await page.request.get(`${site.url}/panel/api/schema`)).text()).not.toBe(before)
   await page.reload()
 }
 

@@ -365,7 +365,8 @@ const started = (server: ChildProcess) =>
 // A Site shows photos, which Apache serves from media/ on a webspace; the router does that for PHP's server.
 const serve = async (root: string, env: Record<string, string>, ini: Readonly<Record<string, string>>): Promise<{ server: ChildProcess; port: number }> => {
   const port = await freePort()
-  const settings = Object.entries(ini).flatMap(([name, value]) => ["-d", `${name}=${value}`])
+  // A test changes the Schema where a Deploy brings a new folder, and PHP looks at a changed file again only every 2 seconds.
+  const settings = Object.entries({ "opcache.revalidate_freq": "0", ...ini }).flatMap(([name, value]) => ["-d", `${name}=${value}`])
   const router = join(repo, "tests/fixtures/hosts/webspace-router.php")
   const server = spawn(php, [...settings, "-S", `127.0.0.1:${port}`, "-t", root, router], { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, ...env } })
   if (!(await started(server))) return serve(root, env, ini)

@@ -73,8 +73,6 @@ const withGallery = async (page: Page, site: Site) => {
     schema,
     php.replace("            Link::make('anmeldung'", "            Items::make('galerie', 'Galerie')->fields(Text::make('zeile', 'Zeile'), Image::make('foto', 'Foto')->required()),\n            Link::make('anmeldung'"),
   )
-  // PHP's opcache looks at a changed file again only every few seconds.
-  await expect.poll(async () => (await page.request.get(`${site.url}/panel/api/schema`)).text()).toContain('"galerie"')
   // The panel reads the Schema once, as a new release brings it.
   await page.reload()
 }

@@ -24,9 +24,6 @@ const open = async (page: Page, site: Site) => {
   return page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Zeiten", exact: true })
 }
 
-// The Site reads the changed Schema at once.
-test.use({ ini: { "opcache.revalidate_freq": "0" } })
-
 const canvas = (page: Page) => page.frameLocator('iframe[title="Vorschau der Seite"]')
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 
