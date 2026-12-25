@@ -111,9 +111,9 @@ for (const width of [1440, 390]) {
     })
 
     test("an order made on an old list changes nothing and shows the list as it is now", async ({ page, site }) => {
+      const lists: Array<string> = []
+      page.on("request", (request) => request.url().endsWith("/panel/api/pages") && lists.push(request.method()))
       await logIn(page, site)
-      // The panel asks for the Pages twice while it opens, and the second answer would hold the new one.
-      await page.waitForLoadState("networkidle")
       await mkdir(join(site.root, "content/anfahrt"))
       await site.write("content/anfahrt/page.json", JSON.stringify({ format: 2, id: "pg_01JFQ9ANFAHRT0000000000000", template: "seite", status: "listed", fields: { title: "Anfahrt" } }))
 
@@ -127,6 +127,7 @@ for (const width of [1440, 390]) {
 
       await expect(moved(page)).toContainText("Inzwischen gibt es hier andere Seiten.")
       await expect(titles(page)).toHaveText([...START.slice(0, 2), "Anfahrt", ...START.slice(2)])
+      expect(lists, "One list while the panel opens, and one after the refused order.").toEqual(["GET", "GET"])
       expect(JSON.parse(await site.read("content/kontakt/page.json"))).toMatchObject({ id: KONTAKT })
       expect(await site.read("content/kontakt/page.json")).not.toContain("sort")
     })

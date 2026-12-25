@@ -1,5 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useMemo, useState } from "react"
+import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import { Api } from "./Api.ts"
@@ -114,13 +114,15 @@ function Shell(props: {
 
   useEffect(() => controller.start(), [controller])
 
+  const isFresh = useRef(true)
   useEffect(() => {
     if (page === null) controller.close()
     else void controller.open(page)
     registry.set(Schedule.planningAtom, false)
     // The list shows each draft's age. Refreshing it on the way between Pages, never while one is
-    // edited, keeps a drag in the Formular from being re-rendered away.
-    void Panel.refreshPages(registry)
+    // edited, keeps a drag in the Formular from being re-rendered away. The login brought it just now.
+    if (!isFresh.current) void Panel.refreshPages(registry)
+    isFresh.current = false
   }, [registry, controller, page])
 
   useEffect(() => {
