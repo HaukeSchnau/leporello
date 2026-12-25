@@ -6,7 +6,7 @@ Leporello is a flat-file PHP CMS for small-business websites. It replaces Kirby 
 
 Hauke builds and runs websites for small businesses on Kirby. Kirby works, but it does not do the things his clients and his agents now need:
 
-- **Drift.** Blueprints, templates and Content drift apart. The IGS site needed a 193-line checker to catch it.
+- **Drift.** Blueprints, templates and Content drift apart. A school's site needed a 193-line checker to catch it.
 - **Editing.** Clients find a form-only panel abstract. They want to change a page where they see it, compose pages from the Site's own Sections, and not break the design.
 - **AI.** Clients already use Claude or ChatGPT. Today their Assistant cannot touch the Site, and Hauke does not want to pay for or own an LLM contract.
 - **Time.** Christmas opening hours, events that expire and English pages that fall behind German ones all need a person to remember them.
@@ -232,7 +232,7 @@ Many cheap tiers cannot point the docroot into a subfolder, so `content/` sits n
 
 - **Written with fluent builders** (direction A of the schema prototype). The JSON dump is the contract between the Schema, the panel and MCP, so how a Site writes its Schema can change later without touching either.
 - **The build writes typed PHP template classes** from the dump. In the prototype, PHPStan caught 3 of 3 planted template mistakes with A, 2 with attributes and 0 with arrays.
-- **A page body is a stack of Sections** from the Kit. "Block" is not a concept. A text Section's rich text flows like a document and holds Embeds. The IGS site needs 226 Sections instead of 1,127 blocks.
+- **A page body is a stack of Sections** from the Kit. "Block" is not a concept. A text Section's rich text flows like a document and holds Embeds. A school's site needs 226 Sections instead of 1,127 blocks.
 - **New Section types come on request.** Agents write them as PRs that Hauke reviews. There is no generic page builder.
 - **Embeds** are rich-text nodes declared in the Schema: images, notices, buttons and downloads. They have Fields but no Variant or Tone.
 - **Core Field types:** text (with `maxLength`, `multiline`), richtext (allowed `nodes`, `marks`, `headingLevels`, `maxLength`), image, file (`types`), link, date (`withTime`), time, number (`decimals`, `unit`), select (`multiple`), colour (`options`, `free`), toggle, tel, email, list (items with their own Fields) and sections (with `allow`). These are the types the prototype dump uses, and file and colour.
@@ -669,7 +669,7 @@ From fu-305d6f34:
 From fu-bfcbad29 (direction C, Schema tokens):
 
 - **`leporello build`** writes the Schema dump, the typed classes and the tokens stylesheet, and bundles the CSS with hashed file names. CSS is built in CI, never on the host.
-- **Plain CSS** in the IGS style: one file next to each Section template, scoped to that Section. Selectors start with the Section type's class. Variants are styled through `[data-variant="…"]` and Tones through `[data-tone="…"]`, which set the six colour roles as custom properties.
+- **Plain CSS:** one file next to each Section template, scoped to that Section. Selectors start with the Section type's class. Variants are styled through `[data-variant="…"]` and Tones through `[data-tone="…"]`, which set the six colour roles as custom properties.
 - **The build fails on:**
   - any Tone colour pair below WCAG AA, with a suggested fix
   - a Variant without styles, or styles for a Variant the Schema does not declare
@@ -1097,7 +1097,7 @@ The phase 3 and 4 proofs add a human session on a real shared host and on a phon
 - **Real-time collaboration.** Field-level Change sets keep it possible later.
 - **An Effect UI panel.** Revisit once Effect UI loses its experimental tag. Lexical stays possible: its converter was lossless.
 - **The Fleet control plane** (plan phase 8): versions, uptime, the wake-up ping and incremental log sync. Until then, CI and the CLI do backups and updates.
-- **After v1, from the plan:** checks before publish, a time travel UI ("restore this version"), privacy statement sync, and the IGS port as a stress test.
+- **After v1, from the plan:** checks before publish, a time travel UI ("restore this version"), and privacy statement sync.
 - **A docs site, onboarding for other freelancers, and a business model.**
 - **Sound and film:** transcoding, MOV, poster images made from a film, chunked or resumable uploads.
 - **Images:** AVIF, SVG uploads, full-size originals, focal points, remote images, and resizing on visitor requests.
