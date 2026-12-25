@@ -33,7 +33,7 @@ import { Seite } from "./Seite.tsx"
 import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
 import { labelAt, LanguageSwitch, OpenPages } from "./Uebersetzung.tsx"
-import { UploadSign } from "./UploadList.tsx"
+import { UploadsLeft, UploadSign, useComing } from "./UploadList.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
@@ -219,6 +219,7 @@ function Shell(props: {
         </nav>
         <main className="mat">
           <Discarded account={props.session.account.id} discarded={props.discarded} />
+          <UploadsLeft uploads={controller.uploads} />
           <GeplantNotice quiet={scheduled} />
           <Notice controller={controller} />
           {accounts && <Accounts session={props.session} />}
@@ -331,7 +332,8 @@ function Status({ controller, title, page }: { readonly controller: Editor.Contr
     if (scheduled) return ["clean", "Kein Entwurf, Änderung geplant"]
     return ["clean", "Alles ist veröffentlicht"]
   })()
-  const saved = SAVING[saving]
+  const coming = useComing(useAtomValue(Editor.recordAtom))
+  const saved = coming !== null && (saving === "saved" || saving === "saving") ? coming : SAVING[saving]
   // Undo before Publish steps back through the draft; after it, "Rückgängig" takes the Publish back.
   const published = count === 0 && outcome?.kind === "published" && revert === null ? outcome : null
 
@@ -341,7 +343,7 @@ function Status({ controller, title, page }: { readonly controller: Editor.Contr
         <i className="dot" aria-hidden="true" />
         <span>{label}</span>
         {published !== null && !media && <SeeOnline page={page} />}
-        {count > 0 && <small>{days !== null && days > 0 ? `${saved} · ${draftAge(days)}` : saved}</small>}
+        {(count > 0 || coming !== null) && <small>{days !== null && days > 0 && count > 0 ? `${saved} · ${draftAge(days)}` : saved}</small>}
       </div>
       <div className="bar-acts">
         {published !== null ? (

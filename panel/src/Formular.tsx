@@ -377,7 +377,6 @@ const itemName = (list: Dump.ListField, item: FieldPath.Item) =>
   list.fields.filter((sub) => sub.type === "text").map((sub) => item.fields[sub.name]).find((value): value is string => Predicate.isString(value) && value.trim() !== "")
 
 function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
-  const registry = useContext(RegistryContext)
   const id = useId()
   const items = FieldPath.items(useAtomValue(Editor.valueAtom(path)))
   const ids = items.map((item) => item.id)
@@ -392,32 +391,7 @@ function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
   // The Field of an entry that several files at once fill, an entry each.
   const filled = field.fields.find((sub) => Dump.picks(sub) !== undefined)
   const kinds = (filled === undefined ? undefined : Dump.picks(filled)) ?? []
-  const record = useAtomValue(Editor.recordAtom)
-  const place = Uploads.at(record, path)
-  const addFiles = (name: string, chosen: ReadonlyArray<File>) => {
-    if (chosen.length === 0) return
-    const made = chosen.map((): string | undefined => undefined)
-    controller.settle()
-    controller.uploads.toLibrary(chosen, {
-      place,
-      kinds,
-      done: (file, _, index) => {
-        if (!controller.holds(record, path)) return registry.set(Editor.noticeAtom, Editor.IN_LIBRARY)
-        const empty = FieldPath.newItem(field)
-        made[index] = empty.id
-        const item = { ...empty, fields: { ...empty.fields, [name]: file.id } }
-        controller.changeItems(
-          path,
-          (now) => {
-            // A file sent again after others still comes before those chosen after it.
-            const at = now.findIndex(({ id: entry }) => made.indexOf(entry) > index)
-            return at === -1 ? [...now, item] : now.toSpliced(at, 0, item)
-          },
-          true,
-        )
-      },
-    })
-  }
+  const place = Uploads.at(useAtomValue(Editor.recordAtom), path)
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -476,7 +450,7 @@ function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
               onChange={(event) => {
                 const chosen = [...(event.currentTarget.files ?? [])]
                 event.currentTarget.value = ""
-                addFiles(filled.name, chosen)
+                controller.addFiles(path, field, filled.name, kinds, chosen)
               }}
             />
             Mehrere hinzufügen

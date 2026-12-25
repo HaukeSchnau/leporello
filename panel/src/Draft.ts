@@ -43,6 +43,8 @@ export interface ChangeSet {
 /** One undo step: each key it changed, with the value the key had before the step. */
 interface Step {
   readonly values: Values
+  /** The files chosen at once whose entries this step adds, as they arrive. */
+  readonly batch?: string
 }
 
 type Values = Readonly<Record<string, unknown>>
@@ -207,11 +209,27 @@ export const editAll = (draft: Draft, values: Values): Draft => ({
   typing: null,
 })
 
+/**
+ * Adds to a key what one more file of `batch` brings. All of a batch is one undo step, wherever later edits
+ * put it in the history: `add` also goes into every value those edits step back or forward to. `without`
+ * takes off what the batch added before the record was opened again, which forgot its steps.
+ */
+export const join = (draft: Draft, batch: string, key: string, add: (value: unknown) => unknown, without: (value: unknown) => unknown): Draft => {
+  const values = { ...draft.values, [key]: add(draft.values[key]) }
+  const at = draft.steps.findIndex((step) => step.batch === batch)
+  if (at === -1) return { ...draft, values, steps: [...draft.steps, { values: { [key]: without(draft.values[key]) }, batch }], undone: [], typing: null }
+  const joined = (step: Step): Step => (key in step.values ? { ...step, values: { ...step.values, [key]: add(step.values[key]) } } : step)
+  return { ...draft, values, steps: draft.steps.map((step, index) => (index > at ? joined(step) : step)), undone: draft.undone.map(joined) }
+}
+
+/** The files whose entries the next step back takes away. */
+export const lastBatch = (draft: Draft): string | undefined => draft.steps.at(-1)?.batch
+
 /** Closes the open step, so the next edit starts a new one. */
 export const settle = (draft: Draft): Draft => (draft.typing === null ? draft : { ...draft, typing: null })
 
 /** The step that takes `step` back: each of its keys with the value it has now. */
-const inverse = (draft: Draft, step: Step): Step => ({ values: Object.fromEntries(Object.keys(step.values).map((key) => [key, draft.values[key]])) })
+const inverse = (draft: Draft, step: Step): Step => ({ ...step, values: Object.fromEntries(Object.keys(step.values).map((key) => [key, draft.values[key]])) })
 
 export const undo = (draft: Draft): Draft => {
   const step = draft.steps.at(-1)
@@ -247,7 +265,7 @@ const rebased = (steps: ReadonlyArray<Step>, values: Values, rebase: (key: strin
   for (const step of steps.toReversed()) {
     const before = Object.fromEntries(Object.entries(step.values).map(([key, value]) => [key, rebase(key, value)]))
     const changed = Object.fromEntries(Object.entries(before).filter(([key, value]) => !equal(value, after[key])))
-    if (Object.keys(changed).length > 0) kept.unshift({ values: changed })
+    if (Object.keys(changed).length > 0) kept.unshift({ ...step, values: changed })
     after = { ...after, ...before }
   }
   return kept

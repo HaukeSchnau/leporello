@@ -9,6 +9,7 @@ import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
+import type { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
@@ -114,11 +115,15 @@ const updateEditing = (open: Open, page: string, f: (editing: Editing) => Editin
 
 const { translatedValue } = Draft
 
-/** The value at a path; in another language, the Translation's own value, without its source. */
+/** The value a draft holds at a path; in another language, the Translation's own value, without its source. */
+const valueIn = (draft: Draft, path: string) => {
+  const translation = FieldPath.translation(path)
+  return translation === undefined ? FieldPath.read(draft.values[FieldPath.field(path)], path) : FieldPath.read(translatedValue(draft.values[translation.key]), translation.inner)
+}
+
 const valueAt = (open: Editing, path: string) => {
   if (path.startsWith("md_")) return open.draft.values[path] ?? null
-  const translation = FieldPath.translation(path)
-  if (translation !== undefined) return FieldPath.read(translatedValue(open.draft.values[translation.key]), translation.inner)
+  if (FieldPath.translation(path) !== undefined) return valueIn(open.draft, path)
   const field = FieldPath.field(path)
   return FieldPath.read(field in open.draft.values ? open.draft.values[field] : open.content[field], path)
 }
@@ -548,6 +553,7 @@ export const make = (options: {
   const failedToLoad = (page: string, failure: Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline) => {
     registry.set(reopeningAtom, false)
     if (failure._tag === "Api.Unauthorized") return unauthorized()
+    if (failure._tag === "Api.Refused" && failure.status === 404) lost(page)
     const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen."
     registry.set(openAtom, { kind: "failed", page, message })
   }
@@ -564,6 +570,7 @@ export const make = (options: {
     registry.set(savingAtom, "saved")
     registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : notice)
     if (restored) schedule()
+    uploads.deliver()
   }
 
   /** A media file opens with its metadata Fields, their Translations, its version and its record as a whole. */
@@ -840,6 +847,7 @@ export const make = (options: {
   /** The record is off the Site. Someone who went on to another one meanwhile stays there. */
   const gone = (here: boolean, notice: string, record: string) => {
     options.onPublished()
+    lost(record)
     if (!here) return registry.set(noticeAtom, notice)
     looks++
     registry.set(openAtom, { kind: "none" })
@@ -1104,6 +1112,7 @@ export const make = (options: {
       return registry.set(noticeAtom, result.failure._tag === "Api.Refused" ? result.failure.message : "Rückgängig hat nicht geklappt. Versuch es gleich noch einmal.")
     }
     registry.set(goneAtom, null)
+    noLonger.delete(gone.page)
     options.onPublished()
     const media = gone.page.startsWith("md_")
     const notice = media ? "Rückgängig gemacht. Die Datei ist wieder da." : "Rückgängig gemacht. Die Seite ist wieder da."
@@ -1124,13 +1133,13 @@ export const make = (options: {
     }
   }
 
-  /** Adds, moves or removes a list's items, as one undo step. With `goesOn`, further changes to the list join that step until something else is edited. */
-  const changeItems = (path: string, change: (items: ReadonlyArray<FieldPath.Item>) => ReadonlyArray<FieldPath.Item>, goesOn = false) => {
+  /** Adds, moves or removes a list's items, as one undo step. */
+  const changeItems = (path: string, change: (items: ReadonlyArray<FieldPath.Item>) => ReadonlyArray<FieldPath.Item>) => {
     registry.update(openAtom, (open) =>
       updateDraft(open, (draft) => {
-        const from = goesOn ? draft : Draft.settle(draft)
-        const next = writeAt(from, path, FieldPath.changeItems(FieldPath.read(from.values[FieldPath.field(path)], path), change))
-        return goesOn ? next : Draft.settle(next)
+        const settled = Draft.settle(draft)
+        const field = FieldPath.field(path)
+        return Draft.settle(writeAt(settled, path, FieldPath.changeItems(FieldPath.read(settled.values[field], path), change)))
       }),
     )
     void flush()
@@ -1182,7 +1191,12 @@ export const make = (options: {
   }
 
   const undo = () => {
-    registry.update(openAtom, (open) => updateDraft(open, Draft.undo))
+    const open = current()
+    const batch = open === undefined ? undefined : Draft.lastBatch(open.draft)
+    registry.update(openAtom, (now) => updateDraft(now, Draft.undo))
+    // The step took the entries of files chosen at once, so none of those files adds another.
+    const stopped = batch === undefined ? 0 : uploads.giveUp(batch)
+    if (stopped > 0) registry.set(noticeAtom, `${stopped === 1 ? "1 Datei, die noch unterwegs war, kommt" : `${stopped} Dateien, die noch unterwegs waren, kommen`} nicht mehr in die Liste.`)
     schedule()
   }
 
@@ -1274,6 +1288,7 @@ export const make = (options: {
     const onFocus = () => void recheck()
     const interval = setInterval(onFocus, RECHECK_MS)
     window.addEventListener("focus", onFocus)
+    uploads.start()
     return () => {
       unsubscribe()
       clearInterval(interval)
@@ -1290,12 +1305,79 @@ export const make = (options: {
     arriving = notice
   }
 
-  const uploads = Uploads.make({ registry, csrf, onUnauthorized: unauthorized })
+  const uploads = Uploads.make({ registry, csrf, account: options.account, onUnauthorized: unauthorized })
 
   /** Whether the record is open and still has what `path` goes through, so a file that arrives late finds its Field. */
   const holds = (record: string | null, path: string): boolean => {
     const open = current()
     return open !== undefined && open.page === record && FieldPath.has(open.draft.values[FieldPath.field(path)], path)
+  }
+
+  // Records off the Site, whose lists no file has to wait for.
+  const noLonger = new Set<string>()
+  const lost = (record: string) => {
+    noLonger.add(record)
+    uploads.deliver()
+  }
+
+  /**
+   * Uploads files for the open record's list at `path`, an entry each with the file in its Field `name`, in
+   * the order given. A file that arrives while its Page is not open waits for it.
+   */
+  const addFiles = (path: string, list: Dump.ListField, name: string, kinds: ReadonlyArray<Kind.Kind>, files: ReadonlyArray<File>) => {
+    const target = current()
+    if (target === undefined || files.length === 0) return
+    const [record, batch] = [target.page, FieldPath.ulid()]
+    const made: Array<string | undefined> = files.map(() => undefined)
+    const key = FieldPath.translation(path)?.key ?? FieldPath.field(path)
+    uploads.toLibrary(files, {
+      place: Uploads.at(record, path),
+      kinds,
+      list: { record, title: titleOf(target), batch },
+      done: (file, _, index) => {
+        const isOpen = current()?.page === record && !registry.get(reopeningAtom)
+        if (!isOpen && !noLonger.has(record)) return false
+        if (!holds(record, path)) {
+          registry.set(noticeAtom, IN_LIBRARY)
+          return true
+        }
+        const empty = FieldPath.newItem(list)
+        const item = { ...empty, fields: { ...empty.fields, [name]: file.id } }
+        made[index] = item.id
+        registry.update(openAtom, (open) =>
+          updateDraft(open, (now) => {
+            // A Translation the Page lacks has no key yet.
+            const draft = Draft.withKeys(now, { [key]: null })
+            const items = (value: unknown, change: (items: ReadonlyArray<FieldPath.Item>) => ReadonlyArray<FieldPath.Item>) => {
+              const from = { ...draft, values: { ...draft.values, [key]: value } }
+              return writeAt(from, path, FieldPath.changeItems(valueIn(from, path), change)).values[key]
+            }
+            const live = new Set(FieldPath.items(valueIn({ ...draft, values: draft.before }, path)).map(({ id }) => id))
+            return Draft.join(
+              draft,
+              batch,
+              key,
+              (value) =>
+                items(value, (now) => {
+                  // A file sent again after others still comes before those chosen after it.
+                  const at = now.findIndex(({ id }) => made.indexOf(id) > index)
+                  return at === -1 ? [...now, item] : now.toSpliced(at, 0, item)
+                }),
+              (value) => items(value, (now) => now.filter(({ id }) => live.has(id) || !made.includes(id))),
+            )
+          }),
+        )
+        void flush()
+        return true
+      },
+    })
+  }
+
+  /** What the record is called: a Page's title as the draft has it, or its address. */
+  const titleOf = (open: Editing): string => {
+    if (open.page === Api.SITE) return options.dump.site?.label ?? "Website"
+    const title = open.draft.values.title
+    return Predicate.isString(title) && title !== "" ? title : PageTree.url(open.path)
   }
 
   /** Stores a new version of the open file and makes it current in the draft, as one undo step. */
@@ -1323,6 +1405,7 @@ export const make = (options: {
     arrive,
     uploads,
     holds,
+    addFiles,
     replace,
     schedule,
     flush,

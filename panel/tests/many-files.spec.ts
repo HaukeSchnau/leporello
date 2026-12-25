@@ -77,6 +77,27 @@ const breakOff = async (page: Page, name: string) => {
   }
 }
 
+/** Holds each upload until `arrive` lets the one of that name go on. */
+const holdBack = async (page: Page) => {
+  const gates = new Map<string, PromiseWithResolvers<void>>()
+  const gate = (name: string) => {
+    const known = gates.get(name) ?? Promise.withResolvers<void>()
+    gates.set(name, known)
+    return known
+  }
+  await page.route("**/panel/api/media", async (route) => {
+    const name = route.request().headers()["x-leporello-file-name"]
+    if (name === undefined) return route.fallback()
+    await gate(decodeURIComponent(name)).promise
+    // One that was cancelled meanwhile has no request to go on with.
+    await route.continue().catch(() => undefined)
+  })
+  return { arrive: (name: string) => gate(name).resolve() }
+}
+
+const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
+const four = (site: Site) => Promise.all([site.photo("Eins.jpg", 1200, 800), site.photo("Zwei.jpg", 800, 1200), site.photo("Drei.jpg", 1000, 1000), site.photo("Vier.jpg", 900, 600)])
+
 for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } })
@@ -166,18 +187,125 @@ for (const width of [1440, 390]) {
       await expect(gallery.locator(".li .img-name")).toHaveText(["Eins", "Zwei", "Drei"])
       await expect(gallery.getByRole("list", { name: "Hochladen" })).toHaveCount(0)
 
-      const status = page.getByRole("status").filter({ has: page.locator(".dot") })
-      await expect(status).toContainText("1 Änderung")
+      await expect(status(page)).toContainText("1 Änderung")
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(gallery.locator(".li")).toHaveCount(0)
       await page.keyboard.press("Control+Shift+Z")
       await expect(gallery.locator(".li")).toHaveCount(3)
-      await expect(status).toContainText("Gespeichert")
+      await expect(status(page)).toContainText("Gespeichert")
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
-      await expect(status).toContainText("online")
+      await expect(status(page)).toContainText("online")
       const [eins, drei, zwei] = await uploaded(site)
       const kurs = JSON.parse(await site.read("content/termine/brotbackkurs/page.json"))
       expect(kurs.fields.galerie.map((entry: { fields: { foto: string } }) => entry.fields.foto)).toEqual([eins, zwei, drei])
+    })
+
+    test("files for a list wait while another Page is open, and go into it in the order chosen when it opens again", async ({ page, site }) => {
+      const photos = await four(site)
+      await logIn(page, site)
+      await withGallery(page, site)
+      const { arrive } = await holdBack(page)
+      await open(page, "Brotbackkurs")
+      const gallery = formular(page).getByRole("group", { name: "Galerie" })
+      const names = gallery.locator(".li .img-name")
+      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles(photos)
+      await expect(status(page)).toContainText("Noch 4 Dateien unterwegs")
+      arrive("Eins.jpg")
+      await expect(names).toHaveText(["Eins"])
+      await expect(status(page)).toContainText("Noch 3 Dateien unterwegs")
+
+      await open(page, "Kontakt")
+      await expect(status(page)).not.toContainText("unterwegs")
+      arrive("Zwei.jpg")
+      arrive("Drei.jpg")
+      const waits = page.getByRole("banner").getByRole("link", { name: "Noch 1, 2 warten auf Brotbackkurs" })
+      await expect(waits).toBeVisible()
+      await shot(page, "wartet", width)
+      // It shares its row with "Einplanen", which a phone has no second one for.
+      const [signBox, planBox] = [await waits.boundingBox(), await page.getByRole("button", { name: "Einplanen" }).boundingBox()]
+      expect(Math.abs((signBox?.y ?? 0) + (signBox?.height ?? 0) / 2 - (planBox?.y ?? 0) - (planBox?.height ?? 0) / 2)).toBeLessThan(6)
+      expect(await waits.locator("span").evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+      await waits.press("Enter")
+      await expect(names).toHaveText(["Eins", "Zwei", "Drei"])
+      await expect(status(page)).toContainText("Noch 1 Datei unterwegs")
+      await shot(page, "unterwegs", width)
+      arrive("Vier.jpg")
+      await expect(names).toHaveText(["Eins", "Zwei", "Drei", "Vier"])
+      await expect(status(page)).toContainText("Gespeichert")
+
+      // One step back takes them all, also what came before the Page was left.
+      await page.getByRole("button", { name: "Schritt zurück" }).click()
+      await expect(names).toHaveCount(0)
+      await page.keyboard.press("Control+Shift+Z")
+      await expect(names).toHaveText(["Eins", "Zwei", "Drei", "Vier"])
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(status(page)).toContainText("online")
+      expect(JSON.parse(await site.read("content/termine/brotbackkurs/page.json")).fields.galerie).toHaveLength(4)
+    })
+
+    test("a step back while files still wait takes back all of them, whatever was edited in between", async ({ page, site }) => {
+      const photos = await four(site)
+      await logIn(page, site)
+      await withGallery(page, site)
+      const { arrive } = await holdBack(page)
+      await open(page, "Brotbackkurs")
+      const gallery = formular(page).getByRole("group", { name: "Galerie" })
+      const names = gallery.locator(".li .img-name")
+      const undo = page.getByRole("button", { name: "Schritt zurück" })
+      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles(photos)
+      arrive("Eins.jpg")
+      await expect(names).toHaveText(["Eins"])
+      const line = gallery.getByRole("textbox", { name: "Zeile" }).first()
+      await line.fill("Am Hafen")
+      await line.blur()
+      arrive("Zwei.jpg")
+      await expect(names).toHaveText(["Eins", "Zwei"])
+
+      await undo.click()
+      await expect(line).toHaveValue("")
+      await expect(names).toHaveText(["Eins", "Zwei"])
+      await undo.click()
+      await expect(names).toHaveCount(0)
+      await expect(page.getByText("2 Dateien, die noch unterwegs waren, kommen nicht mehr in die Liste.")).toBeVisible()
+      await expect(sign(page)).toHaveCount(0)
+      arrive("Drei.jpg")
+      arrive("Vier.jpg")
+      await expect(status(page)).not.toContainText("unterwegs")
+      await page.waitForTimeout(1000)
+      await expect(names).toHaveCount(0)
+      expect((await titles(site)).slice(0, 2)).toEqual(["Eins", "Zwei"])
+    })
+
+    test("after a session ended, the next login names the files that never went up and the ones no Page has", async ({ page, site }) => {
+      const photos = await four(site)
+      await logIn(page, site)
+      await withGallery(page, site)
+      const { arrive } = await holdBack(page)
+      await open(page, "Brotbackkurs")
+      const eins = page.waitForRequest((request) => request.method() === "PUT" && request.url().endsWith("/panel/api/media"))
+      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Mehrere hinzufügen").setInputFiles(photos.slice(0, 3))
+      await eins
+      await open(page, "Kontakt")
+      await expect(formular(page).getByRole("heading", { name: "Kontakt" })).toBeVisible()
+      // The first arrives and waits for its Page. The second meets the end of the session, and the third never starts.
+      await page.route("**/panel/api/media", (route) => (route.request().method() === "PUT" ? route.fulfill({ status: 401, json: { error: "Bitte melde dich an." } }) : route.fallback()))
+      arrive("Eins.jpg")
+      await expect(page.getByRole("button", { name: "Anmelden" })).toBeVisible()
+      await page.context().clearCookies()
+
+      await logIn(page, site)
+
+      const left = page.getByRole("status").filter({ hasText: "Als deine Sitzung endete" })
+      await expect(left).toContainText("waren 2 Dateien noch nicht hochgeladen: „Zwei.jpg“, „Drei.jpg“.")
+      await expect(left).toContainText("1 Datei ist in der Mediathek, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“.")
+      await shot(page, "sitzung", width)
+      await left.getByRole("button", { name: "Ausblenden" }).press("Enter")
+      await expect(left).toHaveCount(0)
+      await page.reload()
+      await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+      await expect(left).toHaveCount(0)
     })
 
     test("a library of a thousand files opens at its newest, is searched, and shows more by keyboard", async ({ page, site }) => {

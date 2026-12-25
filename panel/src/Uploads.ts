@@ -2,6 +2,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Result from "effect/Result"
+import * as Schema from "effect/Schema"
 import * as Atom from "effect/reactivity/Atom"
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import { Api } from "./Api.ts"
@@ -20,6 +21,8 @@ export type State =
   | { readonly kind: "sending"; readonly percent: number }
   /** The server has all of it and checks, resizes and stores it, which nothing can take back. */
   | { readonly kind: "storing" }
+  /** In the library, for a list on a Page that is not open. It goes into the list once the Page is. */
+  | { readonly kind: "held"; readonly file: string; readonly note: string | null }
   | { readonly kind: "done"; readonly file: string; readonly note: string | null }
   /** `again`: sending the same file again may work. */
   | { readonly kind: "failed"; readonly message: string; readonly again: boolean }
@@ -30,7 +33,16 @@ export interface Upload {
   readonly name: string
   /** Where it was chosen: LIBRARY, or a Field by at(). */
   readonly place: string
+  /** The list that gets an entry for it, with its Page and the files chosen with it. */
+  readonly list?: List | undefined
   readonly state: State
+}
+
+interface List {
+  readonly record: string
+  /** What the Page is called. */
+  readonly title: string
+  readonly batch: string
 }
 
 export const uploadsAtom = Atom.make<ReadonlyArray<Upload>>([]).pipe(Atom.keepAlive)
@@ -41,7 +53,30 @@ export const LIBRARY = "library"
 /** A Field as the place an upload was started from: the same path may be on every Page. */
 export const at = (record: string | null, path: string) => `${record} ${path}`
 
-export const isActive = (upload: Upload) => upload.state.kind !== "done" && upload.state.kind !== "failed"
+/** Whether the file still goes up. */
+export const isActive = (upload: Upload) => upload.state.kind !== "done" && upload.state.kind !== "failed" && upload.state.kind !== "held"
+
+/** Whether something still happens to the file by itself. */
+export const isPending = (upload: Upload) => isActive(upload) || upload.state.kind === "held"
+
+/** What the last session left undone, a sentence each, until the person has read it. */
+export const leftAtom = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive)
+
+const Left = Schema.fromJsonString(Schema.Array(Schema.String))
+
+/** What a session that ends leaves undone, for the person's next login. */
+const leftOf = (uploads: ReadonlyArray<Upload>): ReadonlyArray<string> => {
+  const names = (some: ReadonlyArray<Upload>) => some.map((upload) => `„${upload.name}“`).join(", ")
+  const unsent = uploads.filter((upload) => isActive(upload) || (upload.state.kind === "failed" && upload.state.again))
+  const held = uploads.filter((upload) => upload.state.kind === "held")
+  return [
+    ...(unsent.length === 0 ? [] : [`Als deine Sitzung endete, ${unsent.length === 1 ? "war 1 Datei" : `waren ${unsent.length} Dateien`} noch nicht hochgeladen: ${names(unsent)}.`]),
+    ...[...new Set(held.map((upload) => upload.list?.title))].map((title) => {
+      const some = held.filter((upload) => upload.list?.title === title)
+      return `${some.length === 1 ? "1 Datei ist" : `${some.length} Dateien sind`} in der Mediathek, aber noch nicht auf der Seite „${title}“: ${names(some)}.`
+    }),
+  ]
+}
 
 /** What the person is told when the library has the file already. */
 export const KNOWN = "Diese Datei gibt es schon."
@@ -74,7 +109,7 @@ const failed = (failure: TooLarge | WrongKind | Downscale.Unreadable | Refusal):
     case "Downscale.Unreadable":
       return say("Diese Datei ist kein Bild, das dein Browser öffnen kann, und keine PDF-, MP3-, M4A-, WAV- oder MP4-Datei.")
     case "Api.Unauthorized":
-      return say("Deine Sitzung ist abgelaufen.")
+      return say("Deine Sitzung ist abgelaufen.", true)
     case "Api.Refused":
       // A gateway that gave up, or a file that did not arrive whole.
       return say(failure.message, failure.status === 400 || failure.status >= 500)
@@ -87,27 +122,32 @@ const failed = (failure: TooLarge | WrongKind | Downscale.Unreadable | Refusal):
   }
 }
 
-export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; readonly csrf: string; readonly onUnauthorized: () => void }) => {
+export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; readonly csrf: string; readonly account: string; readonly onUnauthorized: () => void }) => {
   const { registry, csrf } = options
   /** What sends each file that is not settled, or failed and may be sent again. */
   const jobs = new Map<number, (signal: AbortSignal) => Promise<State>>()
+  /** Puts each held file into its list, and says whether it could. */
+  const takers = new Map<number, () => boolean>()
   let ids = 0
   let running: { readonly id: number; readonly stop: AbortController } | undefined
 
   const change = (id: number, state: State) => registry.update(uploadsAtom, (uploads) => uploads.map((upload) => (upload.id === id ? { ...upload, state } : upload)))
   const drop = (gone: (upload: Upload) => boolean) =>
     registry.update(uploadsAtom, (uploads) => {
-      for (const upload of uploads) if (gone(upload)) jobs.delete(upload.id)
+      for (const { id } of uploads.filter(gone)) {
+        jobs.delete(id)
+        takers.delete(id)
+      }
       return uploads.filter((upload) => !gone(upload))
     })
 
   /** Takes every settled file off the list, at one place or everywhere. */
-  const clear = (place?: string) => drop((upload) => !isActive(upload) && (place === undefined || upload.place === place))
+  const clear = (place?: string) => drop((upload) => !isPending(upload) && (place === undefined || upload.place === place))
 
   /** Takes what a Field shows itself off its list once all its files are there. The library's list leads to each of them, so it stays. */
   const tidy = () => {
     const uploads = registry.get(uploadsAtom)
-    const open = new Set(uploads.filter((upload) => isActive(upload) || upload.state.kind === "failed").map((upload) => upload.place))
+    const open = new Set(uploads.filter((upload) => isPending(upload) || upload.state.kind === "failed").map((upload) => upload.place))
     drop((upload) => upload.place !== LIBRARY && !open.has(upload.place) && upload.state.kind === "done" && upload.state.note === null)
   }
 
@@ -137,13 +177,32 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       return ready.bytes.size > most ? yield* new TooLarge({ bytes: ready.bytes.size, most, wav: /\.wav$/i.test(file.name) }) : ready
     })
 
-  /** Queues the files. `done` gets each answer as it comes, with the file's place among `files`. */
+  // Kept in this tab alone, so a reload at the login doesn't lose it.
+  const leftKey = `leporello.unsent.${options.account}`
+  const readLeft = (): ReadonlyArray<string> => {
+    try {
+      return Schema.decodeUnknownSync(Left)(sessionStorage.getItem(leftKey) ?? "[]")
+    } catch {
+      return []
+    }
+  }
+  const writeLeft = (left: ReadonlyArray<string>) => {
+    try {
+      if (left.length === 0) sessionStorage.removeItem(leftKey)
+      else sessionStorage.setItem(leftKey, JSON.stringify(left))
+    } catch {
+      // Without storage the next login hears nothing of it.
+    }
+  }
+
+  /** Queues the files. `done` gets each answer as it comes, with the file's place among `files`, and says what became of it. */
   const add = <A>(
     files: ReadonlyArray<File>,
     place: string,
     kinds: ReadonlyArray<Kind.Kind>,
     transmit: Transmit<A>,
-    done: (answer: A, index: number) => { readonly file: string; readonly note: string | null },
+    done: (answer: A, index: number, id: number) => State,
+    list?: List,
   ) => {
     clear(place)
     const added = files.map((file, index): Upload => {
@@ -153,39 +212,63 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
         change(id, { kind: "preparing" })
         const exit = await Effect.runPromiseExit(Effect.result(prepared(file, kinds).pipe(Effect.flatMap((ready) => transmit(ready, onProgress)))), { signal })
         if (Exit.isFailure(exit)) return failed(new Api.Offline({ cause: exit.cause }))
-        if (Result.isSuccess(exit.value)) return { kind: "done", ...done(exit.value.success, index) }
+        if (Result.isSuccess(exit.value)) return done(exit.value.success, index, id)
         if (exit.value.failure._tag === "Api.Unauthorized") options.onUnauthorized()
         return failed(exit.value.failure)
       })
-      return { id, name: file.name, place, state: { kind: "waiting" } }
+      return { id, name: file.name, place, list, state: { kind: "waiting" } }
     })
     registry.update(uploadsAtom, (uploads) => [...uploads, ...added])
     void work()
   }
 
   return {
-    /** Adds files to the library, each live at once. For one the library has, `done` gets that one. */
+    /**
+     * Adds files to the library, each live at once. For one the library has, `done` gets that one. For the
+     * files of a list it says whether the list took it, and gets the file again once deliver() is called.
+     */
     toLibrary: (
       files: ReadonlyArray<File>,
-      from: { readonly place: string; readonly kinds?: ReadonlyArray<Kind.Kind>; readonly done: (file: Api.MediaFile, note: string | null, index: number) => void },
+      from: {
+        readonly place: string
+        readonly kinds?: ReadonlyArray<Kind.Kind>
+        readonly list?: List
+        readonly done: (file: Api.MediaFile, note: string | null, index: number) => boolean | void
+      },
     ) =>
       add(
         files,
         from.place,
         from.kinds ?? Kind.ALL,
         (file, onProgress) => Api.upload({ csrf, file, onProgress }),
-        (answer, index) => {
+        (answer, index, id) => {
           Library.added(registry, answer.media, answer.known === true)
           const note = answer.known === true ? KNOWN : answer.text === false ? PDF_UNREAD : null
-          from.done(answer.media, note, index)
-          return { file: answer.media.id, note }
+          const take = () => from.done(answer.media, note, index) !== false
+          if (take()) return { kind: "done", file: answer.media.id, note }
+          takers.set(id, take)
+          return { kind: "held", file: answer.media.id, note }
         },
+        from.list,
       ),
+    /** A Page opened: its lists take the files that waited for it, in the order chosen. */
+    deliver: () => {
+      for (const { id, state } of registry.get(uploadsAtom)) if (state.kind === "held" && takers.get(id)?.() === true) change(id, { ...state, kind: "done" })
+      tidy()
+    },
+    /** Ends a batch whose entries were taken back: nothing more of it comes. The answer is how many files that stops. */
+    giveUp: (batch: string): number => {
+      const left = registry.get(uploadsAtom).filter((upload) => upload.list?.batch === batch && upload.state.kind !== "done")
+      if (left.some((upload) => upload.id === running?.id)) running?.stop.abort()
+      drop((upload) => left.includes(upload))
+      tidy()
+      return left.filter(isPending).length
+    },
     /** Stores a new version of the file `id`, of the kind it is, live nowhere yet. */
     toVersion: (file: File, id: string, place: string, done: (stored: Api.NewVersion) => void) =>
       add([file], place, Kind.ALL, (ready, onProgress) => Api.newVersion({ csrf, id, file: ready, onProgress }), (answer) => {
         done(answer)
-        return { file: id, note: answer.text === false ? PDF_UNREAD : null }
+        return { kind: "done", file: id, note: answer.text === false ? PDF_UNREAD : null }
       }),
     /** Breaks off a file, or takes one that is settled off the list. */
     remove: (id: number) => {
@@ -199,9 +282,18 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       for (const id of ids) change(id, { kind: "waiting" })
       void work()
     },
-    /** The session is over: nothing more goes up, and the next person sees none of it. */
+    /** Shows what the account's last session in this tab left undone. */
+    start: () => registry.set(leftAtom, readLeft()),
+    /** The person has read what the last session left undone. */
+    read: () => {
+      writeLeft([])
+      registry.set(leftAtom, [])
+    },
+    /** The session is over: nothing more goes up. The same person hears of it at the next login, and another one sees none of it. */
     stop: () => {
       running?.stop.abort()
+      writeLeft([...readLeft(), ...leftOf(registry.get(uploadsAtom))])
+      registry.set(leftAtom, [])
       drop(() => true)
     },
   }

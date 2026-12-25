@@ -10,7 +10,7 @@ const STATE = { waiting: "wartet", preparing: "wird verkleinert …", storing: "
 const summary = (uploads: ReadonlyArray<Uploads.Upload>): string => {
   const of = (kind: Uploads.State["kind"]) => uploads.filter((upload) => upload.state.kind === kind).length
   const failed = of("failed")
-  return `${of("done")} von ${uploads.length} Dateien hochgeladen${failed === 0 ? "" : `, ${failed} nicht`}`
+  return `${of("done") + of("held")} von ${uploads.length} Dateien hochgeladen${failed === 0 ? "" : `, ${failed} nicht`}`
 }
 
 /** The uploads of one Field, or all of them. */
@@ -29,7 +29,7 @@ export function UploadList({ uploads, place }: { readonly uploads: Uploads.Contr
               Alle noch einmal versuchen
             </button>
           )}
-          {!rows.some(Uploads.isActive) && (
+          {!rows.some(Uploads.isPending) && (
             <button className="chipbtn" type="button" onClick={() => uploads.clear(place)}>
               Liste schließen
             </button>
@@ -56,7 +56,17 @@ function Row({ upload, uploads }: { readonly upload: Uploads.Upload; readonly up
         </p>
       ) : (
         <span className="up-state">
-          {state.kind === "sending" ? `${state.percent} %` : state.kind === "done" ? <a href={`#/medien/${state.file}`}>{state.note ?? "Hochgeladen"}</a> : STATE[state.kind]}
+          {state.kind === "sending" ? (
+            `${state.percent} %`
+          ) : state.kind === "done" ? (
+            <a href={`#/medien/${state.file}`}>{state.note ?? "Hochgeladen"}</a>
+          ) : state.kind === "held" ? (
+            <>
+              Hochgeladen, wartet auf <a href={`#/seiten/${upload.list?.record}`}>{upload.list?.title}</a>
+            </>
+          ) : (
+            STATE[state.kind]
+          )}
         </span>
       )}
       <span className="up-acts">
@@ -69,10 +79,10 @@ function Row({ upload, uploads }: { readonly upload: Uploads.Upload; readonly up
           <button
             className="chipbtn"
             type="button"
-            aria-label={Uploads.isActive(upload) ? `${name} abbrechen` : `Meldung zu ${name} schließen`}
+            aria-label={Uploads.isPending(upload) ? `${name} abbrechen` : `Meldung zu ${name} schließen`}
             onClick={() => uploads.remove(id)}
           >
-            {Uploads.isActive(upload) ? "Abbrechen" : "Schließen"}
+            {Uploads.isPending(upload) ? "Abbrechen" : "Schließen"}
           </button>
         )}
       </span>
@@ -81,12 +91,34 @@ function Row({ upload, uploads }: { readonly upload: Uploads.Upload; readonly up
   )
 }
 
-/** The small sign in the bar. While files go up, closing the tab asks first. */
+/** What the last session left undone, until the person has read it. */
+export function UploadsLeft({ uploads }: { readonly uploads: Uploads.Controller }) {
+  const left = useAtomValue(Uploads.leftAtom)
+  return left.length === 0 ? null : (
+    <div className="notice up-left" role="status">
+      {left.map((sentence) => (
+        <p key={sentence}>{sentence}</p>
+      ))}
+      <button className="chipbtn" type="button" onClick={uploads.read}>
+        Ausblenden
+      </button>
+    </div>
+  )
+}
+
+/** What a record's lists still wait for, in place of "Gespeichert", or null when they have every file. */
+export const useComing = (record: string | null): string | null => {
+  const count = useAtomValue(Uploads.uploadsAtom).filter((upload) => upload.list?.record === record && Uploads.isPending(upload)).length
+  return count === 0 ? null : count === 1 ? "Noch 1 Datei unterwegs" : `Noch ${count} Dateien unterwegs`
+}
+
+/** The small sign in the bar. Until every file is where it belongs, closing the tab asks first. */
 export function UploadSign() {
   const all = useAtomValue(Uploads.uploadsAtom)
   const active = all.filter(Uploads.isActive)
   const failed = all.filter((upload) => upload.state.kind === "failed").length
-  const isBusy = active.length > 0
+  const held = all.filter((upload) => upload.state.kind === "held")
+  const isBusy = active.length > 0 || held.length > 0
   useEffect(() => {
     if (!isBusy) return
     const ask = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -95,6 +127,17 @@ export function UploadSign() {
   }, [isBusy])
   if (!isBusy && failed === 0) return null
   const state = active[0]?.state
+  const waitsFor = held[0]?.list
+  if (waitsFor !== undefined)
+    return (
+      <a className="up-sign" href={`#/seiten/${waitsFor.record}`} data-waits="">
+        <i className="up-mk" aria-hidden="true" />
+        <span>
+          {active.length > 0 && `Noch ${active.length}, `}
+          {held.length} {held.length === 1 ? "wartet" : "warten"} auf {waitsFor.title}
+        </span>
+      </a>
+    )
   return (
     <a className="up-sign" href="#/medien">
       {isBusy ? (

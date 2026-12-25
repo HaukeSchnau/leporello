@@ -1875,6 +1875,23 @@ fieldset.img > legend {
   text-decoration-color: var(--c-line);
   white-space: nowrap;
 }
+/* The name of the Page it waits for gives way before the buttons do. */
+.up-sign[data-waits] {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.up-sign > span:not(.problem-mk) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.up-left {
+  max-height: 40vh;
+  overflow: auto;
+}
+.up-left > p {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+}
 .up-sign:hover {
   color: var(--c-ink);
 }
@@ -3325,6 +3342,16 @@ html {
   }
   .bar:has(.bar-acts) > .bar-page {
     flex: 1;
+  }
+  /* The Page a file waits for matters more here than the open one, whose card names it. */
+  .bar:has(.bar-acts) > .up-sign[data-waits] {
+    flex: 1 1 0;
+  }
+  .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-page {
+    display: none;
+  }
+  .bar:has(.bar-acts):has(.up-sign[data-waits]) .bar-name {
+    font-size: 0;
   }
   .bar-acts > .btn-plan {
     order: 1;
