@@ -93,7 +93,7 @@ A **Field** that does not show at the moment, because another **Field** beside i
 _Avoid_: conditional field, disabled field, dependent field
 
 **Translation**:
-A **Field** value in a language other than the **Site**'s source language. It records which source text it was made from.
+A **Field** value in a language other than the **Site**'s source language. It records which source text it was made from. A whole list is one where each language has a list of its own.
 _Avoid_: localization, locale copy
 
 **Stale translation**:

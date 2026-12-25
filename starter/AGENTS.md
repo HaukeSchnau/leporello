@@ -42,7 +42,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
 - **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library and loads lazily. Pass `fetchpriority: 'high'` for the one large image at the top. Style the `img`, never the `picture` around it, which has no box of its own: a width, a ratio or a grid place set on `picture` does nothing.
-- **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form.
+- **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form. Its thank-you and its button are `->thanks('Danke!', en: 'Thank you!')` and `->button('Anfrage senden', en: 'Send request')`; without them Leporello's own words stand there.
 - **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
 - **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add files with `vendor/bin/leporello media:import <path>...`, which takes many files and whole folders in one run, names what it refused and gives the ID of a file the library already has: JPEG, PNG, WebP, GIF, PDF, MP3, M4A, WAV and MP4 with H.264. It removes the place a phone wrote into a photo or a film.
 
@@ -76,6 +76,7 @@ A phone number, an address, footer links, a slogan, social profiles, a banner: w
 | A Field that is needed only sometimes | `Text::make('ortsname', 'Name des Ortes')->required()->when('ort', 'anderer')`, below the select or toggle it follows. While it is hidden it keeps its value, isn't required and is empty in the template |
 | One background for the whole Page | Leave `tones()` off the Section types, and set the Tone on the Template: `->tone('dunkel')`, or `->toneField('grund')` for a select whose options are Tones. `<body data-tone="<?= $page->tone() ?>">` gives it to the layout |
 | Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid |
+| A list with other entries or another order per language | `Items::make('logos', 'Logos')->perLanguage()->fields(…)`. English shows the German list until someone gives it its own in the panel. The template prints it like any list |
 | A table | `Items` with a Field for each column, printed as a `<table>`. There is no table Field |
 
 A client may pick yellow, so text on a picked colour takes the one of black and white that reads on it:
@@ -100,6 +101,7 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | What a file Field's file is | `->title()`, `->caption()`, `->type()` as `MP3`, `->mime()` as `audio/mpeg`, `->size()` |
 | An image's caption and credit | `$section->bild->caption()`, `$section->bild->credit()` |
 | An image with a class, loaded first | `$section->bild->img('100vw', class: 'gross', fetchpriority: 'high')` |
+| A language switch | `foreach ($page->languages() as $language)`, then `$language->lang`, `$language->url`, `$language->isCurrent()`. The layout has one, on Pages that exist in more than one language. Nothing sends a visitor to their browser's language by itself |
 | A date in your own format | `$page->start->format('D, d.m.Y')`, with day and month names in the Page's language |
 | A table of contents | `foreach ($section->text->headings() as $heading)`, then `$heading->id`, `$heading->text`, `$heading->level` |
 | A canonical link or `og:image` | `$page->url()->absolute()`, `$page->bild->url()->absolute()` |
@@ -186,6 +188,7 @@ Take screenshots of it at 390 and 1440 px wide to review a design change.
   ```
 
 - Replace the Tones, fonts, Content, Site Fields and media with the client's, and keep `check` and `build` passing.
+- **Importing English texts:** write each Translation as `"title": {"value": "Bread baking class"}` under `translations.en`, without a `source`. Then run `vendor/bin/leporello translations:stamp`, which works out each `source` from the German beside it. It exits with 1 and names each text that translates nothing. Never work out a `source` yourself.
 - **Replacing an older website:** collect its addresses before it goes, from its sitemap, its redirects and its server log. Send each one that people still use to its new place in `site/redirects.php`, and `check` names those that lead nowhere:
 
   ```php
