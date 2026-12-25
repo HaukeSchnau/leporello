@@ -93,12 +93,12 @@ final readonly class Pull
     /** @return array<string, string> the Snapshot's entries by name, each one checked against the allowlist */
     private function entries(): array
     {
-        [$status, $body] = self::request('POST', $this->url . SnapshotEndpoint::PATH, ["Authorization: Bearer $this->token"]);
+        [$status, $stream] = self::request('POST', $this->url . SnapshotEndpoint::PATH, ["Authorization: Bearer $this->token"]);
         if ($status !== 200) {
             throw new ContentError("The Site answered $status to the snapshot request" . ($status === 401 ? ': the snapshot token is unknown or revoked.' : '.'));
         }
         $file = $this->site->storage('tmp') . '/pull-' . bin2hex(random_bytes(8)) . '.zip';
-        file_put_contents($file, $body);
+        file_put_contents($file, $stream);
         try {
             return Snapshot::entries($file);
         } finally {
@@ -117,7 +117,7 @@ final readonly class Pull
     {
         $names = [$version['name'] => true];
         if (isset($version['width'])) {
-            foreach (['webp', ImagePipeline::fallbackExtension($version['type'])] as $extension) {
+            foreach ($version['type'] === 'image/gif' ? [] : ['webp', ImagePipeline::fallbackExtension($version['type'])] as $extension) {
                 foreach (ImagePipeline::widths(max(1, $version['width'])) as $width) {
                     $names[ImagePipeline::derivedName($version['name'], $width, $extension)] = false;
                 }
@@ -129,18 +129,20 @@ final readonly class Pull
             if (is_file($path) && (!$isVersion || !Upload::isDamaged($path))) {
                 continue;
             }
-            [$status, $bytes] = self::request('GET', $this->url . "/media/$id/$name", []);
+            [$status, $stream] = self::request('GET', $this->url . "/media/$id/$name", []);
             if ($status === 404 && !$isVersion) {
                 continue;
             }
             if ($status !== 200) {
                 throw new ContentError("The Site answered $status for media/$id/$name.");
             }
-            if ($isVersion && !Upload::names($name, hash('sha256', $bytes))) {
+            $temp = (string) $this->files->receive($stream);
+            if ($isVersion && !Upload::names($name, (string) hash_file('sha256', $temp))) {
+                unlink($temp);
                 throw new ContentError("The bytes the Site sent for media/$id/$name are not the version that name stands for.");
             }
             self::folder("$this->media/$id");
-            $this->files->replace($path, $bytes);
+            $this->files->move($temp, $path);
             $fetched++;
         }
 
@@ -195,7 +197,7 @@ final readonly class Pull
      * One request that follows no redirect, so the token goes nowhere but the Site's address.
      *
      * @param list<string> $headers
-     * @return array{int, string} the status and the body
+     * @return array{int, resource} the status and the body, which may be a film
      */
     private static function request(string $method, string $url, array $headers): array
     {
@@ -211,11 +213,9 @@ final readonly class Pull
             throw new ContentError("Could not reach $url.");
         }
         $head = stream_get_meta_data($stream)['wrapper_data'] ?? [];
-        $body = (string) stream_get_contents($stream);
-        fclose($stream);
         $status = is_array($head) && is_string($head[0] ?? null) && preg_match('~\AHTTP/\S+ (\d{3})~', $head[0], $match) === 1 ? (int) $match[1] : 0;
 
-        return [$status, $body];
+        return [$status, $stream];
     }
 
     private static function folder(string $path): void

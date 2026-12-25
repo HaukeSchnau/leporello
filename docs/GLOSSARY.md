@@ -48,6 +48,14 @@ _Avoid_: block, inline block, widget
 The kind of value a **Field** holds. Sites use a fixed core set, plus custom types that a **Site** declares as a named value shape.
 _Avoid_: input type, control
 
+**Media library**:
+Every file of a **Site** that its **Content** refers to by ID: images, PDFs, sound and films, each with a title, a caption and other **Fields** of its own.
+_Avoid_: assets, uploads folder, gallery
+
+**Kind**:
+What a file in the **Media library** is to a person: an image, a PDF, sound or a film. A file **Field** names the kinds it takes, and a new version of a file keeps its kind.
+_Avoid_: format, MIME type, category
+
 **Kit**:
 The set of **Section types** a **Site**'s design offers. Clients compose pages only from the kit.
 _Avoid_: library, component set, Baukasten (in code)

@@ -32,7 +32,8 @@ export const shrink = (file: File) =>
         if (context === null) throw new Error("No 2D canvas")
         context.imageSmoothingQuality = "high"
         context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-        const png = file.type === "image/png"
+        // By its bytes, since a photo saved under a PNG's name would become a PNG many times its size.
+        const png = new Uint8Array(await file.slice(0, 1).arrayBuffer())[0] === 0x89
         const bytes = await new Promise<Blob | null>((done) => canvas.toBlob(done, png ? "image/png" : "image/jpeg", JPEG_QUALITY))
         if (bytes === null) throw new Error("The canvas wrote nothing")
         return { bytes, name: `${file.name.replace(/\.[^.]*$/, "") || "Bild"}.${png ? "png" : "jpg"}` }

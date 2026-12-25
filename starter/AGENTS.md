@@ -40,7 +40,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library and loads lazily. Pass `fetchpriority: 'high'` for the one large image at the top.
 - **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form.
 - **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
-- **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add images with `vendor/bin/leporello media:import <file>`.
+- **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add files with `vendor/bin/leporello media:import <file>`: JPEG, PNG, WebP, GIF, PDF, MP3, M4A and MP4. It removes the place a phone wrote into a photo or a film.
 
 ## What a value can tell you
 
@@ -54,12 +54,14 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | A Field of one of those Pages | `if ($child instanceof \Site\TerminPage)`, then `$child->start` |
 | The title of a link's target | `$section->ziel->target()?->title()`, `null` for an external address |
 | A download's type, size and date | `$datei = $section->ziel->file()`, then `$datei?->type()`, `$datei?->size()`, `$datei?->replaced()` |
+| A recording, a film or a PDF | `File::make('ton', 'Aufnahme')->types('audio')` in the Schema, of `audio`, `video`, `pdf` and `image`. Its value is `null` or a file: `<?php if ($section->ton !== null): ?><audio controls src="<?= $section->ton->url() ?>"></audio>` |
+| What a file Field's file is | `->title()`, `->caption()`, `->type()` as `MP3`, `->mime()` as `audio/mpeg`, `->size()` |
 | An image's caption and credit | `$section->bild->caption()`, `$section->bild->credit()` |
 | An image with a class, loaded first | `$section->bild->img('100vw', class: 'gross', fetchpriority: 'high')` |
 | A date in your own format | `$page->start->format('D, d.m.Y')`, with day and month names in the Page's language |
 | A table of contents | `foreach ($section->text->headings() as $heading)`, then `$heading->id`, `$heading->text`, `$heading->level` |
 | A canonical link or `og:image` | `$page->url()->absolute()`, `$page->bild->url()->absolute()` |
-| Whether there is anything to print | `$section->titel->isEmpty()`, on every value but numbers, toggles, selects and lists |
+| Whether there is anything to print | `$section->titel->isEmpty()`, on every value but numbers, toggles, selects, lists and files |
 
 A heading's `id` never holds an underscore, so give your own `id`s one, such as `suche_feld`.
 

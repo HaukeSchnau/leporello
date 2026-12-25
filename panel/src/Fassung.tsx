@@ -3,7 +3,7 @@ import type { ReactNode } from "react"
 import type { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
-import { sizeOf } from "./Mediathek.tsx"
+import { Kind } from "./Kind.ts"
 import { SectionLinks } from "./SectionLinks.ts"
 import { Sections } from "./Sections.ts"
 import { choiceAt } from "./VariantAndTone.tsx"
@@ -71,7 +71,7 @@ export function Fassung(props: { readonly editing: Editor.Editing; readonly at: 
     return (
       <span className="wt-file">
         {stored !== undefined && value.type.startsWith("image/") && <img className="img-thumb" src={stored.thumbnail} alt="" />}
-        <span>{sizeOf(value)}</span>
+        <span>{Kind.measures(value)}</span>
       </span>
     )
   }

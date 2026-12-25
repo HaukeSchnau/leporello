@@ -91,6 +91,7 @@ final readonly class Values
             $type === 'image' && ($value === null || is_string($value)) => is_string($value)
                 ? new Image($id, $path, $value, new Url($id, $path, $this->links->media($value), $this->pages->origin), $this->links->picture($value), $this->links->file($value), $this->tags)
                 : new Image($id, $path, null, new Url($id, $path, null), null, null),
+            $type === 'file' && ($value === null || is_string($value)) => $value === null ? null : $this->links->file($value),
             $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $value,
             $type === 'toggle' && ($value === null || is_bool($value)) => $value === true,
             $type === 'select' && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),

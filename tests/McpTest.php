@@ -405,6 +405,14 @@ final class McpTest extends TestCase
         ]], self::at($this->getSite(), 'images'));
         self::assertSame([], self::at($site, 'openProposals'));
         self::assertArrayNotHasKey('nextCursor', $site);
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/film.mp4']);
+        self::assertSame(0, $exitCode, $stdout);
+        $film = self::decode($stdout)['media'];
+        self::assertIsString($film);
+        $files = self::array(self::at($this->getSite(), 'files'));
+        self::assertSame(['pdf', 'pdf', 'video'], array_column($files, 'kind'));
+        self::assertIsArray($files[2]);
+        self::assertSame(['id' => $film, 'kind' => 'video', 'bytes' => 42394, 'title' => 'film', 'caption' => null, 'credit' => null, 'usedOn' => []], array_diff_key($files[2], ['url' => true]));
     }
 
     private function importPdf(): void

@@ -10,6 +10,7 @@ use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Media\Library;
+use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
@@ -41,7 +42,7 @@ final readonly class GetSite implements Tool
             'name' => 'get_site',
             'title' => 'Website overview',
             'description' => 'Start here. Lists every page with its id, path, URL, template, title and how many of its translations are current, stale (the source text changed since) or missing; '
-                . 'the page templates and section types with their fields, variants and tones; every image in the media library with its id (an image field takes it as its value), alt text and the pages that use it; and your open proposals. '
+                . 'the page templates and section types with their fields, variants and tones; every image in the media library with its id (an image field takes it as its value), alt text and the pages that use it; every other file there, a PDF, a sound file or a film, with its id for a file field; and your open proposals. '
                 . 'Large sites come in parts: while the result has nextCursor, call again with it as cursor.',
             'inputSchema' => [
                 'type' => 'object',
@@ -75,6 +76,16 @@ final readonly class GetSite implements Tool
                     'height' => $count,
                     'title' => $nullableString,
                     'alt' => $nullableString,
+                    'caption' => $nullableString,
+                    'credit' => $nullableString,
+                    'usedOn' => ['type' => 'array', 'items' => $string],
+                ])],
+                'files' => ['type' => 'array', 'items' => JsonSchema::object([
+                    'id' => $string,
+                    'kind' => ['type' => 'string', 'enum' => ['pdf', 'audio', 'video']],
+                    'url' => $string,
+                    'bytes' => $count,
+                    'title' => $nullableString,
                     'caption' => $nullableString,
                     'credit' => $nullableString,
                     'usedOn' => ['type' => 'array', 'items' => $string],
@@ -133,18 +144,19 @@ final readonly class GetSite implements Tool
             'pages' => $listed,
             'templates' => self::templates($dump),
             'sectionTypes' => self::sectionTypes($dump),
-            'images' => $this->images($pages, $tree->origin),
+            ...$this->media($pages, $tree->origin),
             'openProposals' => $this->openProposals($caller, $tree->origin, $schema->sourceLanguage()),
             ...($next < count($live) ? ['nextCursor' => base64_encode("pages:$next")] : []),
         ];
     }
 
     /**
-     * Every image in the library with its metadata in the source language, and the Pages that use it.
+     * Every image in the library with its metadata in the source language and the Pages that use it, and
+     * every other file.
      *
-     * @return list<array<string, mixed>>
+     * @return array{images: list<array<string, mixed>>, files: list<array<string, mixed>>}
      */
-    private function images(Pages $pages, string $origin): array
+    private function media(Pages $pages, string $origin): array
     {
         $byPage = [];
         foreach (array_keys($pages->paths()) as $id) {
@@ -156,7 +168,7 @@ final readonly class GetSite implements Tool
         }
         $uses = Uses::merged($byPage);
         $library = Library::of($this->site);
-        $images = [];
+        [$images, $files] = [[], []];
         foreach ($library->ids() as $id) {
             try {
                 $file = $library->get($id);
@@ -164,24 +176,39 @@ final readonly class GetSite implements Tool
                 continue;
             }
             $version = $file?->file();
-            if ($file === null || !isset($version['width'], $version['height'])) {
+            if ($file === null || $version === null) {
                 continue;
             }
             $text = static fn (string $field): ?string => is_string($file->field($field)) ? $file->field($field) : null;
+            $url = "$origin/media/$id/{$version['name']}";
+            $usedOn = array_values(array_unique(array_column($uses[$id] ?? [], 'page')));
+            if (!isset($version['width'], $version['height'])) {
+                $files[] = [
+                    'id' => $id,
+                    'kind' => Upload::kind($version['type']),
+                    'url' => $url,
+                    'bytes' => $version['size'],
+                    'title' => $text('title'),
+                    'caption' => $text('caption'),
+                    'credit' => $text('credit'),
+                    'usedOn' => $usedOn,
+                ];
+                continue;
+            }
             $images[] = [
                 'id' => $id,
-                'url' => "$origin/media/$id/{$version['name']}",
+                'url' => $url,
                 'width' => $version['width'],
                 'height' => $version['height'],
                 'title' => $text('title'),
                 'alt' => $text('alt'),
                 'caption' => $text('caption'),
                 'credit' => $text('credit'),
-                'usedOn' => array_values(array_unique(array_column($uses[$id] ?? [], 'page'))),
+                'usedOn' => $usedOn,
             ];
         }
 
-        return $images;
+        return ['images' => $images, 'files' => $files];
     }
 
     /**

@@ -7,7 +7,7 @@ namespace Leporello\Schema;
 use Leporello\Content\Ids;
 use Leporello\ContentError;
 
-/** A file from the media library, referenced by its media ID and never by a path. */
+/** An image from the media library, referenced by its media ID and never by a path. */
 final class Image extends Field
 {
     /** What a file used here without alt text is told, after its ID. */
@@ -36,6 +36,9 @@ final class Image extends Field
     protected function problemsAt(string $path, mixed $value, Site $site): array
     {
         $problems = parent::problemsAt($path, $value, $site);
+        if ($problems === [] && is_string($value)) {
+            $problems = self::at($path, File::kindProblems($value, ['image'], $site));
+        }
         if ($problems !== [] || !$this->requireAlt || !is_string($value)) {
             return $problems;
         }

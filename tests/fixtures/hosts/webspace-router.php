@@ -20,8 +20,12 @@ if (is_string($path) && !str_contains($path, '..') && is_file($docroot . $path))
 
         return true;
     }
-    if (preg_match('~\A/media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:jpg|png|webp)\z~', $path) === 1) {
-        return false;
+    if (preg_match('~\A/media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:jpg|png|webp|gif|mp3|m4a|mp4)\z~', $path) === 1) {
+        // PHP's own server sends no ranges, without which a player cannot seek.
+        require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
+        Leporello\Serve::send($docroot . $path);
+
+        return true;
     }
     if (preg_match('~\A/search/[a-z]+(?:-[a-z]+)*/(?:manifest\.json|[0-9a-f]{16}/(?:t/[0-9a-f]+|[mf]/[0-9]+)\.gz)\z~', $path) === 1) {
         // The client inflates the index itself, so the server must not say it is encoded.

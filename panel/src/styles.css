@@ -1184,14 +1184,30 @@ fieldset.img > legend {
 .img-pick span {
   overflow-wrap: anywhere;
 }
+/* Sound and films are rows, each with room for its player. */
+.img-rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+.img-rows .img-pick {
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.img-row {
+  display: grid;
+  gap: 6px;
+}
+.img-now + .player {
+  margin-top: 8px;
+}
 .img-pick:has(:checked) {
   color: var(--c-ink);
 }
-.img-pick:has(:checked) img {
+.img-pick:has(:checked) :is(img, .lib-type) {
   outline: 2px solid var(--c-ink);
   outline-offset: 2px;
 }
-.img-pick:has(:focus-visible) img {
+.img-pick:has(:focus-visible) :is(img, .lib-type) {
   outline: 2px solid var(--c-ink);
   outline-offset: 2px;
 }
@@ -1717,7 +1733,7 @@ fieldset.img > legend {
   box-shadow: inset 0 0 0 1px var(--c-line);
   background: var(--c-bg);
 }
-.lib-pdf {
+.lib-type {
   display: grid;
   place-items: center;
   color: var(--c-mute);
@@ -1734,6 +1750,26 @@ fieldset.img > legend {
 }
 .lib-name {
   overflow-wrap: anywhere;
+}
+.lib-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 16px;
+}
+.lib-kinds [aria-pressed="true"] {
+  color: var(--c-bg);
+  background: var(--c-ink);
+}
+.player {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  max-height: 60dvh;
+}
+video.player {
+  background: #000;
+  border-radius: 2px;
 }
 .lib-uses {
   color: var(--c-mute);

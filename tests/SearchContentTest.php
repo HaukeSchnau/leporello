@@ -155,6 +155,22 @@ final class SearchContentTest extends TestCase
         ], array_map(static fn (array $hit) => array_values($hit), $hits));
     }
 
+    public function testAFilmAPageLinksComesBackAsItsMediaFile(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/film.mp4']);
+        self::assertSame(0, $exitCode, $stdout);
+        $id = self::str(self::decode($stdout)['media']);
+        $this->publishChanges([['page' => $id, 'field' => 'caption', 'lang' => 'de', 'before' => null, 'after' => 'Einlaufende Kutter']]);
+        $link = (object) ['type' => 'text', 'marks' => [(object) ['type' => 'link', 'attrs' => (object) ['href' => $id]]], 'text' => 'Film'];
+        $this->writePage('filme', 'artikel', 'listed', ['title' => 'Filme', 'text' => (object) ['type' => 'doc', 'content' => [(object) ['type' => 'paragraph', 'content' => [$link]]]]]);
+        $this->publishIndex();
+
+        $hits = self::hits($this->tool('search_content', ['query' => 'Kutter']));
+
+        self::assertSame([[$id, 'film', 'caption', 'Einlaufende Kutter']], array_map(static fn (array $hit) => [$hit['page'], $hit['title'], $hit['field'], $hit['snippet']], $hits));
+        self::assertStringEndsWith('.mp4', self::str($hits[0]['url']));
+    }
+
     public function testSearchContentTakesOneQuery(): void
     {
         $this->publishIndex();

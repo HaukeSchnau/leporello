@@ -6,9 +6,11 @@ namespace Leporello;
 
 use Leporello\Changes\Schedule;
 use Leporello\Http\ApacheZone;
+use Leporello\Http\Htaccess;
 use Leporello\Http\OAuth;
 use Leporello\Http\PanelBundle;
 use Leporello\Mcp\Server;
+use Leporello\Media\Upload;
 use Leporello\Render\Redirects;
 use Leporello\Render\Renderer;
 use Leporello\Render\UrlTree;
@@ -36,7 +38,7 @@ use Leporello\Search\SearchIndex;
 final readonly class Export
 {
     /** A media file a Page names, as the webspace's `.htaccess` serves it: the current version or one of its widths. */
-    private const string MEDIA = '~/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:jpg|png|webp|pdf))\b~';
+    private const string MEDIA = '~/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:' . Upload::EXTENSION . '))\b~';
 
     /** A root-relative URL in an attribute that makes the browser follow it. */
     private const string LINK = '~\b(?:href|src|action|formaction)\s*=\s*["\']?(/(?!/)[^"\'\s>?#]*)~i';
@@ -275,6 +277,8 @@ final readonly class Export
             $errors .= "<If \"%{REQUEST_URI} =~ m#^/$lang/#\">\n\tErrorDocument 404 /$lang/404.html\n\tErrorDocument 410 /$lang/410.html\n</If>\n";
         }
 
+        $mediaTypes = Htaccess::mediaTypes();
+
         return <<<HTACCESS
             # Written by leporello export. Edits here are overwritten.
             RewriteEngine On
@@ -292,10 +296,7 @@ final readonly class Export
             AddType font/woff2 .woff2
             AddType font/woff .woff
             AddType image/svg+xml .svg
-            AddType image/jpeg .jpg
-            AddType image/png .png
-            AddType image/webp .webp
-            AddType application/pdf .pdf
+            $mediaTypes
             AddType application/json .json
             AddType application/gzip .gz
             # The search client inflates the index itself, so no host may have the browser inflate it first.

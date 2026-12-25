@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
+import { Kind } from "./Kind.ts"
 
 // The panel's JSON API under /panel/api/ (src/Http/PanelApi.php). The session cookie authenticates;
 // every write carries the session's CSRF token in a header.
@@ -231,7 +232,9 @@ export const send = (
         ...(options.file === undefined ? {} : { body: options.file.bytes }),
       })
       const text = await response.text()
-      return { status: response.status, body: text === "" ? null : JSON.parse(text) }
+      // A web server that refuses a large file answers itself, with a page of its own.
+      const isOwn = response.status === 413 && response.headers.get("Content-Type")?.startsWith("application/json") !== true
+      return { status: response.status, body: text === "" || isOwn ? null : JSON.parse(text) }
     },
     catch: (cause) => new Offline({ cause }),
   })
@@ -257,7 +260,7 @@ const InvalidBody = Schema.Struct({
 // What the server's codes mean, in the panel's words, for refusals whose own message would say less.
 const refusalTexts: Readonly<Record<string, string>> = {
   formatMismatch: "Leporello wurde inzwischen aktualisiert. Lade das Panel neu und versuch es dann noch einmal.",
-  kind: "Eine Datei ersetzt du nur durch eine Datei derselben Art: ein Bild durch ein Bild, eine PDF durch eine PDF.",
+  kind: "Eine Datei ersetzt du nur durch eine Datei derselben Art, zum Beispiel ein Bild durch ein Bild oder einen Film durch einen Film.",
   alreadyReverted: "Diese Änderung ist schon rückgängig gemacht.",
 }
 const CodeBody = Schema.Struct({ code: Schema.String })
@@ -273,7 +276,7 @@ const refused = (answer: Answer) =>
       : Schema.is(FileBody)(answer.body)
         ? `Diese Datei nimmt Leporello nicht an: ${answer.body.error}`
         : ((Schema.is(CodeBody)(answer.body) ? refusalTexts[answer.body.code] : undefined) ??
-          (Schema.is(ErrorBody)(answer.body) ? answer.body.error : `Der Server hat mit ${answer.status} geantwortet.`)),
+          (Schema.is(ErrorBody)(answer.body) ? answer.body.error : answer.status === 413 ? "Der Webserver nimmt keine so große Datei an." : `Der Server hat mit ${answer.status} geantwortet.`)),
   })
 
 export const decode =
@@ -434,7 +437,7 @@ const MediaFile = Schema.Struct({
   id: Schema.String,
   type: Schema.String,
   url: Schema.NullOr(Schema.String),
-  /** The narrowest width written beside an image; the file itself for a PDF. */
+  /** The narrowest width written beside an image, or a GIF itself; null for any other file. */
   thumbnail: Schema.NullOr(Schema.String),
   title: Schema.NullOr(Schema.String),
   alt: Schema.NullOr(Schema.String),
@@ -447,9 +450,15 @@ const MediaFile = Schema.Struct({
 /** A file in the media library, as the library lists it and an image Field offers it. */
 export interface MediaFile extends Schema.Schema.Type<typeof MediaFile> {}
 
+/** The library's files, and the most bytes an upload of each kind may have on this host. */
+export interface Media {
+  readonly files: ReadonlyArray<MediaFile>
+  readonly maxBytes: Readonly<Record<Kind.Kind, number>>
+}
+
 export const media = send("GET", "media").pipe(
-  Effect.flatMap(decode(Schema.Struct({ media: Schema.Array(MediaFile) }))),
-  Effect.map((answer) => answer.media),
+  Effect.flatMap(decode(Schema.Struct({ media: Schema.Array(MediaFile), maxBytes: Schema.Record(Schema.Literals(Kind.ALL), Schema.Number) }))),
+  Effect.map((answer): Media => ({ files: answer.media, maxBytes: answer.maxBytes })),
 )
 
 const Uploaded = Schema.Struct({
@@ -497,6 +506,8 @@ const Check = Schema.Struct({
   message: Schema.optionalKey(Schema.String),
   /** The memory check's pixel budget: the largest image the host resizes. */
   pixelBudgetMp: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  /** The upload check's limit: the largest file that reaches Leporello. */
+  maxBytes: Schema.optionalKey(Schema.Number),
 })
 const Doctor = Schema.Struct({ checkedAt: Schema.String, checks: Schema.Record(Schema.String, Check) })
 /** The doctor check's last report on the host: what it can do, and what it can't. */

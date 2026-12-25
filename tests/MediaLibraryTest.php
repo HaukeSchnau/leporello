@@ -295,7 +295,7 @@ final class MediaLibraryTest extends TestCase
         $refused = $this->newVersion(self::BROT, 'Preisliste.pdf', self::textPdf(['Roggenbrot 4,20 €']));
 
         self::assertSame(422, $refused['status'], $refused['body']);
-        self::assertSame(['error' => 'Ein Bild ersetzt du nur durch ein Bild.', 'code' => 'kind'], self::body($refused));
+        self::assertSame(['error' => 'Eine Datei ersetzt du nur durch eine Datei derselben Art.', 'code' => 'kind'], self::body($refused));
     }
 
     public function testAPdfUploadedInThePanelGetsItsTextRead(): void

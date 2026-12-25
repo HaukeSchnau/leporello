@@ -12,7 +12,7 @@ import { Latest } from "./Latest.ts"
 export type Library =
   | { readonly kind: "loading" }
   | { readonly kind: "failed" }
-  | { readonly kind: "loaded"; readonly files: ReadonlyArray<Api.MediaFile> }
+  | ({ readonly kind: "loaded" } & Api.Media)
 
 export const libraryAtom = Atom.make<Library>({ kind: "loading" }).pipe(Atom.keepAlive)
 
@@ -27,7 +27,7 @@ export const load = (registry: AtomRegistry.AtomRegistry) => {
   reading = Effect.runPromise(Effect.result(Api.media)).then((result) => {
     if (!isNewest()) return
     reading = undefined
-    registry.set(libraryAtom, Result.isSuccess(result) ? { kind: "loaded", files: result.success } : { kind: "failed" })
+    registry.set(libraryAtom, Result.isSuccess(result) ? { kind: "loaded", ...result.success } : { kind: "failed" })
   })
 }
 
@@ -37,13 +37,13 @@ export const refresh = (registry: AtomRegistry.AtomRegistry) => {
   reading = Effect.runPromise(Effect.result(Api.media)).then((result) => {
     if (!isNewest()) return
     reading = undefined
-    if (Result.isSuccess(result)) registry.set(libraryAtom, { kind: "loaded", files: result.success })
+    if (Result.isSuccess(result)) registry.set(libraryAtom, { kind: "loaded", ...result.success })
   })
 }
 
 /** A file just uploaded. An answer still on its way may lack it, so the library is read again. */
 export const added = (registry: AtomRegistry.AtomRegistry, file: Api.MediaFile) => {
-  registry.update(libraryAtom, (library): Library => (library.kind === "loaded" ? { kind: "loaded", files: [...library.files, { uses: [], ...file }] } : library))
+  registry.update(libraryAtom, (library): Library => (library.kind === "loaded" ? { ...library, files: [...library.files, { uses: [], ...file }] } : library))
   if (reading !== undefined) refresh(registry)
 }
 
@@ -55,7 +55,7 @@ export const described = (registry: AtomRegistry.AtomRegistry, file: string, alt
   registry.update(
     libraryAtom,
     (library): Library =>
-      library.kind === "loaded" ? { kind: "loaded", files: library.files.map((entry) => (entry.id === file ? { ...entry, alt: typeof alt === "string" ? alt : null } : entry)) } : library,
+      library.kind === "loaded" ? { ...library, files: library.files.map((entry) => (entry.id === file ? { ...entry, alt: typeof alt === "string" ? alt : null } : entry)) } : library,
   )
 
 export * as Library from "./Library.ts"

@@ -6,14 +6,16 @@ import * as Predicate from "effect/Predicate"
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { CustomInput } from "./CustomField.tsx"
-import type { Dump } from "./Dump.ts"
+import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
 import { ImageDescription } from "./ImageDescription.tsx"
+import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { LinkPicker } from "./LinkPicker.tsx"
 import { Deleting, PageSettings } from "./PageSettings.tsx"
+import { Player, Thumb } from "./Player.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { Sections } from "./Sections.ts"
@@ -156,7 +158,7 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
     case "custom":
       return <CustomInput field={field} path={path} controller={controller} />
     case "other":
-      return field.of === "image" ? <ImageInput field={field} path={path} controller={controller} /> : <ReadOnly field={field} />
+      return Dump.picks(field) === undefined ? <ReadOnly field={field} /> : <MediaInput field={field} path={path} controller={controller} />
   }
 }
 
@@ -543,15 +545,15 @@ function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextFie
 }
 
 /** How the panel names a file: by its title, else its alt text. */
-const nameOf = (file: Api.MediaFile) => file.title ?? file.alt ?? "Bild ohne Titel"
+const nameOf = (file: Api.MediaFile) => file.title ?? file.alt ?? `${Kind.short(file.type)} ohne Titel`
 
 type Sending = { readonly kind: "idle" } | { readonly kind: "sending" } | { readonly kind: "failed"; readonly message: string }
 
 /**
- * An image Field: the image it shows, a new one uploaded from this device, or one picked from the
- * library. The browser shrinks a photo before it goes to the server.
+ * An image or a file Field: the file it holds, a new one uploaded from this device, or one picked from
+ * the library, of the kinds it takes. The browser shrinks a photo before it goes to the server.
  */
-function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
+function MediaInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
   const registry = useContext(RegistryContext)
   const id = useId()
   const [value, setValue] = useAtom(Editor.valueAtom(path))
@@ -560,8 +562,10 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
   const [picking, setPicking] = useState(false)
   const [sending, setSending] = useState<Sending>({ kind: "idle" })
   useEffect(() => Library.load(registry), [registry])
-  const images = library.kind === "loaded" ? library.files.filter((file) => file.type.startsWith("image/")) : []
-  const chosen = images.find((file) => file.id === value)
+  const kinds = Dump.picks(field) ?? []
+  const files = library.kind === "loaded" ? library.files.filter((file) => kinds.includes(Kind.of(file.type))) : []
+  const chosen = files.find((file) => file.id === value)
+  const onlyImages = field.of === "image"
 
   const choose = (next: string | null) => {
     setValue(next)
@@ -573,7 +577,7 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
     setSending({ kind: "sending" })
     const record = registry.get(Editor.recordAtom)
     const answer = await controller.upload(file)
-    // Another record may have a Field at the same path, which must not take this image.
+    // Another record may have a Field at the same path, which must not take this file.
     if (registry.get(Editor.recordAtom) !== record) return registry.set(Editor.noticeAtom, Editor.IN_LIBRARY)
     if (typeof answer === "string") return setSending({ kind: "failed", message: answer })
     choose(answer.media.id)
@@ -591,16 +595,25 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
         {field.required === true && <span className="req"> (Pflichtfeld)</span>}
       </legend>
       <div className="img-now">
-        {chosen?.thumbnail !== undefined && chosen.thumbnail !== null ? <img className="img-thumb" src={chosen.thumbnail} alt="" /> : <span className="img-thumb" />}
+        {chosen?.thumbnail != null ? <img className="img-thumb" src={chosen.thumbnail} alt="" /> : onlyImages && <span className="img-thumb" />}
         <span className="img-name">
-          {shown ?? (Predicate.isString(value) ? (library.kind === "loaded" ? "Dieses Bild ist nicht mehr in der Mediathek." : "") : "Kein Bild")}
+          {shown ??
+            (Predicate.isString(value)
+              ? library.kind === "loaded"
+                ? `${onlyImages ? "Dieses Bild" : "Diese Datei"} ist nicht mehr in der Mediathek.`
+                : ""
+              : onlyImages
+                ? "Kein Bild"
+                : "Keine Datei")}
+          {chosen !== undefined && !onlyImages && <small className="hint"> {Kind.measures(chosen.record.file)}</small>}
         </span>
       </div>
+      {chosen?.url != null && <Player type={chosen.type} url={chosen.url} name={nameOf(chosen)} />}
       <div className="img-acts">
         <label className="btn-sm img-up" data-busy={sending.kind === "sending" ? "" : undefined}>
           <input
             type="file"
-            accept="image/*"
+            accept={kinds.map((kind) => Kind.ACCEPT[kind]).join(",")}
             disabled={sending.kind === "sending"}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0]
@@ -608,7 +621,7 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
               if (file !== undefined) void send(file)
             }}
           />
-          Bild hochladen
+          {onlyImages ? "Bild hochladen" : "Datei hochladen"}
         </label>
         <button className="btn-sm" type="button" aria-expanded={picking} aria-controls={`${id}-library`} onClick={() => setPicking(!picking)}>
           Aus der Mediathek
@@ -620,15 +633,23 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
         )}
       </div>
       {picking && (
-        <div className="img-lib" id={`${id}-library`} role="radiogroup" aria-label="Mediathek">
-          {library.kind === "loading" && <span className="hint">Die Bilder werden geladen …</span>}
-          {library.kind === "loaded" && images.length === 0 && <span className="hint">In der Mediathek sind noch keine Bilder.</span>}
-          {images.map((file) => (
-            <label className="img-pick" key={file.id}>
-              <input type="radio" name={`${id}-library`} checked={file.id === value} onChange={() => choose(file.id)} />
-              {file.thumbnail !== null && <img src={file.thumbnail} alt="" loading="lazy" />}
-              <span>{nameOf(file)}</span>
-            </label>
+        <div className={onlyImages ? "img-lib" : "img-lib img-rows"} id={`${id}-library`} role="radiogroup" aria-label="Mediathek">
+          {library.kind === "loading" && <span className="hint">Die {onlyImages ? "Bilder" : "Dateien"} werden geladen …</span>}
+          {library.kind === "loaded" && files.length === 0 && (
+            <span className="hint">In der Mediathek sind noch keine {onlyImages ? "Bilder" : "Dateien, die hierher passen"}.</span>
+          )}
+          {files.map((file) => (
+            <div className="img-row" key={file.id}>
+              <label className="img-pick">
+                <input type="radio" name={`${id}-library`} checked={file.id === value} onChange={() => choose(file.id)} />
+                <Thumb type={file.type} src={file.thumbnail} />
+                <span>
+                  {nameOf(file)}
+                  {!onlyImages && <small> {Kind.measures(file.record.file)}</small>}
+                </span>
+              </label>
+              {file.url !== null && <Player type={file.type} url={file.url} name={nameOf(file)} inList />}
+            </div>
           ))}
         </div>
       )}
@@ -637,14 +658,21 @@ function ImageInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
       <div className="fld-about" id={`${id}-about`}>
         {sending.kind === "sending" ? (
           <span className="hint" role="status">
-            Das Bild wird verkleinert und hochgeladen …
+            {onlyImages ? "Das Bild wird verkleinert und hochgeladen …" : "Die Datei wird hochgeladen …"}
           </span>
         ) : message !== undefined ? (
           <span className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {message}
           </span>
         ) : (
-          library.kind === "failed" && <span className="hint">Die Mediathek ließ sich gerade nicht laden.</span>
+          <>
+            {library.kind === "failed" && <span className="hint">Die Mediathek ließ sich gerade nicht laden.</span>}
+            {library.kind === "loaded" && !onlyImages && (
+              <span className="hint">
+                {field.help} {Kind.limits(kinds, library.maxBytes)}.
+              </span>
+            )}
+          </>
         )}
       </div>
     </fieldset>

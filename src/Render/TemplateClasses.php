@@ -25,6 +25,7 @@ final class TemplateClasses
         'richtext' => '\\' . RichText::class,
         'link' => '\\' . Link::class,
         'image' => '\\' . Image::class,
+        'file' => '?\\' . File::class,
         'tel' => '\\' . Text::class,
         'email' => '\\' . Text::class,
         'time' => '\\' . Text::class,

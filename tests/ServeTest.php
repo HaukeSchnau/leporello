@@ -70,6 +70,32 @@ final class ServeTest extends TestCase
         }
     }
 
+    public function testItServesAnyPartOfAFilmAsApacheDoes(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/film.mp4']);
+        self::assertSame(0, $exitCode, $stdout);
+        $id = self::decode($stdout)['media'];
+        self::assertIsString($id);
+        $file = self::decode($this->read("media/$id/media.json"))['file'];
+        self::assertIsArray($file);
+        self::assertIsString($file['name']);
+        $path = "/media/$id/{$file['name']}";
+        $bytes = $this->read(ltrim($path, '/'));
+        $size = strlen($bytes);
+        $this->serve();
+
+        [$status, $body, $headers] = $this->get($path);
+        self::assertSame([200, $bytes], [$status, $body]);
+        self::assertStringContainsString("\nContent-Type: video/mp4\n", $headers);
+        self::assertStringContainsString("\nAccept-Ranges: bytes\n", $headers);
+        foreach (['bytes=0-1' => [0, 1], 'bytes=1000-' => [1000, $size - 1], 'bytes=-500' => [$size - 500, $size - 1], "bytes=9-$size" => [9, $size - 1]] as $range => [$from, $to]) {
+            [$status, $body, $headers] = $this->get($path, ["Range: $range"]);
+            self::assertSame([206, substr($bytes, $from, $to - $from + 1)], [$status, $body], $range);
+            self::assertStringContainsString("\nContent-Range: bytes $from-$to/$size", $headers);
+        }
+        self::assertSame(416, $this->get($path, ["Range: bytes=$size-"])[0]);
+    }
+
     private function serve(): void
     {
         $probe = stream_socket_server('tcp://127.0.0.1:0');

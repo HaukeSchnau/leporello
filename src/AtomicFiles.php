@@ -28,15 +28,48 @@ final readonly class AtomicFiles
     /** Replaces $path with a copy of the file $source, which is never in memory whole. */
     public function replaceWithCopy(string $path, string $source): void
     {
-        $temp = $this->tempName();
         $from = fopen($source, 'r');
-        $to = fopen($temp, 'x');
-        if ($from === false || $to === false || stream_copy_to_stream($from, $to) !== filesize($source) || !fflush($to) || !fsync($to)) {
-            throw new \RuntimeException("Could not copy $source to $temp.");
+        if ($from === false) {
+            throw new \RuntimeException("Could not open $source.");
         }
+        $this->move((string) $this->receive($from), $path);
         fclose($from);
-        fclose($to);
-        if (!rename($temp, $path)) {
+    }
+
+    /**
+     * Copies a stream to a temp file, never in memory whole, for move() to give its name. Whoever
+     * doesn't move it deletes it.
+     *
+     * @param resource $from
+     * @param ?int $maxBytes null for no limit
+     * @return ?string the temp file, or null when the stream holds more than $maxBytes
+     */
+    public function receive($from, ?int $maxBytes = null): ?string
+    {
+        if (!is_dir($this->tmp)) {
+            @mkdir($this->tmp, 0777, true);
+        }
+        $temp = $this->tempName();
+        $to = fopen($temp, 'x');
+        $bytes = $to === false ? false : stream_copy_to_stream($from, $to, $maxBytes === null ? null : $maxBytes + 1);
+        if ($to === false || $bytes === false || !fclose($to)) {
+            @unlink($temp);
+            throw new \RuntimeException("Could not write the temp file $temp.");
+        }
+        if ($maxBytes !== null && $bytes > $maxBytes) {
+            unlink($temp);
+
+            return null;
+        }
+
+        return $temp;
+    }
+
+    /** Replaces $path with the finished temp file $temp. */
+    public function move(string $temp, string $path): void
+    {
+        $file = fopen($temp, 'r+');
+        if ($file === false || !fsync($file) || !fclose($file) || !rename($temp, $path)) {
             throw new \RuntimeException("Could not rename a temp file to $path.");
         }
     }

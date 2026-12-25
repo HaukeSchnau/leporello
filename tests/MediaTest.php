@@ -72,16 +72,15 @@ final class MediaTest extends TestCase
     public static function refusedUploads(): iterable
     {
         yield 'an SVG' => ['logo.svg', 'SVG'];
-        yield 'an SVG under a JPEG name' => ['logo.svg:bild.jpg', 'is not a JPEG'];
-        yield 'a PHP file renamed to .jpg' => ['shell.php:bild.jpg', 'is not a JPEG'];
-        yield 'a PHP file' => ['shell.php', 'only JPEG, PNG, WebP and PDF'];
-        yield 'a PNG under a JPEG name' => ['logo.png:bild.jpg', 'is not a JPEG'];
+        yield 'an SVG under a JPEG name' => ['logo.svg:bild.jpg', 'none of the files the library takes'];
+        yield 'a PHP file renamed to .jpg' => ['shell.php:bild.jpg', 'none of the files the library takes'];
+        yield 'a PHP file' => ['shell.php', 'none of the files the library takes'];
         yield 'a JPEG with PHP after its end' => ['foto.jpg+php:bild.jpg', 'after its end'];
         yield 'a JPEG with PHP in a comment' => ['foto.jpg+comment:bild.jpg', 'PHP code'];
         yield 'a PDF with PHP after its end' => ['flyer.pdf+php:flyer.pdf', 'after its end'];
         yield 'a PNG with a PHAR stub inside' => ['logo.png+phar:logo.png', 'PHP code'];
-        yield 'an empty file' => ['empty:bild.jpg', 'is not a JPEG'];
-        yield 'a double extension' => ['shell.php:bild.php.jpg', 'is not a JPEG'];
+        yield 'an empty file' => ['empty:bild.jpg', 'none of the files the library takes'];
+        yield 'a double extension' => ['shell.php:bild.php.jpg', 'none of the files the library takes'];
     }
 
     #[DataProvider('refusedUploads')]
