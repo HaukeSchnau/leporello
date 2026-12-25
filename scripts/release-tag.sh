@@ -46,7 +46,8 @@ if [ -n "${LEPORELLO_RELEASE_KEY:-}" ]; then
   export GIT_SSH_COMMAND="ssh -i $LEPORELLO_RELEASE_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$work/known_hosts"
 fi
 
-existing=$(git ls-remote "$remote" "refs/tags/$tag" | cut -f1)
+# Without the git config Calder sets for a step, which sends reads of the forge to a copy that has no tags.
+existing=$(GIT_CONFIG_COUNT=0 git ls-remote "$remote" "refs/tags/$tag" | cut -f1)
 if [ -n "$existing" ]; then
   echo "$tag exists already, at ${existing:0:12}; a release raises Cli::VERSION"
   exit 75
