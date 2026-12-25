@@ -49,12 +49,14 @@ final readonly class Design
     /**
      * @param list<DesignProblem> $problems
      * @param array<string, string> $files each file to write, by its path under `build/`, when there are no problems
+     * @param array<string, string> $copies the path of each file to copy, by its path under `build/`, then too
      * @param string $bundle the bundle's path under `build/`
      * @param string $names the PHP through which templates name a file of `assets/` or a script, whatever the problems
      */
     private function __construct(
         public array $problems,
         public array $files,
+        public array $copies,
         public string $bundle,
         public string $names,
     ) {}
@@ -124,13 +126,14 @@ final readonly class Design
         }
 
         $bytes = implode("\n", $bundled);
-        $bundle = 'assets/site.' . Assets::hash($bytes) . '.css';
+        $bundle = 'assets/site.' . substr(hash('sha256', $bytes), 0, 16) . '.css';
         $files = ['tokens.css' => $tokens, $bundle => $bytes, 'stylesheet.html' => '<link rel="stylesheet" href="/' . $bundle . "\">\n"];
-        foreach ($assets as $name => $assetBytes) {
-            $files["assets/$name"] = $assetBytes;
+        $copies = [];
+        foreach ($assets as $name => $path) {
+            $copies["assets/$name"] = $path;
         }
 
-        return new self($problems, $files, $bundle, $named->php);
+        return new self($problems, $files, $copies, $bundle, $named->php);
     }
 
     /**
@@ -357,7 +360,7 @@ final readonly class Design
      * The files each `url()` in $css names, copied under hashed names, and $css pointing at them.
      * A stylesheet loads nothing from another host, so the Site makes no request to a font service.
      *
-     * @return array{list<DesignProblem>, string, array<string, string>} problems, the rewritten CSS and each asset by name
+     * @return array{list<DesignProblem>, string, array<string, string>} problems, the rewritten CSS and each asset's path by name
      */
     private static function assets(string $code, string $file, Stylesheet $css): array
     {
@@ -383,17 +386,16 @@ final readonly class Design
                 $fix = "name the file relative to $file, as in ../assets/…";
             } else {
                 $path = realpath(dirname("$code/$file") . '/' . (string) preg_replace('~[?#].*\z~s', '', $url));
-                $extension = $path === false ? '' : strtolower(pathinfo($path, PATHINFO_EXTENSION));
-                $bytes = $path === false || $root === false || !str_starts_with($path, "$root/") || !is_file($path) ? false : file_get_contents($path);
-                if ($bytes === false) {
+                $extension = strtolower(pathinfo((string) $path, PATHINFO_EXTENSION));
+                if ($path === false || $root === false || !str_starts_with($path, "$root/") || !is_file($path) || !is_readable($path)) {
                     $message .= 'names no file in the Site';
                     $fix = "put the file into assets/ and name it relative to $file";
                 } elseif (!in_array($extension, Assets::endings(), true)) {
                     $message .= "is a .$extension file, which the Site does not serve";
                     $fix = 'use one of ' . implode(', ', Assets::endings());
                 } else {
-                    $name = Assets::name($path, $bytes);
-                    $assets[$name] = $bytes;
+                    $name = Assets::name($path);
+                    $assets[$name] = $path;
                     $names[$url] = $name;
                 }
             }

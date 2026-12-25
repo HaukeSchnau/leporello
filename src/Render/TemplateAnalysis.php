@@ -37,7 +37,11 @@ final class TemplateAnalysis
         if (!InstalledVersions::isInstalled('phpstan/phpstan')) {
             return [['message' => 'PHPStan is not installed, so no template was checked. Add it: composer require --dev phpstan/phpstan']];
         }
-        $process = proc_open(
+        $notStarted = [['message' => 'PHPStan could not start, so no template was checked. This host lets PHP start no other program (proc_open): run leporello check where the Site is built.']];
+        if (!function_exists('proc_open')) {
+            return $notStarted;
+        }
+        $process = @proc_open(
             [
                 PHP_BINARY, InstalledVersions::getInstallPath('phpstan/phpstan') . '/phpstan', 'analyse',
                 '--configuration=build/phpstan.neon', '--error-format=json', '--no-progress', '--no-interaction', '--memory-limit=512M',
@@ -49,7 +53,7 @@ final class TemplateAnalysis
             $site,
         );
         if ($process === false) {
-            throw new \RuntimeException('Could not start PHPStan.');
+            return $notStarted;
         }
         $stdout = (string) stream_get_contents($pipes[1]);
         $stderr = (string) stream_get_contents($pipes[2]);

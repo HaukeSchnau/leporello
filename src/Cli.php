@@ -219,7 +219,7 @@ final class Cli
 
             return [1, ['error' => "The design has $count.", 'problems' => $design->problems]];
         }
-        self::write($site, $files + $design->files);
+        self::write($site, $files + $design->files, $design->copies);
 
         return [0, [
             'schema' => 'build/schema.json',
@@ -279,8 +279,9 @@ final class Cli
      * so it holds exactly the files the bundle names.
      *
      * @param array<string, string> $files bytes by path under `build/`
+     * @param array<string, string> $copies the path of a file to copy, by path under `build/`
      */
-    private static function write(SiteFiles $site, array $files): void
+    private static function write(SiteFiles $site, array $files, array $copies): void
     {
         $build = "$site->code/build";
         foreach ([$build, "$build/assets"] as $folder) {
@@ -291,8 +292,13 @@ final class Cli
         foreach ($files as $path => $bytes) {
             file_put_contents("$build/$path", $bytes);
         }
+        foreach ($copies as $path => $from) {
+            if (!copy($from, "$build/$path")) {
+                throw new \RuntimeException("Could not copy $from to build/$path.");
+            }
+        }
         foreach (array_diff(scandir("$build/assets") ?: [], ['.', '..']) as $old) {
-            if (!isset($files["assets/$old"])) {
+            if (!isset($files["assets/$old"]) && !isset($copies["assets/$old"])) {
                 unlink("$build/assets/$old");
             }
         }
@@ -320,7 +326,7 @@ final class Cli
         }
         // The templates' classes even when the design has problems, which only `build` reports.
         [$files, $design] = self::built($site, $schema);
-        self::write($site, $files + ($design->problems === [] ? $design->files : []));
+        $design->problems === [] ? self::write($site, $files + $design->files, $design->copies) : self::write($site, $files, []);
         [$content, $stale] = (new Check($site->content, $schema, Library::of($site)))();
         [$media, $mediaStale] = Library::of($site)->check($schema);
         $problems += [
