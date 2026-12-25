@@ -52,7 +52,7 @@ final readonly class FieldRules
             $parts[] = 'shown and settable only while ' . self::text($when['field'] ?? null) . ' is ' . implode(' or ', array_map(static fn (mixed $value): string => is_bool($value) ? ($value ? 'true' : 'false') : self::text($value), self::list($when['is'] ?? null)));
         }
         if (($field['translatable'] ?? false) === true) {
-            $parts[] = 'translatable';
+            $parts[] = $type === 'list' ? 'translatable as a whole: with lang, the value is the list of that language, which may hold other items in another order; without one, that language shows this list' : 'translatable';
         }
         $help = $field['help'] ?? null;
 

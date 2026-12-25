@@ -66,6 +66,17 @@ abstract readonly class PageView extends View
         return $this->values->tone();
     }
 
+    /** @return list<PageLanguage> the languages the Page exists in, the source language first, for a switch between them */
+    public function languages(): array
+    {
+        $languages = [];
+        foreach ($this->values->pages->urls($this->values->page()) as $lang => $url) {
+            $languages[] = new PageLanguage($lang, new Url($this->values->page(), '$path', $url, $this->values->pages->origin), $lang === $this->lang());
+        }
+
+        return $languages;
+    }
+
     public function hreflang(): Hreflang
     {
         return $this->hreflang;

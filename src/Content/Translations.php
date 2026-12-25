@@ -22,6 +22,9 @@ use Leporello\Schema\Template;
  *     inhalt/se_…/titel
  *     inhalt/se_…/zeiten/it_…/tage
  *
+ * A list that each language has of its own (Items::perLanguage()) is translated whole, at its own path, and
+ * nothing inside it has a Translation. Its items keep the IDs of those they were copied from.
+ *
  * A Translation is `{value, source}`, where `source` is the hash of the source value it was made from. It
  * is stale when that no longer matches the current source value. Stale is derived here, never stored.
  *
@@ -35,6 +38,9 @@ use Leporello\Schema\Template;
 final class Translations
 {
     private const string NOT_A_PATH = 'is not a Translation path: it names a Field, and inside sections and lists a Section or list item by its se_ or it_ ID';
+
+    /** Why a Translation gets no source: its source text is empty. */
+    public const string NOTHING = 'translates nothing: the text in the source language is empty';
 
     /** The hash a Translation records of its source value: SHA-256 of its canonical JSON, cut to 16 hex characters. */
     public static function source(mixed $value): string
@@ -154,11 +160,12 @@ final class Translations
         if ($value === null) {
             return;
         }
-        if (!$field instanceof Sections && !$field instanceof Items) {
-            if ($field->isTranslatable()) {
-                yield $path => $value;
-            }
+        if ($field->isTranslatable()) {
+            yield $path => $value;
 
+            return;
+        }
+        if (!$field instanceof Sections && !$field instanceof Items) {
             return;
         }
         foreach (is_array($value) ? $value : [] as $item) {
@@ -188,6 +195,18 @@ final class Translations
         return $field === null ? null : self::source($source);
     }
 
+    /** @return array{?string, string} the hash of the source value a Translation path names, or null and why there is none */
+    public static function sourceOrProblem(string $path, Page $page, Template $template, Site $site): array
+    {
+        [$field, $source, $message] = self::resolve($path, $page, $template, $site);
+
+        return match (true) {
+            $field === null => [null, $message],
+            $source === null => [null, self::NOTHING],
+            default => [self::source($source), ''],
+        };
+    }
+
     /**
      * The translatable Field a path names and its source value, or why it names none, and whether the Field
      * or one around it is hidden.
@@ -215,6 +234,9 @@ final class Translations
             };
             if ($kind === null || !Ids::is($kind === 'Section' ? 'se' : 'it', $id)) {
                 return [null, null, self::NOT_A_PATH, false];
+            }
+            if ($field->isTranslatable()) {
+                return [null, null, self::insideOwnList($field->name), false];
             }
             $item = self::item($value, $id);
             if ($item === null) {
@@ -270,11 +292,26 @@ final class Translations
         return $problems;
     }
 
+    /** Why nothing inside the list $name has a Translation: the list is one itself. */
+    public static function insideOwnList(string $name): string
+    {
+        return "has no Translation of its own: each language has its own list $name, translated as a whole";
+    }
+
+    /** Whether a Translation is `{value}` alone, which says it is made from the source value it is saved with. */
+    public static function lacksSource(mixed $translation): bool
+    {
+        return $translation instanceof \stdClass && array_keys(get_object_vars($translation)) === ['value'];
+    }
+
     /** @return list<string> what is wrong with a Translation's `{value, source}`, whatever it translates */
     private static function shapeProblems(mixed $translation): array
     {
         $keys = $translation instanceof \stdClass ? array_keys(get_object_vars($translation)) : [];
         sort($keys);
+        if (self::lacksSource($translation)) {
+            return ['has no source, the hash of the text it was made from; leporello translations:stamp fills it in'];
+        }
         if (!$translation instanceof \stdClass || $keys !== ['source', 'value']) {
             return ['a Translation is {"value", "source"}, got ' . self::show($translation)];
         }

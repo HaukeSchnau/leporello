@@ -97,11 +97,11 @@ final readonly class PageText
         $lines = [];
         $media = [];
         foreach (Values::fields($template) as $name => $field) {
-            $value = self::value($page, $translation, $name, $page->field($name));
+            [$value, $inside] = self::value($page, $translation, $name, $field, $page->field($name));
             if ($name === 'title' && ($field['search'] ?? true) !== false) {
                 $title = is_string($value) ? $value : '';
             } else {
-                $this->collect($field, $name, $name, $value, $page, $translation, $lines, $media);
+                $this->collect($field, $name, $name, $value, $page, $inside, $lines, $media);
             }
         }
 
@@ -176,7 +176,8 @@ final readonly class PageText
             foreach ($fields as $name => $field) {
                 $at = "$path/$id/$name";
                 $own = $prefix === 'se' || ($prefix === 'it' && ($field['translatable'] ?? false) === true) ? $at : $owner;
-                $this->collect($field, $at, $own, self::value($page, $translation, $at, $values->{$name} ?? null), $page, $translation, $lines, $media);
+                [$value, $inside] = self::value($page, $translation, $at, $field, $values->{$name} ?? null);
+                $this->collect($field, $at, $own, $value, $page, $inside, $lines, $media);
             }
         }
     }
@@ -222,11 +223,19 @@ final readonly class PageText
         $flush();
     }
 
-    private static function value(Page $page, ?string $translation, string $path, mixed $stored): mixed
+    /**
+     * A Field's value, and the language what it holds is read in: null inside a list of the language's own,
+     * where nothing has a Translation.
+     *
+     * @param array<mixed> $field the Field's entry in the dump
+     * @return array{mixed, ?string}
+     */
+    private static function value(Page $page, ?string $translation, string $path, array $field, mixed $stored): array
     {
-        $translated = $translation === null ? null : $page->translation($translation, $path);
+        $isList = ($field['type'] ?? null) === 'list';
+        $translated = $translation === null || ($isList && ($field['translatable'] ?? false) !== true) ? null : $page->translation($translation, $path);
 
-        return $translated instanceof \stdClass && property_exists($translated, 'value') ? $translated->value : $stored;
+        return $translated instanceof \stdClass && property_exists($translated, 'value') ? [$translated->value, $isList ? null : $translation] : [$stored, $translation];
     }
 
     /** @return array<mixed>|null a Template's, Section type's or Embed's entry in the dump */

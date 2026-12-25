@@ -348,6 +348,13 @@ final class Proposal
         if ($translates) {
             $after = $value === null ? null : (object) ['value' => $value, 'source' => ''];
             $this->change($i, new FieldChange($page->id, $path, $lang, $page->translation($lang, $path), $after), $label, $locate);
+            // From before each language had its own list, its items may have Translations, which it replaces.
+            $byPath = $page->translations()[$lang] ?? null;
+            foreach ($byPath instanceof \stdClass ? get_object_vars($byPath) : [] as $below => $translation) {
+                if (str_starts_with((string) $below, "$path/")) {
+                    $this->change($i, new FieldChange($page->id, (string) $below, $lang, $translation, null), $label, $locate);
+                }
+            }
 
             return;
         }
@@ -713,6 +720,13 @@ final class Proposal
             return [null, "$path is not a Translation path: it names a Field, and inside sections and lists a Section or list item by its ID"];
         }
         [$field, $problem] = $this->walk($template, $page, $path);
+        $segments = explode('/', $path);
+        for ($s = count($segments) - 2; $s > 0; $s -= 2) {
+            $list = $this->walk($template, $page, implode('/', array_slice($segments, 0, $s)))[0];
+            if ($list instanceof Items && $list->isTranslatable()) {
+                return [null, "\"$path\" " . Translations::insideOwnList($list->name)];
+            }
+        }
 
         return $field !== null && !$field->isTranslatable() ? [$field, "\"$path\" is not translatable; it is the same in every language"] : [$field, $problem];
     }

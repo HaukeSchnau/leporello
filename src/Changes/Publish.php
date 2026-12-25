@@ -10,6 +10,7 @@ use Leporello\Content\FieldPath;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Content\StampTranslations;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
@@ -41,6 +42,7 @@ use Leporello\TestHooks;
  * @phpstan-type Refusal array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
  *     |array{result: 'format-mismatch', id: string, needs: int, site: int, changeSet: int}
+ * @phpstan-import-type Answer from StampTranslations as StampAnswer
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
  *     |array{result: 'stale', id: string, rev: ?int}
@@ -73,6 +75,17 @@ final readonly class Publish
         $this->schedule = new Schedule("$this->changes/pending", $schema->sourceLanguage());
         $this->media = new MediaChanges(new Library(dirname($content) . '/media', $this->files), $schema);
         $this->uses = new Uses($content, $this->files);
+    }
+
+    /**
+     * Gives each Translation without a `source` the hash of its source text now (StampTranslations). It writes
+     * hand edits, as an import does, and no Change set: `adopt` records them.
+     *
+     * @return StampAnswer
+     */
+    public function stampTranslations(): array
+    {
+        return $this->hold(fn (): array => (new StampTranslations($this->pages, new Library(dirname($this->content) . '/media', $this->files), $this->schema))());
     }
 
     /** The media changes of a Change set, against the library this Publish writes. */
@@ -913,9 +926,13 @@ final readonly class Publish
             $requiring = [];
             foreach (in_array($media, $emptied, true) ? $uses : [] as $use) {
                 $page = array_key_exists($use['page'], $after) ? $after[$use['page']][1] : $this->pages->get($use['page']);
-                $template = $page === null || isset($use['lang']) ? null : $schema->template($page->template);
-                $field = explode('/', $use['field'])[0];
-                foreach ($template?->problems($field, (object) $page?->fields(), $schema) ?? [] as $problem) {
+                $template = $page === null ? null : $schema->template($page->template);
+                $found = match (true) {
+                    $page === null || $template === null => [],
+                    isset($use['lang']) => array_filter(Translations::check($page, $template, $schema)[0], static fn (array $problem): bool => $problem['lang'] === $use['lang'] && ($problem['field'] ?? null) === $use['field']),
+                    default => $template->problems(explode('/', $use['field'])[0], (object) $page->fields(), $schema),
+                };
+                foreach ($found as $problem) {
                     if (str_contains($problem['message'], "$media " . Image::NO_ALT)) {
                         $requiring[] = $use;
                         break;

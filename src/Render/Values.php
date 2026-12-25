@@ -44,6 +44,8 @@ final readonly class Values
         private ?FieldTags $siteTags = null,
         /** For the Site Fields: the Page they show on, which an Embed in one of them reads. */
         private ?self $on = null,
+        /** Whether these values are inside a list of the language's own, where nothing has a Translation. */
+        private bool $inOwnList = false,
     ) {}
 
     /** The ID of the Page being rendered. */
@@ -99,9 +101,12 @@ final readonly class Values
     public function of(string $owner, string $path, array $field, mixed $stored, bool $hidden = false): mixed
     {
         $stored = $hidden ? null : $stored;
-        $translation = $hidden || $this->translation === null ? null : $this->page->translation($this->translation, $path);
-        $value = $translation instanceof \stdClass && property_exists($translation, 'value') ? $translation->value : $stored;
         $type = is_string($field['type'] ?? null) ? $field['type'] : '';
+        // A list may have a Translation from when each language had its own, which counts only while the Schema says so.
+        $untranslated = $hidden || $this->inOwnList || ($type === 'list' && ($field['translatable'] ?? false) !== true);
+        $translation = $untranslated || $this->translation === null ? null : $this->page->translation($this->translation, $path);
+        $isTranslated = $translation instanceof \stdClass && property_exists($translation, 'value');
+        $value = $isTranslated ? $translation->value : $stored;
         $name = is_string($field['name'] ?? null) ? $field['name'] : '';
         $id = $this->page->id;
 
@@ -122,7 +127,7 @@ final readonly class Values
             ),
             $type === 'colour' && ($value === null || is_string($value)) => new Colour($id, $path, $value === null ? null : $this->colour($value, $path)),
             $type === 'select' && ($field['multiple'] ?? false) !== true && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
-            $type === 'list' && ($value === null || is_array($value)) => $this->items(TemplateClasses::item($owner, $name), $path, $value ?? [], self::fields($field)),
+            $type === 'list' && ($value === null || is_array($value)) => $this->items(TemplateClasses::item($owner, $name), $path, $value ?? [], self::fields($field), $isTranslated),
             $type === 'sections' && ($value === null || is_array($value)) => $this->sections($path, $value ?? [], self::strings($field['allow'] ?? [])),
             $this->schema->hasFieldType($type) => $this->custom($type, $path, $value),
             default => throw new ContentError("$id $path: a $type Field cannot hold " . get_debug_type($value) . '.'),
@@ -251,27 +256,34 @@ final readonly class Values
             throw new \LogicException("The $kind entry $type places no form.");
         }
 
-        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id), $this->lang());
+        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id), $this->lang(), $this->translation !== null);
     }
 
     /**
      * @param class-string<ItemView> $class
      * @param array<mixed> $stored
      * @param array<string, array<mixed>> $fields
+     * @param bool $own whether the list is the language's own
      * @return list<ItemView>
      */
-    private function items(string $class, string $path, array $stored, array $fields): array
+    private function items(string $class, string $path, array $stored, array $fields, bool $own): array
     {
         $items = [];
+        $values = $own ? $this->inOwnList() : $this;
         foreach ($stored as $item) {
             $id = $item instanceof \stdClass ? $item->id ?? null : null;
             if ($item instanceof \stdClass && is_string($id) && Ids::is('it', $id)) {
-                $values = $item->fields ?? null;
-                $items[] = new $class($this, "$path/$id", $values instanceof \stdClass ? $values : new \stdClass(), $fields, $id);
+                $held = $item->fields ?? null;
+                $items[] = new $class($values, "$path/$id", $held instanceof \stdClass ? $held : new \stdClass(), $fields, $id);
             }
         }
 
         return $items;
+    }
+
+    private function inOwnList(): self
+    {
+        return new self($this->links, $this->dump, $this->schema, $this->code, $this->page, $this->translation, $this->dates, $this->pages, $this->headings, $this->tags, $this->forms, $this->site, $this->siteTags, $this->on, true);
     }
 
     /**

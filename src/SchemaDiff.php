@@ -6,6 +6,7 @@ namespace Leporello;
 
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Content\Translations;
 use Leporello\Media\MediaFile;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Template;
@@ -84,7 +85,7 @@ final class SchemaDiff
 
             return;
         }
-        $this->fields($owner, (object) $page->fields(), '', [$file, $page->id]);
+        $this->fields($owner, (object) $page->fields(), '', ['file' => $file, 'page' => $page->id]);
         foreach ($page->translations() as $lang => $byPath) {
             foreach ($byPath instanceof \stdClass ? array_keys(get_object_vars($byPath)) : [] as $path) {
                 $entry = ['file' => $file, 'page' => $page->id, 'lang' => $lang, 'field' => (string) $path];
@@ -106,7 +107,7 @@ final class SchemaDiff
      *
      * @param string $owner where the Fields sit in the Schema: `templates/termin`, `sectionTypes/hero`
      * @param string $at their Field path, '' for a Page's own Fields
-     * @param array{string, string} $record the file and ID the values belong to
+     * @param array{file: string, page: string, lang?: string} $record the file and ID the values belong to, and the language of a list that has its own
      */
     private function fields(string $owner, \stdClass $values, string $at, array $record): void
     {
@@ -117,7 +118,7 @@ final class SchemaDiff
             $path = $at === '' ? $name : "$at/$name";
             $field = $new[$name] ?? null;
             if ($field === null) {
-                $this->add('orphaned', ['schema' => "$owner/$name"], ['file' => $record[0], 'page' => $record[1], 'field' => $path]);
+                $this->add('orphaned', ['schema' => "$owner/$name"], $record + ['field' => $path]);
             } elseif ($value !== null) {
                 $this->inside("$owner/$name", $field['type'], $value, $path, $record);
             }
@@ -127,7 +128,7 @@ final class SchemaDiff
             $wasRequired = ($old[$name]['required'] ?? false) && !isset($wasHidden[$name]);
             if ($field['required'] && !isset($hidden[$name]) && !$wasRequired && ($values->{$name} ?? null) === null) {
                 $path = $at === '' ? $name : "$at/$name";
-                $this->add('missing', ['schema' => "$owner/$name"], ['file' => $record[0], 'page' => $record[1], 'field' => $path]);
+                $this->add('missing', ['schema' => "$owner/$name"], $record + ['field' => $path]);
             }
         }
     }
@@ -135,7 +136,7 @@ final class SchemaDiff
     /**
      * The Fields inside a sections, list or rich text value: its Sections, list items and Embeds.
      *
-     * @param array{string, string} $record
+     * @param array{file: string, page: string, lang?: string} $record
      */
     private function inside(string $schema, string $type, mixed $value, string $path, array $record): void
     {
@@ -148,14 +149,14 @@ final class SchemaDiff
         foreach ($items as [$item, $owner]) {
             $itemPath = "$path/{$item['id']}";
             if (!isset($this->new['owners'][$owner])) {
-                $this->add('orphaned', ['schema' => $owner], ['file' => $record[0], 'page' => $record[1], 'field' => $itemPath]);
+                $this->add('orphaned', ['schema' => $owner], $record + ['field' => $itemPath]);
             } else {
                 $this->fields($owner, $item['fields'], $itemPath, $record);
             }
         }
     }
 
-    /** @param Entry $entry */
+    /** @param array{file: string, page: string, lang: string, field: string} $entry */
     private function translation(Page $page, string $path, array $entry): void
     {
         [, $was] = self::resolve($this->old, $page, $path);
@@ -167,6 +168,9 @@ final class SchemaDiff
             $this->add('orphanedTranslations', ['schema' => $schema, 'message' => $message], $entry);
         } elseif ($now['type'] !== $was['type']) {
             $this->add('stale', ['schema' => $schema, 'from' => $was['type'], 'to' => $now['type']], $entry);
+        } elseif ($now['type'] === 'list') {
+            $translation = $page->translation($entry['lang'], $path);
+            $this->inside($schema, 'list', $translation instanceof \stdClass ? $translation->value ?? null : null, $path, ['file' => $entry['file'], 'page' => $entry['page'], 'lang' => $entry['lang']]);
         }
     }
 
@@ -208,6 +212,9 @@ final class SchemaDiff
             }
             if (!isset($segments[$i + 1])) {
                 return $field['translatable'] ? [$schema, $field, ''] : [$schema, null, 'is not translatable'];
+            }
+            if ($field['type'] === 'list' && $field['translatable']) {
+                return [$schema, null, Translations::insideOwnList($name)];
             }
             $item = null;
             foreach (self::withFields($values->{$name} ?? null) as $candidate) {

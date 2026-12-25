@@ -28,6 +28,8 @@ final class Form
     private int $retentionDays = self::RETENTION_DAYS;
     /** @var array<string, array{labels: array<string, string>, help: array<string, string>, options: array<string, array<string, string>>}> */
     private array $translations = [];
+    /** @var array<'thanks'|'button', array{string, array<string>}> what thanks() and button() were given: the source language's words, then those of others by language */
+    private array $words = [];
 
     private function __construct(
         public readonly string $name,
@@ -58,6 +60,25 @@ final class Form
     public function translate(string $lang, array $labels = [], array $help = [], array $options = []): self
     {
         $this->translations[$lang] = ['labels' => $labels, 'help' => $help, 'options' => $options];
+
+        return $this;
+    }
+
+    /**
+     * What a visitor reads in the form's place once it is sent, on Pages in the source language, and by name in
+     * another, as in `en: 'Thank you!'`. A language left out keeps Leporello's own words.
+     */
+    public function thanks(string $text, string ...$translations): self
+    {
+        $this->words['thanks'] = [$text, $translations];
+
+        return $this;
+    }
+
+    /** What the button that sends the form says, given as for thanks(). */
+    public function button(string $text, string ...$translations): self
+    {
+        $this->words['button'] = [$text, $translations];
 
         return $this;
     }
@@ -112,7 +133,27 @@ final class Form
             }
         }
 
-        return [...$problems, ...$this->translationProblems($path, $site), ...$this->fields->schemaProblems($path, $site, "the form $this->name", [self::HONEYPOT => "the form's trap for spam robots"])];
+        return [...$problems, ...$this->wordProblems($path, $site), ...$this->translationProblems($path, $site), ...$this->fields->schemaProblems($path, $site, "the form $this->name", [self::HONEYPOT => "the form's trap for spam robots"])];
+    }
+
+    /** @return list<SchemaProblem> an empty text of thanks() or button(), and one in a language the Site does not translate into */
+    private function wordProblems(string $path, Site $site): array
+    {
+        $problems = [];
+        foreach ($this->words as $call => [$text, $translations]) {
+            foreach (['' => $text] + $translations as $lang => $words) {
+                $message = match (true) {
+                    $lang !== '' && !in_array($lang, $site->translationLanguages(), true) => "$call() has words in $lang, which the Site does not translate into",
+                    trim($words) === '' => "$call() has no words" . ($lang === '' ? '' : " in $lang") . '; leave it out for Leporello\'s own',
+                    default => null,
+                };
+                if ($message !== null) {
+                    $problems[] = ['path' => $path, 'message' => $message];
+                }
+            }
+        }
+
+        return $problems;
     }
 
     /**
@@ -148,13 +189,23 @@ final class Form
     /**
      * Its Fields are the visitor's to fill in, not Content, so none of them is translatable.
      *
-     * @return array{label: string, recipient: ?string, retentionDays: int, fields: list<array<string, mixed>>, translations?: array<string, array<string, array<string, string|array<string, string>>>>}
+     * @return array{label: string, recipient: ?string, retentionDays: int, thanks?: string, button?: string, fields: list<array<string, mixed>>, translations?: array<array<string, string|array<string, string|array<string, string>>>>}
      */
     public function toDump(): array
     {
         $fields = array_map(static fn (array $field): array => array_diff_key($field, ['translatable' => true]), $this->fields->toDump());
 
-        return ['label' => $this->label, 'recipient' => $this->recipient, 'retentionDays' => $this->retentionDays, 'fields' => $fields]
-            + ($this->translations === [] ? [] : ['translations' => array_map(array_filter(...), $this->translations)]);
+        $translations = array_map(array_filter(...), $this->translations);
+        foreach ($this->words as $call => [, $byLang]) {
+            foreach ($byLang as $lang => $words) {
+                $translations[$lang][$call] = $words;
+            }
+        }
+
+        return ['label' => $this->label, 'recipient' => $this->recipient, 'retentionDays' => $this->retentionDays]
+            + (isset($this->words['thanks']) ? ['thanks' => $this->words['thanks'][0]] : [])
+            + (isset($this->words['button']) ? ['button' => $this->words['button'][0]] : [])
+            + ['fields' => $fields]
+            + ($translations === [] ? [] : ['translations' => $translations]);
     }
 }
