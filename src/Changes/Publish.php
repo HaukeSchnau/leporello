@@ -19,6 +19,8 @@ use Leporello\Media\Uses;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
+use Leporello\Schema\Field;
+use Leporello\Schema\Fields;
 use Leporello\Schema\File;
 use Leporello\Schema\Image;
 use Leporello\Schema\Sections;
@@ -1027,8 +1029,12 @@ final readonly class Publish
                 $had = $template->problems($field, (object) $before->fields(), $this->schema);
                 foreach ($template->problems($field, (object) $after->fields(), $schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
-                    if ($changed !== [] || !in_array($problem, $had, true)) {
-                        $problems[] = ['page' => $id] + $problem + ['code' => str_contains($problem['message'], File::WRONG_KIND) ? 'wrongKind' : 'invalidValue'];
+                    $inside = array_slice(explode('/', $problem['field']), 1);
+                    $isNew = self::isLost($problem['message'])
+                        ? !self::isLeftover(FieldPath::inside($before->field($field), $inside), FieldPath::inside($after->field($field), $inside))
+                        : $changed !== [] || !in_array($problem, $had, true);
+                    if ($isNew) {
+                        $problems[] = ['page' => $id] + $problem + ['code' => self::codeOf($problem['message'])];
                     }
                 }
             }
@@ -1037,13 +1043,79 @@ final readonly class Publish
                 $at = $problem['field'] ?? null;
                 $changed = array_filter($translationChanges, static fn (array $change) => $change[0] === $problem['lang']
                     && $at !== null && ($at === $change[1]->field || str_starts_with($at, "{$change[1]->field}/")));
+                $path = $changed === [] ? $at : reset($changed)[1]->field;
+                if ($at !== $path && self::isLost($problem['message'])) {
+                    // In a list or a rich text of the language's own, which is one Translation.
+                    $inside = array_slice(explode('/', (string) $at), count(explode('/', (string) $path)));
+                    $read = static function (Page $page) use ($problem, $path, $inside): mixed {
+                        $translation = $page->translation($problem['lang'], (string) $path);
+
+                        return FieldPath::inside($translation instanceof \stdClass ? $translation->value ?? null : null, $inside);
+                    };
+                    if (self::isLeftover($read($before), $read($after))) {
+                        continue;
+                    }
+                }
                 if ($changed !== [] || !in_array($problem, $had, true)) {
-                    $problems[] = ['page' => $id] + $problem + ['code' => str_contains($problem['message'], File::WRONG_KIND) ? 'wrongKind' : 'invalidValue'];
+                    $problems[] = ['page' => $id] + $problem + ['code' => self::codeOf($problem['message'])];
                 }
             }
         }
 
         return $problems;
+    }
+
+    /** Whether a problem is that a value has no Field, Section type or Embed any more, as after an update that removed it. */
+    private static function isLost(string $message): bool
+    {
+        return str_contains($message, Fields::UNKNOWN) || str_contains($message, Field::NOT_ALLOWED) || str_contains($message, Translations::NO_TYPE);
+    }
+
+    /**
+     * Whether what a set holds for a Field that is gone is only what lies on the live Page anyway, or
+     * nothing. The rest of its list goes live then. What someone typed there does not: they hear of it first.
+     */
+    private static function isLeftover(mixed $live, mixed $after): bool
+    {
+        return $after === null || Json::equal($live, $after);
+    }
+
+    /** @return 'unknownField'|'wrongKind'|'invalidValue' */
+    private static function codeOf(string $message): string
+    {
+        return match (true) {
+            self::isLost($message) => 'unknownField',
+            str_contains($message, File::WRONG_KIND) => 'wrongKind',
+            default => 'invalidValue',
+        };
+    }
+
+    /**
+     * What keeps $changes from going live because an update removed its Field, Section type or language, however
+     * well everything else fits.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<array{page: string, field: string, lang?: string, name: string}> each with what a person knows it by
+     */
+    public function lost(array $changes): array
+    {
+        $lost = [];
+        try {
+            $problems = $this->problemsOf($changes);
+        } catch (ContentError) {
+            // A set on a Page that is gone has another reason to wait.
+            return [];
+        }
+        foreach ($problems as $problem) {
+            if (in_array($problem['code'], ['unknownField', 'unknownLanguage'], true) || self::isLost($problem['message'])) {
+                $field = $problem['field'] ?? '';
+                // A Section or an Embed is named by its type, since its path ends in an ID.
+                $name = preg_match('/\A"([^"]+)"/', $problem['message'], $type) === 1 ? $type[1] : substr((string) strrchr("/$field", '/'), 1);
+                $lost[] = ['page' => $problem['page'], 'field' => $field] + (isset($problem['lang']) ? ['lang' => $problem['lang']] : []) + ['name' => $name];
+            }
+        }
+
+        return $lost;
     }
 
     /**

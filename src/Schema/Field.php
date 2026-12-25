@@ -17,6 +17,9 @@ use Leporello\Content\Ids;
 abstract class Field
 {
     /** The problem of a required Field that is empty. */
+    /** How a problem says that a Section or an Embed is of a type its Field doesn't take, or that is gone. */
+    public const string NOT_ALLOWED = ' is not allowed in';
+
     public const string REQUIRED = 'is required';
 
     private ?string $help = null;

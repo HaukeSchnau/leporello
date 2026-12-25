@@ -329,8 +329,8 @@ final readonly class ProposalApi
     }
 
     /**
-     * Why the Proposal can't go live whatever a person chooses per Field: its Page is gone, or its
-     * place in the URL tree is taken since.
+     * Why the Proposal can't go live whatever a person chooses per Field: its Page is gone, its
+     * place in the URL tree is taken since, or an update of the Site removed a Field it fills.
      *
      * @param array<int|string, Page> $live
      * @return list<string>
@@ -343,6 +343,9 @@ final readonly class ProposalApi
             if ($change->field !== '$page' && $change->field !== '$path' && !isset($byId[$change->page])) {
                 $obstacles[] = self::NO_PAGE;
             }
+        }
+        foreach ($obstacles === [] ? $this->publish->lost($set->changes) : [] as ['name' => $name]) {
+            $obstacles[] = "„{$name}“ gibt es auf der Website nicht mehr. So kann der Vorschlag nicht online gehen: Lehn ihn ab und bitte deinen Assistenten um einen neuen.";
         }
         $conflicts = $set->conflicts();
         foreach (is_array($conflicts) ? $conflicts : [] as $conflict) {

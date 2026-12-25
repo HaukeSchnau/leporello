@@ -13,7 +13,7 @@ export function GoneFields(props: { readonly gone: ReadonlyArray<Editor.Gone>; r
       <h2 className="cf-h" id={id}>
         {one === undefined ? `${props.gone.length} Felder gibt es nicht mehr` : `Das Feld „${one.label}“ gibt es nicht mehr`}
       </h2>
-      <p className="cf-p">Du hattest hier etwas geschrieben, das noch nicht gespeichert war. Inzwischen wurde die Website umgebaut. Brauchst du den Text noch, kopier ihn dir und setz ihn an anderer Stelle ein.</p>
+      <p className="cf-p">Du hattest hier etwas geschrieben, das noch nicht online war. Inzwischen wurde die Website umgebaut. Brauchst du den Text noch, kopier ihn dir und setz ihn an anderer Stelle ein.</p>
       {props.gone.map((entry) => (
         <Entry key={`${entry.key} ${entry.path}`} entry={entry} context={props.context} />
       ))}

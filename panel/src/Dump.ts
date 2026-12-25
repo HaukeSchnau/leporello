@@ -415,7 +415,8 @@ const sectionsValue = (field: SectionsField, embeds: Embeds, kit: Kit) => {
       for (const section of sections) {
         if (!SECTION_ID.test(section.id)) return "Ein Abschnitt braucht eine ID aus se_ und einer ULID."
         const known = byType.get(section.type)
-        if (known === undefined) return `Ein Abschnitt vom Typ ${section.type} ist hier nicht erlaubt.`
+        // One whose type an update removed stays on the Page, and keeps nobody from editing the others.
+        if (known === undefined) continue
         const found = known.first(section.fields)
         if (found !== undefined) return `${known.type.label}, ${found.field.label}: ${found.message}`
       }
@@ -440,6 +441,8 @@ const richTextValue = (field: RichTextField, embeds: Embeds, kit: Kit) =>
     Schema.makeFilter((doc: RichText.Doc) => {
       for (const node of FieldPath.embeds(doc)) {
         const embed = (field.embeds ?? []).includes(node.attrs.type) ? embeds[node.attrs.type] : undefined
+        // Nor does an Embed an update removed.
+        if (embeds[node.attrs.type] === undefined) continue
         if (embed === undefined) return `Ein ${node.attrs.type}-Element ist hier nicht erlaubt.`
         const found = firstOf(embed.fields, embeds, kit)(node.attrs.fields)
         if (found !== undefined) return `${embed.label}, ${found.field.label}: ${found.message}`

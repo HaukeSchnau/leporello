@@ -13,6 +13,7 @@ use Leporello\Changes\Drift;
 use Leporello\Changes\DueRun;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Migrate;
+use Leporello\Changes\Migration;
 use Leporello\Changes\Migrations;
 use Leporello\Changes\Prune;
 use Leporello\Changes\Publish;
@@ -397,7 +398,27 @@ final class Cli
             throw new SchemaError('build/schema.json is not a Schema dump. Build it again from the Schema Content was written against.');
         }
 
-        return [0, SchemaDiff::of($old, $new, $site->content, dirname($site->content) . '/media')];
+        return [0, SchemaDiff::of($old, $new, $site->content, dirname($site->content) . '/media') + ['pending' => self::lostInPending($site, $schema)]];
+    }
+
+    /**
+     * The drafts, Proposals and scheduled sets that hold something the changed Schema has no Field for. Their
+     * authors are told once it is live: a draft goes on without it, and the others wait for a person.
+     *
+     * @return list<array{file: string, status: string, page: string, field: string, lang?: string}>
+     */
+    private static function lostInPending(SiteFiles $site, Site $schema): array
+    {
+        $lost = [];
+        $publish = Publish::of($site, $schema);
+        foreach (Migration::sets("$site->content/.changes/pending") as $set) {
+            foreach ($set->status === 'rejected' ? [] : $publish->lost($set->changes) as $at) {
+                unset($at['name']);
+                $lost[] = ['file' => "content/.changes/pending/$set->id.json", 'status' => $set->status] + $at;
+            }
+        }
+
+        return $lost;
     }
 
     /** @return array{int, array<string, mixed>} */

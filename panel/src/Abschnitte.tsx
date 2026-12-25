@@ -5,6 +5,7 @@ import { useAtomValue } from "@effect/atom-react"
 import { useId, useRef, useState } from "react"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import { Lost } from "./Lost.ts"
 import { Menu, MenuItem } from "./Menu.tsx"
 import { Sections } from "./Sections.ts"
 import { SectionOpen, useFocus } from "./Uebersetzung.tsx"
@@ -133,8 +134,9 @@ function Row(props: {
           type="button"
           aria-label={`${label} duplizieren`}
           title="Duplizieren"
+          disabled={!(section.type in props.editing.kit)}
           onClick={() => {
-            const copy = Sections.duplicate(section)
+            const copy = Lost.inCopy(props.editing, Sections.duplicate(section))
             controller.changeSections(props.field, (now) => now.flatMap((candidate) => (candidate.id === section.id ? [candidate, copy] : [candidate])))
             controller.select(`${props.field}/${copy.id}`)
           }}
