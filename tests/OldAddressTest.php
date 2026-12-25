@@ -21,6 +21,7 @@ final class OldAddressTest extends TestCase
         $this->redirectOldAddresses([
             '/impressum-2' => self::KONTAKT,
             '/kurse/Brot%20backen/' => self::KURS . '#anmeldung',
+            '/2019/11' => self::TERMINE . '?jahr=2019#liste',
             '/Über-uns.html' => '/backstube/',
             '/wp-content/uploads/2019/flyer.pdf' => self::FILE,
             '/laden' => 'https://laden.example/start?von=alt',
@@ -35,6 +36,7 @@ final class OldAddressTest extends TestCase
         self::assertAnswer(301, '/kontakt/?von=brief', $this->get('/impressum-2?von=brief'));
         self::assertAnswer(301, '/termine/brotbackkurs/#anmeldung', $this->get('/kurse/Brot%20backen'));
         self::assertAnswer(301, '/termine/brotbackkurs/?von=brief#anmeldung', $this->get('/kurse/Brot%20backen?von=brief'));
+        self::assertAnswer(301, '/termine/?jahr=2019&von=brief#liste', $this->get('/2019/11?von=brief'));
         self::assertAnswer(301, '/backstube/', $this->get('/%C3%9Cber-uns.html'));
         self::assertAnswer(302, '/media/' . self::FILE . '/06d0819da0373ed5.jpg', $this->get('/wp-content/uploads/2019/flyer.pdf'), 'A file\'s URL changes with its version, so no browser may keep it.');
         self::assertAnswer(301, 'https://laden.example/start?von=alt', $this->get('/laden'));

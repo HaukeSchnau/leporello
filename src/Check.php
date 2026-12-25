@@ -132,7 +132,7 @@ final readonly class Check
         $tree = UrlTree::of($site);
         $library = Library::of($site);
         foreach ($addresses->all() as ['path' => $path, 'query' => $query, 'to' => $to]) {
-            $id = explode('#', $to)[0];
+            $id = substr($to, 0, strcspn($to, '?#'));
             $message = match (true) {
                 $query === [] && $tree->page($path) !== null => 'never redirects, because a Page has this URL',
                 Ids::isMedia($id) => $library->url($id) === null ? "leads to $id, which the media library does not have" : null,

@@ -11,7 +11,7 @@ namespace Leporello\Render;
  *
  * A key is an address from the first slash on, as the old Site printed it: `/ueber-uns`, a file such as
  * `/wp-content/uploads/plan.pdf`, or an address with a query, `/?p=1003`. A slash at its end makes no
- * difference. Its value is a Page ID, with a `#anchor` if need be, a media ID, a path or an https URL.
+ * difference. Its value is a Page ID, with a `?query` or `#anchor` if need be, a media ID, a path or an https URL.
  *
  * @phpstan-type OldAddress array{path: string, query: array<string, string>, to: string}
  */
@@ -20,7 +20,7 @@ final readonly class OldAddresses
     /** Prefixes that Leporello answers itself, before it looks for a Page. */
     private const string TAKEN = '~\A/(?:_leporello|\.well-known|assets|mcp|panel)/~';
 
-    private const string TARGET = '~\A(?:pg_[0-9A-HJKMNP-TV-Z]{26}(?:#[^\s#]+)?|md_[0-9A-HJKMNP-TV-Z]{26}|/(?!/)[^\s\\\\]*|https?://[^\s/\\\\]+[^\s\\\\]*)\z~';
+    private const string TARGET = '~\A(?:pg_[0-9A-HJKMNP-TV-Z]{26}(?:\?[^\s#]+)?(?:#[^\s#]+)?|md_[0-9A-HJKMNP-TV-Z]{26}|/(?!/)[^\s\\\\]*|https?://[^\s/\\\\]+[^\s\\\\]*)\z~';
 
     /** @param array<string, list<OldAddress>> $byPath in the order of the file */
     private function __construct(private array $byPath) {}

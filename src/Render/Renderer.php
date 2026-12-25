@@ -225,7 +225,7 @@ final readonly class Renderer
      */
     private function leadsTo(array $address): ?array
     {
-        [$to, $anchor] = explode('#', $address['to'], 2) + [1 => ''];
+        $to = substr($address['to'], 0, strcspn($address['to'], '?#'));
         if (Ids::isMedia($to)) {
             $url = Library::of($this->site)->url($to);
 
@@ -242,7 +242,7 @@ final readonly class Renderer
         return match (true) {
             $page === null => [410, null],
             $page->status === 'draft' => null,
-            default => [isset($urls[$lang]) ? 301 : 302, ($urls[$lang] ?? $urls[$source]) . ($anchor === '' ? '' : "#$anchor")],
+            default => [isset($urls[$lang]) ? 301 : 302, ($urls[$lang] ?? $urls[$source]) . substr($address['to'], strlen($to))],
         };
     }
 

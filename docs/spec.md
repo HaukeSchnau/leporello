@@ -529,7 +529,7 @@ From fu-1a6b7373:
   - After an English Translation is removed, the old English URL answers 302 to the German page, by the missing-Translation rule.
   - A Page that is now a draft gets no redirect, so nothing points visitors at a draft.
   - Two sibling Pages with the same English slug are refused by Publish and reported by `check`.
-- **Addresses from before Leporello** lead where `site/redirects.php` says. It returns an array: the old address from its first slash on, to a Page ID (with a `#anchor` if need be), a media ID, a path or an https URL. The developer writes it when a Site moves here; the panel never edits it.
+- **Addresses from before Leporello** lead where `site/redirects.php` says. It returns an array: the old address from its first slash on, to a Page ID (with a `?query` or `#anchor` if need be), a media ID, a path or an https URL. The developer writes it when a Site moves here; the panel never edits it.
   - An address may name a file (`/wp-content/uploads/plan.pdf`) or a query (`/?p=1003`). One with a query fits when the request has all its parameters, goes before the Page at the path, and keeps the request's other parameters. A slash at the end and percent-encoding make no difference, upper and lower case do. The first that fits wins.
   - A Page's ID, not its URL, so an old address follows the Page when a client moves it, in one hop. It answers 301 in the language of the old address, 302 to the German page without that Translation, 410 when the Page is deleted, and 404 for a draft. A media file answers 302, because its URL changes with its version.
   - A live Page at the address wins, and so does the redirect of a Page that moved away from it here. A deleted Page's URL can get a new place this way instead of its 410.
