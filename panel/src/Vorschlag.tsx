@@ -19,6 +19,7 @@ import { PreviewLinks } from "./Teilen.tsx"
 import { Visibility } from "./Visibility.ts"
 import { Abschnitt, type Context, Felder, Wert } from "./Wert.tsx"
 import { Typed } from "./Typed.ts"
+import { Worded } from "./Worded.tsx"
 
 // The review of an Assistant's Proposal at #/vorschlaege/<cs_>: each change against the live Page,
 // the Pages with the Proposal applied, and the decision. Accepting sends the hash of the Proposal on
@@ -99,12 +100,12 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
     (error: Failure): string => {
       switch (error._tag) {
         case "Api.Unauthorized":
-          Panel.signedOut(registry)
+          Panel.signedOut(registry, error)
           return error.message
         case "Api.Refused":
           return error.message
         case "Api.Invalid":
-          return `Der Vorschlag passt nicht mehr zur Website, deshalb wurde nichts freigegeben. ${error.problems.map(Api.problemText).join(" ")}`
+          return `Der Vorschlag passt nicht mehr zur Website, deshalb wurde nichts freigegeben. ${error.problems.map((problem) => Api.problemText(problem)).join(" ")}`
         default:
           return "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal."
       }
@@ -205,7 +206,7 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
             }
           />
         )}
-        {refusal !== null && <Problem alert>{refusal}</Problem>}
+        {refusal !== null && <Problem alert><Worded text={refusal} /></Problem>}
         {isOpen && (
           <Entscheidung
             id={id}

@@ -35,7 +35,7 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
     setBusy(true)
     // A wrong code answers 401 like a wrong password, and the session at the second factor stays.
     const worded = effect.pipe(Effect.catchTag("Api.Unauthorized", (failure) => Effect.fail(new Api.Refused({ status: 401, message: failure.message }))))
-    await Attempt.run(worded, (done) => Panel.entered(registry, done), (shown) => setProblem(shown ?? "Der Code stimmt nicht."))
+    await Attempt.run(worded, (done) => Panel.entered(registry, done), (shown) => setProblem(typeof shown === "string" ? shown : "Der Code stimmt nicht."))
     setBusy(false)
   }
 
@@ -87,11 +87,11 @@ export function Enrol({ session }: { readonly session: Api.Session }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const done = (full: Api.Session) => Panel.entered(registry, full)
-  const signedOut = () => Panel.signedOut(registry)
+  const signedOut = (failure: Api.Unauthorized) => Panel.signedOut(registry, failure)
 
   const passkey = async () => {
     setBusy(true)
-    await Attempt.run(addPasskey(session.csrf), done, (shown) => (shown === null ? signedOut() : setProblem(shown)))
+    await Attempt.run(addPasskey(session.csrf), done, (shown) => (typeof shown === "string" ? setProblem(shown) : signedOut(shown)))
     setBusy(false)
   }
 
@@ -124,7 +124,7 @@ export function Security({ session }: { readonly session: Api.Session }) {
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const { csrf } = session
-  const signedOut = () => Panel.signedOut(registry)
+  const signedOut = (failure: Api.Unauthorized) => Panel.signedOut(registry, failure)
 
   const run = async <A,>(effect: Effect.Effect<A, Attempt.Failure>, then: (value: A) => unknown) => {
     setBusy(true)
@@ -134,7 +134,7 @@ export function Security({ session }: { readonly session: Api.Session }) {
         setProblem(null)
         return then(value)
       },
-      (shown) => (shown === null ? signedOut() : setProblem(shown)),
+      (shown) => (typeof shown === "string" ? setProblem(shown) : signedOut(shown)),
     )
     setBusy(false)
   }

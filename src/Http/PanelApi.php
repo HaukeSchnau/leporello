@@ -42,6 +42,7 @@ use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
 use Leporello\Schema\Template;
 use Leporello\SiteFiles;
+use Leporello\TestHooks;
 use Leporello\Users\Account;
 use Leporello\Users\AccountEntry;
 use Leporello\Users\AccountError;
@@ -129,7 +130,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
         }
         // A media file is edited through the same routes as a Page, under media/ and by its ID.
-        $media = $parts[0] === 'media' && !in_array($route, ['media/publish', 'media/received'], true) ? $parts[1] ?? null : null;
+        $media = $parts[0] === 'media' && !in_array($route, ['media/publish', 'media/received', 'media/lost'], true) ? $parts[1] ?? null : null;
         if ($media !== null && !Ids::isMedia($media)) {
             return self::json(400, ['error' => 'Das ist keine Datei-ID.']);
         }
@@ -248,7 +249,8 @@ final readonly class PanelApi
             // PUT, because PHP checks a POST body against `post_max_size`, 8 MB by default, before a
             // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
             ['PUT', 'media'] => $write(fn (Account $account): array => $this->upload($request, $account)),
-            ['POST', 'media/publish'] => $write(fn (Account $account): array => $this->publishArriving($account, drops: ($request->body ?? '') !== '')),
+            ['POST', 'media/publish'] => $write(fn (Account $account): array => $this->publishArriving($account)),
+            ['POST', 'media/lost'] => $write(fn (Account $account): array => $this->forgetLost($request, $account)),
             ['POST', 'media/received'] => $write(fn (Account $account): array => $this->receivedFiles($request, $account)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
             ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $media)),
@@ -879,7 +881,7 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $page = $sets->preview(self::author($account), $id);
         $changes = $sets->of(self::author($account), $id)->changes ?? [];
-        $arriving = $sets->arriving(self::author($account))->changes ?? [];
+        $arriving = $sets->arriving(self::author($account));
         if ($page === null) {
             return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
         }
@@ -1018,7 +1020,7 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $drafts = $sets->drafts(self::author($account));
         // What the person is sending is theirs to use before the last file is there and all go live.
-        $arriving = $sets->arriving(self::author($account))->changes ?? [];
+        $arriving = $sets->arriving(self::author($account));
         $library = Publish::of($this->site, $this->site->schema())->media()->library($arriving);
         $pages = $this->livePages()->all($this->site->schema());
         $media = [];
@@ -1198,6 +1200,7 @@ final readonly class PanelApi
 
                 return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', $limit >> 20) . ($isWav ? ' Speichere die Aufnahme als MP3, dann ist sie etwa zehnmal kleiner.' : ''), 'code' => 'tooBig']);
             }
+            TestHooks::crashPoint('received');
             $turn = $this->turn();
 
             return $store($path, $name);
@@ -1264,12 +1267,17 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'X-Leporello-Upload ist eine ULID.']);
         }
 
-        $answer = fn (?\Closure $note = null): array => $this->received(
-            $request,
-            fn (string $path, string $name): array => $this->imported(...(new Import($this->site, self::author($account)))->file($path, $name, $request->header('X-Leporello-More') !== '', $note)),
-        );
+        $receipts = new Receipts($this->site, self::author($account));
+        $answer = fn (?\Closure $note = null): array => $this->received($request, function (string $path, string $name) use ($request, $account, $key, $receipts, $note): array {
+            [$file, $answer] = (new Import($this->site, self::author($account)))->file($path, $name, $request->header('X-Leporello-More') !== '', $note);
+            if ($answer['result'] === 'waits' && $key !== '' && $receipts->isAlone($key)) {
+                $this->publishWaiting($account);
+            }
 
-        return $key === '' ? $answer() : (new Receipts($this->site, self::author($account)))->during($key, $answer);
+            return $this->imported($file, $answer);
+        });
+
+        return $key === '' ? $answer() : $receipts->during($key, $answer);
     }
 
     /**
@@ -1291,28 +1299,58 @@ final readonly class PanelApi
         $receipts = new Receipts($this->site, self::author($account));
         // Under the Site lock, which first finishes what a request that died had put online.
         $holds = fn (string $id): bool => Publish::of($this->site, $this->site->schema())->hold(
-            fn (): bool => Library::of($this->site)->holds($id) || in_array($id, array_column($this->editingSets()->arriving(self::author($account))->changes ?? [], 'page'), true),
+            fn (): bool => Library::of($this->site)->holds($id) || in_array($id, array_column($this->editingSets()->arriving(self::author($account)), 'page'), true),
         );
 
         return self::json(200, ['stored' => array_values(array_filter($keys, static fn (mixed $key): bool => is_string($key) && $receipts->has($key, $holds)))]);
     }
 
     /**
-     * Puts the files online that the person sent and that wait for the rest, in one Change set. One whose bytes
-     * are gone can't go along: it is dropped, and `lost` names it by its title.
+     * Puts the files online that the person sent and that wait for the rest, as nothing more of them is to come.
+     * One still under way, of a tab that closed or that the panel broke off, follows by itself.
      *
-     * @param bool $drops whether the caller tells the person, as a panel does that sends `{}` along. Otherwise such a file waits on.
      * @return array{int, string, array<string, string>}
      */
-    private function publishArriving(Account $account, bool $drops): array
+    private function publishArriving(Account $account): array
     {
-        // A file the panel broke off may still be resized, and goes along.
-        $turn = $this->turn();
-        fclose($turn);
-        [$id, $lost] = $this->editingSets()->partArriving(self::author($account), $drops);
+        (new Receipts($this->site, self::author($account)))->leaveAlone();
+        // One that is being resized right now goes along.
+        fclose($this->turn());
+
+        return $this->publishWaiting($account);
+    }
+
+    /**
+     * Puts the files online that wait, in one Change set. One whose bytes are gone can't go along: `lost` names
+     * it each time, until the panel says that the person has read it (forgetLost()).
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function publishWaiting(Account $account): array
+    {
+        [$id, $lost] = $this->editingSets()->partArriving(self::author($account));
         $answer = $id === null ? ['result' => 'nothing'] : Publish::of($this->site, $this->site->schema())($id);
 
         return in_array($answer['result'], ['nothing', 'live', 'already'], true) ? self::json(200, $answer + ['lost' => $lost]) : self::published($answer);
+    }
+
+    /**
+     * The person has read that the files `{files: [<media ID>]}` are not whole any more.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function forgetLost(Request $request, Account $account): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        if (!is_array($input->files ?? null)) {
+            return self::json(400, ['error' => 'files ist eine Liste von Datei-IDs.']);
+        }
+        $this->editingSets()->forgetLost(self::author($account), array_values(array_filter($input->files, is_string(...))));
+
+        return self::json(200, ['result' => 'forgotten']);
     }
 
     /**
@@ -1332,9 +1370,10 @@ final readonly class PanelApi
     /** Puts the files online that still wait for the rest when one is in $text: IDs, or a Change set that is about to go live. */
     private function bring(Account $account, string $text): void
     {
-        foreach ($this->editingSets()->arriving(self::author($account))->changes ?? [] as $change) {
+        foreach ($this->editingSets()->arriving(self::author($account)) as $change) {
             if (str_contains($text, $change->page)) {
-                $this->publishArriving($account, drops: false);
+                fclose($this->turn());
+                $this->publishWaiting($account);
 
                 return;
             }

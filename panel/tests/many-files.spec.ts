@@ -267,6 +267,18 @@ for (const width of [1440, 390]) {
       await expect(files(page)).toHaveCount(3)
       expect(await titles(site)).toEqual(["Zwei"])
       await shot(page, "datei-weg", width)
+
+      // Until the person has read it, each visit says so again.
+      await page.reload()
+      await expect(page.getByText("„Eins“ ist auf dem Server nicht mehr vollständig")).toBeVisible()
+      const read = page.waitForResponse("**/panel/api/media/lost")
+      await page.getByRole("button", { name: "Ausblenden" }).click()
+      await read
+      const asked = page.waitForResponse(publish)
+      await page.reload()
+      await asked
+      await expect(files(page)).toHaveCount(3)
+      await expect(page.getByText("nicht mehr vollständig")).toHaveCount(0)
     })
 
     test("an empty entry that was added and removed again keeps nothing after it from going online", async ({ page, site }) => {
@@ -633,4 +645,50 @@ test("a file the library has is used where it was sent again", async ({ page, si
   await image.getByLabel("Bild hochladen").setInputFiles(`${MEDIA}/flyer.pdf`)
   await expect(image.getByRole("alert")).toHaveText("! Diese Art von Datei passt nicht in dieses Feld. Es nimmt: Bilder.")
   expect(await uploaded(site)).toHaveLength(1)
+})
+
+test("files whose answer got lost go online with those that follow, once the server is back", async ({ page, site }) => {
+  const before = (await entries(site)).length
+  await logIn(page, site)
+  await open(page, "Mediathek")
+  await expect(files(page)).toHaveCount(2)
+  const publish = "**/panel/api/media/publish"
+  await page.route(publish, (route) => route.abort("connectionreset"))
+  const upload = "**/panel/api/media"
+  await page.route(upload, async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback()
+    await route.fetch()
+    return route.abort("connectionreset")
+  })
+  const chosen = library(page).getByLabel("Dateien hochladen")
+  await chosen.setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+  await expect(rows(page).filter({ hasText: "Die Verbindung ist abgebrochen." })).toHaveCount(2)
+  await page.unroute(upload)
+
+  await chosen.setInputFiles([await site.photo("Drei.jpg", 1000, 1000)])
+  // One file alone opens once it is stored.
+  await expect(page.getByRole("heading", { name: "Drei" })).toBeVisible()
+  await page.unroute(publish)
+
+  await expect.poll(async () => (await uploaded(site)).length === 3 && (await uploaded(site)).every((id) => existsSync(join(site.root, "media", id, "media.json")))).toBe(true)
+  expect(await titles(site)).toEqual(["Eins", "Zwei", "Drei"])
+  expect((await entries(site)).length).toBe(before + 1)
+})
+
+test("what an earlier visit left waiting goes online although the server is busy as the panel opens", async ({ page, site }) => {
+  await logIn(page, site)
+  await open(page, "Mediathek")
+  const publish = "**/panel/api/media/publish"
+  await page.route(publish, (route) => route.abort("connectionreset"))
+  await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+  await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
+  await page.goto("chrome://crash").catch(() => undefined)
+
+  const next = await page.context().newPage()
+  let asked = 0
+  await next.route(publish, (route) => (++asked === 1 ? route.fulfill({ status: 503, json: { error: "Gerade ist viel los." } }) : route.fallback()))
+  await next.goto(`${site.url}/panel/#/medien`)
+  await expect(files(next)).toHaveCount(4)
+  await expect.poll(async () => (await uploaded(site)).every((id) => existsSync(join(site.root, "media", id, "media.json")))).toBe(true)
+  await expect(next.getByText("Gerade ist viel los.")).toHaveCount(0)
 })

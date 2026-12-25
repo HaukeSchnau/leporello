@@ -11,7 +11,7 @@ import { FieldPath } from "./FieldPath.ts"
 import { FieldEditor } from "./Formular.tsx"
 import { PlainText } from "./PlainText.ts"
 import { RichText } from "./RichText.ts"
-import { canShow, extensionsFor, holdsFor, type Hooks, RichTextTools, SYNC, sync } from "./RichTextInput.tsx"
+import { canShow, extensionsFor, holdsFor, type Hooks, RichTextTools, SYNC, sync, takenBy } from "./RichTextInput.tsx"
 
 // The editor of the one text that is edited on the page canvas. It turns the element that shows the
 // Field into an input, writes to the same atom as the card, and gives the element back when it closes.
@@ -175,7 +175,7 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
       element: { mount: host },
       // The panel's stylesheets don't reach the frame; Canvas.ts holds what the editor needs there.
       injectCSS: false,
-      extensions: extensionsFor(holds, hooks, embedView(rendered, shown.current, embeds)),
+      extensions: extensionsFor(holds, takenBy(field, embeds), hooks, embedView(rendered, shown.current, embeds)),
       content: RichText.toEditor(initial),
       editorProps: {
         attributes: { role: "textbox", "aria-multiline": "true", "aria-label": field.label },

@@ -26,6 +26,7 @@ import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
 import { VariantAndTone } from "./VariantAndTone.tsx"
 import { Address } from "./Website.tsx"
+import { Worded } from "./Worded.tsx"
 
 /**
  * The Formular Surface, the fields card: one editor per Field of what is selected, the selected
@@ -202,7 +203,7 @@ export function About(props: { readonly id: string; readonly field: Dump.Editabl
         props.field.help !== undefined && <span className="hint">{props.field.help}</span>
       ) : (
         <span className="problem" role="alert">
-          <span className="problem-mk" aria-hidden="true">!</span> {problem}
+          <span className="problem-mk" aria-hidden="true">!</span> <Worded text={problem} />
         </span>
       )}
       {props.extra}
@@ -783,7 +784,7 @@ function MediaInput({ field, path, controller }: EditorProps<Dump.OtherField>) {
       <div className="fld-about" id={`${id}-about`}>
         {message !== undefined ? (
           <span className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {message}
+            <span className="problem-mk" aria-hidden="true">!</span> <Worded text={message} />
           </span>
         ) : (
           <>

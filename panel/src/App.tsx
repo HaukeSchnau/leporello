@@ -43,6 +43,7 @@ import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
 import type { Context } from "./Wert.tsx"
 import { Welcome } from "./Welcome.tsx"
+import { Worded } from "./Worded.tsx"
 
 export function App() {
   const route = Route.useRoute()
@@ -99,7 +100,7 @@ function Shell(props: {
         csrf: props.session.csrf,
         account: props.session.account.id,
         dump: props.dump,
-        onUnauthorized: () => Panel.signedOut(registry),
+        onUnauthorized: (failure) => Panel.signedOut(registry, failure),
         onPublished: () => {
           void Panel.refreshPages(registry)
           // A Publish may change a file's metadata or where files are used.
@@ -527,7 +528,7 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const gone = useAtomValue(Editor.goneAtom)
   return notice === null ? null : (
     <p className="notice notice-now" role="status">
-      {notice}
+      <Worded text={notice} />
       {gone !== null && (
         <>
           {" "}

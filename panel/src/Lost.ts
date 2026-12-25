@@ -6,7 +6,7 @@ import { FieldPath } from "./FieldPath.ts"
 import { RichText } from "./RichText.ts"
 import { Sections } from "./Sections.ts"
 
-// An update of the Site can remove a Field, a Section type, an Embed, a list's sub-field or a language that
+// An update of the Site can remove a Field, a Section type, an Embed, a list's sub-field or a language, or make a text a list, that
 // drafts still hold a value for. The server takes nothing typed there, and would refuse everything around it
 // too. So such values are taken out of a draft as it opens: the person reads them and copies what they need.
 // What lies on the live Page anyway stays where it is, since the draft did not put it there.
@@ -50,8 +50,34 @@ const inFields = (fields: ReadonlyArray<Dump.Field>, values: Values, live: Value
     }),
   )
 
-/** The value of a Field that is still there, without what is gone inside it. */
+/** Whether the Field's editor can show the value. A text typed where a number or an address belongs is one it shows, with what is wrong. */
+const isShown = (field: Dump.Field, value: unknown, known: Known): boolean => {
+  switch (field.type) {
+    case "list":
+    case "sections":
+      return Array.isArray(value)
+    case "richtext":
+      return isDoc(value)
+    case "toggle":
+    case "date":
+    case "time":
+      return Dump.problem(Dump.valueSchema(field, known.embeds, known.kit), value) === undefined
+    case "select":
+      return field.multiple === true ? Array.isArray(value) : !Predicate.isObjectOrArray(value)
+    case "custom":
+    case "other":
+      return true
+    default:
+      return !Predicate.isObjectOrArray(value)
+  }
+}
+
+/** The value of a Field that is still there, without what is gone inside it. All of it is when an update made it a Field of another kind. */
 const inValue = (field: Dump.Field, value: unknown, live: unknown, path: string, known: Known, lost: Array<Lost>): unknown => {
+  if (isTyped(value, live) && !isShown(field, value, known)) {
+    lost.push({ path, name: field.label, value })
+    return live ?? null
+  }
   if (field.type === "list")
     return FieldPath.changeItems(value, (items) =>
       items.map((item) => {
@@ -97,7 +123,9 @@ const stays = (known: Known, live: Values, values: Values, { path, value }: Entr
     const field = translation === undefined ? undefined : Dump.fieldAt(known.fields, translation.field, { values, embeds: known.embeds, kit: known.kit })
     if (known.languages.includes(lang) && (translation === undefined || (Predicate.hasProperty(field, "translatable") && field.translatable === true))) {
       if (field === undefined || !Predicate.hasProperty(value, "value")) return { path, value }
-      const inner = inValue(field, value.value, Draft.translatedValue(live[path]), path, known, lost)
+      const online = Draft.translatedValue(live[path])
+      const inner = inValue(field, value.value, online, path, known, lost)
+      if (inner !== value.value && Draft.equal(inner, online ?? null)) return { path, value: live[path] ?? null }
       return { path, value: inner === null ? null : { ...value, value: inner } }
     }
     const text = Draft.translatedValue(value)

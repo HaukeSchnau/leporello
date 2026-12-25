@@ -1,4 +1,4 @@
-import { readdir, readFile, writeFile } from "node:fs/promises"
+import { readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
 import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
@@ -100,4 +100,63 @@ test("nobody else sees what was typed, and logging out drops it", async ({ page,
   await page.getByRole("button", { name: "Abmelden" }).click()
   await logIn(page, site)
   await expect(title(page)).toHaveValue("")
+})
+
+test("a session someone ended keeps no form, unlike one that ran out", async ({ page, site }) => {
+  await page.goto(`${site.url}/panel/#/seiten/neu`)
+  await logIn(page, site)
+  await title(page).fill("Geheime Pläne")
+  // As another tab does that logs out.
+  const sessions = join(site.root, "storage/sessions")
+  for (const file of await readdir(sessions)) await rm(join(sessions, file))
+  await create(page).click()
+  await expect(ranOut(page)).toBeVisible()
+
+  await logIn(page, site)
+  await expect(title(page)).toHaveValue("")
+})
+
+test("logging out drops a form that closes before the server has answered", async ({ page, site }) => {
+  await page.goto(`${site.url}/panel/#/seiten/neu`)
+  await logIn(page, site)
+  await title(page).fill("Geheime Pläne")
+  await runOut(site)
+  let answer = () => {}
+  const held = new Promise<void>((resolve) => (answer = resolve))
+  await page.route("**/panel/api/logout", async (route) => {
+    await held
+    await route.fulfill({ status: 200, contentType: "application/json", body: "null" })
+  })
+  await page.getByRole("button", { name: "Abmelden" }).click()
+  await create(page).click()
+  await expect(ranOut(page)).toBeVisible()
+  answer()
+  await expect(ranOut(page)).toHaveCount(0)
+
+  await logIn(page, site)
+  await expect(page.getByRole("combobox", { name: "Vorlage" })).toBeVisible()
+  await expect(title(page)).toHaveValue("")
+})
+
+test("a kind of Page that an update removed meanwhile gives way to one there is, and the rest is kept", async ({ page, site }) => {
+  await page.goto(`${site.url}/panel/#/seiten/neu`)
+  await logIn(page, site)
+  const kind = page.getByRole("combobox", { name: "Vorlage" })
+  await kind.selectOption({ label: "Artikel" })
+  await title(page).fill("Neues vom Hafen")
+  await runOut(site)
+  await create(page).click()
+  await expect(ranOut(page)).toBeVisible()
+  // The panel hears of the update with the next login.
+  await page.route("**/panel/api/schema", async (route) => {
+    const response = await route.fetch()
+    const { artikel: _, ...templates } = (await response.json()).templates
+    await route.fulfill({ response, json: { ...(await response.json()), templates } })
+  })
+
+  await logIn(page, site)
+  await expect(title(page)).toHaveValue("Neues vom Hafen")
+  await expect(kind).not.toHaveValue("artikel")
+  await create(page).click()
+  await expect(page.getByRole("region", { name: "Formular" }).getByRole("heading", { name: "Neues vom Hafen" })).toBeVisible()
 })

@@ -1082,7 +1082,7 @@ final readonly class Publish
      *
      * @param array{code: string, message: string, ...} $problem
      */
-    public static function isGone(array $problem): bool
+    private static function isGone(array $problem): bool
     {
         return in_array($problem['code'], ['unknownField', 'unknownLanguage'], true) || self::isLost($problem['message']);
     }

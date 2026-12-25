@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema"
 import type { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { Kind } from "./Kind.ts"
+import { Reasons } from "./Reasons.ts"
 
 // The panel's JSON API under /panel/api/ (src/Http/PanelApi.php). The session cookie authenticates;
 // every write carries the session's CSRF token in a header.
@@ -198,14 +199,21 @@ const problemTexts: Readonly<Record<string, string>> = {
   unknownField: "Dieses Feld gibt es auf der Seite nicht mehr.",
 }
 
+/** Stands before the server's own reason in problemText(). Worded.tsx shows it small. */
+export const REASON = " Grund: "
+
 /**
- * A problem in German: the server's own message for a code it words, the panel's text for a code it
- * knows, and otherwise a general line with the server's English detail, which says what is wrong.
+ * A problem in German: the server's own message for a code it words, and the panel's text for a code or a reason
+ * it knows. Any other is nothing the person can put right, so they hear whom to tell, with the server's reason for them.
+ *
+ * @param isOwnRule whether the Field is a custom one, whose rule and its words are the Site's own
  */
-export const problemText = (problem: Problem): string =>
+export const problemText = (problem: Problem, isOwnRule = false): string =>
   problem.code !== undefined && worded.has(problem.code)
     ? problem.message
-    : ((problem.code === undefined ? undefined : problemTexts[problem.code]) ?? `Der Server nimmt das nicht an: ${problem.message}`)
+    : ((problem.code === undefined ? undefined : problemTexts[problem.code]) ??
+      Reasons.inGerman(problem.message) ??
+      (isOwnRule ? `Der Server nimmt das nicht an: ${problem.message}` : `Das lässt sich so nicht speichern. Sag bitte Bescheid, wer eure Website betreut.${REASON}${problem.message}`))
 
 /** The server refused values that break the Schema, each at its Field path. */
 export class Invalid extends Data.TaggedError("Api.Invalid")<{ readonly problems: ReadonlyArray<Problem> }> {}
@@ -523,13 +531,17 @@ export const storedUploads = (options: { readonly csrf: string; readonly keys: R
 
 /**
  * Puts the files online that wait for the rest of their upload, in one Change set. It succeeds too when there are none.
- * The answer names those the server dropped, since their bytes are gone. A tab that closes hears no answer, so then they wait on.
+ * One the server is still at follows by itself. The answer names those whose bytes are gone, each time until forgetLost().
  */
 export const publishFiles = (options: { readonly csrf: string; readonly keepalive?: boolean }) =>
-  send("POST", "media/publish", options.keepalive === true ? options : { ...options, body: {} }).pipe(
-    Effect.flatMap(decode(Schema.Struct({ result: Schema.String, lost: Schema.Array(Schema.String) }))),
+  send("POST", "media/publish", options).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.String, lost: Schema.Array(Schema.Struct({ id: Schema.String, title: Schema.String })) }))),
     Effect.map(({ lost }) => lost),
   )
+
+/** Says that the person has read which files lost their bytes. */
+export const forgetLost = (options: { readonly csrf: string; readonly files: ReadonlyArray<string> }) =>
+  send("POST", "media/lost", { csrf: options.csrf, body: { files: options.files } }).pipe(Effect.asVoid)
 
 const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
 /** A version whose bytes the library keeps, with where to see it. */

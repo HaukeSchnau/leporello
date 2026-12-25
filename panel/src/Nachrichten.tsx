@@ -33,7 +33,7 @@ export function Nachrichten({ session }: { readonly session: Api.Session }) {
         return setForms(result.success)
       }
       setDone(null)
-      if (result.failure._tag === "Api.Unauthorized") return Panel.signedOut(registry)
+      if (result.failure._tag === "Api.Unauthorized") return Panel.signedOut(registry, result.failure)
       setProblem(result.failure._tag === "Api.Refused" ? result.failure.message : "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal.")
     },
     [registry],

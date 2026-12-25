@@ -62,6 +62,17 @@ describe("Lost.sort", () => {
     })
   })
 
+  it("takes out a value its Field can't show since an update made it another kind, and puts back what is online", () => {
+    expect(sort({ zeiten: "Mo bis Fr, 7 Uhr", [`inhalt/${TEXT}/text`]: [{ id: NEU, fields: {} }] })).toEqual({
+      kept: { zeiten: live.zeiten, [`inhalt/${TEXT}/text`]: "Hallo" },
+      lost: [
+        ["zeiten", "Zeiten", "Mo bis Fr, 7 Uhr"],
+        [`inhalt/${TEXT}/text`, "text", [{ id: NEU, fields: {} }]],
+      ],
+    })
+    expect(sort({ inhalt: "Alles neu" }).lost).toEqual([["inhalt", "Inhalt", "Alles neu"]])
+  })
+
   it("takes a photo's description along with the Field that showed it, or the last change beside it", () => {
     const file = "md_01JFQB00000000000000000000"
     expect(sort({ titelbild: file, [`${file}/alt`]: "Der Hafen" }).lost.map(([, name]) => name)).toEqual(["titelbild", "Beschreibung des Bildes"])

@@ -24,7 +24,7 @@ const logIn = async (page: Page, site: Site, id: string) => {
 const formular = (page: Page) => page.getByRole("region", { name: "Formular" })
 const field = (page: Page, name: string) => formular(page).getByRole("textbox", { name, exact: true })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const gone = (page: Page) => page.getByRole("region", { name: /gibt es nicht mehr/ })
+const gone = (page: Page) => page.getByRole("region", { name: /gibt es so nicht mehr/ })
 const publish = async (page: Page) => {
   await expect(status(page).locator("small")).toHaveText(/^Gespeichert/)
   await page.getByRole("button", { name: "Veröffentlichen" }).click()
@@ -160,7 +160,7 @@ for (const [name, instead] of [
     await page.keyboard.type(" vom Hafen")
     if (name === "headings") {
       // The Field says so once the text around it changes, and the toolbar offers the way out.
-      await expect(formular(page).getByText("heading is not allowed here")).toBeVisible()
+      await expect(formular(page).getByText("In diesem Text sind keine Überschriften erlaubt. Setz den Cursor hinein und wähl oben „Absatz“.")).toBeVisible()
       await formular(page).getByRole("combobox", { name: "Textart" }).selectOption("Absatz")
       await expect(formular(page).getByRole("combobox", { name: "Textart" })).toHaveCount(0)
     }
@@ -228,6 +228,106 @@ test("a part of the panel that breaks leaves the rest standing, and another Page
   await expect(message).toHaveCount(0)
 })
 
+test("a heading pasted into a text that still has an old one gets a level the Field takes", async ({ page, site }) => {
+  await logIn(page, site, BACKSTUBE)
+  await update(page, site, { [TEXT_FIELD]: TEXT_FIELD.replace("headingLevels(2, 3)", "headingLevels(3)") })
+  await page.getByRole("button", { name: /^Abschnitt 3:/ }).first().click()
+  const text = formular(page).getByRole("textbox", { name: "Text" })
+  await expect(text.locator("h2")).toHaveText("Unser Brot")
+  await text.getByText("Unser Brot").click()
+  await formular(page).getByRole("combobox", { name: "Textart" }).selectOption("Absatz")
+  await expect(text.locator("h2")).toHaveCount(0)
+  await text.getByText("Sauerteig").click()
+  await page.keyboard.press("End")
+  await page.keyboard.press("Enter")
+  await text.evaluate((element) => {
+    const data = new DataTransfer()
+    data.setData("text/html", "<h2>Vom Hafen</h2>")
+    data.setData("text/plain", "Vom Hafen")
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(text.locator("h3")).toHaveText("Vom Hafen")
+  await publish(page)
+  expect((await live(site, "backstube")).inhalt[TEXT].fields.text.content.at(-1)).toMatchObject({ type: "heading", attrs: { level: 3 } })
+})
+
+const LIST = "            Items::make('raum', 'Raum')->fields(Text::make('name', 'Name')),\n"
+/** No text online at Raum, and one typed there that the server holds. */
+const typeRoom = async (page: Page, site: Site) => {
+  await logIn(page, site, KURS)
+  await field(page, "Raum").fill("")
+  await publish(page)
+  await field(page, "Raum").fill("Hafenspeicher, zweiter Stock")
+  await expect.poll(async () => JSON.stringify(await pending(site))).toContain("Hafenspeicher")
+}
+
+test("a text whose Field became a list is shown to copy", async ({ page, site }) => {
+  await typeRoom(page, site)
+  await update(page, site, { [RAUM]: LIST })
+
+  await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
+  await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
+  await publish(page)
+  await page.reload()
+  await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
+  await gone(page).getByRole("button", { name: "Brauche ich nicht mehr" }).click()
+  await expect(gone(page)).toHaveCount(0)
+})
+
+/** From the next load on the browser stores no more edits, as when it is full. What it has stays. */
+const fill = (page: Page) =>
+  page.addInitScript(() => {
+    const set = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith("leporello.unsaved.")) throw new DOMException("The quota has been exceeded.", "QuotaExceededError")
+      return set.call(this, key, value)
+    }
+  })
+
+test("in a browser that keeps nothing, a text whose Field became a list holds up nothing around it", async ({ page, site }) => {
+  await typeRoom(page, site)
+  await fill(page)
+  await update(page, site, { [RAUM]: LIST })
+
+  await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
+  await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
+  await expect.poll(async () => JSON.stringify(await pending(site))).toContain("Mit Blick aufs Wasser")
+  expect(JSON.stringify(await pending(site))).toContain("Hafenspeicher")
+  await gone(page).getByRole("button", { name: "Brauche ich nicht mehr" }).click()
+  await expect(gone(page)).toHaveCount(0)
+  await publish(page)
+  expect(await live(site, "termine/brotbackkurs")).toMatchObject({ untertitel: "Mit Blick aufs Wasser" })
+})
+
+test("a full browser still gives back what the server lacks, and what was dismissed stays away", async ({ page, site }) => {
+  await logIn(page, site, KURS)
+  const saves = "**/panel/api/pages/*/change-set"
+  await page.route(saves, (route) => (route.request().method() === "PUT" ? route.abort("failed") : route.fallback()))
+  await field(page, "Raum").fill("Hafenspeicher, zweiter Stock")
+  await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
+  await expect.poll(() => page.evaluate(() => JSON.stringify(localStorage))).toContain("Mit Blick aufs Wasser")
+  await fill(page)
+  await update(page, site, { [RAUM]: "" })
+
+  await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
+  await expect(field(page, "Untertitel")).toHaveValue("Mit Blick aufs Wasser")
+  // As long as the browser has the only copy, the card stays.
+  await gone(page).getByRole("button", { name: "Brauche ich nicht mehr" }).click()
+  await expect(page.getByText("Der Hinweis bleibt noch stehen.")).toBeVisible()
+  await expect(gone(page)).toBeVisible()
+  await page.unroute(saves)
+  await expect.poll(async () => JSON.stringify(await pending(site))).toContain("Mit Blick aufs Wasser")
+
+  await page.reload()
+  await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
+  await gone(page).getByRole("button", { name: "Brauche ich nicht mehr" }).click()
+  await expect(gone(page)).toHaveCount(0)
+  await page.reload()
+  await expect(field(page, "Untertitel")).toHaveValue("Mit Blick aufs Wasser")
+  await expect(gone(page)).toHaveCount(0)
+  expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("leporello.unsaved.")))).toEqual([])
+})
+
 test("in a browser that keeps nothing, what was typed stays on the server until the person dismisses it", async ({ page, site }) => {
   await logIn(page, site, KURS)
   await save(page, KURS, [
@@ -254,7 +354,7 @@ test("in a browser that keeps nothing, what was typed stays on the server until 
   await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
   await expect(field(page, "Untertitel")).toHaveValue("Mit Blick aufs Wasser")
   await page.getByRole("button", { name: "Veröffentlichen" }).click()
-  await expect(page.getByText("Noch nicht veröffentlicht. Hier steht noch etwas aus einem Feld, das es nicht mehr gibt.")).toBeVisible()
+  await expect(page.getByText("Noch nicht veröffentlicht. Hier steht noch etwas aus einem Feld, das es so nicht mehr gibt.")).toBeVisible()
   expect((await live(site, "termine/brotbackkurs")).title).toBe("Brotbackkurs")
 
   // What the server doesn't take yet would be nowhere once the draft is read again, so the card waits for it.

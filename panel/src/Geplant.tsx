@@ -114,7 +114,7 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
   const revert = entry.kind === "revert"
   const href = entry.record.startsWith("md_") ? `#/medien/${entry.record}` : `#/seiten/${entry.record}`
 
-  const failed = (refused: string | null) => (refused === null ? Panel.signedOut(registry) : setProblem(refused))
+  const failed = (refused: string | Api.Unauthorized) => (typeof refused === "string" ? setProblem(refused) : Panel.signedOut(registry, refused))
   const move = async (start: string | null, end: string | null): Promise<string | null> => {
     let refusal: string | null = null
     await Attempt.run(
@@ -124,8 +124,8 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
         setProblem(null)
       },
       (refused) => {
-        refusal = refused
-        if (refused === null) Panel.signedOut(registry)
+        if (typeof refused === "string") refusal = refused
+        else Panel.signedOut(registry, refused)
       },
     )
     void Schedule.refresh(registry)

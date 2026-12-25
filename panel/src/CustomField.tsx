@@ -6,6 +6,7 @@ import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
 import { ValueShape } from "./ValueShape.ts"
+import { Worded } from "./Worded.tsx"
 
 // A Field of a custom type: the Site's editor module for the type when it ships one, otherwise a
 // form built from the type's value shape. Problems show at the part of the value they are about.
@@ -41,7 +42,7 @@ function Note(props: { readonly id: string; readonly problems: ReadonlyArray<str
         ? props.hint !== undefined && <span className="hint">{props.hint}</span>
         : props.problems.map((problem) => (
             <span key={problem} className="problem" role="alert">
-              <span className="problem-mk" aria-hidden="true">!</span> {problem}
+              <span className="problem-mk" aria-hidden="true">!</span> <Worded text={problem} />
             </span>
           ))}
     </div>
