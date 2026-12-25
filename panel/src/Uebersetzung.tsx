@@ -6,8 +6,9 @@ import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
-import { FieldEditor } from "./Formular.tsx"
+import { FieldEditor, ItemName } from "./Formular.tsx"
 import { Language } from "./Language.ts"
+import { Library } from "./Library.ts"
 import { ForeignSlug } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { Sections } from "./Sections.ts"
@@ -15,7 +16,8 @@ import { Sections } from "./Sections.ts"
 // Translating a Page. The language switch above the workspace turns every Surface to another
 // language: the preview renders the Page in it, the rail counts what is left in each Section, and the
 // fields card edits the Translations, each with its state and the German it is made from. What the
-// Page is built of stays the German side's: a list or a stack has the same entries in every language.
+// Page is built of stays the German side's: a stack has the same Sections in every language, and a list the
+// same entries, unless the Schema gives each language a list of its own. That one is edited like the German.
 
 /** What each state is called, with a marker of its own shape, so no state is told by colour alone. */
 const STATES: Readonly<Record<Api.TranslationState, string>> = { current: "Aktuell", stale: "Veraltet", missing: "Fehlt" }
@@ -148,10 +150,13 @@ const placeOf = (editing: Editor.Editing, path: string): Place => {
   }
 }
 
-/** A Field path in words, such as "Abschnitt 2: Öffnungszeiten, Überschrift". */
+/** A Field path in words, such as "Abschnitt 2: Öffnungszeiten, Überschrift". In another language it may lie in a list of its own, whose entries count. */
 export const labelAt = (editing: Editor.Editing, path: string): string => {
-  const place = placeOf(editing, path)
-  return place.section === null ? place.label : `${place.section.label}, ${place.label}`
+  const translation = FieldPath.translation(path)
+  const place = placeOf(editing, translation?.field ?? path)
+  const field = translation === undefined ? undefined : Editor.fieldOf(editing, translation.key)
+  const label = translation === undefined || field === undefined ? place.label : labelIn([{ ...field, name: FieldPath.VALUE }], translation.inner, Draft.translatedValue(editing.draft.values[translation.key]))
+  return place.section === null ? label : `${place.section.label}, ${label}`
 }
 
 /** Every stale and missing Translation of the Page by Section, each a way to its Field. */
@@ -221,7 +226,7 @@ const isTranslated = (field: Dump.Field): boolean => {
     case "other":
       return field.translatable === true
     case "list":
-      return field.fields.some(isTranslated)
+      return field.translatable === true || field.fields.some(isTranslated)
     default:
       return false
   }
@@ -237,7 +242,76 @@ interface TranslatedProps<F extends Dump.Field> {
 
 function TranslatedField(props: TranslatedProps<Dump.Field>) {
   if (useAtomValue(Editor.hiddenAtom(props.path))) return null
+  if (props.field.type === "list" && props.field.translatable === true) return <OwnList {...props} field={props.field} />
   return props.field.type === "list" ? <TranslatedList {...props} field={props.field} /> : <TranslatedValue {...props} />
+}
+
+/** A list each language has of its own: first a copy of the German one, then edited like it, with other entries in another order. */
+function OwnList({ field, path, lang, controller }: TranslatedProps<Dump.ListField>) {
+  const registry = useContext(RegistryContext)
+  const at = Draft.key(path, lang)
+  const state = useAtomValue(Editor.translationStateAtom(at))
+  const german = FieldPath.items(useAtomValue(Editor.valueAtom(path)))
+  const own = FieldPath.items(useAtomValue(Editor.valueAtom(at)))
+  const box = useRef<HTMLDivElement>(null)
+  useFocus(at, box)
+  // An entry is named by the title of its picture when it has no text.
+  useEffect(() => Library.load(registry), [registry])
+  const language = Language.name(lang)
+  if (german.length === 0 && own.length === 0)
+    return (
+      <div className="fld">
+        <span className="fld-l">{field.label}</span>
+        <p className="hint">Auf Deutsch steht hier nichts.</p>
+      </div>
+    )
+  const absent = german.flatMap((item, index) => (own.some(({ id }) => id === item.id) ? [] : [{ item, position: index + 1 }]))
+  return (
+    <div className="ue-f" role="group" aria-label={field.label} ref={box}>
+      {state !== undefined && <State state={state} />}
+      {own.length === 0 ? (
+        <>
+          <span className="fld-l">{field.label}</span>
+          <p className="hint">Auf {language} zeigt die Seite die deutsche Liste. Eine eigene beginnt als Kopie davon und kann andere Einträge in anderer Reihenfolge haben.</p>
+          <button className="btn-sm" type="button" onClick={() => controller.startList(at)}>
+            Eigene Liste anlegen
+          </button>
+        </>
+      ) : (
+        <>
+          <TranslationInput field={field} lang={lang} path={path} controller={controller} />
+          {state === "stale" && (
+            <p className="ue-stale">
+              Die deutsche Liste hat sich geändert.{" "}
+              <button className="chipbtn" type="button" onClick={() => controller.confirmTranslation(at)}>
+                Liste passt noch
+              </button>
+            </p>
+          )}
+          {absent.length > 0 && (
+            <div className="ue-absent">
+              <span className="fld-l">Nur in der deutschen Liste</span>
+              <ul>
+                {absent.map(({ item, position }) => (
+                  <li key={item.id}>
+                    <span>
+                      <ItemName list={field} item={item} position={position} />
+                    </span>
+                    <button className="chipbtn" type="button" onClick={() => controller.changeItems(at, (now) => [...now, item])}>
+                      Übernehmen
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <button className="chipbtn" type="button" onClick={() => controller.dropList(at)}>
+            Wieder die deutsche Liste zeigen
+          </button>
+        </>
+      )}
+    </div>
+  )
 }
 
 function TranslatedList({ field, path, lang, controller }: TranslatedProps<Dump.ListField>) {

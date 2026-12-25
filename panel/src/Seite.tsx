@@ -10,6 +10,7 @@ import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
 import { useNarrow } from "./Dock.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
+import { FieldPath } from "./FieldPath.ts"
 import { useAboveKeyboard } from "./Keyboard.ts"
 import { useAfterPress } from "./Scroll.ts"
 import { SectionControls } from "./SectionControls.tsx"
@@ -170,12 +171,19 @@ export function Seite(props: {
         // In another language the page shows Translations, and German where there is none. Its texts are
         // edited in the card alone, so a click never edits the German by mistake.
         const states = open.kind === "editing" ? (open.translations[lang] ?? {}) : {}
+        // An entry of a list the language has of its own shows a Field inside one Translation.
+        const translationOf = (path: string) => Object.keys(states).find((state) => path === state || (path.startsWith(`${state}/it_`) && definitionOf(state)?.type === "list"))
         let shown = Canvas.fieldAt(event.target)
-        while (shown !== null && !Object.hasOwn(states, shown.path)) shown = Canvas.fieldAt(shown.element.parentElement)
+        while (shown !== null && translationOf(shown.path) === undefined) shown = Canvas.fieldAt(shown.element.parentElement)
+        const translation = shown === null ? undefined : translationOf(shown.path)
         const section = Canvas.sectionAt(event.target)
         clicked.current = section
-        if (shown === null) controller.select(section)
-        else controller.goTo(Draft.key(shown.path, lang))
+        if (shown === null || translation === undefined) controller.select(section)
+        else {
+          const key = Draft.key(translation, lang)
+          const isOwn = registry.get(Editor.valueAtom(key)) !== null
+          controller.goTo(isOwn ? FieldPath.inside(key, translation, shown.path) : key)
+        }
         return
       }
       let hit = Canvas.fieldAt(event.target)

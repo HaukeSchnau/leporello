@@ -33,7 +33,10 @@ export const items = (value: unknown): ReadonlyArray<Item> => (Array.isArray(val
 /** The Field a path's value belongs to in the Draft, which holds a list as one value. */
 export const field = (path: string): string => path.split("/", 1)[0] ?? path
 
-export const join = (path: string, id: string, name: string): string => `${path}/${id}/${name}`
+/** The path of the item or Embed `id` in what `path` names. */
+export const item = (path: string, id: string): string => `${path}${id.startsWith("it_") && translation(path)?.inner === VALUE ? OWN : ""}/${id}`
+
+export const join = (path: string, id: string, name: string): string => `${item(path, id)}/${name}`
 
 /** Where a Section keeps what a path names beside its Fields. */
 const BESIDE_FIELDS: Readonly<Record<string, string>> = { $variant: "variant", $tone: "tone" }
@@ -104,25 +107,35 @@ export const changeItems = (value: unknown, change: (items: ReadonlyArray<Item>)
 
 /** A path in another language, such as `en:inhalt/se_…/titel`. */
 export interface Translation {
-  /** The Draft key of the whole Translation, which is the path itself but for one inside an Embed. */
+  /** The Draft key of the whole Translation, which is the path itself but for one inside an Embed or a list of the language's own. */
   readonly key: string
   readonly lang: string
   /** The path of the Field it translates. */
   readonly field: string
-  /** The path inside the Translation's own value: rich text is translated whole, so its Embeds are its own. */
+  /** The path inside the Translation's own value: rich text is translated whole, so its Embeds are its own, and so are the items of a list that each language has of its own. */
   readonly inner: string
 }
 
 /** What the first segment of a path inside a Translation's value is called. */
 export const VALUE = "value"
 
+/**
+ * Stands between a list of the language's own and its item, as in `en:logos/$own/it_…/titel`. Without it,
+ * `en:zeiten/it_…/tage` is the Translation of a Field in an item that every language shares.
+ */
+const OWN = "/$own"
+
 /** `path` as a path in another language, or undefined for any other. A slug in another language is none: it names the Page. */
 export const translation = (path: string): Translation | undefined => {
   const colon = path.indexOf(":")
   if (colon === -1 || path.endsWith(":$slug") || path.startsWith("md_")) return undefined
-  const embed = path.indexOf("/em_")
-  const key = embed === -1 ? path : path.slice(0, embed)
-  return { key, lang: path.slice(0, colon), field: key.slice(colon + 1), inner: embed === -1 ? VALUE : `${VALUE}${path.slice(embed)}` }
+  const own = path.indexOf(`${OWN}/`)
+  const inside = own === -1 ? path.indexOf("/em_") : own
+  const key = inside === -1 ? path : path.slice(0, inside)
+  return { key, lang: path.slice(0, colon), field: key.slice(colon + 1), inner: inside === -1 ? VALUE : `${VALUE}${path.slice(own === -1 ? inside : own + OWN.length)}` }
 }
+
+/** The path of what the server and the page call `field`, inside the Translation `key` of `at` or something around it. */
+export const inside = (key: string, at: string, field: string): string => (field === at ? key : `${key}${field.startsWith(`${at}/it_`) ? OWN : ""}${field.slice(at.length)}`)
 
 export * as FieldPath from "./FieldPath.ts"

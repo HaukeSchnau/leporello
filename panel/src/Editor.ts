@@ -361,10 +361,13 @@ export const selectedFieldAtom = Atom.make((get) => {
 export const itemIncompleteAtom = Atom.family((path: string) =>
   Atom.make((get) => {
     const open = editing(get(openAtom))
-    const at = path.lastIndexOf("/")
-    const list = open === undefined ? undefined : fieldOf(open, path.slice(0, at))
+    const id = path.slice(path.lastIndexOf("/") + 1)
+    const translation = FieldPath.translation(path)
+    // The item itself is no Field, so a language's own list is what its key names.
+    const at = translation?.inner === `${FieldPath.VALUE}/${id}` ? translation.key : path.slice(0, path.lastIndexOf("/"))
+    const list = open === undefined ? undefined : fieldOf(open, at)
     if (open === undefined || list?.type !== "list") return false
-    const item = FieldPath.items(valueAt(open, path.slice(0, at))).find((candidate) => candidate.id === path.slice(at + 1))
+    const item = FieldPath.items(valueAt(open, at)).find((candidate) => candidate.id === id)
     return (
       (item !== undefined && Dump.problem(schemaOf(open, list), [item]) !== undefined) ||
       Object.keys(open.refused).some((refused) => refused.startsWith(`${path}/`) && refusalAt(open, refused, valueAt(open, refused)) !== undefined && !isHidden(open, refused))
@@ -372,8 +375,8 @@ export const itemIncompleteAtom = Atom.family((path: string) =>
   }),
 )
 
-/** Whether the selected Field lies inside a list item. */
-export const itemSelectedAtom = Atom.family((path: string) => Atom.make((get) => get(selectedFieldAtom)?.startsWith(`${path}/`) === true))
+/** Whether the selected Field, or the one about to take the cursor, lies inside a list item. */
+export const itemSelectedAtom = Atom.family((path: string) => Atom.make((get) => [get(selectedFieldAtom), get(focusAtom)].some((at) => at?.startsWith(`${path}/`) === true)))
 
 /** The state of the Translation at a path in another language, or undefined when its German is empty and so is it. */
 export const translationStateAtom = Atom.family((path: string) =>
@@ -429,7 +432,9 @@ export const obstacleAtom = Atom.make((get): Obstacle | null => {
     if (translation !== undefined) return translation.key === key && isRefusedIn(open, path, translatedValue(values[key]), translation.inner)
     return FieldPath.field(path) === key && isRefusedIn(open, path, values[key], path)
   })
-  const path = refused ?? (field === undefined ? undefined : Dump.firstProblem(field, values[key], key, open.embeds, open.kit)) ?? key
+  const translated = FieldPath.translation(key) === undefined ? undefined : fieldOf(open, key)
+  const [shown, value] = translated?.type === "list" ? [translated, translatedValue(values[key])] : [field, values[key]]
+  const path = refused ?? (shown === undefined ? undefined : Dump.firstProblem(shown, value, key, open.embeds, open.kit)) ?? key
   return { path, missing: valueAt(open, path) === null }
 })
 
@@ -479,11 +484,12 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
     problems.flatMap((problem) => {
       const key =
         problem.page !== undefined ? Draft.otherKey(problem.page, problem.field) : problem.lang === undefined ? FieldPath.field(problem.field) : Draft.key(problem.field, problem.lang)
-      const translation = FieldPath.translation(key)
-      if (translation !== undefined) {
-        const sent = request.changes.find((change) => Draft.keyOf(change) === translation.key)
-        const value = FieldPath.read(translatedValue(sent?.after), translation.inner)
-        return sent === undefined ? [] : [[key, { value, message: Api.problemText(problem), problem }]]
+      if (FieldPath.translation(key) !== undefined) {
+        const sent = request.changes.find((change) => change.lang === problem.lang && (change.field === problem.field || problem.field.startsWith(`${change.field}/`)))
+        if (sent === undefined) return []
+        const at = FieldPath.inside(Draft.keyOf(sent), sent.field, problem.field)
+        const value = FieldPath.read(translatedValue(sent.after), FieldPath.translation(at)?.inner ?? FieldPath.VALUE)
+        return [[at, { value, message: Api.problemText(problem), problem }]]
       }
       const path = problem.lang === undefined && problem.page === undefined ? problem.field : key
       const sent = request.changes.find((change) => Draft.keyOf(change) === key)
@@ -1222,10 +1228,36 @@ export const make = (options: {
     registry.update(openAtom, (open) =>
       updateDraft(open, (draft) => {
         const settled = Draft.settle(draft)
-        const field = FieldPath.field(path)
-        return Draft.settle(writeAt(settled, path, FieldPath.changeItems(FieldPath.read(settled.values[field], path), change)))
+        return Draft.settle(writeAt(settled, path, FieldPath.changeItems(valueIn(settled, path), change)))
       }),
     )
+    void flush()
+  }
+
+  /**
+   * Gives the language of `at` its own copy of the German list, as one undo step. Items keep their IDs, so the
+   * two lists know which entries they share. A text inside that was translated already, from before each
+   * language had its own list, comes along and gives up its own Translation.
+   */
+  const startList = (at: string) => {
+    const translation = FieldPath.translation(at)
+    if (translation === undefined) return
+    registry.update(openAtom, (open) =>
+      updateDraft(open, (draft) => {
+        const settled = Draft.settle(Draft.withKeys(draft, { [at]: null }))
+        const old = Object.keys(settled.values).filter((key) => key.startsWith(`${at}/`) && settled.values[key] !== null)
+        const german = valueIn(settled, translation.field)
+        const own = old.reduce((list, key) => FieldPath.write(list, `${FieldPath.VALUE}${key.slice(at.length)}`, translatedValue(settled.values[key])), german)
+        return Draft.editAll(settled, { [at]: { value: own }, ...Object.fromEntries(old.map((key) => [key, null])) })
+      }),
+    )
+    registry.set(focusAtom, at)
+    void flush()
+  }
+
+  /** Drops the language's own list, so its page shows the German one again, as one undo step. */
+  const dropList = (at: string) => {
+    registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.editAll(Draft.settle(draft), { [at]: null })))
     void flush()
   }
 
@@ -1393,7 +1425,11 @@ export const make = (options: {
   /** Whether the record is open and still has what `path` goes through, so a file that arrives late finds its Field. */
   const holds = (record: string | null, path: string): boolean => {
     const open = current()
-    return open !== undefined && open.page === record && FieldPath.has(open.draft.values[FieldPath.field(path)], path)
+    if (open === undefined || open.page !== record) return false
+    const translation = FieldPath.translation(path)
+    const { values } = open.draft
+    if (translation === undefined) return FieldPath.has(values[FieldPath.field(path)], path)
+    return FieldPath.has(values[FieldPath.field(translation.field)], translation.field) && FieldPath.has(translatedValue(values[translation.key]), translation.inner)
   }
 
   // Records off the Site, whose lists no file has to wait for.
@@ -1503,6 +1539,8 @@ export const make = (options: {
     cancelRevert,
     changeItems,
     changeSections,
+    startList,
+    dropList,
     select,
     selectField,
     confirmTranslation,

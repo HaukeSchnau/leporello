@@ -11,6 +11,7 @@ import { Draft } from "./Draft.ts"
 import { Dockable, useDock, useNarrow } from "./Dock.tsx"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import { FieldPath } from "./FieldPath.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
@@ -371,6 +372,8 @@ const labelOf = (editing: Editor.Editing, field: string, lang: string | undefine
 
 /** The name of the place an obstacle is at, whose path carries its language. */
 const obstacleLabel = (editing: Editor.Editing, path: string) => {
+  const translation = FieldPath.translation(path)
+  if (translation !== undefined) return `${labelAt(editing, path)} (${translation.lang})`
   const colon = path.indexOf(":")
   return colon === -1 ? labelOf(editing, path, undefined) : labelOf(editing, path.slice(colon + 1), path.slice(0, colon))
 }

@@ -1,3 +1,4 @@
+import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { Sections } from "./Sections.ts"
@@ -40,7 +41,16 @@ const requiringIn = (record: Record, fields: ReadonlyArray<Dump.Field>, values: 
     }
   })
 
+/** The same in the lists that another language has of its own. */
+const requiringInOwn = (record: Record, file: string): ReadonlyArray<string> =>
+  Object.entries(record.draft.values).flatMap(([key, value]) => {
+    const translation = FieldPath.translation(key)
+    const field = translation === undefined ? undefined : Dump.fieldAt(record.fields, translation.field, { values: record.draft.values, embeds: record.embeds, kit: record.kit })
+    return field?.type === "list" ? FieldPath.items(Draft.translatedValue(value)).flatMap((item) => requiringIn(record, field.fields, item.fields, file, `${FieldPath.item(key, item.id)}/`)) : []
+  })
+
 /** The first image Field that requires alt text and shows the file whose alt text `key` is, if the draft has one. */
-export const requiring = (record: Record, key: string): string | undefined => (isKey(key) ? requiringIn(record, record.fields, record.draft.values, file(key), "")[0] : undefined)
+export const requiring = (record: Record, key: string): string | undefined =>
+  isKey(key) ? (requiringIn(record, record.fields, record.draft.values, file(key), "")[0] ?? requiringInOwn(record, file(key))[0]) : undefined
 
 export * as AltText from "./AltText.ts"

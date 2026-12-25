@@ -121,7 +121,7 @@ export function FieldEditor(props: EditorProps<Dump.Field>) {
     if (top < 0 || bottom > 0) card.scrollTop += top - 24
   }, [selected])
   // A Translation's own box takes its cursor, with the German below it in view, and the outline that of a sections Field.
-  useFocus(FieldPath.translation(path) === undefined && props.field.type !== "sections" ? path : null, ref)
+  useFocus((FieldPath.translation(path)?.inner ?? "") !== FieldPath.VALUE && props.field.type !== "sections" ? path : null, ref)
   if (hidden || props.field.type === "sections") return null
   return (
     <div
@@ -540,8 +540,9 @@ function ItemCard(props: {
   const picture = Dump.pictureOf(props.list)
   const file = useFile(picture === undefined ? null : props.item.fields[picture.name])
   const name = itemName(props.list, props.item) ?? file?.title ?? undefined
-  const selected = useAtomValue(Editor.itemSelectedAtom(`${props.path}/${props.item.id}`))
-  const incomplete = useAtomValue(Editor.itemIncompleteAtom(`${props.path}/${props.item.id}`))
+  const at = FieldPath.item(props.path, props.item.id)
+  const selected = useAtomValue(Editor.itemSelectedAtom(at))
+  const incomplete = useAtomValue(Editor.itemIncompleteAtom(at))
   // Many pictures added at once may all lack a title, so in a grid each only says so.
   const wanted = selected || (incomplete && picture === undefined)
   const [opened, setOpened] = useState(props.added || wanted)
@@ -607,6 +608,13 @@ function ItemCard(props: {
       )}
     </li>
   )
+}
+
+/** What an item is called where it stands alone: its first text, else the title of its file, else its place. */
+export function ItemName({ list, item, position }: { readonly list: Dump.ListField; readonly item: FieldPath.Item; readonly position: number }) {
+  const picture = Dump.pictureOf(list)
+  const file = useFile(picture === undefined ? null : item.fields[picture.name])
+  return itemName(list, item) ?? file?.title ?? itemLabel(position)
 }
 
 function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextField>) {

@@ -89,6 +89,8 @@ export interface ListField {
   readonly help?: string
   readonly required?: boolean
   readonly when?: When
+  /** Whether each language has a list of its own, which is then one Translation. */
+  readonly translatable?: boolean
   readonly type: "list"
   readonly fields: ReadonlyArray<Field>
 }
