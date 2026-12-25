@@ -42,7 +42,7 @@ final class ListingTest extends TestCase
 
         PHP;
 
-    /** Writes the list before the server's first request, since opcache keeps a template it compiled for two seconds. */
+    /** Writes the list before the server's first request. */
     private function startServer(): void
     {
         file_put_contents($this->release() . '/site/templates/seite.php', sprintf(self::LIST, var_export($this->rendersFile(), true)));

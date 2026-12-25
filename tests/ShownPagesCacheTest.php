@@ -22,7 +22,7 @@ final class ShownPagesCacheTest extends TestCase
 
     private const string TITLES = 'implode(", ", array_map(static fn (\Leporello\Render\PageView $page): string => (string) $page->title(), %s))';
 
-    /** Writes the Pages and templates before the server's first request, since opcache keeps a template it compiled for two seconds. */
+    /** Writes the Pages and templates before the server's first request. */
     private function startServer(): void
     {
         $this->page('termine/fest', self::FEST, 'Fest', 'seite');
