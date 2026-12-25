@@ -16,6 +16,9 @@ final readonly class Sessions
 {
     public const int LIFETIME_SECONDS = 7 * 86400;
 
+    /** How long a session that ran out is still known, so its panel hears that it did: as long as an untouched draft is kept. */
+    public const int KNOWN_SECONDS = 90 * 86400;
+
     private function __construct(
         private string $folder,
         private AtomicFiles $files,
@@ -39,6 +42,21 @@ final readonly class Sessions
 
     public function find(string $id): ?Session
     {
+        $session = $this->read($id);
+
+        return $session === null || $session->expiresAt <= time() ? null : $session;
+    }
+
+    /** Whether $id is a session that ran out, rather than one that was ended or never was. Only its holder can ask. */
+    public function ranOut(string $id): bool
+    {
+        $session = $this->read($id);
+
+        return $session !== null && $session->expiresAt <= time();
+    }
+
+    private function read(string $id): ?Session
+    {
         if (preg_match('/\A[A-Za-z0-9_-]{43}\z/', $id) !== 1) {
             return null;
         }
@@ -46,11 +64,6 @@ final readonly class Sessions
         $record = is_string($bytes) ? json_decode($bytes) : null;
         $stage = $record instanceof \stdClass && is_string($record->stage ?? null) ? Stage::tryFrom($record->stage) : null;
         if (!$record instanceof \stdClass || !is_string($record->account ?? null) || !is_string($record->csrf ?? null) || !is_int($record->expiresAt ?? null) || $stage === null) {
-            return null;
-        }
-        if ($record->expiresAt <= time()) {
-            $this->end($id);
-
             return null;
         }
 
@@ -75,12 +88,12 @@ final readonly class Sessions
         }
     }
 
-    /** Deletes expired sessions, so sessions whose cookie was lost do not pile up. */
+    /** Deletes sessions that ran out long ago, so they do not pile up. */
     private function sweep(): void
     {
         foreach (glob("$this->folder/*.json") ?: [] as $file) {
             $record = json_decode((string) @file_get_contents($file));
-            if (!$record instanceof \stdClass || !is_int($record->expiresAt ?? null) || $record->expiresAt <= time()) {
+            if (!$record instanceof \stdClass || !is_int($record->expiresAt ?? null) || $record->expiresAt + self::KNOWN_SECONDS <= time()) {
                 @unlink($file);
             }
         }
