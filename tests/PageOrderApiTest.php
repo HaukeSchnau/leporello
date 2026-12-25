@@ -23,6 +23,7 @@ final class PageOrderApiTest extends TestCase
     private const string EMAIL = 'anna@backstube-moewe.test';
     private const string PASSWORD = 'Sauerteig seit 1987';
     private const string KURS = 'pg_01JFQ9BR0T0000000000000000';
+    private const string KURS_FILE = 'content/termine/brotbackkurs/page.json';
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
     private const string BACKSTUBE = 'pg_01JFQ9ABSCHN1TTE0000000000';
     private const string KONTAKT = 'pg_01JFQ9K0NTAKT0000000000000';
@@ -58,23 +59,42 @@ final class PageOrderApiTest extends TestCase
 
     public function testAnOrderIsOneChangeSetWithOnlyTheChangesItNeeds(): void
     {
-        $this->order(null, [self::BACKSTUBE, self::KONTAKT, self::TERMINE]);
+        $this->order(null, [self::TERMINE, self::KONTAKT, self::BACKSTUBE]);
 
-        $answer = $this->order(null, [self::BACKSTUBE, self::TERMINE, self::KONTAKT]);
+        $answer = $this->order(null, [self::KONTAKT, self::BACKSTUBE, self::TERMINE]);
 
         $live = self::decode($answer['body']);
         self::assertSame(['live', 2], [$live['result'], $live['seq']]);
         $entry = self::decode($this->read('content/.changes/log/0000/00000002.json'));
         self::assertSame([$live['id'], 'user:' . $this->owner['account']], [$entry['id'], $entry['author']]);
         self::assertSame([
-            ['page' => self::TERMINE, 'field' => '$sort', 'before' => 3, 'after' => 2],
-            ['page' => self::KONTAKT, 'field' => '$sort', 'before' => 2, 'after' => 3],
-        ], $entry['changes']);
+            ['page' => self::KONTAKT, 'field' => '$sort', 'before' => 2, 'after' => 1],
+            ['page' => self::TERMINE, 'field' => '$sort', 'before' => 1, 'after' => null],
+        ], $entry['changes'], 'Behind Kontakt the folder names already say the order.');
+        self::assertSame(['home', 'kontakt', 'backstube', 'termine', 'termine/brotbackkurs'], $this->panelPaths());
         self::assertSame([], glob("$this->site/content/.changes/pending/*") ?: []);
 
-        $again = $this->order(null, [self::BACKSTUBE, self::TERMINE, self::KONTAKT]);
+        $again = $this->order(null, [self::KONTAKT, self::BACKSTUBE, self::TERMINE]);
         self::assertSame([200, ['result' => 'unchanged']], [$again['status'], self::decode($again['body'])]);
         self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000003.json");
+    }
+
+    public function testAMoveNearTheTopOfALongFolderChangesAFewPages(): void
+    {
+        $ids = [];
+        for ($i = 0; $i < 300; $i++) {
+            $ids[] = $id = sprintf('pg_01JFQ9KVRS%016d', $i);
+            mkdir(sprintf('%s/content/termine/kurs-%03d', $this->site, $i));
+            file_put_contents(sprintf('%s/content/termine/kurs-%03d/page.json', $this->site, $i), json_encode(['format' => 2, 'id' => $id, 'template' => 'termin', 'status' => 'listed', 'fields' => ['title' => "Kurs $i"]], JSON_THROW_ON_ERROR));
+        }
+
+        $answer = $this->order('termine', [self::KURS, $ids[2], $ids[0], $ids[1], ...array_slice($ids, 3)]);
+
+        self::assertSame(200, $answer['status'], $answer['body']);
+        self::assertSame([
+            ['page' => self::KURS, 'field' => '$sort', 'before' => null, 'after' => 1],
+            ['page' => $ids[2], 'field' => '$sort', 'before' => null, 'after' => 2],
+        ], self::decode($this->read('content/.changes/log/0000/00000001.json'))['changes']);
     }
 
     public function testAnOrderOfOtherPagesThanTheFolderHoldsIsRefusedWithThoseThere(): void
@@ -133,6 +153,78 @@ final class PageOrderApiTest extends TestCase
         self::assertSame([], glob("$this->site/content/.changes/pending/*") ?: [], 'Nothing is left waiting for a decision.');
     }
 
+    public function testRueckgaengigLeavesTheOrderAloneOnceTheFolderGotAnother(): void
+    {
+        $id = self::decode($this->order(null, [self::TERMINE, self::BACKSTUBE, self::KONTAKT])['body'])['id'];
+        // It leaves Termine at 1, so no value the first order set is another one now.
+        $this->order(null, [self::TERMINE, self::KONTAKT, self::BACKSTUBE]);
+
+        $reverted = $this->api('POST', 'pages/' . self::KONTAKT . '/revert', ['id' => $id]);
+
+        self::assertSame([409, 'orderMoved'], [$reverted['status'], self::decode($reverted['body'])['code']]);
+        self::assertSame(['/', '/termine/', '/kontakt/', '/backstube/'], $this->menu('/'));
+    }
+
+    public function testRueckgaengigTakesNoEntryWithoutChangesForAnOrder(): void
+    {
+        foreach ([['cs_01JFQ8M3XK7T9V2B5N4R6W8Y01', 'Kontakt', 'Anfahrt'], ['cs_01JFQ8M3XK7T9V2B5N4R6W8Y02', 'Anfahrt', 'Kontakt']] as [$id, $before, $after]) {
+            $this->publishFromTheCli($id, [['page' => self::KONTAKT, 'field' => 'title', 'before' => $before, 'after' => $after]]);
+        }
+        self::assertSame(0, $this->leporello(['redact', self::KONTAKT, 'title', 'Löschantrag'])[0]);
+        $redaction = self::decode($this->read('content/.changes/log/0000/00000003.json'))['id'];
+
+        $reverted = $this->api('POST', 'pages/' . self::KONTAKT . '/revert', ['id' => $redaction]);
+
+        self::assertSame([422, 'cannot'], [$reverted['status'], self::decode($reverted['body'])['code']]);
+    }
+
+    public function testRueckgaengigOfADeletionFromBeforeTheStepWritesThePageAtTheFormatOfNow(): void
+    {
+        $page = self::decode($this->read(self::KURS_FILE));
+        $this->releaseWithoutSteps();
+        $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y01';
+        $this->publishFromTheCli($id, [
+            ['page' => self::KURS, 'field' => '$page', 'before' => self::decode($this->read(self::KURS_FILE)), 'after' => null],
+            ['page' => self::KURS, 'field' => '$path', 'before' => 'termine/brotbackkurs', 'after' => null],
+        ]);
+        putenv('LEPORELLO_TEST_MIGRATIONS');
+        self::assertSame(0, $this->leporello(['migrate'])[0]);
+
+        $reverted = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id]);
+
+        self::assertSame(200, $reverted['status'], $reverted['body']);
+        self::assertSame($page, self::decode($this->read(self::KURS_FILE)));
+    }
+
+    public function testAnEndTakenBackFromTheScheduleIsADraftThatSaves(): void
+    {
+        $this->publishFromTheCli('cs_01JFQ8M3XK7T9V2B5N4R6W8Y01', [['page' => self::KURS, 'field' => '$sort', 'before' => null, 'after' => 3]]);
+        $this->publishFromTheCli('cs_01JFQ8M3XK7T9V2B5N4R6W8Y02', [['page' => self::KURS, 'field' => '$path', 'before' => 'termine/brotbackkurs', 'after' => 'kontakt/brotbackkurs']], ['revertAt' => '2099-01-02T00:00:00Z']);
+
+        $taken = $this->api('POST', 'scheduled/rv_01JFQ8M3XK7T9V2B5N4R6W8Y02/draft');
+
+        self::assertSame(200, $taken['status'], $taken['body']);
+        $draft = self::decode($this->api('GET', 'pages/' . self::KURS)['body'])['changeSet'];
+        self::assertIsArray($draft);
+        $seen = ['changeSet' => $draft['id'], 'rev' => $draft['rev']];
+        $saved = $this->api('PUT', 'pages/' . self::KURS . '/change-set', $seen + ['changes' => $draft['changes']]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $set = self::decode($saved['body'])['changeSet'];
+        self::assertIsArray($set);
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['changeSet' => $set['id'], 'rev' => $set['rev']])['status']);
+        self::assertFileExists("$this->site/" . self::KURS_FILE);
+    }
+
+    public function testAnOrderAloneIsNoDraftToTakeBackFromTheSchedule(): void
+    {
+        $this->publishFromTheCli('cs_01JFQ8M3XK7T9V2B5N4R6W8Y01', [['page' => self::KONTAKT, 'field' => '$sort', 'before' => null, 'after' => 1]], ['revertAt' => '2099-01-02T00:00:00Z']);
+
+        $taken = $this->api('POST', 'scheduled/rv_01JFQ8M3XK7T9V2B5N4R6W8Y01/draft');
+
+        self::assertSame([409, 'orderedPages'], [$taken['status'], self::decode($taken['body'])['code']]);
+        self::assertFileExists("$this->site/content/.changes/pending/rv_01JFQ8M3XK7T9V2B5N4R6W8Y01.json");
+    }
+
     public function testAnOrderRendersEveryCachedPageThatShowsItAgain(): void
     {
         // Two folders under Termine, each with a Seite in it: their order decides the order of what is below.
@@ -173,7 +265,7 @@ final class PageOrderApiTest extends TestCase
         $this->api('POST', 'pages', ['template' => 'seite', 'path' => 'termine/anfahrt', 'fields' => ['title' => 'Anfahrt']]);
         $this->api('POST', 'pages', ['template' => 'seite', 'path' => 'aktuelles', 'fields' => ['title' => 'Aktuelles']]);
 
-        self::assertSame(['home', 'termine', 'termine/anfahrt', 'termine/brotbackkurs', 'kontakt', 'backstube', 'aktuelles'], $this->panelPaths());
+        self::assertSame(['home', 'termine', 'termine/anfahrt', 'termine/brotbackkurs', 'kontakt', 'aktuelles', 'backstube'], $this->panelPaths());
     }
 
     public function testARollbackToAReleaseWithoutTheOrderDropsItAndTheStepUpChangesNothingElse(): void
@@ -202,6 +294,18 @@ final class PageOrderApiTest extends TestCase
     private function api(string $method, string $path, mixed $body = null): array
     {
         return $this->request($method, "/panel/api/$path", ['Cookie' => $this->session['cookie'], 'X-Leporello-Csrf' => $this->session['csrf'], 'Content-Type' => 'application/json'], $body === null ? '' : (string) json_encode($body));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $changes
+     * @param array<string, string> $more
+     */
+    private function publishFromTheCli(string $id, array $changes, array $more = []): void
+    {
+        @mkdir("$this->site/content/.changes/pending");
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'approved', 'format' => $this->siteFormat(), 'author' => 'user:ben', ...$more, 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+        [$exitCode, $stdout] = $this->leporello(['publish', $id]);
+        self::assertSame(0, $exitCode, $stdout);
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */

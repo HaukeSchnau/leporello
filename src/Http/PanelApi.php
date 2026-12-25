@@ -1409,8 +1409,7 @@ final readonly class PanelApi
         if ($answer['result'] === 'conflicted' && $reverts->pending(self::author($account), $id)?->ordersPages() === true) {
             // An order is one thing: there are no Fields to choose from, so the newer order stays.
             $reverts->cancel(self::author($account), $id);
-
-            return self::json(409, ['error' => 'Die Reihenfolge hat sich seitdem noch einmal geändert. Es bleibt alles, wie es jetzt ist.', 'code' => 'orderMoved']);
+            $answer = ['result' => 'orderMoved', 'id' => $id];
         }
 
         return match ($answer['result']) {
@@ -1419,6 +1418,7 @@ final readonly class PanelApi
                 'code' => 'conflicted',
                 'revert' => $this->revertView($sets, $reverts->pending(self::author($account), $id) ?? throw new \LogicException('A conflicted revert stays pending.')),
             ]),
+            'orderMoved' => self::json(409, ['error' => 'Die Reihenfolge hat sich seitdem noch einmal geändert. Es bleibt alles, wie es jetzt ist.', 'code' => 'orderMoved']),
             'unknown' => self::json(404, ['error' => 'Diese Änderung ist nicht veröffentlicht.', 'code' => 'unknown']),
             'cannot' => self::json(422, ['error' => 'Diese Änderung lässt sich hier nicht rückgängig machen.', 'code' => 'cannot']),
             'alreadyReverted' => self::json(409, ['error' => 'Diese Änderung wurde schon rückgängig gemacht.', 'code' => 'alreadyReverted'] + $answer),
