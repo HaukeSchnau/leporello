@@ -72,7 +72,12 @@ final readonly class Migration
             }
         }
         foreach ($this->pending($changes) as $file => $set) {
-            $files->replace($file, $this->rewritten($set, $live)->toJson());
+            $rewritten = $this->rewritten($set, $live);
+            if ($rewritten !== null) {
+                $files->replace($file, $rewritten->toJson());
+            } elseif (!unlink($file)) {
+                throw new \RuntimeException("Could not delete $file, which holds nothing at format $this->to.");
+            }
         }
         $files->replace("$changes/format.json", Json::encode(['format' => $this->to]));
         TestHooks::crashPoint('formatWritten');
@@ -127,31 +132,40 @@ final readonly class Migration
     }
 
     /**
-     * A pending Change set at the new format: each Field path rewritten, and each whole Page it creates
-     * or deletes migrated too. A change to a media file stays as it is, since a content format step
+     * A Change set at the new format: each Field path rewritten, and each whole Page it creates or
+     * deletes migrated too. Null when it held only changes the format has no place for. A change to a media file stays as it is, since a content format step
      * migrates Pages and a media file's Fields are the library's own. An editing set's `rev` moves on,
      * so a panel tab holding the old paths is told its set changed.
+     *
+     * @param ChangeSet $step this step as it went live, which holds each Page as it was before
      */
-    private function rewritten(ChangeSet $set, ChangeSet $step): ChangeSet
+    public function rewritten(ChangeSet $set, ChangeSet $step): ?ChangeSet
     {
         $before = [];
         foreach ($step->changes as $change) {
             $before[$change->page] = $change->before;
         }
-        $changes = array_map(fn (FieldChange $change) => match (true) {
-            MediaChanges::addresses($change), $change->field === '$path' => $change,
-            $change->field === '$page' => new FieldChange($change->page, '$page', null, $this->migratedOrNull($change->before), $this->migratedOrNull($change->after)),
-            default => new FieldChange($change->page, $this->rewrittenPath($change->field, $before[$change->page] ?? null), $change->lang, $change->before, $change->after),
-        }, $set->changes);
+        $changes = [];
+        foreach ($set->changes as $change) {
+            if ($change->field === '$page') {
+                $changes[] = new FieldChange($change->page, '$page', null, $this->migratedOrNull($change->before), $this->migratedOrNull($change->after));
+                continue;
+            }
+            $path = MediaChanges::addresses($change) || $change->field === '$path' ? $change->field : $this->rewrittenPath($change->field, $before[$change->page] ?? null);
+            if ($path !== null) {
+                $changes[] = new FieldChange($change->page, $path, $change->lang, $change->before, $change->after);
+            }
+        }
 
-        return $set->migrated($this->to, $changes);
+        return $changes === [] && $set->changes !== [] ? null : $set->migrated($this->to, $changes);
     }
 
-    private function rewrittenPath(string $field, mixed $page): string
+    /** @return ?string null when the new format has no place for $field */
+    private function rewrittenPath(string $field, mixed $page): ?string
     {
         $path = $this->call($this->path, $field, $field, $page);
 
-        return is_string($path) ? $path : throw new ContentError("The migration $this->name turned the path $field into something that is not a path.");
+        return $path === null || is_string($path) ? $path : throw new ContentError("The migration $this->name turned the path $field into something that is not a path.");
     }
 
     private function migratedOrNull(mixed $page): mixed

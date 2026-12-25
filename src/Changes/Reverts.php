@@ -6,6 +6,7 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
+use Leporello\Content\Pages;
 use Leporello\Schema\Site;
 use Leporello\TestHooks;
 
@@ -20,7 +21,7 @@ use Leporello\TestHooks;
  *
  * @phpstan-import-type Answer from Publish
  * @phpstan-import-type Resolution from EditingChangeSets
- * @phpstan-type Refused array{result: 'unknown'|'cannot'|'nothing', id: string}
+ * @phpstan-type Refused array{result: 'unknown'|'cannot'|'nothing'|'orderMoved', id: string}
  *     |array{result: 'alreadyReverted', id: string, seq: int}
  */
 final readonly class Reverts
@@ -118,7 +119,15 @@ final readonly class Reverts
         return $reverts;
     }
 
-    /** @return ChangeSet|Refused a fresh revert of the set $id in the log */
+    /** The folder whose Pages $order puts in order, null when the Page it starts with is gone. */
+    private function folderOf(ChangeSet $order): ?string
+    {
+        $path = (new Pages($this->content, $this->files))->pathOf($order->changes[0]->page ?? '');
+
+        return $path === null ? null : dirname($path);
+    }
+
+    /** @return ChangeSet|Refused a fresh revert of the set $id in the log, at the format the Site is at */
     private function fromLog(string $author, string $page, string $id): ChangeSet|array
     {
         $log = new ChangeLog("$this->changes/log", $this->files);
@@ -132,9 +141,23 @@ final readonly class Reverts
         if ($live->migratesTo() !== null || !($live->edits($page) || $live->ordersPages())) {
             return ['result' => 'cannot', 'id' => $id];
         }
-        for ($later = $log->head(); $later > $seq; $later--) {
-            if ($log->changeSet($later)?->reverts() === $id) {
-                return ['result' => 'alreadyReverted', 'id' => $id, 'seq' => $later];
+        $folder = $live->ordersPages() ? $this->folderOf($live) : null;
+        $head = $log->head();
+        for ($next = $seq + 1; $next <= $head; $next++) {
+            $later = $log->changeSet($next);
+            if ($later?->reverts() === $id) {
+                return ['result' => 'alreadyReverted', 'id' => $id, 'seq' => $next];
+            }
+            if ($folder !== null && $later?->ordersPages() === true && $this->folderOf($later) === $folder) {
+                // It may have left every place this order gave, and still be another order.
+                return ['result' => 'orderMoved', 'id' => $id];
+            }
+            $to = $later?->migratesTo();
+            if ($later !== null && $to !== null) {
+                $live = Migrations::shipped()->step($later->format, $to)->rewritten($live, $later);
+                if ($live === null) {
+                    return ['result' => 'cannot', 'id' => $id];
+                }
             }
         }
 

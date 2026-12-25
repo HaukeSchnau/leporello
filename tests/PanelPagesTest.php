@@ -35,6 +35,14 @@ final class PanelPagesTest extends TestCase
         $this->anna = $this->logIn();
     }
 
+    public function testThePageForPathsWithoutOneStartsOutsideTheMenu(): void
+    {
+        $created = $this->api('POST', 'pages', ['template' => 'seite', 'path' => '404', 'fields' => ['title' => 'Hier ist nichts']]);
+
+        self::assertSame(201, $created['status'], $created['body']);
+        self::assertStringContainsString('"status": "unlisted"', $this->read(self::string($this->pendingFile())));
+    }
+
     public function testAnEditorCreatesATerminFromItsTemplateAndItGoesLiveOnPublish(): void
     {
         $created = $this->api('POST', 'pages', ['template' => 'termin', 'path' => 'termine/osterbacken', 'fields' => ['title' => 'Osterbacken']]);

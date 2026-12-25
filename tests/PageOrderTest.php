@@ -19,6 +19,7 @@ final class PageOrderTest extends TestCase
     private const string KURS_FILE = 'content/termine/brotbackkurs/page.json';
     private const string FIRST = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y01';
     private const string SECOND = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y02';
+    private const string THIRD = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y03';
 
     public function testAPlaceIsWrittenAfterTheStatusAndTakingItBackRestoresTheBytes(): void
     {
@@ -100,6 +101,22 @@ final class PageOrderTest extends TestCase
 
         $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2028-01-02T00:00:00Z']);
         self::assertSame($before, $this->read(self::KURS_FILE));
+    }
+
+    public function testTheStepDownTakesEveryPlaceOutOfWhatIsPending(): void
+    {
+        $times = ['status' => 'approved', 'publishAt' => '2027-12-20T00:00:00Z', 'revertAt' => '2028-01-02T00:00:00Z'];
+        $this->publish(self::FIRST, [self::sort(self::KURS, null, 3)]);
+        $this->pending(self::SECOND, [['page' => self::KURS, 'field' => '$path', 'before' => 'termine/brotbackkurs', 'after' => 'kontakt/brotbackkurs']], $times);
+        self::assertSame(0, $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-20T00:00:00Z'])[0]);
+        $this->pending(self::THIRD, [self::sort(self::KONTAKT, null, 1)], $times);
+
+        [$exitCode, $stdout] = $this->leporello(['migrate', '1']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        $end = 'rv_' . substr(self::SECOND, 3) . '.json';
+        self::assertSame([$end], array_values(array_diff(scandir("$this->site/content/.changes/pending") ?: [], ['.', '..'])), 'An order alone has nothing left to do in a release without one.');
+        self::assertSame([['page' => self::KURS, 'field' => '$path', 'before' => 'kontakt/brotbackkurs', 'after' => 'termine/brotbackkurs']], self::decode($this->read("content/.changes/pending/$end"))['changes']);
     }
 
     public function testANewSlugInTheSameFolderKeepsThePlace(): void

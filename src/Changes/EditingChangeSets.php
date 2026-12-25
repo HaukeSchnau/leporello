@@ -59,8 +59,6 @@ use Leporello\TestHooks;
  */
 final readonly class EditingChangeSets
 {
-    /** The status a new Page gets: live and in menus once published, as the Template's other Pages. */
-    private const string NEW_PAGE_STATUS = 'listed';
     private const int DISCARD_AFTER_DAYS = 90;
     private const int RECORD_DAYS = 30;
 
@@ -180,7 +178,7 @@ final readonly class EditingChangeSets
             'format' => ChangeSet::siteFormat($this->changes),
             'id' => $page,
             'template' => $template,
-            'status' => self::NEW_PAGE_STATUS,
+            'status' => UrlTree::newStatus($path),
             'fields' => new \stdClass(),
         ]);
 

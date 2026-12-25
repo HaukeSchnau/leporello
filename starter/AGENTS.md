@@ -125,4 +125,4 @@ Take screenshots of it at 390 and 1440 px wide to review a design change.
   ];
   ```
 
-- **The page for paths that lead nowhere** is the Page at `content/404/`. Create it in the panel with the address `404`, show it neither in the menu nor in the search (`unlisted`), and write what helps a lost visitor. Without it, a plain page answers.
+- **The page for paths that lead nowhere** is the Page at `content/404/`. Create it in the panel with the address `404`, and write what helps a lost visitor. The menu, the search and the sitemap leave it out. Without it, a plain page answers.

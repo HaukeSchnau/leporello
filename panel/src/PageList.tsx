@@ -1,5 +1,5 @@
-import { closestCenter, DndContext, type DndContextProps, type DragEndEvent, KeyboardSensor, PointerSensor, type UniqueIdentifier, useSensor, useSensors } from "@dnd-kit/core"
-import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
+import { closestCenter, DndContext, type DndContextProps, type DragEndEvent, KeyboardCode, type KeyboardCoordinateGetter, KeyboardSensor, PointerSensor, type UniqueIdentifier, useSensor, useSensors } from "@dnd-kit/core"
+import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { RegistryContext } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
@@ -102,6 +102,20 @@ const movesAloud = (name: (id: UniqueIdentifier) => string, position: (id: Uniqu
   },
 })
 
+/**
+ * An arrow key moves a Page onto the next sibling, centre on centre, so that sibling is the closest whatever
+ * the two hold. dnd-kit's own goes by the edges, and a row here is as tall as its child Pages make it.
+ */
+const onePlaceAlong =
+  (ids: ReadonlyArray<string>): KeyboardCoordinateGetter =>
+  (event, { active, context: { collisionRect, droppableRects, over } }) => {
+    if (event.code !== KeyboardCode.Up && event.code !== KeyboardCode.Down) return undefined
+    event.preventDefault()
+    const next = ids[ids.indexOf(String(over?.id ?? active)) + (event.code === KeyboardCode.Up ? -1 : 1)]
+    const rect = next === undefined ? undefined : droppableRects.get(next)
+    return rect === undefined || collisionRect === null ? undefined : { x: rect.left, y: rect.top + (rect.height - collisionRect.height) / 2 }
+  }
+
 /** What lies in one folder. Its live Pages change places with each other alone, so each folder is a list of its own to dnd-kit. */
 function Siblings(props: SiblingsProps) {
   const { folders, depth, ...list } = props
@@ -110,7 +124,7 @@ function Siblings(props: SiblingsProps) {
   const position = (id: UniqueIdentifier) => ids.indexOf(String(id)) + 1
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(KeyboardSensor, { coordinateGetter: onePlaceAlong(ids) }),
   )
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     const page = movable.find((candidate) => candidate.id === active.id)

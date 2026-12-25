@@ -64,6 +64,12 @@ final readonly class UrlTree
         return new self($withUrls, $routes, $languages, $site->config()->origin());
     }
 
+    /** The status of a new Page at $tree in `content/`: public and in menus, but for the one that answers paths without a Page. */
+    public static function newStatus(string $tree): string
+    {
+        return $tree === self::MISSING ? 'unlisted' : 'listed';
+    }
+
     /**
      * Why no URL may reach a Page at $tree in `content/`, or null when one may.
      *

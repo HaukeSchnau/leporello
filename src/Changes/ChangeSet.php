@@ -414,12 +414,15 @@ final readonly class ChangeSet
         return new self($this->id, 'approved', $this->format, $this->author, $meta, $this->changes, $this->rev, $this->baseSeq);
     }
 
-    /** This scheduled set as the draft $id of $author's, with no times and no approval. */
+    /**
+     * This scheduled set as the draft $id of $author's, with no times and no approval. A move back leaves
+     * out the place the Page had, since an editor's draft holds none (PageOrder).
+     */
     public function takenBack(string $id, string $author, int $head, string $now): self
     {
         $meta = array_diff_key($this->meta, ['approvedBy' => true, 'publishAt' => true, 'revertAt' => true, 'reverts' => true]);
 
-        return new self($id, 'editing', $this->format, $author, $meta, $this->changes, ($this->rev ?? 0) + 1, $this->baseSeq ?? $head, pending: ['updatedAt' => $now]);
+        return new self($id, 'editing', $this->format, $author, $meta, array_values(array_filter($this->changes, static fn (FieldChange $change): bool => $change->field !== Page::SORT)), ($this->rev ?? 0) + 1, $this->baseSeq ?? $head, pending: ['updatedAt' => $now]);
     }
 
     /** Whether this is the `rv_` set that ends a scheduled change. */
@@ -586,7 +589,7 @@ final readonly class ChangeSet
     /** Whether this set gives Pages their places among their siblings and does nothing else, as PageOrder's do. */
     public function ordersPages(): bool
     {
-        return array_diff(array_column($this->changes, 'field'), [Page::SORT]) === [];
+        return $this->changes !== [] && array_diff(array_column($this->changes, 'field'), [Page::SORT]) === [];
     }
 
     /** When an editing set was last saved, or created when it never was since. */

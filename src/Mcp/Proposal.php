@@ -48,9 +48,6 @@ final class Proposal
         'create_page' => ['op', 'template', 'path', 'fields', 'translations'],
     ];
 
-    /** A new Page is public and in menus once a person accepts it, which is what an Assistant that proposes a page means. */
-    private const string NEW_PAGE_STATUS = 'listed';
-
     /** How Markdown names what rich text problems name by node and mark. */
     private const array IN_MARKDOWN = [
         'paragraph' => 'paragraphs', 'heading' => '# headings', 'bulletList' => '"- " lists', 'orderedList' => '"1. " lists',
@@ -426,7 +423,7 @@ final class Proposal
             return;
         }
         $id = Ids::new('pg');
-        $page = (object) ['format' => $this->format, 'id' => $id, 'template' => $template->name, 'status' => self::NEW_PAGE_STATUS, 'fields' => $fields];
+        $page = (object) ['format' => $this->format, 'id' => $id, 'template' => $template->name, 'status' => UrlTree::newStatus($path), 'fields' => $fields];
         $translations = $this->newTranslations($i, $op->translations ?? null, Page::fromDecoded($page, "changes[$i]"), $template, basename($path));
         if ($translations === null) {
             return;

@@ -146,6 +146,7 @@ const Page = Schema.Struct({
     id: Schema.String,
     template: Schema.String,
     status: Schema.String,
+    sort: Schema.optionalKey(Schema.Number),
     fields: Schema.Record(Schema.String, Schema.Unknown),
     translations: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Unknown))),
   }),
