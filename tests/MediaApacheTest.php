@@ -47,7 +47,7 @@ final class MediaApacheTest extends TestCase
         self::assertIsString($master);
         $stem = substr($master, 0, 16);
 
-        foreach (["$stem-480.jpg" => 'image/jpeg', "$stem-1200.webp" => 'image/webp'] as $name => $type) {
+        foreach (["$stem-960.jpg" => 'image/jpeg', "$stem-1200.webp" => 'image/webp'] as $name => $type) {
             $response = $this->get("/media/$id/$name");
             self::assertSame(200, $response['status'], $this->serverLog());
             self::assertSame("media/$id/$name", $this->lastServed(), 'Apache serves the file itself, not PHP.');

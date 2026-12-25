@@ -417,7 +417,7 @@ const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: 
   return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: address, LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
 }
 
-export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; ini: Readonly<Record<string, string>>; site: Site }>({
+export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; ini: Readonly<Record<string, string>>; pauseAt: string; site: Site }>({
   fixture: ["site", { option: true }],
   /** Whether the Site may fetch OAuth client documents, from the stand-in. */
   outbound: [false, { option: true }],
@@ -425,14 +425,16 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
   enrolled: [true, { option: true }],
   /** PHP settings of the host, such as `memory_limit`. */
   ini: [{}, { option: true }],
-  site: async ({ fixture, outbound, enrolled, ini }, use) => {
+  /** Where the server is slow in each request, as `<crash point>:<seconds>` (src/TestHooks.php). */
+  pauseAt: ["", { option: true }],
+  site: async ({ fixture, outbound, enrolled, ini, pauseAt }, use) => {
     const scratch = await mkdtemp(join(tmpdir(), "leporello-panel-"))
     const root = join(scratch, "site")
     const mailbox = join(scratch, "mailbox")
     const smtp = await startMailbox(mailbox)
     await layOut(root, smtp.port, fixture)
     const metadata = outbound ? await metadataHosts(root) : null
-    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), ...metadata?.env }, ini)
+    const { server, port } = await serve(root, { LEPORELLO_TEST_SMTP_CA: join(mailbox, "ca.pem"), LEPORELLO_TEST_PAUSE_AT: pauseAt, ...metadata?.env }, ini)
     const url = `http://localhost:${port}`
     const next = codes()
     const anna = enrolled ? await enrolAnna(url) : null

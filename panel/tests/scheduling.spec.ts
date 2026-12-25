@@ -162,6 +162,28 @@ for (const width of [1440, 390]) {
       await expect(notice).toHaveCount(0)
     })
 
+    test("a change that missed its time says why, and takes a new one", async ({ page, site }) => {
+      await rename(page, site, "Brotbackkurs im Advent")
+      await schedule(page, START, "")
+      await expect(onPage(page)).toBeVisible()
+      // What a rollback past its start leaves (tests/RollbackTest.php).
+      const [set] = await pending(site)
+      await site.write(`content/.changes/pending/${String(set?.id)}.json`, JSON.stringify({ ...set, status: "conflicted", publishAt: "2025-12-19T23:00:00Z", conflicts: [] }))
+
+      await page.goto(`${site.url}/panel/#/geplant`)
+      await page.reload()
+
+      const list = page.getByRole("region", { name: "Geplante Änderungen" })
+      await expect(list).toContainText("Sollte am 20.12.2025, 00:00 Uhr online gehen. Zu der Zeit wurde an der Technik der Website gearbeitet, deshalb ist nichts davon online gegangen.")
+      await expect(list).not.toContainText("Jemand hat dieselben Felder")
+      await shot(page, "zeit-verpasst")
+      await list.getByRole("button", { name: "Zeiten ändern" }).click()
+      await list.getByLabel("Online ab").fill(START)
+      await list.getByRole("button", { name: "Zeiten speichern" }).click()
+      await expect(list).toContainText("Geht am 20.12.")
+      expect((await pending(site)).map((entry) => entry.status)).toEqual(["approved"])
+    })
+
     test("cancelling the end of a live change deletes its scheduled revert", async ({ page, site }) => {
       await rename(page, site, "Brotbackkurs im Advent")
       await schedule(page, START, END)

@@ -244,7 +244,7 @@ final readonly class Publish
 
     /**
      * Runs $work under the Site lock, once the head is finished and old temp files and replaced Content are gone, and
-     * brings the HTML cache and the search index up to the log's head after it. Every writer of
+     * brings the HTML cache up to the log's head after it, and the search index once the lock is free. Every writer of
      * `page.json`, the log or an existing pending file goes through here.
      *
      * @template T
@@ -266,8 +266,13 @@ final readonly class Publish
     public function holdIfFree(\Closure $work): ?array
     {
         $held = $this->lock->holdIfFree($this->underLock($work));
+        if ($held === null) {
+            return null;
+        }
+        [[$result, , $rest]] = $held;
+        $rest?->__invoke();
 
-        return $held === null ? null : [$held[0][0]];
+        return [$result];
     }
 
     /**
@@ -283,7 +288,7 @@ final readonly class Publish
     {
         return $this->lock->hold(function () use ($work): mixed {
             if ($this->recover()) {
-                $this->search?->refresh($this->log->head());
+                $this->search?->refresh($this->log->head())?->__invoke();
             }
             $this->cache?->refresh();
 
@@ -319,15 +324,19 @@ final readonly class Publish
      */
     private function held(\Closure $work): array
     {
-        return $this->lock->hold($this->underLock($work));
+        [$result, $wakeUp, $rest] = $this->lock->hold($this->underLock($work));
+        $rest?->__invoke();
+
+        return [$result, $wakeUp];
     }
 
     /**
-     * What runs under the lock: finish the head, run $work, then refresh the cache and the search index once.
+     * What runs under the lock: finish the head, run $work, then refresh the cache once and see what the search
+     * index lacks, which it gives back to run without the lock.
      *
      * @template T
      * @param \Closure(): T $work
-     * @return \Closure(): array{T, ?int}
+     * @return \Closure(): array{T, ?int, ?\Closure(): void}
      */
     private function underLock(\Closure $work): \Closure
     {
@@ -342,9 +351,8 @@ final readonly class Publish
             $from = $this->log->head();
             $result = $work();
             $wakeUp = $this->cache?->refresh();
-            $this->search?->refresh($this->log->head(), $from);
 
-            return [$result, $wakeUp];
+            return [$result, $wakeUp, $this->search?->refresh($this->log->head(), $from)];
         };
     }
 

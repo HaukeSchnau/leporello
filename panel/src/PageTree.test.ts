@@ -62,4 +62,13 @@ describe("PageTree.search", () => {
     expect(found("/markt/")).toEqual(["aktuelles/markt", "aktuelles/markt/anfahrt"])
     expect(found("heft 2")).toEqual([])
   })
+
+  it("finds a Page by the date it is listed by, typed as a year, a month or a day", () => {
+    const pages = [...SITE, titled("aktuelles/altes-fest", "Altes Fest", { date: "2023-05-12T18:00" }), titled("aktuelles/rueckblick", "Rückblick 2023", { date: "2024-01-05" })]
+    const found = (query: string) => PageTree.search(pages, query).map(({ path }) => path)
+    expect(found("2023")).toEqual(["aktuelles/altes-fest", "aktuelles/rueckblick"])
+    expect([found("05.2023"), found("5.2023"), found("12.05.2023"), found("12.5.2023")]).toEqual(Array.from({ length: 4 }, () => ["aktuelles/altes-fest"]))
+    expect(found("fest 2027")).toEqual(["aktuelles/fest"])
+    expect([found("06.2023"), found("2.05.2023"), found("202")]).toEqual([[], [], ["aktuelles/rueckblick"]])
+  })
 })

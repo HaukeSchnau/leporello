@@ -36,11 +36,11 @@ final class MediaTest extends TestCase
         self::assertSame([$id], $this->folders('media'));
 
         // The master is the upload made upright and stripped of metadata (ImageTest), named by its bytes.
-        $master = $this->files("media/$id")[2] ?? '';
+        $master = $this->files("media/$id")[1] ?? '';
         $bytes = $this->read("media/$id/$master");
         $name = substr(hash('sha256', $bytes), 0, 16) . '.jpg';
         $stem = substr($name, 0, 16);
-        self::assertSame(["$stem-12.jpg", "$stem-12.webp", $name, 'media.json'], $this->files("media/$id"));
+        self::assertSame(["$stem-12.webp", $name, 'media.json'], $this->files("media/$id"));
         $record = [
             'format' => 2,
             'id' => $id,

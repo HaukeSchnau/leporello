@@ -11,8 +11,9 @@ import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 
 // The files on their way to the server, from the library and from every Field. They go up one after the
-// other, because the host resizes one photo per request, and go on wherever the person works in the
-// panel. One that is refused or breaks off doesn't stop the rest.
+// other, the next while the server resizes the last, and go on wherever the person works in the panel. One
+// that is refused or breaks off doesn't stop the rest. Those on their way together go online together, once
+// the last is there; the person has each in the library, and in a draft, as soon as it is stored.
 
 export type State =
   | { readonly kind: "waiting" }
@@ -59,6 +60,9 @@ export const isActive = (upload: Upload) => upload.state.kind !== "done" && uplo
 /** Whether something still happens to the file by itself. */
 export const isPending = (upload: Upload) => isActive(upload) || upload.state.kind === "held"
 
+/** Whether files are stored that go online with the rest of their upload. */
+export const waitingAtom = Atom.make(false).pipe(Atom.keepAlive)
+
 /** What the last session left undone, a sentence each, until the person has read it. */
 export const leftAtom = Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive)
 
@@ -98,6 +102,12 @@ interface Ready {
 }
 type Transmit<A> = (file: Ready, onProgress: (sent: number) => void) => Effect.Effect<A, Refusal>
 
+/** One being sent, and one the server has. More would each hold a PHP process of the host while they wait. */
+const AT_ONCE = 2
+
+/** How long until the panel tries again to put stored files online. */
+const RETRY_MS = 5000
+
 /** Why a file could not be sent, in the person's words. */
 const failed = (failure: TooLarge | WrongKind | Downscale.Unreadable | Refusal): State & { readonly kind: "failed" } => {
   const say = (message: string, again = false) => ({ kind: "failed", message, again }) as const
@@ -129,7 +139,11 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
   /** Puts each held file into its list, and says whether it could. */
   const takers = new Map<number, () => boolean>()
   let ids = 0
-  let running: { readonly id: number; readonly stop: AbortController } | undefined
+  /** What breaks each file off that is on its way. */
+  const running = new Map<number, AbortController>()
+  /** Counts the files that wait to go online, so that one stored while others go is not taken for one of them. */
+  let stored = 0
+  let retry: ReturnType<typeof setTimeout> | undefined
 
   const change = (id: number, state: State) => registry.update(uploadsAtom, (uploads) => uploads.map((upload) => (upload.id === id ? { ...upload, state } : upload)))
   const drop = (gone: (upload: Upload) => boolean) =>
@@ -151,18 +165,63 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     drop((upload) => upload.place !== LIBRARY && !open.has(upload.place) && upload.state.kind === "done" && upload.state.note === null)
   }
 
-  /** Sends the next file that waits, unless one is on its way. */
-  const work = async (): Promise<void> => {
-    const next = running === undefined ? registry.get(uploadsAtom).find((upload) => upload.state.kind === "waiting") : undefined
+  /** Puts every stored file online that waits, as one Change set, and tries again while the server can't be reached. */
+  const publishWaiting = async (): Promise<void> => {
+    clearTimeout(retry)
+    if (!registry.get(waitingAtom)) return
+    const upTo = stored
+    const result = await Effect.runPromise(Effect.result(Api.publishFiles({ csrf })))
+    if (Result.isSuccess(result)) {
+      if (upTo === stored) registry.set(waitingAtom, false)
+      return
+    }
+    const failure = result.failure
+    if (failure._tag === "Api.Unauthorized") return options.onUnauthorized(failure)
+    if (failure._tag === "Api.Offline" || (failure._tag === "Api.Refused" && failure.status >= 500)) {
+      retry = setTimeout(goOnline, RETRY_MS)
+      return
+    }
+    registry.set(waitingAtom, false)
+    registry.update(leftAtom, (left) => [...left, `Deine Dateien sind hochgeladen, aber noch nicht online. ${failure._tag === "Api.Refused" ? failure.message : "Lade das Panel neu, um es noch einmal zu versuchen."}`])
+  }
+
+  /** The same once no file is on its way any more. */
+  const goOnline = () => {
+    if (!registry.get(uploadsAtom).some(isActive)) void publishWaiting()
+  }
+
+  /** Whether other files go up beside the one that is about to, or wait for it already. */
+  const isOneOfSeveral = () => registry.get(waitingAtom) || registry.get(uploadsAtom).filter(isActive).length > 1
+
+  const waits = () => {
+    stored++
+    registry.set(waitingAtom, true)
+  }
+
+  /** Sends the next file, unless one is being sent. */
+  const work = (): void => {
+    const uploads = registry.get(uploadsAtom)
+    const next = uploads.find((upload) => upload.state.kind === "waiting")
     const job = next === undefined ? undefined : jobs.get(next.id)
-    if (next === undefined || job === undefined) return
+    if (next === undefined || job === undefined || running.size >= AT_ONCE || uploads.some((upload) => running.has(upload.id) && upload.state.kind !== "storing")) return
     const stop = new AbortController()
-    running = { id: next.id, stop }
-    const state = await job(stop.signal)
-    running = undefined
-    if (!stop.signal.aborted) change(next.id, state)
-    tidy()
-    return work()
+    running.set(next.id, stop)
+    void job(stop.signal).then((state) => {
+      running.delete(next.id)
+      if (!stop.signal.aborted) change(next.id, state)
+      tidy()
+      work()
+      goOnline()
+    })
+  }
+
+  /** Breaks files off. The server may have one of them already, which then goes online with the others. */
+  const breakOff = (gone: (id: number) => boolean) => {
+    for (const [id, stop] of running) {
+      if (!gone(id)) continue
+      stop.abort()
+      waits()
+    }
   }
 
   /** A photo shrunk in the browser, or another file as it is, unless its place or the host doesn't take it: then nothing is sent. */
@@ -207,7 +266,10 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     clear(place)
     const added = files.map((file, index): Upload => {
       const id = ++ids
-      const onProgress = (sent: number) => change(id, sent === 1 ? { kind: "storing" } : { kind: "sending", percent: Math.floor(sent * 100) })
+      const onProgress = (sent: number) => {
+        change(id, sent === 1 ? { kind: "storing" } : { kind: "sending", percent: Math.floor(sent * 100) })
+        work()
+      }
       jobs.set(id, async (signal) => {
         change(id, { kind: "preparing" })
         const exit = await Effect.runPromiseExit(Effect.result(prepared(file, kinds).pipe(Effect.flatMap((ready) => transmit(ready, onProgress)))), { signal })
@@ -219,12 +281,12 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       return { id, name: file.name, place, list, state: { kind: "waiting" } }
     })
     registry.update(uploadsAtom, (uploads) => [...uploads, ...added])
-    void work()
+    work()
   }
 
   return {
     /**
-     * Adds files to the library, each live at once. For one the library has, `done` gets that one. For the
+     * Adds files to the library, which go online together. For one the library has, `done` gets that one. For the
      * files of a list it says whether the list took it, and gets the file again once deliver() is called.
      */
     toLibrary: (
@@ -240,8 +302,9 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
         files,
         from.place,
         from.kinds ?? Kind.ALL,
-        (file, onProgress) => Api.upload({ csrf, file, onProgress }),
+        (file, onProgress) => Api.upload({ csrf, file, onProgress, more: isOneOfSeveral() }),
         (answer, index, id) => {
+          if (answer.waits === true) waits()
           Library.added(registry, answer.media, answer.known === true)
           const note = answer.known === true ? KNOWN : answer.text === false ? PDF_UNREAD : null
           const take = () => from.done(answer.media, note, index) !== false
@@ -259,9 +322,10 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     /** Ends a batch whose entries were taken back: nothing more of it comes. The answer is how many files that stops. */
     giveUp: (batch: string): number => {
       const left = registry.get(uploadsAtom).filter((upload) => upload.list?.batch === batch && upload.state.kind !== "done")
-      if (left.some((upload) => upload.id === running?.id)) running?.stop.abort()
+      breakOff((id) => left.some((upload) => upload.id === id))
       drop((upload) => left.includes(upload))
       tidy()
+      goOnline()
       return left.filter(isPending).length
     },
     /** Stores a new version of the file `id`, of the kind it is, live nowhere yet. */
@@ -272,18 +336,27 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       }),
     /** Breaks off a file, or takes one that is settled off the list. */
     remove: (id: number) => {
-      if (running?.id === id) running.stop.abort()
+      breakOff((other) => other === id)
       drop((upload) => upload.id === id)
       tidy()
+      goOnline()
     },
     clear,
     /** Sends files again that broke off. */
     again: (ids: ReadonlyArray<number>) => {
       for (const id of ids) change(id, { kind: "waiting" })
-      void work()
+      work()
     },
-    /** Shows what the account's last session in this tab left undone. */
-    start: () => registry.set(leftAtom, readLeft()),
+    publishWaiting,
+    /** The tab goes away: what is stored goes online without the rest. The request outlives the tab. */
+    publishOnExit: () => {
+      if (registry.get(waitingAtom)) void Effect.runPromise(Effect.result(Api.publishFiles({ csrf, keepalive: true })))
+    },
+    /** Shows what the account's last session in this tab left undone, and puts online what any of its visits left stored. */
+    start: () => {
+      registry.set(leftAtom, readLeft())
+      void Effect.runPromise(Effect.result(Api.publishFiles({ csrf })))
+    },
     /** The person has read what the last session left undone. */
     read: () => {
       writeLeft([])
@@ -291,7 +364,9 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     },
     /** The session is over: nothing more goes up. The same person hears of it at the next login, and another one sees none of it. */
     stop: () => {
-      running?.stop.abort()
+      breakOff(() => true)
+      clearTimeout(retry)
+      registry.set(waitingAtom, false)
       writeLeft([...readLeft(), ...leftOf(registry.get(uploadsAtom))])
       registry.set(leftAtom, [])
       drop(() => true)

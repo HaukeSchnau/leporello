@@ -12,6 +12,7 @@ use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Media\MediaFile;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
@@ -43,6 +44,9 @@ use Leporello\TestHooks;
  * Every autosave names what it builds on: the set's ID and `rev`, or none and 0 when it starts a set.
  * Anything else is stale, so a second tab never overwrites what the first saved since, not even in a
  * new set after the first tab published the one both had open.
+ *
+ * An upload of several files has a set of its own, which adds each to the library (arriving()). It is no
+ * draft of any record, and goes live by itself with the last file.
  *
  * A set no one saved for 90 days is discarded: it stays in `pending/` as a rejected set for 30 more
  * days, which tells its author, and pruning deletes it after that.
@@ -340,6 +344,33 @@ final readonly class EditingChangeSets
     }
 
     /**
+     * The set that gathers the files $author is sending, each stored already, until the last is there
+     * and all go live as one. The person's drafts may use them meanwhile.
+     */
+    public function arriving(string $author): ?ChangeSet
+    {
+        foreach ($this->pending() as $set) {
+            if ($set->author === $author && $set->status === 'editing' && str_starts_with($author, 'user:') && $set->addsFiles()) {
+                return $set;
+            }
+        }
+
+        return null;
+    }
+
+    /** Adds a stored file to the set that gathers $author's. */
+    public function arrive(string $author, MediaFile $file): void
+    {
+        $this->publish->hold(function () use ($author, $file): void {
+            $set = $this->arriving($author);
+            $changes = [...$set->changes ?? [], new FieldChange($file->id, '$media', null, null, $file->decoded())];
+            $next = $set?->edited($changes, TestHooks::now())
+                ?? ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log()->head(), $changes);
+            $this->files->replace("$this->changes/pending/$next->id.json", $next->toJson());
+        });
+    }
+
+    /**
      * The records of $author's drafts that were discarded in the last 30 days.
      *
      * @return list<ChangeSet>
@@ -504,7 +535,11 @@ final readonly class EditingChangeSets
             $problems = $this->treeProblems($changes);
         }
         if ($problems === []) {
-            foreach ($this->publish->problemsOf($changes) as $problem) {
+            $own = array_column($changes, 'page');
+            foreach ($this->publish->problemsOf([...$changes, ...$this->arriving($author)->changes ?? []]) as $problem) {
+                if (!in_array($problem['page'], $own, true)) {
+                    continue;
+                }
                 // A new Page fills up over many autosaves. Publish still refuses it while a required Field is empty.
                 if ($new === null || $problem['message'] !== Field::REQUIRED) {
                     if ($problem['page'] === $page) {

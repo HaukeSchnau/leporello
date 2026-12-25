@@ -134,7 +134,11 @@ final readonly class ScheduleApi
             'id' => $set->id,
             'kind' => $revert ? 'revert' : 'change',
             // `due` ran before this request, so a set it left behind is one it cannot publish.
-            'status' => $set->status === 'approved' && strtotime((string) $set->publishAt()) <= TestHooks::time() ? 'overdue' : $set->status,
+            'status' => match (true) {
+                $set->missedItsTime() => 'missed',
+                $set->status === 'approved' && strtotime((string) $set->publishAt()) <= TestHooks::time() => 'overdue',
+                default => $set->status,
+            },
             'mine' => $author === PanelApi::author($account),
             'by' => str_starts_with($author, 'mcp:') ? 'assistant' : 'person',
             'record' => $set->changes[0]->page ?? null,

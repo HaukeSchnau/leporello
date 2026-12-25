@@ -57,14 +57,14 @@ final class MediaUploadTest extends TestCase
             'id' => $id,
             'type' => 'image/jpeg',
             'url' => "/media/$id/$master",
-            'thumbnail' => "/media/$id/$stem-480.jpg",
+            'thumbnail' => "/media/$id/$stem-480.webp",
             'title' => 'Brotkorb am Hafen',
             'alt' => null,
             'record' => $record,
         ], $media);
         self::assertSame(['name' => $master, 'type' => 'image/jpeg', 'size' => strlen($this->read("media/$id/$master")), 'width' => 1600, 'height' => 1200], $record['file']);
-        foreach ([480, 960, 1600] as $width) {
-            self::assertFileExists("$this->site/media/$id/$stem-$width.jpg");
+        self::assertFileExists("$this->site/media/$id/$stem-960.jpg");
+        foreach ([240, 480, 960, 1600] as $width) {
             self::assertFileExists("$this->site/media/$id/$stem-$width.webp");
         }
 

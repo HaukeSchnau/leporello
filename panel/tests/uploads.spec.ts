@@ -137,8 +137,8 @@ for (const width of [1440, 390]) {
       const { file } = await record(site, id ?? "")
       const stem = file.name.slice(0, 16)
       const live = await (await page.request.get(`${site.url}/backstube/`)).text()
-      expect(live).toContain(`srcset="/media/${id}/${stem}-480.webp 480w, /media/${id}/${stem}-960.webp 960w, /media/${id}/${stem}-1600.webp 1600w"`)
-      expect(live).toContain(`srcset="/media/${id}/${stem}-480.jpg 480w, /media/${id}/${stem}-960.jpg 960w, /media/${id}/${stem}-1600.jpg 1600w"`)
+      expect(live).toContain(`srcset="/media/${id}/${stem}-240.webp 240w, /media/${id}/${stem}-480.webp 480w, /media/${id}/${stem}-960.webp 960w, /media/${id}/${stem}-1600.webp 1600w"`)
+      expect(live).toContain(`src="/media/${id}/${stem}-960.jpg"`)
 
       // The Brotbackkurs's image picks the same file from the library.
       await page.getByRole("link", { name: "Leporello" }).click()

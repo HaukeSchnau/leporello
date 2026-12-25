@@ -115,16 +115,27 @@ final readonly class Pull
      */
     private function mirror(string $id, array $version): int
     {
-        $names = [$version['name'] => true];
-        if (isset($version['width'])) {
-            foreach ($version['type'] === 'image/gif' ? [] : ['webp', ImagePipeline::fallbackExtension($version['type'])] as $extension) {
-                foreach (ImagePipeline::widths(max(1, $version['width'])) as $width) {
-                    $names[ImagePipeline::derivedName($version['name'], $width, $extension)] = false;
-                }
+        $fetched = $this->fetch($id, [$version['name']], true);
+        if (isset($version['width']) && $version['type'] !== 'image/gif') {
+            $fetched += $this->fetch($id, ImagePipeline::names($version, webp: true), false);
+            if (glob("$this->media/$id/" . pathinfo($version['name'], PATHINFO_FILENAME) . '-*.webp') === []) {
+                // The webspace's PHP can't write WebP, so it has every width as JPEG or PNG.
+                $fetched += $this->fetch($id, ImagePipeline::names($version, webp: false), false);
             }
         }
+
+        return $fetched;
+    }
+
+    /**
+     * @param list<string> $names files in the media file's folder
+     * @param bool $isVersion whether they are versions, and no widths
+     * @return int how many were fetched
+     */
+    private function fetch(string $id, array $names, bool $isVersion): int
+    {
         $fetched = 0;
-        foreach ($names as $name => $isVersion) {
+        foreach ($names as $name) {
             $path = "$this->media/$id/$name";
             if (is_file($path) && (!$isVersion || !Upload::isDamaged($path))) {
                 continue;

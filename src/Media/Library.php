@@ -101,9 +101,12 @@ final readonly class Library
         return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
     }
 
+    /** The narrowest width that is sharp as the panel's thumbnail, also on a screen with two pixels to one. */
+    private const int THUMBNAIL_WIDTH = 480;
+
     /**
-     * The URL of a version of the file and of its narrowest derived width, which the panel shows as
-     * a thumbnail: the version's own URL for a file without widths.
+     * The URL of a version of the file and of the derived width the panel shows as a thumbnail: the
+     * version's own URL for a file without widths.
      *
      * @param Version $version
      * @return array{url: string, thumbnail: string}
@@ -115,7 +118,11 @@ final readonly class Library
             return ['url' => $url, 'thumbnail' => $url];
         }
 
-        return ['url' => $url, 'thumbnail' => $this->sources($id, $version)[ImagePipeline::fallbackExtension($version['type'])][0][0] ?? $url];
+        $sources = $this->sources($id, $version);
+        $files = $sources['webp'] ?: $sources[ImagePipeline::fallbackExtension($version['type'])];
+        $wideEnough = array_filter($files, static fn (array $file): bool => $file[1] >= self::THUMBNAIL_WIDTH);
+
+        return ['url' => $url, 'thumbnail' => (reset($wideEnough) ?: end($files) ?: [$url])[0]];
     }
 
     /**
@@ -221,6 +228,25 @@ final readonly class Library
         if ($files === []) {
             $this->files->move($path, $this->path($id, $version));
         }
+    }
+
+    /**
+     * Every version of an image that has widths and whose master is in the file's folder.
+     *
+     * @return list<Version>
+     */
+    public function images(string $id): array
+    {
+        $images = [];
+        foreach (array_keys($this->bytes($id)) as $name) {
+            $path = "$this->folder/$id/$name";
+            $size = preg_match('/\A[0-9a-f]{16}\.(?:jpg|png|webp)\z/', $name) === 1 ? @getimagesize($path) : false;
+            if ($size !== false) {
+                $images[] = ['name' => $name, 'type' => $size['mime'], 'size' => (int) filesize($path), 'width' => $size[0], 'height' => $size[1]];
+            }
+        }
+
+        return $images;
     }
 
     /** The file whose current version has the name $name, and so the same bytes, or null when there is none. */

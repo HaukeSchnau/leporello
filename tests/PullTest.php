@@ -67,7 +67,7 @@ final class PullTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->pull($this->createSnapshotToken());
 
         self::assertSame(0, $exitCode, $stdout . $stderr);
-        self::assertSame(['pages' => 5, 'pending' => 1, 'log' => 3, 'media' => 4, 'fetched' => 6], self::decode($stdout));
+        self::assertSame(['pages' => 5, 'pending' => 1, 'log' => 3, 'media' => 4, 'fetched' => 5], self::decode($stdout));
         $content = $this->contentFiles($this->site);
         self::assertSame($content, $this->contentFiles($this->local), 'Pages, pending, log and format are the Site\'s, byte for byte, and nothing else.');
         self::assertContains('content/.changes/pending/' . self::PROPOSAL . '.json', array_keys($content));

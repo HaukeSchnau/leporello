@@ -15,8 +15,10 @@ import { FieldPath } from "./FieldPath.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
+import { GoneFields } from "./GoneFields.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage, PlanButton } from "./Geplant.tsx"
 import { Login } from "./Login.tsx"
+import { Logout } from "./Logout.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
 import { NewPage } from "./NewPage.tsx"
@@ -135,9 +137,11 @@ function Shell(props: {
     // Closing or hiding the tab sends what typing has not saved yet, so nothing is lost.
     const onHide = () => document.visibilityState === "hidden" && controller.flushOnExit()
     window.addEventListener("pagehide", controller.flushOnExit)
+    window.addEventListener("pagehide", controller.uploads.publishOnExit)
     document.addEventListener("visibilitychange", onHide)
     return () => {
       window.removeEventListener("pagehide", controller.flushOnExit)
+      window.removeEventListener("pagehide", controller.uploads.publishOnExit)
       document.removeEventListener("visibilitychange", onHide)
     }
   }, [controller])
@@ -208,9 +212,7 @@ function Shell(props: {
           <a className="ri ri-pw" href="#/passwort" aria-current={password ? "page" : undefined}>
             Passwort ändern
           </a>
-          <button className="ri ri-out" type="button" onClick={() => void controller.end().then(() => Panel.logOut(registry, props.session.csrf))}>
-            Abmelden
-          </button>
+          <Logout csrf={props.session.csrf} pages={props.pages} controller={controller} />
         </nav>
         <main className="mat">
           <Discarded account={props.session.account.id} discarded={props.discarded} />
@@ -241,6 +243,7 @@ function Shell(props: {
           )}
           {open.kind === "editing" && <RevertConflict editing={open} controller={controller} context={props} />}
           {open.kind === "editing" && open.offered[0] !== undefined && <Offered key={open.offered[0].key} editing={open} copy={open.offered[0]} controller={controller} context={props} />}
+          {open.kind === "editing" && <GoneFields gone={open.gone} controller={controller} context={props} />}
           {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
           {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={props.session.csrf} />}
           {open.kind === "editing" &&

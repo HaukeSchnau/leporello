@@ -376,6 +376,39 @@ export const restored = (opened: Draft, unsaved: Unsaved): Draft => {
   return { ...draft, before, values, stacks, steps: Object.keys(step).length === 0 ? draft.steps : [...draft.steps, { values: step }], undone: [], typing: null }
 }
 
+/** A place in kept edits, with what the person put there. */
+interface Kept {
+  /** A key, or a path inside a stack. */
+  readonly path: string
+  readonly value: unknown
+}
+
+/** The paths of `unsaved`: each key, and in a stack each path the edits changed. */
+const pathsOf = (draft: Draft, unsaved: Unsaved): ReadonlyArray<Kept & { readonly key: string; readonly base: unknown }> =>
+  Object.entries(unsaved.values).flatMap(([key, value]) => {
+    const base = key in unsaved.saved ? unsaved.saved[key] : (unsaved.before[key] ?? null)
+    return key in draft.stacks ? Sections.changes(key, base, value, equal).map(({ field, after }) => ({ key, base, path: field, value: after })) : [{ key, base, path: key, value }]
+  })
+
+/** What the server doesn't hold yet by path, as a person reads the draft. */
+export const unsavedPaths = (draft: Draft): ReadonlyArray<string> => pathsOf(draft, unsaved(draft)).map(({ path }) => path)
+
+/** Edits the browser kept, taken apart: `gone` holds those `isGone` finds no Field for, each named in `paths`, and `rest` the others. */
+export const apart = (draft: Draft, unsaved: Unsaved, isGone: (kept: Kept) => boolean): { readonly rest: Unsaved; readonly gone: Unsaved; readonly paths: ReadonlyArray<Kept> } => {
+  const all = pathsOf(draft, unsaved)
+  const lost = all.filter(isGone)
+  const only = (some: typeof all): Unsaved => {
+    const keys = [...new Set(some.map(({ key }) => key))]
+    const of = (held: Values) => Object.fromEntries(keys.filter((key) => key in held).map((key) => [key, held[key]]))
+    const valueOf = (key: string) => {
+      const own = some.filter((kept) => kept.key === key)
+      return key in draft.stacks ? Sections.applied(key, own[0]?.base, own.map(({ path, value }) => ({ field: path, value }))) : unsaved.values[key]
+    }
+    return { before: of(unsaved.before), saved: of(unsaved.saved), values: Object.fromEntries(keys.map((key) => [key, valueOf(key)])) }
+  }
+  return lost.length === 0 ? { rest: unsaved, gone: only([]), paths: [] } : { rest: only(all.filter((kept) => !lost.includes(kept))), gone: only(lost), paths: lost }
+}
+
 /** A place where two drafts of one record differ, with the value each holds there. */
 export interface Difference {
   readonly page?: string | undefined

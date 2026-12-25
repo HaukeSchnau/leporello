@@ -154,6 +154,28 @@ final class PanelPreviewTest extends TestCase
         self::assertStringContainsString('Ganz neu', $preview['body']);
     }
 
+    public function testANewPageHasItsPlaceAmongTheOthersInItsOwnPreviewAlone(): void
+    {
+        file_put_contents($this->release() . '/site/templates/seite.php', <<<'PHP'
+            <?php $names = static fn (array $pages): string => implode(', ', array_map(static fn ($page): string => (string) $page->title(), $pages)) ?>
+            <nav><?= $names($page->ancestors()) ?> › <?= $page->title ?></nav>
+            <p><?= $names($page->siblings()) ?></p>
+            <a href="<?= $page->url() ?>">hier</a>
+            PHP);
+        $id = self::decode($this->api('POST', 'pages', ['template' => 'seite', 'path' => 'kontakt/anfahrt', 'fields' => ['title' => 'Anfahrt']])['body'])['id'];
+        self::assertIsString($id);
+        self::decode($this->api('POST', 'pages', ['template' => 'seite', 'path' => 'kontakt/parken', 'fields' => ['title' => 'Parken']])['body']);
+
+        $preview = $this->api('GET', "pages/$id/preview");
+
+        self::assertSame(200, $preview['status'], $preview['body']);
+        self::assertStringContainsString('<nav>Kontakt ›', $preview['body']);
+        self::assertStringContainsString('href="/kontakt/anfahrt/"', $preview['body']);
+        self::assertStringNotContainsString('Parken', $preview['body'], 'Another draft is not part of this one.');
+        self::assertStringNotContainsString('Anfahrt', $this->api('GET', 'pages/pg_01JFQ9K0NTAKT0000000000000/preview')['body']);
+        self::assertSame(404, $this->get('/kontakt/anfahrt/')['status']);
+    }
+
     public function testThePreviewTagsTheElementThatShowsATextWithItsField(): void
     {
         $html = $this->api('GET', 'pages/' . self::BACKSTUBE . '/preview')['body'];

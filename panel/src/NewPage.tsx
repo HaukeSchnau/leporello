@@ -8,6 +8,7 @@ import { PagePicker } from "./PagePicker.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
+import { Typed } from "./Typed.ts"
 
 /** Where a problem shows: at the Template, the title, the address, or above the buttons. */
 type Place = "template" | "title" | "path" | "form"
@@ -22,13 +23,13 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
   const registry = useContext(RegistryContext)
   const id = useId()
   const templates = Object.entries(props.dump.templates).filter(([name, entry]) => entry.once !== true || !props.pages.some((page) => page.template === name))
-  const [template, setTemplate] = useState(templates[0]?.[0] ?? "")
-  const [title, setTitle] = useState("")
-  const [chosen, setChosen] = useState<string | null>(null)
+  const [template, setTemplate] = Typed.useTyped("neue-seite vorlage", templates[0]?.[0] ?? "")
+  const [title, setTitle] = Typed.useTyped("neue-seite titel", "")
+  const [chosen, setChosen] = Typed.useTyped<string | null>("neue-seite ort", null)
   const places = PageTree.places(props.pages, props.dump.templates[template]?.under)
   // A place another Template doesn't have gives way to its first.
   const under = places.some((place) => place.path === chosen) ? chosen : (places[0]?.path ?? null)
-  const [typed, setTyped] = useState<string | null>(null)
+  const [typed, setTyped] = Typed.useTyped<string | null>("neue-seite adresse", null)
   const [problems, setProblems] = useState<ReadonlyArray<Api.Problem>>([])
   const [busy, setBusy] = useState(false)
   const showing = Route.useShowing()
