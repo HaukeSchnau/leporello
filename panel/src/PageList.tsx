@@ -1,4 +1,4 @@
-import { closestCenter, DndContext, type DndContextProps, type DragEndEvent, KeyboardCode, type KeyboardCoordinateGetter, KeyboardSensor, PointerSensor, type UniqueIdentifier, useSensor, useSensors } from "@dnd-kit/core"
+import { closestCenter, type CollisionDetection, DndContext, type DndContextProps, type DragEndEvent, KeyboardCode, type KeyboardCoordinateGetter, KeyboardSensor, PointerSensor, type UniqueIdentifier, useSensor, useSensors } from "@dnd-kit/core"
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { RegistryContext } from "@effect/atom-react"
@@ -209,19 +209,33 @@ const movesAloud = (name: (id: UniqueIdentifier) => string, position: (id: Uniqu
   },
 })
 
+/** The sibling the arrow keys have moved a Page onto, or null while they haven't. */
+interface Aim {
+  current: string | null
+}
+
 /**
- * An arrow key moves a Page onto the next sibling, centre on centre, so that sibling is the closest whatever
- * the two hold. dnd-kit's own goes by the edges, and a row here is as tall as its child Pages make it.
+ * An arrow key moves a Page onto the next sibling, centre on centre. The sibling counts from the last key
+ * press: dnd-kit's `over` follows only once the list has rendered, so a quick second press would name the
+ * same sibling again.
  */
 const onePlaceAlong =
-  (ids: ReadonlyArray<string>): KeyboardCoordinateGetter =>
-  (event, { active, context: { collisionRect, droppableRects, over } }) => {
+  (ids: ReadonlyArray<string>, aim: Aim): KeyboardCoordinateGetter =>
+  (event, { active, context: { collisionRect, droppableRects } }) => {
     if (event.code !== KeyboardCode.Up && event.code !== KeyboardCode.Down) return undefined
     event.preventDefault()
-    const next = ids[ids.indexOf(String(over?.id ?? active)) + (event.code === KeyboardCode.Up ? -1 : 1)]
+    const next = ids[ids.indexOf(aim.current ?? String(active)) + (event.code === KeyboardCode.Up ? -1 : 1)]
     const rect = next === undefined ? undefined : droppableRects.get(next)
-    return rect === undefined || collisionRect === null ? undefined : { x: rect.left, y: rect.top + (rect.height - collisionRect.height) / 2 }
+    if (next === undefined || rect === undefined || collisionRect === null) return undefined
+    aim.current = next
+    return { x: rect.left, y: rect.top + (rect.height - collisionRect.height) / 2 }
   }
+
+/** What the arrow keys aim at, wherever the row is on its way there, or what is closest to the pointer. */
+const aimedAt =
+  (aim: Aim): CollisionDetection =>
+  (args) =>
+    aim.current === null ? closestCenter(args) : [{ id: aim.current }]
 
 /** What lies in one folder. Its live Pages change places with each other alone, so each folder is a list of its own to dnd-kit. */
 function Siblings(props: SiblingsProps) {
@@ -234,14 +248,16 @@ function Siblings(props: SiblingsProps) {
   const movable = folders.flatMap(({ page }) => (page !== null && PageTree.isMovable(page) ? [page] : []))
   const ids = movable.map((page) => page.id)
   const position = (id: UniqueIdentifier) => ids.indexOf(String(id)) + 1
+  const aim = useRef<string | null>(null)
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: onePlaceAlong(ids), scrollBehavior: "auto" }),
+    useSensor(KeyboardSensor, { coordinateGetter: onePlaceAlong(ids, aim), scrollBehavior: "auto" }),
   )
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     const page = movable.find((candidate) => candidate.id === active.id)
-    if (page === undefined || over === null || active.id === over.id) return
-    props.onMove(PageTree.parent(page.path), arrayMove(ids, ids.indexOf(page.id), ids.indexOf(String(over.id))), page)
+    const onto = aim.current ?? over?.id
+    if (page === undefined || onto === undefined || active.id === onto) return
+    props.onMove(PageTree.parent(page.path), arrayMove(ids, ids.indexOf(page.id), ids.indexOf(String(onto))), page)
   }
   const sortable = ids.length > 1
   const rows = (
@@ -263,7 +279,10 @@ function Siblings(props: SiblingsProps) {
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={closestCenter}
+      collisionDetection={aimedAt(aim)}
+      onDragStart={() => {
+        aim.current = null
+      }}
       onDragEnd={onDragEnd}
       accessibility={movesAloud((id) => `„${movable.filter((page) => page.id === id).map(nameOf).join("")}“`, position)}
     >

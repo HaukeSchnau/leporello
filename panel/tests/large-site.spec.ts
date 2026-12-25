@@ -140,7 +140,9 @@ for (const width of [1440, 390]) {
       await page.waitForTimeout(100)
       for (let press = 0; press < 5; press++) await page.keyboard.press("ArrowUp", { delay: 20 })
       await expect(page.getByText("„Heft 25“ ist jetzt an Stelle 20.", { exact: true })).toBeAttached()
-      await page.keyboard.press("Escape")
+      // The drop counts the presses right before it too.
+      for (const key of ["ArrowUp", "ArrowUp", "ArrowDown", "ArrowUp", "Space"]) await page.keyboard.press(key)
+      await expect(rail(page).locator(".ri-moved")).toContainText("„Heft 25“ steht jetzt an Stelle 18.")
     })
 
     test("by keyboard alone a person opens folders, finds a Page and moves one", async ({ page, site }) => {
