@@ -113,6 +113,7 @@ for (const width of [1440, 390]) {
 
       await handle(page, "Kontakt").focus()
       await page.keyboard.press("Space")
+      await announced(page, "„Kontakt“ ist jetzt an Stelle 3.")
       await page.waitForTimeout(100)
       await page.keyboard.press("ArrowUp")
       await announced(page, "„Kontakt“ ist jetzt an Stelle 2.")

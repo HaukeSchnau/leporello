@@ -133,6 +133,20 @@ final class DeployTest extends TestCase
         $this->assertNoSecretIn($stdout . $stderr . $this->serverLog() . $this->sftpLog());
     }
 
+    public function testAReleaseWithThousandsOfFilesArrivesWhole(): void
+    {
+        // sftp prints each command it gets, so its input and its output both pass what a pipe holds.
+        $folder = "$this->site.repo/site/daten";
+        mkdir($folder);
+        for ($i = 0; $i < 2000; $i++) {
+            file_put_contents(sprintf('%s/%s-%04d.txt', $folder, str_repeat('lang', 20), $i), (string) $i);
+        }
+
+        $release = $this->deployRelease();
+
+        self::assertCount(2000, glob("$this->site/releases/$release/site/daten/*.txt") ?: []);
+    }
+
     public function testADeployNeverTouchesContentMediaOrTheChangeLog(): void
     {
         self::assertSame(0, $this->deploy()[0]);
