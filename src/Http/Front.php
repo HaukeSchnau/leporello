@@ -194,14 +194,16 @@ final class Front
         return self::redirected($renderer->redirect($path), $withQuery, $missing);
     }
 
-    /** The Page at $path from the HTML cache, or rendered and stored there. Null when there is none. */
+    /** The Page at $path, rendered and stored in the HTML cache, once for all who ask for it at the same time. Null when there is none. */
     private static function stored(SiteFiles $site, string $path, Renderer $renderer, HtmlCache $cache): ?Rendered
     {
+        $isNew = $cache->cached($path) === null;
+
         // Under the lock, so a Publish cannot let go of this Page between our read and our store.
-        return Publish::of($site, $site->schema())->onceCaughtUp(static function () use ($cache, $renderer, $path): ?Rendered {
-            $html = $cache->cached($path);
+        return Publish::of($site, $site->schema())->onceCaughtUp(static function () use ($cache, $renderer, $path, $isNew): ?Rendered {
+            $html = $isNew ? $cache->cached($path) : null;
             if ($html !== null) {
-                // Whoever had the lock before us rendered it.
+                // Another visitor's request rendered it while this one waited for the lock.
                 return new Rendered($html, false, []);
             }
             $dates = $renderer->dates();

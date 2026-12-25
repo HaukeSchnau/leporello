@@ -452,6 +452,28 @@ final class CacheTest extends TestCase
         self::assertSame('cache/termine/brotbackkurs/index.html', $this->lastServed());
     }
 
+    public function testVisitorsWhoWaitForTheSamePageShareOneRender(): void
+    {
+        $template = $this->release() . '/site/templates/seite.php';
+        $renders = "$this->site.renders";
+        file_put_contents($template, sprintf('<?php file_put_contents(%s, "x", FILE_APPEND); usleep(500_000) ?>', var_export($renders, true)), FILE_APPEND);
+
+        $visits = [];
+        for ($i = 0; $i < 4; $i++) {
+            $socket = stream_socket_client("tcp://$this->address", $errorCode, $error, 5);
+            self::assertIsResource($socket, (string) $error);
+            stream_set_timeout($socket, 60);
+            fwrite($socket, "GET /kontakt/ HTTP/1.0\r\nHost: " . self::HOST . "\r\n\r\n");
+            $visits[] = $socket;
+        }
+        foreach ($visits as $socket) {
+            self::assertStringContainsString('<h1 data-field="title">Kontakt</h1>', (string) stream_get_contents($socket));
+        }
+
+        self::assertSame('x', file_get_contents($renders));
+        unlink($renders);
+    }
+
     public function testAPublishRendersNoPageHoweverManyShowTheChange(): void
     {
         // The menu shows every Page's title, and each render leaves a line.

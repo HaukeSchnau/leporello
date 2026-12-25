@@ -78,10 +78,13 @@ final class ListingTest extends TestCase
             ['page' => self::MARKT, 'field' => 'gilt', 'before' => ['von' => '2027-12-01', 'bis' => '2028-10-30'], 'after' => ['von' => '2027-12-01', 'bis' => '2028-02-01']],
         ]);
 
-        self::assertSame("Termine\n", file_get_contents($this->rendersFile()), 'Publish rendered the list once, and Kontakt, which lists nothing, not at all.');
-        self::assertSame((int) strtotime('2028-02-01T23:00:00Z') . "\n", $this->read('cache/.wake'), 'The new end is the next wake-up before anyone visits the list.');
+        self::assertSame('', file_get_contents($this->rendersFile()));
+        self::assertSame(['/termine/markt/ Markt am Hafen'], $this->listed('/termine/'));
+        self::assertSame('index.php', $this->lastServed(), 'Publish took the list out of the cache.');
+        self::assertSame((int) strtotime('2028-02-01T23:00:00Z') . "\n", $this->read('cache/.wake'), 'The new end is the next wake-up.');
         self::assertSame(['/termine/markt/ Markt am Hafen'], $this->listed('/termine/'));
         self::assertSame('cache/termine/index.html', $this->lastServed());
+        self::assertSame("Termine\n", file_get_contents($this->rendersFile()), 'Once, and Kontakt, which lists nothing, not at all.');
         $this->get('/kontakt/');
         self::assertSame('cache/kontakt/index.html', $this->lastServed());
 
