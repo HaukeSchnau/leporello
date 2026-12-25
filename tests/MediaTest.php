@@ -220,6 +220,19 @@ final class MediaTest extends TestCase
         $this->assertCheckIsClean();
     }
 
+    public function testALaterImportTakesAwayAnEmptyFolderADayOld(): void
+    {
+        // Killed after the import made the folder and before it stored the file.
+        [$old, $new] = ["$this->site/media/md_01JFQBEMPTY000000000000001", "$this->site/media/md_01JFQBEMPTY000000000000002"];
+        mkdir($old);
+        mkdir($new);
+        touch($old, time() - 2 * 86400);
+
+        $this->import('foto.jpg');
+
+        self::assertSame([false, true], [is_dir($old), is_dir($new)]);
+    }
+
     public function testAnImportThatStillRunsKeepsItsFoldersHoweverOldTheyAre(): void
     {
         $env = ['LEPORELLO_TEST_PAUSE_AT' => 'stored:3', 'LEPORELLO_TEST_PHPSTAN' => 'skip'] + getenv();

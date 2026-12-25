@@ -355,7 +355,7 @@ final readonly class Library
             $deleted[] = "media/$id/$file";
         }
         $folder = "$this->folder/$id";
-        if ($deleted !== [] && array_diff(scandir($folder) ?: [], ['.', '..']) === []) {
+        if (is_dir($folder) && array_diff(scandir($folder) ?: [], ['.', '..']) === []) {
             rmdir($folder);
         }
         sort($deleted);
