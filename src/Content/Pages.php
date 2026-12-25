@@ -113,16 +113,26 @@ final class Pages
         $this->paths = null;
     }
 
-    /** @return list<string> the path of every page.json under $folder, in URL-tree order */
+    /**
+     * @return list<string> the path of every page.json under $folder, in URL-tree order
+     * @throws Unreadable when the host fails to look into a folder, whose Pages would seem to be gone
+     */
     public static function files(string $folder): array
     {
         $files = [];
-        foreach (scandir($folder) ?: [] as $entry) {
+        $entries = @scandir($folder);
+        if ($entries === false && Unreadable::isThere($folder)) {
+            throw new Unreadable($folder);
+        }
+        foreach ($entries ?: [] as $entry) {
             $path = "$folder/$entry";
             if ($entry === 'page.json') {
                 $files[] = $path;
             } elseif ($entry[0] !== '.' && is_dir($path)) {
                 array_push($files, ...self::files($path));
+            } elseif ($entry[0] !== '.' && @lstat($path) === false && Unreadable::isThere($path)) {
+                // Listed, but the folder lets nobody look at what it holds.
+                throw new Unreadable($path);
             }
         }
 

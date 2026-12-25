@@ -19,6 +19,7 @@ use Leporello\Changes\Publish;
 use Leporello\Changes\Redact;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Content\Unreadable;
 use Leporello\Deploy\Deploy;
 use Leporello\Deploy\DeployError;
 use Leporello\Deploy\Preflight;
@@ -37,6 +38,7 @@ use Leporello\Media\Uses;
 use Leporello\Render\ClockReads;
 use Leporello\Render\TemplateAnalysis;
 use Leporello\Render\TemplateClasses;
+use Leporello\Render\UrlState;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 use Leporello\Search\Query;
@@ -181,7 +183,7 @@ final class Cli
             fwrite($stderr, ($e->getMessage() === '' ? '' : $e->getMessage() . "\n") . self::USAGE);
 
             return 2;
-        } catch (ContentError | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
+        } catch (ContentError | Unreadable | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
             fwrite($stdout, Json::encode(['error' => $e->getMessage()] + ($e instanceof DeployError ? $e->details : [])));
 
             return 1;
@@ -284,6 +286,12 @@ final class Cli
         $problems = ['config' => $site->configProblems(), 'schema' => $schema->problems()];
         if ($problems['config'] !== [] || $problems['schema'] !== []) {
             return [1, $problems];
+        }
+        try {
+            UrlState::of($site->content, $schema);
+        } catch (Unreadable $e) {
+            // Every other check needs all Pages.
+            return [1, $problems + ['content' => [['file' => 'content' . substr($e->path, strlen($site->content)), 'message' => 'cannot be read']]]];
         }
         // The templates' classes even when the design has problems, which only `build` reports.
         [$files, $design] = self::built($site, $schema);
