@@ -115,6 +115,7 @@ final readonly class ScheduleApi
             'draft', 'proposed' => PanelApi::json(200, $answer),
             'draftExists' => PanelApi::json(409, ['error' => 'Du hast hier schon einen Entwurf. Veröffentliche ihn oder nimm deine Änderungen zurück, dann geht es.', 'code' => 'draftExists']),
             'orderedPages' => PanelApi::json(409, ['error' => 'Eine Reihenfolge von Seiten lässt sich nicht als Entwurf bearbeiten.', 'code' => 'orderedPages']),
+            'deletedFile' => PanelApi::json(409, ['error' => 'Diese Datei ist gerade gelöscht und lässt sich nicht als Entwurf bearbeiten.', 'code' => 'deletedFile']),
             'manyRecords' => PanelApi::json(409, ['error' => 'Diese Änderung betrifft mehrere Seiten und passt nicht in einen Entwurf.', 'code' => 'manyRecords']),
             'gone' => self::gone(),
         };

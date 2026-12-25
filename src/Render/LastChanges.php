@@ -6,7 +6,6 @@ namespace Leporello\Render;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
-use Leporello\Changes\ChangeSet;
 use Leporello\Json;
 use Leporello\SiteFiles;
 
@@ -32,15 +31,9 @@ final class LastChanges
             return array_filter($kept['pages'], static fn (mixed $at, mixed $id): bool => is_string($at) && is_string($id), ARRAY_FILTER_USE_BOTH);
         }
         $moments = [];
-        foreach ($log->stored() as $entry) {
-            $at = $entry->appliedAt ?? null;
-            if (!is_string($at) || !is_array($entry->changes ?? null) || str_starts_with(is_string($entry->id ?? null) ? $entry->id : '', 'mg_')) {
-                continue;
-            }
-            foreach ($entry->changes as $change) {
-                if ($change instanceof \stdClass && is_string($change->page ?? null) && !ChangeSet::onlyAdopts($entry, $change)) {
-                    $moments[$change->page] = $at;
-                }
+        foreach ($log->dated() as [$at, $page, , $id]) {
+            if (!str_starts_with($id, 'mg_')) {
+                $moments[$page] = $at;
             }
         }
         if ($stored !== null && is_dir(dirname($stored)) && is_dir("$site->content/.changes/tmp")) {

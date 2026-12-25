@@ -101,6 +101,39 @@ final readonly class ChangeLog
     }
 
     /**
+     * Each change with the moment it went live, oldest first, without what an adoption found there: its moment says
+     * nothing about when the Page or the file changed. The hand edits in the same entry count: a Field, and a Page
+     * or a file the log knows as deleted and someone put back.
+     *
+     * @return \Generator<int, array{string, string, \stdClass, string}> `appliedAt`, the ID of the Page or file, the change, and that of its Change set
+     */
+    public function dated(): \Generator
+    {
+        $deleted = [];
+        foreach ($this->stored() as $entry) {
+            $at = $entry->appliedAt ?? null;
+            if (!is_string($at) || !is_array($entry->changes ?? null)) {
+                continue;
+            }
+            $id = is_string($entry->id ?? null) ? $entry->id : '';
+            foreach ($entry->changes as $change) {
+                if (!$change instanceof \stdClass || !is_string($change->page ?? null)) {
+                    continue;
+                }
+                $field = $change->field ?? null;
+                $isAdopted = ChangeSet::isAdoption($id) && in_array($field, ['$page', '$path', '$media'], true)
+                    && ($change->before ?? null) === null && !isset($deleted[$change->page]);
+                if (!$isAdopted) {
+                    yield [$at, $change->page, $change, $id];
+                }
+                if ($field === '$page' || $field === '$media') {
+                    $deleted[$change->page] = ($change->after ?? null) === null ? true : null;
+                }
+            }
+        }
+    }
+
+    /**
      * Replaces the entry of $seq by `rename`. Only `redact` does this, the one exception to the
      * rule that an entry never changes after it is written.
      */

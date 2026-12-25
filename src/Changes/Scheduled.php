@@ -148,9 +148,10 @@ final readonly class Scheduled
      * conflicts there and publishes or schedules it again. A scheduled revert becomes a draft with a
      * new ID, since an `rv_` is always the schedule's. An Assistant's set, which can span many Pages,
      * goes back to its review as a Proposal. An editor has one draft per record, so a set whose record
-     * they are editing already stays scheduled, and so does an order of Pages, which has no draft.
+     * they are editing already stays scheduled, and so do an order of Pages and the return of a deleted file,
+     * which have no draft.
      *
-     * @return array{result: 'draft', id: string, record: string}|array{result: 'proposed'|'gone'|'manyRecords'|'orderedPages'|'draftExists', id: string}
+     * @return array{result: 'draft', id: string, record: string}|array{result: 'proposed'|'gone'|'manyRecords'|'orderedPages'|'deletedFile'|'draftExists', id: string}
      */
     public function takeBack(string $author, string $id): array
     {
@@ -166,6 +167,10 @@ final readonly class Scheduled
             }
             if ($set->ordersPages()) {
                 return ['result' => 'orderedPages', 'id' => $id];
+            }
+            if ($set->addsFiles()) {
+                // The end of a file's deletion. Its draft would be one of a file that is not there, and look like an upload that waits.
+                return ['result' => 'deletedFile', 'id' => $id];
             }
             $record = $set->changes[0]->page ?? null;
             if ($record === null || !$set->edits($record)) {
