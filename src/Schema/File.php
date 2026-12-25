@@ -17,6 +17,9 @@ use Leporello\Media\Upload;
  */
 final class File extends Field
 {
+    /** What a file of a kind the Field doesn't take is told, after its ID and its kind. */
+    public const string WRONG_KIND = 'where this Field takes';
+
     /** @var list<Kind> the kinds it takes, all of them when none is named */
     private array $types = [];
 
@@ -72,6 +75,6 @@ final class File extends Field
         }
         $kind = $file === null ? null : Upload::kind($file->file()['type']);
 
-        return $kind === null || in_array($kind, $kinds, true) ? [] : ["$id is " . Upload::KINDS[$kind] . ', where this Field takes ' . implode(' or ', array_map(static fn (string $kind): string => Upload::KINDS[$kind], $kinds))];
+        return $kind === null || in_array($kind, $kinds, true) ? [] : ["$id is " . Upload::KINDS[$kind] . ', ' . self::WRONG_KIND . ' ' . implode(' or ', array_map(static fn (string $kind): string => Upload::KINDS[$kind], $kinds))];
     }
 }

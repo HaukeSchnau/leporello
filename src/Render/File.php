@@ -50,7 +50,7 @@ final readonly class File
         return $this->file->file()['type'];
     }
 
-    /** What people call its type: `PDF`, `JPEG`, `PNG`, `WebP`, `GIF`, `MP3`, `M4A` or `MP4`. */
+    /** What people call its type: `PDF`, `JPEG`, `PNG`, `WebP`, `GIF`, `MP3`, `M4A`, `WAV` or `MP4`. */
     public function type(): string
     {
         return Upload::NAMES[$this->file->file()['type']] ?? '';

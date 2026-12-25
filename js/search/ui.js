@@ -37,7 +37,7 @@ export function mount(form) {
   const hitItem = async (hit, terms) => {
     const [{ url, title }, text] = await Promise.all([index.page(hit), index.text(hit)])
     // A file is a hit by its own URL. Its kind goes before its title.
-    const kind = url.startsWith("/media/") ? (/\.mp4$/.test(url) ? "video" : /\.(mp3|m4a)$/.test(url) ? "audio" : "pdf") : null
+    const kind = url.startsWith("/media/") ? (/\.mp4$/.test(url) ? "video" : /\.(mp3|m4a|wav)$/.test(url) ? "audio" : "pdf") : null
     const link = element("a", { href: url }, title || url.split("/").at(-1))
     if (kind !== null) link.prepend(element("span", { "data-search-kind": kind }, words[kind]), " ")
     const excerpt = element("p")

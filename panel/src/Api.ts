@@ -182,7 +182,7 @@ export interface Problem {
 }
 
 // The server words these codes in German itself (PanelApi::GERMAN), so their message is the person's.
-const worded = new Set(["slug", "reservedPath", "underHome", "taken", "insideItself", "noParent", "hasChildren", "displaced", "urlClash", "template", "altRequired", "stillUsed", "missingMedia"])
+const worded = new Set(["slug", "reservedPath", "underHome", "taken", "insideItself", "noParent", "hasChildren", "displaced", "urlClash", "template", "altRequired", "stillUsed", "missingMedia", "wrongKind"])
 
 // Codes whose English message says nothing more to a person than the panel's own words.
 const problemTexts: Readonly<Record<string, string>> = {
@@ -265,17 +265,13 @@ const refusalTexts: Readonly<Record<string, string>> = {
 }
 const CodeBody = Schema.Struct({ code: Schema.String })
 const TooLargeBody = Schema.Struct({ code: Schema.Literal("imageTooLarge"), maxMp: Schema.Number })
-// A file the library does not take: the server's English message says what is wrong with it.
-const FileBody = Schema.Struct({ code: Schema.Literal("file"), error: Schema.String })
 
 const refused = (answer: Answer) =>
   new Refused({
     status: answer.status,
     message: Schema.is(TooLargeBody)(answer.body)
       ? `Das Bild ist zu groß für diesen Server. Er nimmt Bilder bis ${answer.body.maxMp} Megapixel.`
-      : Schema.is(FileBody)(answer.body)
-        ? `Diese Datei nimmt Leporello nicht an: ${answer.body.error}`
-        : ((Schema.is(CodeBody)(answer.body) ? refusalTexts[answer.body.code] : undefined) ??
+      : ((Schema.is(CodeBody)(answer.body) ? refusalTexts[answer.body.code] : undefined) ??
           (Schema.is(ErrorBody)(answer.body) ? answer.body.error : answer.status === 413 ? "Der Webserver nimmt keine so große Datei an." : `Der Server hat mit ${answer.status} geantwortet.`)),
   })
 

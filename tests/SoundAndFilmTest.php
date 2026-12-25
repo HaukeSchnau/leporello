@@ -8,12 +8,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Seam 1: MP3, M4A, MP4 and GIF files in the media library. Their bytes decide what they are, they are
+ * Seam 1: MP3, M4A, WAV, MP4 and GIF files in the media library. Their bytes decide what they are, they are
  * stored as they are but for the place a phone wrote into them, and a file Field takes them.
  */
 final class SoundAndFilmTest extends TestCase
 {
     use FixtureSite;
+    use OldAddresses;
     use SearchPages;
     use TestFilms;
 
@@ -31,6 +32,7 @@ final class SoundAndFilmTest extends TestCase
     {
         yield 'an MP3' => ['gespraech.mp3', 'audio/mpeg', 'mp3'];
         yield 'an M4A' => ['ton.m4a', 'audio/mp4', 'm4a'];
+        yield 'a WAV' => ['gespraech.wav', 'audio/wav', 'wav'];
         yield 'an MP4' => ['film.mp4', 'video/mp4', 'mp4'];
         yield 'a GIF' => ['bewegt.gif', 'image/gif', 'gif'];
     }
@@ -117,6 +119,74 @@ final class SoundAndFilmTest extends TestCase
         self::assertSame($gif, $this->read("media/$id/{$this->version($id)['name']}"));
     }
 
+    /** @return iterable<string, array{\Closure(string, int...): string, \Closure(string, int...): string}> what is wrong with the MP3, and what is stored, both from the sound MP3 and where its frames start */
+    public static function damagedMp3s(): iterable
+    {
+        $html = '<script>alert(1)</script>';
+        $lyrics = 'LYRICSBEGININD0000200ETT00004Lied000033LYRICS200';
+        $whole = static fn (string $mp3): string => $mp3;
+
+        yield 'its last frame is cut off' => [static fn (string $mp3): string => substr($mp3, 0, -20), static fn (string $mp3, int ...$frames): string => substr($mp3, 0, max(0, ...$frames))];
+        yield 'one stray byte follows' => [static fn (string $mp3): string => "$mp3\x01", $whole];
+        yield 'HTML follows' => [static fn (string $mp3): string => $mp3 . $html, $whole];
+        yield 'a Lyrics3 tag follows' => [static fn (string $mp3): string => $mp3 . $lyrics, $whole];
+        yield 'an ID3v1 tag and a stray byte follow' => [static fn (string $mp3): string => $mp3 . str_pad('TAGLied', 128, "\0") . "\n", static fn (string $mp3): string => $mp3 . str_pad('TAGLied', 128, "\0")];
+        yield 'junk stands between its tag and its first frame' => [
+            static fn (string $mp3, int ...$frames): string => substr($mp3, 0, $frames[0]) . $html . substr($mp3, $frames[0]),
+            static fn (string $mp3, int ...$frames): string => substr($mp3, 0, $frames[0]) . str_repeat("\0", strlen($html)) . substr($mp3, $frames[0]),
+        ];
+        yield 'junk that starts like a frame stands between two' => [
+            static fn (string $mp3, int ...$frames): string => substr($mp3, 0, $frames[9]) . "junk\xFF\xF3\x90\0<?php echo 1;" . substr($mp3, $frames[9]),
+            static fn (string $mp3, int ...$frames): string => substr($mp3, 0, $frames[9]) . str_repeat("\0", 21) . substr($mp3, $frames[9]),
+        ];
+    }
+
+    /**
+     * @param \Closure(string, int...): string $damage
+     * @param \Closure(string, int...): string $expected
+     */
+    #[DataProvider('damagedMp3s')]
+    public function testAnMp3WithADamagedEndOrAGapIsCleanedAndTaken(\Closure $damage, \Closure $expected): void
+    {
+        $mp3 = (string) file_get_contents(self::FIXTURES . '/gespraech.mp3');
+        $frames = self::frames($mp3);
+
+        $id = $this->imported($this->file('lied.mp3', $damage($mp3, ...$frames)));
+
+        self::assertSame(bin2hex($expected($mp3, ...$frames)), bin2hex($this->read("media/$id/{$this->version($id)['name']}")));
+    }
+
+    public function testAWavKeepsItsSoundAndLosesWhatIsWrittenBesideIt(): void
+    {
+        $before = (string) file_get_contents(self::FIXTURES . '/gespraech.wav');
+        self::assertStringContainsString(self::PLACE, $before, 'The fixture says where it was made.');
+        $id = $this->imported(self::FIXTURES . '/gespraech.wav');
+        $after = $this->read("media/$id/{$this->version($id)['name']}");
+        self::assertStringNotContainsString(self::PLACE, $after);
+        self::assertSame([strlen($before), strstr($before, 'data')], [strlen($after), strstr($after, 'data')]);
+
+        // Floats, an ID in place of the format's number, an odd length without its last byte, and a size left out while recording.
+        foreach ([self::wav('floats..', format: 3, bits: 32), self::wav('xx', format: 0xFFFE, more: "\x16\0\x10\0\0\0\0\0\1\0" . str_repeat("\0", 14)), substr(self::wav('odd'), 0, -1)] as $wav) {
+            $id = $this->imported($this->file('feld.wav', substr_replace($wav, "\0\0\0\0", 4, 4)));
+            self::assertSame(substr_replace($wav, pack('V', strlen($wav) - 8), 4, 4), $this->read("media/$id/{$this->version($id)['name']}"));
+        }
+    }
+
+    public function testAnOldAddressLeadsToAFilmInTheExportToo(): void
+    {
+        $film = $this->imported(self::FIXTURES . '/film.mp4');
+        $this->redirectOldAddresses(['/wp-content/uploads/hafen.mp4' => $film]);
+        $this->leporello(['build']);
+
+        [$exitCode, $stdout] = $this->leporello(['export']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        $url = "/media/$film/{$this->version($film)['name']}";
+        self::assertFileEquals("$this->site$url", "$this->site/public$url", 'Only the old address leads to it, and it is there.');
+        self::assertStringContainsString($url, $this->read('public/.htaccess'));
+        self::assertStringContainsString($url, $this->read('public/wp-content/uploads/hafen.mp4/index.html'));
+    }
+
     public function testTheBytesDecideTheTypeAndNotTheName(): void
     {
         foreach (['foto.jpg:logo.png' => 'image/jpeg', 'logo.png:foto.jpg' => 'image/png', 'gespraech.mp3:film.mp4' => 'audio/mpeg', 'film.mp4:brief.pdf' => 'video/mp4', 'foto.jpg:foto' => 'image/jpeg'] as $names => $type) {
@@ -133,13 +203,16 @@ final class SoundAndFilmTest extends TestCase
         $mp3 = (string) file_get_contents(self::FIXTURES . '/gespraech.mp3');
         $film = (string) file_get_contents(self::FIXTURES . '/film.mp4');
         $gif = (string) file_get_contents(self::FIXTURES . '/bewegt.gif');
+        $wav = (string) file_get_contents(self::FIXTURES . '/gespraech.wav');
         $php = '<?php system($_GET["c"]); ?>';
         $html = '<!doctype html><script>alert(1)</script>';
         $tagged = static fn (string $text): string => "ID3\3\0\0" . pack('N', strlen($text)) . $text;
 
         yield 'an MP3 with PHP in its tag' => ['lied.mp3', $tagged($php) . $mp3, 'holds PHP code'];
-        yield 'an MP3 cut short' => ['lied.mp3', substr($mp3, 0, -20), 'does not end where the MP3 ends'];
-        yield 'an MP3 with HTML after its end' => ['lied.mp3', $mp3 . $html, 'does not end where the MP3 ends'];
+        yield 'an MP3 with more after its end than a slip leaves' => ['lied.mp3', $mp3 . str_repeat($html, 2000), 'does not end where the MP3 ends'];
+        yield 'an MP3 with a gap wider than a slip leaves' => ['lied.mp3', $mp3 . str_repeat($html, 2000) . $mp3, 'does not end where the MP3 ends'];
+        yield 'an MP3 of junk with a frame here and there' => ['lied.mp3', str_repeat(substr($mp3, self::frames($mp3)[1], self::frames($mp3)[3] - self::frames($mp3)[1]) . 'junk', 1100), 'does not end where the MP3 ends'];
+        yield 'an MP3 of one frame' => ['lied.mp3', substr($mp3, self::frames($mp3)[0], self::frames($mp3)[1] - self::frames($mp3)[0]) . $html, 'does not end where the MP3 ends'];
         yield 'HTML behind an MP3\'s tag' => ['lied.mp3', $tagged('Titel') . $html, 'does not end where the MP3 ends'];
         yield 'an MP4 that is HTML' => ['film.mp4', $html, 'none of the files'];
         yield 'an MP4 that is HTML behind its first box' => ['film.mp4', self::box('ftyp', "isom\0\0\2\0") . $html, 'cut short or damaged'];
@@ -154,10 +227,24 @@ final class SoundAndFilmTest extends TestCase
         yield 'a MOV' => ['film.mov', self::film('x', brand: 'qt  '), 'QuickTime film (MOV)'];
         yield 'a MOV named MP4' => ['film.mp4', self::film('x', brand: 'qt  '), 'QuickTime film (MOV)'];
         yield 'a film made of empty boxes' => ['film.mp4', self::film('x') . str_repeat(self::box('free'), 20_000), 'more parts than a film has'];
+        yield 'a film as HEVC' => ['film.mp4', (string) file_get_contents(self::FIXTURES . '/hevc.mp4'), 'holds a picture as hvc1, which not every browser plays'];
+        yield 'a film as AV1' => ['film.mp4', self::film('x', codec: 'av01'), 'holds a picture as av01'];
+        yield 'a film as VP9' => ['film.mp4', self::film('x', codec: 'vp09'), 'holds a picture as vp09'];
+        yield 'a recording as ALAC' => ['ton.m4a', (string) file_get_contents(self::FIXTURES . '/alac.m4a'), 'holds sound as alac, which not every browser plays'];
+        yield 'a recording as Opus' => ['ton.mp4', (string) file_get_contents(self::FIXTURES . '/opus.mp4'), 'holds sound as Opus'];
+        yield 'a film whose sound is Opus' => ['film.mp4', self::film('x', self::track('soun', 40, [1], 'Opus')), 'holds sound as Opus'];
+        yield 'a WAV cut short' => ['ton.wav', substr($wav, 0, -100), 'cut short or damaged'];
+        yield 'a WAV with a script after its end' => ['ton.wav', $wav . $php, 'cut short or damaged'];
+        yield 'a WAV with PHP among its samples' => ['ton.wav', self::wav(data: $php), 'holds PHP code'];
+        yield 'a WAV without sound' => ['ton.wav', 'RIFF' . pack('V', 28) . 'WAVE' . self::chunk('fmt ', pack('vvVVvv', 1, 1, 8000, 8000, 1, 8)), 'cut short or damaged'];
+        yield 'a WAV with two sounds' => ['ton.wav', self::wav('x', self::chunk('data', 'yy')), 'cut short or damaged'];
+        yield 'a WAV with ADPCM' => ['ton.wav', self::wav('x', format: 2, bits: 4), 'compressed sound'];
+        yield 'a WAV that is HTML' => ['ton.wav', 'RIFF' . pack('V', strlen($html) + 4) . 'WAVE' . $html, 'cut short or damaged'];
+        yield 'a WAV made of empty chunks' => ['ton.wav', self::wav('x', str_repeat(self::chunk('LIST', ''), 20_000)), 'cut short or damaged'];
         yield 'a GIF cut short' => ['bild.gif', substr($gif, 0, -30), 'does not end where the GIF ends'];
         yield 'a GIF with PHP after its end' => ['bild.gif', $gif . $php, 'does not end where the GIF ends'];
         yield 'a GIF that is only a header' => ['bild.gif', 'GIF89a' . $php . ';', 'does not end where the GIF ends'];
-        yield 'an unknown file' => ['musik.ogg', 'OggS' . str_repeat("\0", 40), 'none of the files the library takes: JPEG, PNG, WebP, GIF, PDF, MP3, M4A and MP4'];
+        yield 'an unknown file' => ['musik.ogg', 'OggS' . str_repeat("\0", 40), 'none of the files the library takes: JPEG, PNG, WebP, GIF, PDF, MP3, M4A, WAV and MP4'];
     }
 
     #[DataProvider('hostileFiles')]
@@ -231,7 +318,7 @@ final class SoundAndFilmTest extends TestCase
         self::assertStringContainsString("<audio controls src=\"/media/$sound/$name\" data-type=\"audio/mpeg\"></audio> gespraech, MP3, 24 KB", $html);
         self::assertStringContainsString('flyer, PDF', $html);
         self::assertFileEquals("$this->site/media/$sound/$name", "$this->site/public/media/$sound/$name", 'The Export carries the sound file.');
-        self::assertStringContainsString("AddType audio/mpeg .mp3\nAddType audio/mp4 .m4a\nAddType video/mp4 .mp4\n", $this->read('public/.htaccess'));
+        self::assertStringContainsString("AddType audio/mpeg .mp3\nAddType audio/mp4 .m4a\nAddType audio/wav .wav\nAddType video/mp4 .mp4\n", $this->read('public/.htaccess'));
 
         [$exitCode, $stdout] = $this->leporello(['media:delete', $sound]);
         self::assertSame(1, $exitCode, 'A file a Field holds is in use.');
@@ -297,6 +384,43 @@ final class SoundAndFilmTest extends TestCase
             <?php if ($page->unterlage !== null): ?><p><?= $page->unterlage->title() ?>, <?= $page->unterlage->type() ?></p><?php endif ?>
             PHP, FILE_APPEND);
         $this->leporello(['build']);
+    }
+
+    /** @return list<int> where each frame of the fixture's MP3 starts, the first right after its tag and none shorter than 78 bytes */
+    private static function frames(string $mp3): array
+    {
+        $size = unpack('C4', $mp3, 6);
+        self::assertIsArray($size);
+        $at = 10 + (self::int($size[1]) << 21 | self::int($size[2]) << 14 | self::int($size[3]) << 7 | self::int($size[4]));
+        $frames = [];
+        while ($at < strlen($mp3)) {
+            self::assertSame("\xFF\xF3", substr($mp3, $at, 2));
+            $frames[] = $at;
+            $next = strpos($mp3, "\xFF\xF3", $at + 70);
+            $at = $next === false ? strlen($mp3) : $next;
+        }
+
+        return $frames;
+    }
+
+    private static function int(mixed $value): int
+    {
+        self::assertIsInt($value);
+
+        return $value;
+    }
+
+    private static function chunk(string $type, string $content): string
+    {
+        return $type . pack('V', strlen($content)) . $content . (strlen($content) % 2 === 1 ? "\0" : '');
+    }
+
+    /** A WAV of one channel whose samples are $data, with the chunks $after them. */
+    private static function wav(string $data, string $after = '', int $format = 1, int $bits = 16, string $more = ''): string
+    {
+        $chunks = 'WAVE' . self::chunk('fmt ', pack('vvVVvv', $format, 1, 8000, 16000, 2, $bits) . $more) . self::chunk('data', $data) . $after;
+
+        return 'RIFF' . pack('V', strlen($chunks)) . $chunks;
     }
 
     /** A file to import under the client's $name. */

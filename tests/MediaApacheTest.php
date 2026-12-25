@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
 final class MediaApacheTest extends TestCase
 {
     use ApacheWebspace;
+    use OldAddresses;
     use TestImages;
 
     private const string FIXTURES = __DIR__ . '/fixtures/media';
@@ -75,6 +76,7 @@ final class MediaApacheTest extends TestCase
     {
         yield 'an MP3' => ['gespraech.mp3', 'audio/mpeg'];
         yield 'an M4A' => ['ton.m4a', 'audio/mp4'];
+        yield 'a WAV' => ['gespraech.wav', 'audio/wav'];
         yield 'an MP4' => ['film.mp4', 'video/mp4'];
         yield 'a GIF' => ['bewegt.gif', 'image/gif'];
     }
@@ -93,6 +95,18 @@ final class MediaApacheTest extends TestCase
         self::assertArrayNotHasKey('content-disposition', $whole['headers'], 'It plays where it is, also by its own address.');
         self::assertSame([206, $type, 'bytes 1000-1099/' . strlen($bytes), substr($bytes, 1000, 100)], [$part['status'], $part['headers']['content-type'] ?? null, $part['headers']['content-range'] ?? null, $part['body']]);
         self::assertSame("media/$id/$name", $this->lastServed(), 'Apache serves the file itself, not PHP.');
+    }
+
+    public function testAnOldAddressLeadsToAFilm(): void
+    {
+        [$id, $name] = $this->import('film.mp4');
+        $this->redirectOldAddresses(['/wp-content/uploads/hafen.mp4' => $id]);
+
+        $old = $this->get('/wp-content/uploads/hafen.mp4', ['Range' => 'bytes=0-1']);
+
+        self::assertSame(302, $old['status'], $this->serverLog());
+        self::assertStringEndsWith("/media/$id/$name", $old['headers']['location'] ?? '');
+        self::assertSame(206, $this->get("/media/$id/$name", ['Range' => 'bytes=0-1'])['status']);
     }
 
     /** @return iterable<string, array{string}> where a PHP file is planted, `<id>` standing for a real media folder */

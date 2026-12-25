@@ -28,6 +28,7 @@ use Leporello\Media\Import;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\PdfText;
+use Leporello\Media\Refused;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\OAuth\Grants;
@@ -93,6 +94,7 @@ final readonly class PanelApi
         'template' => 'Diese Vorlage gibt es nicht.',
         'altRequired' => 'Beschreib bitte, was zu sehen ist. Eine Seite zeigt diese Datei an einer Stelle, die eine Beschreibung braucht.',
         'stillUsed' => 'Diese Datei wird noch verwendet. Nimm sie zuerst überall heraus.',
+        'wrongKind' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus der Mediathek oder lade eine hoch.',
         'missingMedia' => 'Diese Datei ist nicht mehr in der Mediathek.',
     ];
 
@@ -1128,8 +1130,8 @@ final readonly class PanelApi
             return $store($path, $name);
         } catch (ImageTooLarge $e) {
             return self::json(422, ['error' => $e->getMessage(), 'code' => 'imageTooLarge', 'maxMp' => $e->maxMp]);
-        } catch (ContentError $e) {
-            return self::json(422, ['error' => $e->getMessage(), 'code' => 'file']);
+        } catch (Refused $e) {
+            return self::json(422, ['error' => $e->refusal->german(), 'code' => $e->refusal->value]);
         } finally {
             if ($path !== null) {
                 @unlink($path);

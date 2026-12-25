@@ -20,7 +20,7 @@ if (is_string($path) && !str_contains($path, '..') && is_file($docroot . $path))
 
         return true;
     }
-    if (preg_match('~\A/media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:jpg|png|webp|gif|mp3|m4a|mp4)\z~', $path) === 1) {
+    if (preg_match('~\A/media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:jpg|png|webp|gif|mp3|m4a|wav|mp4)\z~', $path) === 1) {
         // PHP's own server sends no ranges, without which a player cannot seek.
         require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
         Leporello\Serve::send($docroot . $path);

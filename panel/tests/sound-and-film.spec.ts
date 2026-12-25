@@ -90,7 +90,7 @@ for (const width of [1440, 390]) {
     test("an MP3 and a film are uploaded, played and searched through in the library", async ({ page, site }) => {
       await logIn(page, site)
       await open(page, "Mediathek")
-      await expect(library(page)).toContainText("Fotos und Dateien: Bilder, PDF bis 16 MB, MP3 und M4A bis 128 MB, MP4 bis 128 MB.")
+      await expect(library(page)).toContainText("Fotos und Dateien: Bilder, PDF bis 16 MB, MP3, M4A und WAV bis 128 MB, MP4 bis 128 MB.")
 
       await uploadInLibrary(page, `${MEDIA}/gespraech.mp3`)
       await expect(fileView(page)).toContainText("MP3, 24 KB")
@@ -122,7 +122,7 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       const field = page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Aufnahme" })
       await expect(field).toContainText("Keine Datei")
-      await expect(field).toContainText("MP3 und M4A bis 128 MB, MP4 bis 128 MB")
+      await expect(field).toContainText("MP3, M4A und WAV bis 128 MB, MP4 bis 128 MB")
       await expect(field).toContainText("Ein Gespräch oder ein Film.")
 
       await field.getByLabel("Datei hochladen").setInputFiles(`${MEDIA}/ton.m4a`)
@@ -158,13 +158,27 @@ test("a GIF stays animated, also under a PNG's name", async ({ page, site }) => 
   expect(await stored(site, id ?? "")).toEqual({ type: "image/gif", bytes: gif })
 })
 
+test("a WAV plays, and a file no browser plays everywhere is refused in German with what to do", async ({ page, site }) => {
+  await logIn(page, site)
+
+  await uploadInLibrary(page, `${MEDIA}/gespraech.wav`)
+  await expect(fileView(page)).toContainText("WAV, 63 KB")
+  await playAndSeek(fileView(page).getByLabel("gespraech"))
+
+  await open(page, "Mediathek")
+  await library(page).getByLabel("Datei hochladen").setInputFiles(`${MEDIA}/hevc.mp4`)
+  await expect(library(page).getByRole("alert")).toHaveText(
+    "! Diese Datei spielt nicht jeder Browser ab. Speichere einen Film als MP4 mit H.264 und eine Tonaufnahme als MP3 und lade sie dann hoch.",
+  )
+})
+
 test("a file larger than the host takes is refused before it is sent", async ({ page, site }) => {
   await writeFile(join(site.root, "lang.mp3"), Buffer.concat([await readFile(`${MEDIA}/gespraech.mp3`), Buffer.alloc(3 << 19)]))
   await mkdir(join(site.root, "storage/doctor"), { recursive: true })
   await site.write("storage/doctor/report.json", JSON.stringify({ checks: { upload: { ok: false, maxBytes: 1 << 20 } } }))
   await logIn(page, site)
   await open(page, "Mediathek")
-  await expect(library(page)).toContainText("MP3 und M4A bis 1 MB")
+  await expect(library(page)).toContainText("MP3, M4A und WAV bis 1 MB")
   let sent = 0
   page.on("request", (request) => {
     if (request.method() === "PUT") sent++

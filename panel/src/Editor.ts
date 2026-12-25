@@ -1282,9 +1282,9 @@ export const make = (options: {
   const unsent = (failure: TooLarge | Downscale.Unreadable | Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline): string => {
     switch (failure._tag) {
       case "Editor.TooLarge":
-        return `Diese Datei hat ${Kind.size(failure.bytes)}. Der Server nimmt solche Dateien nur bis ${Kind.size(failure.most)}.`
+        return `Diese Datei hat ${Kind.size(failure.bytes)}. Der Server nimmt solche Dateien nur bis ${Kind.size(failure.most)}.${failure.wav ? ` ${Kind.WAV_IS_LARGE}` : ""}`
       case "Downscale.Unreadable":
-        return "Diese Datei ist kein Bild, das dein Browser öffnen kann, und keine PDF-, MP3-, M4A- oder MP4-Datei."
+        return "Diese Datei ist kein Bild, das dein Browser öffnen kann, und keine PDF-, MP3-, M4A-, WAV- oder MP4-Datei."
       case "Api.Unauthorized":
         unauthorized()
         return "Deine Sitzung ist abgelaufen."
@@ -1310,7 +1310,7 @@ export const make = (options: {
       const ready = kind === null ? yield* Downscale.shrink(file) : { bytes: file, name: file.name }
       const library = registry.get(Library.libraryAtom)
       const most = library.kind === "loaded" ? library.maxBytes[kind ?? "image"] : Number.POSITIVE_INFINITY
-      return ready.bytes.size > most ? yield* new TooLarge({ bytes: ready.bytes.size, most }) : ready
+      return ready.bytes.size > most ? yield* new TooLarge({ bytes: ready.bytes.size, most, wav: /\.wav$/i.test(file.name) }) : ready
     })
 
   /** Adds a file to the library, live at once. The answer is the new file, or what to tell the person. */
@@ -1399,7 +1399,7 @@ const keep = (draft: Draft) =>
   )
 
 /** A file larger than the host takes, which is not sent. */
-class TooLarge extends Data.TaggedError("Editor.TooLarge")<{ readonly bytes: number; readonly most: number }> {}
+class TooLarge extends Data.TaggedError("Editor.TooLarge")<{ readonly bytes: number; readonly most: number; readonly wav: boolean }> {}
 
 /** What the person is told when an upload ends after they went on. */
 export const IN_LIBRARY = "Die Datei ist hochgeladen. Du findest sie in der Mediathek."

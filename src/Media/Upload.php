@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Leporello\Media;
 
-use Leporello\ContentError;
-
 /**
  * What an uploaded file must be before the library stores it. Its bytes say which type it is, never
  * the client's file name: they must be that type from the first byte to the last, with no PHP inside.
@@ -26,11 +24,12 @@ final class Upload
         'application/pdf' => 'pdf',
         'audio/mpeg' => 'mp3',
         'audio/mp4' => 'm4a',
+        'audio/wav' => 'wav',
         'video/mp4' => 'mp4',
     ];
 
     /** Every extension of a stored file, for a regular expression. */
-    public const string EXTENSION = 'jpg|png|webp|gif|pdf|mp3|m4a|mp4';
+    public const string EXTENSION = 'jpg|png|webp|gif|pdf|mp3|m4a|wav|mp4';
 
     /** What people call each type. */
     public const array NAMES = [
@@ -41,6 +40,7 @@ final class Upload
         'application/pdf' => 'PDF',
         'audio/mpeg' => 'MP3',
         'audio/mp4' => 'M4A',
+        'audio/wav' => 'WAV',
         'video/mp4' => 'MP4',
     ];
 
@@ -84,11 +84,12 @@ final class Upload
     {
         $head = self::head($path);
 
-        return self::MAX_BYTES[Mp4::starts($head) || Mp3::starts($head) ? 'video' : 'image'];
+        return self::MAX_BYTES[Mp4::starts($head) || Mp3::starts($head) || Wav::starts($head) ? 'video' : 'image'];
     }
 
     /**
-     * Checks the file, and takes out in place what says where a film or a GIF was made.
+     * Checks the file, and takes out in place what says where a film, a recording or a GIF was made, and what
+     * is no part of an MP3.
      *
      * @param string $path the upload as a temp file of the Site's own, never the person's file
      * @param string $name the client's file name, for messages
@@ -105,12 +106,14 @@ final class Upload
             str_starts_with($head, '%PDF-') => 'application/pdf',
             Mp4::starts($head) => Mp4::clean($path, $name),
             Mp3::starts($head) => 'audio/mpeg',
-            default => throw new ContentError(
-                strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'svg'
-                    ? "$name: SVG files are not allowed, since they can carry script. Upload a PNG instead."
-                    : "$name is none of the files the library takes: JPEG, PNG, WebP, GIF, PDF, MP3, M4A and MP4.",
-            ),
+            Wav::starts($head) => 'audio/wav',
+            default => throw strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'svg'
+                ? new Refused(Refusal::Svg, "$name: SVG files are not allowed, since they can carry script. Upload a PNG instead.")
+                : new Refused(Refusal::Unknown, "$name is none of the files the library takes: JPEG, PNG, WebP, GIF, PDF, MP3, M4A, WAV and MP4."),
         };
+        if ($type === 'audio/wav') {
+            Wav::clean($path, $name);
+        }
         if ($type === 'image/gif') {
             $gif = Gif::cleaned((string) file_get_contents($path));
             if ($gif !== null && file_put_contents($path, $gif) !== strlen($gif)) {
@@ -122,11 +125,11 @@ final class Upload
         }
         $kind = self::NAMES[$type];
         if (!$isWhole) {
-            throw new ContentError("$name does not end where the $kind ends: it is cut short, or has data after its end.");
+            throw new Refused(Refusal::Damaged, "$name does not end where the $kind ends: it is cut short, or has data after its end.");
         }
         // A stored file is never run, so this only catches a file made to be both its type and PHP.
         if (self::holdsPhp($path)) {
-            throw new ContentError("$name holds PHP code.");
+            throw new Refused(Refusal::HoldsPhp, "$name holds PHP code.");
         }
         clearstatcache(true, $path);
         $version = ['name' => substr((string) hash_file('sha256', $path), 0, 16) . '.' . self::EXTENSIONS[$type], 'type' => $type, 'size' => (int) filesize($path)];
@@ -135,7 +138,7 @@ final class Upload
         }
         $size = @getimagesize($path);
         if ($size === false || $size['mime'] !== $type || $size[0] < 1 || $size[1] < 1) {
-            throw new ContentError("$name is not a $kind file that can be read.");
+            throw new Refused(Refusal::Damaged, "$name is not a $kind file that can be read.");
         }
 
         return $version + ['width' => $size[0], 'height' => $size[1]];
@@ -154,8 +157,8 @@ final class Upload
             'image/webp' => (ord($head[4]) | ord($head[5]) << 8 | ord($head[6]) << 16 | ord($head[7]) << 24) + 8 === $size,
             // Some writers pad a PDF after its last end marker with whitespace or NUL bytes.
             'application/pdf' => preg_match('/%%EOF[\r\n\t \0]*\z/', $tail) === 1,
-            'audio/mpeg' => Mp3::isWhole($path),
-            // Mp4::clean() went through it from end to end.
+            'audio/mpeg' => Mp3::clean($path),
+            // Mp4::clean() and Wav::clean() went through it from end to end.
             default => true,
         };
     }

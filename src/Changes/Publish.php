@@ -18,6 +18,7 @@ use Leporello\Media\Uses;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
+use Leporello\Schema\File;
 use Leporello\Schema\Image;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
@@ -934,7 +935,7 @@ final readonly class Publish
                 foreach ($template->problems($field, $after->field($field), $schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
                     if ($changed !== [] || !in_array($problem, $had, true)) {
-                        $problems[] = ['page' => $id] + $problem + ['code' => 'invalidValue'];
+                        $problems[] = ['page' => $id] + $problem + ['code' => str_contains($problem['message'], File::WRONG_KIND) ? 'wrongKind' : 'invalidValue'];
                     }
                 }
             }
@@ -944,7 +945,7 @@ final readonly class Publish
                 $changed = array_filter($translationChanges, static fn (array $change) => $change[0] === $problem['lang']
                     && $at !== null && ($at === $change[1]->field || str_starts_with($at, "{$change[1]->field}/")));
                 if ($changed !== [] || !in_array($problem, $had, true)) {
-                    $problems[] = ['page' => $id] + $problem + ['code' => 'invalidValue'];
+                    $problems[] = ['page' => $id] + $problem + ['code' => str_contains($problem['message'], File::WRONG_KIND) ? 'wrongKind' : 'invalidValue'];
                 }
             }
         }

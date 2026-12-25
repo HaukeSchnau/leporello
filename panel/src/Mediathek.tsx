@@ -196,6 +196,7 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
             ) : (
               <Player type={shown.version.type} url={shown.url} name={name} />
             )}
+            {shown !== undefined && Kind.isLargeWav(shown.version) && <p className="hint">{Kind.WAV_IS_LARGE}</p>}
             {shown !== undefined && !shown.current && <figcaption className="hint">Diese Fassung ist online, sobald du veröffentlichst.</figcaption>}
           </figure>
           <div className="img-acts">

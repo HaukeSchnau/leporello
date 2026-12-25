@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -142,8 +143,35 @@ final class MediaUploadTest extends TestCase
         $response = $this->upload('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>');
 
         self::assertSame(422, $response['status'], $response['body']);
-        self::assertSame(['error' => 'logo.svg: SVG files are not allowed, since they can carry script. Upload a PNG instead.', 'code' => 'file'], self::decode($response['body']));
+        self::assertSame(['error' => 'SVG-Dateien nimmt die Mediathek nicht, weil in ihnen Programme stecken können. Speichere die Grafik als PNG und lade sie dann hoch.', 'code' => 'svg'], self::decode($response['body']));
         self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000001.json");
+    }
+
+    /** @return iterable<string, array{string, string, non-empty-string}> the bytes, the code and the start of what the panel says */
+    public static function refusals(): iterable
+    {
+        $film = (string) file_get_contents(__DIR__ . '/fixtures/media/film.mp4');
+        yield 'an unknown type' => ['OggS' . str_repeat("\0", 40), 'unknownType', 'Diese Art von Datei nimmt die Mediathek nicht.'];
+        yield 'a film cut short' => [substr($film, 0, -9), 'damaged', 'Diese Datei ist unvollständig oder beschädigt.'];
+        yield 'a film with PHP' => [self::film('<?php '), 'holdsPhp', 'In dieser Datei steckt Programmcode'];
+        yield 'a MOV' => [self::film('x', brand: 'qt  '), 'mov', 'Das ist ein MOV-Film, den nicht jeder Browser abspielt. Speichere ihn als MP4 mit H.264'];
+        yield 'a fragmented film' => [self::film('x', self::box('mvex')), 'fragmented', 'In diesem Film könnten Besucher nicht vor- und zurückspringen.'];
+        yield 'a film without a picture' => [self::film('x', handler: 'text'), 'noPictureOrSound', 'In dieser Datei ist weder ein Film noch Ton.'];
+        yield 'a film as HEVC' => [(string) file_get_contents(__DIR__ . '/fixtures/media/hevc.mp4'), 'codec', 'Diese Datei spielt nicht jeder Browser ab.'];
+        yield 'a WAV with ADPCM' => ['RIFF' . pack('V', 28) . 'WAVEfmt ' . pack('VvvVVvv', 16, 2, 1, 8000, 4000, 1, 4), 'wavFormat', 'Diese WAV-Datei spielt nicht jeder Browser ab. Speichere die Aufnahme als MP3'];
+    }
+
+    /** @param non-empty-string $message */
+    #[DataProvider('refusals')]
+    public function testARefusedFileCarriesACodeAndAGermanSentenceThatSaysWhatToDo(string $bytes, string $code, string $message): void
+    {
+        $response = $this->upload('datei.mp4', $bytes);
+
+        $answer = self::decode($response['body']);
+        self::assertSame([422, $code], [$response['status'], $answer['code'] ?? null], $response['body']);
+        self::assertIsString($answer['error']);
+        self::assertStringStartsWith($message, $answer['error']);
+        self::assertDoesNotMatchRegularExpression('/\b(?:the|is|not|file)\b/', $answer['error']);
     }
 
     public function testAnUploadWithoutAFileNameIsRefused(): void

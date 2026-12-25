@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Leporello\Media;
 
-use Leporello\ContentError;
-
 /**
  * What an uploaded image becomes in the library: an upright master of at most 3200 px on the long
  * edge, and beside it each width a visitor's browser may pick, all without metadata. It all happens
@@ -135,7 +133,7 @@ final class ImagePipeline
             throw new ImageTooLarge($name, (int) $budget);
         }
 
-        throw new ContentError("$name: this host has neither GD nor Imagick with " . match ($type) {
+        throw new Refused(Refusal::NoResize, "$name: this host has neither GD nor Imagick with " . match ($type) {
             'image/png' => 'PNG',
             'image/webp' => 'WebP',
             default => 'JPEG',
@@ -167,7 +165,7 @@ final class ImagePipeline
     {
         $image = @imagecreatefromstring($bytes);
         if ($image === false) {
-            throw new ContentError("$name cannot be decoded.");
+            throw new Refused(Refusal::Damaged, "$name cannot be decoded.");
         }
         if (!imageistruecolor($image)) {
             imagepalettetotruecolor($image);
@@ -259,7 +257,7 @@ final class ImagePipeline
         try {
             $image->readImageBlob($bytes);
         } catch (\ImagickException) {
-            throw new ContentError("$name cannot be decoded.");
+            throw new Refused(Refusal::Damaged, "$name cannot be decoded.");
         }
         $image->autoOrient();
         $image->stripImage();

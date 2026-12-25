@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Leporello\Media;
 
-use Leporello\ContentError;
-
 /**
  * An MP4 or M4A, which is a tree of boxes, each with its size and its type. Phones write where a film
  * was shot into several of them: `udta` and `meta` hold it as text, XMP sits in a `uuid`, a dashcam
@@ -14,7 +12,8 @@ use Leporello\ContentError;
  * becomes a `free` box of zeros. No byte moves, so the offsets that lead a player to each sample
  * stay right.
  *
- * What a camera puts into the compressed picture itself, no box says, so it stays.
+ * What a camera puts into the compressed picture itself, or hides between the samples of a film, no box
+ * says, so it stays.
  */
 final class Mp4
 {
@@ -27,6 +26,12 @@ final class Mp4
         'minf' => ['vmhd', 'smhd', 'hdlr', 'dinf', 'stbl'],
         'stbl' => ['stsd', 'stts', 'ctts', 'cslg', 'stss', 'stps', 'stsh', 'sdtp', 'stsc', 'stsz', 'stz2', 'stco', 'co64', 'sgpd', 'sbgp', 'subs', 'saiz', 'saio'],
     ];
+
+    /**
+     * What every browser plays, by the kind of track. Not HEVC, ALAC and Opus, which some lack, nor AV1,
+     * which Safari plays only where the device has a decoder for it, nor VP9, which it expects in WebM.
+     */
+    private const array CODECS = ['vide' => ['avc1', 'avc3'], 'soun' => ['mp4a']];
 
     /** A film has a few hundred boxes. More than this is a file made to keep the server busy. */
     private const int MAX_BOXES = 10_000;
@@ -74,17 +79,17 @@ final class Mp4
     {
         $brand = $this->read(8, 4);
         if ($brand === 'qt  ') {
-            throw new ContentError("$this->name is a QuickTime film (MOV), which not every browser plays. Save it as MP4.");
+            throw new Refused(Refusal::Mov, "$this->name is a QuickTime film (MOV), which not every browser plays. Save it as MP4 with H.264.");
         }
         $top = $this->inside(0, $this->size);
         $moov = array_values(array_filter($top, static fn (array $box): bool => $box[0] === 'moov'));
         if (count($moov) !== 1 || !in_array('mdat', array_column($top, 0), true)) {
-            throw new ContentError("$this->name is no MP4 with a film or sound in it.");
+            throw new Refused(Refusal::Silent, "$this->name is no MP4 with a film or sound in it.");
         }
         $this->moov = [$moov[0][1], $moov[0][3]];
         $inMoov = $this->inside($moov[0][2], $moov[0][3]);
         if (in_array('mvex', array_column($inMoov, 0), true)) {
-            throw new ContentError("$this->name is a fragmented MP4, as a live recording writes it, in which a browser cannot seek. Save it as an ordinary MP4.");
+            throw new Refused(Refusal::Fragmented, "$this->name is a fragmented MP4, as a live recording writes it, in which a browser cannot seek. Save it as an ordinary MP4.");
         }
         // The pictures an M4A may have are its chapters' covers, not a film.
         $isAudio = str_starts_with($brand, 'M4A') || str_starts_with($brand, 'M4B');
@@ -96,6 +101,7 @@ final class Mp4
             $kind = $this->kind($from, $to);
             if ($kind === 'soun' || ($kind === 'vide' && !$isAudio)) {
                 $kinds[$kind] = true;
+                $this->checkCodec($kind, $from, $to);
                 $this->keepWithin('trak', $from, $to);
             } else {
                 $this->blankSamples($from, $to);
@@ -103,7 +109,7 @@ final class Mp4
             }
         }
         if ($kinds === []) {
-            throw new ContentError("$this->name is no MP4 with a film or sound in it.");
+            throw new Refused(Refusal::Silent, "$this->name is no MP4 with a film or sound in it.");
         }
         foreach ([...$top, ...$inMoov] as [$type, $start, $from, $to]) {
             if (!in_array($type, [...self::KEPT['file'], ...self::KEPT['moov']], true)) {
@@ -147,7 +153,7 @@ final class Mp4
                 throw $this->damaged();
             }
             if (++$this->boxes > self::MAX_BOXES) {
-                throw new ContentError("$this->name has more parts than a film has.");
+                throw new Refused(Refusal::Damaged, "$this->name has more parts than a film has.");
             }
             $boxes[] = [$type, $from, $from + $header, $from + $size];
             $from += $size;
@@ -179,6 +185,21 @@ final class Mp4
         $handler = $this->find($from, $to, 'mdia', 'hdlr');
 
         return $handler === null ? '' : $this->read($handler[0] + 8, 4);
+    }
+
+    /** @param 'soun'|'vide' $kind */
+    private function checkCodec(string $kind, int $from, int $to): void
+    {
+        $descriptions = $this->find($from, $to, 'mdia', 'minf', 'stbl', 'stsd') ?? throw $this->damaged();
+        // The table starts with its version and its length.
+        $codecs = array_column($this->inside($descriptions[0] + 8, $descriptions[1]), 0);
+        if ($codecs === []) {
+            throw $this->damaged();
+        }
+        foreach (array_diff($codecs, self::CODECS[$kind]) as $codec) {
+            $codec = preg_match('/\A[\x20-\x7E]{4}\z/', $codec) === 1 ? $codec : '?';
+            throw new Refused(Refusal::Codec, "$this->name holds " . ($kind === 'vide' ? 'a picture' : 'sound') . " as $codec, which not every browser plays. Save it as MP4 with H.264 and AAC.");
+        }
     }
 
     /** Overwrites the samples of a track that goes, which its tables find: how many a chunk has, how large each is, and where each chunk starts. */
@@ -221,7 +242,7 @@ final class Mp4
         }
         [$start, $end] = $table;
         if ($end - $start > self::MAX_TABLE) {
-            throw new ContentError("$this->name has a data track too long to take out. Save it as a new MP4 without it.");
+            throw new Refused(Refusal::Damaged, "$this->name has a data track too long to take out. Save it as a new MP4 without it.");
         }
         /** @var array<int, int>|false $numbers */
         $numbers = $end - $start < 4 ? [] : unpack('N*', $this->read($start, ($end - $start) & ~3));
@@ -264,8 +285,8 @@ final class Mp4
         return is_array($number) && is_int($number[1]) ? $number[1] : 0;
     }
 
-    private function damaged(): ContentError
+    private function damaged(): Refused
     {
-        return new ContentError("$this->name is cut short or damaged.");
+        return new Refused(Refusal::Damaged, "$this->name is cut short or damaged.");
     }
 }
