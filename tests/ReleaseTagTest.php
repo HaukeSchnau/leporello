@@ -123,6 +123,27 @@ final class ReleaseTagTest extends TestCase
         self::assertSame("refs/heads/main\nrefs/tags/" . self::TAG, $this->forge(['for-each-ref', '--format=%(refname)']));
     }
 
+    public function testAnExistingTagIsSeenWhereGitReadsFromACopyOfTheForgeWithoutTags(): void
+    {
+        $this->pushToMain(self::VERSION);
+        $this->syncMirror();
+        self::assertSame(0, $this->releaseTag()[0]);
+        $this->git(['clone', '-q', '--bare', '--no-tags', '--single-branch', '--branch', 'main', "$this->work/forge.git", "$this->work/copy.git"]);
+        self::assertSame('', $this->git(['ls-remote', '--tags', "$this->work/copy.git"]));
+
+        // As Calder sets it for a step: reads go to its own copy, pushes to the forge.
+        [$exitCode, $stdout, $stderr] = $this->releaseTag([
+            'GIT_CONFIG_COUNT' => '2',
+            'GIT_CONFIG_KEY_0' => "url.$this->work/copy.git.insteadOf",
+            'GIT_CONFIG_VALUE_0' => "$this->work/forge.git",
+            'GIT_CONFIG_KEY_1' => "url.$this->work/forge.git.pushInsteadOf",
+            'GIT_CONFIG_VALUE_1' => "$this->work/forge.git",
+        ]);
+
+        self::assertSame(self::SKIPPED, $exitCode, $stdout . $stderr);
+        self::assertStringContainsString(self::TAG . ' exists already', self::lastLine($stdout));
+    }
+
     public function testTheUnreleasedVersionIsNeverTagged(): void
     {
         $this->pushToMain('0.0.0');

@@ -182,10 +182,10 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("Nicht gespeichert")
 
       await site.publishAsColleague(BACKSTUBE, { [`inhalt/${HERO}/titel`]: ["Brot vom Hafen", "Brot vom Deich"], [`inhalt/${ZEITEN}/titel`]: ["Öffnungszeiten", "Geöffnet"] })
-      await page.unroute(autosaves)
-      // Nothing of the old tab reaches the server on the way out.
-      await page.route(autosaves, (route) => (route.request().method() === "PUT" ? route.abort("failed") : route.fallback()), { times: 1 })
+      // The tab dies without its last save. A route doesn't hold the ones it sends as the document goes.
+      await page.evaluate(() => void (window.fetch = () => new Promise(() => {})))
       await page.reload()
+      await page.unroute(autosaves)
 
       await expect(page.getByText("Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da.")).toBeVisible()
       await expect(conflict(page).getByRole("radiogroup")).toHaveCount(1)

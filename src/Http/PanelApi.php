@@ -1867,7 +1867,7 @@ final readonly class PanelApi
     {
         [$id, $session] = Sessions::of($this->site)->start($account, $stage);
 
-        return self::json(200, $this->describe($account, $session), ['Set-Cookie' => self::cookie($id, $stage->lifetimeSeconds())]);
+        return self::json(200, $this->describe($account, $session), ['Set-Cookie' => self::cookie($id, $stage->lifetimeSeconds() + Sessions::KNOWN_SECONDS)]);
     }
 
     /**
@@ -1944,7 +1944,10 @@ final readonly class PanelApi
     {
         $found = $this->session($request);
         if ($found === null) {
-            return self::json(401, ['error' => 'Du bist nicht angemeldet.']);
+            // The panel keeps unsaved edits through a session that ran out, and drops them when one was ended.
+            $ranOut = Sessions::of($this->site)->ranOut($request->cookie(self::COOKIE));
+
+            return self::json(401, ['error' => 'Du bist nicht angemeldet.'] + ($ranOut ? ['code' => 'sessionRanOut'] : []));
         }
         [$account, $session, $id] = $found;
         if ($write && !$session->allowsWrite($request->header('X-Leporello-Csrf'))) {
@@ -1976,7 +1979,6 @@ final readonly class PanelApi
      */
     private function describe(Account $account, Session $session): array
     {
-        // The panel keeps unsaved edits through a session that ran out, and drops them when one was ended.
         return [
             'account' => $account->toJson(),
             'csrf' => $session->csrf,
