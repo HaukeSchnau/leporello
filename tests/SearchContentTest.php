@@ -137,7 +137,7 @@ final class SearchContentTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         $id = self::str(self::decode($stdout)['media']);
         $this->publishChanges([
-            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => null, 'after' => 'Preisliste'],
+            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => basename($this->site), 'after' => 'Preisliste'],
             ['page' => $id, 'field' => 'caption', 'lang' => 'de', 'before' => null, 'after' => 'Preise am Hafen'],
         ]);
         $link = (object) ['type' => 'text', 'marks' => [(object) ['type' => 'link', 'attrs' => (object) ['href' => $id]]], 'text' => 'unsere Preise'];

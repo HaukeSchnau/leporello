@@ -45,7 +45,7 @@ final class MediaTest extends TestCase
             'format' => 1,
             'id' => $id,
             'file' => ['name' => $name, 'type' => 'image/jpeg', 'size' => strlen($bytes), 'width' => 12, 'height' => 8],
-            'fields' => ['title' => null, 'alt' => null, 'caption' => null, 'credit' => null],
+            'fields' => ['title' => 'foto', 'alt' => null, 'caption' => null, 'credit' => null],
         ];
         self::assertSame(json_encode($record, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n", $this->read("media/$id/media.json"));
 

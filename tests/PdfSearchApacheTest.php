@@ -38,7 +38,7 @@ final class PdfSearchApacheTest extends TestCase
         self::assertIsString($id);
         $name = substr(hash('sha256', $bytes), 0, 16) . '.pdf';
         $this->publish([
-            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => null, 'after' => 'Preisliste'],
+            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => basename($this->site), 'after' => 'Preisliste'],
             ['page' => self::HOME, 'field' => 'inhalt/' . self::HERO . '/ziel', 'before' => 'pg_01MAC74CGM9KQD1MBMR9VNNMZP', 'after' => $id],
         ]);
 

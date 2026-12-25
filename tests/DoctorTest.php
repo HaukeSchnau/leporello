@@ -203,8 +203,8 @@ final class DoctorTest extends TestCase
 
         self::assertSame([
             'ok' => false,
-            'fallback' => [['id' => $id, 'title' => null]],
-            'message' => "Aus einer PDF-Datei ließ sich kein Text lesen, deshalb findet die Suche sie nur über Titel und Bildunterschrift: $id.",
+            'fallback' => [['id' => $id, 'title' => basename($this->site)]],
+            'message' => "Aus einer PDF-Datei ließ sich kein Text lesen, deshalb findet die Suche sie nur über Titel und Bildunterschrift: " . basename($this->site) . " ($id).",
         ], $doctor['checks']['pdfText']);
     }
 

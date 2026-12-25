@@ -41,7 +41,7 @@ final class PdfSearchTest extends TestCase
         self::assertSame(0, $this->search('Roggenmischbrot')['total'], 'A PDF that no Page links is not public, so search does not show it.');
 
         $this->publish([
-            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => null, 'after' => 'Preisliste'],
+            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => 'preisliste', 'after' => 'Preisliste'],
             ['page' => self::KURS, 'field' => 'anmeldung', 'before' => self::ANMELDUNG, 'after' => $id],
         ]);
 
@@ -86,7 +86,7 @@ final class PdfSearchTest extends TestCase
         }
 
         $this->publish([
-            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => null, 'after' => 'Preisliste'],
+            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => basename($this->site), 'after' => 'Preisliste'],
             ['page' => $id, 'field' => 'caption', 'lang' => 'de', 'before' => null, 'after' => 'Brot und Brötchen für den Hofladen'],
             ['page' => self::KURS, 'field' => 'anmeldung', 'before' => self::ANMELDUNG, 'after' => $id],
         ]);

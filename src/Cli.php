@@ -149,7 +149,7 @@ final class Cli
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site),
                 $arguments === ['check'] => self::check($site),
-                $arguments[0] === 'serve' && count($arguments) <= 2 && ctype_digit($arguments[1] ?? '8000') => self::serve($site, (int) ($arguments[1] ?? 8000), $stdout),
+                ($arguments[0] ?? null) === 'serve' && count($arguments) <= 2 && ctype_digit($arguments[1] ?? '8000') => self::serve($site, (int) ($arguments[1] ?? 8000), $stdout),
                 $arguments === ['schema:diff'] => self::schemaDiff($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
@@ -232,7 +232,7 @@ final class Cli
 
     /**
      * @param resource $stdout
-     * @return array{int, array<string, mixed>|null}
+     * @return array{int, array<string, mixed>} what the build says when it fails; the server never returns
      */
     private static function serve(SiteFiles $site, int $port, $stdout): array
     {
@@ -241,7 +241,11 @@ final class Cli
         }
         [$exitCode, $output] = self::build($site);
 
-        return $exitCode === 0 ? [Serve::run($site->code, $port, $stdout), []] : [$exitCode, $output];
+        if ($exitCode === 0) {
+            Serve::run($site->code, $port, $stdout);
+        }
+
+        return [$exitCode, $output];
     }
 
     /**
@@ -665,7 +669,7 @@ final class Cli
     private static function importMedia(SiteFiles $site, string $file): array
     {
         $bytes = self::upload($file);
-        [$id, $version, $answer] = Import::file($site, $bytes, basename($file), self::AUTHOR);
+        [$id, $version, $answer] = Import::file($site, $bytes, basename($file), self::AUTHOR, pathinfo($file, PATHINFO_FILENAME));
 
         return self::withText($site, $id, $version, $bytes, self::published($answer, $id));
     }
