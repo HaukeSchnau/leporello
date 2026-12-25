@@ -320,14 +320,23 @@ export const selectedFieldAtom = Atom.make((get) => {
   return open !== undefined && path !== null && sectionOf(open, path) === get(selectedAtom) && fieldOf(open, path) !== undefined ? path : null
 })
 
-/** Whether something inside a list item needs to be seen: its selected Field, or a value the server refused. */
-export const itemWantedAtom = Atom.family((path: string) =>
+/** Whether a value inside a list item keeps the list from being saved: an empty required Field, or one the server refused. */
+export const itemIncompleteAtom = Atom.family((path: string) =>
   Atom.make((get) => {
     const open = editing(get(openAtom))
-    const inside = (candidate: string) => candidate.startsWith(`${path}/`)
-    return open !== undefined && (inside(get(selectedFieldAtom) ?? "") || Object.keys(open.refused).some((refused) => inside(refused) && refusalAt(open, refused, valueAt(open, refused)) !== undefined))
+    const at = path.lastIndexOf("/")
+    const list = open === undefined ? undefined : fieldOf(open, path.slice(0, at))
+    if (open === undefined || list?.type !== "list") return false
+    const item = FieldPath.items(valueAt(open, path.slice(0, at))).find((candidate) => candidate.id === path.slice(at + 1))
+    return (
+      (item !== undefined && Dump.problem(schemaOf(open, list), [item]) !== undefined) ||
+      Object.keys(open.refused).some((refused) => refused.startsWith(`${path}/`) && refusalAt(open, refused, valueAt(open, refused)) !== undefined)
+    )
   }),
 )
+
+/** Whether something inside a list item needs to be seen: its selected Field, or what keeps it from being saved. */
+export const itemWantedAtom = Atom.family((path: string) => Atom.make((get) => get(selectedFieldAtom)?.startsWith(`${path}/`) === true || get(itemIncompleteAtom(path))))
 
 /** The state of the Translation at a path in another language, or undefined when its German is empty and so is it. */
 export const translationStateAtom = Atom.family((path: string) =>

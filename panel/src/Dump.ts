@@ -287,7 +287,7 @@ const fieldsValue = (fields: ReadonlyArray<Field>, embeds: Embeds, kit: Kit) =>
     Object.fromEntries(
       fields.map((sub) => {
         const value = isEditable(sub) ? valueSchema(sub, embeds, kit) : Schema.Unknown
-        return [sub.name, sub.required === true ? value : Schema.optionalKey(value)]
+        return [sub.name, sub.required === true && isEditable(sub) ? value : Schema.optionalKey(value)]
       }),
     ),
   )

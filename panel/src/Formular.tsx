@@ -444,6 +444,7 @@ function ItemCard(props: {
   const label = itemLabel(props.position)
   const name = itemName(props.list, props.item)
   const wanted = useAtomValue(Editor.itemWantedAtom(`${props.path}/${props.item.id}`))
+  const incomplete = useAtomValue(Editor.itemIncompleteAtom(`${props.path}/${props.item.id}`))
   const [opened, setOpened] = useState(props.added || wanted)
   // Opening follows what the person selects on the page, and stays when they select something else.
   const [seen, setSeen] = useState(wanted)
@@ -473,6 +474,7 @@ function ItemCard(props: {
         {folds(props.list) ? (
           <button className="li-n li-t" type="button" aria-expanded={open} onClick={() => setOpened(!open)}>
             {name ?? label}
+            {!open && incomplete && <span className="li-bad"> (unvollständig)</span>}
           </button>
         ) : (
           <span className="li-n">{label}</span>

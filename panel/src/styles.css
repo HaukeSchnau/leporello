@@ -520,6 +520,10 @@ p.hint {
   white-space: nowrap;
 }
 
+.li-bad {
+  color: var(--c-bad);
+}
+
 /* Drawn, not written, so it stays out of the button's name. */
 .li-t::before {
   content: "";
@@ -2208,6 +2212,7 @@ dl.vs-times dd {
 }
 .wt-text > * {
   margin: 0 0 6px;
+  white-space: pre-line;
 }
 .wt-text > :last-child {
   margin-bottom: 0;

@@ -65,7 +65,9 @@ final class ServeTest extends TestCase
 
         self::assertSame(200, $status);
         self::assertSame('full', self::decode($session)['stage']);
-        self::assertSame(421, $this->get('/', ['Host: evil.test'])[0]);
+        foreach (['/', '/search/de/manifest.json', (string) parse_url($this->panel, PHP_URL_PATH)] as $path) {
+            self::assertSame(421, $this->get($path, ['Host: evil.test'])[0], $path);
+        }
     }
 
     private function serve(): void

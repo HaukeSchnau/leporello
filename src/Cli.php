@@ -669,7 +669,7 @@ final class Cli
     private static function importMedia(SiteFiles $site, string $file): array
     {
         $bytes = self::upload($file);
-        [$id, $version, $answer] = Import::file($site, $bytes, basename($file), self::AUTHOR, pathinfo($file, PATHINFO_FILENAME));
+        [$id, $version, $answer] = Import::file($site, $bytes, basename($file), self::AUTHOR);
 
         return self::withText($site, $id, $version, $bytes, self::published($answer, $id));
     }

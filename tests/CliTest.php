@@ -27,6 +27,14 @@ final class CliTest extends TestCase
         self::assertStringStartsWith('Usage: leporello', $stderr);
     }
 
+    public function testNoCommandPrintsUsageAlone(): void
+    {
+        [$exitCode, , $stderr] = self::leporello([]);
+
+        self::assertSame(2, $exitCode);
+        self::assertStringStartsWith('Usage: leporello', $stderr);
+    }
+
     /**
      * @param list<string> $arguments
      * @return array{int, string, string} the exit code, stdout and stderr

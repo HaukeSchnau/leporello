@@ -55,6 +55,18 @@ for (const width of [1440, 390]) {
       expect(zeiten.map((item: { fields: { tage: string } }) => item.fields.tage)).toEqual([long, "Mo–Fr", "So"])
     })
 
+    test("a closed item says that something in it is missing, and holds the Publish back", async ({ page, site }) => {
+      const list = await open(page, site)
+      const line = list.locator("[aria-expanded]").first()
+      await line.click()
+      await list.getByRole("group", { name: "Eintrag 1" }).getByLabel("Tage (Pflichtfeld)").fill("")
+      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
+      await line.click()
+      await expect(line).toHaveText("7–18 Uhr (unvollständig)")
+      await page.getByRole("button", { name: "Schritt zurück" }).click()
+      await expect(line).toHaveText("Mo–Fr")
+    })
+
     test("a line opens and closes its item, and a click on the page opens the item it shows", async ({ page, site }) => {
       const list = await open(page, site)
       const line = list.getByRole("button", { name: "So", exact: true })

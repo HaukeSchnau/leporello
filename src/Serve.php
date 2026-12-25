@@ -28,8 +28,11 @@ final class Serve
      *
      * @param resource $stdout
      */
-    public static function run(string $folder, int $port, $stdout): int
+    public static function run(string $folder, int $port, $stdout): never
     {
+        if (!function_exists('pcntl_exec')) {
+            throw new UsageError('serve needs PHP\'s pcntl extension.');
+        }
         $webspace = "$folder/" . self::FOLDER;
         foreach (['pointers', 'releases', 'cache', 'search'] as $name) {
             if (!is_dir("$webspace/$name") && !mkdir("$webspace/$name", 0777, true)) {
@@ -55,18 +58,20 @@ final class Serve
             'LEPORELLO_AUTOLOAD' => (string) realpath(is_string($GLOBALS['_composer_autoload_path'] ?? null) ? $GLOBALS['_composer_autoload_path'] : dirname(__DIR__) . '/vendor/autoload.php'),
             'PHP_CLI_SERVER_WORKERS' => '4',
         ] + getenv();
-        if (function_exists('pcntl_exec')) {
-            // The server takes this process over, so whatever stops the command stops the server.
-            pcntl_exec(PHP_BINARY, $arguments, $env);
-        }
-        $server = proc_open([PHP_BINARY, ...$arguments], [], $pipes, $folder, $env);
-
-        return $server === false ? 1 : proc_close($server);
+        // The server takes this process over, so whatever stops the command stops the server.
+        pcntl_exec(PHP_BINARY, $arguments, $env);
+        throw new \RuntimeException('Could not start PHP\'s built-in server.');
     }
 
     /** Answers one request of the built-in server, which `webspace/serve.php` hands on. */
     public static function answer(string $folder, string $token): void
     {
+        // First: another website can point its own name at this machine, and its scripts then read what this answers.
+        if (preg_replace('/:\d+\z/', '', is_string($_SERVER['HTTP_HOST'] ?? null) ? $_SERVER['HTTP_HOST'] : '') !== 'localhost') {
+            http_response_code(421);
+
+            return;
+        }
         $webspace = "$folder/" . self::FOLDER;
         $path = parse_url(is_string($_SERVER['REQUEST_URI'] ?? null) ? $_SERVER['REQUEST_URI'] : '/', PHP_URL_PATH);
         $path = is_string($path) ? $path : '/';
