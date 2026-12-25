@@ -6,10 +6,13 @@ declare(strict_types=1);
 // AUTH, and writes each mail it accepts to <folder>/<n>.json as {from, to, data}. It makes its own
 // certificate for 127.0.0.1 and writes it to <folder>/ca.pem, which the Site must trust.
 //
-// Arguments: the address to listen on, the mode, the folder, and the user and password it accepts.
+// It listens on a port the system picks and writes the address to <folder>/address: a port that the test
+// picked would be free for another server while this one makes its certificate.
+//
+// Arguments: the mode, the folder, and the user and password it accepts.
 // The mode is `starttls`, `tls` (TLS from the first byte) or `plain`, a server that offers no TLS and
 // takes AUTH unencrypted, which the Site must refuse to send its password to.
-[, $address, $mode, $folder, $user, $password] = $argv;
+[, $mode, $folder, $user, $password] = $argv;
 
 $config = "$folder/openssl.cnf";
 file_put_contents($config, "[req]\ndistinguished_name = dn\n[dn]\n[ext]\nsubjectAltName = IP:127.0.0.1\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,digitalSignature,keyCertSign\nextendedKeyUsage = serverAuth\n");
@@ -26,11 +29,12 @@ if ($key === false || $certificate === false || !openssl_x509_export($certificat
 file_put_contents("$folder/server.pem", $pem . $privateKey);
 
 $tls = ['ssl' => ['local_cert' => "$folder/server.pem", 'crypto_method' => STREAM_CRYPTO_METHOD_TLSv1_2_SERVER | STREAM_CRYPTO_METHOD_TLSv1_3_SERVER]];
-$server = stream_socket_server(($mode === 'tls' ? 'tls' : 'tcp') . "://$address", $errorCode, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create($tls));
+$server = stream_socket_server(($mode === 'tls' ? 'tls' : 'tcp') . '://127.0.0.1:0', $errorCode, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create($tls));
 if ($server === false) {
-    fwrite(STDERR, "Could not listen on $address: $error\n");
+    fwrite(STDERR, "Could not listen: $error\n");
     exit(1);
 }
+file_put_contents("$folder/address", stream_socket_get_name($server, false));
 // Written last, so a test that sees it knows the server listens.
 file_put_contents("$folder/ca.pem.tmp", $pem);
 rename("$folder/ca.pem.tmp", "$folder/ca.pem");

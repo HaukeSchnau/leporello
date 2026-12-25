@@ -210,12 +210,11 @@ const until = async (done: () => Promise<boolean>, what: string) => {
 
 const startMailbox = async (folder: string) => {
   await mkdir(folder)
-  const port = await freePort()
-  const server = spawn(php, [join(repo, "tests/fixtures/hosts/smtp-server.php"), `127.0.0.1:${port}`, "starttls", folder, MAILBOX_USER, MAILBOX_PASSWORD], {
+  const server = spawn(php, [join(repo, "tests/fixtures/hosts/smtp-server.php"), "starttls", folder, MAILBOX_USER, MAILBOX_PASSWORD], {
     stdio: ["ignore", "ignore", "inherit"],
   })
   await until(() => exists(join(folder, "ca.pem")), "the mailbox")
-  return { server, port }
+  return { server, port: Number((await readFile(join(folder, "address"), "utf8")).split(":")[1]) }
 }
 
 const readMails = async (folder: string, count: number): Promise<ReadonlyArray<Mail>> => {
@@ -407,14 +406,13 @@ const metadataHosts = async (root: string): Promise<{ hosts: ChildProcess; env: 
       },
     }),
   )
-  const address = `127.0.0.1:${await freePort()}`
-  const hosts = spawn(php, [join(repo, "tests/fixtures/hosts/client-metadata-server.php"), address, folder], { stdio: "ignore" })
+  const hosts = spawn(php, [join(repo, "tests/fixtures/hosts/client-metadata-server.php"), folder], { stdio: "ignore" })
   const deadline = Date.now() + 30_000
   while (await access(join(folder, "cert.pem")).then(() => false, () => true)) {
     if (Date.now() > deadline) throw new Error("The metadata hosts did not start")
     await new Promise((done) => setTimeout(done, 50))
   }
-  return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: address, LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
+  return { hosts, env: { LEPORELLO_TEST_OUTBOUND_ADDRESS: await readFile(join(folder, "address"), "utf8"), LEPORELLO_TEST_OUTBOUND_CA: join(folder, "cert.pem") } }
 }
 
 export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled: boolean; ini: Readonly<Record<string, string>>; site: Site }>({
