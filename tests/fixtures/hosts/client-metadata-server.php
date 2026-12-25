@@ -5,13 +5,14 @@ declare(strict_types=1);
 // A stand-in for the hosts that serve OAuth Client ID Metadata Documents, since tests have no network.
 // The Site under test connects here for every outbound fetch (LEPORELLO_TEST_OUTBOUND_ADDRESS).
 //
-//   php client-metadata-server.php <address> <folder>
+//   php client-metadata-server.php <folder>
 //
-// It writes <folder>/cert.pem, a self-signed certificate for the allowlisted hosts that the Site's PHP
+// It listens on a port the system picks, for the reason smtp-server.php gives, and writes the address to
+// <folder>/address. It writes <folder>/cert.pem, a self-signed certificate for the allowlisted hosts that the Site's PHP
 // trusts through LEPORELLO_TEST_OUTBOUND_CA, then serves <folder>/documents.json, a map from URL to document,
 // read afresh on every request. Each connection appends a line to <folder>/connections.log as soon
 // as it is accepted, before TLS, so a test sees any attempt to fetch, whatever host it was for.
-[, $address, $folder] = $argv;
+[, $folder] = $argv;
 
 $config = "$folder/openssl.cnf";
 file_put_contents($config, "[req]\ndistinguished_name = dn\n[dn]\n[ext]\nsubjectAltName = DNS:claude.ai, DNS:chatgpt.com\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,digitalSignature,keyCertSign\nextendedKeyUsage = serverAuth\n");
@@ -28,11 +29,12 @@ if ($key === false || $certificate === false || !openssl_x509_export($certificat
 file_put_contents("$folder/server.pem", $pem . $privateKey);
 
 // Plain TCP, with TLS switched on per connection after it is logged. Accepted sockets inherit the certificate.
-$server = stream_socket_server("tcp://$address", $errorCode, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create(['ssl' => ['local_cert' => "$folder/server.pem"]]));
+$server = stream_socket_server('tcp://127.0.0.1:0', $errorCode, $error, STREAM_SERVER_BIND | STREAM_SERVER_LISTEN, stream_context_create(['ssl' => ['local_cert' => "$folder/server.pem"]]));
 if ($server === false) {
-    fwrite(STDERR, "Could not listen on $address: $error\n");
+    fwrite(STDERR, "Could not listen: $error\n");
     exit(1);
 }
+file_put_contents("$folder/address", stream_socket_get_name($server, false));
 // Written last, so a caller that waits for it finds the server listening.
 file_put_contents("$folder/cert.pem.tmp", $pem);
 rename("$folder/cert.pem.tmp", "$folder/cert.pem");
