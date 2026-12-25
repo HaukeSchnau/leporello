@@ -83,7 +83,7 @@ final class SearchIndexTest extends TestCase
         self::assertNull($after['previous']);
     }
 
-    public function testOnlyTheTextAVisitorReadsOnAListedPageIsSearched(): void
+    public function testOnlyTheTextAVisitorReadsOnAPublicPageIsSearched(): void
     {
         $schema = $this->read('site/schema.php');
         $schema = str_replace("Text::make('raum', 'Raum')->translatable(false)", "Text::make('raum', 'Raum')->translatable(false)->search(false)", $schema);
@@ -95,7 +95,9 @@ final class SearchIndexTest extends TestCase
         file_put_contents("$this->site/content/backstube/page.json", $backstube);
         $this->writePage('sonderangebot', 'angebot', 'listed', ['title' => 'Sonderangebot', 'gilt' => ['von' => '2027-01-01', 'bis' => '2027-01-31']]);
         $this->writePage('entwurf', 'artikel', 'draft', ['title' => 'Entwurfsseite', 'text' => self::doc('Noch nicht fertig.')]);
-        $this->writePage('versteckt', 'artikel', 'unlisted', ['title' => 'Geheimseite', 'text' => self::doc('Nur mit dem Link zu finden.')]);
+        $this->writePage('impressum', 'artikel', 'unlisted', ['title' => 'Impressum', 'text' => self::doc('In keinem Menü.')]);
+        $this->writePage('404', 'artikel', 'unlisted', ['title' => 'Nichts gefunden', 'text' => self::doc('Hier war nie etwas.')]);
+        $this->writePage('404-tage', 'artikel', 'unlisted', ['title' => 'Vierhundertvier Tage', 'text' => self::doc('Eine andere Seite.')]);
 
         $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest im Garten');
 
@@ -110,10 +112,46 @@ final class SearchIndexTest extends TestCase
             'The list items, rich text and Embed of the visible Sections, not the hidden hero.',
         );
         self::assertSame(['/termine/brotbackkurs/'], $this->urls('Brotbackkurs'));
-        foreach (['Hafen', 'Sonderangebot', 'Entwurfsseite', 'Geheimseite', 'md_01JFQB00000000000000000000', '2027', '49', 'example', 'kurse', '4298'] as $query) {
+        self::assertSame(['/impressum/'], $this->urls('Impressum'), 'Public, though in no menu.');
+        foreach (['Hafen', 'Sonderangebot', 'Entwurfsseite', 'Nichts gefunden', 'md_01JFQB00000000000000000000', '2027', '49', 'example', 'kurse', '4298'] as $query) {
             self::assertSame([], $this->urls($query), $query);
         }
-        self::assertEqualsCanonicalizing(['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $this->indexedUrls('de'), 'Not the draft, the unlisted Page or the Page of a Template that is not searched.');
+        self::assertEqualsCanonicalizing(['/', '/404-tage/', '/backstube/', '/impressum/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $this->indexedUrls('de'), 'Not the draft, the Page for paths without one or the Page of a Template that is not searched.');
+    }
+
+    /** A Publish takes what is still the same from the version before. The Export builds its index from nothing. */
+    public function testAfterAnyEditTheIndexIsTheOneBuiltFromNothing(): void
+    {
+        $this->leporello(['build']);
+        $this->writePage('mensa', 'artikel', 'listed', ['title' => 'Mensa', 'text' => self::doc('Montags gibt es 2027 Suppen und Brot.')]);
+        $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
+        $this->assertBuiltAsFromNothing();
+
+        // The same text under another title, a new Page that moves all after it, and one that is gone.
+        $this->publish('cs_01JFZ000000000000000000002', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt mit Brot');
+        $this->assertBuiltAsFromNothing();
+        $this->writePage('aula', 'artikel', 'listed', ['title' => 'Aula 7', 'text' => self::doc('Die Aula fasst 300 Gäste.')]);
+        unlink("$this->site/content/mensa/page.json");
+        $this->publish('cs_01JFZ000000000000000000003', self::HOME, 'title', 'Herbstmarkt mit Brot', 'Wintermarkt');
+        $this->assertBuiltAsFromNothing();
+        self::assertSame(['/aula/'], $this->urls('Gäste'));
+        self::assertSame([], $this->urls('Suppen'));
+
+        // A host that lost or cut a file must not lose its words for good.
+        $version = "$this->site/search/de/{$this->manifest('de')['version']}";
+        unlink("$version/t/" . bin2hex('au') . '.gz');
+        $this->publish('cs_01JFZ000000000000000000004', self::HOME, 'title', 'Wintermarkt', 'Ostermarkt');
+        $this->assertBuiltAsFromNothing();
+        self::assertSame(['/aula/'], $this->urls('Aula'));
+    }
+
+    private function assertBuiltAsFromNothing(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => self::NOW]);
+        self::assertSame(0, $exitCode, $stdout);
+        $version = $this->manifest('de', 'public/search')['version'];
+        self::assertSame($version, $this->manifest('de')['version']);
+        self::assertSame(self::filesIn("$this->site/public/search/de/$version"), self::filesIn("$this->site/search/de/$version"));
     }
 
     public function testAPublishKilledAtAnyPointLeavesThePreviousVersionServingAndTheNextOneFinishesTheSwitch(): void

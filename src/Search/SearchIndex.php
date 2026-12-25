@@ -35,16 +35,16 @@ use Leporello\TestHooks;
  * once when it could tell what is gone: after a redaction (dropPrevious()), and when a Page went offline
  * or was deleted (previous()).
  *
- * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept
- * out of the menus and out of search. A PDF, a sound file or a film is searched in a language while a
- * listed Page in that language holds or links it (PageText), after the Pages, by its URL in the library.
+ * Every public Page is searched, in a menu or not, but for the one that answers paths without a Page and
+ * those whose Template says `search(false)`. A PDF, a sound file or a film is searched in a language while a
+ * public Page in that language holds or links it (PageText), after the Pages, by its URL in the library.
  */
 final readonly class SearchIndex
 {
     public const string FOLDER = 'search';
 
     /** Goes up when the index's layout or its terms change, so every Site builds its index again. */
-    private const int FORMAT = 3;
+    private const int FORMAT = 4;
 
     private string $folder;
     /** The Content's temp folder, which sits on the same file system as `search/`. */
@@ -89,7 +89,7 @@ final readonly class SearchIndex
         if ($stale === []) {
             return;
         }
-        $indexes = self::indexes($this->site, $dump);
+        $indexes = self::indexes($this->site, $dump, array_filter(array_map(fn (string $lang): string => "$this->folder/$lang", array_combine($stale, $stale)), static fn (string $dir): bool => (self::manifestIn($dir)['schema'] ?? null) === $schema));
         foreach ($stale as $lang) {
             $this->switchTo($lang, $indexes[$lang], $seq, $schema);
         }
@@ -146,16 +146,17 @@ final readonly class SearchIndex
 
     /**
      * @param array<mixed> $dump
+     * @param array<string, string> $before the folder of each language whose current version this Schema built
      * @return array<string, LanguageIndex> each language's index of the Site's Content as it is now
      */
-    private static function indexes(SiteFiles $site, array $dump): array
+    private static function indexes(SiteFiles $site, array $dump, array $before = []): array
     {
         $languages = self::languages($dump);
         $text = new PageText($dump);
         $pages = array_fill_keys($languages, []);
         $linked = array_fill_keys($languages, []);
-        foreach (UrlTree::of($site)->pages() as [$page, $urls]) {
-            if ($page->status !== 'listed') {
+        foreach (UrlTree::of($site)->pages() as $at => [$page, $urls]) {
+            if ($page->status === 'draft' || (string) $at === UrlTree::MISSING) {
                 continue;
             }
             foreach ($urls as $lang => $url) {
@@ -180,7 +181,7 @@ final readonly class SearchIndex
         }
         $indexes = [];
         foreach ($pages as $lang => $ofLang) {
-            $indexes[$lang] = LanguageIndex::build($ofLang, $lang);
+            $indexes[$lang] = LanguageIndex::build($ofLang, $lang, $before[$lang] ?? null);
         }
 
         return $indexes;
