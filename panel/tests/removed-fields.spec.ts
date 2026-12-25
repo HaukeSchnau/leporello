@@ -135,6 +135,145 @@ for (const width of [1440, 390]) {
   })
 }
 
+const TEXT_FIELD = "->marks('bold', 'link')->nodes('paragraph', 'heading')->headingLevels(2, 3)->embeds('hinweis')"
+const TEXT = 2
+
+for (const [name, instead] of [
+  ["an Embed", TEXT_FIELD.replace("->embeds('hinweis')", "")],
+  ["one of its Embeds", TEXT_FIELD.replace("->embeds('hinweis')", "->embeds('knopf')")],
+  ["headings", TEXT_FIELD.replace("'paragraph', 'heading')->headingLevels(2, 3)", "'paragraph')")],
+] as const) {
+  test(`a text whose Field takes ${name} no more opens, and keeps nothing else from going online`, async ({ page, site }) => {
+    await logIn(page, site, BACKSTUBE)
+    await update(page, site, { [TEXT_FIELD]: instead })
+
+    await field(page, "Titel (Pflichtfeld)").fill("Die Backstube")
+    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await page.getByRole("button", { name: /^Abschnitt 3:/ }).first().click()
+    const text = formular(page).getByRole("textbox", { name: "Text" })
+    await expect(text).toContainText("Unser Brot")
+    if (name !== "headings") await expect(text.locator(".embed")).toContainText("Montags backen wir nur Brot.")
+    await publish(page)
+
+    await text.getByText("Unser Brot").click()
+    await page.keyboard.press("End")
+    await page.keyboard.type(" vom Hafen")
+    if (name === "headings") {
+      // The Field says so once the text around it changes, and the toolbar offers the way out.
+      await expect(formular(page).getByText("heading is not allowed here")).toBeVisible()
+      await formular(page).getByRole("combobox", { name: "Textart" }).selectOption("Absatz")
+      await expect(formular(page).getByRole("combobox", { name: "Textart" })).toHaveCount(0)
+    }
+    await publish(page)
+    const { title, inhalt } = await live(site, "backstube")
+    expect(title).toBe("Die Backstube")
+    expect(JSON.stringify(inhalt[TEXT].fields.text)).toContain("Montags backen wir nur Brot.")
+    expect(JSON.stringify(inhalt[TEXT].fields.text)).toContain("Unser Brot vom Hafen")
+  })
+}
+
+test("whatever the Content holds, the panel stays on the screen", async ({ page, site }) => {
+  await logIn(page, site, BACKSTUBE)
+  const odd: ReadonlyArray<unknown> = [
+    { type: "doc", content: [{ type: "table", content: [{ type: "text", text: "Preise von früher" }] }] },
+    { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "" }] }] },
+    { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Alt", marks: [{ type: "underline" }] }] }] },
+    { type: "doc", content: [{ type: "embed", attrs: { id: 7, type: {}, fields: null } }] },
+    { type: "doc", content: "nichts" },
+    "nur Text",
+    42,
+    [[], null, {}],
+  ]
+  let value: unknown
+  await page.route(`**/panel/api/pages/${BACKSTUBE}`, async (route) => {
+    const response = await route.fetch()
+    const body = await response.json()
+    body.page.fields.inhalt[TEXT].fields.text = value
+    body.page.fields.inhalt[1].fields = { titel: value, zeiten: value }
+    await route.fulfill({ response, json: body })
+  })
+  for (const one of odd) {
+    value = one
+    await page.reload()
+    const shown = JSON.stringify(one)
+    await expect(page.getByRole("navigation", { name: "Seiten" }), shown).toBeVisible()
+    for (const section of [2, 3]) {
+      const entry = page.getByRole("button", { name: new RegExp(`^Abschnitt ${section}:`) }).first()
+      if ((await entry.count()) > 0) await entry.click()
+      await expect(page.getByRole("navigation", { name: "Seiten" }), shown).toBeVisible()
+    }
+    if (shown.includes("früher")) await expect(page.getByText("In diesem Text ist etwas, das sich hier nicht bearbeiten lässt.")).toBeVisible()
+  }
+})
+
+test("a part of the panel that breaks leaves the rest standing, and another Page opens as ever", async ({ page, site }) => {
+  await logIn(page, site, BACKSTUBE)
+  // Nothing in the Content is known to break the panel, so the test breaks what the text editor needs of the browser.
+  await page.getByRole("button", { name: /^Abschnitt 3:/ }).first().evaluate((entry: HTMLElement) => {
+    const whole = window.MutationObserver
+    window.MutationObserver = class {
+      constructor() {
+        throw new Error("broken")
+      }
+    } as unknown as typeof MutationObserver
+    window.addEventListener("hashchange", () => (window.MutationObserver = whole))
+    entry.click()
+  })
+  const message = page.getByRole("alert").filter({ hasText: "Das lässt sich gerade nicht anzeigen" })
+  await expect(message).toBeVisible()
+  await expect(message.getByRole("button", { name: "Neu laden" })).toBeVisible()
+
+  await page.goto(`${site.url}/panel/#/seiten/${KURS}`)
+  await expect(field(page, "Untertitel")).toBeVisible()
+  await expect(message).toHaveCount(0)
+})
+
+test("in a browser that keeps nothing, what was typed stays on the server until the person dismisses it", async ({ page, site }) => {
+  await logIn(page, site, KURS)
+  await save(page, KURS, [
+    { field: "raum", before: "Backstube", after: "Hafenspeicher, zweiter Stock" },
+    { field: "title", before: "Brotbackkurs", after: "Kurs am Hafen" },
+  ])
+  await page.addInitScript(() => {
+    const set = Storage.prototype.setItem
+    Storage.prototype.setItem = function (key: string, value: string) {
+      if (key.startsWith("leporello.unsaved.")) throw new DOMException("The quota has been exceeded.", "QuotaExceededError")
+      return set.call(this, key, value)
+    }
+  })
+  const held = async () => JSON.stringify(await pending(site))
+
+  await update(page, site, { [RAUM]: "" })
+  await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
+  await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
+  await expect.poll(held).toContain("Mit Blick aufs Wasser")
+  expect(await held()).toContain("Hafenspeicher")
+  await expect(status(page).locator("small")).toHaveText(/^Gespeichert/)
+
+  await page.reload()
+  await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
+  await expect(field(page, "Untertitel")).toHaveValue("Mit Blick aufs Wasser")
+  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await expect(page.getByText("Noch nicht veröffentlicht. Hier steht noch etwas aus einem Feld, das es nicht mehr gibt.")).toBeVisible()
+  expect((await live(site, "termine/brotbackkurs")).title).toBe("Brotbackkurs")
+
+  // What the server doesn't take yet would be nowhere once the draft is read again, so the card waits for it.
+  await field(page, "Plätze").fill("zwölf")
+  await gone(page).getByRole("button", { name: "Brauche ich nicht mehr" }).click()
+  await expect(page.getByText("Der Hinweis bleibt noch stehen. In einem Feld steht etwas, das sich nicht speichern lässt.")).toBeVisible()
+  await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
+  await expect(field(page, "Plätze")).toHaveValue("zwölf")
+  await field(page, "Plätze").fill("14")
+
+  await field(page, "Untertitel").fill("Mit Blick auf den Hafen")
+  await gone(page).getByRole("button", { name: "Brauche ich nicht mehr" }).click()
+  await expect(gone(page)).toHaveCount(0)
+  await expect(field(page, "Untertitel")).toHaveValue("Mit Blick auf den Hafen")
+  await publish(page)
+  expect(await live(site, "termine/brotbackkurs")).toMatchObject({ title: "Kurs am Hafen", untertitel: "Mit Blick auf den Hafen", raum: "Backstube" })
+  expect(await pending(site)).toEqual([])
+})
+
 test("a list goes on without a sub-field that is gone, in a draft and later", async ({ page, site }) => {
   await logIn(page, site, KURS)
   const before = (await live(site, "termine/brotbackkurs")).ablauf

@@ -1072,6 +1072,16 @@ final readonly class Publish
     }
 
     /**
+     * Whether a problem keeps a set from going live because an update removed what it fills.
+     *
+     * @param array{code: string, message: string, ...} $problem
+     */
+    public static function isGone(array $problem): bool
+    {
+        return in_array($problem['code'], ['unknownField', 'unknownLanguage'], true) || self::isLost($problem['message']);
+    }
+
+    /**
      * Whether what a set holds for a Field that is gone is only what lies on the live Page anyway, or
      * nothing. The rest of its list goes live then. What someone typed there does not: they hear of it first.
      */
@@ -1107,7 +1117,7 @@ final readonly class Publish
             return [];
         }
         foreach ($problems as $problem) {
-            if (in_array($problem['code'], ['unknownField', 'unknownLanguage'], true) || self::isLost($problem['message'])) {
+            if (self::isGone($problem)) {
                 $field = $problem['field'] ?? '';
                 // A Section or an Embed is named by its type, since its path ends in an ID.
                 $name = preg_match('/\A"([^"]+)"/', $problem['message'], $type) === 1 ? $type[1] : substr((string) strrchr("/$field", '/'), 1);

@@ -76,6 +76,53 @@ final class UploadTogetherTest extends TestCase
         self::assertSame([['$media'], [self::HERO_IMAGE]], $this->changed());
     }
 
+    public function testAFileThatLostItsBytesWhileItWaitedIsNamedAndTheOthersGoOnline(): void
+    {
+        $sound = $this->send('Hafen.jpg', self::photo(1200, 800));
+        $broken = $this->send('Laden.jpg', self::photo(800, 1200));
+        self::removeTree("$this->site/media/$broken");
+
+        $answer = $this->api('POST', 'media/publish', new \stdClass());
+
+        self::assertSame([200, 'live', ['Laden']], [$answer['status'], self::body($answer)['result'] ?? null, self::body($answer)['lost'] ?? null], $answer['body']);
+        self::assertSame([['$media']], $this->changed());
+        self::assertContains($sound, $this->listed());
+        self::assertNotContains($broken, $this->listed());
+        self::assertSame([], $this->pendingFiles());
+
+        // The next upload is not held up by it either.
+        $next = $this->send('Markt.jpg', self::photo(900, 600));
+        self::assertSame(['result' => 'live', 'lost' => []], array_intersect_key(self::body($this->api('POST', 'media/publish', new \stdClass())), ['result' => 1, 'lost' => 1]));
+        self::assertContains($next, $this->listed());
+        self::assertSame([], $this->drift());
+    }
+
+    public function testAnUploadOfWhichNothingIsLeftIsNamedAndGone(): void
+    {
+        self::removeTree("$this->site/media/" . $this->send('Hafen.jpg', self::photo(1200, 800)));
+
+        $answer = $this->api('POST', 'media/publish', new \stdClass());
+
+        self::assertSame([200, ['result' => 'nothing', 'lost' => ['Hafen']]], [$answer['status'], self::body($answer)]);
+        self::assertSame([[], []], [$this->pendingFiles(), $this->entries()]);
+    }
+
+    public function testADraftWithAWaitingPhotoGoesOnlineBesideAFileThatLostItsBytes(): void
+    {
+        $photo = $this->send('Hafen.jpg', self::photo(1200, 800));
+        self::removeTree("$this->site/media/" . $this->send('Laden.jpg', self::photo(800, 1200)));
+
+        self::assertSame(200, $this->api('PUT', 'pages/' . self::BACKSTUBE . '/change-set', ['rev' => 0, 'changes' => [['field' => self::HERO_IMAGE, 'after' => $photo]]])['status']);
+        $published = $this->api('POST', 'pages/' . self::BACKSTUBE . '/change-set/publish', ['rev' => 1]);
+
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertStringContainsString("/media/$photo/", $this->get('/backstube/')['body']);
+        // A tab that closes reads no answer, so it drops nothing. Who can name the file to the person does.
+        self::assertSame(['result' => 'nothing', 'lost' => []], self::body($this->api('POST', 'media/publish')));
+        self::assertSame(['Laden'], self::body($this->api('POST', 'media/publish', new \stdClass()))['lost'] ?? null);
+        self::assertSame([], $this->pendingFiles());
+    }
+
     public function testADescriptionWrittenWhileThePhotoWaitsIsSaved(): void
     {
         $photo = $this->send('Hafen.jpg', self::photo(1200, 800));

@@ -33,6 +33,7 @@ final class RemovedFieldTest extends TestCase
     private const array RAUM = ["            Text::make('raum', 'Raum')->translatable(false),\n", ''];
     private const array ZEIT = ["Text::make('zeit', 'Uhrzeit')->help('Leer heißt geschlossen.'),\n", ''];
     private const array ZIEL = ["Link::make('ziel', 'Mehr dazu'),\n", ''];
+    private const array EMBEDS = ["->headingLevels(2, 3)->embeds('hinweis')", '->headingLevels(2, 3)'];
     private const array HERO_TYPE = ["allow('hero', 'oeffnungszeiten', 'text')", "allow('oeffnungszeiten', 'text')"];
 
     protected function setUp(): void
@@ -55,6 +56,25 @@ final class RemovedFieldTest extends TestCase
         $published = $this->api('POST', 'pages/' . self::BACKSTUBE . '/change-set/publish', ['rev' => 1]);
         self::assertSame(200, $published['status'], $published['body']);
         self::assertSame([['tage' => 'Montag bis Freitag', 'zeit' => '7–18 Uhr'], ['tage' => 'So', 'zeit' => null], ['tage' => 'Sa']], array_column($this->valueOf(self::ZEITEN), 'fields'));
+    }
+
+    public function testATextIsEditedAroundAnEmbedItsFieldTakesNoMore(): void
+    {
+        $this->update(self::EMBEDS);
+        $text = $this->valueOf(self::TEXT);
+        $text['content'] = [...(array) $text['content'], ['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Und Kuchen.']]]];
+
+        $saved = $this->save([self::TEXT => $text]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $published = $this->api('POST', 'pages/' . self::BACKSTUBE . '/change-set/publish', ['rev' => 1]);
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertEquals($text, $this->valueOf(self::TEXT));
+
+        // A second one is not on the Page yet, so it is refused at its place.
+        $text['content'][] = ['type' => 'embed', 'attrs' => ['id' => 'em_01JFQZ00000000000000000001', 'type' => 'hinweis', 'fields' => ['text' => 'Neu']]];
+        $refused = $this->save([self::TEXT => $text]);
+        self::assertSame([[self::TEXT . '/em_01JFQZ00000000000000000001', 'unknownField']], array_map(static fn (mixed $problem): array => is_array($problem) ? [$problem['field'], $problem['code']] : [], (array) (self::body($refused)['problems'] ?? [])));
     }
 
     public function testWhatSomeoneTypesInASubFieldThatIsGoneIsRefusedAtItsPlace(): void
@@ -114,6 +134,52 @@ final class RemovedFieldTest extends TestCase
         $file = 'content/.changes/pending/' . $this->pendingFiles()[0];
 
         self::assertSame([['file' => $file, 'status' => 'editing', 'page' => self::KURS, 'field' => 'raum']], $this->schemaDiff(self::RAUM));
+    }
+
+    public function testAnAutosaveOfAnotherFieldKeepsWhatIsHeldOfARemovedField(): void
+    {
+        self::assertSame(200, $this->autosave(0, ['raum' => 'Hafenspeicher', 'title' => 'Kurs am Hafen'])['status']);
+        $this->update(self::RAUM);
+
+        // A browser that can keep nothing itself sends the whole draft along, and another Field.
+        $saved = $this->autosave(1, ['raum' => 'Hafenspeicher', 'title' => 'Kurs am Hafen', 'untertitel' => 'Mit Blick aufs Wasser']);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame(['raum' => 'Hafenspeicher', 'title' => 'Kurs am Hafen', 'untertitel' => 'Mit Blick aufs Wasser'], $this->held());
+        self::assertSame(422, $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 2])['status'], 'It never goes live unseen.');
+        // What was never saved there is refused as before.
+        self::assertSame(422, $this->autosave(2, ['raum' => 'Hafenspeicher', 'preisalt' => 'x'])['status']);
+
+        // Dismissed, it is gone, and the rest goes online.
+        $dismissed = $this->autosave(2, ['title' => 'Kurs am Hafen', 'untertitel' => 'Mit Blick aufs Wasser']);
+        self::assertSame(200, $dismissed['status'], $dismissed['body']);
+        $published = $this->api('POST', 'pages/' . self::KURS . '/change-set/publish', ['rev' => 3]);
+        self::assertSame(200, $published['status'], $published['body']);
+    }
+
+    public function testANewPageKeepsWhatItsDraftHoldsOfARemovedField(): void
+    {
+        $created = self::body($this->api('POST', 'pages', ['template' => 'termin', 'path' => 'termine/osterbacken', 'fields' => ['title' => 'Osterbacken', 'raum' => 'Hafenspeicher']]));
+        $page = self::stringAt($created, 'id');
+        $this->update(self::RAUM);
+
+        $saved = $this->api('PUT', "pages/$page/change-set", ['rev' => 1, 'changes' => [['field' => '$path', 'after' => 'termine/osterbacken'], ['field' => 'title', 'after' => 'Osterbacken'], ['field' => 'raum', 'after' => 'Hafenspeicher'], ['field' => 'untertitel', 'after' => 'Mit Eiern']]]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $held = json_encode($this->held(), JSON_THROW_ON_ERROR);
+        self::assertStringContainsString('Hafenspeicher', $held);
+        self::assertStringContainsString('Mit Eiern', $held);
+        self::assertSame(422, $this->api('POST', "pages/$page/change-set/publish", ['rev' => 2])['status'], 'It never goes live unseen.');
+    }
+
+    /** @return array<string, mixed> what the one pending set holds, Field => value */
+    private function held(): array
+    {
+        self::assertCount(1, $this->pendingFiles());
+        $held = array_column((array) self::decode($this->read('content/.changes/pending/' . $this->pendingFiles()[0]))['changes'], 'after', 'field');
+        ksort($held);
+
+        return array_combine(array_map(strval(...), array_keys($held)), $held);
     }
 
     /** @param array{string, string} ...$updates */

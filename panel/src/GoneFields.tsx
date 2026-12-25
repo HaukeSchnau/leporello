@@ -18,7 +18,7 @@ export function GoneFields(props: { readonly gone: ReadonlyArray<Editor.Gone>; r
         <Entry key={`${entry.key} ${entry.path}`} entry={entry} context={props.context} />
       ))}
       <div className="cf-acts">
-        <button className="btn-sec" type="button" onClick={props.controller.dropGone}>
+        <button className="btn-sec" type="button" onClick={() => void props.controller.dropGone()}>
           Brauche ich nicht mehr
         </button>
       </div>

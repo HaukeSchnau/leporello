@@ -248,7 +248,7 @@ final readonly class PanelApi
             // PUT, because PHP checks a POST body against `post_max_size`, 8 MB by default, before a
             // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
             ['PUT', 'media'] => $write(fn (Account $account): array => $this->upload($request, $account)),
-            ['POST', 'media/publish'] => $write(fn (Account $account): array => $this->publishArriving($account)),
+            ['POST', 'media/publish'] => $write(fn (Account $account): array => $this->publishArriving($account, drops: ($request->body ?? '') !== '')),
             ['POST', 'media/received'] => $write(fn (Account $account): array => $this->receivedFiles($request, $account)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
             ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $media)),
@@ -1298,18 +1298,21 @@ final readonly class PanelApi
     }
 
     /**
-     * Puts the files online that the person sent and that wait for the rest, in one Change set.
+     * Puts the files online that the person sent and that wait for the rest, in one Change set. One whose bytes
+     * are gone can't go along: it is dropped, and `lost` names it by its title.
      *
+     * @param bool $drops whether the caller tells the person, as a panel does that sends `{}` along. Otherwise such a file waits on.
      * @return array{int, string, array<string, string>}
      */
-    private function publishArriving(Account $account): array
+    private function publishArriving(Account $account, bool $drops): array
     {
         // A file the panel broke off may still be resized, and goes along.
         $turn = $this->turn();
         fclose($turn);
-        $set = $this->editingSets()->arriving(self::author($account));
+        [$id, $lost] = $this->editingSets()->partArriving(self::author($account), $drops);
+        $answer = $id === null ? ['result' => 'nothing'] : Publish::of($this->site, $this->site->schema())($id);
 
-        return $set === null ? self::json(200, ['result' => 'nothing']) : self::published(Publish::of($this->site, $this->site->schema())($set->id));
+        return in_array($answer['result'], ['nothing', 'live', 'already'], true) ? self::json(200, $answer + ['lost' => $lost]) : self::published($answer);
     }
 
     /**
@@ -1331,7 +1334,7 @@ final readonly class PanelApi
     {
         foreach ($this->editingSets()->arriving(self::author($account))->changes ?? [] as $change) {
             if (str_contains($text, $change->page)) {
-                $this->publishArriving($account);
+                $this->publishArriving($account, drops: false);
 
                 return;
             }

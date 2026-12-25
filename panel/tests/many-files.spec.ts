@@ -1,4 +1,5 @@
-import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises"
+import { existsSync } from "node:fs"
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Locator, Page } from "@playwright/test"
 import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
@@ -38,7 +39,12 @@ const entries = async (site: Site): Promise<ReadonlyArray<{ readonly changes: Re
   const names = await readdir(log, { recursive: true }).catch(() => [])
   return Promise.all(names.filter((name) => name.endsWith(".json")).toSorted().map(async (name) => JSON.parse(await readFile(join(log, name), "utf8"))))
 }
-const titles = async (site: Site) => Promise.all((await uploaded(site)).map(async (id) => JSON.parse(await site.read(`media/${id}/media.json`)).fields.title as string))
+const titles = async (site: Site) => {
+  const ids = await uploaded(site)
+  // The log names a file a moment before its record is there.
+  await expect.poll(() => ids.every((id) => existsSync(join(site.root, "media", id, "media.json")))).toBe(true)
+  return Promise.all(ids.map(async (id) => JSON.parse(await site.read(`media/${id}/media.json`)).fields.title as string))
+}
 
 const shot = async (page: Page, name: string, width: number, of: Page | Locator = page) => {
   const shots = process.env.LEPORELLO_SHOTS
@@ -242,6 +248,25 @@ for (const width of [1440, 390]) {
       await expect(files(next)).toHaveCount(6)
       await expect.poll(async () => (await entries(site)).length).toBe(before + 2)
       expect(await titles(site)).toEqual(["Eins", "Zwei", "Drei", "Vier"])
+    })
+
+    test("a file that lost its bytes while it waited is named, and the others go online", async ({ page, site }) => {
+      await logIn(page, site)
+      await open(page, "Mediathek")
+      await expect(files(page)).toHaveCount(2)
+      const publish = "**/panel/api/media/publish"
+      await page.route(publish, (route) => route.abort("connectionreset"))
+      await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+      await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
+      // As a restore leaves it, which brings back only the bytes of files with a record.
+      const broken = (await uploaded(site))[0] ?? ""
+      await rm(join(site.root, "media", broken), { recursive: true })
+      await page.unroute(publish)
+
+      await expect(page.getByText("„Eins“ ist auf dem Server nicht mehr vollständig und konnte nicht online gehen. Lade die Datei bitte noch einmal hoch.")).toBeVisible()
+      await expect(files(page)).toHaveCount(3)
+      expect(await titles(site)).toEqual(["Zwei"])
+      await shot(page, "datei-weg", width)
     })
 
     test("an empty entry that was added and removed again keeps nothing after it from going online", async ({ page, site }) => {

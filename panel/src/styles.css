@@ -1209,6 +1209,11 @@ p.hint {
   content: "✓ ";
 }
 
+.rt-read > p:last-child {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .gone-v {
   overflow-wrap: anywhere;
   margin-block: 4px 8px;

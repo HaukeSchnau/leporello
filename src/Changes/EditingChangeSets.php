@@ -358,15 +358,64 @@ final readonly class EditingChangeSets
         return null;
     }
 
+    /**
+     * Parts the files $author sent from those that can't go online, whose bytes are gone: a restore or a copy of
+     * `pending/` brings a set back without them. One of them must not hold up the others.
+     *
+     * @param bool $drops whether they are dropped, for a caller who names them to the person. Otherwise they wait on in a set of their own.
+     * @return array{?string, list<string>} the ID of the set that can go online, and the titles of those dropped
+     */
+    public function partArriving(string $author, bool $drops): array
+    {
+        return $this->publish->hold(function () use ($author, $drops): array {
+            $set = $this->arriving($author);
+            if ($set === null) {
+                return [null, []];
+            }
+            $isBroken = fn (FieldChange $change): bool => $this->publish->media()->problems([$change]) !== [];
+            $broken = array_values(array_filter($set->changes, $isBroken));
+            $sound = array_values(array_filter($set->changes, static fn (FieldChange $change): bool => !in_array($change, $broken, true)));
+            if ($broken === [] || ($sound === [] && !$drops)) {
+                return [$broken === [] ? $set->id : null, []];
+            }
+            if (!$drops) {
+                $this->writeEditing($author, $broken);
+            }
+            if ($sound === []) {
+                $this->delete($set);
+            } else {
+                $this->files->replace("$this->changes/pending/$set->id.json", $set->edited($sound, TestHooks::now())->toJson());
+            }
+
+            return [$sound === [] ? null : $set->id, $drops ? array_map(self::fileTitle(...), $broken) : []];
+        });
+    }
+
+    private static function fileTitle(FieldChange $change): string
+    {
+        $title = $change->after instanceof \stdClass && ($change->after->fields ?? null) instanceof \stdClass ? $change->after->fields->title ?? null : null;
+
+        return is_string($title) ? $title : 'Datei ohne Titel';
+    }
+
+    /** @param list<FieldChange> $changes */
+    private function writeEditing(string $author, array $changes): void
+    {
+        $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log()->head(), $changes);
+        $this->files->replace("$this->changes/pending/$set->id.json", $set->toJson());
+    }
+
     /** Adds a stored file to the set that gathers $author's. */
     public function arrive(string $author, MediaFile $file): void
     {
         $this->publish->hold(function () use ($author, $file): void {
             $set = $this->arriving($author);
             $changes = [...$set->changes ?? [], new FieldChange($file->id, '$media', null, null, $file->decoded())];
-            $next = $set?->edited($changes, TestHooks::now())
-                ?? ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log()->head(), $changes);
-            $this->files->replace("$this->changes/pending/$next->id.json", $next->toJson());
+            if ($set === null) {
+                $this->writeEditing($author, $changes);
+            } else {
+                $this->files->replace("$this->changes/pending/$set->id.json", $set->edited($changes, TestHooks::now())->toJson());
+            }
         });
     }
 
@@ -422,6 +471,15 @@ final readonly class EditingChangeSets
         $at = self::time($set->rejectedAt());
 
         return $set->status === 'rejected' && $at !== null && $now - $at >= self::RECORD_DAYS * 86400;
+    }
+
+    /**
+     * @param array{page?: string, field?: string, lang?: string, ...} $problem
+     * @return list<?string>
+     */
+    private static function placeOf(array $problem): array
+    {
+        return [$problem['page'] ?? null, $problem['field'] ?? null, $problem['lang'] ?? null];
     }
 
     /** Whole days from $time until now, for a draft's age. */
@@ -536,8 +594,14 @@ final readonly class EditingChangeSets
         }
         if ($problems === []) {
             $own = array_column($changes, 'page');
+            // What someone typed in a Field an update removed since never goes live. The set keeps it all the same,
+            // for a browser that can keep nothing itself, until the person has read it, and the rest is saved.
+            $leftovers = null;
             foreach ($this->publish->problemsOf([...$changes, ...$this->arriving($author)->changes ?? []]) as $problem) {
                 if (!in_array($problem['page'], $own, true)) {
+                    continue;
+                }
+                if (Publish::isGone($problem) && in_array(self::placeOf($problem), $leftovers ??= array_map(self::placeOf(...), $held === [] ? [] : $this->publish->lost($held)), true)) {
                     continue;
                 }
                 // A new Page fills up over many autosaves. Publish still refuses it while a required Field is empty.
@@ -766,6 +830,11 @@ final readonly class EditingChangeSets
             }
             try {
                 $parsed = FieldPath::parse($field);
+                if (!property_exists($fields, $parsed->field) && $after !== null && array_key_exists($parsed->field, $new->fields())) {
+                    // What the draft holds of a Field an update removed stays until the person has read it.
+                    $fields->{$parsed->field} = $after;
+                    continue;
+                }
                 if (!property_exists($fields, $parsed->field)) {
                     throw new ContentError("$parsed->field is not a Field of the Template $template->name");
                 }

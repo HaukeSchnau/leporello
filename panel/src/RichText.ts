@@ -38,6 +38,32 @@ export interface Doc extends Schema.Schema.Type<typeof Doc> {}
 const isDoc = Schema.is(Doc)
 const decodeDoc = Schema.decodeUnknownSync(Doc)
 
+/** What an editor can hold: the nodes, marks and heading levels it knows, and whether it knows Embeds. */
+export interface Holds {
+  readonly nodes: ReadonlyArray<string>
+  readonly marks: ReadonlyArray<string>
+  readonly levels: ReadonlyArray<number>
+  readonly embeds: boolean
+}
+
+const and = <A,>(known: ReadonlyArray<A>, more: A): ReadonlyArray<A> => (known.includes(more) ? known : [...known, more])
+/** Only what a Field names. An editor holds text, list items and line breaks anyway. */
+const andOf = (all: ReadonlyArray<string>, known: ReadonlyArray<string>, more: string) => (all.includes(more) ? and(known, more) : known)
+
+const holding = (holds: Holds, node: Node): Holds => {
+  const level = node.attrs?.["level"]
+  const own: Holds = {
+    nodes: andOf(NODES, holds.nodes, node.type),
+    marks: (node.marks ?? []).reduce((marks, mark) => andOf(MARKS, marks, mark.type), holds.marks),
+    levels: node.type === "heading" && typeof level === "number" ? and(holds.levels, level) : holds.levels,
+    embeds: holds.embeds || node.type === "embed",
+  }
+  return (node.content ?? []).reduce(holding, own)
+}
+
+/** `holds` with what `value` has besides: an update may have taken a heading or an Embed off the Field while the text still has one. */
+export const holdingAlso = (holds: Holds, value: unknown): Holds => (isDoc(value) ? value.content.reduce(holding, holds) : holds)
+
 const characters = (node: Node): number => (node.text === undefined ? (node.content ?? []).reduce((sum, child) => sum + characters(child), 0) : [...node.text].length)
 
 /** The number of characters of a rich text value's text, in code points like the server's mb_strlen. */

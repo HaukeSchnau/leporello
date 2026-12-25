@@ -205,6 +205,15 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     drop((upload) => upload.place !== LIBRARY && !open.has(upload.place) && upload.state.kind === "done" && upload.state.note === null)
   }
 
+  /** Names the files that could not go online because the server has no more than their record. */
+  const tellLost = (titles: ReadonlyArray<string>) => {
+    if (titles.length === 0) return
+    const names = titles.map((title) => `„${title}“`).join(", ")
+    const sentence = `${names} ${titles.length === 1 ? "ist" : "sind"} auf dem Server nicht mehr vollständig und konnte${titles.length === 1 ? "" : "n"} nicht online gehen. Lade ${titles.length === 1 ? "die Datei" : "die Dateien"} bitte noch einmal hoch.`
+    registry.update(leftAtom, (left) => [...left, sentence])
+    Library.refresh(registry)
+  }
+
   /** Puts every stored file online that waits, as one Change set, and tries again while the server can't be reached. */
   const publishWaiting = async (): Promise<void> => {
     clearTimeout(retry)
@@ -213,6 +222,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     const result = await Effect.runPromise(Effect.result(Api.publishFiles({ csrf })))
     if (isOver) return
     if (Result.isSuccess(result)) {
+      tellLost(result.success)
       if (upTo !== stored) return
       registry.set(waitingAtom, false)
       mayWait = false
@@ -441,7 +451,9 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       isOver = false
       registry.set(leftAtom, [])
       void tell()
-      void Effect.runPromise(Effect.result(Api.publishFiles({ csrf })))
+      void Effect.runPromise(Effect.result(Api.publishFiles({ csrf }))).then((result) => {
+        if (!isOver && Result.isSuccess(result)) tellLost(result.success)
+      })
     },
     /** The person has read what the last session left undone. */
     read: () => {

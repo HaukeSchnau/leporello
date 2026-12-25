@@ -441,9 +441,8 @@ const richTextValue = (field: RichTextField, embeds: Embeds, kit: Kit) =>
     Schema.makeFilter((doc: RichText.Doc) => {
       for (const node of FieldPath.embeds(doc)) {
         const embed = (field.embeds ?? []).includes(node.attrs.type) ? embeds[node.attrs.type] : undefined
-        // Nor does an Embed an update removed.
-        if (embeds[node.attrs.type] === undefined) continue
-        if (embed === undefined) return `Ein ${node.attrs.type}-Element ist hier nicht erlaubt.`
+        // Nor does an Embed an update removed, or that the Field takes no more. The server refuses one that is new here.
+        if (embed === undefined) continue
         const found = firstOf(embed.fields, embeds, kit)(node.attrs.fields)
         if (found !== undefined) return `${embed.label}, ${found.field.label}: ${found.message}`
       }

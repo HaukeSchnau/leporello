@@ -78,6 +78,8 @@ export interface Editing {
   readonly offered: ReadonlyArray<Copy>
   /** Unsaved edits the browser keeps for Fields the Schema no longer has: the person copies what they need. */
   readonly gone: ReadonlyArray<Gone>
+  /** Whether `gone` still lies in the server's draft, since the browser could not keep it. The draft goes online once the person has dismissed it. */
+  readonly holdsGone: boolean
 }
 
 /** Edits the server does not hold, as the browser keeps them. `key` is where, and the set is the one they were made on. */
@@ -558,6 +560,8 @@ const isValues = Schema.is(Values)
 const UNSAVED = "Deine letzten Änderungen ließen sich gerade nicht speichern. Versuch es gleich noch einmal."
 const HAS_PROBLEMS = "In einem Feld steht etwas, das sich nicht speichern lässt. Der Hinweis steht beim Feld."
 
+const HOLDS_GONE = "Hier steht noch etwas aus einem Feld, das es nicht mehr gibt. Kopier es dir, wenn du es noch brauchst, und schließ den Hinweis."
+
 /** Every few seconds while a draft is open, the panel asks whether the live Site moved under it. */
 const RECHECK_MS = 30_000
 
@@ -711,9 +715,22 @@ export const make = (options: {
     return { copy: rest, gone }
   }
 
+  /** The sets whose leftovers the person has dismissed, while the browser could not keep them. */
+  const dismissed = new Set<string>()
+
   /** Drops what was typed in Fields that are gone. */
-  const dropGone = () => {
-    const page = current()?.page
+  const dropGone = async () => {
+    const shown = current()
+    if (shown?.holdsGone === true && shown.draft.changeSet !== null) {
+      // What was typed beside it is on the server before the draft is read again without it: the browser keeps no copy.
+      const here = look()
+      const why = await saveAll()
+      if (!here()) return
+      if (why !== null) return registry.set(noticeAtom, `Der Hinweis bleibt noch stehen. ${why}`)
+      dismissed.add(shown.draft.changeSet)
+      return open(shown.page)
+    }
+    const page = shown?.page
     if (page !== undefined) for (const key of keysOf(page)) if (key.endsWith(GONE)) dropCopy(key)
     registry.update(openAtom, (now) => {
       const open = editing(now)
@@ -771,7 +788,7 @@ export const make = (options: {
    * another state of it, because another tab saved since, are offered instead: they would overwrite that. Once
    * offered, they stay so: a Page without a draft is at the same state again after each Publish.
    */
-  const opened = (loaded: Omit<Editing, "draft" | "offered" | "gone">, record: Parameters<typeof Draft.make>[0], notice: string | null) => {
+  const opened = (loaded: Omit<Editing, "draft" | "offered" | "gone" | "holdsGone">, record: Parameters<typeof Draft.make>[0], notice: string | null) => {
     const { changeSet } = record
     const whole = Draft.make(record)
     // A new Page has nothing online.
@@ -786,11 +803,12 @@ export const make = (options: {
       changes.length < inSet.length ||
       changes.some((change, index) => !Draft.equal(change.after, inSet[index]?.value)) ||
       (loaded.created && Object.keys(loaded.content).some((name) => !loaded.fields.some((field) => field.name === name)))
-    const live = behind && changeSet !== null ? Draft.make({ ...record, changeSet: { ...changeSet, changes }, behind }) : whole
     const setKey = `${backups}${loaded.page}.${changeSet?.id}${GONE}`
-    const fromSet = lost.map(({ path, name, value }) => ({ key: setKey, path, label: name, value }))
-    // Only what is safe in the browser is taken out of the server's set unasked.
+    const isRead = changeSet !== null && dismissed.has(changeSet.id)
+    const fromSet = isRead ? [] : lost.map(({ path, name, value }) => ({ key: setKey, path, label: name, value }))
+    // Only what is safe in the browser is taken out of the server's set. Otherwise it stays there, and in the draft, until the person has read it.
     const isSafe = fromSet.length === 0 || keepGone(setKey, fromSet)
+    const live = behind && isSafe && changeSet !== null ? Draft.make({ ...record, changeSet: { ...changeSet, changes }, behind }) : whole
     const sorted = keysOf(loaded.page)
       .filter((key) => !key.endsWith(GONE))
       .flatMap(readCopy)
@@ -803,7 +821,7 @@ export const make = (options: {
     const offered = copies.filter((copy) => copy !== own && Draft.differences(draft, Draft.restored(draft, copy)).length > 0)
     // What came back is kept under a new key before the old ones go.
     ownKeys.delete(loaded.page)
-    registry.set(openAtom, { ...loaded, draft, offered, gone: gone.filter((entry, at) => gone.findIndex((other) => other.path === entry.path && Draft.equal(other.value, entry.value)) === at) })
+    registry.set(openAtom, { ...loaded, draft, offered, gone: gone.filter((entry, at) => gone.findIndex((other) => other.path === entry.path && Draft.equal(other.value, entry.value)) === at), holdsGone: !isSafe })
     registry.update(leftAtom, (left) => left.filter(({ page }) => page !== loaded.page))
     for (const copy of copies) {
       if (!offered.includes(copy)) dropCopy(copy.key)
@@ -1198,6 +1216,7 @@ export const make = (options: {
     const first = await saved()
     if (!here()) return undefined
     if (first !== undefined) return first
+    if (current()?.holdsGone === true) return { kind: "unsaved", why: HOLDS_GONE }
     // The live Site may have moved under the draft since the last look: then the editor decides first.
     if ((await recheck()).length > 0) return here() ? { kind: "moved" } : undefined
     // What the person typed during that look goes along.
