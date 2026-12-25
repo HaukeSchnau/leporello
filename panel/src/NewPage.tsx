@@ -9,6 +9,7 @@ import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
 import { Typed } from "./Typed.ts"
+import { Worded } from "./Worded.tsx"
 
 /** Where a problem shows: at the Template, the title, the address, or above the buttons. */
 type Place = "template" | "title" | "path" | "form"
@@ -41,7 +42,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
 
   const problemAt = (place: Place) => {
     const found = problems.filter((problem) => placeOf(problem) === place)
-    return found.length === 0 ? undefined : found.map(Api.problemText).join(" ")
+    return found.length === 0 ? undefined : found.map((problem) => Api.problemText(problem)).join(" ")
   }
 
   const submit = async (event: FormEvent) => {
@@ -107,7 +108,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
         </Choice>
         {problemAt("form") !== undefined && (
           <p className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {problemAt("form")}
+            <span className="problem-mk" aria-hidden="true">!</span> <Worded text={problemAt("form") ?? ""} />
           </p>
         )}
         <div className="form-acts">
@@ -133,7 +134,7 @@ function Choice(props: { readonly id: string; readonly label: string; readonly p
       <div className="fld-about" id={`${props.id}-about`}>
         {props.problem !== undefined && (
           <span className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {props.problem}
+            <span className="problem-mk" aria-hidden="true">!</span> <Worded text={props.problem} />
           </span>
         )}
       </div>

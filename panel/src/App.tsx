@@ -43,6 +43,7 @@ import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
 import type { Context } from "./Wert.tsx"
 import { Welcome } from "./Welcome.tsx"
+import { Worded } from "./Worded.tsx"
 
 export function App() {
   const route = Route.useRoute()
@@ -527,7 +528,7 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const gone = useAtomValue(Editor.goneAtom)
   return notice === null ? null : (
     <p className="notice notice-now" role="status">
-      {notice}
+      <Worded text={notice} />
       {gone !== null && (
         <>
           {" "}

@@ -160,7 +160,7 @@ for (const [name, instead] of [
     await page.keyboard.type(" vom Hafen")
     if (name === "headings") {
       // The Field says so once the text around it changes, and the toolbar offers the way out.
-      await expect(formular(page).getByText("heading is not allowed here")).toBeVisible()
+      await expect(formular(page).getByText("In diesem Text sind keine Überschriften erlaubt. Setz den Cursor hinein und wähl oben „Absatz“.")).toBeVisible()
       await formular(page).getByRole("combobox", { name: "Textart" }).selectOption("Absatz")
       await expect(formular(page).getByRole("combobox", { name: "Textart" })).toHaveCount(0)
     }

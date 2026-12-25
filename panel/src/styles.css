@@ -1036,6 +1036,13 @@ p.hint {
   margin: 0;
 }
 
+.problem-why {
+  display: block;
+  color: var(--c-mute);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .problem-mk {
   display: inline-grid;
   place-items: center;

@@ -179,6 +179,24 @@ for (const width of [1440, 390]) {
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Montag · 8–18 Uhr")), paragraph(text("Dienstag"))] })
     })
 
+    test("an Embed without its picture says in German that one is missing, also while the library is open", async ({ page, site }) => {
+      const formular = await open(page, site, "Neu in der Backstube")
+      await formular.getByRole("textbox", { name: "Text" }).click()
+      await page.keyboard.press("ControlOrMeta+End")
+      await formular.getByRole("button", { name: "Einfügen" }).click()
+      await formular.getByRole("menuitem", { name: "Bild" }).click()
+      const dialog = page.getByRole("dialog", { name: "Bild" })
+      await dialog.getByLabel("Alternativtext (Pflichtfeld)").fill("Ein frischer Laib")
+      const bild = dialog.getByRole("group", { name: "Bild (Pflichtfeld)" })
+      await bild.getByRole("button", { name: "Aus der Mediathek" }).click()
+      await expect(bild).toContainText("Bitte füll dieses Feld aus.")
+      await expect(page.getByText("is required")).toHaveCount(0)
+      if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/bild-fehlt-${width}.png` })
+
+      await bild.getByRole("radiogroup", { name: "Mediathek" }).getByRole("radio", { name: "Ein Laib Brot" }).click()
+      await expect(bild).not.toContainText("Bitte füll dieses Feld aus.")
+    })
+
     test("an image Embed picks its image from the library, and the published page shows it", async ({ page, site }) => {
       const formular = await open(page, site, "Neu in der Backstube")
       const editor = formular.getByRole("textbox", { name: "Text" })

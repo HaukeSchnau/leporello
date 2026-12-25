@@ -164,6 +164,33 @@ for (const width of [1440, 390]) {
       expect(await changes(page)).toEqual([{ field: "ablauf", before: expect.any(Array), after: [expect.objectContaining({ id: ABLAUF[1] }), expect.objectContaining({ id: ABLAUF[0] })] }])
     })
 
+    test("a reason nobody causes by editing says whom to tell, with the server's own words small below", async ({ page, site }) => {
+      const formular = await openKurs(page, site)
+      const reason = "content[0]: must be a node with a type"
+      await page.route("**/panel/api/pages/*/change-set", (route) =>
+        route.request().method() !== "PUT" ? route.fallback() : route.fulfill({ status: 422, json: { error: "x", code: "invalid", problems: [{ field: "raum", code: "invalidValue", message: reason }, { field: "bild", code: "invalidValue", message: "is required" }] } }),
+      )
+      const raum = formular.getByLabel("Raum", { exact: true })
+      await raum.fill("Keller")
+      await raum.blur()
+      await expect(raum).toHaveAccessibleDescription(`Das lässt sich so nicht speichern. Sag bitte Bescheid, wer eure Website betreut. Grund: ${reason}`)
+      await expect(formular.locator(".problem-why")).toHaveText(`Grund: ${reason}`)
+      if (process.env.LEPORELLO_SHOTS !== undefined)
+        for (const colorScheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme })
+          await formular.locator(".problem-why").evaluate((element) => element.scrollIntoView({ block: "center" }))
+          await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/grund-${width}-${colorScheme}.png` })
+        }
+
+      // What no Field shows is told in the notice, by the Field's name.
+      await page.route("**/change-set/publish", (route) => route.fulfill({ status: 422, json: { error: "x", code: "invalid", problems: [{ field: "raum", code: "invalidValue", message: "is required" }] } }))
+      await page.unroute("**/panel/api/pages/*/change-set")
+      await raum.fill("Speicher")
+      await saved(page)
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(page.getByText("Veröffentlichen ging nicht: „Raum“: Bitte füll dieses Feld aus.")).toBeVisible()
+    })
+
     test("a server-side validation problem shows at its Field", async ({ page, site }) => {
       const formular = await openKurs(page, site)
       const email = formular.getByLabel("E-Mail", { exact: true })
@@ -171,7 +198,7 @@ for (const width of [1440, 390]) {
       // The panel only checks an address's shape; the server's check also wants a domain with a dot.
       await email.fill("anna@backstube")
       await email.blur()
-      await expect(email).toHaveAccessibleDescription(/Der Server nimmt das nicht an: must be an email address/)
+      await expect(email).toHaveAccessibleDescription(/Bitte gib eine E-Mail-Adresse wie name@beispiel\.de an\./)
       await formular.getByLabel("Raum", { exact: true }).fill("Keller")
       await formular.getByLabel("Raum", { exact: true }).blur()
       await expect(status(page)).toContainText("Noch nicht alles gespeichert")

@@ -321,7 +321,7 @@ export const fieldOf = (open: Editing, path: string): Dump.Field | undefined => 
 const refusedPart = (field: Dump.CustomField, refusal: Refusal | undefined): ValueShape.Problem | undefined => {
   if (refusal === undefined) return undefined
   const part = ValueShape.locate(field.shape, refusal.problem.message)
-  return part === undefined ? undefined : { path: part.path, message: Api.problemText({ ...refusal.problem, message: part.message }) }
+  return part === undefined ? undefined : { path: part.path, message: Api.problemText({ ...refusal.problem, message: part.message }, true) }
 }
 
 /** What is wrong at a Field path. A list's or a rich text's own problem leaves out those of its items and Embeds, which show at their Fields. */
@@ -517,8 +517,16 @@ export const goneAtom = Atom.make<{ readonly page: string; readonly id: string }
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect))
 
-/** Problems the Formular can't show at a Field, such as one in a Translation, as one sentence. */
-const listed = (problems: ReadonlyArray<Api.Problem>) => problems.map((problem) => `${problem.field}: ${Api.problemText(problem)}`).join("; ")
+const wordsFor = (open: Editing | undefined, problem: Api.Problem) => Api.problemText(problem, open !== undefined && fieldOf(open, problem.field)?.type === "custom")
+
+/** Problems the Formular can't show at a Field, such as one in a Translation, each once and with its Field's name. */
+const listed = (open: Editing | undefined, problems: ReadonlyArray<Api.Problem>) => {
+  const said = problems.map((problem) => {
+    const label = open === undefined || problem.page !== undefined ? undefined : fieldOf(open, problem.field)?.label
+    return `${label === undefined ? "" : `„${label}“: `}${wordsFor(open, problem)}`
+  })
+  return [...new Set(said)].join(" ")
+}
 
 /**
  * The server's problems at the keys the draft holds, each with the value the autosave sent there. A
@@ -534,14 +542,14 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
         if (sent === undefined) return []
         const at = FieldPath.inside(Draft.keyOf(sent), sent.field, problem.field)
         const value = FieldPath.read(translatedValue(sent.after), FieldPath.translation(at)?.inner ?? FieldPath.VALUE)
-        return [[at, { value, message: Api.problemText(problem), problem }]]
+        return [[at, { value, message: wordsFor(open, problem), problem }]]
       }
       const path = problem.lang === undefined && problem.page === undefined ? problem.field : key
       const sent = request.changes.find((change) => Draft.keyOf(change) === key)
       // A stack goes out path by path, so the value sent at a path inside it is the draft's there.
       const stack = key in open.draft.stacks
       if ((sent === undefined && !stack) || key === "$page" || !(key in open.draft.before)) return []
-      return [[path, { value: FieldPath.read(stack ? open.draft.values[key] : sent?.after, path), message: Api.problemText(problem), problem }]]
+      return [[path, { value: FieldPath.read(stack ? open.draft.values[key] : sent?.after, path), message: wordsFor(open, problem), problem }]]
     }),
   )
 
@@ -1102,9 +1110,9 @@ export const make = (options: {
           return again ? null : HAS_PROBLEMS
         }
         if (again) return null
-        registry.set(noticeAtom, `Speichern ging nicht: ${listed(result.failure.problems)}`)
+        registry.set(noticeAtom, `Speichern ging nicht: ${listed(current(), result.failure.problems)}`)
         say("failed")
-        return `Speichern ging nicht: ${listed(result.failure.problems)}.`
+        return `Speichern ging nicht: ${listed(current(), result.failure.problems)}`
       }
       case "Api.Conflicted":
       case "Api.Refused":
@@ -1296,7 +1304,7 @@ export const make = (options: {
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
-        return registry.set(noticeAtom, `Veröffentlichen ging nicht: ${listed(result.failure.problems)}`)
+        return registry.set(noticeAtom, `Veröffentlichen ging nicht: ${listed(current(), result.failure.problems)}`)
       case "Api.Offline":
         return registry.set(noticeAtom, "Veröffentlichen hat nicht geklappt. Versuch es gleich noch einmal.")
     }
@@ -1348,7 +1356,7 @@ export const make = (options: {
       case "Api.Refused":
         return result.failure.message
       case "Api.Invalid":
-        return `Einplanen ging nicht: ${listed(result.failure.problems)}`
+        return `Einplanen ging nicht: ${listed(current(), result.failure.problems)}`
       case "Api.Offline":
         return "Einplanen hat nicht geklappt. Versuch es gleich noch einmal."
     }
@@ -1432,7 +1440,7 @@ export const make = (options: {
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
-        return registry.set(noticeAtom, `Rückgängig ging nicht: ${listed(result.failure.problems)}`)
+        return registry.set(noticeAtom, `Rückgängig ging nicht: ${listed(current(), result.failure.problems)}`)
       case "Api.Stale":
       case "Api.Offline":
         return registry.set(noticeAtom, "Rückgängig hat nicht geklappt. Versuch es gleich noch einmal.")
