@@ -18,7 +18,7 @@ trait SearchPages
     private function writePage(string $tree, string $template, string $status, array $fields, array $translations = []): string
     {
         $id = sprintf('pg_01JFQ9SEARCH%014d', ++self::$pages);
-        $page = ['format' => 1, 'id' => $id, 'template' => $template, 'status' => $status, 'fields' => $fields];
+        $page = ['format' => 2, 'id' => $id, 'template' => $template, 'status' => $status, 'fields' => $fields];
         foreach ($translations as $lang => $values) {
             foreach ($values as $path => $value) {
                 $page['translations'][$lang][$path] = ['value' => $value, 'source' => '0000000000000000'];

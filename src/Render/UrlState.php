@@ -7,6 +7,7 @@ namespace Leporello\Render;
 use Leporello\Changes\FieldChange;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Content\Unreadable;
 use Leporello\ContentError;
 use Leporello\Schema\Site;
 
@@ -47,9 +48,12 @@ final readonly class UrlState
     /**
      * Every Page in `content/` that a URL may reach, by path in path order. A page.json that does not
      * parse is left out: `check` reports it, and one broken file must not take every other Page down with it.
+     * A read that fails is different. The Page is there, so leaving it out would answer 404 for it, and
+     * other Pages would be cached without it in their menu.
      *
      * @param list<string> $translationLanguages
      * @return array<int|string, Page>
+     * @throws Unreadable when the host fails to read a page.json or to look into a folder
      */
     public static function pagesIn(string $content, array $translationLanguages): array
     {
@@ -59,8 +63,16 @@ final readonly class UrlState
             if ($tree === '' || UrlTree::unreachable($tree, $translationLanguages) !== null) {
                 continue;
             }
+            $json = @file_get_contents($file);
+            if ($json === false) {
+                if (Unreadable::isThere($file)) {
+                    throw new Unreadable($file);
+                }
+                // Moved or deleted since the folder was listed.
+                continue;
+            }
             try {
-                $pages[$tree] = Page::fromJson((string) file_get_contents($file), "content/$tree/page.json");
+                $pages[$tree] = Page::fromJson($json, "content/$tree/page.json");
             } catch (ContentError) {
                 continue;
             }

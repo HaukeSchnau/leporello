@@ -42,7 +42,7 @@ final class MediaTest extends TestCase
         $stem = substr($name, 0, 16);
         self::assertSame(["$stem-12.jpg", "$stem-12.webp", $name, 'media.json'], $this->files("media/$id"));
         $record = [
-            'format' => 1,
+            'format' => 2,
             'id' => $id,
             'file' => ['name' => $name, 'type' => 'image/jpeg', 'size' => strlen($bytes), 'width' => 12, 'height' => 8],
             'fields' => ['title' => 'foto', 'alt' => null, 'caption' => null, 'credit' => null],
@@ -587,7 +587,7 @@ final class MediaTest extends TestCase
     {
         @mkdir($this->site . '/content/.changes/pending');
         file_put_contents($this->site . "/content/.changes/pending/$id.json", json_encode(
-            ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', ...$extra, 'changes' => $changes],
+            ['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', ...$extra, 'changes' => $changes],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         ) . "\n");
     }

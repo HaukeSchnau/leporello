@@ -86,7 +86,7 @@ final class GrownSchemaTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/" . self::EDIT . '.json', json_encode([
             'id' => self::EDIT,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => [['page' => $page, 'field' => $field, 'lang' => 'de', 'before' => $value[0], 'after' => $value[1]]],
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");

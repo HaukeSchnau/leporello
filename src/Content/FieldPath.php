@@ -15,6 +15,8 @@ use Leporello\ContentError;
  *     inhalt/se_…/$variant       a Section's Variant, and `$tone` its Tone
  *     inhalt/se_…/titel          a Field inside a Section
  *
+ * A Page's place among its siblings, `$sort`, reads and writes like a top-level Field (Page::field()).
+ *
  * Reading and writing work on the stored value of the top-level Field, so adding or moving a Section
  * never touches what other paths address.
  */
@@ -34,6 +36,9 @@ final readonly class FieldPath
 
     public static function parse(string $path): self
     {
+        if ($path === Page::SORT) {
+            return new self($path, $path, null, null);
+        }
         $segments = explode('/', $path);
         [$field, $second, $third] = [$segments[0], $segments[1] ?? null, $segments[2] ?? null];
         $name = '/\A[^\/$][^\/]*\z/';

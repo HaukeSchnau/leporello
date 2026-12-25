@@ -50,7 +50,7 @@ final class PanelPagesTest extends TestCase
         ], $set['changes'], 'The panel sees a new Page as its Fields set from nothing.');
 
         $onDisk = self::decode($this->read(self::string($this->pendingFile())));
-        $page = ['format' => 1, 'id' => $id, 'template' => 'termin', 'status' => 'listed', 'fields' => [
+        $page = ['format' => 2, 'id' => $id, 'template' => 'termin', 'status' => 'listed', 'fields' => [
             'title' => 'Osterbacken', 'untertitel' => null, 'raum' => null, 'teaser' => null, 'bild' => null, 'anmeldung' => null,
             'start' => null, 'ende' => null, 'einlass' => null, 'preis' => null, 'plaetze' => null, 'kategorie' => null,
             'ausgebucht' => null, 'telefon' => null, 'email' => null,
@@ -240,7 +240,7 @@ final class PanelPagesTest extends TestCase
         $entry = self::decode((string) file_get_contents("$this->site/content/.changes/log/0000/00000001.json"));
         $revert = 'cs_01JFQ8M3XK7T9V2B5N4R6WREV0';
         file_put_contents("$this->site/content/.changes/pending/$revert.json", (string) json_encode([
-            'id' => $revert, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'reverts' => $entry['id'],
+            'id' => $revert, 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', 'reverts' => $entry['id'],
             'changes' => array_map(static fn (mixed $change): array => ['page' => self::list($change)['page'], 'field' => self::list($change)['field'], 'before' => self::list($change)['after'], 'after' => self::list($change)['before']], self::list($entry['changes'])),
         ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout] = $this->leporello(['publish', $revert]);

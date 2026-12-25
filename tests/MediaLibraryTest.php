@@ -335,7 +335,7 @@ final class MediaLibraryTest extends TestCase
     /** @param list<array<string, mixed>> $changes */
     private function publishFromCli(string $id, array $changes): void
     {
-        file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode(['id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:ben', 'changes' => $changes], JSON_UNESCAPED_UNICODE));
+        file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode(['id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:ben', 'changes' => $changes], JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);
         self::assertSame(0, $exitCode, $stdout);
     }

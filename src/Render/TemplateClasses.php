@@ -23,7 +23,7 @@ final class TemplateClasses
     private const array TYPES = [
         'text' => '\\' . Text::class,
         'richtext' => '\\' . RichText::class,
-        'link' => '\\' . Url::class,
+        'link' => '\\' . Link::class,
         'image' => '\\' . Image::class,
         'tel' => '\\' . Text::class,
         'email' => '\\' . Text::class,

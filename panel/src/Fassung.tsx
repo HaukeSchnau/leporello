@@ -65,6 +65,7 @@ export function Fassung(props: { readonly editing: Editor.Editing; readonly at: 
     return <Felder fields={editing.fields} values={changed(Object.fromEntries(Object.entries(value.fields)), seen)} context={context} />
   }
   if (at.field === "$path") return `/${String(value)}`
+  if (at.field === "$sort") return value === null ? "Kein fester Platz" : `Stelle ${String(value)}`
   if (at.field === "$file" && isVersion(value)) {
     const stored = editing.media?.versions.find((entry) => entry.version.name === value.name)
     return (

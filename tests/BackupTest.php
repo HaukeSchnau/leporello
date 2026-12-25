@@ -141,7 +141,7 @@ final class BackupTest extends TestCase
         self::assertSame(0, $exitCode, $stdout . $stderr);
         $answer = self::decode($stdout);
         self::assertSame(['snapshot', 'time', 'restored', 'copied', 'damaged', 'replaced', 'check'], array_keys($answer));
-        self::assertSame(['format' => 1, 'pages' => 5, 'pending' => 1, 'log' => 2, 'media' => 3], $answer['restored']);
+        self::assertSame(['format' => 2, 'pages' => 5, 'pending' => 1, 'log' => 2, 'media' => 3], $answer['restored']);
         self::assertSame(self::NOW, $answer['time']);
         self::assertIsString($answer['snapshot']);
         self::assertSame("storage/snapshots/restic-{$answer['snapshot']}.replaced.zip", $answer['replaced']);
@@ -359,7 +359,7 @@ final class BackupTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
             'id' => $id,
             'status' => $status,
-            'format' => 1,
+            'format' => 2,
             'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000',
             'createdAt' => '2026-12-20T10:00:00Z',
             'changes' => [['page' => self::HOME, 'field' => 'title', 'before' => $before, 'after' => $after]],

@@ -14,8 +14,8 @@
 <p class="seitenkopf-marke"><?= implode(' · ', $marken) ?></p>
 <?php endif ?>
 <h1 data-field="<?= $page->title->field ?>"><?= $page->title ?></h1>
-<p class="seitenkopf-wann"><time datetime="<?= $page->start->raw() ?>" data-field="<?= $page->start->field ?>"><?= $page->start ?></time><?php if ($page->ende->raw() !== ''): ?> bis <time datetime="<?= $page->ende->raw() ?>" data-field="<?= $page->ende->field ?>"><?= $page->ende ?></time><?php endif ?></p>
-<?php if ($page->kurztext->raw() !== ''): ?>
+<p class="seitenkopf-wann"><time datetime="<?= $page->start->raw() ?>" data-field="<?= $page->start->field ?>"><?= $page->start ?></time><?php if (!$page->ende->isEmpty()): ?> bis <time datetime="<?= $page->ende->raw() ?>" data-field="<?= $page->ende->field ?>"><?= $page->ende ?></time><?php endif ?></p>
+<?php if (!$page->kurztext->isEmpty()): ?>
 <p data-field="<?= $page->kurztext->field ?>"><?= $page->kurztext ?></p>
 <?php endif ?>
 </div>

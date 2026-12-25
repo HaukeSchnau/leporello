@@ -39,6 +39,27 @@ final class DateFieldTest extends TestCase
         self::assertStringContainsString('<p class="ende" data-field="ende"></p>', $this->get('/termine/brotbackkurs/?fresh')['body']);
     }
 
+    public function testADateTakesAFormatWithTheNamesOfItsPagesLanguage(): void
+    {
+        file_put_contents($this->release() . '/site/templates/termin.php', <<<'PHP'
+            <p>1: <?= $page->start->format('d.m.Y') ?>.</p>
+            <p>2: <?= $page->start->format('l, j. F Y \u\m G:i') ?>.</p>
+            <p>3: <?= $page->start->format('D j M & y') ?>.</p>
+            <p>4: <?= $page->ende->format('d.m.Y') ?>.</p>
+            PHP);
+        $this->setDates('2027-03-04T09:05', null);
+
+        $german = $this->get('/termine/brotbackkurs/')['body'];
+        $english = $this->get('/en/termine/brotbackkurs/')['body'];
+
+        foreach (['1: 04.03.2027.', '2: Donnerstag, 4. März 2027 um 9:05.', '3: Do 4 Mär &amp; 27.', '4: .'] as $line) {
+            self::assertStringContainsString("<p>$line</p>", $german);
+        }
+        foreach (['1: 04.03.2027.', '2: Thursday, 4. March 2027 um 9:05.', '3: Thu 4 Mar &amp; 27.'] as $line) {
+            self::assertStringContainsString("<p>$line</p>", $english);
+        }
+    }
+
     /** The Site's zone is Europe/Berlin, an hour ahead of UTC in March until the 28th. */
     public function testTheDateHelpersTakeADateFieldAndAnEmptyOneNeverPasses(): void
     {

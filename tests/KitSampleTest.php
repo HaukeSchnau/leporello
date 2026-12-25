@@ -39,6 +39,22 @@ final class KitSampleTest extends TestCase
         ], self::decode($stdout)['render']);
     }
 
+    public function testASectionInTheKitStandsOnAnEmptyPageWithTheSamplesPagesBelowIt(): void
+    {
+        file_put_contents("$this->site/site/sections/termine.php", <<<'PHP'
+            <?php /** @var \Leporello\Render\PageView $page */ /** @var \Leporello\Render\Dates $dates */ $dates->year(); ?>
+            <?php if (!$page->title()->isEmpty() || $page->parent() !== null) { throw new \RuntimeException('not on a Page'); } ?>
+            <?php throw new \RuntimeException(implode(', ', array_map(static fn (\Leporello\Render\PageView $below): string => $below->title()->raw(), $page->children()))); ?>
+            PHP);
+
+        [, $stdout] = $this->leporello(['check']);
+
+        $sample = self::decode($this->read(self::TERMINE));
+        self::assertIsArray($sample['$pages']);
+        $titles = array_map(static fn (mixed $page): string => is_array($page) && is_array($page['fields']) && is_string($page['fields']['title']) ? $page['fields']['title'] : '', $sample['$pages']);
+        self::assertContains(['file' => self::TERMINE, 'message' => 'in the Kit preview as Termine · Liste · Hell: site/sections/termine.php:3: ' . implode(', ', $titles)], (array) self::decode($stdout)['render'], $stdout);
+    }
+
     public function testASamplesPagesAreCheckedAgainstTheirTemplateAndItsMomentMustBeOne(): void
     {
         $this->changeSample(self::TERMINE, static function (\stdClass $sample): void {

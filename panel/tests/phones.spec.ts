@@ -236,7 +236,7 @@ test.describe("on a phone", () => {
     await expect.poll(inView).toBe(true)
 
     // The image is chosen in the card, so its Field comes there.
-    await canvas(page).locator("picture").tap()
+    await canvas(page).locator("picture img").tap()
     await expect(card(page).locator(".fe[data-selected]")).toContainText("Bild hochladen")
     await expect(card(page).locator(".fe[data-selected]")).toBeInViewport()
 

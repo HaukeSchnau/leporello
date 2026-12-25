@@ -5,15 +5,16 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 /**
- * A link or image Field's value in a template: the URL its target has now. Printing it escapes it.
- * An empty value, or a target that is not allowed or not public, is ''.
+ * Where a Page, a file or a link leads, as it is now. Printing it escapes it. A Page no URL serves, an
+ * empty link, or one whose target is not allowed or not public, is ''.
  */
-final readonly class Url implements \Stringable
+readonly class Url implements \Stringable
 {
     public function __construct(
         public string $page,
         public string $field,
         private ?string $url,
+        private string $origin = '',
     ) {}
 
     public function __toString(): string
@@ -24,5 +25,16 @@ final readonly class Url implements \Stringable
     public function raw(): string
     {
         return $this->url ?? '';
+    }
+
+    public function isEmpty(): bool
+    {
+        return $this->raw() === '';
+    }
+
+    /** The URL with the Site's origin in front, `https://…`, for a canonical link or Open Graph. An external URL stays as it is. */
+    public function absolute(): self
+    {
+        return new self($this->page, $this->field, str_starts_with($this->raw(), '/') ? $this->origin . $this->raw() : $this->url);
     }
 }

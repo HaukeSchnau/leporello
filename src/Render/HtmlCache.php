@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Forms\Submissions;
 use Leporello\Http\ApacheZone;
@@ -30,10 +31,14 @@ use Leporello\TestHooks;
  *     Translation, change its URL, and any Page may link to it
  *   - adding or removing a Translation can make a Page exist in a language or stop, which changes
  *     the URL links to it take there
+ *   - a Page's place among its siblings orders the menu and lists, those its child Pages are in too
  *   - a Page at the top of the URL tree is in the menu on every Page
  *   - a media file's URL changes with its version, and any Page may show it or its Fields
- * - `cache/.lists` maps each cached path to the Templates whose Pages it lists (see Listing). refresh()
+ * - `cache/.lists` maps each cached path to what it shows of other Pages (Listing::shown()): the Templates
+ *   whose Pages it lists, and single Pages such as its parent, its children or a link's target. refresh()
  *   re-renders the paths that list a touched Page's Template along with the Page, and leaves the rest.
+ *   The paths that show the Page itself are only deleted, and rendered at their next visit: a Page in
+ *   a menu's second level is on every Page.
  * - `cache/.release` names the release that rendered it. A Deploy brings new templates and a new
  *   layout, so the first PHP request on another release clears the whole cache.
  *
@@ -122,6 +127,11 @@ final readonly class HtmlCache
             $clearAll = false;
             foreach ($this->log->since($rendered) as [, , $changes]) {
                 foreach ($changes as $change) {
+                    if ($change->field === Page::SORT) {
+                        // An order touches every Page of its folder, too many to render now: their next visits do.
+                        $clearAll = true;
+                        continue;
+                    }
                     $touched[$change->page] = true;
                     $clearAll = $clearAll
                         || in_array($change->field, ['$path', '$page', UrlTree::SLUG], true)
@@ -134,7 +144,8 @@ final readonly class HtmlCache
                 $this->clear($this->folder);
             }
             // After a clear, nothing cached is left that lists anything.
-            $lists = $clearAll ? [] : $this->listing($pages, array_keys($touched));
+            [$lists, $shows] = $clearAll ? [[], []] : $this->showing($pages, array_keys($touched));
+            array_map($this->forgetPath(...), $shows);
             $rerendered = $this->rerender($pages, array_keys($touched));
             foreach (array_diff($lists, $rerendered) as $path) {
                 $this->rerenderPath($path);
@@ -209,10 +220,7 @@ final readonly class HtmlCache
     public function forget(string $tree): void
     {
         foreach ($this->urls($tree) as $url) {
-            $file = "$this->folder{$url}index.html";
-            if (is_file($file) && !unlink($file)) {
-                throw new \RuntimeException("Could not delete the cached $file.");
-            }
+            $this->forgetPath($url);
         }
     }
 
@@ -234,21 +242,28 @@ final readonly class HtmlCache
     }
 
     /**
-     * The cached paths that list a Template one of these Pages has.
+     * The cached paths that list a Template one of these Pages has, and those that show one of the Pages.
      *
      * @param list<string> $ids Page IDs
-     * @return list<string>
+     * @return array{list<string>, list<string>}
      */
-    private function listing(Pages $pages, array $ids): array
+    private function showing(Pages $pages, array $ids): array
     {
         $templates = [];
+        $paths = [];
         foreach ($ids as $id) {
-            if ($pages->pathOf($id) !== null) {
+            $path = $pages->pathOf($id);
+            if ($path !== null) {
                 $templates[] = $pages->get($id)->template;
+                array_push($paths, "/$path", '/' . Listing::folder($path) . '/');
             }
         }
+        $shown = $this->lists();
 
-        return array_keys(array_filter($this->lists(), static fn (array $listed): bool => array_intersect($listed, $templates) !== []));
+        return [
+            array_keys(array_filter($shown, static fn (array $here): bool => array_intersect($here, $templates) !== [])),
+            array_keys(array_filter($shown, static fn (array $here): bool => array_intersect($here, $paths) !== [])),
+        ];
     }
 
     /**
@@ -291,12 +306,17 @@ final readonly class HtmlCache
         }
     }
 
-    private function rerenderPath(string $path): void
+    private function forgetPath(string $path): void
     {
         $file = "$this->folder{$path}index.html";
         if (is_file($file) && !unlink($file)) {
             throw new \RuntimeException("Could not delete the cached $file.");
         }
+    }
+
+    private function rerenderPath(string $path): void
+    {
+        $this->forgetPath($path);
         $dates = $this->renderer->dates();
         try {
             $rendered = $this->renderer->render($path, $dates);
@@ -387,7 +407,7 @@ final readonly class HtmlCache
         return $boundaries;
     }
 
-    /** @return array<string, list<string>> the Templates each cached path lists; a path no longer cached may still be here */
+    /** @return array<string, list<string>> what each cached path shows of other Pages; a path no longer cached may still be here */
     private function lists(): array
     {
         $decoded = json_decode((string) @file_get_contents("$this->folder/.lists"), true);

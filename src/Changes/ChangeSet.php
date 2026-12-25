@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\Content\FieldPath;
+use Leporello\Content\Page;
 use Leporello\ContentError;
 use Leporello\Json;
 
@@ -580,6 +581,12 @@ final readonly class ChangeSet
     {
         return ($this->changes[0]->page ?? null) === $record
             && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $record && !MediaChanges::addresses($change)) === [];
+    }
+
+    /** Whether this set gives Pages their places among their siblings and does nothing else, as PageOrder's do. */
+    public function ordersPages(): bool
+    {
+        return array_diff(array_column($this->changes, 'field'), [Page::SORT]) === [];
     }
 
     /** When an editing set was last saved, or created when it never was since. */

@@ -95,7 +95,7 @@ final class EnglishPageTest extends TestCase
             mkdir($pending, recursive: true);
         }
         $change = ['page' => self::HOME, 'field' => 'title', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'Backstube Möwe', 'source' => substr(hash('sha256', '"Backstube Möwe"'), 0, 16)]];
-        file_put_contents("$pending/$id.json", (string) json_encode(['id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:ben', 'changes' => [$change]], JSON_UNESCAPED_UNICODE));
+        file_put_contents("$pending/$id.json", (string) json_encode(['id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:ben', 'changes' => [$change]], JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);
         self::assertSame(0, $exitCode, $stdout);
     }

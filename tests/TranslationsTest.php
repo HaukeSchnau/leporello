@@ -57,7 +57,7 @@ final class TranslationsTest extends TestCase
     {
         $new = 'pg_01JFQ9NEW00000000000000000';
         $page = [
-            'format' => 1, 'id' => $new, 'template' => 'seite', 'status' => 'draft',
+            'format' => 2, 'id' => $new, 'template' => 'seite', 'status' => 'draft',
             'fields' => ['title' => 'Öffnungszeiten'],
             'translations' => ['en' => ['title' => ['value' => 'Opening hours', 'source' => self::source('Zeiten')]]],
         ];
@@ -265,7 +265,7 @@ final class TranslationsTest extends TestCase
     public function testATranslationAddedAndRemovedAfterAPageWasCreatedIsNoDrift(): void
     {
         $new = 'pg_01JFQ9NEW00000000000000000';
-        $page = ['format' => 1, 'id' => $new, 'template' => 'seite', 'status' => 'draft', 'fields' => ['title' => 'Öffnungszeiten']];
+        $page = ['format' => 2, 'id' => $new, 'template' => 'seite', 'status' => 'draft', 'fields' => ['title' => 'Öffnungszeiten']];
         $this->writePending(self::FIRST, [[$new, '$path', null, null, 'oeffnungszeiten'], [$new, '$page', null, null, $page]]);
         $this->leporello(['publish', self::FIRST]);
         $english = ['value' => 'Opening hours', 'source' => self::source('Öffnungszeiten')];
@@ -376,7 +376,7 @@ final class TranslationsTest extends TestCase
         file_put_contents("$this->site/site/templates/fragen.php", "<?php /** @var \\Site\\FragenPage \$page */ ?>\n");
         mkdir($this->site . '/content/fragen');
         file_put_contents($this->site . '/content/fragen/page.json', json_encode([
-            'format' => 1, 'id' => 'pg_01JFQ9FRAGEN00000000000000', 'template' => 'fragen', 'status' => 'listed',
+            'format' => 2, 'id' => 'pg_01JFQ9FRAGEN00000000000000', 'template' => 'fragen', 'status' => 'listed',
             'fields' => [
                 'title' => 'Fragen',
                 'faq' => [['id' => 'it_01JFQC00000000000000000001', 'fields' => ['eintrag' => ['frage' => 'Wann?', 'antwort' => 'Morgens']]]],
@@ -472,7 +472,7 @@ final class TranslationsTest extends TestCase
         file_put_contents($this->site . "/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             ...$extra,
             'changes' => array_map(static fn (array $change) => ['page' => $change[0], 'field' => $change[1]]

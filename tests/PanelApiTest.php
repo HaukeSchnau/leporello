@@ -113,7 +113,7 @@ final class PanelApiTest extends TestCase
         self::assertSame('content/.changes/pending/' . self::string($set['id']) . '.json', $file);
         $onDisk = self::decode($this->read(self::string($file)));
         self::assertSame(['id', 'status', 'rev', 'baseSeq', 'format', 'author', 'createdAt', 'changes'], array_keys($onDisk));
-        self::assertSame(['editing', 1, 0, 1, "user:$this->accountId"], [$onDisk['status'], $onDisk['rev'], $onDisk['baseSeq'], $onDisk['format'], $onDisk['author']]);
+        self::assertSame(['editing', 1, 0, 2, "user:$this->accountId"], [$onDisk['status'], $onDisk['rev'], $onDisk['baseSeq'], $onDisk['format'], $onDisk['author']]);
         self::assertSame([['page' => self::KURS, 'field' => 'title', 'before' => 'Brotbackkurs', 'after' => 'Brotbackkurs am Hafen']], $onDisk['changes']);
         self::assertStringContainsString('"title": "Brotbackkurs",', $this->read('content/termine/brotbackkurs/page.json'), 'An autosave never touches live Content.');
 
@@ -467,7 +467,7 @@ final class PanelApiTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         $image = self::string(self::decode($stdout)['media']);
         $alt = static fn (string $id, string $status, string $author, array $extra = []): string => (string) json_encode([
-            'id' => $id, 'status' => $status, 'format' => 1, 'author' => $author, ...$extra,
+            'id' => $id, 'status' => $status, 'format' => 2, 'author' => $author, ...$extra,
             'changes' => [['page' => $image, 'field' => 'alt', 'lang' => 'de', 'before' => null, 'after' => 'Ein Dinkelbrot']],
         ]);
         $pending = [
@@ -697,7 +697,7 @@ final class PanelApiTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
             'id' => $id,
             'status' => 'approved',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:ben',
             'changes' => array_map(static fn (string $field, array $values) => ['page' => self::KURS, 'field' => $field, 'before' => $values[0], 'after' => $values[1]], array_keys($changes), $changes),
         ]));

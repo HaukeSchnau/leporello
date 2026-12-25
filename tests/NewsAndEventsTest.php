@@ -81,7 +81,7 @@ final class NewsAndEventsTest extends TestCase
         self::assertSame(['Neu: Möwenkruste', 'Stollen vorbestellen'], $this->listed('/aktuelles/'));
 
         $this->publishNow([
-            ['page' => 'pg_01MAEMNEVES000000000000000', 'field' => '$page', 'before' => null, 'after' => ['format' => 1, 'id' => 'pg_01MAEMNEVES000000000000000', 'template' => 'neuigkeit', 'status' => 'listed', 'fields' => [
+            ['page' => 'pg_01MAEMNEVES000000000000000', 'field' => '$page', 'before' => null, 'after' => ['format' => 2, 'id' => 'pg_01MAEMNEVES000000000000000', 'template' => 'neuigkeit', 'status' => 'listed', 'fields' => [
                 'title' => 'Zwischen den Jahren geöffnet', 'datum' => '2026-12-22', 'bis' => '2026-12-31', 'kurztext' => null, 'inhalt' => null,
             ]]],
             ['page' => 'pg_01MAEMNEVES000000000000000', 'field' => '$path', 'before' => null, 'after' => 'aktuelles/zwischen-den-jahren'],
@@ -154,7 +154,7 @@ final class NewsAndEventsTest extends TestCase
     {
         $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
         @mkdir("$this->site/content/.changes/pending");
-        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout, $stderr] = $this->leporello(['publish', $id], $this->serverEnvironment);
         self::assertSame(0, $exitCode, $stdout . $stderr);
     }

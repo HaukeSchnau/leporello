@@ -8,33 +8,45 @@ use Leporello\Content\Page;
 use Leporello\ContentError;
 
 /**
- * `$pages` in a template: the Pages of a Template, for a list such as the upcoming events. It notes
- * which Templates the render listed, so the HTML cache renders the list again when one of their
- * Pages changes.
+ * `$pages` in a template: the Pages of a Template, for a list such as the upcoming events. Behind
+ * `$page` and a link, it also gives the Pages around a Page and the Page a link leads to. It notes what
+ * the render showed of other Pages, so the HTML cache lets go of it when one of them changes.
  */
 final class Listing
 {
     /** @var array<string, true> */
     private array $listed = [];
 
+    /** @var array<string, true> */
+    private array $shown = [];
+
+    /** @var array<string, string> Page ID => path in `content/`; of two Pages with one ID, the first wins */
+    private array $paths = [];
+
     /**
      * @param list<string> $templates the names of the Schema's Templates
-     * @param list<array{Page, array<string, string>}> $pages each Page and its URL in each language it exists in, in path order
+     * @param array<int|string, array{Page, array<string, string>}> $pages each Page and its URL in each language it exists in, by path in `content/`, in order (Pages::inOrder())
      * @param string $lang the language being rendered
      * @param string $origin what makes those URLs absolute
+     * @param string $current the ID of the Page being rendered
      * @param \Closure(Page, self): Values $values reads a Page's Fields as part of this render
      */
     public function __construct(
         private readonly array $templates,
         private readonly array $pages,
         private readonly string $lang,
-        private readonly string $origin,
+        public readonly string $origin,
+        public readonly string $current,
         private readonly \Closure $values,
-    ) {}
+    ) {
+        foreach ($pages as $path => [$page]) {
+            $this->paths[$page->id] ??= (string) $path;
+        }
+    }
 
     /**
-     * Every listed Page of a Template that exists in the language being rendered, in path order. As in
-     * the menu, drafts and unlisted Pages stay out. A template sorts and filters the list by the Pages'
+     * Every listed Page of a Template that exists in the language being rendered, in the order the editors
+     * gave them (Pages::inOrder()). As in the menu, drafts and unlisted Pages stay out. A template sorts and filters the list by the Pages'
      * own Fields:
      *
      *     $termine = $pages->of(\Site\TerminPage::class);
@@ -50,8 +62,8 @@ final class Listing
         $this->listed[$template] = true;
         $views = [];
         foreach ($this->pages as [$page, $urls]) {
-            if ($page->template === $template && $page->status === 'listed' && isset($urls[$this->lang])) {
-                $view = ($this->values)($page, $this)->view($urls, $this->origin);
+            if ($page->template === $template && $this->isListed($page, $urls)) {
+                $view = $this->view($page);
                 if ($view instanceof $class) {
                     $views[] = $view;
                 }
@@ -59,6 +71,97 @@ final class Listing
         }
 
         return $views;
+    }
+
+    /** The public Page a link leads to, listed or not, or null for a draft or a Page that is gone. */
+    public function page(string $id): ?PageView
+    {
+        $path = $this->paths[$id] ?? null;
+        if ($path === null) {
+            return null;
+        }
+        $this->shown["/$path"] = true;
+        [$page] = $this->pages[$path];
+
+        return $page->status === 'draft' ? null : $this->view($page);
+    }
+
+    /** The Page's parent, for PageView::parent(). */
+    public function parent(string $id): ?PageView
+    {
+        return $this->at(self::folder($this->paths[$id] ?? ''));
+    }
+
+    /** @return list<PageView> for PageView::ancestors() */
+    public function ancestors(string $id): array
+    {
+        $ancestors = [];
+        for ($path = self::folder($this->paths[$id] ?? ''); $path !== ''; $path = self::folder($path)) {
+            array_unshift($ancestors, $this->at($path));
+        }
+
+        return array_values(array_filter($ancestors));
+    }
+
+    /** @return list<PageView> for PageView::children() */
+    public function children(string $id): array
+    {
+        return isset($this->paths[$id]) ? $this->under($this->paths[$id]) : [];
+    }
+
+    /** @return list<PageView> for PageView::siblings() */
+    public function siblings(string $id): array
+    {
+        return isset($this->paths[$id]) ? $this->under(self::folder($this->paths[$id])) : [];
+    }
+
+    /**
+     * The Page's URL in each language it exists in, none for a Page that is not in the URL tree.
+     *
+     * @return array<string, string>
+     */
+    public function urls(string $id): array
+    {
+        return isset($this->paths[$id]) ? $this->pages[$this->paths[$id]][1] : [];
+    }
+
+    /** The path of the folder a path in `content/` sits in, '' at the top. */
+    public static function folder(string $path): string
+    {
+        return substr($path, 0, (int) strrpos($path, '/'));
+    }
+
+    private function at(string $path): ?PageView
+    {
+        $this->shown["/$path"] = true;
+        [$page, $urls] = $this->pages[$path] ?? [null, []];
+
+        return $page !== null && $this->isListed($page, $urls) ? $this->view($page) : null;
+    }
+
+    /** @return list<PageView> the Pages right inside a folder of `content/`, in order */
+    private function under(string $folder): array
+    {
+        $this->shown["/$folder/"] = true;
+        $views = [];
+        foreach ($this->pages as $path => [$page, $urls]) {
+            if (self::folder((string) $path) === $folder && $this->isListed($page, $urls)) {
+                $views[] = $this->view($page);
+            }
+        }
+
+        return $views;
+    }
+
+    /** @param array<string, string> $urls */
+    private function isListed(Page $page, array $urls): bool
+    {
+        return $page->status === 'listed' && isset($urls[$this->lang]);
+    }
+
+    private function view(Page $page): PageView
+    {
+        return ($this->values)($page, $this)->view();
     }
 
     private function template(string $class): string
@@ -75,5 +178,17 @@ final class Listing
     public function templates(): array
     {
         return array_keys($this->listed);
+    }
+
+    /**
+     * What the render showed of other Pages: `termin` for the list of a Template's Pages, `/termine/markt`
+     * for one Page by its path in `content/`, and `/termine/` for the Pages right below one. Pages it
+     * looked for and left out count too, since a change can bring them in.
+     *
+     * @return list<string>
+     */
+    public function shown(): array
+    {
+        return [...$this->templates(), ...array_keys($this->shown)];
     }
 }

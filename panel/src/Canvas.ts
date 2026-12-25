@@ -30,9 +30,9 @@ const MARKS = `
 [${SECTION}]:hover { outline: 1px dashed #5f6267; outline-offset: -1px; }
 [${SECTION}][${SELECTED}] { outline: 2px solid #18191b; outline-offset: -2px; }
 [${FIELD}] { cursor: text; }
-picture[${FIELD}] { cursor: pointer; }
-[${FIELD}]:not(picture):hover, picture[${FIELD}]:hover > img { outline: 1px dashed #5f6267; outline-offset: 3px; }
-[${FIELD}][${CURRENT}]:not(picture), picture[${FIELD}][${CURRENT}] > img { outline: 1px solid #18191b; outline-offset: 3px; }
+img[${FIELD}] { cursor: pointer; }
+[${FIELD}]:hover { outline: 1px dashed #5f6267; outline-offset: 3px; }
+[${FIELD}][${CURRENT}] { outline: 1px solid #18191b; outline-offset: 3px; }
 [${EDITING}], [${EDITING}]:hover { outline: 2px solid #18191b !important; outline-offset: 3px; cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 [${EDITING}]:empty { min-width: 4em; min-height: 1lh; }
 span[${EDITING}]:empty, a[${EDITING}]:empty { display: inline-block; }

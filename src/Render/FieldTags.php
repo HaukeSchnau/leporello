@@ -86,8 +86,9 @@ final class FieldTags
                 continue;
             }
             $tag = sprintf(' data-leporello-field="%s"', htmlspecialchars($field, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8'));
-            if (str_starts_with($value, '<picture>')) {
-                $inserts[$from + strlen('<picture')] = $tag;
+            if (str_starts_with($value, '<picture ')) {
+                // On the <img>, since the <picture> makes no box to outline or scroll to.
+                $inserts[$from + (int) strpos($value, '<img') + strlen('<img')] = $tag;
                 continue;
             }
             $holder = self::holder($html, $tokens, $open, $at);

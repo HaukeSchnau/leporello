@@ -105,7 +105,7 @@ final class SearchClientTest extends TestCase
         self::assertIsString($version);
         @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/cs_01JFQ8000000000000000000S1.json", json_encode([
-            'id' => 'cs_01JFQ8000000000000000000S1', 'status' => 'approved', 'format' => 1, 'author' => 'user:anna',
+            'id' => 'cs_01JFQ8000000000000000000S1', 'status' => 'approved', 'format' => 2, 'author' => 'user:anna',
             'changes' => [['page' => $id, 'field' => 'title', 'before' => 'Anfahrt', 'after' => 'Weg zum Hafen']],
         ], JSON_THROW_ON_ERROR));
         self::assertSame(0, $this->leporello(['publish', 'cs_01JFQ8000000000000000000S1'])[0]);

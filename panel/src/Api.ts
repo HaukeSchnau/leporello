@@ -396,6 +396,16 @@ export const createPage = (options: { readonly csrf: string; readonly template: 
     Effect.map((answer) => answer.id),
   )
 
+/**
+ * Gives the Pages of the folder `under`, null for the top, the order `pages`, live at once. The answer is
+ * the Change set that did it, for "Rückgängig", or null when the Pages had that order already.
+ */
+export const orderPages = (options: { readonly csrf: string; readonly under: string | null; readonly pages: ReadonlyArray<string> }) =>
+  send("POST", "pages/order", { csrf: options.csrf, body: { under: options.under, pages: options.pages } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "unchanged"]), id: Schema.optionalKey(Schema.String) }))),
+    Effect.map((answer) => answer.id ?? null),
+  )
+
 const UsedOn = Schema.Struct({ page: Schema.String, path: Schema.String, title: Schema.NullOr(Schema.String) })
 /** A Page that uses a media file. */
 export interface UsedOn extends Schema.Schema.Type<typeof UsedOn> {}

@@ -16,6 +16,10 @@ _Avoid_: blueprint, model
 One addressable document of a **Site**, built from one **Template**.
 _Avoid_: entry, node, document
 
+**Place**:
+Where a **Page** stands among the Pages of its folder, as an editor arranged them. Menus and lists follow it.
+_Avoid_: position, sort order, weight
+
 **Template**:
 A kind of **Page** declared in the **Schema**, with its own **Fields**.
 _Avoid_: page type, blueprint

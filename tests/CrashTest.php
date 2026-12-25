@@ -355,7 +355,7 @@ final class CrashTest extends TestCase
         $changeSet = [
             'id' => $id,
             'status' => 'approved',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             ...($id === self::PLAN[1][0] ? ['revertAt' => '2028-01-02T00:00:00Z'] : []),
             'changes' => array_map(

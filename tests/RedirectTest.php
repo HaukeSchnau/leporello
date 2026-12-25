@@ -23,7 +23,7 @@ final class RedirectTest extends TestCase
 
     private const string NEW_PAGE = <<<'JSON'
         {
-            "format": 1,
+            "format": 2,
             "id": "pg_01JFQ9NEW00000000000000000",
             "template": "seite",
             "status": "listed",
@@ -169,6 +169,8 @@ final class RedirectTest extends TestCase
 
     public function testAContentFormatStepLeavesEveryUrlAnsweringAsBefore(): void
     {
+        $this->releaseWithoutSteps();
+        $this->restartServer([]);
         $this->publish(self::move(self::KONTAKT, 'kontakt', 'impressum'));
         $this->publish(self::translateTermine());
         // The Backstube is in English only through the hero's `titel`, a path the step renames.

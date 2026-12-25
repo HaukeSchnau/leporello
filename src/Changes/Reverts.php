@@ -38,7 +38,7 @@ final readonly class Reverts
     /**
      * Reverts the Change set $id on the record $page, a Page or a media file, for $author, or resolves
      * and publishes again the revert of it that conflicted. A revert of a set that edits another
-     * record, or a migration, `cannot` be.
+     * record, or a migration, `cannot` be. An order of Pages is on no one record, so any Page will do.
      *
      * @param ?list<Resolution> $resolutions how $author resolves each Field that conflicts, if they did
      * @return Answer|Refused
@@ -129,7 +129,7 @@ final readonly class Reverts
         }
         // A set that created, moved or deleted the Page reverts like any other: its inverse puts the Page
         // back, with the files the set deleted along with it.
-        if ($live->migratesTo() !== null || !$live->edits($page)) {
+        if ($live->migratesTo() !== null || !($live->edits($page) || $live->ordersPages())) {
             return ['result' => 'cannot', 'id' => $id];
         }
         for ($later = $log->head(); $later > $seq; $later--) {

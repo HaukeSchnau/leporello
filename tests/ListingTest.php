@@ -126,7 +126,7 @@ final class ListingTest extends TestCase
     {
         $this->publishNow($id, [
             ['page' => $page, 'field' => '$page', 'before' => null, 'after' => [
-                'format' => 1, 'id' => $page, 'template' => 'angebot', 'status' => $status,
+                'format' => 2, 'id' => $page, 'template' => 'angebot', 'status' => $status,
                 'fields' => ['title' => $title, 'gilt' => ['von' => '2027-12-01', 'bis' => $until]],
             ] + ($translations === [] ? [] : ['translations' => $translations])],
             ['page' => $page, 'field' => '$path', 'before' => null, 'after' => $path],
@@ -137,7 +137,7 @@ final class ListingTest extends TestCase
     private function publishNow(string $id, array $changes): void
     {
         @mkdir("$this->site/content/.changes/pending");
-        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout, $stderr] = $this->leporello(['publish', $id], $this->serverEnvironment);
         self::assertSame(0, $exitCode, $stdout . $stderr);
     }
