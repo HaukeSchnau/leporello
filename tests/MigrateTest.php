@@ -122,7 +122,7 @@ final class MigrateTest extends TestCase
         [$exitCode, $stdout] = $this->migrate('rename');
 
         self::assertSame(0, $exitCode);
-        self::assertSame(['format' => 2, 'steps' => []], self::decode($stdout));
+        self::assertSame(['format' => 2, 'steps' => [], 'setAside' => []], self::decode($stdout));
         self::assertSame($migrated, $this->tree());
     }
 

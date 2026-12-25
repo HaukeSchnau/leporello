@@ -16,10 +16,12 @@ use Leporello\TestHooks;
  * Brings the Site's Content to a format, one step at a time. Each step is one Change set by
  * `system:migrate` through the Publish journal, planned from the Pages as they are. A run cut short
  * before its commit leaves at most a plan, which the next run plans again. One cut short after the
- * commit is finished by the next lock holder, whoever it is.
+ * commit is finished by the next lock holder, whoever it is. The answer's `setAside` names every pending
+ * Change set the format has no place for (Migration::SET_ASIDE), each of its changes as `<Page ID> <field>`.
  *
  * @phpstan-type Step array{id: string, seq: int, from: int, to: int, pages: int}
- * @phpstan-type Answer array{format: int, steps: list<Step>}
+ * @phpstan-type SetAside array{id: string, status: string, author: string, publishAt: ?string, changes: list<string>}
+ * @phpstan-type Answer array{format: int, steps: list<Step>, setAside: list<SetAside>}
  */
 final readonly class Migrate
 {
@@ -132,11 +134,19 @@ final readonly class Migrate
         $pages = new Pages($this->content, new AtomicFiles("$this->changes/tmp"));
         $steps = [];
         foreach ($migrations as $migration) {
-            $plan = $migration->plan($pages, $this->changes, Ids::new('mg'), TestHooks::now());
+            $plan = $migration->plan($pages, new ChangeLog("$this->changes/log", new AtomicFiles("$this->changes/tmp")), $this->changes, Ids::new('mg'), TestHooks::now());
             $seq = $this->publish->goLive($plan);
             $steps[] = ['id' => $plan->id, 'seq' => $seq, 'from' => $migration->from, 'to' => $migration->to, 'pages' => count($plan->changes)];
         }
 
-        return ['format' => $target, 'steps' => $steps];
+        $setAside = array_map(static fn (ChangeSet $set): array => [
+            'id' => $set->id,
+            'status' => $set->status,
+            'author' => $set->author,
+            'publishAt' => $set->publishAt(),
+            'changes' => array_map(static fn (FieldChange $change): string => "$change->page $change->field", $set->changes),
+        ], array_values(Migration::sets("$this->changes/" . Migration::SET_ASIDE)));
+
+        return ['format' => $target, 'steps' => $steps, 'setAside' => $setAside];
     }
 }

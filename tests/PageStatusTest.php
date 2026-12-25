@@ -130,7 +130,7 @@ final class PageStatusTest extends TestCase
         self::assertStringContainsString('$status is not a Field', $stdout);
     }
 
-    public function testARollbackToAReleaseWithoutTheChoiceDropsAPendingOne(): void
+    public function testARollbackToAReleaseWithoutTheChoiceSetsAPendingOneAsideAndNamesIt(): void
     {
         file_put_contents("$this->site/storage/deploy.json", json_encode(['secret' => self::DEPLOY_SECRET], JSON_THROW_ON_ERROR));
         $this->pending(['status' => 'editing', 'rev' => 1], [
@@ -142,7 +142,9 @@ final class PageStatusTest extends TestCase
         $down = $this->request('POST', '/_leporello/deploy/migrate', ['X-Leporello-Deploy' => "$now." . hash_hmac('sha256', self::RELEASE . "\n$now", self::DEPLOY_SECRET)], '{"to": 1}');
 
         self::assertSame(200, $down['status'], $down['body']);
-        self::assertSame(['title'], array_column(self::array(self::decode($this->read('content/.changes/pending/' . self::SET . '.json'))['changes']), 'field'));
+        self::assertSame([self::SET], array_column(self::array(self::decode($down['body'])['setAside']), 'id'));
+        self::assertSame([], glob("$this->site/content/.changes/pending/*") ?: []);
+        self::assertSame(['$status', 'title'], array_column(self::array(self::decode($this->read('content/.changes/set-aside/' . self::SET . '.json'))['changes']), 'field'), 'Whole, so it is there again once the Site goes forward.');
     }
 
     public function testAProposalNamesTheChange(): void

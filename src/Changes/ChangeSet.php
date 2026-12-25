@@ -626,7 +626,7 @@ final readonly class ChangeSet
         );
     }
 
-    /** The log entry: the same changes plus `seq` and `appliedAt`, and no `status`. */
+    /** The log entry: the same changes, as FieldChange::toLog() writes them, plus `seq` and `appliedAt`, and no `status`. */
     public function toLogEntry(int $seq, string $appliedAt): string
     {
         return Json::encode(
@@ -636,7 +636,7 @@ final readonly class ChangeSet
             + $this->meta(self::AFTER_APPLIED)
             + $this->migrationJson()
             + ($this->redaction === null ? [] : ['redaction' => $this->redaction])
-            + ['changes' => $this->changesJson()],
+            + ['changes' => array_map(static fn (FieldChange $change) => $change->toLog(), $this->changes)],
         );
     }
 

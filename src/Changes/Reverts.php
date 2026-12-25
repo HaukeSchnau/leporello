@@ -143,6 +143,7 @@ final readonly class Reverts
         }
         $folder = $live->ordersPages() ? $this->folderOf($live) : null;
         $head = $log->head();
+        $steps = [];
         for ($next = $seq + 1; $next <= $head; $next++) {
             $later = $log->changeSet($next);
             if ($later?->reverts() === $id) {
@@ -154,10 +155,19 @@ final readonly class Reverts
             }
             $to = $later?->migratesTo();
             if ($later !== null && $to !== null) {
-                $live = Migrations::shipped()->step($later->format, $to)->rewritten($live, $later);
-                if ($live === null) {
-                    return ['result' => 'cannot', 'id' => $id];
+                $last = end($steps);
+                if ($last !== false && [$last[1], $last[2]] === [$to, $later->format]) {
+                    // A rollback and the way forward again: the format is the one from before both.
+                    array_pop($steps);
+                } else {
+                    $steps[] = [$later, $later->format, $to];
                 }
+            }
+        }
+        foreach ($steps as [$step, $from, $to]) {
+            $live = Migrations::shipped()->step($from, $to)->rewritten($live, $step);
+            if ($live === null) {
+                return ['result' => 'cannot', 'id' => $id];
             }
         }
 
