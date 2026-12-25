@@ -222,7 +222,7 @@ final class ExportTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json", json_encode([
             'id' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z',
             'status' => 'approved',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'publishAt' => $publishAt,
             'changes' => [['page' => 'pg_01JFQ9H0ME0000000000000000', 'field' => 'title', 'lang' => 'de', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Frohe Weihnachten']],

@@ -17,6 +17,7 @@ final readonly class Links
         private UrlTree $tree,
         private string $lang,
         private Library $library,
+        private Replacements $replacements,
     ) {}
 
     /**
@@ -44,6 +45,14 @@ final readonly class Links
     public function media(string $id): ?string
     {
         return $this->library->url($id);
+    }
+
+    /** The media file as a template reads it, or null when no file in the library has the ID. */
+    public function file(string $id): ?File
+    {
+        $file = $this->library->get($id);
+
+        return $file === null ? null : new File($file, new Url($id, '$file', $this->media($id), $this->tree->origin), $this->lang, fn (): ?string => $this->replacements->of($id));
     }
 
     /** The image as a page in the text's language shows it, or null when no image in the library has the ID. */

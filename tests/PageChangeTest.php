@@ -27,7 +27,7 @@ final class PageChangeTest extends TestCase
 
     private const string NEW_PAGE_JSON = <<<'JSON'
         {
-            "format": 1,
+            "format": 2,
             "id": "pg_01JFQ9NEW00000000000000000",
             "template": "seite",
             "status": "draft",
@@ -396,7 +396,7 @@ final class PageChangeTest extends TestCase
     private function writeChangeSet(string $id, array $changes, array $extra = []): void
     {
         @mkdir($this->site . '/content/.changes/pending');
-        $changeSet = ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', ...$extra, 'changes' => $changes];
+        $changeSet = ['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', ...$extra, 'changes' => $changes];
         file_put_contents(
             $this->site . "/content/.changes/pending/$id.json",
             json_encode($changeSet, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n",

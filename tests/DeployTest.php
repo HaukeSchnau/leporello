@@ -22,6 +22,7 @@ final class DeployTest extends TestCase
         tearDown as private tearDownWebspace;
     }
     use SftpServer;
+    use SiteParts;
 
     private const string ADMIN = 'inhaberin@backstube-moewe.test';
     private const string ADMIN_PASSWORD = 'Brötchen-um-sechs-Uhr';
@@ -50,6 +51,8 @@ final class DeployTest extends TestCase
     protected function setUp(): void
     {
         $this->setUpFixtureSite();
+        // The package these tests install ships no content format step until shipMigrations() adds some.
+        $this->toFormat1();
         $this->repo = "$this->site.repo";
         rename($this->site, $this->repo);
         mkdir($this->site);
@@ -78,6 +81,7 @@ final class DeployTest extends TestCase
 
     public function testTheFirstDeployInstallsTheSiteAndItsFirstAdmin(): void
     {
+        self::addParts($this->repo);
         [$exitCode, $stdout, $stderr] = $this->deploy();
 
         self::assertSame(0, $exitCode, $stdout . $stderr . $this->sftpLog());
@@ -99,6 +103,8 @@ final class DeployTest extends TestCase
         self::assertSame(200, $home['status']);
         self::assertSame($release, $home['headers']['x-leporello-release'] ?? null);
         self::assertStringContainsString('Ausgabe 1', $home['body']);
+        self::assertShowsParts($this->get('/backstube/')['body']);
+        self::assertSame(self::SCRIPT, $this->get('/assets/' . self::hashed('held', self::SCRIPT, 'js'))['body']);
 
         // Content and media came from the repository, once.
         self::assertSame($this->tree("$this->repo/content"), $this->tree("$this->site/content"));
@@ -125,6 +131,26 @@ final class DeployTest extends TestCase
 
         // No credential was printed or logged anywhere.
         $this->assertNoSecretIn($stdout . $stderr . $this->serverLog() . $this->sftpLog());
+    }
+
+    public function testAReleaseWithThousandsOfFilesArrivesWholeAndIsDeletedWhole(): void
+    {
+        $folder = "$this->site.repo/site/daten";
+        mkdir($folder);
+        for ($i = 0; $i < 2000; $i++) {
+            file_put_contents(sprintf('%s/%s-%04d.txt', $folder, str_repeat('lang', 20), $i), (string) $i);
+        }
+
+        $first = $this->deployRelease();
+        self::assertCount(2000, glob("$this->site/releases/$first/site/daten/*.txt") ?: []);
+        self::removeTree($folder);
+        // Three releases stay. Deleting the first takes a command for each file, and sftp prints each one it
+        // gets, so its input and its output both pass the 64 KB a pipe holds.
+        for ($i = 0; $i < 3; $i++) {
+            $this->deployRelease();
+        }
+
+        self::assertDirectoryDoesNotExist("$this->site/releases/$first");
     }
 
     public function testADeployNeverTouchesContentMediaOrTheChangeLog(): void
@@ -1098,7 +1124,7 @@ final class DeployTest extends TestCase
             'author' => 'user:anna',
             'changes' => [['page' => 'pg_01JFQ9H0ME0000000000000000', 'field' => 'title', 'lang' => 'de', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Live geändert']],
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
-        [$exitCode, $stdout] = $this->leporello(['publish', $id]);
+        [$exitCode, $stdout] = $this->leporello(['publish', $id], ['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/none']);
         self::assertSame(0, $exitCode, $stdout);
     }
 

@@ -50,8 +50,10 @@ final class WakeUpNginxTest extends TestCase
 
         $after = $this->get('/');
 
-        self::assertSame('cache/index.html', $this->lastServed(), 'The Publish re-rendered the cache.');
+        self::assertSame('index.php', $this->lastServed(), 'The Publish took the old home Page out of the cache.');
         self::assertStringContainsString($this->title(self::NEW_TITLE), $after['body']);
+        self::assertSame($after['body'], $this->get('/')['body']);
+        self::assertSame('cache/index.html', $this->lastServed());
     }
 
     /** Runs nginx, PHP-FPM and its workers on the faked clock. */

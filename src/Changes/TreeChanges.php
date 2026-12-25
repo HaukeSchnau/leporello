@@ -121,7 +121,7 @@ final readonly class TreeChanges
      *
      * - `taken`: something already sits at the target path, even a Page this Change set moves away.
      * - `insideItself`: the target lies inside the Page's own folder.
-     * - `noParent`: the target's parent is neither `content/` nor a Page when the step runs.
+     * - `noParent`: the target's parent is neither `content/`, nor a Page, nor a folder that holds one when the step runs.
      * - `hasChildren`: a deleted Page still has child Pages when the step runs.
      * - `displaced`: a later move carries the Page away from its target.
      *
@@ -143,7 +143,7 @@ final readonly class TreeChanges
             $reason = match (true) {
                 $pages->occupied($after) || in_array($after, $tree, true) => 'taken',
                 $now !== null && str_starts_with($after, "$now/") => 'insideItself',
-                $parent !== null && !in_array($parent, $tree, true) => 'noParent',
+                $parent !== null && array_filter($tree, static fn (string $path): bool => str_starts_with("$path/", "$parent/")) === [] => 'noParent',
                 default => null,
             };
             if ($reason !== null) {

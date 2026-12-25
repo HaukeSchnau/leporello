@@ -107,6 +107,8 @@ in
       buildPhase = ''
         ln -s ${mcpClients}/node_modules ../tests/mcp-clients/node_modules
         cp -r ${bundle} dist
+        # In memory, for the reason flake.nix gives.
+        if [ -w /dev/shm ]; then export TMPDIR=/dev/shm; fi
         bun run test:browser
       '';
       installPhase = "touch $out";

@@ -33,7 +33,7 @@ final class ScheduledRevertTest extends TestCase
             {
                 "id": "rv_01JFQ8M3XK7T9V2B5N4R6W8Y0Z",
                 "status": "approved",
-                "format": 1,
+                "format": 2,
                 "author": "schedule",
                 "createdAt": "2027-12-20T00:00:04Z",
                 "publishAt": "2028-01-02T00:00:00Z",
@@ -313,7 +313,7 @@ final class ScheduledRevertTest extends TestCase
      */
     private function writePending(string $id, array $changes, array $extra = []): void
     {
-        $changeSet = ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', ...$extra, 'changes' => $changes];
+        $changeSet = ['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', ...$extra, 'changes' => $changes];
         @mkdir($this->site . '/content/.changes/pending');
         file_put_contents(
             $this->site . "/content/.changes/pending/$id.json",

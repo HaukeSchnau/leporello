@@ -2,18 +2,18 @@
 <?php $sonderzeiten = array_filter($section->sonderzeiten, static fn ($sonder): bool => $sonder->zeitraum->bis !== null && !$dates->hasPassed("{$sonder->zeitraum->bis}T24:00")) ?>
 <?php $geschlossen = $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>
 <div class="oeffnungszeiten-inner">
-<?php if ($section->titel->raw() !== ''): ?>
+<?php if (!$section->titel->isEmpty()): ?>
 <h2 class="oeffnungszeiten-titel" data-field="<?= $section->titel->field ?>"><?= $section->titel ?></h2>
 <?php endif ?>
 <dl class="oeffnungszeiten-zeiten">
 <?php foreach ($section->zeiten as $zeile): ?>
 <div class="oeffnungszeiten-zeile">
 <dt data-field="<?= $zeile->tage->field ?>"><?= $zeile->tage ?></dt>
-<dd data-field="<?= $zeile->zeit->field ?>"><?= $zeile->zeit->raw() === '' ? $geschlossen : $zeile->zeit ?></dd>
+<dd data-field="<?= $zeile->zeit->field ?>"><?= $zeile->zeit->isEmpty() ? $geschlossen : $zeile->zeit ?></dd>
 </div>
 <?php endforeach ?>
 </dl>
-<?php if ($section->hinweis->raw() !== ''): ?>
+<?php if (!$section->hinweis->isEmpty()): ?>
 <p class="oeffnungszeiten-hinweis" data-field="<?= $section->hinweis->field ?>"><?= $section->hinweis ?></p>
 <?php endif ?>
 <?php if ($sonderzeiten !== []): ?>
@@ -22,7 +22,7 @@
 <li>
 <strong data-field="<?= $sonder->anlass->field ?>"><?= $sonder->anlass ?></strong>
 <span data-field="<?= $sonder->zeitraum->field ?>"><?= $sonder->zeitraum ?></span>
-<span data-field="<?= $sonder->zeit->field ?>"><?= $sonder->zeit->raw() === '' ? $geschlossen : $sonder->zeit ?></span>
+<span data-field="<?= $sonder->zeit->field ?>"><?= $sonder->zeit->isEmpty() ? $geschlossen : $sonder->zeit ?></span>
 </li>
 <?php endforeach ?>
 </ul>

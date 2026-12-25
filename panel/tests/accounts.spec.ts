@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 const BEN = "ben@backstube-moewe.test"
 const BENS_PASSWORD = "Roggen und Dinkel 42"
@@ -51,7 +51,7 @@ for (const width of [1440, 390]) {
       await ben.getByRole("button", { name: "Passwort speichern" }).click()
 
       const rail = ben.getByRole("navigation", { name: "Seiten" })
-      await expect(rail.getByRole("link", { name: "Brotbackkurs" })).toBeVisible()
+      await expect(rail.getByRole("link", { name: "Termine" })).toBeVisible()
       expect(new URL(ben.url()).hash).not.toContain("willkommen")
       await expect(rail.getByRole("link", { name: "Konten" })).toHaveCount(0)
       for (const word of [/Konten/, /Einstellungen/, /Token/i]) await expect(ben.getByText(word)).toHaveCount(0)
@@ -62,6 +62,7 @@ for (const width of [1440, 390]) {
       await expect(ben.getByRole("heading", { name: "Konten" })).toHaveCount(0)
       expect((await ben.request.get(`${site.url}/panel/api/accounts`)).status()).toBe(403)
 
+      await unfold(ben)
       await rail.getByRole("link", { name: "Brotbackkurs" }).click()
       await titel(ben).fill("Brotbackkurs für Kinder")
       await ben.getByRole("button", { name: "Veröffentlichen" }).click()
@@ -80,6 +81,7 @@ for (const width of [1440, 390]) {
       await ben.goto(await invite(page, BEN))
       await ben.getByLabel("Neues Passwort").fill(BENS_PASSWORD)
       await ben.getByRole("button", { name: "Passwort speichern" }).click()
+      await unfold(ben)
       await ben.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
       await expect(titel(ben)).toBeVisible()
 

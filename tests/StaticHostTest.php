@@ -23,6 +23,7 @@ final class StaticHostTest extends TestCase
     use RedirectChanges;
     use TestImages;
     use ExportHistory;
+    use OldAddresses;
 
     /** @var resource|null */
     private $server;
@@ -91,6 +92,17 @@ final class StaticHostTest extends TestCase
         self::assertSame(200, $this->get('/sitemap.xml')['status']);
     }
 
+    /** The addresses of site/redirects.php the tests below export, and where each leads. */
+    private const array OLD = [
+        '/alt' => ['pg_01JFQ9K0NTAKT0000000000000#unten', 301, '/impressum/#unten'],
+        '/Über%20uns.html' => ['/backstube/', 301, '/backstube/'],
+        '/laden' => ['https://laden.example/a%20b?x=$1', 301, 'https://laden.example/a%20b?x=$1'],
+        '/bild.jpg' => ['md_01JFQB00000000000000000000', 302, '/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg'],
+        '/index.html' => ['/', 301, '/'],
+        '/?p=1003' => ['pg_01JFQ9K0NTAKT0000000000000', 301, '/impressum/'],
+        '/backstube?id=7&x=a%20b' => ['https://laden.example/?y=1', 301, 'https://laden.example/?y=1'],
+    ];
+
     #[Group('apache')]
     public function testOnApacheWithoutPhpTheRedirectsAnswerWithTheirStatusAndTheErrorPagesComeInTheirLanguage(): void
     {
@@ -99,6 +111,7 @@ final class StaticHostTest extends TestCase
             self::markTestSkipped('Set LEPORELLO_TEST_HTTPD to an Apache httpd binary.');
         }
         $this->writeHistory();
+        $this->redirectOldAddresses(array_map(static fn (array $old): string => $old[0], self::OLD));
         self::assertSame(0, $this->leporello(['export'])[0]);
         $this->address = self::freeAddress();
         file_put_contents("$this->site.httpd.conf", $this->httpdConf(dirname($httpd, 2)));
@@ -110,6 +123,15 @@ final class StaticHostTest extends TestCase
             self::assertSame('text/html; charset=utf-8', $page['headers']['content-type'] ?? null);
             self::assertSame('no-cache', $page['headers']['cache-control'] ?? null);
         }
+        foreach (self::OLD as $asked => [, $status, $location]) {
+            if ($asked === '/index.html') {
+                continue;
+            }
+            $answer = $this->get(str_replace('Ü', '%C3%9C', $asked));
+            self::assertSame([$status, (str_starts_with($location, '/') ? "http://$this->address" : '') . $location], [$answer['status'], $answer['headers']['location'] ?? null], $asked);
+        }
+        self::assertSame(200, $this->get('/?p=10031')['status']);
+        self::assertSame(200, $this->get('/media/md_01JFQB00000000000000000000/06d0819da0373ed5.jpg')['status'], 'The file only an old address leads to is there.');
         foreach (self::REDIRECTS as $url => ['status' => $status, 'location' => $location]) {
             foreach ([$url, $url === '/en/' ? '/en' : rtrim($url, '/')] as $asked) {
                 $answer = $this->get($asked);

@@ -111,7 +111,7 @@ final readonly class ProposeChange implements Tool
         $schema = $this->site->schema();
         $content = $this->site->content;
         $files = new AtomicFiles("$content/.changes/tmp");
-        $proposal = new Proposal($schema, new Pages($content, $files), ChangeSet::siteFormat("$content/.changes"));
+        $proposal = new Proposal($schema, new Pages($content, $files), ChangeSet::siteFormat("$content/.changes"), $this->site->now());
 
         $unknown = array_diff(array_keys(get_object_vars($arguments)), self::ARGUMENTS);
         if ($unknown !== []) {

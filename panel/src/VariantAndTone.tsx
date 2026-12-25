@@ -41,12 +41,15 @@ export function VariantAndTone(props: {
   )
 }
 
-function Choice(props: {
+/** One of a few choices, as a group of native radio buttons at a path of the draft. */
+export function Choice(props: {
   readonly legend: string
   readonly path: string
   readonly options: ReadonlyArray<{ readonly name: string; readonly label: string; readonly swatch?: ReactNode }>
   /** What the person is told when the stored choice is none the type offers. */
   readonly gone: (name: string | null) => string
+  /** What the choice made means. */
+  readonly hint?: string | undefined
   readonly controller: Editor.Controller
 }) {
   const id = useId()
@@ -78,10 +81,12 @@ function Choice(props: {
         ))}
       </div>
       <div className="fld-about" id={`${id}-about`}>
-        {invalid && (
+        {invalid ? (
           <span className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {props.gone(Predicate.isString(value) ? value : null)}
           </span>
+        ) : (
+          props.hint !== undefined && <span className="hint">{props.hint}</span>
         )}
       </div>
     </fieldset>

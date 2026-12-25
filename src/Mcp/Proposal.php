@@ -48,9 +48,6 @@ final class Proposal
         'create_page' => ['op', 'template', 'path', 'fields', 'translations'],
     ];
 
-    /** A new Page is public and in menus once a person accepts it, which is what an Assistant that proposes a page means. */
-    private const string NEW_PAGE_STATUS = 'listed';
-
     /** How Markdown names what rich text problems name by node and mark. */
     private const array IN_MARKDOWN = [
         'paragraph' => 'paragraphs', 'heading' => '# headings', 'bulletList' => '"- " lists', 'orderedList' => '"1. " lists',
@@ -80,7 +77,7 @@ final class Proposal
 
     private readonly string $source;
 
-    public function __construct(private readonly Site $schema, private readonly Pages $pages, private readonly int $format)
+    public function __construct(private readonly Site $schema, private readonly Pages $pages, private readonly int $format, private readonly \DateTimeImmutable $now)
     {
         $this->source = $schema->sourceLanguage();
     }
@@ -91,7 +88,7 @@ final class Proposal
      */
     public static function ofChangeSet(Site $schema, Pages $pages, ChangeSet $set): self
     {
-        $proposal = new self($schema, $pages, $set->format);
+        $proposal = new self($schema, $pages, $set->format, new \DateTimeImmutable());
         $proposal->changes = $set->changes;
         $created = [];
         foreach ($set->changes as $change) {
@@ -130,6 +127,9 @@ final class Proposal
                 '$path' => 'Adresse der neuen Seite',
                 default => $change->field,
             }, null];
+        }
+        if ($change->field === Page::STATUS) {
+            return ['Sichtbarkeit', null];
         }
         $sections = $template->field($segments[0]);
         if (count($segments) === 2 && $segments[1] === '$order') {
@@ -413,7 +413,7 @@ final class Proposal
             !is_string($path) || !Pages::isPath($path) => 'lower-case words joined by hyphens, and folders by /, such as termine/osterbacken',
             $this->pages->occupied($path) || in_array($path, $this->creates, true) => "a page at $path exists already",
             $parent !== null && !in_array($parent, $this->pages->paths(), true) && !in_array($parent, $this->creates, true) => "no page at $parent to hold it",
-            default => UrlTree::unreachable($path, $this->schema->translationLanguages()),
+            default => UrlTree::unreachable($path, $this->schema->reservedSlugs()),
         };
         if ($template === null) {
             $this->problem("changes[$i].template", 'one of ' . implode(', ', ProposeChange::names($this->schema->toDump()['templates'])));
@@ -421,12 +421,16 @@ final class Proposal
         if ($problem !== null) {
             $this->problem("changes[$i].path", $problem);
         }
-        $fields = $template === null ? null : $this->fields($i, $op->fields ?? null, $template->toDump()['fields'], $template->field(...));
+        $given = $op->fields ?? null;
+        if ($template !== null && ($given === null || $given === [] || $given instanceof \stdClass)) {
+            $given = (object) ((array) $given + $template->defaults($this->now));
+        }
+        $fields = $template === null ? null : $this->fields($i, $given, $template->toDump()['fields'], $template->field(...));
         if ($template === null || $problem !== null || $fields === null || !is_string($path)) {
             return;
         }
         $id = Ids::new('pg');
-        $page = (object) ['format' => $this->format, 'id' => $id, 'template' => $template->name, 'status' => self::NEW_PAGE_STATUS, 'fields' => $fields];
+        $page = (object) ['format' => $this->format, 'id' => $id, 'template' => $template->name, 'status' => UrlTree::newStatus($path), 'fields' => $fields];
         $translations = $this->newTranslations($i, $op->translations ?? null, Page::fromDecoded($page, "changes[$i]"), $template, basename($path));
         if ($translations === null) {
             return;
@@ -534,9 +538,8 @@ final class Proposal
     private function page(int $i, \stdClass $op): array
     {
         $ref = $op->page ?? null;
-        $paths = $this->pages->paths();
-        $id = is_string($ref) ? (Ids::isPage($ref) ? $ref : array_search(trim($ref, '/'), $paths, true)) : false;
-        if (!is_string($id) || !isset($paths[$id])) {
+        $id = is_string($ref) ? $this->pages->idOf($ref) : null;
+        if ($id === null) {
             $this->problem("changes[$i].page", 'no page has the id or path ' . (is_string($ref) ? $ref : json_encode($ref)) . '; get_site lists every page');
 
             return [null, null];
@@ -544,7 +547,7 @@ final class Proposal
         try {
             $page = $this->read[$id] ??= $this->pages->get($id);
         } catch (ContentError $e) {
-            $this->problem("changes[$i].page", "the page {$paths[$id]} cannot be read: {$e->getMessage()}");
+            $this->problem("changes[$i].page", "the page {$this->pages->pathOf($id)} cannot be read: {$e->getMessage()}");
 
             return [null, null];
         }
@@ -556,7 +559,7 @@ final class Proposal
         }
         if ($version !== $page->version()) {
             if (!isset($this->outdated[$id])) {
-                $this->problem("changes[$i].version", "the page {$paths[$id]} changed since you read it; call get_page again and propose on what it says now");
+                $this->problem("changes[$i].version", "the page {$this->pages->pathOf($id)} changed since you read it; call get_page again and propose on what it says now");
             }
             $this->outdated[$id] = true;
 
@@ -564,7 +567,7 @@ final class Proposal
         }
         $template = $this->schema->template($page->template);
         if ($template === null) {
-            $this->problem("changes[$i].page", "the page {$paths[$id]} has the Template $page->template, which the Schema does not declare");
+            $this->problem("changes[$i].page", "the page {$this->pages->pathOf($id)} has the Template $page->template, which the Schema does not declare");
         }
 
         return [$page, $template];

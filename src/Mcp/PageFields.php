@@ -6,6 +6,7 @@ namespace Leporello\Mcp;
 
 use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Schema\Template;
 
 /**
  * The entries `get_page` lists for one Page, collected Field by Field from the Schema dump. Values come
@@ -40,7 +41,7 @@ final class PageFields
     /** Adds every Field of the Page's Template. */
     public function addAll(): void
     {
-        $template = self::map(self::map($this->dump['templates'] ?? null)[$this->page->template] ?? null);
+        $template = self::map($this->page->id === Page::SITE ? $this->dump[Template::SITE] ?? null : self::map($this->dump['templates'] ?? null)[$this->page->template] ?? null);
         foreach (self::entries($template['fields'] ?? null) as $field) {
             $name = self::text($field['name'] ?? null);
             $this->entry($field, $name, $this->page->field($name));

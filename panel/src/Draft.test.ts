@@ -32,6 +32,22 @@ describe("Draft", () => {
     expect(Draft.undo(draft).values.raum).toBeNull()
   })
 
+  it("keeps what arrives of one batch in one step, under later edits and in the steps taken back", () => {
+    const add = (name: string) => (value: unknown) => [value, name].filter((part) => part !== null).join(" ")
+    const without = (value: unknown) => value
+    let draft = Draft.join(fresh(), "batch", "raum", add("Eins"), without)
+    draft = Draft.settle(Draft.edit(draft, "raum", "Eins, am Hafen"))
+    draft = Draft.join(Draft.undo(draft), "batch", "raum", add("Zwei"), without)
+    expect(draft.values.raum).toBe("Eins Zwei")
+    expect(Draft.redo(draft).values.raum).toBe("Eins, am Hafen Zwei")
+
+    expect(Draft.lastBatch(draft)).toBe("batch")
+    const back = Draft.undo(draft)
+    expect(back.values.raum).toBeNull()
+    expect(Draft.canUndo(back)).toBe(false)
+    expect(Draft.redo(back).values.raum).toBe("Eins Zwei")
+  })
+
   it("drops a Field typed back to its before out of the count", () => {
     const draft = Draft.edit(Draft.edit(fresh(), "title", "Brot"), "title", "Brotbackkurs")
     expect(Draft.count(draft)).toBe(0)

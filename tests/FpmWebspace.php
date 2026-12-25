@@ -51,6 +51,8 @@ trait FpmWebspace
             decorate_workers_output = no
             php_admin_value[error_log] = $run/fpm.log
             php_admin_flag[log_errors] = on
+            ; Without it, opcache runs a template for two seconds after a test changed it, when the file was older than that before.
+            php_admin_value[opcache.revalidate_freq] = 0
             $workerEnvironment
             $settings
 

@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // A photo and what it shows, in one go: where a Field requires alt text, the person describes the photo
 // right under it, as part of the Page's draft. On the starter Site, whose Titelbild requires it. With
@@ -23,6 +23,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const openPage = async (page: Page, title: string) => {
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   await expect(formular(page)).toBeVisible()
 }
@@ -125,6 +126,27 @@ test("Schritt zurück takes back the description, then the photo, and an emptied
   await back.click()
   await expect(bild(page)).not.toContainText("dinkelbrot")
   await expect(status(page)).toContainText("Alles ist veröffentlicht")
+})
+
+test("a description typed while the server still refuses the photo without one goes out with it", async ({ page, site }) => {
+  await logIn(page, site)
+  await openTitelbild(page)
+  let answer = () => {}
+  const typed = new Promise<void>((resolve) => (answer = resolve))
+  const saves: Array<number> = []
+  await page.route(/\/panel\/api\/pages\/[^/]+\/change-set$/, async (route) => {
+    const response = await route.fetch()
+    if (saves.push(response.status()) === 1) await typed
+    await route.fulfill({ response })
+  })
+  await bild(page).getByLabel("Bild hochladen").setInputFiles(await site.photo("dinkelbrot.jpg", 1200, 800))
+  await expect.poll(() => saves).toEqual([422])
+  await description(page).fill(DESCRIPTION)
+  await description(page).blur()
+  answer()
+
+  await expect(status(page)).toContainText("Gespeichert")
+  await expect(publishButton(page)).toBeEnabled()
 })
 
 test("a photo and its description survive a reload, and a description without its photo stays out of the draft", async ({ page, site }) => {

@@ -42,6 +42,8 @@ final class StarterWebspaceTest extends TestCase
         $kit = $this->get('/panel/kit/', ['Cookie' => $this->logIn()]);
 
         self::assertSame(200, $kit['status'], $kit['body']);
+        preg_match_all('/ id="([^"]+)"/', $kit['body'], $ids);
+        self::assertSame([], array_keys(array_filter(array_count_values($ids[1]), static fn (int $times): bool => $times > 1)), 'Each Section shows the same sample, but no ID twice.');
         self::assertSame('noindex', $kit['headers']['x-robots-tag'] ?? null);
         self::assertSame('private, no-store', $kit['headers']['cache-control'] ?? null);
         self::assertStringContainsString('<meta name="robots" content="noindex">', $kit['body']);
@@ -76,9 +78,9 @@ final class StarterWebspaceTest extends TestCase
             'karte' => [htmlspecialchars($first($sample('karte'), 'sorten', 'name')), '4,80 €'],
             'kontakt' => [htmlspecialchars($text($sample('kontakt'), 'adresse'))],
             'zitat' => [htmlspecialchars($text($sample('zitat'), 'text'))],
-            'bildreihe' => ['<picture>'],
+            'bildreihe' => ['<picture '],
             'text' => [htmlspecialchars($text($sample('text'), 'titel'))],
-            'bild' => ['<picture>'],
+            'bild' => ['<picture '],
             'faq' => ['<details class="faq-frage">'],
         ];
         foreach ($sections as $key => $html) {
@@ -88,10 +90,10 @@ final class StarterWebspaceTest extends TestCase
             }
         }
         self::assertSame(count($fragen), substr_count($sections['faq liste hell'], '<details class="faq-frage">'));
-        self::assertSame(count($bilder), substr_count($sections['bildreihe drei hell'], '<picture>'));
+        self::assertSame(count($bilder), substr_count($sections['bildreihe drei hell'], '<picture '));
         self::assertStringContainsString('<p class="kit-label">Termine · Liste · Hell · Stand 21. Dezember 2026, 10:00 Uhr</p>', $kit['body']);
-        self::assertStringContainsString('<picture>', $sections['hero geteilt hell'], 'The hero shows its photo beside the text.');
-        self::assertStringNotContainsString('<picture>', $sections['hero schlicht hell'], 'Nur Text shows no photo.');
+        self::assertStringContainsString('<picture ', $sections['hero geteilt hell'], 'The hero shows its photo beside the text.');
+        self::assertStringNotContainsString('<picture ', $sections['hero schlicht hell'], 'Nur Text shows no photo.');
     }
 
     public function testEveryPageHasASearchBoxForItsLanguageAndLoadsTheSearchClientServedAsJavaScriptForAYear(): void
@@ -162,6 +164,21 @@ final class StarterWebspaceTest extends TestCase
                 self::assertSame(200, $this->get($url)['status'], "$from names $url");
             }
         }
+    }
+
+    public function testTheHeadSaysWhatThePageHasForSearchEnginesAndSharedLinks(): void
+    {
+        $home = $this->get('/')['body'];
+        self::assertStringContainsString("<meta name=\"description\" content=\"Sauerteig, Steinofen und Zeit.\nJeden Morgen ab sieben Uhr.\">", $home, 'The hero\'s text stands in for a Kurztext.');
+        self::assertStringContainsString('<link rel="canonical" href="https://backstube-moewe.test/">', $home);
+        self::assertMatchesRegularExpression('~<meta property="og:image" content="https://backstube-moewe\.test/media/md_[0-9A-Z]{26}/[0-9a-f]{16}\.jpg">~', $home);
+
+        $termin = $this->get('/termine/brotbackkurs/')['body'];
+        self::assertStringContainsString('<meta property="og:title" content="Brotbackkurs für Einsteiger">', $termin);
+        self::assertStringContainsString('<meta property="og:url" content="https://backstube-moewe.test/termine/brotbackkurs/">', $termin);
+        self::assertStringContainsString('<meta name="description" content="In drei Stunden backst du dein eigenes Sauerteigbrot. Noch vier Plätze frei.">', $termin);
+
+        self::assertStringNotContainsString('description', explode('</head>', $this->get('/termine/')['body'])[0], 'A Page without such a text has no empty description.');
     }
 
     /** @return string the Cookie header of a fresh session of the first admin */

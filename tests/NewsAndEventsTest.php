@@ -70,9 +70,9 @@ final class NewsAndEventsTest extends TestCase
 
         $this->publishNow([['page' => self::KURS, 'field' => 'start', 'before' => '2027-03-13T10:00', 'after' => '2027-03-27T10:00']]);
 
-        self::assertSame(['RewriteCond %{TIME} <20270320230000'], $this->wakeUpConditions(), 'The Hoffest now ends first.');
         self::assertSame([self::EVENTS[1], self::EVENTS[0], self::EVENTS[2]], $this->listed('/termine/'));
-        self::assertSame('cache/termine/index.html', $this->lastServed(), 'Publish rendered the list again.');
+        self::assertSame('index.php', $this->lastServed(), 'Publish took the list out of the cache.');
+        self::assertSame(['RewriteCond %{TIME} <20270320230000'], $this->wakeUpConditions(), 'The Hoffest now ends first.');
     }
 
     public function testAktuellesListsTheNewestNewsFirstUntilTheLastDayItShows(): void
@@ -81,7 +81,7 @@ final class NewsAndEventsTest extends TestCase
         self::assertSame(['Neu: Möwenkruste', 'Stollen vorbestellen'], $this->listed('/aktuelles/'));
 
         $this->publishNow([
-            ['page' => 'pg_01MAEMNEVES000000000000000', 'field' => '$page', 'before' => null, 'after' => ['format' => 1, 'id' => 'pg_01MAEMNEVES000000000000000', 'template' => 'neuigkeit', 'status' => 'listed', 'fields' => [
+            ['page' => 'pg_01MAEMNEVES000000000000000', 'field' => '$page', 'before' => null, 'after' => ['format' => 2, 'id' => 'pg_01MAEMNEVES000000000000000', 'template' => 'neuigkeit', 'status' => 'listed', 'fields' => [
                 'title' => 'Zwischen den Jahren geöffnet', 'datum' => '2026-12-22', 'bis' => '2026-12-31', 'kurztext' => null, 'inhalt' => null,
             ]]],
             ['page' => 'pg_01MAEMNEVES000000000000000', 'field' => '$path', 'before' => null, 'after' => 'aktuelles/zwischen-den-jahren'],
@@ -94,13 +94,13 @@ final class NewsAndEventsTest extends TestCase
         self::assertSame(array_slice($news, 0, 2), $this->listed('/aktuelles/'), 'Stollen was shown until 23 December.');
         $page = $this->get('/aktuelles/zwischen-den-jahren/')['body'];
         self::assertStringContainsString('<time datetime="2026-12-22" data-field="datum">22. Dezember 2026</time>', $page);
-        self::assertStringContainsString('<address>© 2026 Backstube Möwe', $page);
+        self::assertStringContainsString('<p>© 2026 Backstube Möwe', $page);
 
         $this->clockAt('2026-12-31T23:00:00Z');
         self::assertSame(['Neu: Möwenkruste'], $this->listed('/aktuelles/'));
         $page = $this->get('/aktuelles/zwischen-den-jahren/')['body'];
-        self::assertSame('cache/aktuelles/zwischen-den-jahren/index.html', $this->lastServed(), 'The first visit of the year rendered every cached Page that names the year.');
-        self::assertStringContainsString('<address>© 2027 Backstube Möwe', $page);
+        self::assertSame('index.php', $this->lastServed(), 'The first visit of the year took every Page that names the year out of the cache.');
+        self::assertStringContainsString('<p>© 2027 Backstube Möwe', $page);
     }
 
     /** What #77 has Claude and ChatGPT do. */
@@ -154,7 +154,7 @@ final class NewsAndEventsTest extends TestCase
     {
         $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
         @mkdir("$this->site/content/.changes/pending");
-        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout, $stderr] = $this->leporello(['publish', $id], $this->serverEnvironment);
         self::assertSame(0, $exitCode, $stdout . $stderr);
     }

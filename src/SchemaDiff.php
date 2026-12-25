@@ -8,6 +8,7 @@ use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Media\MediaFile;
 use Leporello\Render\UrlTree;
+use Leporello\Schema\Template;
 
 /**
  * What a Schema change does to Content, for `leporello schema:diff`. It compares two Schema dumps,
@@ -75,7 +76,7 @@ final class SchemaDiff
 
     private function page(Page $page, string $file): void
     {
-        $owner = "templates/$page->template";
+        $owner = self::ownerOf($page);
         if (!isset($this->new['owners'][$owner])) {
             // Its Translations go with it.
             $this->add('orphaned', ['schema' => $owner], ['file' => $file, 'page' => $page->id, 'field' => '$page']);
@@ -91,6 +92,12 @@ final class SchemaDiff
                 }
             }
         }
+    }
+
+    /** Where a Page's Fields sit in the Schema: `templates/termin`, or `site` for the Site Fields. */
+    private static function ownerOf(Page $page): string
+    {
+        return $page->id === Page::SITE ? Template::SITE : "templates/$page->template";
     }
 
     /**
@@ -187,7 +194,7 @@ final class SchemaDiff
     private static function resolve(array $shape, Page $page, string $path): array
     {
         $segments = explode('/', $path);
-        [$owner, $noun] = ["templates/$page->template", "the Template $page->template"];
+        [$owner, $noun] = [self::ownerOf($page), "the Template $page->template"];
         $values = (object) $page->fields();
         for ($i = 0; $i < count($segments); $i += 2) {
             $name = $segments[$i];
@@ -247,6 +254,9 @@ final class SchemaDiff
             foreach (is_array($dump[$kind] ?? null) ? $dump[$kind] : [] as $name => $entry) {
                 self::owner($owners, "$kind/$name", is_array($entry) ? $entry['fields'] ?? null : null);
             }
+        }
+        if (is_array($dump[Template::SITE] ?? null)) {
+            self::owner($owners, Template::SITE, $dump[Template::SITE]['fields'] ?? null);
         }
         $languages = is_array($dump['languages'] ?? null) ? array_values(array_filter($dump['languages'], is_string(...))) : [];
 

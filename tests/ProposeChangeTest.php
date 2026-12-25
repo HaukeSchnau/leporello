@@ -61,7 +61,7 @@ final class ProposeChangeTest extends TestCase
         self::assertMatchesRegularExpression('/\Acs_[0-9A-Z]{26}\z/', $id);
         $set = $pending[$id];
         self::assertSame(['id', 'status', 'format', 'author', 'createdAt', 'note', 'changes'], array_keys($set));
-        self::assertSame([$id, 'proposed', 1, "mcp:$this->tokenId", 'Backstube neu sortiert, Osterbacken als Termin'], [$set['id'], $set['status'], $set['format'], $set['author'], $set['note']]);
+        self::assertSame([$id, 'proposed', 2, "mcp:$this->tokenId", 'Backstube neu sortiert, Osterbacken als Termin'], [$set['id'], $set['status'], $set['format'], $set['author'], $set['note']]);
         self::assertMatchesRegularExpression('/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/', self::str($set['createdAt']));
 
         $changes = self::array($set['changes']);
@@ -84,7 +84,7 @@ final class ProposeChangeTest extends TestCase
             ]],
             ['page' => self::BACKSTUBE, 'field' => 'inhalt/' . self::HOURS, 'before' => $hours, 'after' => null],
             ['page' => $page, 'field' => '$page', 'before' => null, 'after' => [
-                'format' => 1, 'id' => $page, 'template' => 'termin', 'status' => 'listed',
+                'format' => 2, 'id' => $page, 'template' => 'termin', 'status' => 'listed',
                 'fields' => array_replace($termin, [
                     'title' => 'Osterbacken für Kinder',
                     'teaser' => ['type' => 'doc', 'content' => [['type' => 'paragraph', 'content' => [$text('Mit '), $text('bunten', 'italic'), $text(' Hasen')]]]],

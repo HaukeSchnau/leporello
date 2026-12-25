@@ -261,7 +261,7 @@ test("a question in a <summary> takes spaces and opens its answer", async ({ pag
 
 test("a click on an image selects its Field in the card", async ({ page, site }) => {
   await open(page, site, "Brot vom Hafen", BACKSTUBE)
-  await canvas(page).locator("picture").click()
+  await canvas(page).locator("picture img").click()
   await expect(card(page).locator(".fe[data-selected]")).toContainText("Bild hochladen")
   await expect(edited(page)).toHaveCount(0)
 })

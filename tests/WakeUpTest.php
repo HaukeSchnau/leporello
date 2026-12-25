@@ -242,7 +242,7 @@ final class WakeUpTest extends TestCase
         self::assertStringNotContainsString('htaccess', (string) file_get_contents($this->serverRun() . '/error.log'));
     }
 
-    public function testDueReportsTheWakeUpThatTheReRenderAfterItsPublishRecorded(): void
+    public function testDueRendersNothingAndTheNextVisitRecordsTheWakeUpOfWhatItRenders(): void
     {
         $this->offerUntil(['Weihnachten: 8–12 Uhr' => '2027-12-27']);
         $this->schedule(self::CHRISTMAS, self::DEADLINE, self::HOME_TITLE, 'Weihnachten: 8–12 Uhr');
@@ -255,14 +255,18 @@ final class WakeUpTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['due'], $this->serverEnvironment);
 
         self::assertSame(0, $exitCode, $stdout);
-        // Only the Page the new title renders knows this boundary, so only a refresh after the
-        // Publish can report it, and it comes before the later Change set.
-        self::assertSame(['applied' => [['result' => 'live', 'id' => self::CHRISTMAS, 'seq' => 1]], 'nextWakeUp' => '2027-12-26T23:00:00Z'], self::decode($stdout));
-        self::assertSame(['de Weihnachten: 8–12 Uhr'], $this->renders(), 'due re-renders the Page once.');
-        self::assertStringContainsString("RewriteCond %{TIME} <20271226230000\n", $this->read('.htaccess'));
+        self::assertSame(['applied' => [['result' => 'live', 'id' => self::CHRISTMAS, 'seq' => 1]], 'nextWakeUp' => '2027-12-31T00:00:00Z'], self::decode($stdout));
+        self::assertSame([], $this->renders());
+
+        // Only the Page the new title renders knows this boundary, and it comes before the later Change set.
         $this->clockAt('2027-12-20T00:00:01Z');
         self::assertStringContainsString('<p>Angebot bis 2027-12-27</p>', $this->get('/')['body']);
+        self::assertSame('index.php', $this->lastServed());
+        self::assertStringContainsString("RewriteCond %{TIME} <20271226230000\n", $this->read('.htaccess'));
+        $this->clockAt('2027-12-20T00:00:02Z');
+        $this->get('/');
         self::assertSame('cache/index.html', $this->lastServed());
+        self::assertSame(['de Weihnachten: 8–12 Uhr'], $this->renders());
     }
 
     public function testAnEnglishPageRecordsItsBoundaryUnderItsEnglishPathAndReRendersAtIt(): void
@@ -275,6 +279,7 @@ final class WakeUpTest extends TestCase
         ]);
         self::assertSame(0, $exitCode, $stdout);
 
+        $this->get('/en/events/');
         self::assertSame(['/en/events/' => (int) strtotime('2027-12-19T23:00:00Z')], self::decode($this->read('cache/.boundaries')));
         self::assertStringContainsString("RewriteCond %{TIME} <20271219230000\n", $this->read('.htaccess'));
 
@@ -294,6 +299,22 @@ final class WakeUpTest extends TestCase
         self::assertSame('cache/en/events/index.html', $this->lastServed());
     }
 
+    public function testAPageWhoseBoundaryComesWhileItRendersIsNotStored(): void
+    {
+        $this->offerUntil(['Kontakt' => '2027-12-20']);
+        $this->clockAt('2027-12-19T22:59:59Z');
+        $slow = "$this->site.slow";
+        file_put_contents($slow, (string) strtotime('2027-12-19T23:00:01Z'));
+        $template = $this->release() . '/site/templates/seite.php';
+        file_put_contents($template, sprintf("\n<?php if (is_file(%1\$s)) { copy(%1\$s, %2\$s . '.tmp'); rename(%2\$s . '.tmp', %2\$s); unlink(%1\$s); } ?>\n", var_export($slow, true), var_export($this->clockFile(), true)), FILE_APPEND);
+
+        self::assertStringContainsString('Angebot', $this->get('/kontakt/')['body']);
+        self::assertFileDoesNotExist($slow, 'The render took the clock past the end of the offer.');
+
+        self::assertFileDoesNotExist("$this->site/cache/kontakt/index.html");
+        self::assertStringNotContainsString('Angebot', $this->get('/kontakt/')['body']);
+    }
+
     public function testClearingTheWholeCacheKeepsSeqAndTheWakeUpTrueToWhatIsRendered(): void
     {
         $this->offerUntil(['Kontakt' => '2027-12-20', 'Termine' => '2027-12-22']);
@@ -311,6 +332,9 @@ final class WakeUpTest extends TestCase
         $termine = (int) strtotime('2027-12-21T23:00:00Z');
         self::assertFileDoesNotExist("$this->site/cache/kontakt/index.html");
         self::assertSame("1\n", $this->read('cache/.seq'));
+        self::assertSame([], $this->wakeUpConditions(), 'The boundaries left with the Pages.');
+        $this->get('/termine/');
+        $this->get('/en/termine/');
         self::assertSame(['/termine/' => $termine, '/en/termine/' => $termine], self::decode($this->read('cache/.boundaries')));
         self::assertSame("$termine\n", $this->read('cache/.wake'));
         self::assertStringContainsString("RewriteCond %{TIME} <20271221230000\n", $this->read('.htaccess'), 'Kontakt left the cache, and its boundary with it.');
@@ -335,6 +359,7 @@ final class WakeUpTest extends TestCase
         $publish = $this->request('POST', '/panel/api/pages/' . self::TERMINE . '/change-set/publish', $anna, (string) json_encode(['changeSet' => self::changeSetId($autosave), 'rev' => 1]));
         self::assertSame(200, $publish['status'], $publish['body']);
 
+        $this->get('/termine/');
         self::assertStringContainsString("RewriteCond %{TIME} <20271219230000\n", $this->read('.htaccess'));
         $this->clockAt('2027-12-19T22:59:59Z');
         self::assertStringContainsString('<p>Angebot bis 2027-12-20</p>', $this->get('/termine/')['body']);
@@ -397,7 +422,7 @@ final class WakeUpTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => $changes,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));

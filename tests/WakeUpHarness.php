@@ -22,7 +22,7 @@ trait WakeUpHarness
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'approved',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'publishAt' => $publishAt,
             'changes' => [['page' => self::HOME, 'field' => 'title', 'lang' => 'de', 'before' => $before, 'after' => $after]],

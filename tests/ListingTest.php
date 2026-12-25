@@ -42,7 +42,7 @@ final class ListingTest extends TestCase
 
         PHP;
 
-    /** Writes the list before the server's first request, since opcache keeps a template it compiled for two seconds. */
+    /** Writes the list before the server's first request. */
     private function startServer(): void
     {
         file_put_contents($this->release() . '/site/templates/seite.php', sprintf(self::LIST, var_export($this->rendersFile(), true)));
@@ -78,10 +78,13 @@ final class ListingTest extends TestCase
             ['page' => self::MARKT, 'field' => 'gilt', 'before' => ['von' => '2027-12-01', 'bis' => '2028-10-30'], 'after' => ['von' => '2027-12-01', 'bis' => '2028-02-01']],
         ]);
 
-        self::assertSame("Termine\n", file_get_contents($this->rendersFile()), 'Publish rendered the list once, and Kontakt, which lists nothing, not at all.');
-        self::assertSame((int) strtotime('2028-02-01T23:00:00Z') . "\n", $this->read('cache/.wake'), 'The new end is the next wake-up before anyone visits the list.');
+        self::assertSame('', file_get_contents($this->rendersFile()));
+        self::assertSame(['/termine/markt/ Markt am Hafen'], $this->listed('/termine/'));
+        self::assertSame('index.php', $this->lastServed(), 'Publish took the list out of the cache.');
+        self::assertSame((int) strtotime('2028-02-01T23:00:00Z') . "\n", $this->read('cache/.wake'), 'The new end is the next wake-up.');
         self::assertSame(['/termine/markt/ Markt am Hafen'], $this->listed('/termine/'));
         self::assertSame('cache/termine/index.html', $this->lastServed());
+        self::assertSame("Termine\n", file_get_contents($this->rendersFile()), 'Once, and Kontakt, which lists nothing, not at all.');
         $this->get('/kontakt/');
         self::assertSame('cache/kontakt/index.html', $this->lastServed());
 
@@ -126,7 +129,7 @@ final class ListingTest extends TestCase
     {
         $this->publishNow($id, [
             ['page' => $page, 'field' => '$page', 'before' => null, 'after' => [
-                'format' => 1, 'id' => $page, 'template' => 'angebot', 'status' => $status,
+                'format' => 2, 'id' => $page, 'template' => 'angebot', 'status' => $status,
                 'fields' => ['title' => $title, 'gilt' => ['von' => '2027-12-01', 'bis' => $until]],
             ] + ($translations === [] ? [] : ['translations' => $translations])],
             ['page' => $page, 'field' => '$path', 'before' => null, 'after' => $path],
@@ -137,7 +140,7 @@ final class ListingTest extends TestCase
     private function publishNow(string $id, array $changes): void
     {
         @mkdir("$this->site/content/.changes/pending");
-        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout, $stderr] = $this->leporello(['publish', $id], $this->serverEnvironment);
         self::assertSame(0, $exitCode, $stdout . $stderr);
     }

@@ -32,7 +32,7 @@ final class ReleaseTagTest extends TestCase
     private const int SKIPPED = 75;
 
     /** What the tag ships: every path `.gitattributes` doesn't export-ignore. */
-    private const array SHIPPED = ['LICENSE', 'README.md', 'bin', 'composer.json', 'js', 'panel', 'release.json', 'src', 'webspace'];
+    private const array SHIPPED = ['LICENSE', 'README.md', 'bin', 'composer.json', 'js', 'migrations', 'panel', 'release.json', 'src', 'webspace'];
 
     /** Holds the source repository, the forge, the mirror and the Composer Site. */
     private string $work;

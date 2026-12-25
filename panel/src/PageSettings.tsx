@@ -1,32 +1,40 @@
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { useContext, useEffect, useId } from "react"
-import type { Api } from "./Api.ts"
+import { useContext, useEffect, useId, useRef } from "react"
+import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
+import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
-import { ParentSelect } from "./NewPage.tsx"
+import { PagePicker } from "./PagePicker.tsx"
 import { PageTree } from "./PageTree.ts"
+import { useFocus } from "./Uebersetzung.tsx"
+import { Choice } from "./VariantAndTone.tsx"
+import { Visibility } from "./Visibility.ts"
 
 /**
- * The open Page itself rather than its Fields: where it sits, its address in each language, and
- * deleting it. Each is a change in the same editing Change set, so the count, Schritt zurück and
+ * The open Page itself rather than its Fields: where it sits, its address in each language, who sees it,
+ * and deleting it. Each is a change in the same editing Change set, so the count, Schritt zurück and
  * Publish cover it.
  */
-export function PageSettings(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly pages: ReadonlyArray<Api.PageSummary> }) {
+export function PageSettings(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly pages: ReadonlyArray<Api.PageSummary>; readonly dump: Dump.Shape }) {
   const { editing, controller } = props
   const pageChange = useAtomValue(Editor.pageChangeAtom)
   // The start page is `/` in every language, so it has no address of its own, and it stays.
-  if (editing.path === "home" && !editing.created) return null
-  const hasChildren = props.pages.some((page) => page.path.startsWith(`${editing.path}/`))
+  // The Site Fields have no address either, and they stay too.
+  if ((editing.path === "home" && !editing.created) || editing.page === Api.SITE) return null
+  const children = PageTree.below(props.pages, editing.path)
+  const hasChildren = children.length > 0
+  const template = props.pages.find((page) => page.id === editing.page)?.template
 
   return (
     <section className="page-set" aria-label="Seite">
-      <Place editing={editing} controller={controller} pages={props.pages} />
+      <Place editing={editing} controller={controller} pages={props.pages} under={template === undefined ? undefined : props.dump.templates[template]?.under} />
       {editing.languages.map((lang) => (
         <ForeignSlug key={lang} lang={lang} controller={controller} />
       ))}
+      <Sichtbarkeit controller={controller} below={children} />
       <div className="page-del">
         {pageChange === "create" ? (
           <button className="btn-sm" type="button" onClick={() => void controller.discard()}>
@@ -87,9 +95,27 @@ export function Deleting(props: { readonly editing: Editor.Editing; readonly con
   )
 }
 
+/** Who sees the Page. Taking it offline leaves the Pages below it as they are, which the hint says. */
+function Sichtbarkeit(props: { readonly controller: Editor.Controller; readonly below: ReadonlyArray<Api.PageSummary> }) {
+  const status = useAtomValue(Editor.valueAtom("$status"))
+  const says = Visibility.CHOICES.find((choice) => choice.name === status)?.says
+  return (
+    <Choice
+      legend="Sichtbarkeit"
+      path="$status"
+      options={Visibility.CHOICES}
+      gone={() => "Wähl eine der drei Möglichkeiten."}
+      hint={[says, status === "draft" ? Visibility.ofChildren(props.below) : undefined].filter(Predicate.isNotUndefined).join(" ")}
+      controller={props.controller}
+    />
+  )
+}
+
 /** The Page's parent and its German slug, which together are its `$path`. */
-function Place(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly pages: ReadonlyArray<Api.PageSummary> }) {
+function Place(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly pages: ReadonlyArray<Api.PageSummary>; readonly under: ReadonlyArray<string> | undefined }) {
   const id = useId()
+  const box = useRef<HTMLDivElement>(null)
+  useFocus("$path", box, `#${CSS.escape(`${id}-slug`)}`)
   const [value, setValue] = useAtom(Editor.valueAtom("$path"))
   const problem = useAtomValue(Editor.problemAtom("$path"))
   const path = Predicate.isString(value) ? value : ""
@@ -97,15 +123,14 @@ function Place(props: { readonly editing: Editor.Editing; readonly controller: E
   const slug = PageTree.slug(path)
   const about = `${id}-about`
   return (
-    <div className="fld">
+    <div className="fld" ref={box}>
       <label className="fld-l" htmlFor={`${id}-under`}>
         Liegt unter
       </label>
-      <ParentSelect
+      <PagePicker
         id={`${id}-under`}
-        pages={props.pages}
+        places={PageTree.places(props.pages, props.under, under).filter((place) => props.editing.created || place.path !== props.editing.path)}
         value={under}
-        moving={props.editing.created ? undefined : props.editing.path}
         describedBy={about}
         invalid={problem !== undefined}
         onChange={(next) => {
@@ -154,8 +179,10 @@ export function ForeignSlug(props: { readonly lang: string; readonly controller:
   const [path] = useAtom(Editor.valueAtom("$path"))
   const problem = useAtomValue(Editor.problemAtom(key))
   const text = Predicate.hasProperty(value, "value") && Predicate.isString(value.value) ? value.value : ""
+  const box = useRef<HTMLDivElement>(null)
+  useFocus(key, box)
   return (
-    <div className="fld">
+    <div className="fld" ref={box}>
       <label className="fld-l" htmlFor={id}>
         Adresse auf {Language.name(props.lang)}
       </label>

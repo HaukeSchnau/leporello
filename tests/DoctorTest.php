@@ -26,7 +26,7 @@ final class DoctorTest extends TestCase
 
     private const string EMAIL = 'anna@backstube-moewe.test';
     private const string PASSWORD = 'Sauerteig seit 1987';
-    private const string CHECKS = 'php extensions memory webp flock link htaccessDeny cache time apacheZone authorization outboundHttps pdfText';
+    private const string CHECKS = 'php extensions memory webp upload flock link htaccessDeny cache time apacheZone authorization outboundHttps pdfText';
 
     /** @var resource|null the local HTTPS server */
     private $https = null;
@@ -46,6 +46,7 @@ final class DoctorTest extends TestCase
         self::assertSame(['ok' => true, 'version' => PHP_VERSION], $doctor['checks']['php']);
         self::assertSame(['ok' => true, 'missing' => [], 'images' => ['gd'], 'intl' => true], $doctor['checks']['extensions']);
         self::assertSame(['ok' => true, 'memoryLimitMb' => 128, 'pixelBudgetMp' => 19.6], $doctor['checks']['memory']);
+        self::assertSame(['ok' => true, 'maxBytes' => 128 << 20], $doctor['checks']['upload']);
         self::assertSame(['ok' => true, 'zone' => 'UTC'], $doctor['checks']['apacheZone']);
         self::assertSame(['ok' => true, 'fallback' => []], $doctor['checks']['pdfText'], 'The fixture\'s PDF has its text.');
         self::assertContains('GET /_leporello/doctor/time 200 index.php', $this->accessLog(), 'PHP answered the probe whose deadline has passed.');
@@ -57,6 +58,22 @@ final class DoctorTest extends TestCase
         self::assertSame(200, $kept['status'], $kept['body']);
         self::assertSame($doctor['report'], self::decode($kept['body']));
         self::assertSame('no-store', $kept['headers']['cache-control']);
+    }
+
+    public function testAHostThatTakesNoLargeBodyIsReportedAndThePanelLearnsTheLimit(): void
+    {
+        // Apache holds LimitRequestBody only against a CGI, which this host's PHP-FPM is not, so a rule answers as it would.
+        $this->serve(directives: "RewriteEngine On\nRewriteCond expr \"%{HTTP:Content-Length} -gt " . (20 << 20) . "\"\nRewriteRule ^ - [R=413,L]");
+
+        $doctor = $this->runDoctor();
+
+        self::assertSame([
+            'ok' => false,
+            'maxBytes' => 16 << 20,
+            'message' => 'Der Webserver nimmt keine Datei an, die größer als 16 MB ist. Leporello nimmt Filme und Tonaufnahmen bis 128 MB, wenn der Hoster es erlaubt.',
+        ], $doctor['checks']['upload']);
+        $media = $this->request('GET', '/panel/api/media', $this->admin());
+        self::assertSame(['image' => 16 << 20, 'pdf' => 16 << 20, 'audio' => 16 << 20, 'video' => 16 << 20], self::decode($media['body'])['maxBytes']);
     }
 
     public function testABrokenFlockSwitchesTheSiteToTheMkdirLockAndSaysSo(): void
@@ -203,8 +220,8 @@ final class DoctorTest extends TestCase
 
         self::assertSame([
             'ok' => false,
-            'fallback' => [['id' => $id, 'title' => null]],
-            'message' => "Aus einer PDF-Datei ließ sich kein Text lesen, deshalb findet die Suche sie nur über Titel und Bildunterschrift: $id.",
+            'fallback' => [['id' => $id, 'title' => basename($this->site)]],
+            'message' => "Aus einer PDF-Datei ließ sich kein Text lesen, deshalb findet die Suche sie nur über Titel und Bildunterschrift: " . basename($this->site) . " ($id).",
         ], $doctor['checks']['pdfText']);
     }
 
@@ -309,7 +326,7 @@ final class DoctorTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => [['page' => $home['id'], 'field' => 'title', 'before' => $home['fields']['title'], 'after' => $title]],
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");

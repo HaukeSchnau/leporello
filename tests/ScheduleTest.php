@@ -414,7 +414,7 @@ final class ScheduleTest extends TestCase
     private function pendingSet(string $id, string $author, array $changes, string $publishAt): void
     {
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
-            'id' => $id, 'status' => 'approved', 'format' => 1, 'author' => $author, 'publishAt' => $publishAt,
+            'id' => $id, 'status' => 'approved', 'format' => 2, 'author' => $author, 'publishAt' => $publishAt,
             'changes' => array_map(static fn (string $field, array $values) => ['page' => self::KURS, 'field' => $field, 'before' => $values[0], 'after' => $values[1]], array_keys($changes), $changes),
         ]));
     }

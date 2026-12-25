@@ -38,7 +38,7 @@ final class PdfSearchApacheTest extends TestCase
         self::assertIsString($id);
         $name = substr(hash('sha256', $bytes), 0, 16) . '.pdf';
         $this->publish([
-            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => null, 'after' => 'Preisliste'],
+            ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => basename($this->site), 'after' => 'Preisliste'],
             ['page' => self::HOME, 'field' => 'inhalt/' . self::HERO . '/ziel', 'before' => 'pg_01MAC74CGM9KQD1MBMR9VNNMZP', 'after' => $id],
         ]);
 
@@ -94,7 +94,7 @@ final class PdfSearchApacheTest extends TestCase
         $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
         @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(
-            ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes],
+            ['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => $changes],
             JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         ));
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);

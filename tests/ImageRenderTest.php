@@ -36,14 +36,14 @@ final class ImageRenderTest extends TestCase
 
         self::assertSame(200, $german['status'], $this->serverLog());
         self::assertStringContainsString(
-            '<picture>'
-            . "<source type=\"image/webp\" srcset=\"{$srcset('webp')}\" sizes=\"$sizes\">"
-            . "<img src=\"$stem-1600.jpg\" srcset=\"{$srcset('jpg')}\" sizes=\"$sizes\" width=\"3200\" height=\"2400\" alt=\"Brote im Ofen &amp; auf dem Blech\">"
+            '<picture style="display:contents">'
+            . "<source hidden type=\"image/webp\" srcset=\"{$srcset('webp')}\" sizes=\"$sizes\">"
+            . "<img src=\"$stem-1600.jpg\" srcset=\"{$srcset('jpg')}\" sizes=\"$sizes\" width=\"3200\" height=\"2400\" alt=\"Brote im Ofen &amp; auf dem Blech\" loading=\"lazy\">"
             . '</picture>',
             $german['body'],
         );
         self::assertSame(200, $english['status'], $this->serverLog());
-        self::assertStringContainsString('alt="Loaves in the oven"></picture>', $english['body']);
+        self::assertStringContainsString('alt="Loaves in the oven" loading="lazy"></picture>', $english['body']);
     }
 
     public function testAnImageWithoutAltTextGetsAnEmptyAltAndTheTemplateMayGiveItsOwn(): void
@@ -54,9 +54,19 @@ final class ImageRenderTest extends TestCase
 
         $body = $this->get('/termine/brotbackkurs/')['body'];
 
-        self::assertStringContainsString('width="300" height="200" alt=""></picture>', $body);
-        self::assertStringContainsString('width="300" height="200" alt="Brotbackkurs"></picture>', $body);
+        self::assertStringContainsString('width="300" height="200" alt="" loading="lazy"></picture>', $body);
+        self::assertStringContainsString('width="300" height="200" alt="Brotbackkurs" loading="lazy"></picture>', $body);
         self::assertSame(2, substr_count($body, 'sizes="100vw"><img'), 'Both have a WebP source at 300 px.');
+    }
+
+    public function testATemplateSetsTheClassTheLoadingAndThePriorityOfAnImageByName(): void
+    {
+        $this->showTheCourseImage("<?= \$page->bild->img('50vw', class: 'rund \"gross\"', fetchpriority: 'high') ?>\n<?= \$page->bild->img(loading: 'eager') ?>");
+
+        $body = $this->get('/termine/brotbackkurs/')['body'];
+
+        self::assertStringContainsString(' alt="Ein Laib Brot" class="rund &quot;gross&quot;" loading="eager" fetchpriority="high"></picture>', $body, 'An image to load first does not wait for the scroll.');
+        self::assertStringContainsString(' alt="Ein Laib Brot" loading="eager"></picture>', $body);
     }
 
     private function showTheCourseImage(string $php): void
@@ -97,7 +107,7 @@ final class ImageRenderTest extends TestCase
     {
         @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(
-            ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes],
+            ['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => $changes],
             JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE,
         ));
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);

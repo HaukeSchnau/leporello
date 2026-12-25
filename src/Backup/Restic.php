@@ -122,23 +122,27 @@ final readonly class Restic
     }
 
     /**
-     * The newest copy of one stored file that $isGood accepts, or null when no snapshot holds one.
+     * Writes the newest copy of one stored file that $isGood accepts to $path, or leaves nothing there
+     * when no snapshot holds one.
      *
      * @param string $file its path in the snapshot, such as `media/md_…/….jpg`
-     * @param \Closure(string): bool $isGood given the file's bytes
-     * @return ?array{string, string} the snapshot's short ID and the bytes
+     * @param \Closure(): bool $isGood whether the copy now at $path is
+     * @return ?string the snapshot's short ID
      */
-    public function newest(string $file, \Closure $isGood): ?array
+    public function newest(string $file, string $path, \Closure $isGood): ?string
     {
         // One line per snapshot with the file in it, or nothing.
         $matches = json_decode($this->run(['find', '--json', ...$this->filter(), "/$file"]), true);
         $holding = array_map(static fn (mixed $match): mixed => is_array($match) ? $match['snapshot'] ?? null : null, is_array($matches) ? $matches : []);
         foreach ($holding === [] ? [] : $this->snapshots() as ['id' => $id]) {
-            $bytes = in_array($id, $holding, true) ? $this->run(['dump', $id, "/$file"]) : null;
-            if ($bytes !== null && $isGood($bytes)) {
-                return [substr($id, 0, 8), $bytes];
+            if (in_array($id, $holding, true)) {
+                $this->run(['dump', $id, "/$file"], into: $path);
+                if ($isGood()) {
+                    return substr($id, 0, 8);
+                }
             }
         }
+        @unlink($path);
 
         return null;
     }
@@ -172,15 +176,16 @@ final readonly class Restic
 
     /**
      * @param list<string> $arguments
-     * @return string what restic printed on stdout
+     * @param ?string $into a file that takes what restic prints on stdout, for one that may be too large for memory
+     * @return string what restic printed on stdout, unless a file took it
      */
-    private function run(array $arguments, ?string $cwd = null): string
+    private function run(array $arguments, ?string $cwd = null, ?string $into = null): string
     {
-        $process = @proc_open(['restic', ...self::WAIT_FOR_LOCK, ...$arguments], [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, $this->env);
+        $process = @proc_open(['restic', ...self::WAIT_FOR_LOCK, ...$arguments], [0 => ['file', '/dev/null', 'r'], 1 => $into === null ? ['pipe', 'w'] : ['file', $into, 'w'], 2 => ['pipe', 'w']], $pipes, $cwd, $this->env);
         if (!is_resource($process)) {
             throw new ContentError('Could not start restic. The backup needs restic on the PATH.');
         }
-        $stdout = (string) stream_get_contents($pipes[1]);
+        $stdout = $into === null ? (string) stream_get_contents($pipes[1]) : '';
         $stderr = (string) stream_get_contents($pipes[2]);
         $exitCode = proc_close($process);
         if ($exitCode !== 0) {

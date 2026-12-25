@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react"
 import { useState } from "react"
 import { AltText } from "./AltText.ts"
-import type { Api } from "./Api.ts"
+import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
@@ -19,7 +19,7 @@ import { choiceAt } from "./VariantAndTone.tsx"
 
 type Published = Extract<Editor.Outcome, { readonly kind: "published" }>
 
-const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $file: "Fassung der Datei" }
+const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $status: "Sichtbarkeit", $file: "Fassung der Datei" }
 
 /** A Field change in a person's words, such as "Abschnitt 1: Titelbild, Überschrift". */
 const describe = (editing: Editor.Editing, change: Draft.Sent, files: ReadonlyArray<Api.MediaFile>): string => {
@@ -75,7 +75,8 @@ export function RevertButton(props: { readonly published: Published; readonly ti
       {asking && (
         <Modal title="Veröffentlichung zurücknehmen?" onClose={() => setAsking(false)}>
           <p className="rg-p">
-            Du hast die {media ? "Datei" : "Seite"} {name} {when(at)} veröffentlicht.
+            Du hast {media ? "die Datei " : editing.page === Api.SITE ? "" : "die Seite "}
+            {name} {when(at)} veröffentlicht.
           </p>
           {editing.created ? (
             <p className="rg-p">Wenn du das zurücknimmst, verschwindet die neue Seite von der Website und aus der Liste der Seiten. Ihr Inhalt ist dann weg.</p>

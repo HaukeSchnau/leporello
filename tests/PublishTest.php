@@ -40,7 +40,7 @@ final class PublishTest extends TestCase
 
         self::assertSame(<<<'JSON'
             {
-                "format": 1,
+                "format": 2,
                 "id": "pg_01JFQ9H0ME0000000000000000",
                 "template": "seite",
                 "status": "listed",
@@ -136,7 +136,7 @@ final class PublishTest extends TestCase
         $changeSet = [
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'createdAt' => '2027-12-18T09:12:00Z',
             ...$extra,

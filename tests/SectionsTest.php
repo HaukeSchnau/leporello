@@ -318,7 +318,7 @@ final class SectionsTest extends TestCase
         file_put_contents($this->site . "/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             ...$extra,
             'changes' => array_map(static fn (array $change) => ['page' => self::PAGE, 'field' => $change[0], 'lang' => 'de', 'before' => $change[1], 'after' => $change[2]], $changes),
@@ -330,7 +330,7 @@ final class SectionsTest extends TestCase
     {
         mkdir(dirname($this->site . '/' . $file), 0777, true);
         file_put_contents($this->site . '/' . $file, json_encode(
-            ['format' => 1, 'id' => $id, 'template' => 'abschnitte', 'status' => 'listed', 'fields' => $fields],
+            ['format' => 2, 'id' => $id, 'template' => 'abschnitte', 'status' => 'listed', 'fields' => $fields],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         ) . "\n");
     }

@@ -18,6 +18,7 @@ use PHPUnit\Framework\TestCase;
 #[Group('apache')]
 final class BackupTest extends TestCase
 {
+    use TestFilms;
     use Webspace {
         setUp as private setUpWebspace;
         tearDown as private tearDownWebspace;
@@ -141,7 +142,7 @@ final class BackupTest extends TestCase
         self::assertSame(0, $exitCode, $stdout . $stderr);
         $answer = self::decode($stdout);
         self::assertSame(['snapshot', 'time', 'restored', 'copied', 'damaged', 'replaced', 'check'], array_keys($answer));
-        self::assertSame(['format' => 1, 'pages' => 5, 'pending' => 1, 'log' => 2, 'media' => 3], $answer['restored']);
+        self::assertSame(['format' => 2, 'pages' => 5, 'pending' => 1, 'log' => 2, 'media' => 3], $answer['restored']);
         self::assertSame(self::NOW, $answer['time']);
         self::assertIsString($answer['snapshot']);
         self::assertSame("storage/snapshots/restic-{$answer['snapshot']}.replaced.zip", $answer['replaced']);
@@ -274,6 +275,23 @@ final class BackupTest extends TestCase
         self::assertSame(hash_file('sha256', $large), hash_file('sha256', "$this->repository/media/" . dirname(self::PDF) . '/film.bin'));
     }
 
+    public function testAGoodCopyOfAFilmTakesLittleMemory(): void
+    {
+        self::writeLongFilm("$this->backups/lang.mp4", 60);
+        [$exitCode, $stdout] = $this->leporello(['media:import', "$this->backups/lang.mp4"]);
+        self::assertSame(0, $exitCode, $stdout);
+        $film = (glob("$this->site/media/md_*/*.mp4") ?: [])[0] ?? '';
+        $hash = hash_file('sha256', $film);
+        self::assertSame(0, $this->backup('2027-03-30T02:00:00Z')[0]);
+        file_put_contents($film, 'halb');
+
+        [$exitCode, $stdout, $stderr] = $this->backup(php: ['-d', 'memory_limit=48M']);
+
+        self::assertSame(1, $exitCode, $stdout . $stderr);
+        self::assertCount(1, (array) self::decode($stdout)['damaged']);
+        self::assertSame($hash, hash_file('sha256', $this->restored('latest') . substr($film, strlen($this->site))));
+    }
+
     public function testARedactionLeavesTheNextNightsBackupWithoutTheOldValuesAndOlderSnapshotsKeepThemUntilTheyExpire(): void
     {
         $photo = $this->importPhoto();
@@ -359,7 +377,7 @@ final class BackupTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
             'id' => $id,
             'status' => $status,
-            'format' => 1,
+            'format' => 2,
             'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000',
             'createdAt' => '2026-12-20T10:00:00Z',
             'changes' => [['page' => self::HOME, 'field' => 'title', 'before' => $before, 'after' => $after]],
@@ -370,9 +388,10 @@ final class BackupTest extends TestCase
      * The nightly job, with the secrets CI hands over as files.
      *
      * @param array<string, string> $env
+     * @param list<string> $php options for the PHP binary
      * @return array{int, string, string}
      */
-    private function backup(string $now = self::NOW, array $env = []): array
+    private function backup(string $now = self::NOW, array $env = [], array $php = []): array
     {
         return $this->inRepository(['backup', $this->sftpTarget()], $env + [
             'LEPORELLO_SFTP_KEY_FILE' => "$this->sftpRun/client_key",
@@ -380,7 +399,7 @@ final class BackupTest extends TestCase
             'LEPORELLO_SNAPSHOT_TOKEN_FILE' => "$this->backups/snapshot-token",
             'LEPORELLO_TEST_SITE_ADDRESS' => $this->address,
             'LEPORELLO_TEST_NOW' => $now,
-        ]);
+        ], $php);
     }
 
     /**

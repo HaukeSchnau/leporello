@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Leporello\Media;
 
-use Leporello\ContentError;
-
 /**
  * What an uploaded image becomes in the library: an upright master of at most 3200 px on the long
  * edge, and beside it each width a visitor's browser may pick, all without metadata. It all happens
@@ -32,17 +30,19 @@ final class ImagePipeline
     private const float PROGRESSIVE_COST = 1.4;
 
     /**
-     * The files an upload becomes, by name, and the version that names its master. A PDF stays as it came.
+     * The files an uploaded photo becomes, by name, and the version that names its master. None for a
+     * file that is stored as it is: a GIF, whose pictures would become one, and everything that is no image.
      *
      * @param Version $upload what Upload::check() found
      * @param string $name the client's file name, for messages
      * @return array{Version, array<string, string>}
      */
-    public static function files(string $bytes, array $upload, string $name): array
+    public static function files(string $path, array $upload, string $name): array
     {
-        if (!isset($upload['width'], $upload['height'])) {
-            return [$upload, [$upload['name'] => $bytes]];
+        if (!isset($upload['width'], $upload['height']) || $upload['type'] === 'image/gif') {
+            return [$upload, []];
         }
+        $bytes = (string) file_get_contents($path);
         [$progressive, $orientation] = $upload['type'] === 'image/jpeg' ? self::jpegHeader($bytes) : [false, 1];
         $backend = self::backend($upload, $progressive, $orientation, $name);
         [$master, $width, $height, $derived] = $backend($bytes, $name);
@@ -133,7 +133,7 @@ final class ImagePipeline
             throw new ImageTooLarge($name, (int) $budget);
         }
 
-        throw new ContentError("$name: this host has neither GD nor Imagick with " . match ($type) {
+        throw new Refused(Refusal::NoResize, "$name: this host has neither GD nor Imagick with " . match ($type) {
             'image/png' => 'PNG',
             'image/webp' => 'WebP',
             default => 'JPEG',
@@ -165,7 +165,7 @@ final class ImagePipeline
     {
         $image = @imagecreatefromstring($bytes);
         if ($image === false) {
-            throw new ContentError("$name cannot be decoded.");
+            throw new Refused(Refusal::Damaged, "$name cannot be decoded.");
         }
         if (!imageistruecolor($image)) {
             imagepalettetotruecolor($image);
@@ -257,7 +257,7 @@ final class ImagePipeline
         try {
             $image->readImageBlob($bytes);
         } catch (\ImagickException) {
-            throw new ContentError("$name cannot be decoded.");
+            throw new Refused(Refusal::Damaged, "$name cannot be decoded.");
         }
         $image->autoOrient();
         $image->stripImage();

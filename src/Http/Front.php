@@ -13,8 +13,10 @@ use Leporello\Forms\Inbox;
 use Leporello\Forms\Outcome;
 use Leporello\Mcp\Server;
 use Leporello\Render\HtmlCache;
+use Leporello\Render\OldAddresses;
 use Leporello\Render\Rendered;
 use Leporello\Render\Renderer;
+use Leporello\Serve;
 use Leporello\SiteFiles;
 
 /**
@@ -58,7 +60,7 @@ final class Front
     /** @return array{int, string, array<string, string>} status, body and extra headers */
     private static function answer(SiteFiles $site): array
     {
-        if (!in_array(self::host(), $site->config()->hosts, true)) {
+        if (!in_array(self::host(), $site->config()->hosts, true) && !Serve::takes(self::host())) {
             return [421, self::statusPage('Misdirected Request'), []];
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
@@ -160,11 +162,15 @@ final class Front
     private static function page(SiteFiles $site, string $path, Renderer $renderer, ?HtmlCache $cache, ?Outcome $outcome = null): array
     {
         $query = self::server('QUERY_STRING');
-        $withQuery = static fn (string $path): string => $path . ($query === '' ? '' : "?$query");
-        $missing = static fn (bool $gone): string => $renderer->missing($path, $gone);
+        $withQuery = static fn (string $location): string => OldAddresses::withQuery($location, $query);
+        $missing = static fn (bool $gone): string => self::missing($site, $path, $renderer, $cache, $gone);
 
         if ($path === '/sitemap.xml') {
             return [200, $renderer->sitemap(), ['Content-Type' => 'application/xml; charset=utf-8']];
+        }
+        $old = $renderer->redirectQuery($path, $query);
+        if ($old !== null) {
+            return self::redirected($old, static fn (string $location): string => $location, $missing);
         }
         if (!str_ends_with($path, '/')) {
             // Straight to where the slash path leads, so an old URL without its slash is one hop too.
@@ -174,16 +180,7 @@ final class Front
         }
 
         if ($cache !== null && self::isAnonymousGet($query)) {
-            // Under the lock, so a Publish cannot re-render this Page between our read and our store.
-            $rendered = Publish::of($site, $site->schema())->onceCaughtUp(static function () use ($cache, $renderer, $path): ?Rendered {
-                $dates = $renderer->dates();
-                $rendered = $renderer->render($path, $dates);
-                if ($rendered !== null) {
-                    $cache->store($path, $rendered, $dates->nextBoundary());
-                }
-
-                return $rendered;
-            });
+            $rendered = self::stored($site, $path, $renderer, $cache);
         } else {
             if ($cache?->isStale() === true) {
                 Publish::of($site, $site->schema())->onceCaughtUp(static fn () => null);
@@ -195,6 +192,51 @@ final class Front
             return [$outcome?->httpStatus() ?? 200, $rendered->html, $rendered->hasForm ? ['Cache-Control' => 'no-store'] : []];
         }
         return self::redirected($renderer->redirect($path), $withQuery, $missing);
+    }
+
+    /** The Page at $path, rendered and stored in the HTML cache, once for all who ask for it at the same time. Null when there is none. */
+    private static function stored(SiteFiles $site, string $path, Renderer $renderer, HtmlCache $cache): ?Rendered
+    {
+        $isNew = $cache->cached($path) === null;
+
+        // Under the lock, so a Publish cannot let go of this Page between our read and our store.
+        return Publish::of($site, $site->schema())->onceCaughtUp(static function () use ($cache, $renderer, $path, $isNew): ?Rendered {
+            $html = $isNew ? $cache->cached($path) : null;
+            if ($html !== null) {
+                // Another visitor's request rendered it while this one waited for the lock.
+                return new Rendered($html, false, []);
+            }
+            $dates = $renderer->dates();
+            $rendered = $renderer->render($path, $dates);
+            if ($rendered !== null) {
+                $cache->store($path, $rendered, $dates->nextBoundary());
+            }
+
+            return $rendered;
+        });
+    }
+
+    /**
+     * What a visitor sees at $path, which serves no Page: the Site's own Page for that, or Leporello's.
+     * The Page comes from the HTML cache whatever the request is, since scanners ask for hundreds of paths
+     * that never were, and one whose template fails must not make each of them a 500.
+     */
+    private static function missing(SiteFiles $site, string $path, Renderer $renderer, ?HtmlCache $cache, bool $gone): string
+    {
+        $page = $renderer->missingPage($path);
+        if ($page === null) {
+            return $renderer->missing($path, $gone);
+        }
+        try {
+            $html = $cache === null || self::cookie(Preview::COOKIE) !== ''
+                ? $renderer->render($page)?->html
+                : ($cache->isStale() ? null : $cache->cached($page)) ?? self::stored($site, $page, $renderer, $cache)?->html;
+        } catch (\Throwable $e) {
+            error_log("Leporello: the Page for a missing path failed: $e");
+            $html = null;
+        }
+
+        return $html ?? $renderer->missing($path, $gone);
     }
 
     /**

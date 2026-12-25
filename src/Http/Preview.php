@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Changes\FieldChange;
 use Leporello\Changes\PreviewLink;
 use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
@@ -17,7 +18,8 @@ use Leporello\TestHooks;
  * The Site as a preview link shows it. Opening `/_leporello/vorschau/<token>` puts the token in a
  * cookie and sends the visitor to the Page the Change set changes. From then on every Page that
  * visitor opens renders with the set applied, under a banner, so links and the menu stay inside the
- * preview. Each request opens the link again, so one that expires, is revoked, or whose set went
+ * preview. A Page the set touches shows at its address though it isn't public, since whoever shares the
+ * link wants it seen. Each request opens the link again, so one that expires, is revoked, or whose set went
  * live or was discarded stops at once.
  *
  * A preview is only ever answered by PHP: neither `.htaccess` nor Front serves or stores the HTML
@@ -58,7 +60,7 @@ final readonly class Preview
         $schema = $site->schema();
         $live = UrlState::pagesIn($site->content, $schema->translationLanguages());
         $publish = Publish::of($site, $schema);
-        $tree = UrlTree::of($site, $publish->previewAll($live, $set->changes));
+        $tree = UrlTree::of($site, $publish->previewAll($live, $set->changes), array_map(static fn (FieldChange $change): string => $change->page, $set->changes));
         $page = $set->changes[0]->page ?? null;
 
         return new self($link, new Renderer($site, $tree, $publish->media()->library($set->changes)), $page === null ? null : $tree->href($page, $schema->sourceLanguage()));

@@ -19,6 +19,7 @@ use Leporello\Changes\Publish;
 use Leporello\Changes\Redact;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Content\Unreadable;
 use Leporello\Deploy\Deploy;
 use Leporello\Deploy\DeployError;
 use Leporello\Deploy\Preflight;
@@ -27,7 +28,6 @@ use Leporello\Design\Design;
 use Leporello\Mail\MailError;
 use Leporello\Mail\Mailer;
 use Leporello\Mcp\Markdown;
-use Leporello\Media\ImagePipeline;
 use Leporello\Media\Import;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
@@ -37,6 +37,7 @@ use Leporello\Media\Uses;
 use Leporello\Render\ClockReads;
 use Leporello\Render\TemplateAnalysis;
 use Leporello\Render\TemplateClasses;
+use Leporello\Render\UrlState;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 use Leporello\Search\Query;
@@ -64,6 +65,9 @@ final class Cli
           build          write the Schema dump, the typed template classes, the PHPStan config and the
                          Site's CSS to build/, after checking the design
           check          build, then report every problem in the Site and render every Page
+          serve [<port>]
+                         show the Site in this repository at http://localhost:8000 or <port>, with a
+                         link that opens the panel; builds again when site/ or assets/ changes
           schema:diff    what changing the Schema since the last build does to Content; writes nothing
           publish <id>   Publish the pending Change set <id>
           due            Publish every scheduled Change set whose time has come
@@ -81,8 +85,9 @@ final class Cli
                          or with $file a media file's old bytes, with every copy on the webspace, and
                          record that it ran; deletes the snapshots a rollback may need, and names the
                          copies out of its reach, such as the backups
-          media:import <file>
-                         add a file to the media library
+          media:import <path>...
+                         add files, and every file in a folder, to the media library in one
+                         Change set; names each file it refuses and exits with 1 then
           media:replace <md_id> <file>
                          make a file the media file's new version; the old bytes stay
           media:delete <md_id>
@@ -146,6 +151,7 @@ final class Cli
                 $arguments === ['--version'] => [0, null],
                 $arguments === ['build'] => self::build($site),
                 $arguments === ['check'] => self::check($site),
+                ($arguments[0] ?? null) === 'serve' && count($arguments) <= 2 && ctype_digit($arguments[1] ?? '8000') => self::serve($site, (int) ($arguments[1] ?? 8000), $stdout),
                 $arguments === ['schema:diff'] => self::schemaDiff($site),
                 $arguments === ['adopt'] => self::adopt($site),
                 $arguments === ['due'] => self::due($site),
@@ -170,7 +176,7 @@ final class Cli
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
-                count($arguments) === 2 && $arguments[0] === 'media:import' => self::importMedia($site, $arguments[1]),
+                count($arguments) >= 2 && $arguments[0] === 'media:import' => self::importMedia($site, array_slice($arguments, 1)),
                 count($arguments) === 3 && $arguments[0] === 'media:replace' => self::replaceMedia($site, self::mediaId($arguments[1]), $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'media:delete' => self::deleteMedia($site, self::mediaId($arguments[1])),
                 count($arguments) === 2 && $arguments[0] === 'richtext:from-markdown' => self::fromMarkdown($arguments[1]),
@@ -181,7 +187,7 @@ final class Cli
             fwrite($stderr, ($e->getMessage() === '' ? '' : $e->getMessage() . "\n") . self::USAGE);
 
             return 2;
-        } catch (ContentError | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
+        } catch (ContentError | Unreadable | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
             fwrite($stdout, Json::encode(['error' => $e->getMessage()] + ($e instanceof DeployError ? $e->details : [])));
 
             return 1;
@@ -213,12 +219,13 @@ final class Cli
 
             return [1, ['error' => "The design has $count.", 'problems' => $design->problems]];
         }
-        self::write($site, $files + $design->files);
+        self::write($site, $files + $design->files, $design->copies);
 
         return [0, [
             'schema' => 'build/schema.json',
             'classes' => 'build/classes.php',
             'phpstan' => 'build/phpstan.neon',
+            'assets' => 'build/assets.php',
             'tokens' => 'build/tokens.css',
             'css' => "build/$design->bundle",
             'stylesheet' => 'build/stylesheet.html',
@@ -227,7 +234,25 @@ final class Cli
     }
 
     /**
-     * What `build` writes from a Schema without problems: the files built from the dump, the search
+     * @param resource $stdout
+     * @return array{int, array<string, mixed>} what the build says when it fails; the server never returns
+     */
+    private static function serve(SiteFiles $site, int $port, $stdout): array
+    {
+        if ($site->webspace !== null) {
+            throw new UsageError('serve runs in a Site\'s repository. A webspace has a web server.');
+        }
+        [$exitCode, $output] = self::build($site);
+
+        if ($exitCode === 0) {
+            Serve::run($site->code, $port, $stdout);
+        }
+
+        return [$exitCode, $output];
+    }
+
+    /**
+     * What `build` writes from a Schema without problems: the files the templates need, the search
      * client, and the design.
      *
      * @return array{array<string, string>, Design}
@@ -236,14 +261,16 @@ final class Cli
     {
         $dump = Json::encode($schema->toDump());
         $decoded = (array) json_decode($dump, true);
+        $design = Design::of($site->code, $schema, $decoded);
 
         return [
             [
                 'schema.json' => $dump,
                 'classes.php' => TemplateClasses::php($decoded),
                 'phpstan.neon' => TemplateAnalysis::CONFIG,
+                'assets.php' => $design->names,
             ] + SearchClient::files(),
-            Design::of($site->code, $schema, $decoded),
+            $design,
         ];
     }
 
@@ -252,8 +279,9 @@ final class Cli
      * so it holds exactly the files the bundle names.
      *
      * @param array<string, string> $files bytes by path under `build/`
+     * @param array<string, string> $copies the path of a file to copy, by path under `build/`
      */
-    private static function write(SiteFiles $site, array $files): void
+    private static function write(SiteFiles $site, array $files, array $copies): void
     {
         $build = "$site->code/build";
         foreach ([$build, "$build/assets"] as $folder) {
@@ -264,8 +292,13 @@ final class Cli
         foreach ($files as $path => $bytes) {
             file_put_contents("$build/$path", $bytes);
         }
+        foreach ($copies as $path => $from) {
+            if (!copy($from, "$build/$path")) {
+                throw new \RuntimeException("Could not copy $from to build/$path.");
+            }
+        }
         foreach (array_diff(scandir("$build/assets") ?: [], ['.', '..']) as $old) {
-            if (!isset($files["assets/$old"])) {
+            if (!isset($files["assets/$old"]) && !isset($copies["assets/$old"])) {
                 unlink("$build/assets/$old");
             }
         }
@@ -285,9 +318,15 @@ final class Cli
         if ($problems['config'] !== [] || $problems['schema'] !== []) {
             return [1, $problems];
         }
+        try {
+            UrlState::of($site->content, $schema);
+        } catch (Unreadable $e) {
+            // Every other check needs all Pages.
+            return [1, $problems + ['content' => [['file' => 'content' . substr($e->path, strlen($site->content)), 'message' => 'cannot be read']]]];
+        }
         // The templates' classes even when the design has problems, which only `build` reports.
         [$files, $design] = self::built($site, $schema);
-        self::write($site, $files + ($design->problems === [] ? $design->files : []));
+        $design->problems === [] ? self::write($site, $files + $design->files, $design->copies) : self::write($site, $files, []);
         [$content, $stale] = (new Check($site->content, $schema, Library::of($site)))();
         [$media, $mediaStale] = Library::of($site)->check($schema);
         $problems += [
@@ -313,6 +352,9 @@ final class Cli
         // Publish makes the folders it works in, which a check must not.
         foreach (is_dir("$site->content/.changes/pending") ? Publish::of($site, $schema)->overdue() : [] as $set) {
             $problems['pending'][] = ['file' => "content/.changes/{$set['file']}", 'code' => 'overdue', 'message' => $set['message']];
+        }
+        if (is_file("$site->code/site/redirects.php")) {
+            $problems['redirects'] = Check::oldAddresses($site);
         }
         $exitCode = array_filter($problems) === [] ? 0 : 1;
 
@@ -643,35 +685,105 @@ final class Cli
         return [0, ['query' => $query, 'lang' => $lang] + (new Query($folder, $lang))($query, $typing)];
     }
 
-    /** @return array{int, array<string, mixed>} */
-    private static function importMedia(SiteFiles $site, string $file): array
+    /**
+     * One file answers as the other media commands do, a file the library had before as `known`. Several
+     * paths, or a folder, answer with a list of what came of each file.
+     *
+     * @param list<string> $paths files, and folders that stand for every file in them
+     * @return array{int, array<string, mixed>}
+     */
+    private static function importMedia(SiteFiles $site, array $paths): array
     {
-        $bytes = self::upload($file);
-        [$id, $version, $answer] = Import::file($site, $bytes, basename($file), self::AUTHOR);
+        $isOne = count($paths) === 1 && !is_dir($paths[0]);
+        [$files, $refused, $answer] = (new Import($site, self::AUTHOR))->files(array_merge(...array_map(self::filesAt(...), $paths)));
+        if ($isOne) {
+            foreach ($refused as [, $e]) {
+                throw $e;
+            }
+            [[, $file]] = $files;
 
-        return self::withText($site, $id, $version, $bytes, self::published($answer, $id));
+            return $answer === null
+                ? [0, ['result' => 'known', 'media' => $file->id]]
+                : self::withText($site, $file->id, $file->file(), self::published($answer, $file->id));
+        }
+        if ($answer !== null && $answer['result'] !== 'live') {
+            return [1, $answer];
+        }
+        $answer = [
+            ...$answer ?? ['result' => $files === [] ? 'refused' : 'known'],
+            'files' => array_map(static fn (array $file): array => ['file' => mb_scrub($file[0], 'UTF-8'), 'media' => $file[1]->id, 'new' => $file[2]], $files),
+            'refused' => array_map(static fn (array $file): array => ['file' => mb_scrub($file[0], 'UTF-8'), 'error' => $file[1]->getMessage()], $refused),
+        ];
+
+        return self::withTexts($site, $answer, array_filter($files, static fn (array $file): bool => $file[2] && $file[1]->file()['type'] === 'application/pdf'));
+    }
+
+    /**
+     * Reads the text of each new PDF, the largest last, since one that runs PHP out of memory ends the
+     * command. Every PDF in the answer says whether its text was read.
+     *
+     * @param array{files: list<array{file: string, media: string, new: bool, text?: bool}>, refused: list<mixed>, ...} $answer
+     * @param array<int, array{string, MediaFile, bool}> $pdfs by their place in `files`
+     * @return array{int, array<string, mixed>}
+     */
+    private static function withTexts(SiteFiles $site, array $answer, array $pdfs): array
+    {
+        $exitCode = $answer['refused'] === [] ? 0 : 1;
+        uasort($pdfs, static fn (array $a, array $b): int => $a[1]->file()['size'] <=> $b[1]->file()['size']);
+        foreach (array_keys($pdfs) as $i) {
+            $answer['files'][$i]['text'] = false;
+        }
+        foreach ($pdfs as $i => [, $file]) {
+            $answer['files'][$i]['text'] = PdfText::store(Library::of($site), $file->id, $file->file(), static function () use (&$answer, $exitCode): never {
+                fwrite(STDOUT, Json::encode($answer));
+                exit($exitCode);
+            });
+        }
+        if ($pdfs !== []) {
+            // A Page may use one by now, and its Publish indexed it without the text.
+            Publish::of($site, $site->schema())->hold(static fn () => null);
+        }
+
+        return [$exitCode, $answer];
+    }
+
+    /** @return list<string> the file at $path, or every file in the folder and its subfolders, sorted, without hidden ones */
+    private static function filesAt(string $path): array
+    {
+        if (!is_dir($path)) {
+            return [$path];
+        }
+        $files = [];
+        foreach (array_filter(scandir($path) ?: [], static fn (string $entry): bool => $entry[0] !== '.') as $entry) {
+            array_push($files, ...self::filesAt(rtrim($path, '/') . "/$entry"));
+        }
+
+        return $files;
     }
 
     /** @return array{int, array<string, mixed>} */
     private static function replaceMedia(SiteFiles $site, string $id, string $file): array
     {
-        $bytes = self::upload($file);
-        $upload = Upload::check($bytes, basename($file));
         $library = Library::of($site);
         $current = $library->get($id)?->file() ?? throw new ContentError("No media file has the ID $id.");
-        // Refused before anything is decoded or stored, as Publish would refuse the change.
-        $problem = MediaFile::replacementProblem($current, $upload);
-        if ($problem !== null) {
-            throw new ContentError(basename($file) . " $problem.");
+        $path = self::upload($site, $file);
+        try {
+            $upload = Upload::check($path, basename($file));
+            // Refused before anything is decoded or stored, as Publish would refuse the change.
+            $problem = MediaFile::replacementProblem($current, $upload);
+            if ($problem !== null) {
+                throw new ContentError(basename($file) . " $problem.");
+            }
+            $version = $library->add($id, $path, $upload, basename($file));
+        } finally {
+            @unlink($path);
         }
-        [$version, $files] = ImagePipeline::files($bytes, $upload, basename($file));
         if ($current['name'] === $version['name']) {
             throw new ContentError(basename($file) . " is already the current version of $id.");
         }
-        $library->store($id, $files);
         $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
 
-        return self::withText($site, $id, $version, $bytes, self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id));
+        return self::withText($site, $id, $version, self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id));
     }
 
     /**
@@ -683,13 +795,13 @@ final class Cli
      * @param array{int, array<string, mixed>} $published
      * @return array{int, array<string, mixed>}
      */
-    private static function withText(SiteFiles $site, string $id, array $version, string $bytes, array $published): array
+    private static function withText(SiteFiles $site, string $id, array $version, array $published): array
     {
         [$exitCode, $answer] = $published;
         if ($exitCode !== 0 || $version['type'] !== 'application/pdf') {
             return $published;
         }
-        $text = PdfText::store(Library::of($site), $id, $version, $bytes, static function () use ($answer): never {
+        $text = PdfText::store(Library::of($site), $id, $version, static function () use ($answer): never {
             fwrite(STDOUT, Json::encode($answer + ['text' => false]));
             exit(0);
         });
@@ -727,11 +839,12 @@ final class Cli
         return [$answer['result'] === 'live' ? 0 : 1, $answer + ['media' => $id]];
     }
 
-    private static function upload(string $file): string
+    /** A copy of the file to import, which the library may change and move. Whoever asks for it deletes it. */
+    private static function upload(SiteFiles $site, string $file): string
     {
-        $bytes = is_file($file) ? file_get_contents($file) : false;
+        $from = is_file($file) ? fopen($file, 'r') : false;
 
-        return $bytes === false ? throw new ContentError(basename($file) . ' cannot be read.') : $bytes;
+        return $from === false ? throw new ContentError(basename($file) . ' cannot be read.') : (string) Library::of($site)->receive($from);
     }
 
     private static function mediaId(string $id): string

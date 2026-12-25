@@ -35,6 +35,7 @@ final class MigrateTest extends TestCase
     protected function setUp(): void
     {
         $this->copyFixture();
+        $this->releaseWithoutSteps();
         foreach (['pending', 'log', 'tmp'] as $folder) {
             @mkdir($this->site . "/content/.changes/$folder");
         }

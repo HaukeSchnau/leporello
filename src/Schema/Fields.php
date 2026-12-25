@@ -42,9 +42,10 @@ final readonly class Fields
      * @param string $at the owner's path in the Schema
      * @param string $owner as a problem names it: "the Template termin"
      * @param array<string, string> $reserved names the owner's typed class uses already => what for
+     * @param bool $defaults whether the owner is a Template, whose new Pages start with what a Field declares
      * @return list<SchemaProblem>
      */
-    public function schemaProblems(string $at, Site $site, string $owner, array $reserved = []): array
+    public function schemaProblems(string $at, Site $site, string $owner, array $reserved = [], bool $defaults = false): array
     {
         $problems = [];
         $seen = [];
@@ -53,6 +54,7 @@ final readonly class Fields
             $problems = [...$problems, ...match (true) {
                 preg_match(self::NAME, $field->name) !== 1 => [['path' => $path, 'message' => 'is not a valid Field name: use letters and digits, starting with a lower-case letter']],
                 isset($reserved[$field->name]) => [['path' => $path, 'message' => "is the name of {$reserved[$field->name]}; choose another name"]],
+                !$defaults && $field->start(new \DateTimeImmutable()) !== null => [['path' => $path, 'message' => 'has a default, which only a Field of a Template can have: a new Page starts with it']],
                 isset($seen[$field->name]) => [['path' => $path, 'message' => "is declared twice; each Field of $owner needs its own name"]],
                 default => $field->schemaProblems($path, $site),
             }];
@@ -103,10 +105,9 @@ final readonly class Fields
             $path = $at === '' ? $name : "$at/$name";
             if (isset($found[$name])) {
                 $here = array_map(static fn (string $message) => ['field' => $path, 'message' => $message], $found[$name]);
-            } elseif (!array_key_exists($name, $values)) {
-                $here = [['field' => $path, 'message' => 'is missing; an empty value is stored as null']];
             } else {
-                $here = $this->problem($name, $values[$name], $path, $site, $owner);
+                // Content written before the Schema gained a Field has no key for it, which is an empty value.
+                $here = $this->problem($name, $values[$name] ?? null, $path, $site, $owner);
             }
             array_push($problems, ...$here);
         }

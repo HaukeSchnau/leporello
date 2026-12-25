@@ -122,7 +122,7 @@ final class ErasureTest extends TestCase
         }
         $snapshot = $this->deployStep('snapshot');
         self::assertSame(200, $snapshot['status'], $snapshot['body']);
-        $restore = $this->deployStep('restore', ['to' => 1]);
+        $restore = $this->deployStep('restore', ['to' => 2]);
         self::assertSame(200, $restore['status'], $restore['body']);
         foreach ([['export'], ['media:uses'], ['due']] as $command) {
             [$exitCode, $stdout, $stderr] = $this->leporello($command);
@@ -204,7 +204,7 @@ final class ErasureTest extends TestCase
     private function publishWithNote(string $id, string $note, array $changes): void
     {
         @mkdir("$this->site/content/.changes/pending", 0777, true);
-        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000', 'approvedBy' => 'user:anna', 'note' => $note, 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000', 'approvedBy' => 'user:anna', 'note' => $note, 'changes' => $changes], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);
         self::assertSame(0, $exitCode, $stdout);
     }
@@ -212,7 +212,7 @@ final class ErasureTest extends TestCase
     /** @param array<string, mixed> $set */
     private function plantPending(string $id, array $set, string $before, string $after): void
     {
-        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'format' => 1, 'changes' => [['page' => self::KURS, 'field' => 'untertitel', 'before' => $before, 'after' => $after]]] + $set, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'format' => 2, 'changes' => [['page' => self::KURS, 'field' => 'untertitel', 'before' => $before, 'after' => $after]]] + $set, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
     /**

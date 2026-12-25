@@ -24,7 +24,7 @@ trait ApacheWebspace
 {
     use FpmWebspace;
 
-    /** Directives added to the end of Apache's server config, such as a host's own quirks. */
+    /** Directives added to Apache's server config, such as a host's own quirks. They come before the rule by which a suexec host finds the webspace, which ends the rewriting. */
     private string $httpdDirectives = '';
 
     /** @var array<string, string> added to Apache's environment only, after `$serverEnvironment` */
@@ -87,6 +87,7 @@ trait ApacheWebspace
             CustomLog $run/access.log served
             TypesConfig /dev/null
             DirectoryIndex index.php
+            $this->httpdDirectives
             $documentRoot
             <Directory />
                 AllowOverride None
@@ -99,7 +100,6 @@ trait ApacheWebspace
             <FilesMatch "\\.php\$">
                 SetHandler "proxy:fcgi://$fastCgi"
             </FilesMatch>
-            $this->httpdDirectives
 
             CONF;
     }

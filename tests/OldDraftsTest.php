@@ -136,7 +136,7 @@ final class OldDraftsTest extends TestCase
         $this->at('2027-12-24T08:00:00Z');
         $id = 'cs_01JFQC0VERDVE0000000000000';
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
-            'id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:ben', 'publishAt' => '2027-12-24T07:00:00Z',
+            'id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:ben', 'publishAt' => '2027-12-24T07:00:00Z',
             'changes' => [['page' => self::KURS, 'field' => 'title', 'before' => 'Brotbackkurs', 'after' => str_repeat('x', 71)]],
         ]));
         [$exitCode, $due] = $this->leporello(['due'], ['LEPORELLO_TEST_NOW' => '2027-12-24T08:00:00Z']);

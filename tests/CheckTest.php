@@ -30,7 +30,7 @@ final class CheckTest extends TestCase
         $pending = $this->site . '/content/.changes/pending';
         @mkdir($pending);
         $set = static fn (string $id, string $publishAt): string => json_encode([
-            'id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'publishAt' => $publishAt,
+            'id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', 'publishAt' => $publishAt,
             'changes' => [['page' => 'pg_01JFQ9K0NTAKT0000000000000', 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Neu']],
         ], JSON_THROW_ON_ERROR);
         file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json", '{"id": "cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z", "status": ');
@@ -69,7 +69,7 @@ final class CheckTest extends TestCase
         $pending = $this->site . '/content/.changes/pending';
         @mkdir($pending, 0777, true);
         $set = static fn (string $id, string $after): string => json_encode([
-            'id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'publishAt' => '2027-12-24T07:00:00Z',
+            'id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', 'publishAt' => '2027-12-24T07:00:00Z',
             'changes' => [['page' => 'pg_01JFQ9K0NTAKT0000000000000', 'field' => 'title', 'before' => 'Kontakt', 'after' => $after]],
         ], JSON_THROW_ON_ERROR);
         file_put_contents("$pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D.json", $set('cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D', str_repeat('x', 71)));
@@ -97,6 +97,13 @@ final class CheckTest extends TestCase
         yield 'a fully qualified call' => ['<?= \strtotime("tomorrow") ?>', 'strtotime()'];
         yield 'a call in another case' => ['<?= MicroTime(true) ?>', 'microtime()'];
         yield 'new DateTimeImmutable' => ['<?= (new \DateTimeImmutable())->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable for a day counted from now' => ['<?= (new \DateTimeImmutable("tomorrow"))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTime for a time of today' => ['<?= (new \DateTime("10:00"))->format("c") ?>', 'new DateTime'];
+        yield 'new DateTimeImmutable for now, spelled out' => ['<?= (new \DateTimeImmutable(null ?? "now"))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable for now, by name' => ['<?= (new \DateTimeImmutable(datetime: "now"))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable for now, in brackets' => ['<?= (new \DateTimeImmutable(("now")))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable for now, in a stored zone' => ['<?= (new \DateTimeImmutable("now", new \DateTimeZone($page->title->raw())))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable in a zone only' => ['<?= (new \DateTimeImmutable(timezone: new \DateTimeZone("UTC")))->format("Y") ?>', 'new DateTimeImmutable'];
         yield 'a static DateTime constructor' => ['<?= DateTime::createFromFormat("H:i", "10:00")->format("c") ?>', 'DateTime::'];
         yield 'the request time' => ['<?= $_SERVER["REQUEST_TIME"] ?>', 'REQUEST_TIME'];
     }
@@ -135,6 +142,9 @@ final class CheckTest extends TestCase
             echo $slot->time();
             $format = static fn (\DateTimeImmutable $at): string => $at->format('Y');
             echo $format($dates->now());
+            // A moment the Content holds is no clock read.
+            echo $format(new \DateTimeImmutable($page->title->raw() === '' ? '2027-02-14' : '2027-02-15'));
+            echo $format(new DateTimeImmutable('2027-02-14 10:00', new \DateTimeZone('UTC')));
             ?>
 
             PHP);
@@ -170,7 +180,7 @@ final class CheckTest extends TestCase
             'farbe' => 'rot',
         ];
         $json = json_encode(
-            ['format' => 1, 'id' => self::BAD, 'template' => 'termin', 'status' => 'listed', 'fields' => $fields],
+            ['format' => 2, 'id' => self::BAD, 'template' => 'termin', 'status' => 'listed', 'fields' => $fields],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         );
         mkdir($this->site . '/content/termine/kaputt');
@@ -184,7 +194,6 @@ final class CheckTest extends TestCase
         self::assertSame([
             $this->problem('title', 'at most 70 characters, got 75'),
             $this->problem('untertitel', 'is not valid UTF-8'),
-            $this->problem('raum', 'is missing; an empty value is stored as null'),
             $this->problem('teaser', 'content[0]: heading level 1 is not allowed; allowed: 2, 3'),
             $this->problem('teaser', 'content[1].content[0].marks[0]: only http, https, mailto and tel links, or a pg_ or md_ ID with an optional #fragment, are allowed, got "javascript:alert(1)"'),
             $this->problem('bild', 'must be a media ID (md_ and a ULID), got "/media/brot.jpg"'),
@@ -206,12 +215,12 @@ final class CheckTest extends TestCase
         $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
         mkdir($this->site . '/content/.changes/pending');
         file_put_contents($this->site . "/content/.changes/pending/$id.json", json_encode([
-            'id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna',
+            'id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna',
             'changes' => [['page' => 'pg_01JFQ9H0ME0000000000000000', 'field' => 'title', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Backstube Möwe']],
         ], JSON_THROW_ON_ERROR));
         self::assertSame(0, $this->leporello(['publish', $id])[0]);
         mkdir($this->site . '/content/termine/kaputt');
-        file_put_contents($this->site . '/' . self::FILE, '{"format": 1,');
+        file_put_contents($this->site . '/' . self::FILE, '{"format": 2,');
 
         [$exitCode, $stdout, $stderr] = $this->leporello(['check'], self::REAL_PHPSTAN);
 

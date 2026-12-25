@@ -87,7 +87,7 @@ final class DriftTest extends TestCase
         $entry = self::decode($this->read('content/.changes/log/0000/00000002.json'));
         self::assertSame(['seq', 'id', 'format', 'author', 'appliedAt', 'changes'], array_keys($entry));
         self::assertSame($answer['id'], $entry['id']);
-        self::assertSame(1, $entry['format']);
+        self::assertSame(2, $entry['format']);
         self::assertSame('sync', $entry['author']);
         self::assertSame(
             [['page' => self::PAGE, 'field' => 'title', 'lang' => 'de', 'before' => self::NEW_TITLE, 'after' => self::HAND_TITLE]],
@@ -117,7 +117,7 @@ final class DriftTest extends TestCase
     public function testAFieldEditAfterAPageWasCreatedIsNoDrift(): void
     {
         $created = 'pg_01JFQ9NE000000000000000000';
-        $page = ['format' => 1, 'id' => $created, 'template' => 'seite', 'status' => 'draft', 'fields' => ['title' => 'Neu']];
+        $page = ['format' => 2, 'id' => $created, 'template' => 'seite', 'status' => 'draft', 'fields' => ['title' => 'Neu']];
         $this->publishChanges(self::FIRST, [
             ['page' => $created, 'field' => '$path', 'before' => null, 'after' => 'neu'],
             ['page' => $created, 'field' => '$page', 'before' => null, 'after' => $page],
@@ -142,7 +142,7 @@ final class DriftTest extends TestCase
         file_put_contents($this->site . "/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => $changes,
         ], JSON_THROW_ON_ERROR));

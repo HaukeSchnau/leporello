@@ -272,7 +272,7 @@ final class CustomFieldTypeTest extends TestCase
     {
         mkdir($this->site . "/content/$folder");
         file_put_contents($this->site . "/content/$folder/page.json", json_encode(
-            ['format' => 1, 'id' => $id, 'template' => $template, 'status' => 'listed', 'fields' => $fields],
+            ['format' => 2, 'id' => $id, 'template' => $template, 'status' => 'listed', 'fields' => $fields],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
         ) . "\n");
     }
@@ -283,7 +283,7 @@ final class CustomFieldTypeTest extends TestCase
         file_put_contents($this->site . '/content/.changes/pending/' . self::CHANGE . '.json', json_encode([
             'id' => self::CHANGE,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => [['page' => $page, 'field' => $field, 'before' => $before, 'after' => $after]],
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . "\n");

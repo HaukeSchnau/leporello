@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // "Gespeichert" is true, and the notice that something unsaved is back shows only when something was
 // unsaved. What the server does not hold yet stays in the browser; what it took is dropped there, and
@@ -17,6 +17,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const openPage = async (page: Page, title: string) => {
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }

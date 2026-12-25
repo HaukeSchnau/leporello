@@ -96,6 +96,7 @@
             fileset = lib.fileset.unions [
               ./bin
               ./js
+              ./migrations
               ./src
               ./starter
               ./tests
@@ -187,6 +188,10 @@
             php vendor/phpunit/phpunit/phpunit --exclude-group apache --exclude-group nginx --exclude-group release
           '';
 
+          # The tests save thousands of small files with fsync, as a live Site must. On disk that makes every
+          # other service of the CI machine wait for its commits, so their folders sit in memory.
+          inMemory = "if [ -w /dev/shm ]; then export TMPDIR=/dev/shm; fi";
+
           check =
             name: php: script:
             pkgs.runCommand "leporello-${name}"
@@ -206,6 +211,7 @@
                 chmod -R u+w work
                 cd work
                 export HOME=$TMPDIR COMPOSER_ROOT_VERSION=0.0.0
+                ${inMemory}
                 ${script}
                 touch $out
               '';
@@ -213,7 +219,7 @@
         rec {
           composer-validate = check "composer-validate" floor "composer validate --strict --no-interaction";
           php-lint = check "php-lint" floor ''
-            find bin src tests webspace -type f \( -name '*.php' -o -path bin/leporello \) -print0 \
+            find bin migrations src tests webspace -type f \( -name '*.php' -o -path bin/leporello \) -print0 \
               | xargs -0 -n1 php -l
           '';
           # PHP's default 128 MB is too little for a PHPStan worker at level max once the code base grows.

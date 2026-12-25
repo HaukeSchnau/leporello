@@ -1,6 +1,6 @@
 <?php /** @var \Site\FaqSection $section */ ?>
 <div class="faq-inner">
-<?php if ($section->titel->raw() !== ''): ?>
+<?php if (!$section->titel->isEmpty()): ?>
 <h2 class="faq-titel" data-field="<?= $section->titel->field ?>"><?= $section->titel ?></h2>
 <?php endif ?>
 <div class="faq-liste">
