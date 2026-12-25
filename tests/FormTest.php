@@ -54,6 +54,32 @@ final class FormTest extends TestCase
         $this->tearDownWebspace();
     }
 
+    public function testTheThankYouAndTheButtonSayWhatTheSchemaSaysInThePagesLanguage(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        $file = (string) file_get_contents($schema);
+        self::assertSame(1, substr_count($file, '->retention(30)'));
+        file_put_contents($schema, str_replace('->retention(30)', "->retention(30)->thanks('Danke & bis bald!')->button('Anfrage senden', en: 'Send request')", $file));
+        $this->startMailbox();
+        $page = self::decode($this->read('content/home/page.json'));
+        self::assertIsArray($page['fields']);
+        $page['translations'] = ['en' => ['title' => ['value' => 'Home', 'source' => '0000000000000000']]];
+        file_put_contents("$this->site/content/home/page.json", json_encode($page, JSON_THROW_ON_ERROR));
+
+        $said = function (string $path, int $at): array {
+            $this->clockAt($at);
+            $form = $this->showForm($path, self::KONTAKT);
+            preg_match('~<button type="submit">([^<]*)</button>~', self::formIn($this->get($path)['body'], self::KONTAKT), $button);
+            $this->clockAt($at + 20);
+            preg_match('~<p class="formular-gesendet" role="status">([^<]*)</p>~', $this->sendForm($path, $form + self::MESSAGE)['body'], $thanks);
+
+            return [$button[1] ?? null, $thanks[1] ?? null];
+        };
+
+        self::assertSame(['Anfrage senden', 'Danke &amp; bis bald!'], $said('/', self::SHOWN_AT));
+        self::assertSame(['Send request', 'Thank you! Your message has arrived.'], $said('/en/', self::SHOWN_AT + 100), 'What the Schema leaves out in English stays Leporello\'s own English.');
+    }
+
     public function testASubmissionSendsOneNotificationWithTheSubmitterAsReplyToAndIsKept(): void
     {
         $this->startMailbox();

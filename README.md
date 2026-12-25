@@ -6,17 +6,25 @@ Leporello is a flat-file PHP CMS for small-business websites. It keeps the schem
 
 An early release. Every phase of the [v1 spec](docs/spec.md) is built, and the starter Site in `starter/` ran on a real shared host, but no client Site is live yet. Until 1.0.0, a minor release may break what a Site relies on.
 
-It isn't on Packagist yet, so a Site's `composer.json` names the repository on GitHub:
-
-```json
-{
-    "repositories": [{ "type": "vcs", "url": "https://github.com/HaukeSchnau/leporello" }],
-    "require": { "leporello/cms": "^0.1" }
-}
-```
-
 - [v1 spec](docs/spec.md): what v1 builds, phase by phase, and every decision behind it.
 - [Glossary](docs/GLOSSARY.md): the domain terms the code and docs use.
+
+## Starting a Site
+
+You need PHP 8.3 or newer and Composer. Leporello isn't on Packagist yet, so the first command names the repository on GitHub:
+
+```sh
+composer create-project leporello/cms leporello --no-dev --repository='{"type":"vcs","url":"https://github.com/HaukeSchnau/leporello"}'
+leporello/bin/leporello new my-site
+cd my-site
+composer install
+vendor/bin/leporello serve
+```
+
+The last command prints the address of the Site and a link that opens its panel. `new` writes the smallest Site that works: one Template, one Section type and a home Page. The `leporello/` folder has done its job then, and you can delete it.
+
+- **Building the design:** [starter/AGENTS.md](starter/AGENTS.md) is the guide, for people and for agents. Each Site has it as `vendor/leporello/cms/starter/AGENTS.md`. The Site around it, [starter/](starter), has ten Section types to copy from.
+- **Moving an existing website here:** start with the same commands, then follow "Moving a website to Leporello" in that guide.
 
 ## Development
 

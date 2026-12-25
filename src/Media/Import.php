@@ -57,14 +57,37 @@ final readonly class Import
      */
     public function files(array $paths): array
     {
-        return (new DeadImports($this->site, $this->schema))->clearedFor(fn (): array => $this->all($paths));
+        return (new DeadImports($this->site, $this->schema))->clearedFor(function () use ($paths): array {
+            // Ctrl+C ends the import after the file at hand, so nothing it stored stays.
+            $stopped = false;
+            self::onStop(static function () use (&$stopped): void {
+                $stopped = true;
+            });
+            try {
+                return $this->all($paths, $stopped);
+            } finally {
+                self::onStop(null);
+            }
+        });
+    }
+
+    /** @param ?\Closure(): void $handler what Ctrl+C does where PHP can say, or null to end the command again */
+    private static function onStop(?\Closure $handler): void
+    {
+        if (function_exists('pcntl_signal')) {
+            pcntl_async_signals(true);
+            foreach ([SIGINT, SIGTERM] as $signal) {
+                pcntl_signal($signal, $handler ?? SIG_DFL);
+            }
+        }
     }
 
     /**
      * @param list<string> $paths
+     * @param bool $stopped turns true when someone stops the command
      * @return array{list<array{string, MediaFile, bool}>, list<array{string, ContentError}>, ?Answer}
      */
-    private function all(array $paths): array
+    private function all(array $paths, bool &$stopped): array
     {
         $files = [];
         $refused = [];
@@ -85,6 +108,9 @@ final readonly class Import
                     if ($temp !== null) {
                         @unlink($temp);
                     }
+                }
+                if ($stopped) {
+                    throw new ContentError('The import was stopped, and none of its files is in the library.');
                 }
             }
         } catch (\Throwable $e) {
@@ -132,7 +158,18 @@ final readonly class Import
     private function publish(array $files): array
     {
         $changes = array_map(static fn (MediaFile $file): FieldChange => new FieldChange($file->id, '$media', null, null, $file->decoded()), array_values($files));
-        $answer = Publish::of($this->site, $this->schema)->now($changes, $this->author);
+        $publish = Publish::of($this->site, $this->schema);
+        try {
+            $answer = $publish->now($changes, $this->author);
+        } catch (\Throwable $e) {
+            try {
+                // It may have gone live before it failed. Taking the lock then finishes it, and its files are in the library.
+                $publish->hold(fn () => $this->discard(array_filter($files, fn (MediaFile $file): bool => !$this->library->holds($file->id))));
+            } catch (\Throwable) {
+                // Nothing can be written now, so what is left waits for DeadImports.
+            }
+            throw $e;
+        }
         if ($answer['result'] !== 'live') {
             $this->discard($files);
         }

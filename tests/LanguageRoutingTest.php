@@ -113,6 +113,38 @@ final class LanguageRoutingTest extends TestCase
         self::assertStringNotContainsString('hreflang', $this->get('/')['body']);
     }
 
+    public function testATemplateListsTheLanguagesOfItsPageForASwitch(): void
+    {
+        $layout = $this->release() . '/site/layout.php';
+        file_put_contents($layout, str_replace('<main>', '<p><?php foreach ($page->languages() as $language): ?>[<?= $language->lang ?> <?= $language->url ?><?= $language->isCurrent() ? " now" : "" ?>]<?php endforeach ?></p><main>', (string) file_get_contents($layout)));
+        $languages = function (string $path): string {
+            preg_match('~<p>(\[.*?)</p>~', $this->get($path)['body'], $found);
+
+            return $found[1] ?? '';
+        };
+        self::assertSame('[de /termine/brotbackkurs/ now]', $languages('/termine/brotbackkurs/'));
+
+        // The cached German Page gets the English one with the Publish that makes it.
+        $this->translateTermine();
+
+        self::assertSame('[de /termine/brotbackkurs/ now][en /en/events/bread-class/]', $languages('/termine/brotbackkurs/'));
+        self::assertSame('[de /termine/brotbackkurs/][en /en/events/bread-class/ now]', $languages('/en/events/bread-class/'));
+        self::assertSame('[de /kontakt/ now]', $languages('/kontakt/'));
+        self::assertSame('[de / now]', $languages('/'), 'Whatever language the browser asks for.');
+    }
+
+    public function testTheGermanHomePageAnswersABrowserThatAsksForEnglish(): void
+    {
+        $this->writePending(self::FIRST, [['pg_01JFQ9H0ME0000000000000000', 'title', 'en', null, self::translation('Bakery', 'Backstube Möwe – Brot & Kuchen')]]);
+        self::assertSame(0, $this->leporello(['publish', self::FIRST])[0]);
+
+        $response = $this->get('/', ['Accept-Language' => 'en-GB,en;q=0.9']);
+
+        self::assertSame(200, $response['status']);
+        self::assertStringContainsString('<html lang="de">', $response['body']);
+        self::assertArrayNotHasKey('vary', $response['headers']);
+    }
+
     public function testTheSitemapListsEveryLiveUrlInBothLanguages(): void
     {
         $this->translateTermine();

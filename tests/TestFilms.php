@@ -31,8 +31,9 @@ trait TestFilms
      *
      * @param list<int> $sizes each sample's
      * @param ?string $codec null for the one the kind of track usually has
+     * @param bool $wide whether the offset takes 64 bits, as in a film over 4 GB
      */
-    private static function track(string $handler, int $offset, array $sizes, ?string $codec = null): string
+    private static function track(string $handler, int $offset, array $sizes, ?string $codec = null, bool $wide = false): string
     {
         $codec ??= $handler === 'soun' ? 'mp4a' : 'avc1';
 
@@ -48,7 +49,7 @@ trait TestFilms
                     self::box('stsd', pack('N*', 0, 1), self::box($codec, str_repeat("\0", 78))),
                     self::box('stsc', pack('N*', 0, 1, 1, count($sizes), 1)),
                     self::box('stsz', pack('N*', 0, 0, count($sizes), ...$sizes)),
-                    self::box('stco', pack('N*', 0, 1, $offset)),
+                    $wide ? self::box('co64', pack('NNJ', 0, 1, $offset)) : self::box('stco', pack('N*', 0, 1, $offset)),
                 )),
             ),
         );

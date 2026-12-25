@@ -26,15 +26,16 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
   if ((editing.path === "home" && !editing.created) || editing.page === Api.SITE) return null
   const children = PageTree.below(props.pages, editing.path)
   const hasChildren = children.length > 0
-  const template = props.pages.find((page) => page.id === editing.page)?.template
+  const name = props.pages.find((page) => page.id === editing.page)?.template
+  const template = name === undefined ? undefined : props.dump.templates[name]
 
   return (
     <section className="page-set" aria-label="Seite">
-      <Place editing={editing} controller={controller} pages={props.pages} under={template === undefined ? undefined : props.dump.templates[template]?.under} />
+      <Place editing={editing} controller={controller} pages={props.pages} under={template?.under} />
       {editing.languages.map((lang) => (
         <ForeignSlug key={lang} lang={lang} controller={controller} />
       ))}
-      <Sichtbarkeit controller={controller} below={children} />
+      <Sichtbarkeit controller={controller} below={children} template={template} />
       <div className="page-del">
         {pageChange === "create" ? (
           <button className="btn-sm" type="button" onClick={() => void controller.discard()}>
@@ -96,16 +97,15 @@ export function Deleting(props: { readonly editing: Editor.Editing; readonly con
 }
 
 /** Who sees the Page. Taking it offline leaves the Pages below it as they are, which the hint says. */
-function Sichtbarkeit(props: { readonly controller: Editor.Controller; readonly below: ReadonlyArray<Api.PageSummary> }) {
+function Sichtbarkeit(props: { readonly controller: Editor.Controller; readonly below: ReadonlyArray<Api.PageSummary>; readonly template: Dump.Template | undefined }) {
   const status = useAtomValue(Editor.valueAtom("$status"))
-  const says = Visibility.CHOICES.find((choice) => choice.name === status)?.says
   return (
     <Choice
       legend="Sichtbarkeit"
       path="$status"
       options={Visibility.CHOICES}
       gone={() => "Wähl eine der drei Möglichkeiten."}
-      hint={[says, status === "draft" ? Visibility.ofChildren(props.below) : undefined].filter(Predicate.isNotUndefined).join(" ")}
+      hint={[Visibility.says(status, props.template), status === "draft" ? Visibility.ofChildren(props.below) : undefined].filter(Predicate.isNotUndefined).join(" ")}
       controller={props.controller}
     />
   )

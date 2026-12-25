@@ -16,6 +16,9 @@
 <div class="kopf-inner">
 <a class="kopf-name" href="<?= $page->lang() === 'de' ? '/' : "/{$page->lang()}/" ?>"><?= $site->name ?></a>
 <nav><?php foreach ($menu as $item): ?><a href="<?= $item->url ?>"><?= $item->title ?></a><?php endforeach ?></nav>
+<?php if (count($page->languages()) > 1): ?>
+<nav class="sprachen" aria-label="<?= $page->lang() === 'de' ? 'Sprache' : 'Language' ?>"><?php foreach ($page->languages() as $language): ?><a href="<?= $language->url ?>" lang="<?= $language->lang ?>" hreflang="<?= $language->lang ?>"<?php if ($language->isCurrent()): ?> aria-current="true"<?php endif ?>><?= ['de' => 'Deutsch', 'en' => 'English'][$language->lang] ?? $language->lang ?></a><?php endforeach ?></nav>
+<?php endif ?>
 <?php [$suchen, $keine, $einer, $treffer, $weitere] = $page->lang() === 'de'
     ? ['Suchen', 'Keine Treffer für „{query}“', '1 Treffer', '{total} Treffer', 'Weitere Treffer']
     : ['Search', 'No results for “{query}”', '1 result', '{total} results', 'More results'] ?>

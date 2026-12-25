@@ -17,6 +17,7 @@ use Leporello\Schema\FieldType;
 final readonly class FieldRules
 {
     private const string ULID = '[0-9A-HJKMNP-TV-Z]{26}';
+    private const array HEX = ['type' => 'string', 'pattern' => '^#[0-9A-Fa-f]{6}$'];
 
     /** @param array<mixed> $dump the whole Schema dump, for Section types and custom Field types */
     public function __construct(private array $dump) {}
@@ -34,7 +35,8 @@ final readonly class FieldRules
             'date' => [($field['withTime'] ?? false) === true ? 'date and time as YYYY-MM-DDTHH:MM' : 'date as YYYY-MM-DD'],
             'time' => ['time as HH:MM'],
             'number' => [is_int($field['decimals'] ?? null) ? "number with at most {$field['decimals']} decimals" : 'whole number', ...(is_string($field['unit'] ?? null) ? ["in {$field['unit']}"] : [])],
-            'select' => ['one of ' . implode(', ', array_map(static fn (array $option): string => self::text($option['value'] ?? null) . ' (' . self::text($option['label'] ?? null) . ')', self::entries($field['options'] ?? null)))],
+            'select' => [(($field['multiple'] ?? false) === true ? 'a list of any of ' : 'one of ') . self::options($field)],
+            'colour' => [implode(', or ', [...(isset($field['options']) ? ['one of the colours ' . self::options($field)] : []), ...(($field['free'] ?? false) === true ? ['a colour as #rrggbb'] : [])])],
             'toggle' => ['true or false'],
             'tel' => ['phone number'],
             'email' => ['email address'],
@@ -45,8 +47,12 @@ final readonly class FieldRules
         if (($field['required'] ?? false) === true) {
             $parts[] = 'required';
         }
+        $when = self::entry($field['when'] ?? null);
+        if ($when !== []) {
+            $parts[] = 'shown and settable only while ' . self::text($when['field'] ?? null) . ' is ' . implode(' or ', array_map(static fn (mixed $value): string => is_bool($value) ? ($value ? 'true' : 'false') : self::text($value), self::list($when['is'] ?? null)));
+        }
         if (($field['translatable'] ?? false) === true) {
-            $parts[] = 'translatable';
+            $parts[] = $type === 'list' ? 'translatable as a whole: with lang, the value is the list of that language, which may hold other items in another order; without one, that language shows this list' : 'translatable';
         }
         $help = $field['help'] ?? null;
 
@@ -54,7 +60,8 @@ final readonly class FieldRules
     }
 
     /**
-     * The JSON Schema of the Field's value over MCP. An optional Field may also be null.
+     * The JSON Schema of the Field's value over MCP. An optional Field may also be null, and so may one that
+     * shows only at some values of another.
      *
      * @param array<mixed> $field
      * @return array<mixed>
@@ -72,7 +79,12 @@ final readonly class FieldRules
             'date' => ['type' => 'string', 'pattern' => ($field['withTime'] ?? false) === true ? '^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$' : '^\d{4}-\d{2}-\d{2}$'],
             'time' => ['type' => 'string', 'pattern' => '^([01]\d|2[0-3]):[0-5]\d$'],
             'number' => ['type' => is_int($field['decimals'] ?? null) ? 'number' : 'integer'],
-            'select' => ['type' => 'string', 'enum' => array_map(static fn (array $option): string => self::text($option['value'] ?? null), self::entries($field['options'] ?? null))],
+            'select' => ($field['multiple'] ?? false) === true ? ['type' => 'array', 'minItems' => 1, 'uniqueItems' => true, 'items' => self::enum($field)] : self::enum($field),
+            'colour' => match (true) {
+                !isset($field['options']) => self::HEX,
+                ($field['free'] ?? false) === true => ['anyOf' => [self::enum($field), self::HEX]],
+                default => self::enum($field),
+            },
             'toggle' => ['type' => 'boolean'],
             'tel' => ['type' => 'string', 'pattern' => '^\+?[0-9 ()/-]{3,30}$'],
             'email' => ['type' => 'string', 'format' => 'email'],
@@ -85,7 +97,7 @@ final readonly class FieldRules
         };
         $described = ['title' => self::text($field['label'] ?? null), 'description' => $this->sentence($field)];
 
-        return ($field['required'] ?? false) === true ? $described + $schema : $described + JsonSchema::nullable($schema);
+        return ($field['required'] ?? false) === true && !isset($field['when']) ? $described + $schema : $described + JsonSchema::nullable($schema);
     }
 
     /**
@@ -117,7 +129,7 @@ final readonly class FieldRules
             'id' => ['type' => 'string', 'pattern' => '^se_' . self::ULID . '$'],
             'type' => ['const' => $name],
             'variant' => ['type' => 'string', 'enum' => array_map('strval', array_keys(self::entry($type['variants'] ?? null)))],
-            'tone' => ['type' => 'string', 'enum' => array_map(self::text(...), self::list($type['tones'] ?? null))],
+            'tone' => self::list($type['tones'] ?? null) === [] ? ['type' => 'null', 'description' => 'It takes the tone of its page.'] : ['type' => 'string', 'enum' => array_map(self::text(...), self::list($type['tones'] ?? null))],
             'hidden' => ['const' => true],
             'fields' => $this->fields(self::entries($type['fields'] ?? null)),
         ], optional: ['id', 'hidden']);
@@ -159,6 +171,20 @@ final readonly class FieldRules
     }
 
     /** @param array<mixed> $field */
+    private static function options(array $field): string
+    {
+        return implode(', ', array_map(static fn (array $option): string => self::text($option['value'] ?? null) . ' (' . self::text($option['label'] ?? null) . ')', self::entries($field['options'] ?? null)));
+    }
+
+    /**
+     * @param array<mixed> $field
+     * @return array{type: 'string', enum: list<string>}
+     */
+    private static function enum(array $field): array
+    {
+        return ['type' => 'string', 'enum' => array_map(static fn (array $option): string => self::text($option['value'] ?? null), self::entries($field['options'] ?? null))];
+    }
+
     /**
      * @param array<mixed> $field
      * @return list<string>

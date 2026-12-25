@@ -7,9 +7,11 @@ namespace Leporello\Render;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Schema\Colour as ColourField;
 use Leporello\Schema\Link as LinkField;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
+use Leporello\Schema\When;
 
 /**
  * One render of one Page in one language: turns stored Field values into what a template prints,
@@ -40,6 +42,12 @@ final readonly class Values
         /** The Page of the Site Fields, and in the panel's preview the tags for its values. */
         private ?Page $site = null,
         private ?FieldTags $siteTags = null,
+        /** Which part of its list the Page being rendered shows. */
+        private ListPart $part = new ListPart(),
+        /** For the Site Fields: the Page they show on, which an Embed in one of them reads. */
+        private ?self $on = null,
+        /** Whether these values are inside a list of the language's own, where nothing has a Translation. */
+        private bool $inOwnList = false,
     ) {}
 
     /** The ID of the Page being rendered. */
@@ -55,20 +63,88 @@ final readonly class Values
     }
 
     /**
-     * What a template reads the Page through: an instance of its Template's typed class. A Page without a
-     * Translation into the language being rendered has its source-language URL, as links to it do.
+     * What a template reads the Page through: an instance of its Template's typed class.
      */
     public function view(): PageView
     {
-        $urls = $this->pages->urls($this->page->id);
+        $languages = [];
+        // Search engines pair the first pages only: another language may have fewer.
+        foreach ($this->part->number === 1 ? $this->pages->urls($this->page->id) : [] as $lang => $url) {
+            $languages[$lang] = $this->pages->origin . $url . $this->part->path($lang);
+        }
 
         return new ($this->page->template === '' ? KitPage::class : TemplateClasses::page($this->page->template))(
             $this,
             (object) $this->page->fields(),
             self::fields($this->entry('templates', $this->page->template) ?? []),
-            $urls[$this->lang()] ?? $urls[$this->schema->sourceLanguage()] ?? null,
-            new Hreflang(array_map(fn (string $url) => $this->pages->origin . $url, $urls)),
+            $this->at($this->part),
+            new Hreflang($languages),
         );
+    }
+
+    /**
+     * The URL of the Page in the language being rendered, at a part of its list or as its Feed. A Page
+     * without a Translation into that language has its source-language URL, as links to it do.
+     */
+    private function at(ListPart $part, ?string $format = null): ?string
+    {
+        $urls = $this->pages->urls($this->page->id);
+        $lang = isset($urls[$this->lang()]) ? $this->lang() : $this->schema->sourceLanguage();
+
+        return isset($urls[$lang]) ? (new Address($this->page, $lang, $part, $format))->under($urls[$lang]) : null;
+    }
+
+    /**
+     * The page of $entries that the URL asks for, for PageView::paged().
+     *
+     * @template T
+     * @param array<T> $entries
+     * @return Paged<T>
+     */
+    public function paged(array $entries): Paged
+    {
+        $size = $this->template()?->pageSize() ?? max(1, count($entries));
+        $count = max(1, (int) ceil(count($entries) / $size));
+        // Of two lists on one Page, the longer one says how many pages there are.
+        $this->part->count = max($this->part->count, $count);
+
+        return new Paged(
+            array_slice(array_values($entries), ($this->part->number - 1) * $size, $size),
+            $this->part->number,
+            $count,
+            fn (int $number): Url => $this->url(new ListPart($this->part->filter, $number)),
+        );
+    }
+
+    /** The option the URL filters the list by, for PageView::filter(). */
+    public function filter(): ?\BackedEnum
+    {
+        $by = $this->template()?->filter();
+
+        return $by === null || $this->part->filter === null
+            ? null
+            : $this->option(TemplateClasses::option(TemplateClasses::page($by[0]), $by[1]), $this->part->filter, '$path');
+    }
+
+    /** Where a part of the Page's list is. */
+    public function url(ListPart $part): Url
+    {
+        return new Url($this->page->id, '$path', $this->at($part), $this->pages->origin);
+    }
+
+    /** Where the Page's Feed is, for PageView::feed(). */
+    public function feed(string $format): Url
+    {
+        $template = $this->page->template;
+
+        return Renderer::hasFeed($this->code, $template, $format)
+            ? new Url($this->page->id, '$path', $this->at(new ListPart(), $format), $this->pages->origin)
+            : throw new ContentError("The Template $template has no Feed in $format: site/templates/$template.$format.php is not there.");
+    }
+
+    private function template(): ?Template
+    {
+        return $this->schema->template($this->page->template);
     }
 
     /** @return array{site?: SiteView} `$site` for a template, when the Schema declares Site Fields */
@@ -78,7 +154,7 @@ final readonly class Values
         if ($this->site === null || !is_array($entry)) {
             return [];
         }
-        $values = new self($this->links, $this->dump, $this->schema, $this->code, $this->site, $this->translation, $this->dates, $this->pages, $this->headings, $this->siteTags, $this->forms, $this->site, $this->siteTags);
+        $values = new self($this->links, $this->dump, $this->schema, $this->code, $this->site, $this->translation, $this->dates, $this->pages, $this->headings, $this->siteTags, $this->forms, $this->site, $this->siteTags, on: $this);
 
         return ['site' => new (TemplateClasses::site())($values, '', (object) $this->site->fields(), self::fields($entry))];
     }
@@ -90,12 +166,17 @@ final readonly class Values
      * @param string $owner the typed class that reads it, which names its select enums and item classes
      * @param array<mixed> $field the Field's entry in the dump
      * @param mixed $stored the value stored in the source language
+     * @param bool $hidden whether another Field's value hides it, so that it reads as empty in every language
      */
-    public function of(string $owner, string $path, array $field, mixed $stored): mixed
+    public function of(string $owner, string $path, array $field, mixed $stored, bool $hidden = false): mixed
     {
-        $translation = $this->translation === null ? null : $this->page->translation($this->translation, $path);
-        $value = $translation instanceof \stdClass && property_exists($translation, 'value') ? $translation->value : $stored;
+        $stored = $hidden ? null : $stored;
         $type = is_string($field['type'] ?? null) ? $field['type'] : '';
+        // A list may have a Translation from when each language had its own, which counts only while the Schema says so.
+        $untranslated = $hidden || $this->inOwnList || ($type === 'list' && ($field['translatable'] ?? false) !== true);
+        $translation = $untranslated || $this->translation === null ? null : $this->page->translation($this->translation, $path);
+        $isTranslated = $translation instanceof \stdClass && property_exists($translation, 'value');
+        $value = $isTranslated ? $translation->value : $stored;
         $name = is_string($field['name'] ?? null) ? $field['name'] : '';
         $id = $this->page->id;
 
@@ -110,8 +191,13 @@ final readonly class Values
             $type === 'file' && ($value === null || is_string($value)) => $value === null ? null : $this->links->file($value),
             $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $value,
             $type === 'toggle' && ($value === null || is_bool($value)) => $value === true,
-            $type === 'select' && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
-            $type === 'list' && ($value === null || is_array($value)) => $this->items(TemplateClasses::item($owner, $name), $path, $value ?? [], self::fields($field)),
+            $type === 'select' && ($field['multiple'] ?? false) === true && ($value === null || is_array($value)) => array_map(
+                fn (string $option): \BackedEnum => $this->option(TemplateClasses::option($owner, $name), $option, $path),
+                self::strings($value),
+            ),
+            $type === 'colour' && ($value === null || is_string($value)) => new Colour($id, $path, $value === null ? null : $this->colour($value, $path)),
+            $type === 'select' && ($field['multiple'] ?? false) !== true && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
+            $type === 'list' && ($value === null || is_array($value)) => $this->items(TemplateClasses::item($owner, $name), $path, $value ?? [], self::fields($field), $isTranslated),
             $type === 'sections' && ($value === null || is_array($value)) => $this->sections($path, $value ?? [], self::strings($field['allow'] ?? [])),
             $this->schema->hasFieldType($type) => $this->custom($type, $path, $value),
             default => throw new ContentError("$id $path: a $type Field cannot hold " . get_debug_type($value) . '.'),
@@ -129,6 +215,26 @@ final readonly class Values
         $lang = $this->lang();
 
         return new (TemplateClasses::custom($type))($this->page->id, $path, $value, static fn (): string => $fieldType->text($value, $lang), $this->tags);
+    }
+
+    /** A colour as `#rrggbb`: as stored, or what the Site's colour of that name is now. */
+    private function colour(string $value, string $path): string
+    {
+        $hex = str_starts_with($value, '#') ? $value : $this->schema->colour($value) ?? '';
+
+        return preg_match(ColourField::HEX, $hex) === 1 ? $hex : throw new ContentError("{$this->page->id} $path: \"$value\" is not one of the Site's colours.");
+    }
+
+    /** The Page's Tone: what its Template's Tone Field says, or else the Template, or else the Site's first. */
+    public function tone(): string
+    {
+        $template = $this->entry('templates', $this->page->template) ?? [];
+        $field = $template['toneField'] ?? null;
+        $values = (object) $this->page->fields();
+        $chosen = is_string($field) && !isset(When::hidden(self::fields($template), $values)[$field]) ? $values->{$field} ?? null : null;
+        $tone = $chosen ?? $template['tone'] ?? null;
+
+        return is_string($tone) ? $tone : $this->schema->toneNames()[0] ?? '';
     }
 
     /** @param class-string<\BackedEnum> $enum */
@@ -178,7 +284,7 @@ final readonly class Values
     }
 
     /**
-     * An `embed` node's HTML from its Embed's template. A node whose type the Schema does not
+     * An `embed` node's HTML from its Embed's template, which also sees the Page it is on. A node whose type the Schema does not
      * declare renders nothing.
      *
      * @param string $field the path of the rich text Field that holds it
@@ -199,6 +305,7 @@ final readonly class Values
 
         $html = Renderer::include($file, [
             'embed' => new (TemplateClasses::embed((string) $type))($this, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), self::fields($embed), (string) $type, $id),
+            'page' => ($this->on ?? $this)->view(),
         ] + $this->site());
 
         return $this->tags?->embed($id, $html) ?? $html;
@@ -219,27 +326,34 @@ final readonly class Values
             throw new \LogicException("The $kind entry $type places no form.");
         }
 
-        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id), $this->lang());
+        return new Form($name, $entry, $instance, $this->forms, $this->links->href($this->page->id), $this->lang(), $this->translation !== null);
     }
 
     /**
      * @param class-string<ItemView> $class
      * @param array<mixed> $stored
      * @param array<string, array<mixed>> $fields
+     * @param bool $own whether the list is the language's own
      * @return list<ItemView>
      */
-    private function items(string $class, string $path, array $stored, array $fields): array
+    private function items(string $class, string $path, array $stored, array $fields, bool $own): array
     {
         $items = [];
+        $values = $own ? $this->inOwnList() : $this;
         foreach ($stored as $item) {
             $id = $item instanceof \stdClass ? $item->id ?? null : null;
             if ($item instanceof \stdClass && is_string($id) && Ids::is('it', $id)) {
-                $values = $item->fields ?? null;
-                $items[] = new $class($this, "$path/$id", $values instanceof \stdClass ? $values : new \stdClass(), $fields, $id);
+                $held = $item->fields ?? null;
+                $items[] = new $class($values, "$path/$id", $held instanceof \stdClass ? $held : new \stdClass(), $fields, $id);
             }
         }
 
         return $items;
+    }
+
+    private function inOwnList(): self
+    {
+        return new self($this->links, $this->dump, $this->schema, $this->code, $this->page, $this->translation, $this->dates, $this->pages, $this->headings, $this->tags, $this->forms, $this->site, $this->siteTags, $this->part, $this->on, true);
     }
 
     /**
@@ -258,6 +372,7 @@ final readonly class Values
             }
             [$id, $type, $variant, $tone] = [$section->id ?? null, $section->type ?? null, $section->variant ?? null, $section->tone ?? null];
             $entry = is_string($type) && in_array($type, $allow, true) ? $this->entry('sectionTypes', $type) : null;
+            $tone = $entry !== null && ($entry['tones'] ?? []) === [] ? $this->tone() : $tone;
             if ($entry === null || !is_string($id) || !Ids::is('se', $id) || !is_string($variant) || !is_string($tone)) {
                 continue;
             }

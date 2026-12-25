@@ -38,7 +38,7 @@ final readonly class GetPage implements Tool
             'title' => 'Read a page',
             'description' => 'One page with every field: its path for propose_change, its label, its rules and its value. version names the page as you read it; propose_change takes it back. Rich text is Markdown; an embed in it is a ```embed block of JSON. '
                 . 'A translatable field shows each translation and its state: current, stale (the source text changed since) or missing. '
-                . 'Sections are listed in order with their type, variant and tone, and their fields have paths below them. Also lists the pending proposals that touch the page.',
+                . 'Sections are listed in order with their type, variant and tone (null for a type that takes the tone of its page), and their fields have paths below them. Also lists the pending proposals that touch the page.',
             'inputSchema' => [
                 'type' => 'object',
                 'properties' => ['page' => ['type' => 'string', 'description' => 'The page\'s id (pg_…) or path, such as termine/brotbackkurs, from get_site; site for the fields that belong to no page']],
@@ -69,7 +69,7 @@ final readonly class GetPage implements Tool
                     'type' => $string,
                     'label' => $string,
                     'variant' => $string,
-                    'tone' => $string,
+                    'tone' => JsonSchema::nullable($string),
                     'hidden' => ['type' => 'boolean'],
                     'variants' => ['type' => 'array', 'items' => $named],
                     'tones' => ['type' => 'array', 'items' => $named],

@@ -75,7 +75,13 @@ final class Cli
           search [--lang <lang>] [--prefix] <words>
                          search the index the last Publish wrote, as the browser does; --prefix reads
                          the last word as half typed
-          adopt          record hand edits to page.json as a Change set by sync
+          new <folder>   start a Site in <folder>: the smallest one that builds, passes check and opens in
+                         the panel
+          adopt [--all]  record hand edits to page.json as a Change set by sync; --all also records every
+                         Page and media file the Change log doesn't know, as after an import from another CMS
+          translations:stamp
+                         give each Translation an import wrote as {value} alone its source, the hash of
+                         the text beside it; names each one that translates nothing and exits with 1 then
           migrate [<format>]
                          bring Content to the format this release needs, or up or down to <format>
           prune <seq>    delete the Change log's oldest whole buckets up to <seq>, never the newest,
@@ -153,7 +159,9 @@ final class Cli
                 $arguments === ['check'] => self::check($site),
                 ($arguments[0] ?? null) === 'serve' && count($arguments) <= 2 && ctype_digit($arguments[1] ?? '8000') => self::serve($site, (int) ($arguments[1] ?? 8000), $stdout),
                 $arguments === ['schema:diff'] => self::schemaDiff($site),
-                $arguments === ['adopt'] => self::adopt($site),
+                count($arguments) === 2 && $arguments[0] === 'new' => [0, NewSite::in($arguments[1])],
+                in_array($arguments, [['adopt'], ['adopt', '--all']], true) => self::adopt($site, isset($arguments[1])),
+                $arguments === ['translations:stamp'] => self::stampTranslations($site),
                 $arguments === ['due'] => self::due($site),
                 $arguments === ['export'] => self::export($site),
                 ($arguments[0] ?? null) === 'search' => self::search($site, array_slice($arguments, 1)),
@@ -389,11 +397,19 @@ final class Cli
     }
 
     /** @return array{int, array<string, mixed>} */
-    private static function adopt(SiteFiles $site): array
+    private static function adopt(SiteFiles $site, bool $all): array
     {
         $schema = $site->schema();
 
-        return [0, (new Adopt($site->content, $schema->sourceLanguage(), Publish::of($site, $schema)))()];
+        return [0, (new Adopt($site->content, $schema->sourceLanguage(), Publish::of($site, $schema)))($all)];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function stampTranslations(SiteFiles $site): array
+    {
+        $answer = Publish::of($site, $site->schema())->stampTranslations();
+
+        return [$answer['left'] === [] ? 0 : 1, ['stamped' => (object) $answer['stamped'], 'left' => $answer['left']]];
     }
 
     /**

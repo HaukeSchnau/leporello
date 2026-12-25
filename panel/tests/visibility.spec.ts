@@ -57,6 +57,21 @@ for (const width of [1440, 390]) {
       await expect(row(page, "Kontakt")).toContainText("Nur über Links")
     })
 
+    test("where the Template lets the search find unlisted Pages, the choice says so", async ({ page, site }) => {
+      const schema = "releases/test/site/schema.php"
+      await site.write(schema, (await site.read(schema)).replace("Template::make('termin', 'Termin')->", "Template::make('termin', 'Termin')->search(unlisted: true)->"))
+      await logIn(page, site)
+      await unfold(page)
+      await row(page, "Brotbackkurs").click()
+      await visibility(page).getByRole("radio", { name: "Nur über Links" }).check()
+      await expect(visibility(page)).toContainText("Die Seite ist online und die Suche findet sie, sie fehlt aber im Menü und in Listen.")
+
+      await home(page)
+      await row(page, "Kontakt").click()
+      await visibility(page).getByRole("radio", { name: "Nur über Links" }).check()
+      await expect(visibility(page)).toContainText("fehlt aber im Menü, in Listen und in der Suche")
+    })
+
     test("the panel says that the Pages below stay online, and the start page has no choice", async ({ page, site }) => {
       await logIn(page, site)
       await row(page, "Termine").click()

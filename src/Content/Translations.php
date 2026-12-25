@@ -22,6 +22,9 @@ use Leporello\Schema\Template;
  *     inhalt/se_…/titel
  *     inhalt/se_…/zeiten/it_…/tage
  *
+ * A list that each language has of its own (Items::perLanguage()) is translated whole, at its own path, and
+ * nothing inside it has a Translation. Its items keep the IDs of those they were copied from.
+ *
  * A Translation is `{value, source}`, where `source` is the hash of the source value it was made from. It
  * is stale when that no longer matches the current source value. Stale is derived here, never stored.
  *
@@ -35,6 +38,12 @@ use Leporello\Schema\Template;
 final class Translations
 {
     private const string NOT_A_PATH = 'is not a Translation path: it names a Field, and inside sections and lists a Section or list item by its se_ or it_ ID';
+
+    /** How insideOwnList() starts. */
+    public const string INSIDE_OWN_LIST = 'has no Translation of its own:';
+
+    /** Why a Translation gets no source: its source text is empty. */
+    public const string NOTHING = 'translates nothing: the text in the source language is empty';
 
     /** The hash a Translation records of its source value: SHA-256 of its canonical JSON, cut to 16 hex characters. */
     public static function source(mixed $value): string
@@ -70,12 +79,12 @@ final class Translations
                     }
                     continue;
                 }
-                [$field, $source, $message] = self::resolve($path, $page, $template, $site);
-                $found = $field === null ? [['field' => $path, 'message' => $message]] : self::problems($field, $path, $translation, $site);
+                [$field, $source, $message, $hidden] = self::resolve($path, $page, $template, $site);
+                $found = $field === null ? [['field' => $path, 'message' => $message]] : self::problems($field, $path, $translation, $site, $hidden);
                 foreach ($found as $problem) {
                     $problems[] = ['field' => $problem['field'], 'lang' => $lang, 'message' => $problem['message']];
                 }
-                if ($found === [] && $translation instanceof \stdClass && $translation->source !== self::source($source)) {
+                if ($found === [] && !$hidden && $translation instanceof \stdClass && $translation->source !== self::source($source)) {
                     $stale[] = ['lang' => $lang, 'field' => $path];
                 }
             }
@@ -87,7 +96,7 @@ final class Translations
     /**
      * The state of every Translation the Page needs: each non-empty source value of a translatable Field, in
      * each translation language, is `current`, `stale` or `missing`. A Translation whose source value was
-     * emptied is stale too: it still shows. A slug is not counted: it names the Page rather than saying
+     * emptied is stale too: it still shows. A hidden Field needs none. A slug is not counted: it names the Page rather than saying
      * something.
      *
      * @return array<string, array<string, 'current'|'stale'|'missing'>> by language, then path
@@ -95,9 +104,10 @@ final class Translations
     public static function states(Page $page, Template $template, Site $site): array
     {
         $sources = [];
+        $hidden = $template->hidden((object) $page->fields());
         foreach ($page->fields() as $name => $value) {
             $field = $template->field($name);
-            if ($field !== null) {
+            if ($field !== null && !isset($hidden[$name])) {
                 $sources += iterator_to_array(self::sources($field, $name, $value, $site));
             }
         }
@@ -115,7 +125,8 @@ final class Translations
             $byPath = $page->translations()[$lang] ?? null;
             foreach ($byPath instanceof \stdClass ? array_keys(get_object_vars($byPath)) : [] as $path) {
                 $path = (string) $path;
-                if (!isset($sources[$path]) && self::sourceOf($path, $page, $template, $site) !== null) {
+                [$field, , , $isHidden] = self::resolve($path, $page, $template, $site);
+                if (!isset($sources[$path]) && $field !== null && !$isHidden) {
                     $states[$lang][$path] = 'stale';
                 }
             }
@@ -152,11 +163,12 @@ final class Translations
         if ($value === null) {
             return;
         }
-        if (!$field instanceof Sections && !$field instanceof Items) {
-            if ($field->isTranslatable()) {
-                yield $path => $value;
-            }
+        if ($field->isTranslatable()) {
+            yield $path => $value;
 
+            return;
+        }
+        if (!$field instanceof Sections && !$field instanceof Items) {
             return;
         }
         foreach (is_array($value) ? $value : [] as $item) {
@@ -168,9 +180,10 @@ final class Translations
             } catch (SchemaError) {
                 continue;
             }
+            $hidden = $owner->hidden($item->fields);
             foreach (get_object_vars($item->fields) as $name => $inner) {
                 $innerField = $owner->field((string) $name);
-                if ($innerField !== null) {
+                if ($innerField !== null && !isset($hidden[$name])) {
                     yield from self::sources($innerField, "$path/$item->id/$name", $inner, $site);
                 }
             }
@@ -185,22 +198,36 @@ final class Translations
         return $field === null ? null : self::source($source);
     }
 
+    /** @return array{?string, string} the hash of the source value a Translation path names, or null and why there is none */
+    public static function sourceOrProblem(string $path, Page $page, Template $template, Site $site): array
+    {
+        [$field, $source, $message] = self::resolve($path, $page, $template, $site);
+
+        return match (true) {
+            $field === null => [null, $message],
+            $source === null => [null, self::NOTHING],
+            default => [self::source($source), ''],
+        };
+    }
+
     /**
-     * The translatable Field a path names and its source value, or why it names none.
+     * The translatable Field a path names and its source value, or why it names none, and whether the Field
+     * or one around it is hidden.
      *
-     * @return array{?Field, mixed, string}
+     * @return array{?Field, mixed, string, bool}
      */
     private static function resolve(string $path, Page $page, Template $template, Site $site): array
     {
         $segments = explode('/', $path);
         if (count($segments) % 2 === 0) {
-            return [null, null, self::NOT_A_PATH];
+            return [null, null, self::NOT_A_PATH, false];
         }
         $field = $template->field($segments[0]);
         if ($field === null) {
-            return [null, null, "is not a Field of the Template $template->name"];
+            return [null, null, "is not a Field of the Template $template->name", false];
         }
         $value = $page->field($segments[0]);
+        $hidden = isset($template->hidden((object) $page->fields())[$segments[0]]);
         for ($i = 1; $i < count($segments); $i += 2) {
             [$id, $name] = [$segments[$i], $segments[$i + 1]];
             $kind = match (true) {
@@ -209,43 +236,48 @@ final class Translations
                 default => null,
             };
             if ($kind === null || !Ids::is($kind === 'Section' ? 'se' : 'it', $id)) {
-                return [null, null, self::NOT_A_PATH];
+                return [null, null, self::NOT_A_PATH, false];
+            }
+            if ($field->isTranslatable()) {
+                return [null, null, self::insideOwnList($field->name), false];
             }
             $item = self::item($value, $id);
             if ($item === null) {
-                return [null, null, 'has nothing to translate: ' . implode('/', array_slice($segments, 0, $i)) . " has no $kind $id"];
+                return [null, null, 'has nothing to translate: ' . implode('/', array_slice($segments, 0, $i)) . " has no $kind $id", false];
             }
             if ($field instanceof Items) {
+                $holder = $field;
                 $owner = "the list $field->name";
-                $field = $field->field($name);
             } else {
                 try {
-                    $type = $site->sectionType(is_string($item->type ?? null) ? $item->type : '');
+                    $holder = $site->sectionType(is_string($item->type ?? null) ? $item->type : '');
                 } catch (SchemaError) {
-                    return [null, null, "has nothing to translate: the Section $id has no Section type of the Kit"];
+                    return [null, null, "has nothing to translate: the Section $id has no Section type of the Kit", false];
                 }
-                $owner = "the Section type $type->name";
-                $field = $type->field($name);
+                $owner = "the Section type $holder->name";
             }
+            $field = $holder->field($name);
             if ($field === null) {
-                return [null, null, "is not a Field of $owner"];
+                return [null, null, "is not a Field of $owner", false];
             }
             $fields = $item->fields ?? null;
             $value = $fields instanceof \stdClass ? $fields->{$name} ?? null : null;
+            $hidden = $hidden || ($fields instanceof \stdClass && isset($holder->hidden($fields)[$name]));
         }
 
-        return $field->isTranslatable() ? [$field, $value, ''] : [null, null, 'is not translatable'];
+        return $field->isTranslatable() ? [$field, $value, '', $hidden] : [null, null, 'is not translatable', false];
     }
 
     /**
-     * What is wrong with one Translation of $field, a `{value, source}` at $path.
+     * What is wrong with one Translation of $field, a `{value, source}` at $path. The value of a hidden Field is
+     * nobody's concern in any language.
      *
      * @return list<array{field: string, message: string}>
      */
-    public static function problems(Field $field, string $path, mixed $translation, Site $site): array
+    public static function problems(Field $field, string $path, mixed $translation, Site $site, bool $hidden = false): array
     {
         $problems = array_map(static fn (string $message) => ['field' => $path, 'message' => $message], self::shapeProblems($translation));
-        if ($problems === [] && $translation instanceof \stdClass && $translation->value !== null) {
+        if ($problems === [] && !$hidden && $translation instanceof \stdClass && $translation->value !== null) {
             array_push($problems, ...$field->problems($translation->value, $path, $site));
         }
 
@@ -263,11 +295,26 @@ final class Translations
         return $problems;
     }
 
+    /** Why nothing inside the list $name has a Translation: the list is one itself. */
+    public static function insideOwnList(string $name): string
+    {
+        return self::INSIDE_OWN_LIST . " each language has its own list $name, translated as a whole";
+    }
+
+    /** Whether a Translation is `{value}` alone, which says it is made from the source value it is saved with. */
+    public static function lacksSource(mixed $translation): bool
+    {
+        return $translation instanceof \stdClass && array_keys(get_object_vars($translation)) === ['value'];
+    }
+
     /** @return list<string> what is wrong with a Translation's `{value, source}`, whatever it translates */
     private static function shapeProblems(mixed $translation): array
     {
         $keys = $translation instanceof \stdClass ? array_keys(get_object_vars($translation)) : [];
         sort($keys);
+        if (self::lacksSource($translation)) {
+            return ['has no source, the hash of the text it was made from; leporello translations:stamp fills it in'];
+        }
         if (!$translation instanceof \stdClass || $keys !== ['source', 'value']) {
             return ['a Translation is {"value", "source"}, got ' . self::show($translation)];
         }

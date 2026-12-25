@@ -341,8 +341,7 @@ final class DoctorTest extends TestCase
     {
         $folder = "$this->site.https";
         mkdir($folder);
-        $address = self::freeAddress();
-        $https = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/client-metadata-server.php', $address, $folder], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
+        $https = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/client-metadata-server.php', $folder], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
         self::assertIsResource($https);
         $this->https = $https;
         $deadline = microtime(true) + 10;
@@ -351,7 +350,7 @@ final class DoctorTest extends TestCase
             usleep(20_000);
         }
 
-        return ['LEPORELLO_TEST_OUTBOUND_ADDRESS' => $address, 'LEPORELLO_TEST_OUTBOUND_CA' => "$folder/cert.pem"];
+        return ['LEPORELLO_TEST_OUTBOUND_ADDRESS' => (string) file_get_contents("$folder/address"), 'LEPORELLO_TEST_OUTBOUND_CA' => "$folder/cert.pem"];
     }
 
     protected function tearDown(): void

@@ -94,12 +94,10 @@ final class SoundAndFilmTest extends TestCase
     public function testATrackThatRecordsTheWayGoesWithItsSamples(): void
     {
         // As an iPhone, a GoPro or a drone does it: the coordinates are samples, beside those of the picture.
-        $samples = 'picture' . self::PLACE . self::PLACE;
-        $head = strlen(self::box('ftyp', 'isom', "\0\0\2\0", 'isommp41')) + 8;
-        $film = self::film($samples);
-        $way = self::track('meta', $head + 7, [strlen(self::PLACE), strlen(self::PLACE)]);
-        $moov = (int) strpos($film, 'moov') - 4;
-        $film = substr($film, 0, $moov) . self::box('moov', substr($film, $moov + 8), $way);
+        $head = self::box('ftyp', 'isom', "\0\0\2\0", 'isommp41');
+        $at = strlen($head) + 8;
+        $way = self::track('meta', $at + 7, [strlen(self::PLACE), strlen(self::PLACE)]);
+        $film = $head . self::box('mdat', 'picture' . self::PLACE . self::PLACE) . self::box('moov', self::track('vide', $at, [7]), $way);
 
         $id = $this->imported($this->file('weg.mp4', $film));
 
@@ -107,6 +105,27 @@ final class SoundAndFilmTest extends TestCase
         self::assertStringNotContainsString('54.9079', $stored);
         self::assertStringContainsString('picture', $stored);
         self::assertSame('video/mp4', $this->version($id)['type']);
+    }
+
+    public function testAPlaceInABoxThatOnlyBelongsOutsideMoovGoesToo(): void
+    {
+        $id = $this->imported($this->file('hafen.mp4', self::film('picture', self::box('mdat', self::PLACE)) . self::box('trak', self::PLACE)));
+
+        $stored = $this->read("media/$id/{$this->version($id)['name']}");
+        self::assertStringNotContainsString(self::PLACE, $stored);
+        self::assertStringContainsString('picture', $stored);
+    }
+
+    public function testAFilmWhoseSamplesRunToTheEndOfTheFileIsTakenAsItIs(): void
+    {
+        // ISO 14496-12: a size of 0 means "to the end of the file", as an encoder writes it that streams its output.
+        $head = self::box('ftyp', 'isom', "\0\0\2\0", 'isommp41');
+        $offset = strlen($head) + strlen(self::box('moov', self::track('vide', 0, [7]))) + 8;
+        $film = $head . self::box('moov', self::track('vide', $offset, [7])) . pack('N', 0) . 'mdatpicture';
+
+        $id = $this->imported($this->file('strom.mp4', $film));
+
+        self::assertSame($film, $this->read("media/$id/{$this->version($id)['name']}"));
     }
 
     public function testAGifLosesItsCommentsAndXmpAndKeepsItsLoop(): void
@@ -222,9 +241,15 @@ final class SoundAndFilmTest extends TestCase
         yield 'an MP4 without a film' => ['film.mp4', self::box('ftyp', "isom\0\0\2\0") . self::box('mdat', 'x'), 'no MP4 with a film or sound'];
         yield 'an MP4 with neither picture nor sound' => ['film.mp4', self::film('x', handler: 'text'), 'no MP4 with a film or sound'];
         yield 'a track whose samples are the boxes' => ['film.mp4', self::film('x', self::track('meta', 40, [90])), 'cut short or damaged'];
+        yield 'a track whose samples lie before the file' => ['film.mp4', self::film('x', self::track('meta', -100, [90], wide: true)), 'cut short or damaged'];
+        yield 'a track whose samples are the start of the file' => ['film.mp4', self::film('x', self::track('meta', 0, [8])), 'cut short or damaged'];
+        yield 'a track whose samples are the picture' => ['film.mp4', self::film('picture', self::track('meta', 34, [3])), 'cut short or damaged'];
+        yield 'a picture in a box that goes' => ['film.mp4', self::box('ftyp', 'isom', "\0\0\2\0") . self::box('free', 'picture') . self::box('mdat', 'x') . self::box('moov', self::track('vide', 24, [7])), 'cut short or damaged'];
+        yield 'a box without an end that is not the last of the file' => ['film.mp4', self::film('x', pack('N', 0) . 'mdatx'), 'cut short or damaged'];
         yield 'a track with more samples than chunks' => ['film.mp4', self::film('x', self::box('trak', self::box('mdia', self::box('minf', self::box('stbl', self::box('stsz', pack('N*', 0, 0, 1, 1))))))), 'cut short or damaged'];
         yield 'a fragmented MP4' => ['film.mp4', self::film('x', self::box('mvex')), 'fragmented MP4'];
         yield 'a MOV' => ['film.mov', self::film('x', brand: 'qt  '), 'QuickTime film (MOV)'];
+        yield 'a MOV with a size of 64 bits' => ['film.mp4', pack('N', 1) . 'ftyp' . pack('J', 28) . 'qt  ' . "\0\0\2\0" . 'qt  ' . substr(self::film('x'), 20), 'QuickTime film (MOV)'];
         yield 'a MOV named MP4' => ['film.mp4', self::film('x', brand: 'qt  '), 'QuickTime film (MOV)'];
         yield 'a film made of empty boxes' => ['film.mp4', self::film('x') . str_repeat(self::box('free'), 20_000), 'more parts than a film has'];
         yield 'a film as HEVC' => ['film.mp4', (string) file_get_contents(self::FIXTURES . '/hevc.mp4'), 'holds a picture as hvc1, which not every browser plays'];
@@ -266,6 +291,19 @@ final class SoundAndFilmTest extends TestCase
 
         self::assertSame([0, ''], [$exitCode, $stderr], $stdout);
         self::assertGreaterThan(60 << 20, $this->version(self::string(self::decode($stdout)['media']))['size']);
+    }
+
+    public function testAFilmOfMillionsOfSamplesStaysInMemory(): void
+    {
+        $head = self::box('ftyp', 'isom', "\0\0\2\0", 'isommp41');
+        $sizes = str_repeat("\0", 4 * 4_000_000);
+        $table = self::box('stbl', self::box('stsd', pack('N*', 0, 1), self::box('avc1', str_repeat("\0", 78))), self::box('stsc', pack('N*', 0, 1, 1, 4_000_000, 1)), self::box('stsz', pack('N*', 0, 0, 4_000_000), $sizes), self::box('stco', pack('N*', 0, 1, strlen($head) + 8)));
+        $track = self::box('trak', self::box('tkhd', str_repeat("\0", 84)), self::box('mdia', self::box('mdhd', str_repeat("\0", 24)), self::box('hdlr', str_repeat("\0", 8), 'vide', str_repeat("\0", 13)), self::box('minf', $table)));
+        file_put_contents("$this->site.upload/viele.mp4", $head . self::box('mdat', 'x') . self::box('moov', self::box('mvhd', str_repeat("\0", 100)), $track));
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['media:import', "$this->site.upload/viele.mp4"], php: ['-d', 'memory_limit=64M']);
+
+        self::assertSame([0, ''], [$exitCode, $stderr], $stdout);
     }
 
     public function testAReplacementKeepsTheKind(): void

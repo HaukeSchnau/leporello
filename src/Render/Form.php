@@ -23,6 +23,7 @@ final readonly class Form implements \Stringable
      * @param string $instance the ID of the Section or Embed that places it
      * @param ?string $page the URL of the Page it is on, which it posts to; null for a Page that has none, as in the Kit preview
      * @param string $lang the language of the Page it is on
+     * @param bool $isTranslation whether that is another than the source language
      */
     public function __construct(
         private string $name,
@@ -31,6 +32,7 @@ final readonly class Form implements \Stringable
         private Forms $forms,
         private ?string $page,
         private string $lang,
+        private bool $isTranslation,
     ) {}
 
     public function __toString(): string
@@ -40,7 +42,7 @@ final readonly class Form implements \Stringable
         $id = self::escape("formular-$this->instance");
         $this->forms->markPrinted();
         if ($outcome?->status === Status::Sent) {
-            return "<div class=\"formular\" id=\"$id\" data-form=\"" . self::escape($this->name) . '"><p class="formular-gesendet" role="status">' . Status::Sent->message($this->lang) . '</p></div>';
+            return "<div class=\"formular\" id=\"$id\" data-form=\"" . self::escape($this->name) . '"><p class="formular-gesendet" role="status">' . self::escape($this->words('thanks') ?? Status::Sent->message($this->lang)) . '</p></div>';
         }
 
         $action = $this->page === null ? '' : ' action="' . self::escape($this->page) . "#$id\"";
@@ -65,7 +67,7 @@ final readonly class Form implements \Stringable
             $html .= '<div aria-hidden="true" style="position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden">'
                 . '<label>Website <input name="' . FormSchema::HONEYPOT . '" tabindex="-1" autocomplete="off"></label></div>';
         }
-        $html .= '<button type="submit">' . $say('Senden', 'Send') . '</button>';
+        $html .= '<button type="submit">' . self::escape($this->words('button') ?? $say('Senden', 'Send')) . '</button>';
 
         return $html . ($inbox === null ? '</fieldset>' : '') . '</form>';
     }
@@ -102,11 +104,19 @@ final readonly class Form implements \Stringable
         return '<div class="formular-feld" data-type="' . self::escape(is_string($type) ? $type : '') . "\">$control$help$problem</div>";
     }
 
+    /** What the Schema's thanks() or button() says in the Page's language, or null when it says nothing there. */
+    private function words(string $call): ?string
+    {
+        $words = $this->isTranslation ? $this->translated($call) : $this->entry[$call] ?? null;
+
+        return is_string($words) ? $words : null;
+    }
+
     /** What the Schema says for a Field in the Page's language, or null when it says it in the source language alone. */
-    private function translated(string $kind, string $name, ?string $option = null): ?string
+    private function translated(string ...$path): ?string
     {
         $text = $this->entry;
-        foreach (['translations', $this->lang, $kind, $name, ...($option === null ? [] : [$option])] as $key) {
+        foreach (['translations', $this->lang, ...$path] as $key) {
             $text = is_array($text) ? $text[$key] ?? null : null;
         }
 

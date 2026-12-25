@@ -595,7 +595,7 @@ final readonly class EditingChangeSets
             }
             if ($field === UrlTree::SLUG) {
                 $after = self::slugWithSource($after, $before, $this->slugOf($record, $edits));
-            } elseif ($lang !== null && $lang !== $source && self::lacksSource($after)) {
+            } elseif ($lang !== null && $lang !== $source && Translations::lacksSource($after)) {
                 $after = self::madeFrom($after, Ids::isMedia($on)
                     ? Translations::source($this->sourceOf($record, $on, $field, $edits))
                     : $this->sourceHash($field, $german ??= $this->withSourceEdits($record, $edits)));
@@ -759,7 +759,7 @@ final readonly class EditingChangeSets
         $german = Page::fromDecoded($after, "$page \$page");
         foreach (get_object_vars($translations) as $byPath) {
             foreach ($byPath instanceof \stdClass ? get_object_vars($byPath) : [] as $field => $translation) {
-                if (self::lacksSource($translation)) {
+                if (Translations::lacksSource($translation)) {
                     $byPath->{$field} = self::madeFrom($translation, $this->sourceHash((string) $field, $german));
                 }
             }
@@ -821,12 +821,6 @@ final readonly class EditingChangeSets
         }
 
         return $problems;
-    }
-
-    /** Whether a Translation is sent as `{value}` alone, which says it is made from the source value it is saved with. */
-    private static function lacksSource(mixed $translation): bool
-    {
-        return $translation instanceof \stdClass && array_keys(get_object_vars($translation)) === ['value'];
     }
 
     private static function madeFrom(mixed $translation, string $source): \stdClass

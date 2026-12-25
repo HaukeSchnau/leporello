@@ -44,10 +44,10 @@ final class Ids
         return is_string($id) && preg_match('/\A' . $prefix . '_' . self::ULID . '\z/', $id) === 1;
     }
 
-    /** A Change set, or the scheduled revert of one. */
+    /** A Change set, the scheduled revert of one, or an adoption. */
     public static function isChangeSet(string $id): bool
     {
-        return preg_match('/\A(cs|rv)_' . self::ULID . '\z/', $id) === 1;
+        return preg_match('/\A(cs|rv|ad)_' . self::ULID . '\z/', $id) === 1;
     }
 
     public static function newChangeSet(): string

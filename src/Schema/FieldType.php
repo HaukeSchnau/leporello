@@ -14,7 +14,7 @@ namespace Leporello\Schema;
 final class FieldType
 {
     /** The core types' names, which a custom type cannot take. */
-    private const array CORE = ['text', 'richtext', 'image', 'file', 'link', 'date', 'time', 'number', 'select', 'toggle', 'tel', 'email', 'list', 'sections'];
+    private const array CORE = ['text', 'richtext', 'image', 'file', 'link', 'date', 'time', 'number', 'select', 'colour', 'toggle', 'tel', 'email', 'list', 'sections'];
 
     private ?ValueShape $shape = null;
     private ?\Closure $validate = null;

@@ -206,7 +206,7 @@ final class CacheTest extends TestCase
     {
         $this->get('/');
         $headers = [];
-        foreach (['Lep-Cache', 'LEP_CACHE', 'Redirect-Lep-Cache', 'REDIRECT_LEP_CACHE', 'Redirect-Status'] as $name) {
+        foreach (['Lep-Cache', 'LEP_CACHE', 'Redirect-Lep-Cache', 'REDIRECT_LEP_CACHE', 'Redirect-Redirect-Lep-Cache', 'Redirect-Status', 'Leporello-Cache-Gone', 'HTTP_leporello_cache_gone'] as $name) {
             $headers[$name] = '1';
         }
 
@@ -215,6 +215,9 @@ final class CacheTest extends TestCase
             self::assertSame(404, $response['status'], $path);
             self::assertSame('index.php', $this->lastServed(), $path);
         }
+        $draft = "$this->site/content/kontakt/page.json";
+        file_put_contents($draft, str_replace('"status": "listed"', '"status": "draft"', (string) file_get_contents($draft)));
+        self::assertSame([404, 404], [$this->get('/kontakt/', $headers)['status'], $this->get('/cache/kontakt/index.html', $headers)['status']]);
     }
 
     public function testAnErrorPageIsHtmlWithNoCache(): void
@@ -382,7 +385,7 @@ final class CacheTest extends TestCase
         self::assertStringContainsString('<a href="/kontakt/">So finden Sie uns</a>', $this->get('/termine/')['body']);
     }
 
-    public function testAMediaChangeTakesEveryPageOutOfTheCacheAndOldUrlsStillRedirect(): void
+    public function testAMediaChangeTakesThePagesThatShowItOutOfTheCacheAndOldUrlsStillRedirect(): void
     {
         $image = $this->showTheCourseImage();
         [$exitCode, $stdout] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
@@ -400,7 +403,9 @@ final class CacheTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         self::assertSame('', $stderr, 'Re-rendering after a media change fails on nothing.');
 
-        self::assertSame([], glob("$this->site/cache/{,*/,*/*/}index.html", GLOB_BRACE), 'A media change clears the whole cache.');
+        foreach ($paths as $path) {
+            self::assertSame($path !== '/termine/brotbackkurs/', is_file("$this->site/cache{$path}index.html"), "Only the course shows the photo, not $path.");
+        }
         $course = $this->get('/termine/brotbackkurs/');
         self::assertSame('index.php', $this->lastServed());
         $record = self::decode($this->read("media/$image/media.json"));
@@ -494,6 +499,23 @@ final class CacheTest extends TestCase
         unlink($renders);
     }
 
+    public function testAKillAfterAFileChangedLeavesNoCachedPageFromBefore(): void
+    {
+        $image = $this->showTheCourseImage();
+        $alt = static fn (?string $from, string $to): array => [['page' => $image, 'field' => 'alt', 'before' => $from, 'after' => $to]];
+        [, $stdout, $trace] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y4D', $alt(null, 'Ein Dinkelbrot'), ['LEPORELLO_TEST_TRACE' => '1']);
+        self::assertSame(1, preg_match('/crash point (\d+) finished/', $trace, $finished), $stdout . $trace);
+        $this->get('/termine/brotbackkurs/');
+        $this->get('/termine/brotbackkurs/');
+        self::assertSame('cache/termine/brotbackkurs/index.html', $this->lastServed());
+
+        [$exitCode] = $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y5E', $alt('Ein Dinkelbrot', 'Ein Roggenbrot'), ['LEPORELLO_TEST_CRASH_AT' => $finished[1] ?? '']);
+
+        self::assertSame(9, $exitCode);
+        self::assertSame(200, $this->get('/termine/brotbackkurs/')['status']);
+        self::assertSame('index.php', $this->lastServed(), 'Apache no longer has the page from before.');
+    }
+
     public function testAKillWhileAPublishClearsTheCacheConvergesOnTheNextRequest(): void
     {
         $this->get('/');
@@ -517,6 +539,17 @@ final class CacheTest extends TestCase
             self::assertStringStartsWith('cache/', $this->lastServed());
         }
         self::assertSame("2\n", $this->read('cache/.seq'));
+    }
+
+    public function testAVisitorGetsThePageWhileItsCachedFileIsDeleted(): void
+    {
+        $this->get('/');
+        $visitors = new Hammer($this->address, 'backstube-moewe.test', ['/']);
+        $visitors->runWhileTheyGo("$this->site/cache/index.html");
+
+        $report = $visitors->report([]);
+        self::assertGreaterThan(100, $report['pages']);
+        self::assertSame([], $report['failed'], $this->serverLog());
     }
 
     public function testAVisitBetweenAKillAndItsRecoveryLeavesNoStaleMenuBehind(): void

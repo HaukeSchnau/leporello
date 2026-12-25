@@ -1,0 +1,205 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Seams 1 and 2: `leporello adopt --all` makes the Pages and media files an importer wrote the start of the
+ * Site's history. The fixture's Pages and files are written by hand, so its log knows none of them.
+ */
+final class AdoptAllTest extends TestCase
+{
+    use CrashHarness;
+    use FirstAdmin;
+    use PanelClient;
+    use RedirectChanges {
+        RedirectChanges::publish as private publishChanges;
+    }
+    use SecondFactorLogin;
+    use Webspace {
+        tearDown as private tearDownWebspace;
+    }
+
+    private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
+    private const string KONTAKT = 'pg_01JFQ9K0NTAKT0000000000000';
+
+    protected function tearDown(): void
+    {
+        $this->tearDownWebspace();
+        $this->removeSnapshots();
+    }
+
+    public function testItRecordsEveryPageAndFileOnceAndFromThenOnEveryHandEditIsDrift(): void
+    {
+        $content = $this->pages();
+
+        $answer = $this->adoptAll();
+
+        self::assertSame(['live', 1, count($content), 2], [$answer['result'], $answer['seq'], $answer['pages'], $answer['media']]);
+        $entry = $this->logEntry(1);
+        self::assertSame(['sync', $answer['id']], [$entry['author'] ?? null, $entry['id'] ?? null]);
+        self::assertSame($content, $this->pages(), 'It changes no Page.');
+        self::assertSame(['result' => 'clean'], $this->adoptAll(), 'A second run finds nothing new.');
+        self::assertSame([], $this->drift());
+
+        $this->replaceIn(self::KURS_FILE, '"raum": "Backstube"', '"raum": "Hafenspeicher"');
+        self::assertSame([[self::KURS, '$page']], $this->drift());
+        [$exitCode, $stdout] = $this->leporello(['adopt']);
+        self::assertSame([0, 'live', 2], [$exitCode, self::decode($stdout)['result'], self::decode($stdout)['seq'] ?? null], $stdout);
+        self::assertSame([], $this->drift());
+    }
+
+    public function testASecondImportReachesVisitorsAndTheSearch(): void
+    {
+        $this->adoptAll();
+        self::assertStringContainsString('>Kontakt</h1>', $this->get('/kontakt/')['body']);
+        self::assertFileExists("$this->site/cache/kontakt/index.html");
+
+        // The importer runs again: one Page has another title, one lies elsewhere, one is gone and one is new.
+        $this->replaceIn('content/kontakt/page.json', '"title": "Kontakt"', '"title": "Anfahrt"');
+        rename("$this->site/content/termine/brotbackkurs", "$this->site/content/backkurs");
+        self::removeTree("$this->site/content/backstube");
+        mkdir("$this->site/content/neu");
+        file_put_contents("$this->site/content/neu/page.json", str_replace([self::KONTAKT, 'Anfahrt'], ['pg_01JFQ9NEW00000000000000000', 'Zimtschnecken'], $this->read('content/kontakt/page.json')));
+        $answer = $this->adoptAll();
+
+        self::assertSame([2, 4, 0], [$answer['seq'], $answer['pages'], $answer['media']]);
+        self::assertFileDoesNotExist("$this->site/cache/kontakt/index.html");
+        self::assertStringContainsString('>Anfahrt</h1>', $this->get('/kontakt/')['body']);
+        self::assertSame([301, '/backkurs/'], [$this->get('/termine/brotbackkurs/')['status'], $this->get('/termine/brotbackkurs/')['headers']['location'] ?? null]);
+        self::assertSame(410, $this->get('/backstube/')['status']);
+        self::assertSame(200, $this->get('/neu/')['status']);
+        self::assertStringContainsString('/neu/', $this->leporello(['search', 'Zimtschnecken'])[1]);
+        self::assertSame([], $this->drift());
+    }
+
+    public function testOnASiteWithAHistoryItKeepsTheOldAddressesAndTheEarlierEditsCanStillBeUndone(): void
+    {
+        $this->logInAsAnna();
+        $this->publishChanges(self::move(self::TERMINE, 'termine', 'kurse'));
+        $edit = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen']);
+
+        $answer = $this->adoptAll();
+
+        self::assertSame(['live', 3], [$answer['result'], $answer['seq']]);
+        self::assertSame([], $this->drift());
+        // The course was never named by a move. Its address changed with the Page above it.
+        foreach (['/termine/' => '/kurse/', '/termine/brotbackkurs/' => '/kurse/brotbackkurs/'] as $old => $new) {
+            $response = $this->get($old);
+            self::assertSame([301, $new], [$response['status'], $response['headers']['location'] ?? null], $old);
+        }
+        $revert = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $edit]);
+        self::assertSame(200, $revert['status'], $revert['body']);
+        self::assertStringContainsString('>Brotbackkurs</h1>', $this->get('/kurse/brotbackkurs/')['body']);
+        self::assertSame(['result' => 'clean'], $this->adoptAll());
+    }
+
+    public function testRueckgaengigUndoesALaterEditButNeverTheAdoption(): void
+    {
+        $this->logInAsAnna();
+        // One Page and no files: undoing the set would otherwise be a deletion like any other.
+        foreach (['backstube', 'kontakt', 'termine'] as $page) {
+            self::removeTree("$this->site/content/$page");
+        }
+        self::removeTree("$this->site/media");
+        $home = $this->read('content/home/page.json');
+        $adoption = $this->adoptAll()['id'];
+
+        $revert = $this->api('POST', 'pages/' . self::HOME . '/revert', ['id' => $adoption]);
+
+        self::assertSame([422, 'cannot'], [$revert['status'], self::body($revert)['code']], $revert['body']);
+        self::assertSame($home, $this->read('content/home/page.json'));
+
+        $saved = $this->api('PUT', 'pages/' . self::HOME . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Backstube']]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+        $published = $this->api('POST', 'pages/' . self::HOME . '/change-set/publish', ['rev' => 1]);
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertNotSame($home, $this->read('content/home/page.json'));
+        $revert = $this->api('POST', 'pages/' . self::HOME . '/revert', ['id' => self::body($published)['id']]);
+        self::assertSame(200, $revert['status'], $revert['body']);
+        self::assertSame($home, $this->read('content/home/page.json'));
+    }
+
+    public function testAPageThatDoesNotParseStopsItBeforeItRecordsAnything(): void
+    {
+        file_put_contents("$this->site/content/kontakt/page.json", '{"format": 2,');
+
+        [$exitCode, $stdout] = $this->leporello(['adopt', '--all']);
+
+        self::assertSame(1, $exitCode);
+        self::assertStringContainsString('kontakt/page.json', $stdout);
+        self::assertNull($this->logEntry(1));
+    }
+
+    public function testAKillAtAnyPointLeavesNoHistoryOrAWholeOne(): void
+    {
+        $site = $this->snapshot();
+        $points = self::crashPoints($this->leporello(['adopt', '--all'], ['LEPORELLO_TEST_TRACE' => '1'])[2]);
+        self::assertContains('linked', $points);
+        foreach (array_keys($points) as $point) {
+            $this->restore($site);
+            self::assertSame(9, $this->leporello(['adopt', '--all'], ['LEPORELLO_TEST_CRASH_AT' => (string) $point])[0], "$point $points[$point]");
+
+            $wasLive = $this->logEntry(1) !== null;
+            self::assertSame($wasLive ? 'clean' : 'live', $this->adoptAll()['result'], "$point $points[$point]");
+
+            self::assertIsArray($this->logEntry(1));
+            self::assertNull($this->logEntry(2));
+            self::assertStringContainsString('/kontakt/', $this->leporello(['search', 'Kontakt'])[1], "$point $points[$point]");
+        }
+    }
+
+    public function testRedactErasesAValueTheAdoptionRecorded(): void
+    {
+        $this->adoptAll();
+        $this->publishChanges([[self::KONTAKT, 'title', null, 'Kontakt', 'Anfahrt']]);
+
+        [$exitCode, $stdout] = $this->leporello(['redact', self::KONTAKT, 'title', 'Löschantrag']);
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame([1, 2], self::decode($stdout)['seqs']);
+        self::assertStringNotContainsString('"Kontakt"', $this->read('content/.changes/log/0000/00000001.json'));
+        self::assertSame([], $this->drift());
+        self::assertSame(['result' => 'clean'], $this->adoptAll());
+    }
+
+    private function logInAsAnna(): void
+    {
+        $this->createFirstAdmin(self::EMAIL, self::PASSWORD);
+        $this->anna = $this->logIn();
+    }
+
+    /** @return array<mixed> */
+    private function adoptAll(): array
+    {
+        [$exitCode, $stdout, $stderr] = $this->leporello(['adopt', '--all']);
+        self::assertSame([0, ''], [$exitCode, $stderr], $stdout);
+
+        return self::decode($stdout);
+    }
+
+    /** @return list<array{mixed, mixed}> the Page and the Field of each finding of `check` */
+    private function drift(): array
+    {
+        $drift = self::decode($this->leporello(['check'])[1])['drift'] ?? null;
+        self::assertIsArray($drift);
+
+        return array_values(array_map(static fn (mixed $finding): array => is_array($finding) ? [$finding['page'], $finding['field']] : [null, null], $drift));
+    }
+
+    private function replaceIn(string $file, string $old, string $new): void
+    {
+        $json = $this->read($file);
+        self::assertStringContainsString($old, $json);
+        file_put_contents("$this->site/$file", str_replace($old, $new, $json));
+    }
+
+    /** @return array<string, string> every page.json, by path */
+    private function pages(): array
+    {
+        return array_filter($this->tree(), static fn (string $path): bool => basename($path) === 'page.json', ARRAY_FILTER_USE_KEY);
+    }
+}

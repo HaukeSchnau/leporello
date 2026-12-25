@@ -135,9 +135,9 @@ describe("Draft", () => {
     draft = Draft.saved(draft, { id: SET, rev: 1, changes: [{ field: "title", before: "Brotbackkurs", after: "Brotbackkurs am Hafen" }] })
     expect(Draft.unsaved(draft).values).toEqual({})
     draft = Draft.edit(draft, "raum", "Hafenspeicher")
-    expect(Draft.unsaved(draft)).toEqual({ before: { raum: null }, values: { raum: "Hafenspeicher" } })
+    expect(Draft.unsaved(draft)).toEqual({ before: { raum: null }, saved: {}, values: { raum: "Hafenspeicher" } })
 
-    const reopened = Draft.restored(Draft.make({ keys: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null }), { before: { raum: null, gone: 0 }, values: { raum: "Hafenspeicher", gone: 1 } })
+    const reopened = Draft.restored(Draft.make({ keys: ["title", "raum"], live: { title: "Brotbackkurs", raum: null }, changeSet: null }), { before: { raum: null, gone: 0 }, saved: {}, values: { raum: "Hafenspeicher", gone: 1 } })
     expect(reopened.values).toEqual({ title: "Brotbackkurs", raum: "Hafenspeicher" })
     expect(Draft.undo(reopened).values.raum).toBeNull()
   })
@@ -154,7 +154,7 @@ describe("Draft", () => {
     const live = open("Brotbackkurs am Hafen")
     expect(Draft.restored(live, kept)).toBe(live)
     const other = open("Brotbackkurs (ausgebucht)")
-    expect(Draft.restored(other, { before: { title: "Brotbackkurs" }, values: { title: "Brotbackkurs" } })).toBe(other)
+    expect(Draft.restored(other, { before: { title: "Brotbackkurs" }, saved: {}, values: { title: "Brotbackkurs" } })).toBe(other)
   })
 
   it("restores the word that a Translation still fits, which leaves its text as it was", () => {
@@ -351,6 +351,28 @@ describe("Draft", () => {
       // They removed the Section: the text comes back in it, for the person to see.
       const gone = Draft.restored(open([zeiten]), kept)
       expect(Sections.read("inhalt", gone.values.inhalt, `inhalt/${hero.id}/titel`)).toBe("Brot vom Watt")
+    })
+
+    it("names the places where a copy differs from what another tab saved, and leaves that tab's Sections alone", () => {
+      const copy = Draft.unsaved(Draft.edit(stack(), "inhalt", [{ ...hero, fields: { ...hero.fields, titel: "Brot vom Watt" } }, zeiten]))
+      const now = stack({ id: SET, rev: 1, changes: [{ field: `inhalt/${zeiten.id}/titel`, before: "Öffnungszeiten", after: "Geöffnet" }] })
+      const mine = Draft.restored(now, copy)
+      expect(Draft.differences(now, mine)).toEqual([{ field: `inhalt/${hero.id}/titel`, now: "Brot vom Hafen", mine: "Brot vom Watt" }])
+      expect(Draft.differences(now, now)).toEqual([])
+      expect(sent(mine)).toEqual([
+        { field: `inhalt/${hero.id}/titel`, before: "Brot vom Hafen", after: "Brot vom Watt" },
+        { field: `inhalt/${zeiten.id}/titel`, before: "Öffnungszeiten", after: "Geöffnet" },
+      ])
+    })
+
+    it("restores only what was edited since the last save, also an edit back to the live value", () => {
+      const change = (after: string) => ({ field: `inhalt/${zeiten.id}/titel`, before: "Öffnungszeiten", after })
+      const held = stack({ id: SET, rev: 1, changes: [change("Zeiten")] })
+      const other = stack({ id: SET, rev: 2, changes: [change("Geöffnet")] })
+      const edited = Draft.unsaved(Draft.edit(held, "inhalt", [{ ...hero, fields: { ...hero.fields, titel: "Brot vom Watt" } }, { ...zeiten, fields: { ...zeiten.fields, titel: "Zeiten" } }]))
+      expect(Draft.differences(other, Draft.restored(other, edited)).map(({ field }) => field)).toEqual([`inhalt/${hero.id}/titel`])
+      const back = Draft.unsaved(Draft.edit(held, "inhalt", [hero, zeiten]))
+      expect(sent(Draft.restored(held, back))).toEqual([])
     })
 
     it("composes the set's paths into the stack when the Page opens again", () => {

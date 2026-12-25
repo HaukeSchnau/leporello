@@ -6,7 +6,7 @@ namespace Leporello\Schema;
 
 /**
  * One entry of the Kit: a kind of Section with its own Fields, the Variants it offers and the Tones it
- * accepts. A Section is `{"id": "se_…", "type", "variant", "tone", "hidden"?, "fields": {…}}`.
+ * accepts. One that names no Tones takes the Page's, and its Sections store the Tone `null`. A Section is `{"id": "se_…", "type", "variant", "tone", "hidden"?, "fields": {…}}`.
  *
  * @phpstan-import-type Problem from Field
  * @phpstan-import-type SchemaProblem from Site
@@ -57,7 +57,7 @@ final class SectionType
         return $this;
     }
 
-    /** The names of the Site's Tones this type accepts. The first one is the default. */
+    /** The names of the Site's Tones this type accepts. The first one is the default. Without a call, its Sections take the Page's Tone. */
     public function tones(string ...$tones): self
     {
         $this->tones = array_values($tones);
@@ -78,6 +78,18 @@ final class SectionType
         $this->form = $name;
 
         return $this;
+    }
+
+    /** Whether its Sections choose a Tone, rather than take the Page's. */
+    public function hasTones(): bool
+    {
+        return $this->tones !== [];
+    }
+
+    /** @return array<true> the names of the Fields that a Section's $values hide */
+    public function hidden(\stdClass $values): array
+    {
+        return $this->fields->hidden($values);
     }
 
     public function field(string $name): ?Field
@@ -103,7 +115,12 @@ final class SectionType
             $problems[] = ['field' => "$path/\$variant", 'message' => "the Section type $this->name has no Variant " . json_encode($variant) . '; Variants: ' . implode(', ', array_keys($this->variants))];
         }
         $tone = $section->tone ?? null;
-        if (!in_array($tone, $this->tones, true)) {
+        if (!$this->hasTones()) {
+            // A Tone from before the type gave up its own stays and counts for nothing, since no editor could take it away.
+            if (!property_exists($section, 'tone') || ($tone !== null && !is_string($tone))) {
+                $problems[] = ['field' => "$path/\$tone", 'message' => "must be null: the Section type $this->name takes the Page's Tone"];
+            }
+        } elseif (!in_array($tone, $this->tones, true)) {
             $problems[] = ['field' => "$path/\$tone", 'message' => "the Section type $this->name does not accept the Tone " . json_encode($tone) . '; Tones: ' . implode(', ', $this->tones)];
         }
         if (property_exists($section, 'hidden') && $section->hidden !== true) {
@@ -134,8 +151,11 @@ final class SectionType
         if ($this->unnamedVariant) {
             $messages[] = "name each Variant, as in variants(geteilt: 'Bild daneben')";
         }
-        if ($this->variants === [] || $this->tones === []) {
-            $messages[] = 'needs at least one Variant and one Tone: call variants() and tones() on it';
+        if ($this->variants === []) {
+            $messages[] = 'needs at least one Variant: call variants() on it';
+        }
+        if (!$this->hasTones() && $site->toneNames() === []) {
+            $messages[] = "takes the Page's Tone, but the Site declares none: call tones() on the Site";
         }
         foreach ($this->tones as $tone) {
             if (!$site->hasTone($tone)) {

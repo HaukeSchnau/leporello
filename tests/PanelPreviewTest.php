@@ -14,6 +14,7 @@ use PHPUnit\Framework\TestCase;
 final class PanelPreviewTest extends TestCase
 {
     use EditingTab;
+    use Editors;
     use FirstAdmin;
     use SecondFactorLogin;
     use Webspace {
@@ -80,19 +81,68 @@ final class PanelPreviewTest extends TestCase
         self::assertSame(['inhalt/' . self::HERO, 'inhalt/' . self::ZEITEN, 'inhalt/' . self::TEXT], self::sections($preview['body']));
     }
 
-    public function testAPreviewThatFailsNamesItsReasonInTheLogAlone(): void
+    public function testAPreviewThatFailsSaysThatThePageIsSavedAndWhoCanFixIt(): void
     {
         $template = $this->release() . '/site/templates/abschnitte.php';
         self::assertFileExists($template);
         file_put_contents($template, "<?php\nthrow new \\RuntimeException('Kaputt in ' . __FILE__);\n");
+        $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggenmisch seit 1987');
+        $ben = $this->logIn('ben@backstube-moewe.test', 'Roggenmisch seit 1987')['cookie'];
+
+        foreach (['an admin' => $this->anna['cookie'], 'an editor' => $ben] as $who => $cookie) {
+            $preview = $this->request('GET', '/panel/api/pages/' . self::BACKSTUBE . '/preview', ['Cookie' => $cookie]);
+
+            self::assertSame(422, $preview['status'], $preview['body']);
+            self::assertStringContainsString('Die Seite ist gespeichert', $preview['body'], $who);
+            self::assertStringContainsString('wer eure Website betreut', $preview['body'], $who);
+            self::assertSame($who === 'an admin', str_contains($preview['body'], 'site/templates/abschnitte.php:2'), "$who: {$preview['body']}");
+            self::assertStringNotContainsString($this->site, $preview['body'], 'No path of the host reaches the page.');
+            self::assertStringNotContainsString('Kaputt', $preview['body']);
+        }
+        self::assertStringContainsString("Kaputt in $template", $this->serverLog());
+    }
+
+    public function testAnAdminReadsWhichSectionKeepsThePreviewFromShowing(): void
+    {
+        file_put_contents($this->release() . '/site/sections/hero.php', "<?php\n\nthrow new \\RuntimeException('Kaputt.');\n");
 
         $preview = $this->api('GET', 'pages/' . self::BACKSTUBE . '/preview');
 
-        self::assertSame(422, $preview['status'], $preview['body']);
-        self::assertStringContainsString('Die Vorschau lässt sich gerade nicht zeigen.', $preview['body']);
-        self::assertStringNotContainsString($this->site, $preview['body']);
-        self::assertStringNotContainsString('Kaputt', $preview['body']);
-        self::assertStringContainsString("Kaputt in $template", $this->serverLog());
+        self::assertSame(422, $preview['status']);
+        self::assertStringContainsString('site/sections/hero.php:3', $preview['body']);
+    }
+
+    public function testThePreviewsStylesMeasureTheScreenThePanelNamesNotTheFrame(): void
+    {
+        file_put_contents($this->release() . '/site/templates/abschnitte.php', '<style>p { margin-top: 5vh }</style><div style="min-height: calc(100svh - 4rem)">100vh hoch</div>');
+        $bundle = (glob($this->release() . '/build/assets/site.*.css') ?: [''])[0];
+        $picture = "\n.b { background: url(data:image/png;base64," . str_repeat('/9j/4AAQSkZJRgABAQ', 20_000) . ") }\n";
+        file_put_contents($bundle, <<<'CSS'
+            .w-100vh { background: url(bild-100vh.png); height: 100vh; margin-top: -2.5dvh; width: 50vw } /* 1vh */
+            @media (min-width: 10px) and (min-height: 50vh) { .a::before { content: "100vh"; height: 10vmax; margin: -10vmin } }
+            /* a; b */ html, body { height: 100% } html p { height: 100% }
+            @layer base { html { height: 100%; & p { height: 100% } } } .h-\[100vh\], [data-h=50vh] { height: 1vh }
+            .c { background: url("data:image/svg+xml,<g transform='rotate(45)'/>") } .d { height: 2vh }
+            CSS . $picture);
+
+        $preview = $this->api('GET', 'pages/' . self::BACKSTUBE . '/preview')['body'];
+
+        self::assertStringContainsString('<style>p { margin-top: calc(var(--leporello-vh, 1vh) * 5) }</style>', $preview);
+        self::assertStringContainsString('<div style="min-height: calc(calc(var(--leporello-vh, 1vh) * 100) - 4rem)">100vh hoch</div>', $preview);
+        if (preg_match('~href="(/assets/site\.[0-9a-f]{16}\.css)\?vorschau"~', $preview, $link) !== 1) {
+            self::fail("The preview links no bundle of its own: $preview");
+        }
+        $css = $this->get("$link[1]?vorschau");
+        self::assertSame(200, $css['status']);
+        self::assertSame('no-cache', $css['headers']['cache-control'], 'What it says depends on the release of Leporello too, not on the bytes alone.');
+        self::assertSame(<<<'CSS'
+            .w-100vh { background: url(bild-100vh.png); height: calc(var(--leporello-vh, 1vh) * 100); margin-top: calc(var(--leporello-vh, 1vh) * -2.5); width: 50vw } /* 1vh */
+            @media (min-width: 10px) and (min-height: 50vh) { .a::before { content: "100vh"; height: calc(max(1vw, var(--leporello-vh, 1vh)) * 10); margin: calc(min(1vw, var(--leporello-vh, 1vh)) * -10) } }
+            /* a; b */ html, body { height: calc(var(--leporello-vh, 1vh) * 100) } html p { height: 100% }
+            @layer base { html { height: calc(var(--leporello-vh, 1vh) * 100); & p { height: 100% } } } .h-\[100vh\], [data-h=50vh] { height: calc(var(--leporello-vh, 1vh) * 1) }
+            .c { background: url("data:image/svg+xml,<g transform='rotate(45)'/>") } .d { height: calc(var(--leporello-vh, 1vh) * 2) }
+            CSS . $picture, $css['body']);
+        self::assertSame(file_get_contents($bundle), $this->get($link[1])['body'], 'Visitors get the bundle as it was built.');
     }
 
     public function testANewPagePreviewsFromTheSetThatCreatesIt(): void
@@ -222,9 +272,9 @@ final class PanelPreviewTest extends TestCase
     }
 
     /** @return array{cookie: string, csrf: string} */
-    private function logIn(): array
+    private function logIn(string $email = self::EMAIL, string $password = self::PASSWORD): array
     {
-        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => self::EMAIL, 'password' => self::PASSWORD])), self::EMAIL);
+        $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password])), $email);
         if (preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $match) !== 1) {
             self::fail('The login sets no session cookie.');
         }

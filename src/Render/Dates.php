@@ -70,6 +70,26 @@ final class Dates
         return $this->hasPassed($date->raw() === '' ? $date : "{$date->day()}T24:00");
     }
 
+    /**
+     * The moment a date names on the Site's clock, to write it for a program in PHP's formats:
+     * `$dates->at($page->datum)->format(DATE_RSS)`. A day is its midnight.
+     */
+    public function at(string|Date $moment): \DateTimeImmutable
+    {
+        return (new \DateTimeImmutable('@' . $this->instant($moment instanceof Date ? $moment->raw() : $moment)))->setTimezone($this->zone);
+    }
+
+    /**
+     * When this render happened, for a time stamp that says so, such as a Feed's `lastBuildDate`. It is no
+     * boundary, so never compare a date with it: the Page would not change when that date passes.
+     */
+    public function rendered(): \DateTimeImmutable
+    {
+        $this->read = true;
+
+        return $this->now->setTimezone($this->zone);
+    }
+
     /** Whether the template read the clock, so what it printed belongs to this moment. */
     public function wereRead(): bool
     {

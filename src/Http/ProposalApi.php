@@ -21,6 +21,7 @@ use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
 use Leporello\SiteFiles;
+use Leporello\Users\Account;
 use Leporello\Users\AssistantTokens;
 
 /**
@@ -62,7 +63,7 @@ final readonly class ProposalApi
      * @param list<string> $parts the route after `proposals`
      * @return Answer
      */
-    public function read(array $parts): array
+    public function read(Account $account, array $parts): array
     {
         if ($parts === []) {
             return PanelApi::json(200, ['proposals' => array_map(fn (ChangeSet $set): array => [
@@ -86,7 +87,7 @@ final readonly class ProposalApi
         return match (true) {
             count($parts) === 1 => PanelApi::json(200, ['proposal' => $this->shown($set)]),
             count($parts) === 2 && $parts[1] === 'preview-links' => $this->links($set),
-            count($parts) === 3 && $parts[1] === 'preview' => $this->preview($set, $parts[2]),
+            count($parts) === 3 && $parts[1] === 'preview' => $this->preview($account, $set, $parts[2]),
             default => PanelApi::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
     }
@@ -228,7 +229,7 @@ final readonly class ProposalApi
      *
      * @return Answer
      */
-    private function preview(ChangeSet $set, string $id): array
+    private function preview(Account $account, ChangeSet $set, string $id): array
     {
         $touched = in_array($id, array_map(static fn (FieldChange $change): string => $change->page, $set->changes), true);
         $after = $set->isOpenProposal() && $touched ? $this->publish->previewAll($this->live(), $set->changes) : [];
@@ -248,7 +249,7 @@ final readonly class ProposalApi
             return [200, (new Renderer($this->site, UrlTree::of($this->site, $after), $library))->preview($page), $headers];
         } catch (\Throwable $e) {
             // The Site may have changed since, so a template can meet a value it cannot render.
-            return PanelApi::noPreview($e, $headers);
+            return PanelApi::noPreview($e, $account, $this->site, 'Der Vorschlag ist gespeichert, es geht nichts verloren.', $headers);
         }
     }
 

@@ -21,6 +21,7 @@ final readonly class AtomicFiles
         $this->write($temp, $bytes);
         TestHooks::crashPoint('temp-written');
         if (!rename($temp, $path)) {
+            @unlink($temp);
             throw new \RuntimeException("Could not rename a temp file to $path.");
         }
     }
@@ -186,11 +187,18 @@ final readonly class AtomicFiles
         self::finishWrite($handle, $bytes, $path);
     }
 
-    /** @param resource $handle */
+    /**
+     * A write that fails, as on a full disk, takes the half file away.
+     *
+     * @param resource $handle
+     */
     private static function finishWrite($handle, string $bytes, string $path): void
     {
-        if (fwrite($handle, $bytes) !== strlen($bytes) || !fflush($handle) || !fsync($handle)) {
-            throw new \RuntimeException("Could not write $path.");
+        error_clear_last();
+        if (@fwrite($handle, $bytes) !== strlen($bytes) || !fflush($handle) || !fsync($handle)) {
+            $why = error_get_last()['message'] ?? 'The host gives no reason.';
+            @unlink($path);
+            throw new \RuntimeException("Could not write $path. $why");
         }
         fclose($handle);
     }

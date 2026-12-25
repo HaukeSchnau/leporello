@@ -31,13 +31,9 @@ trait SmtpSink
     {
         $this->mailbox = "$this->site.mailbox";
         mkdir($this->mailbox);
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
-        Assert::assertIsResource($probe);
-        $address = (string) stream_socket_get_name($probe, false);
-        fclose($probe);
         $log = "$this->mailbox/server.log";
         $server = proc_open(
-            [PHP_BINARY, __DIR__ . '/fixtures/hosts/smtp-server.php', $address, $mode, $this->mailbox, self::MAILBOX_USER, self::MAILBOX_PASSWORD],
+            [PHP_BINARY, __DIR__ . '/fixtures/hosts/smtp-server.php', $mode, $this->mailbox, self::MAILBOX_USER, self::MAILBOX_PASSWORD],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']],
             $pipes,
         );
@@ -49,7 +45,7 @@ trait SmtpSink
             usleep(20_000);
         }
 
-        [$host, $port] = explode(':', $address);
+        [$host, $port] = explode(':', (string) file_get_contents("$this->mailbox/address"));
         $this->configure(['smtp' => ['host' => $host, 'port' => (int) $port, 'user' => self::MAILBOX_USER, 'from' => self::MAILBOX_USER, 'encryption' => $mode === 'tls' ? 'tls' : 'starttls']]);
         [$exitCode, $stdout] = $this->leporello(['smtp:password'], ['LEPORELLO_SMTP_PASSWORD' => self::MAILBOX_PASSWORD]);
         Assert::assertSame(0, $exitCode, $stdout);

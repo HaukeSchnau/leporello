@@ -69,10 +69,10 @@ final readonly class ProposeChange implements Tool
                         'field' => $sections,
                         'type' => ['type' => 'string', 'enum' => self::names($dump['sectionTypes'])],
                         'variant' => $string,
-                        'tone' => $string,
+                        'tone' => ['type' => 'string', 'description' => 'Leave it out for a section type without tones, which takes the tone of its page'],
                         'fields' => $fields,
                         'after' => $after + ['default' => '$end'],
-                    ], ['field', 'after']),
+                    ], ['field', 'after', 'tone']),
                     self::operation('remove_section', ['page' => $page, 'version' => $version, 'field' => $sections, 'section' => $string], ['field']),
                     self::operation('move_section', ['page' => $page, 'version' => $version, 'field' => $sections, 'section' => $string, 'after' => $after], ['field']),
                     self::operation('create_page', [

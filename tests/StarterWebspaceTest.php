@@ -166,6 +166,26 @@ final class StarterWebspaceTest extends TestCase
         }
     }
 
+    public function testVisitorsSubscribeToTheEventsAndPageThroughTheNews(): void
+    {
+        // The Möwenkruste is the only news that never leaves the list.
+        $this->restartServer(['LEPORELLO_TEST_NOW' => '2027-06-01T10:00:00Z']);
+        self::assertStringContainsString('href="webcal://backstube-moewe.test/termine.ics"', $this->get('/termine/')['body']);
+        $calendar = $this->get('/termine.ics');
+        self::assertSame('text/calendar; charset=utf-8', $calendar['headers']['content-type'] ?? null);
+        self::assertSame(3, substr_count($calendar['body'], "BEGIN:VEVENT\r\n"));
+
+        self::assertStringNotContainsString('aktuelles-seiten', $this->get('/aktuelles/')['body'], 'So few need no second page.');
+        for ($i = 1; $i <= 10; $i++) {
+            $page = ['format' => 2, 'id' => sprintf('pg_01JFQ9NEWS%016d', $i), 'template' => 'neuigkeit', 'status' => 'listed', 'fields' => ['title' => "Neues $i", 'datum' => '2026-01-01', 'bis' => null, 'kurztext' => null, 'inhalt' => null]];
+            mkdir("$this->site/content/aktuelles/neues-$i");
+            file_put_contents("$this->site/content/aktuelles/neues-$i/page.json", json_encode($page, JSON_THROW_ON_ERROR));
+        }
+        self::assertSame(0, $this->leporello(['adopt'])[0]);
+        self::assertStringContainsString('<a href="/aktuelles/seite-2/">2</a>', $this->get('/aktuelles/')['body']);
+        self::assertSame(1, substr_count($this->get('/aktuelles/seite-2/')['body'], 'class="aktuelles-eintrag"'));
+    }
+
     public function testTheHeadSaysWhatThePageHasForSearchEnginesAndSharedLinks(): void
     {
         $home = $this->get('/')['body'];

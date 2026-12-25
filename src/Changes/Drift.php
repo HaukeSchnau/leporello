@@ -25,7 +25,7 @@ use Leporello\Media\MediaFile;
  * differs as a whole, under `$media`. `$media` and `$file` carry no language, as their changes do.
  *
  * @phpstan-type Finding array{path: ?string, page: string, field: string, lang: ?string, now: mixed, after: mixed, seq: int, id: string}
- * What the log says about one path: seq, Change set ID, lang, the change, its Field path (none for
+ * What the log says about one path: seq, Change set ID, lang, the change without its values, its Field path (none for
  * `$page` and `$path`), and the value the path holds.
  * @phpstan-type Expected array{int, string, string, FieldChange, ?FieldPath, mixed}
  */
@@ -49,12 +49,14 @@ final readonly class Drift
     {
         /** @var array<string, Expected> $expected */
         $expected = [];
-        foreach ($this->log->entries() as [$seq, $id, $changes]) {
+        foreach ($this->log->seqs() as $seq) {
+            unset($changes, $change);
+            [$id, $changes] = $this->log->at($seq);
             $changes = array_values(array_filter($changes, static fn (FieldChange $change): bool => !MediaChanges::addresses($change)));
             foreach ($changes as $change) {
                 if ($change->lang !== null && $change->translates($this->sourceLanguage)) {
                     // A Translation is one value under its path, apart from the source Fields around it.
-                    $expected["$change->page\0$change->lang\0$change->field"] = [$seq, $id, $change->lang, $change, null, $change->after];
+                    $expected["$change->page\0$change->lang\0$change->field"] = [$seq, $id, $change->lang, $change->address(), null, $change->after];
                     continue;
                 }
                 if ($change->field !== '$page' && $change->field !== '$path') {
@@ -71,7 +73,7 @@ final readonly class Drift
                 if ($change->field === '$path' && is_string($change->before) && is_string($change->after)) {
                     $expected = self::carryChildren($expected, $change->before, $change->after, $seq, $id);
                 }
-                $expected["$change->page\0" . $this->sourceLanguage . "\0$change->field"] = [$seq, $id, $this->sourceLanguage, $change, null, $change->after];
+                $expected["$change->page\0" . $this->sourceLanguage . "\0$change->field"] = [$seq, $id, $this->sourceLanguage, $change->address(), null, $change->after];
             }
             foreach (ChangeSet::inApplyOrder($changes, $this->sourceLanguage) as [$path, $change]) {
                 $lang = $change->lang ?? $this->sourceLanguage;
@@ -86,7 +88,7 @@ final readonly class Drift
                         $expected[$key][5] = $earlier->read($path->write($earlier->seed($value), $change->after))[1];
                     }
                 }
-                $expected[$scope . $change->field] = [$seq, $id, $lang, $change, $path, $change->after];
+                $expected[$scope . $change->field] = [$seq, $id, $lang, $change->address(), $path, $change->after];
                 $page = $scope . '$page';
                 if ($lang === $this->sourceLanguage && ($expected[$page][5] ?? null) instanceof \stdClass) {
                     $expected[$page][5] = self::withField($expected[$page][5], $path, $change->after);
@@ -123,6 +125,9 @@ final readonly class Drift
             }
         }
 
+        // media() reads the whole log again. Holding both would double what a large import takes.
+        unset($expected, $changes, $change, $after, $now);
+
         return [...$drift, ...$this->media()];
     }
 
@@ -131,7 +136,9 @@ final readonly class Drift
     {
         /** @var array<string, array{?MediaFile, array<string, array{int, string}>}> $files each file's record as the log leaves it, and the seq and Change set that last set each part */
         $files = [];
-        foreach ($this->log->entries() as [$seq, $id, $changes]) {
+        foreach ($this->log->seqs() as $seq) {
+            unset($changes, $change);
+            [$id, $changes] = $this->log->at($seq);
             foreach (array_filter($changes, MediaChanges::addresses(...)) as $change) {
                 if ($change->field === '$media') {
                     $files[$change->page] = [$change->after === null ? null : MediaFile::fromDecoded($change->after, "$change->page \$media"), ['$media' => [$seq, $id]]];
@@ -237,7 +244,7 @@ final readonly class Drift
         foreach ($expected as $key => [, , $lang, $known, , $after]) {
             if ($known->field === '$path' && is_string($after) && str_starts_with($after, "$from/")) {
                 $after = $to . substr($after, strlen($from));
-                $expected[$key] = [$seq, $id, $lang, new FieldChange($known->page, '$path', null, $known->before, $after), null, $after];
+                $expected[$key] = [$seq, $id, $lang, $known, null, $after];
             }
         }
 

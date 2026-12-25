@@ -10,6 +10,7 @@ use Leporello\Content\FieldPath;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Content\StampTranslations;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
@@ -41,6 +42,7 @@ use Leporello\TestHooks;
  * @phpstan-type Refusal array{result: 'conflicted', id: string, conflicts: list<Conflict>}
  *     |array{result: 'invalid', id: string, problems: list<Problem>}
  *     |array{result: 'format-mismatch', id: string, needs: int, site: int, changeSet: int}
+ * @phpstan-import-type Answer from StampTranslations as StampAnswer
  * @phpstan-type Answer array{result: 'live'|'already', id: string, seq: int}
  *     |array{result: 'missing', id: string}
  *     |array{result: 'stale', id: string, rev: ?int}
@@ -73,6 +75,17 @@ final readonly class Publish
         $this->schedule = new Schedule("$this->changes/pending", $schema->sourceLanguage());
         $this->media = new MediaChanges(new Library(dirname($content) . '/media', $this->files), $schema);
         $this->uses = new Uses($content, $this->files);
+    }
+
+    /**
+     * Gives each Translation without a `source` the hash of its source text now (StampTranslations). It writes
+     * hand edits, as an import does, and no Change set: `adopt` records them.
+     *
+     * @return StampAnswer
+     */
+    public function stampTranslations(): array
+    {
+        return $this->hold(fn (): array => (new StampTranslations($this->pages, new Library(dirname($this->content) . '/media', $this->files), $this->schema))());
     }
 
     /** The media changes of a Change set, against the library this Publish writes. */
@@ -142,7 +155,7 @@ final readonly class Publish
     /**
      * Publishes a Change set made on the spot by $author, such as a CLI import. It goes through a pending
      * file like any other, so a crash after it went live is finished by the next lock holder. A set that
-     * cannot go live leaves no pending file behind.
+     * cannot go live, or whose write fails before it is, leaves no pending file behind.
      *
      * @param list<FieldChange> $changes
      * @return Answer
@@ -153,8 +166,15 @@ final readonly class Publish
             $id = Ids::newChangeSet();
             $pending = "$this->changes/pending/$id.json";
             $set = ChangeSet::editing($id, ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
-            $this->files->create($pending, $set->toJson());
-            $answer = $this->locked($id);
+            try {
+                $this->files->create($pending, $set->toJson());
+                $answer = $this->locked($id);
+            } catch (\Throwable $e) {
+                if ($this->log->seqOf($id) === null) {
+                    @unlink($pending);
+                }
+                throw $e;
+            }
             if ($answer['result'] !== 'live' && is_file($pending) && !unlink($pending)) {
                 throw new \RuntimeException("Could not delete pending/$id.json.");
             }
@@ -312,6 +332,9 @@ final readonly class Publish
     private function underLock(\Closure $work): \Closure
     {
         return function () use ($work): array {
+            if (ChangeSet::startsEmpty($this->changes)) {
+                $this->files->replace("$this->changes/format.json", Json::encode(['format' => Migrations::shipped()->format()]));
+            }
             $this->files->deleteOldTemps();
             (new AtomicFiles(dirname($this->content) . '/storage/tmp'))->deleteOldTemps();
             (new Snapshots($this->content))->deleteOldReplaced();
@@ -524,7 +547,11 @@ final readonly class Publish
         // A hand edit leaves no log entry for refresh() to follow, so what a file's deletion depends on is read from every Page.
         $uses = fn (): array => $this->uses->rebuild()['uses'];
         $problems = [
-            ...$this->valueProblems($changeSet->changes, $schema),
+            ...array_filter(
+                $this->valueProblems($changeSet->changes, $schema),
+                // A person who takes back a language's own list gets the Translations of single items again that it replaced, as `check` names them.
+                static fn (array $problem): bool => $changeSet->reverts() === null || !str_starts_with($problem['message'], Translations::INSIDE_OWN_LIST),
+            ),
             ...$this->media->valueProblems($mediaChanges),
             ...$this->missingMedia($changeSet->changes),
             ...$this->altRequired($changeSet->changes, $uses),
@@ -913,9 +940,13 @@ final readonly class Publish
             $requiring = [];
             foreach (in_array($media, $emptied, true) ? $uses : [] as $use) {
                 $page = array_key_exists($use['page'], $after) ? $after[$use['page']][1] : $this->pages->get($use['page']);
-                $template = $page === null || isset($use['lang']) ? null : $schema->template($page->template);
-                $field = explode('/', $use['field'])[0];
-                foreach ($template?->problems($field, $page?->field($field), $schema) ?? [] as $problem) {
+                $template = $page === null ? null : $schema->template($page->template);
+                $found = match (true) {
+                    $page === null || $template === null => [],
+                    isset($use['lang']) => array_filter(Translations::check($page, $template, $schema)[0], static fn (array $problem): bool => $problem['lang'] === $use['lang'] && ($problem['field'] ?? null) === $use['field']),
+                    default => $template->problems(explode('/', $use['field'])[0], (object) $page->fields(), $schema),
+                };
+                foreach ($found as $problem) {
                     if (str_contains($problem['message'], "$media " . Image::NO_ALT)) {
                         $requiring[] = $use;
                         break;
@@ -983,9 +1014,10 @@ final readonly class Publish
             array_push($problems, ...$cannot);
             $template = $this->schema->template($before->template) ?? throw new \LogicException('problems() checks the Template.');
             // applied() already refused a `sort` that is no place and a status there is none of, and the Schema knows nothing of them.
-            foreach (array_diff(array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)), Page::OWN) as $field) {
-                $had = $template->problems($field, $before->field($field), $this->schema);
-                foreach ($template->problems($field, $after->field($field), $schema) as $problem) {
+            $touched = array_values(array_diff(array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)), Page::OWN));
+            foreach ($template->withDependents($touched) as $field) {
+                $had = $template->problems($field, (object) $before->fields(), $this->schema);
+                foreach ($template->problems($field, (object) $after->fields(), $schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
                     if ($changed !== [] || !in_array($problem, $had, true)) {
                         $problems[] = ['page' => $id] + $problem + ['code' => str_contains($problem['message'], File::WRONG_KIND) ? 'wrongKind' : 'invalidValue'];
@@ -1011,7 +1043,7 @@ final readonly class Publish
      * idempotent: a value equal to `after` is done, and one equal to `before` gets `after`. When a
      * recovery finds any other value, someone edited it by hand since the crash. That value stays, and
      * `check` and `adopt` find it as drift, because the log says `after`. A Page's cached HTML goes
-     * before its file changes, and a Page that moves, goes or changes a slug takes the cache below it
+     * before its file changes, that of the Pages that show a media file before the file's record does, and a Page that moves, goes or changes a slug takes the cache below it
      * along.
      *
      * @param list<FieldChange> $changes
@@ -1041,6 +1073,9 @@ final readonly class Publish
             // A Page may use the file by now, through a hand edit or because it stayed itself. Then the file stays too.
             $used = Uses::merged($this->uses->now());
             $changes = array_values(array_filter($changes, static fn (FieldChange $change): bool => !in_array($change->page, $deleted, true) || !isset($used[$change->page])));
+        }
+        foreach (array_filter($changes, MediaChanges::addresses(...)) as $change) {
+            $this->cache?->forgetMedia($change->page);
         }
         $this->media->apply($changes);
     }

@@ -88,6 +88,29 @@ export const dress = (page: Document) => {
 }
 
 /**
+ * Gives the frame the height of its page, so that the panel scrolls and not the frame. The page measures
+ * the visitor's screen in `--leporello-vh` (src/Design/ScreenUnits.php): that of the panel's window, as it
+ * is before a phone's bars or keyboard take from it. A document is never shorter than its frame, so the frame
+ * closes for the measure, and its height never depends on the one it had. Meanwhile what is around it
+ * keeps its height, or the panel would scroll up.
+ */
+export const fit = (frame: HTMLIFrameElement) => {
+  const [page, around] = [frame.contentDocument, frame.parentElement]
+  if (page === null || around === null) return
+  const screen = ownStyle(page, "screen")
+  const css = `:root { --leporello-vh: ${window.document.documentElement.clientHeight / 100}px; scrollbar-width: none; }`
+  if (screen.textContent !== css) screen.textContent = css
+  around.style.minHeight = `${around.getBoundingClientRect().height}px`
+  frame.style.height = "0"
+  const { scrollHeight } = page.documentElement
+  frame.style.height = `${scrollHeight}px`
+  around.style.minHeight = ""
+}
+
+/** What changes its size when the page in a frame gets longer or shorter. A root as tall as the screen doesn't. */
+export const measured = (page: Document): ReadonlyArray<Element> => [page.documentElement, page.body, ...page.body.children, ...page.querySelectorAll(`[${SECTION}]`)]
+
+/**
  * Gives the element being edited the focus. iOS zooms the whole panel in when a text under 16 px takes
  * the focus, and reads the size only after the task that focused it. So a smaller text has 16 px until
  * the next frame, which paints it in its own size again.

@@ -223,6 +223,34 @@ final class LoginTest extends TestCase
         self::assertSame(200, $this->session($other)['status'], 'Logout ends only its own session.');
     }
 
+    public function testASessionThatRanOutSaysSoToWhoeverHoldsItAndAnEndedOneDoesNot(): void
+    {
+        $login = $this->login(self::EMAIL, self::PASSWORD);
+        $id = self::sessionId($login);
+        $ended = $this->login(self::EMAIL, self::PASSWORD);
+        $this->logout(self::sessionId($ended), self::decode($ended['body'])['csrf']);
+        self::assertStringContainsString('Max-Age=' . (30 * 60 + 90 * 86400), $login['headers']['set-cookie'], 'The browser still sends the ID once the session ran out.');
+        $file = $this->site . '/storage/sessions/' . hash('sha256', $id) . '.json';
+        $lastedUntil = fn(int $at): int|false => file_put_contents($file, json_encode(['expiresAt' => $at] + self::decode((string) file_get_contents($file))));
+
+        $lastedUntil(time() - 1);
+        foreach (['the first tab', 'the next tab'] as $tab) {
+            $answer = $this->session($id);
+            self::assertSame(401, $answer['status'], $tab);
+            self::assertSame('sessionRanOut', self::decode($answer['body'])['code'] ?? null, $tab);
+        }
+        foreach ([self::sessionId($ended), str_repeat('A', 43), hash('sha256', $id), ''] as $other) {
+            self::assertArrayNotHasKey('code', self::decode($this->session($other)['body']), $other);
+        }
+
+        $lastedUntil(time() - 89 * 86400);
+        $this->login(self::EMAIL, self::PASSWORD);
+        self::assertSame('sessionRanOut', self::decode($this->session($id)['body'])['code'] ?? null);
+        $lastedUntil(time() - 91 * 86400);
+        $this->login(self::EMAIL, self::PASSWORD);
+        self::assertFileDoesNotExist($file, 'A login sweeps what ran out as long ago as an untouched draft is discarded.');
+    }
+
     public function testWithoutASessionTheApiAnswers401(): void
     {
         self::assertSame(401, $this->get('/panel/api/session')['status']);

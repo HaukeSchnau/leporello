@@ -35,7 +35,7 @@ trait FpmWebspace
         $run = $this->serverRun();
         mkdir($run);
         // FastCGI over loopback TCP: a socket path under the test's temp folder can pass the 108-byte limit.
-        $fastCgi = self::freeAddress();
+        $fastCgi = FreeAddress::next();
         // PHP-FPM clears its workers' environment and sets only the variables named here.
         $workerEnvironment = implode("\n", array_map(static fn (string $name, string $value): string => "env[$name] = $value", array_keys($this->serverEnvironment), $this->serverEnvironment));
         $settings = implode("\n", array_map(static fn (string $name, string $value): string => "php_admin_value[$name] = $value", array_keys($this->fpmSettings), $this->fpmSettings));

@@ -14,6 +14,7 @@ use Leporello\Changes\PreviewLink;
 use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Reverts;
+use Leporello\Check;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
@@ -166,7 +167,7 @@ final readonly class PanelApi
             $proposals = new ProposalApi($this->site);
 
             return $request->method === 'GET'
-                ? $read(static fn (): array => $proposals->read(array_slice($parts, 1)))
+                ? $read(static fn (Account $account): array => $proposals->read($account, array_slice($parts, 1)))
                 : $write(static fn (Account $account): array => $proposals->write($request, array_slice($parts, 1), self::author($account)));
         }
         // The routes that finish a login, which a session reaches before it is done.
@@ -886,22 +887,28 @@ final readonly class PanelApi
             return [200, (new Renderer($this->site, library: $library))->preview($page, $lang), $headers];
         } catch (\Throwable $e) {
             // A draft can hold what a template cannot render yet; the panel keeps showing the last preview.
-            return self::noPreview($e, $headers);
+            return self::noPreview($e, $account, $this->site, 'Die Seite ist gespeichert, es geht nichts verloren.', $headers);
         }
     }
 
     /**
-     * The answer when a template cannot render a preview. The reason goes to the error log alone,
-     * since it can name the Site's folders.
+     * The answer when a template cannot render a preview: that nothing is lost, and who can fix it. An
+     * admin also reads the file and the line, as `check` names them. The reason itself goes to the error
+     * log alone, since it may name folders of the host.
      *
+     * @param string $saved the sentence that says what is safe
      * @param array<string, string> $headers
      * @return array{int, string, array<string, string>}
      */
-    public static function noPreview(\Throwable $e, array $headers): array
+    public static function noPreview(\Throwable $e, Account $account, SiteFiles $site, string $saved, array $headers): array
     {
         error_log("Leporello: a preview failed: $e");
+        $where = $account->role === 'admin' ? Check::where($e, $site->code) : null;
+        $hint = $account->role !== 'admin' ? '' : '<p>Für die Technik: Der Fehler ' . ($where === null ? '' : 'liegt bei <code>' . htmlspecialchars($where) . '</code>. Der Grund ') . 'steht im Fehlerprotokoll der Website.</p>';
 
-        return [422, '<!doctype html><meta charset="utf-8"><p>Die Vorschau lässt sich gerade nicht zeigen. Den Grund nennt das Fehlerprotokoll der Website.</p>', $headers];
+        return [422, '<!doctype html><html lang="de"><meta charset="utf-8"><title>Keine Vorschau</title>'
+            . '<body style="margin:0;padding:24px;font:16px/1.5 system-ui,sans-serif;overflow-wrap:anywhere">'
+            . "<p><strong>Diese Seite lässt sich gerade nicht anzeigen.</strong></p><p>$saved Der Fehler liegt in der Technik der Website, nicht bei dir. Beheben kann ihn, wer eure Website betreut: Sag dort Bescheid, welche Seite es ist.</p>$hint</body></html>", $headers];
     }
 
     /**
@@ -1860,7 +1867,7 @@ final readonly class PanelApi
     {
         [$id, $session] = Sessions::of($this->site)->start($account, $stage);
 
-        return self::json(200, $this->describe($account, $session), ['Set-Cookie' => self::cookie($id, $stage->lifetimeSeconds())]);
+        return self::json(200, $this->describe($account, $session), ['Set-Cookie' => self::cookie($id, $stage->lifetimeSeconds() + Sessions::KNOWN_SECONDS)]);
     }
 
     /**
@@ -1937,7 +1944,10 @@ final readonly class PanelApi
     {
         $found = $this->session($request);
         if ($found === null) {
-            return self::json(401, ['error' => 'Du bist nicht angemeldet.']);
+            // The panel keeps unsaved edits through a session that ran out, and drops them when one was ended.
+            $ranOut = Sessions::of($this->site)->ranOut($request->cookie(self::COOKIE));
+
+            return self::json(401, ['error' => 'Du bist nicht angemeldet.'] + ($ranOut ? ['code' => 'sessionRanOut'] : []));
         }
         [$account, $session, $id] = $found;
         if ($write && !$session->allowsWrite($request->header('X-Leporello-Csrf'))) {
@@ -1969,7 +1979,6 @@ final readonly class PanelApi
      */
     private function describe(Account $account, Session $session): array
     {
-        // The panel keeps unsaved edits through a session that ran out, and drops them when one was ended.
         return [
             'account' => $account->toJson(),
             'csrf' => $session->csrf,

@@ -1,0 +1,9 @@
+/* Text. Variant: normal. */
+.text .text-inner {
+	padding: 1rem;
+}
+
+.text[data-variant="normal"] .text-inner {
+	max-width: 40rem;
+	margin: 0 auto;
+}

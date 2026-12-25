@@ -42,14 +42,14 @@ function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: 
   const { id, type, fields } = node.attrs
   const embed = props.embeds[type]
   const summary = embed?.fields.map((sub) => fields[sub.name]).find(Predicate.isString)
-  const incomplete = embed?.fields.some((sub) =>
+  const incomplete = Dump.shown(embed?.fields ?? [], fields).some((sub) =>
     Dump.isEditable(sub) ? Dump.problem(Dump.valueSchema(sub, props.embeds), fields[sub.name] ?? null) !== undefined : sub.required === true && (fields[sub.name] ?? null) === null,
   )
   return (
     <NodeViewWrapper className={props.view.selected ? "embed sel" : "embed"} role="group" aria-label={embed?.label ?? type} data-drag-handle="">
       <span className="embed-l">{embed?.label ?? type}</span>
       <span className="embed-s">{summary ?? ""}</span>
-      {incomplete === true && (
+      {incomplete && (
         <span className="problem">
           <span className="problem-mk" aria-hidden="true">!</span> Bitte ergänzen
         </span>

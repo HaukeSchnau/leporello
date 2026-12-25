@@ -51,8 +51,7 @@ trait ClientMetadataHosts
             ...$extra,
         ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
 
-        $address = self::freeAddress();
-        $hosts = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/client-metadata-server.php', $address, $folder], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
+        $hosts = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/client-metadata-server.php', $folder], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
         Assert::assertIsResource($hosts);
         $this->metadataHosts = $hosts;
         $deadline = microtime(true) + 10;
@@ -61,7 +60,7 @@ trait ClientMetadataHosts
             usleep(20_000);
         }
 
-        $this->restartServer(['LEPORELLO_TEST_OUTBOUND_ADDRESS' => $address, 'LEPORELLO_TEST_OUTBOUND_CA' => "$folder/cert.pem"]);
+        $this->restartServer(['LEPORELLO_TEST_OUTBOUND_ADDRESS' => (string) file_get_contents("$folder/address"), 'LEPORELLO_TEST_OUTBOUND_CA' => "$folder/cert.pem"]);
     }
 
     /** How many connections the Site opened to any outside host. */

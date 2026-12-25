@@ -51,7 +51,7 @@ trait SftpServer
         file_put_contents("$run/passwd", $passwd);
         file_put_contents("$run/group", sprintf("users:x:%d:\n", posix_getegid()));
 
-        $this->sftpAddress = self::freeAddress();
+        $this->sftpAddress = FreeAddress::next();
         [$host, $port] = explode(':', $this->sftpAddress);
         file_put_contents("$run/sshd_config", <<<CONF
             ListenAddress $this->sftpAddress

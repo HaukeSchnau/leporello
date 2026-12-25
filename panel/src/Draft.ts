@@ -49,9 +49,10 @@ interface Step {
 
 type Values = Readonly<Record<string, unknown>>
 
-/** Edits the server does not hold, as the browser keeps them: each key's value, and the `before` it was made on. */
+/** Edits the server does not hold, as the browser keeps them: each key's value, the `before` it was made on, and what the set held there. */
 export interface Unsaved {
   readonly before: Values
+  readonly saved: Values
   readonly values: Values
 }
 
@@ -328,7 +329,8 @@ export const unsaved = (draft: Draft): Unsaved => {
   const sent = new Set(changesOf(draft).map(keyOf))
   const at = (key: string) => (isFileField(key) && !sent.has(key) ? draft.before[key] : translated(key))
   const values = Object.fromEntries(Object.entries(draft.values).filter(([key]) => !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key])))
-  return { before: Object.fromEntries(Object.keys(values).map((key) => [key, draft.before[key]])), values }
+  const keys = Object.keys(values)
+  return { before: Object.fromEntries(keys.map((key) => [key, draft.before[key]])), saved: Object.fromEntries(keys.filter((key) => key in draft.saved).map((key) => [key, draft.saved[key]])), values }
 }
 
 /** The value of a Translation, stored as `{value, source}`, or null when there is none. */
@@ -340,7 +342,8 @@ const same = (key: string, a: unknown, b: unknown) => equal(a, b) || (FieldPath.
 /**
  * The draft with edits an earlier session could not save, or the draft itself when it holds them all.
  * Each edit goes onto the live value as it is now, with the `before` it was made on, so one that a
- * colleague published over since conflicts. Such an edit is no undo step: undoing it would show the
+ * colleague published over since conflicts. In a stack only the paths edited since the last save move, so
+ * what another tab saved at the others stays. An edit that conflicts is no undo step: undoing it would show the
  * live value as if the person had chosen it. Edits kept without a `before` count as made on what is
  * live now.
  */
@@ -356,11 +359,12 @@ export const restored = (opened: Draft, unsaved: Unsaved): Draft => {
     const now = draft.before[key]
     const seen = key in unsaved.before ? unsaved.before[key] : now
     if (key in draft.stacks) {
-      const { base, writes, seenWrites } = Sections.rebase(key, seen, value, now, equal)
-      if (writes.length === 0 && !(key in draft.saved)) continue
-      before = { ...before, [key]: base }
+      const { base, writes } = Sections.rebase(key, key in unsaved.saved ? unsaved.saved[key] : seen, value, draft.values[key], equal)
+      if (writes.length === 0) continue
+      const live = Sections.rebase(key, seen, Sections.applied(key, seen, writes), now, equal)
+      before = { ...before, [key]: live.base }
       values = { ...values, [key]: Sections.applied(key, base, writes) }
-      stacks = { ...stacks, [key]: Sections.applied(key, stacks[key], seenWrites) }
+      stacks = { ...stacks, [key]: Sections.applied(key, stacks[key], live.seenWrites) }
     } else {
       if (!(key in draft.saved) && equal(seen, value)) continue
       if (!(key in draft.saved) && !same(key, seen, now)) before = { ...before, [key]: seen }
@@ -372,6 +376,25 @@ export const restored = (opened: Draft, unsaved: Unsaved): Draft => {
   return { ...draft, before, values, stacks, steps: Object.keys(step).length === 0 ? draft.steps : [...draft.steps, { values: step }], undone: [], typing: null }
 }
 
+/** A place where two drafts of one record differ, with the value each holds there. */
+export interface Difference {
+  readonly page?: string | undefined
+  readonly field: string
+  readonly lang?: string | undefined
+  readonly now: unknown
+  readonly mine: unknown
+}
+
+/** Where `mine` differs from `now`: Field by Field, and path by path inside a stack. */
+export const differences = (now: Draft, mine: Draft): ReadonlyArray<Difference> =>
+  Object.keys(mine.values)
+    .filter((key) => !same(key, now.values[key] ?? null, mine.values[key]))
+    .flatMap((key): ReadonlyArray<Difference> =>
+      key in mine.stacks
+        ? Sections.changes(key, now.values[key], mine.values[key], equal).map(({ field, after }) => ({ field, now: Sections.read(key, now.values[key], field), mine: after }))
+        : [{ ...target(key), now: now.values[key] ?? null, mine: mine.values[key] }],
+    )
+
 /** The draft once `live`, the draft a Publish sent, went online: what was edited since is a new draft on those values. */
 export const published = (draft: Draft, live: Draft): Draft => ({
   ...draft,
@@ -382,6 +405,10 @@ export const published = (draft: Draft, live: Draft): Draft => ({
   saved: {},
   kept: [],
 })
+
+/** The draft once its set waits in the schedule: what was edited since is a new draft on the live values. */
+export const scheduled = (draft: Draft): Draft =>
+  restored({ ...draft, values: draft.before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [] }, unsaved(draft))
 
 /** Values compare as decoded JSON, as the server compares them, so a list edited back drops out too. */
 export const equal = (a: unknown, b: unknown): boolean => {

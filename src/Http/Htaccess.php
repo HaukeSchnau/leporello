@@ -7,6 +7,7 @@ namespace Leporello\Http;
 use Leporello\AtomicFiles;
 use Leporello\Doctor;
 use Leporello\Media\Upload;
+use Leporello\Render\Feed;
 
 /**
  * The webspace's `.htaccess`, which Leporello owns and rewrites from this template. Its rules run
@@ -24,7 +25,8 @@ use Leporello\Media\Upload;
  * - What PHP must know is set on the second pass, under names that start with `HTTP_`: suexec passes no
  *   others, and it drops the `REDIRECT_` copies of what the first pass set.
  * - A request reaches `index.php` in one rewrite. After a second one, PHP there takes the path in between
- *   for the visitor's. So the first pass checks whether a cached file exists.
+ *   for the visitor's. So the first pass checks whether a cached file exists. One that goes after that check
+ *   takes a second rewrite, and CACHE_GONE_VARIABLE tells PHP.
  */
 final readonly class Htaccess
 {
@@ -34,6 +36,12 @@ final readonly class Htaccess
      * value, so the rule sets it only on a request without that header.
      */
     public const string TIME_VARIABLE = 'HTTP_leporello_time';
+
+    /**
+     * Tells PHP that a refresh deleted the cached file while Apache was serving it. Named like
+     * TIME_VARIABLE, so no client can send it either.
+     */
+    public const string CACHE_GONE_VARIABLE = 'HTTP_leporello_cache_gone';
 
     /**
      * @param list<string> $hosts the host names the config allows
@@ -52,7 +60,10 @@ final readonly class Htaccess
         $cacheConditions = implode("\n", $this->cacheConditions());
         $mediaExtensions = Upload::EXTENSION;
         $mediaTypes = self::mediaTypes();
+        $feeds = implode('|', array_keys(Feed::TYPES));
+        $feedTypes = self::feedTypes();
         $time = self::TIME_VARIABLE;
+        $cacheGone = self::CACHE_GONE_VARIABLE;
         $timeProbe = Doctor::TIME_PROBE_FILE;
         $timeProbePath = ltrim(Doctor::PROBES, '/') . 'time';
 
@@ -80,6 +91,14 @@ final readonly class Htaccess
             RewriteCond %{REQUEST_FILENAME} -f
             RewriteRule ^cache/ - [L]
 
+            # Apache answers 403 when it can't open a file it has just found. A refresh deletes cached files at
+            # any time, so PHP renders the page then, as it does when the file is gone a moment earlier.
+            <If "%{ENV:REDIRECT_LEP_CACHE} == '1'">
+            	ErrorDocument 403 /index.php
+            </If>
+            RewriteCond %{ENV:REDIRECT_REDIRECT_LEP_CACHE} =1
+            RewriteRule ^index\\.php$ - [E=$cacheGone:1]
+
             # A media file of the library, or one of the widths written beside an image, by the name it
             # was stored under, while its record exists beside it.
             RewriteCond %{REQUEST_FILENAME} -f
@@ -96,10 +115,11 @@ final readonly class Htaccess
             RewriteCond %{TIME} <20000101000000
             RewriteRule ^$timeProbePath$ $timeProbe [L,E=LEP_CACHE:1]
 
-            # The HTML cache: anonymous, cookie-free GETs without a query string, for a path a Page can
-            # have. The first rule names the file, the second serves it if it exists.
+            # The HTML cache: anonymous, cookie-free GETs without a query string, for a path a Page or its
+            # Feed can have. The first two rules name the file, the third serves it if it exists.
+            RewriteRule ^(?:[a-z0-9-]+/)*$ - [E=LEP_INDEX:index.html]
             $cacheConditions
-            RewriteRule ^(?:[a-z0-9-]+/)*$ cache/$0index.html [DPI,E=LEP_CACHE:1]
+            RewriteRule ^(?:[a-z0-9-]+/)*(?:[a-z0-9-]+\\.(?:$feeds))?$ cache/$0%{ENV:LEP_INDEX} [DPI,E=LEP_CACHE:1]
             RewriteCond %{ENV:LEP_CACHE} =1
             RewriteCond %{REQUEST_FILENAME} -f
             RewriteRule ^cache/ - [L]
@@ -114,13 +134,13 @@ final readonly class Htaccess
 
             AddType "text/html; charset=utf-8" .html
             $mediaTypes
-            AddType application/json .json
+            $feedTypes
             AddType application/gzip .gz
             # The search client inflates the index itself, so no host may have the browser inflate it first.
             RemoveEncoding .gz
             <IfModule mod_headers.c>
             	Header set X-Content-Type-Options "nosniff"
-            	<FilesMatch "\\.(?:html|json)$">
+            	<FilesMatch "\\.(?:html|$feeds)$">
             		Header set Cache-Control "no-cache"
             	</FilesMatch>
             	<FilesMatch "\\.pdf$">
@@ -139,6 +159,12 @@ final readonly class Htaccess
     public static function mediaTypes(): string
     {
         return implode("\n", array_map(static fn (string $extension, string $type): string => "AddType $type .$extension", Upload::EXTENSIONS, array_keys(Upload::EXTENSIONS)));
+    }
+
+    /** The type Apache sends each Feed as, and the search index's manifest among the JSON. */
+    public static function feedTypes(): string
+    {
+        return implode("\n", array_map(static fn (string $format, string $type): string => "AddType \"$type\" .$format", array_keys(Feed::TYPES), Feed::TYPES));
     }
 
     public function isWrittenTo(string $docroot): bool

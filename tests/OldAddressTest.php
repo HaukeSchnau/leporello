@@ -53,6 +53,30 @@ final class OldAddressTest extends TestCase
         self::assertSame(404, $this->get('/IMPRESSUM-2')['status']);
     }
 
+    public function testAQueryIsComparedAsItWasWrittenAndKeepsTheRest(): void
+    {
+        $this->redirectOldAddresses(['/?foo.bar=1' => self::KURS, '/?print' => self::KONTAKT, '/?a%20b=c+d' => self::TERMINE]);
+
+        self::assertAnswer(301, '/termine/brotbackkurs/', $this->get('/?foo.bar=1'));
+        self::assertAnswer(301, '/kontakt/', $this->get('/?print'));
+        self::assertAnswer(301, '/kontakt/', $this->get('/?print='));
+        self::assertAnswer(301, '/termine/', $this->get('/?a+b=c%20d'));
+        self::assertAnswer(301, '/kontakt/?x.y=1&tag[]=a&tag[]=b&leer', $this->get('/?x.y=1&tag[]=a&print&tag[]=b&leer'), 'Other parameters stay as the visitor sent them.');
+        foreach (['/?foo_bar=1', '/?print=1', '/?foo.bar'] as $home) {
+            self::assertSame(200, $this->get($home)['status'], $home);
+        }
+    }
+
+    public function testAnAddressWithAQueryThatLeadsToADraftIsA404(): void
+    {
+        $this->redirectOldAddresses(['/?p=1003' => self::KURS, '/alt' => self::KURS]);
+        $this->publish([[self::KURS, '$status', null, 'listed', 'draft']]);
+
+        foreach (['/?p=1003', '/?p=1003&utm_source=x', '/alt/'] as $old) {
+            self::assertAnswer(404, null, $this->get($old), "$old must not show the home Page, nor give away the draft.");
+        }
+    }
+
     public function testWhatClientsDoInThePanelWinsOverAnOldAddressExceptADeletedPage(): void
     {
         $this->redirectOldAddresses(['/termine' => self::KONTAKT, '/termine/brotbackkurs' => '/backstube/', '/alt' => self::KONTAKT]);
@@ -80,7 +104,7 @@ final class OldAddressTest extends TestCase
     }
 
     /** @param array{status: int, headers: array<string, string>, body: string} $response */
-    private static function assertAnswer(int $status, string $location, array $response, string $message = ''): void
+    private static function assertAnswer(int $status, ?string $location, array $response, string $message = ''): void
     {
         self::assertSame([$status, $location], [$response['status'], $response['headers']['location'] ?? null], $message);
     }

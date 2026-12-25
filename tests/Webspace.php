@@ -172,7 +172,7 @@ trait Webspace
 
     private function startServer(): void
     {
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         $log = $this->serverLogFile();
         $this->spawn([PHP_BINARY, ...self::FRESH_CODE, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $log);
         $this->awaitServer();
@@ -193,20 +193,9 @@ trait Webspace
         }
         $this->servers = [];
         $this->serverEnv = $env;
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         $this->spawn([PHP_BINARY, ...self::FRESH_CODE, ...$php, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
         $this->awaitServer();
-    }
-
-    /** Asks the kernel for a free port; the server takes it over right after. */
-    private static function freeAddress(): string
-    {
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
-        Assert::assertIsResource($probe);
-        $address = (string) stream_socket_get_name($probe, false);
-        fclose($probe);
-
-        return $address;
     }
 
     /**

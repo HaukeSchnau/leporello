@@ -37,7 +37,7 @@ trait ApacheWebspace
             Assert::markTestSkipped('Set LEPORELLO_TEST_HTTPD to an Apache httpd binary.');
         }
         $fastCgi = $this->startHostFpm();
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         $run = $this->serverRun();
         file_put_contents("$run/httpd.conf", $this->httpdConf(dirname($httpd, 2), $run, $fastCgi));
         $this->startWebServer([$httpd, '-f', "$run/httpd.conf", '-DFOREGROUND'], $this->httpdEnvironment);

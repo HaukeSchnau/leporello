@@ -51,10 +51,7 @@ final class PullSafetyTest extends TestCase
             }
             PHP);
 
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
-        self::assertIsResource($probe);
-        $this->address = (string) stream_socket_get_name($probe, false);
-        fclose($probe);
+        $this->address = FreeAddress::next();
         $server = proc_open([PHP_BINARY, '-S', $this->address, "$this->remote/router.php"], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
         self::assertIsResource($server);
         $this->server = $server;
