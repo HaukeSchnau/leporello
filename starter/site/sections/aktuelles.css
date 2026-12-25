@@ -46,6 +46,23 @@
 	color: var(--muted);
 }
 
+.aktuelles .aktuelles-seiten {
+	display: flex;
+	flex-wrap: wrap;
+}
+
+.aktuelles .aktuelles-seiten a {
+	min-width: 2.75rem;
+	padding: var(--space-3);
+	text-align: center;
+}
+
+.aktuelles .aktuelles-seiten [aria-current] {
+	color: var(--accent);
+	font-weight: 600;
+	text-decoration: none;
+}
+
 /* karten: each entry on its own card, side by side once there is room */
 .aktuelles[data-variant="karten"] .aktuelles-liste {
 	grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));

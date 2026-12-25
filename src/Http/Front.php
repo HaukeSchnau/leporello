@@ -12,6 +12,7 @@ use Leporello\Doctor;
 use Leporello\Forms\Inbox;
 use Leporello\Forms\Outcome;
 use Leporello\Mcp\Server;
+use Leporello\Render\Feed;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\OldAddresses;
 use Leporello\Render\Rendered;
@@ -64,6 +65,10 @@ final class Front
             return [421, self::statusPage('Misdirected Request'), []];
         }
         $path = parse_url(self::server('REQUEST_URI'), PHP_URL_PATH);
+        if ($path === false) {
+            // PHP takes the end of a path such as /news/page:2, as Kirby numbers its pages, for a port.
+            $path = explode('?', self::server('REQUEST_URI'))[0];
+        }
         $path = is_string($path) && $path !== '' ? $path : '/';
         if (str_starts_with($path, DeployEndpoint::PREFIX)) {
             // First: before the switch, this release is a candidate, which must not touch what the live one serves.
@@ -133,7 +138,7 @@ final class Front
         if ($previewCookie === '') {
             // A preview answers a post with 405 below, so only the live Site takes form posts, and only at a Page.
             $renderer = new Renderer($site);
-            $outcome = self::server('REQUEST_METHOD') === 'POST' && $renderer->has($path)
+            $outcome = self::server('REQUEST_METHOD') === 'POST' && str_ends_with($path, '/') && $renderer->has($path)
                 ? Inbox::of($site)->receive($_POST, Request::fromGlobals($path, $site->config()->trustedProxies)->address, $path)
                 : null;
 
@@ -151,7 +156,7 @@ final class Front
     }
 
     /**
-     * The Page at $path as $renderer renders it, a redirect, or the page for a path with no Page. Only
+     * The Page at $path, a part of its list or its Feed, as $renderer renders it, a redirect, or the page for a path with no Page. Only
      * an anonymous GET is stored in the HTML cache, so a request with a preview cookie never is, and
      * neither is a Page with a form, which no one but this visitor may get: its token is fresh, and
      * after a post it shows what the visitor sent.
@@ -172,7 +177,7 @@ final class Front
         if ($old !== null) {
             return self::redirected($old, static fn (string $location): string => $location, $missing);
         }
-        if (!str_ends_with($path, '/')) {
+        if (!str_ends_with($path, '/') && (Feed::split($path) === null || !$renderer->has($path))) {
             // Straight to where the slash path leads, so an old URL without its slash is one hop too.
             return $renderer->has("$path/")
                 ? self::redirected([301, "$path/"], $withQuery, $missing)
@@ -189,7 +194,7 @@ final class Front
         }
 
         if ($rendered !== null) {
-            return [$outcome?->httpStatus() ?? 200, $rendered->html, $rendered->hasForm ? ['Cache-Control' => 'no-store'] : []];
+            return [$outcome?->httpStatus() ?? 200, $rendered->html, ($rendered->hasForm ? ['Cache-Control' => 'no-store'] : []) + Feed::headers($path)];
         }
         return self::redirected($renderer->redirect($path), $withQuery, $missing);
     }
@@ -267,7 +272,7 @@ final class Front
     {
         $html = self::isAnonymousGet(self::server('QUERY_STRING')) ? HtmlCache::of($site)?->cached($path) : null;
 
-        return $html === null ? [503, self::statusPage('Service Unavailable'), ['Retry-After' => '5']] : [200, $html, []];
+        return $html === null ? [503, self::statusPage('Service Unavailable'), ['Retry-After' => '5']] : [200, $html, Feed::headers($path)];
     }
 
     /** The request's host name in lower case, without its port. */

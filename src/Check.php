@@ -97,8 +97,8 @@ final readonly class Check
     }
 
     /**
-     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, and
-     * the Kit preview. Each one that throws is named with its language when that is not the source
+     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, with
+     * each part of its list and its Feeds, and the Kit preview. Each one that throws is named with its language when that is not the source
      * language, and with the Section's path when a Section threw, and the message starts at the
      * Site's file and line that failed. When the parts don't load, no template can run, so that is all it says.
      *
@@ -112,7 +112,11 @@ final readonly class Check
         }
         $source = $site->schema()->sourceLanguage();
         $problems = [];
-        foreach ((new Renderer($site))->failures() as [$at, $page, $lang, $e]) {
+        foreach ((new Renderer($site))->all(drafts: true) as ['at' => $at, 'address' => $address, 'rendered' => $e]) {
+            if (!$e instanceof \Throwable) {
+                continue;
+            }
+            [$page, $lang] = [$address->page, $address->lang];
             $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
             $problems[] = ['file' => "content/$at/page.json", 'page' => $page->id]
                 + ($e instanceof SectionError ? ['field' => $e->field] : [])
@@ -158,9 +162,9 @@ final readonly class Check
         foreach ($addresses->all() as ['path' => $path, 'query' => $query, 'to' => $to]) {
             $id = substr($to, 0, strcspn($to, '?#'));
             $message = match (true) {
-                $query === [] && $tree->page($path) !== null => 'never redirects, because a Page has this URL',
+                $query === [] && ($renderer->has($path) || $renderer->has(rtrim($path, '/'))) => 'never redirects, because a Page has this URL',
                 Ids::isMedia($id) => $library->url($id) === null ? "leads to $id, which the media library does not have" : null,
-                str_starts_with($to, '/') => self::deadEnd($to, $addresses, $tree, $renderer),
+                str_starts_with($to, '/') => self::deadEnd($to, $addresses, $renderer),
                 !str_starts_with($id, 'pg_') => null,
                 $tree->byId($id) === null => "leads to $id, which is no Page",
                 $tree->byId($id)[0]->status === 'draft' => "leads to $id, which is a draft, so visitors get a 404",
@@ -175,16 +179,17 @@ final readonly class Check
     }
 
     /** What is wrong with the path $to that an old address leads to, or null. What only a request can tell, such as a file's URL, passes. */
-    private static function deadEnd(string $to, OldAddresses $addresses, UrlTree $tree, Renderer $renderer): ?string
+    private static function deadEnd(string $to, OldAddresses $addresses, Renderer $renderer): ?string
     {
         [$path, $query] = explode('?', explode('#', $to)[0], 2) + [1 => ''];
         parse_str($query, $parameters);
         $page = rtrim($path, '/') . '/';
+        $served = $renderer->has($page) || $renderer->has($path);
 
         return match (true) {
             $parameters !== [] && $addresses->at($path, $parameters) !== null,
-            $tree->page($page) === null && $addresses->at($path) !== null => "leads to $to, which is an old address itself: name where that one leads",
-            $tree->page($page) !== null, str_contains(basename($path), '.'), OldAddresses::isTaken($page) => null,
+            !$served && $addresses->at($path) !== null => "leads to $to, which is an old address itself: name where that one leads",
+            $served, str_contains(basename($path), '.'), OldAddresses::isTaken($page) => null,
             $renderer->redirect($page) === null => "leads to $to, where no Page is",
             default => null,
         };

@@ -1,0 +1,162 @@
+{
+    "seq": 13,
+    "id": "cs_01MAPSGFDNN76SD6C40P0Y3W9G",
+    "format": 2,
+    "author": "sync",
+    "appliedAt": "2026-12-25T14:26:05Z",
+    "changes": [
+        {
+            "page": "pg_01MACDHR2TK6HD5G510KVG53DK",
+            "field": "$page",
+            "lang": "de",
+            "before": {
+                "format": 2,
+                "id": "pg_01MACDHR2TK6HD5G510KVG53DK",
+                "template": "seite",
+                "status": "listed",
+                "fields": {
+                    "title": "Termine",
+                    "inhalt": [
+                        {
+                            "id": "se_01MACDHR2T2V82P66X9N20C1KQ",
+                            "type": "text",
+                            "variant": "normal",
+                            "tone": "hell",
+                            "fields": {
+                                "titel": "Kurse und Feste in der Backstube",
+                                "text": {
+                                    "type": "doc",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Ein paarmal im Jahr öffnen wir die Backstube für Gäste: zum Brotbackkurs, zum Hoffest und auf dem Wochenmarkt."
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                        {
+                            "id": "se_01MAEM9P07JKVZNKQAXNC77WGY",
+                            "type": "termine",
+                            "variant": "liste",
+                            "tone": "hell",
+                            "fields": {
+                                "titel": "Demnächst",
+                                "anzahl": null,
+                                "leer": "Gerade steht kein Termin an. Schau bald wieder vorbei."
+                            }
+                        },
+                        {
+                            "id": "se_01MACDHR30B3D3EZRP4D433J8S",
+                            "type": "bildreihe",
+                            "variant": "drei",
+                            "tone": "dunkel",
+                            "fields": {
+                                "titel": "Frisch aus dem Ofen",
+                                "bilder": [
+                                    {
+                                        "id": "it_01MACDHR30Q9VC03Q8PK9DZXDA",
+                                        "fields": {
+                                            "bild": "md_01MAC74429WBEPBJ7T7Z6N2BE8"
+                                        }
+                                    },
+                                    {
+                                        "id": "it_01MACDHR306ST1Z2X77V8PYBZQ",
+                                        "fields": {
+                                            "bild": "md_01MACD7NPFH6F71BGSNWCWX6F6"
+                                        }
+                                    },
+                                    {
+                                        "id": "it_01MACDHR30T7P0DFEM2GC5VR9D",
+                                        "fields": {
+                                            "bild": "md_01MACD7RTP5X43GGJZE37JBRTG"
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            },
+            "after": {
+                "format": 2,
+                "id": "pg_01MACDHR2TK6HD5G510KVG53DK",
+                "template": "termine",
+                "status": "listed",
+                "fields": {
+                    "title": "Termine",
+                    "inhalt": [
+                        {
+                            "id": "se_01MACDHR2T2V82P66X9N20C1KQ",
+                            "type": "text",
+                            "variant": "normal",
+                            "tone": "hell",
+                            "fields": {
+                                "titel": "Kurse und Feste in der Backstube",
+                                "text": {
+                                    "type": "doc",
+                                    "content": [
+                                        {
+                                            "type": "paragraph",
+                                            "content": [
+                                                {
+                                                    "type": "text",
+                                                    "text": "Ein paarmal im Jahr öffnen wir die Backstube für Gäste: zum Brotbackkurs, zum Hoffest und auf dem Wochenmarkt."
+                                                }
+                                            ]
+                                        }
+                                    ]
+                                }
+                            }
+                        },
+                        {
+                            "id": "se_01MAEM9P07JKVZNKQAXNC77WGY",
+                            "type": "termine",
+                            "variant": "liste",
+                            "tone": "hell",
+                            "fields": {
+                                "titel": "Demnächst",
+                                "anzahl": null,
+                                "leer": "Gerade steht kein Termin an. Schau bald wieder vorbei."
+                            }
+                        },
+                        {
+                            "id": "se_01MACDHR30B3D3EZRP4D433J8S",
+                            "type": "bildreihe",
+                            "variant": "drei",
+                            "tone": "dunkel",
+                            "fields": {
+                                "titel": "Frisch aus dem Ofen",
+                                "bilder": [
+                                    {
+                                        "id": "it_01MACDHR30Q9VC03Q8PK9DZXDA",
+                                        "fields": {
+                                            "bild": "md_01MAC74429WBEPBJ7T7Z6N2BE8"
+                                        }
+                                    },
+                                    {
+                                        "id": "it_01MACDHR306ST1Z2X77V8PYBZQ",
+                                        "fields": {
+                                            "bild": "md_01MACD7NPFH6F71BGSNWCWX6F6"
+                                        }
+                                    },
+                                    {
+                                        "id": "it_01MACDHR30T7P0DFEM2GC5VR9D",
+                                        "fields": {
+                                            "bild": "md_01MACD7RTP5X43GGJZE37JBRTG"
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }
+        }
+    ]
+}

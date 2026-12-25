@@ -40,6 +40,8 @@ final readonly class Values
         /** The Page of the Site Fields, and in the panel's preview the tags for its values. */
         private ?Page $site = null,
         private ?FieldTags $siteTags = null,
+        /** Which part of its list the Page being rendered shows. */
+        private ListPart $part = new ListPart(),
     ) {}
 
     /** The ID of the Page being rendered. */
@@ -55,20 +57,88 @@ final readonly class Values
     }
 
     /**
-     * What a template reads the Page through: an instance of its Template's typed class. A Page without a
-     * Translation into the language being rendered has its source-language URL, as links to it do.
+     * What a template reads the Page through: an instance of its Template's typed class.
      */
     public function view(): PageView
     {
-        $urls = $this->pages->urls($this->page->id);
+        $languages = [];
+        // Search engines pair the first pages only: another language may have fewer.
+        foreach ($this->part->number === 1 ? $this->pages->urls($this->page->id) : [] as $lang => $url) {
+            $languages[$lang] = $this->pages->origin . $url . $this->part->path($lang);
+        }
 
         return new ($this->page->template === '' ? KitPage::class : TemplateClasses::page($this->page->template))(
             $this,
             (object) $this->page->fields(),
             self::fields($this->entry('templates', $this->page->template) ?? []),
-            $urls[$this->lang()] ?? $urls[$this->schema->sourceLanguage()] ?? null,
-            new Hreflang(array_map(fn (string $url) => $this->pages->origin . $url, $urls)),
+            $this->at($this->part),
+            new Hreflang($languages),
         );
+    }
+
+    /**
+     * The URL of the Page in the language being rendered, at a part of its list or as its Feed. A Page
+     * without a Translation into that language has its source-language URL, as links to it do.
+     */
+    private function at(ListPart $part, ?string $format = null): ?string
+    {
+        $urls = $this->pages->urls($this->page->id);
+        $lang = isset($urls[$this->lang()]) ? $this->lang() : $this->schema->sourceLanguage();
+
+        return isset($urls[$lang]) ? (new Address($this->page, $lang, $part, $format))->under($urls[$lang]) : null;
+    }
+
+    /**
+     * The page of $entries that the URL asks for, for PageView::paged().
+     *
+     * @template T
+     * @param array<T> $entries
+     * @return Paged<T>
+     */
+    public function paged(array $entries): Paged
+    {
+        $size = $this->template()?->pageSize() ?? max(1, count($entries));
+        $count = max(1, (int) ceil(count($entries) / $size));
+        // Of two lists on one Page, the longer one says how many pages there are.
+        $this->part->count = max($this->part->count, $count);
+
+        return new Paged(
+            array_slice(array_values($entries), ($this->part->number - 1) * $size, $size),
+            $this->part->number,
+            $count,
+            fn (int $number): Url => $this->url(new ListPart($this->part->filter, $number)),
+        );
+    }
+
+    /** The option the URL filters the list by, for PageView::filter(). */
+    public function filter(): ?\BackedEnum
+    {
+        $by = $this->template()?->filter();
+
+        return $by === null || $this->part->filter === null
+            ? null
+            : $this->option(TemplateClasses::option(TemplateClasses::page($by[0]), $by[1]), $this->part->filter, '$path');
+    }
+
+    /** Where a part of the Page's list is. */
+    public function url(ListPart $part): Url
+    {
+        return new Url($this->page->id, '$path', $this->at($part), $this->pages->origin);
+    }
+
+    /** Where the Page's Feed is, for PageView::feed(). */
+    public function feed(string $format): Url
+    {
+        $template = $this->page->template;
+
+        return Renderer::hasFeed($this->code, $template, $format)
+            ? new Url($this->page->id, '$path', $this->at(new ListPart(), $format), $this->pages->origin)
+            : throw new ContentError("The Template $template has no Feed in $format: site/templates/$template.$format.php is not there.");
+    }
+
+    private function template(): ?Template
+    {
+        return $this->schema->template($this->page->template);
     }
 
     /** @return array{site?: SiteView} `$site` for a template, when the Schema declares Site Fields */

@@ -24,6 +24,12 @@ final class Select extends Field
         return $this;
     }
 
+    /** @return list<string> the options' values, in order */
+    public function values(): array
+    {
+        return array_map(strval(...), array_keys($this->options));
+    }
+
     protected function type(): string
     {
         return 'select';

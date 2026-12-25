@@ -20,7 +20,7 @@ abstract readonly class PageView extends View
         parent::__construct($values, '', $stored, $fields);
     }
 
-    /** Where the Page is, for a link to it from a list. */
+    /** Where the Page is, for a link to it from a list. On a List path it is that one, for the canonical link. */
     public function url(): Url
     {
         return new Url($this->values->page(), '$path', $this->url, $this->values->pages->origin);
@@ -58,6 +58,38 @@ abstract readonly class PageView extends View
     public function siblings(): array
     {
         return $this->values->pages->siblings($this->values->page());
+    }
+
+    /**
+     * The entries of a list that this URL shows: the first ones on the Page itself, and the next ones at
+     * `/aktuelles/seite-2/` and so on, as many at a time as the Template's `paged()` says. A URL after the
+     * last page is not found. A Template without `paged()` shows them all.
+     *
+     * @template T
+     * @param array<T> $entries every entry, filtered and in order
+     * @return Paged<T>
+     */
+    public function paged(array $entries): Paged
+    {
+        return $this->values->paged($entries);
+    }
+
+    /** The option this URL filters the list by, as the Template's `filteredBy()` allows it, or null for all entries. */
+    public function filter(): ?\BackedEnum
+    {
+        return $this->values->filter();
+    }
+
+    /** Where the Page's list shows only the entries that chose $option. */
+    public function filterUrl(\BackedEnum $option): Url
+    {
+        return $this->values->url(new ListPart((string) $option->value));
+    }
+
+    /** Where the Page's Feed is, such as `/termine.ics` for `feed('ics')`. */
+    public function feed(string $format): Url
+    {
+        return $this->values->feed($format);
     }
 
     public function hreflang(): Hreflang

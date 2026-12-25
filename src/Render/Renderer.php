@@ -28,7 +28,8 @@ final readonly class Renderer
     public function __construct(private SiteFiles $site, private ?UrlTree $tree = null, private ?Library $library = null) {}
 
     /**
-     * The Page, or null when no public Page sits at the canonical $path. Its forms take posts only
+     * What $path serves: a Page, a part of its list, or its Feed. Null when no public Page answers the
+     * canonical $path, or its list ends before that page. Its forms take posts only
      * on a webspace's live Site: in a preview and in an Export they show disabled.
      *
      * @param Dates|null $dates the clock the template reads, from dates(), for a caller that wants
@@ -38,16 +39,64 @@ final readonly class Renderer
     public function render(string $path, ?Dates $dates = null, ?Outcome $outcome = null): ?Rendered
     {
         $tree = $this->tree();
-        $found = $tree->page($path);
-        if ($found === null) {
+        $address = $this->address($tree, $path);
+        if ($address === null) {
             return null;
         }
-        [$page, $lang] = $found;
-
         $schema = $this->site->schema();
         $forms = new Forms($this->tree === null && $this->site->webspace !== null ? Inbox::of($this->site) : null, $outcome);
 
-        return $this->page($tree, $schema, self::dump($schema), $page, $lang, $dates ?? $this->dates(), forms: $forms);
+        $rendered = $this->page($tree, $schema, self::dump($schema), $address, $dates ?? $this->dates(), forms: $forms);
+
+        return $address->part->number > $address->part->count ? null : $rendered;
+    }
+
+    /**
+     * What the canonical $path names, or null for nothing. A Page of its own comes before a part of
+     * another's list. Whether a list has a page of that number, only rendering it says.
+     */
+    private function address(UrlTree $tree, string $path): ?Address
+    {
+        [$base, $format] = Feed::split($path) ?? [$path, null];
+        $found = $tree->page($base);
+        if ($format !== null) {
+            return $found !== null && self::hasFeed($this->site->code, $found[0]->template, $format) ? new Address($found[0], $found[1], format: $format) : null;
+        }
+        $schema = $this->site->schema();
+        $lang = self::language($path, $schema->sourceLanguage(), $schema->translationLanguages());
+        $segments = explode('/', trim($path, '/'));
+        $number = 1;
+        $filter = null;
+        if ($found === null && preg_match('/\A' . ListPart::word($lang) . '-([1-9]\d{0,3})\z/', end($segments), $match) === 1) {
+            $number = (int) $match[1];
+            array_pop($segments);
+            $found = $tree->page($base = self::path($segments));
+        }
+        if ($found === null && $segments !== []) {
+            $filter = array_pop($segments);
+            $found = $tree->page($base = self::path($segments));
+        }
+        if ($found === null) {
+            return null;
+        }
+        $address = new Address($found[0], $found[1], new ListPart($filter, $number));
+        $template = $schema->template($found[0]->template);
+        $allowed = ($number === 1 || $template?->pageSize() !== null) && ($filter === null || in_array($filter, $template?->filters($schema) ?? [], true));
+
+        // Written back, so /aktuelles/seite-1/ is no second URL of /aktuelles/.
+        return $allowed && $address->under($base) === $path ? $address : null;
+    }
+
+    /** @param list<string> $segments */
+    private static function path(array $segments): string
+    {
+        return $segments === [] ? '/' : '/' . implode('/', $segments) . '/';
+    }
+
+    /** Whether the Pages of $template have a Feed in $format: a file beside the Template's own says so. */
+    public static function hasFeed(string $code, string $template, string $format): bool
+    {
+        return isset(Feed::TYPES[$format]) && is_file("$code/site/templates/$template.$format.php");
     }
 
     /**
@@ -67,49 +116,77 @@ final readonly class Renderer
             [$page] = array_values($tree->pages())[0] ?? throw new ContentError('The Site has no Page to show its Site Fields on.');
         }
 
-        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $this->dates(), $pageTags, siteFields: $siteFields, siteTags: $siteTags)->html);
+        return $tags->apply($this->page($tree, $schema, self::dump($schema), new Address($page, $translation ?? $schema->sourceLanguage()), $this->dates(), $pageTags, siteFields: $siteFields, siteTags: $siteTags)->html);
     }
 
     /**
-     * Renders every Page, drafts included, in every language it exists in, and returns what failed:
-     * `check`'s smoke test.
+     * Renders all the Site has, for `check` and the Export: every Page in every language it exists in, each
+     * part of its list with every page of it, and its Feeds. A Page that throws stands for the parts of its list.
      *
-     * @return list<array{string, Page, string, \Throwable}> the Page's path in `content/`, the Page, the language and what it threw
+     * @param bool $drafts whether Pages no visitor can reach are among them
+     * @return \Generator<int, array{at: string, url: string, address: Address, rendered: Rendered|\Throwable, boundary: ?int}> `at` is the Page's path in `content/`
      */
-    public function failures(): array
+    public function all(bool $drafts): \Generator
     {
         $tree = $this->tree();
         $schema = $this->site->schema();
         $dump = self::dump($schema);
         // Nothing goes live meanwhile, so the Change log is read once for all.
         $replacements = new Replacements($this->site);
-        $failures = [];
         foreach ($tree->pages() as $at => [$page, $urls]) {
-            foreach (array_keys($urls) as $lang) {
-                try {
-                    $this->page($tree, $schema, $dump, $page, $lang, $this->dates(), replacements: $replacements);
-                } catch (\Throwable $e) {
-                    $failures[] = [(string) $at, $page, $lang, $e];
+            foreach ($urls as $lang => $base) {
+                if (!$drafts && ($tree->page($base)[0] ?? null) !== $page) {
+                    continue;
+                }
+                $addresses = [new Address($page, $lang)];
+                foreach (array_keys(Feed::TYPES) as $format) {
+                    if (self::hasFeed($this->site->code, $page->template, $format)) {
+                        $addresses[] = new Address($page, $lang, format: $format);
+                    }
+                }
+                for ($i = 0; $i < count($addresses); $i++) {
+                    $address = $addresses[$i];
+                    $url = $address->under($base);
+                    if ($i > 0 && $tree->page($url) !== null) {
+                        // A Page of its own is there.
+                        continue;
+                    }
+                    $dates = $this->dates();
+                    try {
+                        $rendered = $this->page($tree, $schema, $dump, $address, $dates, replacements: $replacements);
+                    } catch (\Throwable $e) {
+                        $rendered = $e;
+                    }
+                    yield ['at' => (string) $at, 'url' => $url, 'address' => $address, 'rendered' => $rendered, 'boundary' => $dates->nextBoundary()];
+                    if ($rendered instanceof \Throwable || $address->format !== null) {
+                        continue;
+                    }
+                    $part = $address->part;
+                    foreach ($i === 0 ? $schema->template($page->template)?->filters($schema) ?? [] : [] as $filter) {
+                        $addresses[] = new Address($page, $lang, new ListPart($filter));
+                    }
+                    for ($number = 2; $part->number === 1 && $number <= $part->count; $number++) {
+                        $addresses[] = new Address($page, $lang, new ListPart($part->filter, $number));
+                    }
                 }
             }
         }
-
-        return $failures;
     }
 
     /**
-     * The Page in $lang through its Template, then through `site/layout.php`, which gets the
+     * The Page at $address through its Template, then through `site/layout.php`, which gets the
      * Template's HTML as `$body`, the design build's `<link>` as `$stylesheet` and the search client's
-     * `<script>` as `$search`.
+     * `<script>` as `$search`. A Feed has a template of its own and no layout.
      *
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      * @param ?Page $siteFields the Page of the Site Fields to show in place of the tree's, for a preview
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms(), ?Replacements $replacements = null, ?Page $siteFields = null, ?FieldTags $siteTags = null): Rendered
+    private function page(UrlTree $tree, Site $schema, array $dump, Address $address, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms(), ?Replacements $replacements = null, ?Page $siteFields = null, ?FieldTags $siteTags = null): Rendered
     {
+        [$page, $lang] = [$address->page, $address->lang];
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
-        $template = $this->template($page->template, $templates);
+        $template = $this->template($page->template, $templates, $address->format);
         $layout = "{$this->site->code}/site/layout.php";
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
@@ -117,8 +194,8 @@ final readonly class Renderer
         $links = new Links($tree, $lang, $this->library ?? Library::of($this->site), $replacements ?? new Replacements($this->site));
         $headings = new HeadingIds();
         // A Page that a list shows gets no tags: its Fields belong to that Page, not to the one being edited.
-        $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null): Values
-            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags, $forms, $siteFields ?? $tree->site, $siteTags);
+        $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null, ListPart $part = new ListPart()): Values
+            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags, $forms, $siteFields ?? $tree->site, $siteTags, $part);
         $pages = new Listing($schema, $tree->pages(), $lang, $tree->origin, $page->id, $values);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
@@ -127,7 +204,7 @@ final readonly class Renderer
         }
 
         TemplateClasses::load($this->site->code);
-        $shown = $values($page, $pages, $tags);
+        $shown = $values($page, $pages, $tags, $address->part);
         $variables = [
             'page' => $shown->view(),
             'pages' => $pages,
@@ -135,11 +212,17 @@ final readonly class Renderer
             'menu' => $menu,
         ] + $shown->site();
 
-        $html = self::include($layout, $variables + [
-            'body' => self::include($template, $variables),
-            'stylesheet' => self::stylesheet($this->site),
-            'search' => self::built($this->site, 'search.html'),
-        ]);
+        $html = self::include($template, $variables);
+        if ($address->format === null) {
+            $html = self::include($layout, $variables + ['body' => $html, 'stylesheet' => self::stylesheet($this->site), 'search' => self::built($this->site, 'search.html')]);
+        } elseif ($address->format === 'xml') {
+            // A control character pasted into a text, which HTML bears, would make the whole file unreadable.
+            $html = (string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', $html);
+        }
+        if ($address->format !== null || $address->part->path($lang) !== '') {
+            // The cache knows a Page by its own URL. What else shows it goes with it this way.
+            $pages->page($page->id);
+        }
 
         return new Rendered($html, $forms->takesPosts(), $pages->shown());
     }
@@ -188,13 +271,34 @@ final readonly class Renderer
      * of a Page goes where the Page is now (Redirects), and one from before the Site ran on Leporello
      * where `site/redirects.php` says, which may also give a deleted Page's URL a new place. A path under
      * `/<lang>/` whose Page is there only in the source language goes to it with a 302: a Page without a
-     * Translation is never an empty page, and the Translation may come.
+     * Translation is never an empty page, and the Translation may come. A Feed or a part of a list goes
+     * along with its Page, so a calendar that parents subscribed to outlives a move.
      *
      * @return array{301|302, string}|array{410, null}|null
      */
     public function redirect(string $path): ?array
     {
         $tree = $this->tree();
+        $to = $this->leaves($tree, $path);
+        if ($to !== null) {
+            return $to;
+        }
+        $feed = Feed::split(rtrim($path, '/'));
+        foreach ($feed !== null ? [$feed[0]] : [dirname($path) . '/', dirname($path, 2) . '/'] as $base) {
+            $to = $this->leaves($tree, $base);
+            if ($to !== null && $to[1] !== null) {
+                $url = $feed !== null ? Feed::at($to[1], $feed[1]) : $to[1] . substr($path, strlen($base));
+
+                return $this->address($tree, $url) === null ? null : [$to[0], $url];
+            }
+        }
+
+        return null;
+    }
+
+    /** @return array{301|302, string}|array{410, null}|null where a Page that was at $path is, for redirect() */
+    private function leaves(UrlTree $tree, string $path): ?array
+    {
         $moved = Redirects::of($this->site, $tree)->at($path);
         if ($moved !== null && $moved[0] !== 410) {
             return $moved;
@@ -297,35 +401,61 @@ final readonly class Renderer
         return in_array($first, $translations, true) ? $first : $source;
     }
 
-    /** Whether the canonical $path serves a Page. */
+    /** Whether the canonical $path serves a Page, a part of its list or its Feed. A page after a list's last one counts too. */
     public function has(string $path): bool
     {
-        return $this->tree()->page($path) !== null;
+        return $this->address($this->tree(), $path) !== null;
     }
 
-    /** The sitemap: every URL that serves a Page, in every language, but not the Page for paths without one. */
+    /**
+     * The sitemap: every URL that serves a Page, in every language, but not the Page for paths without
+     * one, and each filter of its list that a Page chose. The numbered pages stay out: they hold nothing
+     * but links to Pages that are in it themselves.
+     */
     public function sitemap(): string
     {
         $tree = $this->tree();
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
         $missing = $tree->urls(UrlTree::MISSING);
         foreach (array_diff($tree->live(), $missing) as $url) {
-            $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
+            foreach ([$url, ...$this->filled($tree, $url)] as $loc) {
+                $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $loc, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
+            }
         }
 
         return "$xml</urlset>\n";
+    }
+
+    /** @return list<string> the URLs that filter the list of the Page at $url, for the options that a listed Page in its language chose */
+    private function filled(UrlTree $tree, string $url): array
+    {
+        $schema = $this->site->schema();
+        [$page, $lang] = $tree->page($url) ?? throw new \LogicException("No Page is at $url.");
+        [$of, $field] = $schema->template($page->template)?->filter() ?? [null, ''];
+        $chosen = [];
+        foreach ($of === null ? [] : $tree->pages() as [$entry, $urls]) {
+            if ($entry->template === $of && $entry->status === 'listed' && isset($urls[$lang])) {
+                $chosen[] = $entry->field($field);
+            }
+        }
+        $chosen = array_filter($chosen, is_string(...));
+        $filters = array_map(static fn (string $filter): string => "$url$filter/", array_intersect($schema->template($page->template)?->filters($schema) ?? [], $chosen));
+
+        return array_values(array_filter($filters, static fn (string $at): bool => $tree->page($at) === null));
     }
 
     /**
      * Only a Template the Schema declares picks a file, so stored Content never names a path.
      *
      * @param array<mixed> $templates the dump's templates
+     * @param ?string $format the Feed's, when it is one
      */
-    private function template(string $name, array $templates): string
+    private function template(string $name, array $templates, ?string $format): string
     {
-        $file = "{$this->site->code}/site/templates/$name.php";
+        $path = "site/templates/$name" . ($format === null ? '' : ".$format") . '.php';
+        $file = "{$this->site->code}/$path";
         if (!array_key_exists($name, $templates) || !is_file($file)) {
-            throw new ContentError("The Template $name has no site/templates/$name.php.");
+            throw new ContentError("The Template $name has no $path.");
         }
 
         return $file;

@@ -21,7 +21,7 @@ Where a **Page** stands among the Pages of its folder, as an editor arranged the
 _Avoid_: position, sort order, weight
 
 **Status**:
-Who sees a **Page**: `listed` (public and in menus), `unlisted` (public, not in menus) or `draft` (not public). The panel calls it "Sichtbarkeit".
+Who sees a **Page**: `listed` (public and in menus), `unlisted` (public and searchable, not in menus or lists) or `draft` (not public). The panel calls it "Sichtbarkeit".
 _Avoid_: visibility (in code), state, published flag
 
 **Template**:
@@ -47,6 +47,14 @@ _Avoid_: block, module, component, row
 **Section type**:
 One entry of the **Kit**, declared in the **Schema** with its own **Fields** and **Variants**.
 _Avoid_: block type, component
+
+**Feed**:
+A **Page** in a second format for programs, such as the calendar at `/termine.ics` or the news as RSS at `/aktuelles.xml`. Its **Template** has a file for it, and it lives and moves with its Page.
+_Avoid_: representation, output format, endpoint
+
+**List path**:
+An address below a **Page** where it shows another part of its list: a numbered page, `/aktuelles/seite-2/`, or the entries that chose one option, `/aktuelles/oberstufe/`. It is no Page of its own.
+_Avoid_: pagination URL, route, archive, subpage
 
 **Embed**:
 An element placed inside the rich text of a **Section**, such as an image, a notice, a button or a download. It is declared in the **Schema** and has **Fields**, but no **Variant** or **Tone**.

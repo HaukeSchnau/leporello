@@ -17,8 +17,8 @@ use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
- * The webspace's `cache/`: one `index.html` per canonical path, which `.htaccess` serves without
- * PHP. Two rules keep it true to `content/`:
+ * The webspace's `cache/`: one `index.html` per canonical path, and a Feed under its own name, which
+ * `.htaccess` serves without PHP. Two rules keep it true to `content/`:
  *
  * - A Page's cache file is deleted before its `page.json` changes, so a crash never leaves a
  *   cached page older than the file it came from.
@@ -58,7 +58,7 @@ use Leporello\TestHooks;
  */
 final readonly class HtmlCache
 {
-    /** A canonical path, the only kind the cache holds. */
+    /** The canonical path of a Page or a part of its list. The cache holds only these, and their Feeds. */
     private const string CANONICAL = '~\A/(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*\z~';
 
     private string $folder;
@@ -151,7 +151,7 @@ final readonly class HtmlCache
     /** The HTML cached for a path, or null when there is none. */
     public function cached(string $path): ?string
     {
-        $html = preg_match(self::CANONICAL, $path) === 1 ? @file_get_contents("$this->folder{$path}index.html") : false;
+        $html = self::isCanonical($path) ? @file_get_contents($this->file($path)) : false;
 
         return $html === false ? null : $html;
     }
@@ -207,12 +207,11 @@ final readonly class HtmlCache
         }
     }
 
-    /** Deletes the cached HTML of the Page at $tree in `content/`, in every language. Call it before its page.json changes. */
+    /** Deletes the cached HTML of the Page at $tree in `content/`, in every language, and what else shows it, such as its Feed. Call it before its page.json changes. */
     public function forget(string $tree): void
     {
-        foreach ($this->urls($tree) as $url) {
-            $this->forgetPath($url);
-        }
+        $showing = array_filter($this->lists(), static fn (array $shown): bool => in_array("/$tree", $shown, true));
+        array_map($this->forgetPath(...), [...$this->urls($tree), ...array_keys($showing)]);
     }
 
     /**
@@ -263,7 +262,7 @@ final readonly class HtmlCache
         foreach ($boundaries as $path => $at) {
             if ($at <= $now) {
                 $this->forgetPath($path);
-            } elseif (is_file("$this->folder{$path}index.html")) {
+            } elseif (is_file($this->file($path))) {
                 $kept[$path] = $at;
             }
         }
@@ -272,9 +271,20 @@ final readonly class HtmlCache
         }
     }
 
+    private static function isCanonical(string $path): bool
+    {
+        return preg_match(self::CANONICAL, Feed::split($path)[0] ?? $path) === 1;
+    }
+
+    /** Where the cache keeps the answer at $path, as `.htaccess` finds it. */
+    private function file(string $path): string
+    {
+        return $this->folder . $path . (str_ends_with($path, '/') ? 'index.html' : '');
+    }
+
     private function forgetPath(string $path): void
     {
-        $file = "$this->folder{$path}index.html";
+        $file = $this->file($path);
         if (is_file($file) && !unlink($file)) {
             throw new \RuntimeException("Could not delete the cached $file.");
         }
@@ -282,10 +292,10 @@ final readonly class HtmlCache
 
     private function storeHtml(string $path, Rendered $rendered, ?int $boundary): void
     {
-        if (preg_match(self::CANONICAL, $path) !== 1) {
+        if (!self::isCanonical($path)) {
             throw new \LogicException("$path is not a canonical path.");
         }
-        self::ensureFolder($this->folder . $path);
+        self::ensureFolder(dirname($this->file($path)));
         $boundaries = $this->boundaries();
         if (($boundaries[$path] ?? null) !== $boundary) {
             if ($boundary === null) {
@@ -301,7 +311,7 @@ final readonly class HtmlCache
             $this->files->replace("$this->folder/.lists", json_encode((object) array_filter($lists), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
         }
         // Last, so a crash never leaves a cached page whose boundary or lists nothing knows.
-        $this->files->replace("$this->folder{$path}index.html", $rendered->html);
+        $this->files->replace($this->file($path), $rendered->html);
     }
 
     /**

@@ -24,6 +24,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 | `site/redirects.php` | Optional: the addresses of the website this one replaces, and where each leads now |
 | `site/layout.php` | The HTML around every Page. It gets `$page`, `$site`, `$pages`, `$dates`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
 | `site/templates/<template>.php` | One per Template. It sees `$page`, `$site`, `$pages`, `$dates` and `$menu` |
+| `site/templates/<template>.<format>.php` | Optional: the same Pages as a Feed, in `ics`, `xml`, `json` or `txt` |
 | `site/sections/<type>.php` | One per Section type. It sees `$section`, `$page`, `$site`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
 | `site/sections/<type>.css` | The Section type's styles |
 | `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview, with the moment and the Pages it shows |
@@ -83,6 +84,7 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | An image with a class, loaded first | `$section->bild->img('100vw', class: 'gross', fetchpriority: 'high')` |
 | A date in your own format | `$page->start->format('D, d.m.Y')`, with day and month names in the Page's language |
 | A table of contents | `foreach ($section->text->headings() as $heading)`, then `$heading->id`, `$heading->text`, `$heading->level` |
+| The address of a Page's Feed | `$page->feed('ics')`, and `->absolute()` for a calendar or a feed reader |
 | A canonical link or `og:image` | `$page->url()->absolute()`, `$page->bild->url()->absolute()` |
 | Whether there is anything to print | `$section->titel->isEmpty()`, on every value but numbers, toggles, selects, lists and files |
 
@@ -129,11 +131,36 @@ $termine = array_filter($pages->of(\Site\TerminPage::class), static fn ($termin)
 usort($termine, static fn ($a, $b): int => $a->start->raw() <=> $b->start->raw());
 ```
 
-- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them, and with `newestFirst()` by that date across all folders. Drafts and unlisted Pages stay out. Filter in the template, and sort there only when a list needs another order.
+- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them, and with `newestFirst()` by that date across all folders. Drafts and unlisted Pages stay out, though the search finds the unlisted ones. `->search(false)` on a Template keeps its Pages out of the search. Filter in the template, and sort there only when a list needs another order.
 - Each entry is that Page, typed as in its own template, and `$termin->url()` links to it.
 - A date Field prints in the Page's language. `raw()` is the stored value, for `<time datetime>` and for sorting.
 - Leporello renders the list again when one of the Pages changes and when a date it compared passes. You don't clear any cache.
 - Leave `data-field` off a listed Page's values: it names Fields of the Page being shown.
+
+### A long list, page by page
+
+`->paged(10)` on the Template of the Page that shows the list gives it `/aktuelles/seite-2/` and so on, and `->filteredBy('neuigkeit', 'stufe')` gives each option of that select Field an address such as `/aktuelles/oberstufe/`. Visitors get them from the cache, where `?seite=2` would render anew each time.
+
+```php
+$stufe = $page->filter(); // the option, null for all
+$liste = $page->paged(array_filter($pages->of(\Site\NeuigkeitPage::class), static fn ($n): bool => $stufe === null || $n->stufe === $stufe));
+foreach ($liste->entries as $neuigkeit) { … }
+for ($seite = 1; $seite <= $liste->count; $seite++) { … $liste->url($seite) … $liste->number … }
+foreach (\Site\NeuigkeitPageStufeOption::cases() as $option) { … $page->filterUrl($option) … $option->label() … }
+```
+
+- Give `paged()` the whole list, filtered and in order. A Template without `->paged()` gets all of it back, so the Section `aktuelles` works on every Page.
+- A Page of its own at the same address wins, so don't let a piece of news have the address of an option.
+- Old addresses with a number need a line each in `site/redirects.php`: `foreach (range(2, 25) as $n) { $alt["/aktuelles?seite=$n"] = "/aktuelles/seite-$n/"; }`
+
+### A calendar or RSS beside a Page
+
+`site/templates/termine.ics.php` answers `/termine.ics` for the Page at `/termine/`, and so for every Page of the Template `termine`. It sees what `termine.php` sees and gets no layout.
+
+- **A calendar:** `Calendar` escapes, folds and names the events. Copy `termine.ics.php`, and add `'LOCATION' => $termin->ort` beside `DESCRIPTION` if you have one.
+- **RSS** in `aktuelles.xml.php`: values print themselves escaped, as in HTML. Start with `<rss`, without an `<?xml` line, which PHP would run. Dates are `<?= $dates->at($neuigkeit->datum)->format(DATE_RSS) ?>`, and URLs need `->absolute()`. Rich text goes in as `<?= htmlspecialchars((string) $neuigkeit->text) ?>`.
+- **JSON and text:** `json_encode($page->title->raw())`. `raw()` is the plain value.
+- Tell visitors and their programs about it: `<link rel="alternate" type="application/rss+xml" href="<?= $page->feed('xml')->absolute() ?>">`. A `webcal:` link, as in `termine.php`, subscribes instead of importing once.
 
 ## A custom Field type
 

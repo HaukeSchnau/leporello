@@ -11,6 +11,8 @@ use Leporello\Http\OAuth;
 use Leporello\Http\PanelBundle;
 use Leporello\Mcp\Server;
 use Leporello\Media\Upload;
+use Leporello\Render\Address;
+use Leporello\Render\Feed;
 use Leporello\Render\Redirects;
 use Leporello\Render\Renderer;
 use Leporello\Render\UrlTree;
@@ -18,7 +20,7 @@ use Leporello\Search\SearchIndex;
 
 /**
  * The Export: the whole Site as static files in `public/`, for a host without PHP. It holds every live
- * Page in every language it exists in, the media files and widths those Pages show, the built CSS,
+ * Page in every language it exists in, with its Feeds and each part of its list, the media files and widths those Pages show, the built CSS,
  * scripts, pictures and fonts, the sitemap, the 404 and 410 pages of each language, and the redirects
  * twice: as `.htaccess` rules for Apache, and as meta-refresh pages for hosts that read no `.htaccess`,
  * where a gone URL is simply not found.
@@ -72,19 +74,17 @@ final readonly class Export
         $copies = [];
         $problems = [];
         $wakeUp = (new Schedule("{$this->site->content}/.changes/pending", $source))->next();
-        foreach ($tree->live() as $url) {
-            $dates = $renderer->dates();
-            try {
-                $html = (string) $renderer->render($url, $dates)?->html;
-            } catch (\Throwable $e) {
-                $problems[] = ['page' => $url, 'message' => $e->getMessage()];
+        $pages = [];
+        foreach ($renderer->all(drafts: false) as ['url' => $url, 'address' => $address, 'rendered' => $rendered, 'boundary' => $boundary]) {
+            if ($rendered instanceof \Throwable) {
+                $problems[] = ['page' => $url, 'message' => $rendered->getMessage()];
                 continue;
             }
-            $boundary = $dates->nextBoundary();
             $wakeUp = $boundary === null ? $wakeUp : min($wakeUp ?? $boundary, $boundary);
-            $files["{$url}index.html"] = $html;
-            $copies += $this->media($html);
-            array_push($problems, ...self::phpOnlyLinks($url, $html));
+            $pages[$url] = $address;
+            $files[self::file($url)] = $rendered->html;
+            $copies += $this->media($rendered->html);
+            array_push($problems, ...self::phpOnlyLinks($url, $rendered->html));
         }
         if ($problems !== []) {
             $count = count($problems) === 1 ? '1 problem' : count($problems) . ' problems';
@@ -92,7 +92,7 @@ final readonly class Export
             return ['error' => "The Export has $count, so it wrote nothing.", 'problems' => $problems];
         }
 
-        $redirects = $this->redirects($renderer, $tree, $source, $translations);
+        $redirects = $this->redirects($renderer, $tree, $source, $translations, $pages);
         foreach ([$source, ...$translations] as $lang) {
             $prefix = $lang === $source ? '/' : "/$lang/";
             $page = $renderer->missingPage($prefix);
@@ -110,12 +110,13 @@ final readonly class Export
         }
         foreach ($redirects as $url => ['location' => $location]) {
             // An old address such as /index.html may name a file of the Export, which then answers there.
-            if ($location !== null && !isset($files[rtrim($url, '/')])) {
+            // A Feed's reader would take the page for the Feed, so an old one has the rule alone.
+            if ($location !== null && str_ends_with($url, '/') && !isset($files[rtrim($url, '/')])) {
                 $files["{$url}index.html"] = self::refresh(Renderer::language($url, $source, $translations), $location, str_starts_with($location, '/') ? $tree->origin . $location : $location);
             }
         }
 
-        $pages = $tree->live();
+        $pages = array_map(strval(...), array_keys($pages));
         sort($pages, SORT_STRING);
         $zone = ApacheZone::fromFile(@file_get_contents("$this->root/cache/.zone"))->zone;
         $manifest = [
@@ -128,6 +129,11 @@ final readonly class Export
         $this->write($files, $copies);
 
         return ['manifest' => $manifest];
+    }
+
+    private static function file(string $url): string
+    {
+        return str_ends_with($url, '/') ? "{$url}index.html" : $url;
     }
 
     /** Whether the Site has an Export, or what is left of one that was cut short. */
@@ -184,13 +190,14 @@ final readonly class Export
      * What the webspace answers at each URL that serves no Page but leads somewhere: every old URL a Page
      * had (Redirects) or that `site/redirects.php` names without a query, and the source-language path of
      * each Page under `/<lang>/`, which goes to the Page in that language or, without a Translation, in the
-     * source language. A static host can't match paths that were never Pages, so these are all the URLs the
-     * webspace redirects.
+     * source language. The Feeds of these Pages and the parts of their lists come along. A static host can't
+     * match paths that were never Pages, so these are all the URLs the webspace redirects.
      *
      * @param list<string> $translations
+     * @param array<string, Address> $pages what the Export serves, by URL
      * @return array<string, Redirect> by URL, sorted
      */
-    private function redirects(Renderer $renderer, UrlTree $tree, string $source, array $translations): array
+    private function redirects(Renderer $renderer, UrlTree $tree, string $source, array $translations, array $pages): array
     {
         $redirects = [];
         foreach (Redirects::of($this->site, $tree)->all() as $url => [$status, $location]) {
@@ -199,7 +206,7 @@ final readonly class Export
         foreach ($this->site->oldAddresses()[0]->all() as $address) {
             $url = $address['path'];
             // The order of Renderer::redirect(): a Page, then where a Page that was here went, then this.
-            $open = $address['query'] === [] && $tree->page($url) === null && ($redirects[$url]['location'] ?? null) === null;
+            $open = $address['query'] === [] && !isset($pages[$url]) && !isset($pages[rtrim($url, '/')]) && ($redirects[$url]['location'] ?? null) === null;
             $to = $open ? $renderer->leadsTo($address) : null;
             if ($to !== null) {
                 $redirects[$url] = ['status' => $to[0], 'location' => $to[1]];
@@ -213,6 +220,21 @@ final readonly class Export
                 $location = $tree->redirect("/$lang$url");
                 if ($location !== null && !isset($redirects["/$lang$url"])) {
                     $redirects["/$lang$url"] = ['status' => 302, 'location' => $location];
+                }
+            }
+        }
+        $below = [];
+        foreach ($pages as $url => $address) {
+            $base = $tree->href($address->page->id, $address->lang) ?? $url;
+            if ($base !== $url) {
+                $below[$base][$url] = $address;
+            }
+        }
+        foreach ($redirects as $from => ['status' => $status, 'location' => $location]) {
+            foreach ($below[$location] ?? [] as $url => $address) {
+                $old = $address->under($from);
+                if (!isset($redirects[$old]) && !isset($pages[$old])) {
+                    $redirects[$old] = ['status' => $status, 'location' => $url];
                 }
             }
         }
@@ -278,6 +300,8 @@ final readonly class Export
         }
 
         $mediaTypes = Htaccess::mediaTypes();
+        $feedTypes = Htaccess::feedTypes();
+        $feeds = implode('|', array_keys(Feed::TYPES));
 
         return <<<HTACCESS
             # Written by leporello export. Edits here are overwritten.
@@ -293,18 +317,17 @@ final readonly class Export
             AddType "text/html; charset=utf-8" .html
             AddType "text/css; charset=utf-8" .css
             AddType "text/javascript; charset=utf-8" .js
-            AddType "application/xml; charset=utf-8" .xml
             AddType font/woff2 .woff2
             AddType font/woff .woff
             AddType image/svg+xml .svg
             $mediaTypes
-            AddType application/json .json
+            $feedTypes
             AddType application/gzip .gz
             # The search client inflates the index itself, so no host may have the browser inflate it first.
             RemoveEncoding .gz
             <IfModule mod_headers.c>
             	Header set X-Content-Type-Options "nosniff"
-            	<FilesMatch "\\.(?:html|json)$">
+            	<FilesMatch "\\.(?:html|$feeds)$">
             		Header set Cache-Control "no-cache"
             	</FilesMatch>
             	<FilesMatch "\\.pdf$">

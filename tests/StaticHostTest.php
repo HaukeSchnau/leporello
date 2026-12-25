@@ -24,6 +24,8 @@ final class StaticHostTest extends TestCase
     use TestImages;
     use ExportHistory;
     use OldAddresses;
+    use SchoolNews;
+    use SearchPages;
 
     /** @var resource|null */
     private $server;
@@ -104,6 +106,30 @@ final class StaticHostTest extends TestCase
     ];
 
     #[Group('apache')]
+    public function testOnApacheWithoutPhpAFeedHasItsTypeAndAnOldOneLeadsToIt(): void
+    {
+        $httpd = getenv('LEPORELLO_TEST_HTTPD');
+        if ($httpd === false || !is_executable($httpd)) {
+            self::markTestSkipped('Set LEPORELLO_TEST_HTTPD to an Apache httpd binary.');
+        }
+        $this->addSchoolNews($this->site);
+        $this->publish(self::move($this->pageId('aktuelles'), 'aktuelles', 'neues'));
+        self::assertSame(0, $this->leporello(['export'])[0]);
+        $this->address = self::freeAddress();
+        file_put_contents("$this->site.httpd.conf", $this->httpdConf(dirname($httpd, 2)));
+        $this->serve([$httpd, '-f', "$this->site.httpd.conf", '-DFOREGROUND']);
+
+        foreach (['/termine.ics' => 'text/calendar; charset=utf-8', '/neues.xml' => 'application/xml; charset=utf-8', '/neues/oberstufe/seite-2/' => 'text/html; charset=utf-8'] as $url => $type) {
+            $answer = $this->get($url);
+            self::assertSame([200, $type, 'no-cache'], [$answer['status'], $answer['headers']['content-type'] ?? null, $answer['headers']['cache-control'] ?? null], $url);
+        }
+        foreach (['/aktuelles.xml' => '/neues.xml', '/aktuelles/oberstufe/seite-2/' => '/neues/oberstufe/seite-2/'] as $old => $new) {
+            $answer = $this->get($old);
+            self::assertSame([301, "http://$this->address$new"], [$answer['status'], $answer['headers']['location'] ?? null], $old);
+        }
+        self::assertSame(404, $this->get('/neues/seite-4/')['status']);
+    }
+
     public function testOnApacheWithoutPhpTheRedirectsAnswerWithTheirStatusAndTheErrorPagesComeInTheirLanguage(): void
     {
         $httpd = getenv('LEPORELLO_TEST_HTTPD');

@@ -232,3 +232,10 @@ img {
 	font-style: normal;
 	white-space: pre-line;
 }
+
+/* The link to the calendar: site/templates/termine.php */
+.abo {
+	max-width: var(--text-max);
+	margin-inline: auto;
+	padding: var(--space-6) var(--gutter);
+}

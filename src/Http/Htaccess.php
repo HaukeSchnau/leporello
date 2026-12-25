@@ -7,6 +7,7 @@ namespace Leporello\Http;
 use Leporello\AtomicFiles;
 use Leporello\Doctor;
 use Leporello\Media\Upload;
+use Leporello\Render\Feed;
 
 /**
  * The webspace's `.htaccess`, which Leporello owns and rewrites from this template. Its rules run
@@ -52,6 +53,8 @@ final readonly class Htaccess
         $cacheConditions = implode("\n", $this->cacheConditions());
         $mediaExtensions = Upload::EXTENSION;
         $mediaTypes = self::mediaTypes();
+        $feeds = implode('|', array_keys(Feed::TYPES));
+        $feedTypes = self::feedTypes();
         $time = self::TIME_VARIABLE;
         $timeProbe = Doctor::TIME_PROBE_FILE;
         $timeProbePath = ltrim(Doctor::PROBES, '/') . 'time';
@@ -96,10 +99,11 @@ final readonly class Htaccess
             RewriteCond %{TIME} <20000101000000
             RewriteRule ^$timeProbePath$ $timeProbe [L,E=LEP_CACHE:1]
 
-            # The HTML cache: anonymous, cookie-free GETs without a query string, for a path a Page can
-            # have. The first rule names the file, the second serves it if it exists.
+            # The HTML cache: anonymous, cookie-free GETs without a query string, for a path a Page or its
+            # Feed can have. The first two rules name the file, the third serves it if it exists.
+            RewriteRule ^(?:[a-z0-9-]+/)*$ - [E=LEP_INDEX:index.html]
             $cacheConditions
-            RewriteRule ^(?:[a-z0-9-]+/)*$ cache/$0index.html [DPI,E=LEP_CACHE:1]
+            RewriteRule ^(?:[a-z0-9-]+/)*(?:[a-z0-9-]+\\.(?:$feeds))?$ cache/$0%{ENV:LEP_INDEX} [DPI,E=LEP_CACHE:1]
             RewriteCond %{ENV:LEP_CACHE} =1
             RewriteCond %{REQUEST_FILENAME} -f
             RewriteRule ^cache/ - [L]
@@ -114,13 +118,13 @@ final readonly class Htaccess
 
             AddType "text/html; charset=utf-8" .html
             $mediaTypes
-            AddType application/json .json
+            $feedTypes
             AddType application/gzip .gz
             # The search client inflates the index itself, so no host may have the browser inflate it first.
             RemoveEncoding .gz
             <IfModule mod_headers.c>
             	Header set X-Content-Type-Options "nosniff"
-            	<FilesMatch "\\.(?:html|json)$">
+            	<FilesMatch "\\.(?:html|$feeds)$">
             		Header set Cache-Control "no-cache"
             	</FilesMatch>
             	<FilesMatch "\\.pdf$">
@@ -139,6 +143,12 @@ final readonly class Htaccess
     public static function mediaTypes(): string
     {
         return implode("\n", array_map(static fn (string $extension, string $type): string => "AddType $type .$extension", Upload::EXTENSIONS, array_keys(Upload::EXTENSIONS)));
+    }
+
+    /** The type Apache sends each Feed as, and the search index's manifest among the JSON. */
+    public static function feedTypes(): string
+    {
+        return implode("\n", array_map(static fn (string $format, string $type): string => "AddType \"$type\" .$format", array_keys(Feed::TYPES), Feed::TYPES));
     }
 
     public function isWrittenTo(string $docroot): bool
