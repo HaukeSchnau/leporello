@@ -89,24 +89,27 @@ final readonly class Export
             return ['error' => "The Export has $count, so it wrote nothing.", 'problems' => $problems];
         }
 
-        $redirects = $this->redirects($tree, $source, $translations);
-        foreach ($redirects as $url => ['location' => $location]) {
-            if ($location !== null) {
-                $files["{$url}index.html"] = self::refresh(Renderer::language($url, $source, $translations), $location, $tree->origin . $location);
-            }
-        }
+        $redirects = $this->redirects($renderer, $tree, $source, $translations);
         foreach ([$source, ...$translations] as $lang) {
             $prefix = $lang === $source ? '/' : "/$lang/";
-            $files["{$prefix}404.html"] = $renderer->missing($prefix, false);
-            $files["{$prefix}410.html"] = $renderer->missing($prefix, true);
+            $page = $renderer->missingPage($prefix);
+            $files["{$prefix}404.html"] = $page === null ? $renderer->missing($prefix, false) : $files["{$page}index.html"];
+            $files["{$prefix}410.html"] = $page === null ? $renderer->missing($prefix, true) : $files["{$page}index.html"];
         }
         [$index, $previousIndex] = SearchIndex::exported($this->site, $keepsPreviousIndex ? "$this->root/public" : null);
         $files += $index;
         $copies += $previousIndex;
         $files['/sitemap.xml'] = $renderer->sitemap();
-        $files['/.htaccess'] = self::htaccess($redirects, $translations);
+        $files['/.htaccess'] = self::htaccess($this->queryRules($renderer), $redirects, $translations);
+        $copies += $this->media($files['/.htaccess']);
         foreach (glob("{$this->site->code}/build/assets/*") ?: [] as $asset) {
             $copies['/assets/' . basename($asset)] = $asset;
+        }
+        foreach ($redirects as $url => ['location' => $location]) {
+            // An old address such as /index.html may name a file of the Export, which then answers there.
+            if ($location !== null && !isset($files[rtrim($url, '/')])) {
+                $files["{$url}index.html"] = self::refresh(Renderer::language($url, $source, $translations), $location, str_starts_with($location, '/') ? $tree->origin . $location : $location);
+            }
         }
 
         $pages = $tree->live();
@@ -176,18 +179,24 @@ final readonly class Export
 
     /**
      * What the webspace answers at each URL that serves no Page but leads somewhere: every old URL a Page
-     * had (Redirects), and the source-language path of each Page under `/<lang>/`, which goes to the Page
+     * had (Redirects) or that `site/redirects.php` names without a query, and the source-language path of each Page under `/<lang>/`, which goes to the Page
      * in that language or, without a Translation, in the source language. A static host can't match
      * paths that were never Pages, so these are all the URLs the webspace redirects.
      *
      * @param list<string> $translations
      * @return array<string, Redirect> by URL, sorted
      */
-    private function redirects(UrlTree $tree, string $source, array $translations): array
+    private function redirects(Renderer $renderer, UrlTree $tree, string $source, array $translations): array
     {
         $redirects = [];
         foreach (Redirects::of($this->site, $tree)->all() as $url => [$status, $location]) {
             $redirects[$url] = ['status' => $status, 'location' => $location];
+        }
+        foreach ($this->site->oldAddresses()[0]->all() as ['path' => $url, 'query' => $query]) {
+            $to = $query === [] && $tree->page($url) === null ? $renderer->redirect($url) : null;
+            if ($to !== null) {
+                $redirects[$url] = ['status' => $to[0], 'location' => $to[1]];
+            }
         }
         foreach ($tree->live() as $url) {
             if (($tree->page($url)[1] ?? null) !== $source) {
@@ -206,19 +215,55 @@ final readonly class Export
     }
 
     /**
+     * The rules for the addresses of `site/redirects.php` with a query, which only `.htaccess` can redirect:
+     * a file server sends the Page at the path. Parameters beside those that name the address get lost.
+     */
+    private function queryRules(Renderer $renderer): string
+    {
+        $rules = '';
+        foreach ($this->site->oldAddresses()[0]->all() as ['path' => $path, 'query' => $query]) {
+            $to = $query === [] ? null : $renderer->redirectQuery($path, http_build_query($query));
+            if ($to === null) {
+                continue;
+            }
+            foreach ($query as $name => $value) {
+                // A space comes as + or as %20.
+                $given = str_replace('%20', '(?:\+|%20)', preg_quote(http_build_query([$name => $value], encoding_type: PHP_QUERY_RFC3986)));
+                $rules .= "RewriteCond %{QUERY_STRING} (?:^|&)$given(?:&|$)\n";
+            }
+            $rules .= self::rule($path, $to[0], $to[1], 'QSD');
+        }
+
+        return $rules;
+    }
+
+    /** The rule for one URL that serves no Page. */
+    private static function rule(string $url, int $status, ?string $location, string $flag = ''): string
+    {
+        // `/?`: the same rule takes the URL without its slash, so that is one hop too.
+        $pattern = '^' . strtr(preg_quote(trim($url, '/')), [' ' => '\x20', '"' => '\x22']) . ($url === '/' ? '$' : '/?$');
+        if ($location === null) {
+            return "RewriteRule $pattern - [G]\n";
+        }
+        // mod_rewrite reads % and $ in a target as references, and escapes a # unless told not to.
+        $to = strtr($location, ['%' => '\%', '$' => '\$']);
+        $flags = implode(',', array_filter(["R=$status", 'L', $to === $location && !str_contains($location, '#') ? '' : 'NE', $flag]));
+
+        return "RewriteRule $pattern $to [$flags]\n";
+    }
+
+    /**
      * `.htaccess` for a static Apache host: the redirects, then the 404 and 410 pages in the language
      * of the path, then types and headers as the webspace sends them.
      *
+     * @param string $rules those for addresses with a query, which go first
      * @param array<string, Redirect> $redirects
      * @param list<string> $translations
      */
-    private static function htaccess(array $redirects, array $translations): string
+    private static function htaccess(string $rules, array $redirects, array $translations): string
     {
-        $rules = '';
         foreach ($redirects as $url => ['status' => $status, 'location' => $location]) {
-            // `/?`: the same rule takes the URL without its slash, so that is one hop too.
-            $pattern = '^' . preg_quote(trim($url, '/'), '~') . ($url === '/' ? '$' : '/?$');
-            $rules .= $location === null ? "RewriteRule $pattern - [G]\n" : "RewriteRule $pattern $location [R=$status,L]\n";
+            $rules .= self::rule($url, $status, $location);
         }
         $errors = "ErrorDocument 404 /404.html\nErrorDocument 410 /410.html\n";
         foreach ($translations as $lang) {
@@ -233,7 +278,7 @@ final readonly class Export
             # The manifest is for whatever runs the Export, not for visitors.
             RewriteRule ^\\.export\\.json$ - [R=404,L]
 
-            # Old URLs of Pages, and Pages under a language they have no Translation into.
+            # Old URLs of Pages, addresses from before Leporello, and Pages under a language they have no Translation into.
             $rules
             $errors
             AddType "text/html; charset=utf-8" .html

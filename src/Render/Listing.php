@@ -23,6 +23,9 @@ final class Listing
     /** @var array<string, string> Page ID => path in `content/`; of two Pages with one ID, the first wins */
     private array $paths = [];
 
+    /** @var array<string, list<int|string>> the paths right inside each folder, in order */
+    private array $folders = [];
+
     /**
      * @param list<string> $templates the names of the Schema's Templates
      * @param array<int|string, array{Page, array<string, string>}> $pages each Page and its URL in each language it exists in, by path in `content/`, in order (Pages::inOrder())
@@ -41,6 +44,7 @@ final class Listing
     ) {
         foreach ($pages as $path => [$page]) {
             $this->paths[$page->id] ??= (string) $path;
+            $this->folders[self::folder((string) $path)][] = $path;
         }
     }
 
@@ -144,8 +148,9 @@ final class Listing
     {
         $this->shown["/$folder/"] = true;
         $views = [];
-        foreach ($this->pages as $path => [$page, $urls]) {
-            if (self::folder((string) $path) === $folder && $this->isListed($page, $urls)) {
+        foreach ($this->folders[$folder] ?? [] as $path) {
+            [$page, $urls] = $this->pages[$path];
+            if ($this->isListed($page, $urls)) {
                 $views[] = $this->view($page);
             }
         }

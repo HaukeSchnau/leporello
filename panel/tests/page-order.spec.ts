@@ -126,6 +126,47 @@ for (const width of [1440, 390]) {
   })
 }
 
+test("a sorted Page can be deleted", async ({ page, site }) => {
+  await site.publishAsColleague(KONTAKT, { $sort: [null, 1] })
+  await logIn(page, site)
+  await row(page, "Kontakt").click()
+  await page.getByRole("button", { name: "Seite löschen" }).click()
+  await expect(page.getByText("Wird beim Veröffentlichen gelöscht")).toBeVisible()
+  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await expect(page.getByText("Die Seite ist gelöscht.")).toBeVisible()
+  expect((await page.request.get(`${site.url}/kontakt/`)).status()).toBe(410)
+})
+
+test("a Page passes one sibling per key press, however many child Pages either has", async ({ page, site }) => {
+  for (const [folder, id, title] of [["a", "A", "Advent"], ["b", "B", "Bier"], ["c", "C", "Christstollen"], ["d", "D", "Dinkel"]] as const) {
+    await mkdir(join(site.root, `content/termine/${folder}`))
+    await site.write(`content/termine/${folder}/page.json`, JSON.stringify({ format: 2, id: `pg_01JFQ9K1ND000000000000000${id}`, template: "seite", status: "listed", fields: { title } }))
+  }
+  await logIn(page, site)
+  await handle(page, "Termine").focus()
+  await page.keyboard.press("Space")
+  await announced(page, "„Termine“ ist jetzt an Stelle 5.")
+  await page.waitForTimeout(100)
+  for (const place of [4, 3, 2]) {
+    await page.keyboard.press("ArrowUp")
+    await announced(page, `„Termine“ ist jetzt an Stelle ${place}.`)
+  }
+  await page.keyboard.press("ArrowDown")
+  await announced(page, "„Termine“ ist jetzt an Stelle 3.")
+  await page.keyboard.press("Space")
+  await expect(moved(page)).toContainText("„Termine“ steht jetzt an Stelle 3.")
+
+  await handle(page, "Stollen").focus()
+  await page.keyboard.press("Space")
+  await announced(page, "„Stollen“ ist jetzt an Stelle 5.")
+  await page.waitForTimeout(100)
+  await page.keyboard.press("ArrowUp")
+  await announced(page, "„Stollen“ ist jetzt an Stelle 4.")
+  await page.keyboard.press("ArrowUp")
+  await announced(page, "„Stollen“ ist jetzt an Stelle 3.")
+  await page.keyboard.press("Escape")
+})
+
 test("a handle shows where the mouse is, and there is none on the start page or on a Page alone in its folder", async ({ page, site }) => {
   await logIn(page, site)
   await expect(handle(page, "Backstube Möwe – Brot & Kuchen")).toHaveCount(0)

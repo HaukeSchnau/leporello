@@ -100,6 +100,9 @@ final class CheckTest extends TestCase
         yield 'new DateTimeImmutable for a day counted from now' => ['<?= (new \DateTimeImmutable("tomorrow"))->format("Y") ?>', 'new DateTimeImmutable'];
         yield 'new DateTime for a time of today' => ['<?= (new \DateTime("10:00"))->format("c") ?>', 'new DateTime'];
         yield 'new DateTimeImmutable for now, spelled out' => ['<?= (new \DateTimeImmutable(null ?? "now"))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable for now, by name' => ['<?= (new \DateTimeImmutable(datetime: "now"))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable for now, in brackets' => ['<?= (new \DateTimeImmutable(("now")))->format("Y") ?>', 'new DateTimeImmutable'];
+        yield 'new DateTimeImmutable for now, in a stored zone' => ['<?= (new \DateTimeImmutable("now", new \DateTimeZone($page->title->raw())))->format("Y") ?>', 'new DateTimeImmutable'];
         yield 'new DateTimeImmutable in a zone only' => ['<?= (new \DateTimeImmutable(timezone: new \DateTimeZone("UTC")))->format("Y") ?>', 'new DateTimeImmutable'];
         yield 'a static DateTime constructor' => ['<?= DateTime::createFromFormat("H:i", "10:00")->format("c") ?>', 'DateTime::'];
         yield 'the request time' => ['<?= $_SERVER["REQUEST_TIME"] ?>', 'REQUEST_TIME'];

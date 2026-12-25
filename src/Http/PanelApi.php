@@ -963,11 +963,13 @@ final readonly class PanelApi
         $uses = $this->uses();
         $sets = $this->editingSets();
         $drafts = $sets->drafts(self::author($account));
+        $pages = $this->livePages()->all();
+        $lang = $this->site->schema()->sourceLanguage();
         $media = [];
         foreach ($library->ids() as $id) {
             $file = $library->get($id);
             if ($file !== null) {
-                $media[] = $this->mediaEntry($library, $file) + ['uses' => $this->usedOn($uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
+                $media[] = self::mediaEntry($library, $file, $lang) + ['uses' => $this->usedOn($pages, $uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
             }
         }
 
@@ -1001,10 +1003,10 @@ final readonly class PanelApi
         );
 
         return self::json(200, [
-            'media' => $this->mediaEntry($library, $file),
+            'media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage()),
             'record' => $file->decoded(),
             'fields' => $fields,
-            'uses' => $this->usedOn($this->uses()[$id] ?? []),
+            'uses' => $this->usedOn($this->livePages()->all(), $this->uses()[$id] ?? []),
             'versions' => $this->versions($library, $file),
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
@@ -1024,20 +1026,20 @@ final readonly class PanelApi
     }
 
     /**
-     * The Pages a file's uses are on, once each, in path order, as the library lists them.
+     * The Pages a file's uses are on, once each, in order, as the library lists them, the Site Fields first.
      *
+     * @param array<int|string, Page> $pages every Page by path, read once for all files
      * @param list<array{page: string, field: string, lang?: string}> $uses
      * @return list<array{page: string, path: string, title: ?string}>
      */
-    private function usedOn(array $uses): array
+    private function usedOn(array $pages, array $uses): array
     {
-        $pages = $this->livePages();
         $on = array_flip(array_column($uses, 'page'));
-        $list = [];
-        foreach ($pages->paths() as $id => $path) {
-            if (isset($on[$id])) {
-                $title = $id === Page::SITE ? $this->site->schema()->siteFields()?->label : $pages->get($id)->field('title');
-                $list[] = ['page' => $id, 'path' => $path, 'title' => is_string($title) ? $title : null];
+        $list = isset($on[Page::SITE]) ? [['page' => Page::SITE, 'path' => Template::SITE, 'title' => $this->site->schema()->siteFields()?->label]] : [];
+        foreach ($pages as $path => $page) {
+            if (isset($on[$page->id])) {
+                $title = $page->field('title');
+                $list[] = ['page' => $page->id, 'path' => (string) $path, 'title' => is_string($title) ? $title : null];
             }
         }
 
@@ -1184,7 +1186,7 @@ final readonly class PanelApi
         }
         $library = Library::of($this->site);
         $file = $library->get($id) ?? throw new \LogicException("The upload $id went live without its record.");
-        $entry = ['media' => $this->mediaEntry($library, $file)];
+        $entry = ['media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage())];
         $text = $this->text($library, $id, $version, $request->file, $entry);
         if ($text['text'] ?? false) {
             // The search index takes in the text the Publish before it could not see yet.
@@ -1199,10 +1201,10 @@ final readonly class PanelApi
      *
      * @return array{id: string, type: string, url: ?string, thumbnail: ?string, title: mixed, alt: mixed, record: \stdClass}
      */
-    private function mediaEntry(Library $library, MediaFile $file): array
+    private static function mediaEntry(Library $library, MediaFile $file, string $lang): array
     {
         $url = $library->url($file->id);
-        $picture = $library->picture($file->id, $this->site->schema()->sourceLanguage());
+        $picture = $library->picture($file->id, $lang);
 
         return [
             'id' => $file->id,
@@ -1419,8 +1421,7 @@ final readonly class PanelApi
         if ($answer['result'] === 'conflicted' && $reverts->pending(self::author($account), $id)?->ordersPages() === true) {
             // An order is one thing: there are no Fields to choose from, so the newer order stays.
             $reverts->cancel(self::author($account), $id);
-
-            return self::json(409, ['error' => 'Die Reihenfolge hat sich seitdem noch einmal geändert. Es bleibt alles, wie es jetzt ist.', 'code' => 'orderMoved']);
+            $answer = ['result' => 'orderMoved', 'id' => $id];
         }
 
         return match ($answer['result']) {
@@ -1429,6 +1430,7 @@ final readonly class PanelApi
                 'code' => 'conflicted',
                 'revert' => $this->revertView($sets, $reverts->pending(self::author($account), $id) ?? throw new \LogicException('A conflicted revert stays pending.')),
             ]),
+            'orderMoved' => self::json(409, ['error' => 'Die Reihenfolge hat sich seitdem noch einmal geändert. Es bleibt alles, wie es jetzt ist.', 'code' => 'orderMoved']),
             'unknown' => self::json(404, ['error' => 'Diese Änderung ist nicht veröffentlicht.', 'code' => 'unknown']),
             'cannot' => self::json(422, ['error' => 'Diese Änderung lässt sich hier nicht rückgängig machen.', 'code' => 'cannot']),
             'alreadyReverted' => self::json(409, ['error' => 'Diese Änderung wurde schon rückgängig gemacht.', 'code' => 'alreadyReverted'] + $answer),

@@ -42,6 +42,8 @@ final class StarterWebspaceTest extends TestCase
         $kit = $this->get('/panel/kit/', ['Cookie' => $this->logIn()]);
 
         self::assertSame(200, $kit['status'], $kit['body']);
+        preg_match_all('/ id="([^"]+)"/', $kit['body'], $ids);
+        self::assertSame([], array_keys(array_filter(array_count_values($ids[1]), static fn (int $times): bool => $times > 1)), 'Each Section shows the same sample, but no ID twice.');
         self::assertSame('noindex', $kit['headers']['x-robots-tag'] ?? null);
         self::assertSame('private, no-store', $kit['headers']['cache-control'] ?? null);
         self::assertStringContainsString('<meta name="robots" content="noindex">', $kit['body']);

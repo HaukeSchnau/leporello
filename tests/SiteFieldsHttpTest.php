@@ -130,6 +130,30 @@ final class SiteFieldsHttpTest extends TestCase
         self::assertSame(['slogan' => 'Brot & Meer', 'telefon' => null], self::decode($this->read(self::SITE_FILE))['fields']);
     }
 
+    public function testTheLibraryNamesThemWhereTheyShowAFile(): void
+    {
+        $photo = 'md_01JFQB00000000000000000000';
+        $this->publishFromThePanel(['siegel' => $photo]);
+
+        $file = self::decode($this->api('GET', "media/$photo")['body']);
+
+        self::assertIsArray($file['uses']);
+        self::assertContains(['page' => self::SITE, 'path' => 'site', 'title' => 'Auf allen Seiten'], $file['uses']);
+    }
+
+    public function testThePageForPathsWithoutOneShowsThemToo(): void
+    {
+        mkdir("$this->site/content/404");
+        file_put_contents("$this->site/content/404/page.json", json_encode(['format' => 2, 'id' => 'pg_01JFQ9N0PAGE00000000000000', 'template' => 'seite', 'status' => 'unlisted', 'fields' => ['title' => 'Nichts gefunden']], JSON_THROW_ON_ERROR));
+        $this->publishFromThePanel(['telefon' => '04651 000000']);
+
+        $missing = $this->get('/gibt-es-nicht/');
+
+        self::assertSame(404, $missing['status']);
+        self::assertStringContainsString('<title>Nichts gefunden</title>', $missing['body']);
+        self::assertStringContainsString('Tel: 04651 000000.', $missing['body']);
+    }
+
     public function testThePanelOrdersPagesWithoutThem(): void
     {
         $this->publishFromThePanel(['slogan' => 'Brot & Meer']);
