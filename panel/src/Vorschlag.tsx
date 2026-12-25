@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema"
 import { type ReactNode, type SyntheticEvent, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { Conflicts } from "./Conflicts.tsx"
-import type { Dump } from "./Dump.ts"
+import { Dump } from "./Dump.ts"
 import { Latest } from "./Latest.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
@@ -335,7 +335,7 @@ function Aenderung(props: { readonly change: Api.ProposalChange; readonly propos
 /** The Field a change's path names, through Sections and list items. */
 const fieldOf = (change: Api.ProposalChange, proposal: Api.Proposal, dump: Dump.Shape): Dump.Field | undefined => {
   const template = proposal.pages.find((page) => page.id === change.page)?.template
-  let fields = template == null ? undefined : dump.templates[template]?.fields
+  let fields = template == null ? undefined : Dump.fieldsOf(dump, template)
   const segments = change.field.split("/")
   for (let i = 0; ; i += 2) {
     const field: Dump.Field | undefined = fields?.find((candidate) => candidate.name === segments[i])

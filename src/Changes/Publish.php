@@ -588,8 +588,12 @@ final readonly class Publish
     {
         $problems = [];
         foreach ($changes as $change) {
+            if ($change->page === Page::SITE && str_starts_with($change->field, '$')) {
+                $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => 'does not apply to the Site Fields, which have no address and no place and stay on the Site', 'code' => 'notAField'];
+                continue;
+            }
             if ($change->field === '$path') {
-                $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->translationLanguages()) : null;
+                $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->reservedSlugs()) : null;
                 if ($unreachable !== null) {
                     $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable, 'code' => 'reservedPath'];
                 }
@@ -619,6 +623,7 @@ final readonly class Publish
             }
             $template = $this->schema->template($page->template);
             $found = match (true) {
+                $template !== null && $template === $this->schema->siteFields() && $page->id !== Page::SITE => [['field' => $change->field, 'message' => 'uses the Template of the Site Fields, which a Site has once', 'code' => 'unknownTemplate']],
                 $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare", 'code' => 'unknownTemplate']],
                 $change->field === '$page' => array_map(static fn (array $problem) => [...$problem, 'code' => 'invalidValue'], [
                     ...$template->pageProblems((object) $page->fields(), $schema),

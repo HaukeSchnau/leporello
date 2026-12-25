@@ -625,7 +625,7 @@ export const make = (options: {
     if (Result.isFailure(result)) return failedToLoad(page, result.failure)
     const { path, page: content, changeSet, translations, revert } = result.success
     const created = result.success.created === true
-    const fields = options.dump.templates[content.template]?.fields ?? []
+    const fields = Dump.fieldsOf(options.dump, content.template) ?? []
     const languages = options.dump.languages.filter((lang) => lang !== options.dump.sourceLanguage)
     const slugs = Object.fromEntries(languages.map((lang) => [Draft.key("$slug", lang), content.translations?.[lang]?.$slug ?? null]))
     // A new Page is not live: its place and its Fields all change from nothing, and it cannot be deleted, only discarded.
@@ -1173,6 +1173,14 @@ export const make = (options: {
     registry.set(focusAtom, path)
   }
 
+  /** Opens the Site Fields at the one a Page shows, in the language the person works in. */
+  const openSiteField = (path: string) => {
+    const lang = registry.get(languageAtom)
+    window.location.hash = `#/seiten/${Api.SITE}`
+    registry.set(fieldAtom, path)
+    registry.set(focusAtom, lang === null ? path : Draft.key(path, lang))
+  }
+
   const undo = () => {
     registry.update(openAtom, (open) => updateDraft(open, Draft.undo))
     schedule()
@@ -1359,6 +1367,7 @@ export const make = (options: {
     selectField,
     confirmTranslation,
     goTo,
+    openSiteField,
     undo,
     redo,
     onHistoryKey,

@@ -135,7 +135,11 @@ const Discarded = Schema.Struct({
 })
 export interface Discarded extends Schema.Schema.Type<typeof Discarded> {}
 
-const Pages = Schema.Struct({ pages: Schema.Array(PageSummary), discarded: Schema.Array(Discarded) })
+/** The one Page without an address, which holds the Site Fields. It opens, saves and publishes like any other. */
+export const SITE = "pg_0000000000000000000000S1TE"
+
+/** `site` is the Page of the Site Fields, or null for a Site without any. */
+const Pages = Schema.Struct({ pages: Schema.Array(PageSummary), site: Schema.NullOr(PageSummary), discarded: Schema.Array(Discarded) })
 export interface Pages extends Schema.Schema.Type<typeof Pages> {}
 
 const Page = Schema.Struct({

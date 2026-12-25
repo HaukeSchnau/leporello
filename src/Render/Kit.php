@@ -90,7 +90,8 @@ final readonly class Kit
 
         $lang = $schema->sourceLanguage();
         $page = Page::fromDecoded((object) ['format' => 1, 'id' => self::PAGE, 'template' => '', 'status' => 'draft', 'fields' => new \stdClass()], 'the Kit preview');
-        $links = new Links(UrlTree::of($this->site), $lang, Library::of($this->site), new Replacements($this->site));
+        $live = UrlTree::of($this->site);
+        $links = new Links($live, $lang, Library::of($this->site), new Replacements($this->site));
         $headings = new HeadingIds();
         $templates = array_map(strval(...), array_keys(is_array($dump['templates'] ?? null) ? $dump['templates'] : []));
         TemplateClasses::load($this->site->code);
@@ -102,7 +103,7 @@ final readonly class Kit
             $sample = Sample::of($this->site->code, $type);
             $sample = $sample instanceof Sample ? $sample : null;
             $dates = (new Renderer($this->site))->dates($sample?->now);
-            $values = fn (Page $page, Listing $pages): Values => new Values($links, $dump, $schema, $this->site->code, $page, null, $dates, $pages, $headings);
+            $values = fn (Page $page, Listing $pages): Values => new Values($links, $dump, $schema, $this->site->code, $page, null, $dates, $pages, $headings, site: $live->site);
             // The sample's Pages sit below the one the Section stands on. They have no URL, so a link to one stays on the preview.
             $tree = ['kit' => [$page, []]];
             foreach ($sample->pages ?? [] as $i => $below) {

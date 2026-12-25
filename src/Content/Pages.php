@@ -5,13 +5,18 @@ declare(strict_types=1);
 namespace Leporello\Content;
 
 use Leporello\AtomicFiles;
+use Leporello\Changes\ChangeSet;
 use Leporello\Changes\FieldChange;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Schema\Template;
 
 /**
  * The Pages under `content/`, which sit where the URL tree puts them. A Page's path is its folder relative to
  * `content/`, such as `termine/brotbackkurs`; its child Pages are the folders inside it.
+ *
+ * The Page of the Site Fields (Page::SITE) is there without a file too, with every value empty, and its first
+ * write creates it. Only while another Page sits at its place is it not there.
  */
 final class Pages
 {
@@ -72,20 +77,33 @@ final class Pages
 
     public function pathOf(string $id): ?string
     {
-        return $this->paths()[$id] ?? null;
+        return $this->paths()[$id] ?? ($id === Page::SITE && !$this->occupied(Template::SITE) ? Template::SITE : null);
     }
 
-    /** @return array<string, string> page ID => path */
+    /** The ID of the Page someone names by its ID or its path, or null when there is none. */
+    public function idOf(string $ref): ?string
+    {
+        $ref = trim($ref, '/');
+        $id = match (true) {
+            Ids::isPage($ref) => $ref,
+            $ref === Template::SITE && $this->pathOf(Page::SITE) !== null => Page::SITE,
+            default => array_search($ref, $this->paths(), true),
+        };
+
+        return is_string($id) && $this->pathOf($id) !== null ? $id : null;
+    }
+
+    /** @return array<string, string> page ID => path of every page.json, that of the Site Fields included */
     public function paths(): array
     {
         return $this->paths ??= $this->scan();
     }
 
-    /** @return array<int|string, Page> every Page by path, in order */
+    /** @return array<int|string, Page> every Page by path, in order, without that of the Site Fields */
     public function all(): array
     {
         $pages = [];
-        foreach ($this->paths() as $id => $path) {
+        foreach (array_diff_key($this->paths(), [Page::SITE => true]) as $id => $path) {
             $pages[$path] = $this->get($id);
         }
 
@@ -101,6 +119,11 @@ final class Pages
     public function write(Page $page): void
     {
         $path = $this->pathOf($page->id) ?? throw new ContentError("No Page has the ID $page->id.");
+        if (!isset($this->paths()[$page->id])) {
+            $this->create($path, $page);
+
+            return;
+        }
         $this->files->replace("$this->root/$path/page.json", $page->toJson());
     }
 
@@ -192,6 +215,9 @@ final class Pages
 
     private function read(string $path): string
     {
+        if ($path === Template::SITE && !$this->occupied($path)) {
+            return Page::emptySite(ChangeSet::siteFormat("$this->root/.changes"))->toJson();
+        }
         $json = file_get_contents("$this->root/$path/page.json");
 
         return $json === false ? throw new ContentError("Could not read $path/page.json.") : $json;

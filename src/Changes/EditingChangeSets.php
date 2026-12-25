@@ -450,6 +450,9 @@ final readonly class EditingChangeSets
     {
         $pages = $this->pages();
         foreach ($set->changes as $change) {
+            if ($change->page === Page::SITE) {
+                return $this->schema->siteFields()?->label;
+            }
             $record = match (true) {
                 Ids::isMedia($change->page) => $this->publish->media()->library([])->get($change->page),
                 $change->field === '$page' && $change->before === null && $change->after !== null => Page::fromDecoded($change->after, "$change->page \$page"),
@@ -765,7 +768,7 @@ final readonly class EditingChangeSets
         $problems = [];
         foreach ($changes as $change) {
             if ($change->field === '$path' && is_string($change->after)) {
-                $unreachable = Pages::isPath($change->after) ? UrlTree::unreachable($change->after, $this->schema->translationLanguages()) : 'is not lower-case URL segments joined by /';
+                $unreachable = Pages::isPath($change->after) ? UrlTree::unreachable($change->after, $this->schema->reservedSlugs()) : 'is not lower-case URL segments joined by /';
                 if ($unreachable !== null) {
                     $code = match (true) {
                         !Pages::isPath($change->after) => 'slug',

@@ -1,0 +1,37 @@
+{
+    "seq": 12,
+    "id": "cs_01MANC4D5BG4B9S6HE0DWVC8ME",
+    "format": 2,
+    "author": "system:cli",
+    "appliedAt": "2026-12-25T01:13:04Z",
+    "changes": [
+        {
+            "page": "pg_0000000000000000000000S1TE",
+            "field": "name",
+            "before": null,
+            "after": "Backstube Möwe"
+        },
+        {
+            "page": "pg_0000000000000000000000S1TE",
+            "field": "telefon",
+            "before": null,
+            "after": "+49 4651 000000"
+        },
+        {
+            "page": "pg_0000000000000000000000S1TE",
+            "field": "adresse",
+            "before": null,
+            "after": "Hafenstraße 12\n25980 Sylt"
+        },
+        {
+            "page": "pg_0000000000000000000000S1TE",
+            "field": "adresse",
+            "lang": "en",
+            "before": null,
+            "after": {
+                "value": "Hafenstraße 12\n25980 Sylt\nGermany",
+                "source": "e660ce21fa1bc412"
+            }
+        }
+    ]
+}

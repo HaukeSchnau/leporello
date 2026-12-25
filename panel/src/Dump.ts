@@ -195,8 +195,13 @@ export const Shape = Schema.Struct({
   sectionTypes: Schema.Record(Schema.String, SectionType),
   tones: Schema.Record(Schema.String, Tone),
   templates: Schema.Record(Schema.String, Template),
+  /** The Site Fields, which belong to no Page, when the Site declares any. */
+  site: Schema.optionalKey(Template),
 })
 export interface Shape extends Schema.Schema.Type<typeof Shape> {}
+
+/** The Fields of a Page by the Template it names, which is `site` for the one that holds the Site Fields. */
+export const fieldsOf = (dump: Shape, template: string): ReadonlyArray<Field> | undefined => (dump.templates[template] ?? (template === "site" ? dump.site : undefined))?.fields
 
 export const isEditable = (field: Field): field is EditableField => field.type !== "other"
 
@@ -229,7 +234,13 @@ export const resolve = (dump: Shape, editors: Editors): Shape => {
   }
   const fields = <A extends { readonly fields: ReadonlyArray<Field> }>(entries: Readonly<Record<string, A>>) =>
     Object.fromEntries(Object.entries(entries).map(([name, entry]) => [name, { ...entry, fields: entry.fields.map(field) }]))
-  return { ...dump, templates: fields(dump.templates), sectionTypes: fields(dump.sectionTypes), embeds: fields(dump.embeds) }
+  return {
+    ...dump,
+    templates: fields(dump.templates),
+    sectionTypes: fields(dump.sectionTypes),
+    embeds: fields(dump.embeds),
+    ...(dump.site === undefined ? {} : { site: { ...dump.site, fields: dump.site.fields.map(field) } }),
+  }
 }
 
 /** The Embeds a rich text Field may hold, with their names, in the Field's order. */

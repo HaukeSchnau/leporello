@@ -25,11 +25,15 @@ A kind of **Page** declared in the **Schema**, with its own **Fields**.
 _Avoid_: page type, blueprint
 
 **Field**:
-A named, typed value on a **Page** or a **Section**.
+A named, typed value on a **Page**, a **Section** or the **Site**.
 _Avoid_: property, attribute
 
+**Site Fields**:
+The **Fields** that belong to the **Site** and to no **Page**, such as its phone number. The panel calls them "Auf allen Seiten".
+_Avoid_: globals, settings, options
+
 **Content**:
-The **Pages** of a **Site** and the values of their **Fields**.
+The **Pages** of a **Site** with the values of their **Fields**, and its **Site Fields**.
 _Avoid_: data, entries
 
 **Section**:

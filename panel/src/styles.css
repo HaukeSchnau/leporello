@@ -251,6 +251,19 @@ a {
   box-shadow: inset 2px 0 0 var(--c-ink);
 }
 
+/* The Site Fields stand apart from the Pages, which they are none of. */
+.rail .ri-site {
+  margin-bottom: 8px;
+}
+
+.ri-what {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: calc(12px + var(--up));
+  color: var(--c-mute);
+}
+
 /* The handle that moves a Page among its siblings waits at the row's end until the row is pointed at. */
 .ri-row {
   position: relative;

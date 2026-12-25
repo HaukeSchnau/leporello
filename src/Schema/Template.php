@@ -12,12 +12,15 @@ namespace Leporello\Schema;
  */
 final class Template
 {
+    /** The name of the Template that holds the Site Fields (Site::site()), and the folder in `content/` its one Page has. */
+    public const string SITE = 'site';
+
     private Fields $fields;
     private bool $searched = true;
 
     private function __construct(
         public readonly string $name,
-        private readonly string $label,
+        public readonly string $label,
     ) {
         $this->fields = Fields::of();
     }
@@ -40,6 +43,12 @@ final class Template
         $this->searched = $searched;
 
         return $this;
+    }
+
+    /** @return list<Field> in declared order */
+    public function allFields(): array
+    {
+        return $this->fields->all();
     }
 
     public function field(string $name): ?Field

@@ -14,6 +14,8 @@
 
 export const FIELD = "data-leporello-field"
 const SECTION = "data-section"
+/** What the path of a Site Field starts with on a Page, which the Page's own Fields never do. */
+export const SITE = "$site/"
 /** On the element being edited. */
 export const EDITING = "data-leporello-editing"
 /** On the selected Section, and on what shows the selected Field. The panel sets them, so no render has them. */
@@ -30,7 +32,7 @@ const MARKS = `
 [${SECTION}]:hover { outline: 1px dashed #5f6267; outline-offset: -1px; }
 [${SECTION}][${SELECTED}] { outline: 2px solid #18191b; outline-offset: -2px; }
 [${FIELD}] { cursor: text; }
-img[${FIELD}] { cursor: pointer; }
+img[${FIELD}], [${FIELD}^="${SITE}"] { cursor: pointer; }
 [${FIELD}]:hover { outline: 1px dashed #5f6267; outline-offset: 3px; }
 [${FIELD}][${CURRENT}] { outline: 1px solid #18191b; outline-offset: 3px; }
 [${EDITING}], [${EDITING}]:hover { outline: 2px solid #18191b !important; outline-offset: 3px; cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }

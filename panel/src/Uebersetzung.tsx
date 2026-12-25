@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { useContext, useEffect, useMemo, useRef } from "react"
-import type { Api } from "./Api.ts"
+import { type RefObject, useContext, useEffect, useMemo, useRef } from "react"
+import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
@@ -105,7 +105,7 @@ export function LanguageSwitch({ editing }: { readonly editing: Editor.Editing }
 }
 
 function PreviewNote({ editing, lang }: { readonly editing: Editor.Editing; readonly lang: string }) {
-  const exists = Object.entries(editing.draft.values).some(([key, value]) => key.startsWith(`${lang}:`) && value !== null)
+  const exists = editing.page === Api.SITE || Object.entries(editing.draft.values).some(([key, value]) => key.startsWith(`${lang}:`) && value !== null)
   const incomplete = Object.values(editing.translations[lang] ?? {}).includes("missing")
   const language = Language.name(lang)
   return exists ? (
@@ -164,7 +164,7 @@ function ToTranslate(props: { readonly editing: Editor.Editing; readonly control
     <section className="ue-list" aria-label="Zu übersetzen">
       <h2 className="card-t">Zu übersetzen</h2>
       {open.length === 0 ? (
-        <p className="hint">Alles auf dieser Seite ist übersetzt und aktuell.</p>
+        <p className="hint">Hier ist alles übersetzt und aktuell.</p>
       ) : (
         [...groups].map(([heading, entries]) => (
           <div key={heading}>
@@ -198,8 +198,8 @@ export function TranslationCard(props: { readonly editing: Editor.Editing; reado
         <h1 className="card-t">{place?.label ?? props.title ?? editing.path}</h1>
         <span className="card-sub">{Language.name(lang)}. Alles andere gilt in jeder Sprache.</span>
       </header>
-      {/* The start page is `/en/`, so it has no address of its own. */}
-      {section === undefined && (editing.path !== "home" || editing.created) && <ForeignSlug lang={lang} controller={controller} />}
+      {/* The start page is `/en/`, so it has no address of its own, and the Site Fields have none at all. */}
+      {section === undefined && editing.page !== Api.SITE && (editing.path !== "home" || editing.created) && <ForeignSlug lang={lang} controller={controller} />}
       {fields.map((field) => (
         <TranslatedField key={field.name} field={field} path={selected === null ? field.name : `${selected}/${field.name}`} lang={lang} controller={controller} />
       ))}
@@ -265,7 +265,8 @@ function TranslatedValue({ field, path, lang, controller }: TranslatedProps<Dump
   const state = useAtomValue(Editor.translationStateAtom(at))
   const german = useAtomValue(Editor.valueAtom(path))
   const value = useAtomValue(Editor.valueAtom(at))
-  const box = useFocus(at)
+  const box = useRef<HTMLDivElement>(null)
+  useFocus(at, box)
   if (german === null && value === null)
     return (
       <div className="fld">
@@ -310,10 +311,9 @@ export function TranslationInput({ field, path, lang, controller }: TranslatedPr
 }
 
 /** Puts the cursor in the Field once, when it is the one the person asked for. */
-const useFocus = (path: string) => {
+export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | null>) => {
   const registry = useContext(RegistryContext)
-  const wanted = useAtomValue(Editor.focusAtom) === path
-  const box = useRef<HTMLDivElement>(null)
+  const wanted = useAtomValue(Editor.focusAtom) === path && path !== null
   useEffect(() => {
     if (!wanted) return
     // On a narrow screen the card shows only once it is placed under its Section.
@@ -323,6 +323,5 @@ const useFocus = (path: string) => {
       box.current?.querySelector<HTMLElement>("input, textarea, [contenteditable=true]")?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(frame)
-  }, [wanted, registry])
-  return box
+  }, [wanted, registry, box])
 }

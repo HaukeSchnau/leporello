@@ -1,0 +1,19 @@
+{
+    "format": 2,
+    "id": "pg_0000000000000000000000S1TE",
+    "template": "site",
+    "status": "unlisted",
+    "fields": {
+        "name": "Backstube Möwe",
+        "telefon": "+49 4651 000000",
+        "adresse": "Hafenstraße 12\n25980 Sylt"
+    },
+    "translations": {
+        "en": {
+            "adresse": {
+                "value": "Hafenstraße 12\n25980 Sylt\nGermany",
+                "source": "e660ce21fa1bc412"
+            }
+        }
+    }
+}

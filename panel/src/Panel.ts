@@ -24,6 +24,7 @@ export type Auth =
       readonly session: Api.Session
       readonly dump: Dump.Shape
       readonly pages: ReadonlyArray<Api.PageSummary>
+      readonly site: Api.PageSummary | null
       /** The editor's drafts the server discarded lately, which the panel tells them about. */
       readonly discarded: ReadonlyArray<Api.Discarded>
     }
@@ -63,7 +64,7 @@ const enter = (session: Api.Session): Effect.Effect<Auth, Api.Unauthorized | Api
       // A list asked for in an earlier session names that person's drafts.
       askPages()
       return Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(
-        Effect.map(([dump, { pages, discarded }]) => ({ kind: "in", session, dump, pages, discarded }) as const),
+        Effect.map(([dump, { pages, site, discarded }]) => ({ kind: "in", session, dump, pages, site, discarded }) as const),
       )
   }
 }

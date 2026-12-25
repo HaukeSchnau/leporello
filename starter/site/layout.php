@@ -1,4 +1,4 @@
-<?php /** @var \Leporello\Render\PageView $page */ /** @var string $body */ /** @var string $stylesheet */ /** @var string $search */ /** @var list<\Leporello\Render\MenuItem> $menu */ /** @var \Leporello\Render\Dates $dates */ ?>
+<?php /** @var \Leporello\Render\PageView $page */ /** @var \Site\SiteFields $site */ /** @var string $body */ /** @var string $stylesheet */ /** @var string $search */ /** @var list<\Leporello\Render\MenuItem> $menu */ /** @var \Leporello\Render\Dates $dates */ ?>
 <!doctype html>
 <html lang="<?= $page->lang() ?>">
 <head>
@@ -12,7 +12,7 @@
 <body data-tone="hell">
 <header class="kopf">
 <div class="kopf-inner">
-<a class="kopf-name" href="<?= $page->lang() === 'de' ? '/' : "/{$page->lang()}/" ?>">Backstube Möwe</a>
+<a class="kopf-name" href="<?= $page->lang() === 'de' ? '/' : "/{$page->lang()}/" ?>"><?= $site->name ?></a>
 <nav><?php foreach ($menu as $item): ?><a href="<?= $item->url ?>"><?= $item->title ?></a><?php endforeach ?></nav>
 <?php [$suchen, $keine, $einer, $treffer, $weitere] = $page->lang() === 'de'
     ? ['Suchen', 'Keine Treffer für „{query}“', '1 Treffer', '{total} Treffer', 'Weitere Treffer']
@@ -29,8 +29,9 @@
 </main>
 <footer class="fuss" data-tone="dunkel">
 <div class="fuss-inner">
-<address>© <?= $dates->year() ?> Backstube Möwe · Hafenstraße 12 · 25980 Sylt</address>
-<p><a href="tel:+494651000000">04651 000000</a></p>
+<p>© <?= $dates->year() ?> <?= $site->name ?></p>
+<?php if (!$site->adresse->isEmpty()): ?><address><?= $site->adresse ?></address><?php endif ?>
+<?php if (!$site->telefon->isEmpty()): ?><p><a href="tel:<?= $site->telefon ?>"><?= $site->telefon ?></a></p><?php endif ?>
 </div>
 </footer>
 </body>

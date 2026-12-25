@@ -17,7 +17,7 @@ import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { Sections } from "./Sections.ts"
-import { TranslationCard } from "./Uebersetzung.tsx"
+import { TranslationCard, useFocus } from "./Uebersetzung.tsx"
 import { VariantAndTone } from "./VariantAndTone.tsx"
 import { Address } from "./Website.tsx"
 
@@ -41,7 +41,9 @@ export function Formular(props: {
     <section className="card formular" aria-label="Formular">
       <header className="card-h">
         <h1 className="card-t">{props.title ?? editing.path}</h1>
-        {editing.created ? <span className="card-sub">Neue Seite, noch nicht online</span> : <Address page={props.pages.find((page) => page.id === editing.page)} path={editing.path} />}
+        {editing.page === Api.SITE ? (
+          <span className="card-sub">Gilt für die ganze Website. Die Vorschau zeigt die Startseite.</span>
+        ) : editing.created ? <span className="card-sub">Neue Seite, noch nicht online</span> : <Address page={props.pages.find((page) => page.id === editing.page)} path={editing.path} />}
       </header>
       {pageChange === "delete" ? (
         <Deleting editing={editing} controller={controller} />
@@ -110,6 +112,8 @@ export function FieldEditor(props: EditorProps<Dump.Field>) {
     // Only the card scrolls, so the page beside it stays where the person clicked.
     if (top < 0 || bottom > 0) card.scrollTop += top - 24
   }, [selected])
+  // A Translation's own box takes its cursor, with the German below it in view.
+  useFocus(FieldPath.translation(path) === undefined ? path : null, ref)
   if (props.field.type === "sections") return null
   return (
     <div

@@ -280,7 +280,7 @@ return Site::make()
 	);
 ```
 
-The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes`, `embeds`, `fieldTypes` and `templates`. A custom Field type appears under `fieldTypes` as `{label, shape}`, where `shape` is a JSON Schema subset (`type`, `title`, `description`; strings with `minLength`, `maxLength`, `pattern`, `enum`; numbers with `minimum`, `maximum`; objects with `properties`, `required`, `additionalProperties`; lists with `items`, `minItems`, `maxItems`). Its PHP validation runs only on values that fit the shape. Each Field entry carries `name`, `type`, `label` and its rules.
+The dump's top level, from the same prototype: `format`, `sourceLanguage`, `languages`, `tones`, `sectionTypes`, `embeds`, `fieldTypes` and `templates`, and `site` when the Site declares Site Fields. A custom Field type appears under `fieldTypes` as `{label, shape}`, where `shape` is a JSON Schema subset (`type`, `title`, `description`; strings with `minLength`, `maxLength`, `pattern`, `enum`; numbers with `minimum`, `maximum`; objects with `properties`, `required`, `additionalProperties`; lists with `items`, `minItems`, `maxItems`). Its PHP validation runs only on values that fit the shape. Each Field entry carries `name`, `type`, `label` and its rules.
 
 Sections, list items and Embeds share one shape in Content: an ID plus `fields`. A Section is `{id, type, variant, tone, hidden?, fields}`. A list item is `{id, fields}`. An Embed is a rich-text node `{"type": "embed", "attrs": {"id", "type", "fields"}}`. An empty sections Field or list is `null`.
 
@@ -319,6 +319,22 @@ Sections, list items and Embeds share one shape in Content: an ID plus `fields`.
 	}
 }
 ```
+
+### Site Fields
+
+Some texts belong to the Site and to no Page: its phone number, address, footer links, slogan, social profiles, a banner. Each Site declares them once, with `Site::make()->site(Text::make(…), Tel::make(…), …)`.
+
+- **A Page without an address holds them.** Inside, they are a Template named `site` with one Page at `content/site/page.json`. So Change sets, Translations, scheduling, "Rückgängig", conflicts, drift, `adopt`, `redact`, backups and the Change log treat them as any Page's Fields, and Content needs no format step.
+- **Its ID is `pg_0000000000000000000000S1TE`** on every Site, its `status` is `unlisted`, and nothing reads that status. Because the ID is known before the file is there, a first edit is an ordinary Field change from `null`: two people can fill in different Fields of a Site that has no file yet, and both go live. The first Publish writes the file.
+- **Without the file every value is empty** and nothing fails, not even a required Field, since a Schema gains `site()` on Sites that exist. Once the file is there, `check` names an empty required Field.
+- **It has no URL:** it is in no menu, `$pages->of()`, `children()`, sitemap, search index, Export, link picker or parent picker, and `/site/` is a 404. Publish refuses to move, order, delete or create it (`$path`, `$sort`, `$page` and `$slug` on it, and `$page` with its Template for another Page).
+- **Every Field type but sections.** A stack of Sections is a Page's body, so `check` refuses one here.
+- **`site` is a reserved slug** on a Site that declares Site Fields, and only there. A Page that sat at `content/site/` before keeps its URL and stays online; the Site Fields stay empty and out of the panel until it moves, and `check` says so. A Template named `site` beside `site()` is a Schema problem.
+- **Templates read them as `$site`,** typed `\Site\SiteFields`, in the layout, Templates, Section templates and Embed templates, in the language being rendered. The Kit preview shows the live ones. A Site without `site()` has no `$site`.
+- **Every change to them clears the HTML cache,** because any Page may show them.
+- **In the dump** they are `site: {label, fields}` beside `templates`, so no list of Templates offers them.
+- **In the panel** they are "Auf allen Seiten", the first entry of the rail, above the Pages. A line under it names the first four Fields ("Name, Telefon, Adresse"), so whoever looks for the phone number reads the word. The preview is the home Page with the draft applied. The form has no address, parent or delete. In any Page's preview, a text of the Site is tagged `data-leporello-field="$site/<path>"`, and a click on it opens its Field here.
+- **For an Assistant,** `get_site` lists them as `siteFields`, and `get_page` and `propose_change` take them as the page `site` or by ID.
 
 ### Change sets and the Change log
 
@@ -522,7 +538,7 @@ From fu-1a6b7373:
 - **Missing Translation:** `/en/…` redirects to the German page with a 302, not a 301, because the Translation may come later and browsers keep a 301 for good. `/en/` plus the German path of a translated Page goes to its English URL.
 - **Menu:** `$menu` lists listed top-level Pages, in the order of Content and page.json, labelled by their `title` Field. The English menu lists only Pages that exist in English.
 - **Links in English text** lead to the target's English URL, or to its German one when the target has no English.
-- **Reserved paths:** no Page sits at a top-level `content`, `storage`, `media`, `cache`, `pointers`, `releases`, `panel` or a language code, nor under `home/`. Publish refuses a move there, `check` reports a Page there, and no URL serves one. The home Page has only `/`, so `/home/` is a 404.
+- **Reserved paths:** no Page sits at a top-level `content`, `storage`, `media`, `cache`, `pointers`, `releases`, `panel` or a language code, nor under `home/`. Publish refuses a move there, `check` reports a Page there, and no URL serves one. A Site with Site Fields keeps `site` too, but a Page that sat there before stays online (see Site Fields). The home Page has only `/`, so `/home/` is a 404.
 - **Slug changes and moves:** the old URL gets a 301 automatically, straight to the newest URL, built by walking the Change log back from the current `content/`. The table is derived and kept in `cache/.redirects` with the seq it was built at. Children of a moved Page redirect too, in every language. A live Page at an old URL wins.
   - A deleted Page's old URLs answer 410 Gone, so search engines drop them. A URL that never existed is a 404.
   - After an English Translation is removed, the old English URL answers 302 to the German page, by the missing-Translation rule.
@@ -581,7 +597,7 @@ From fu-bfcbad29 (direction C, Schema tokens):
 
 ### Starter Site
 
-- **Backstube Möwe,** with the layout above and 10 Section types: hero, oeffnungszeiten, aktuelles, karte, kontakt, zitat, bildreihe, text, bild and faq. Templates include home and termin.
+- **Backstube Möwe,** with the layout above and 10 Section types: hero, oeffnungszeiten, aktuelles, karte, kontakt, zitat, bildreihe, text, bild and faq. Templates include home and termin. Its name, phone number and address are Site Fields.
 - **A Kit preview page** renders every Section type in every Variant and Tone, for review and for agents' screenshots at 390 and 1440 px.
 - **The hero has a required alt text Field.**
 - **The crust colour is `#b46029`,** because `#b5602a` fails AA at 4.4955:1.
@@ -634,7 +650,7 @@ From fu-9b978ae6:
 - **Validates every write against the Schema dump** on the server.
 - **Takes no path from the client.** Resources are identified by IDs and slugs that match one strict pattern. Paths are built from server-held IDs, then the real path is checked to sit under the data root.
 - **Sends CORS only for the panel's own origin:** the Site's allowed hosts over `https://`, with no port.
-- **Routes** under `/panel/api/`: `GET schema`, `GET pages` (`{id, path, template, status, title, sections, urls}` each, `urls` by language and empty while visitors can't see the Page), `GET pages/<id>` (`{path, page, changeSet}`), `PUT pages/<id>/change-set` with `{changeSet, rev, changes: [{field, lang?, before, after}]}`, `POST pages/<id>/change-set/publish` with `{changeSet, rev}`, and `POST pages/order`. Request bodies are limited to 2 MiB, because a long article's autosave runs to hundreds of KiB and holds the article before and after.
+- **Routes** under `/panel/api/`: `GET schema`, `GET pages` (`{id, path, template, status, title, sections, urls}` each, `urls` by language and empty while visitors can't see the Page; the Page of the Site Fields comes apart, as `site`, with the home Page's `urls`), `GET pages/<id>` (`{path, page, changeSet}`), `PUT pages/<id>/change-set` with `{changeSet, rev, changes: [{field, lang?, before, after}]}`, `POST pages/<id>/change-set/publish` with `{changeSet, rev}`, and `POST pages/order`. Request bodies are limited to 2 MiB, because a long article's autosave runs to hundreds of KiB and holds the article before and after.
 - **The order of Pages** has no draft: `POST pages/order {under, pages}` puts it online at once, for editors and admins. `under` is the folder, `null` for the top, and `pages` every live Page in it but the home Page, in the new order. The server numbers them from 1 and publishes one Change set with the `$sort` changes that takes (`{result: "live", id, seq}`), or none (`{result: "unchanged"}`). When the folder holds other Pages by then, nothing changes: 409 `otherPages` with `pages`, those there now. "Rückgängig" is `POST pages/<id>/revert {id}` through any Page. When a Page of it got another place since, the newer order stays: 409 `orderMoved`, and no conflict is left to resolve. `GET pages` lists the Pages in order, the ones the editor creates where they will go live.
 - **Page operations** go through the editor's editing set: `POST pages {template, path, fields}` creates a Page (201 with the server-minted ID; on disk a `$page` and a `$path` change from `null`, later edits fold into `$page.after`). Autosave also takes `$path` (move or rename), `{field: "$slug", lang: "en", after}` (the server fills a missing source, since a slug never goes stale) and `$page`/`$path` set to `null` (delete; no Field edits alongside). A Page with child Pages can't be deleted. Refusals carry a `code` and a German `message` at their place: `reservedPath`, `urlClash`, `underHome`, `slug`, `template`, `taken`, `insideItself`, `noParent`, `hasChildren`, `displaced`. New Pages start `listed`.
 - **Editing Change set:** each editor has one autosaved `editing` Change set per Page on the server, with a `rev` counter. An autosave with an old `rev` is refused with 409 and the current set, and that tab reloads.
@@ -755,7 +771,7 @@ From fu-22d1e983 and the MCP design doc.
 
 | Tool | Annotations | Returns |
 |---|---|---|
-| `get_site` | read-only | Every Page, in the order the menu has them, with ID, path, URL, Template, title and Translation counts per language (current, stale, missing); Templates and Section types with Fields, Variants and Tones; images; the caller's open Proposals. Paged for large Sites. |
+| `get_site` | read-only | Every Page, in the order the menu has them, with ID, path, URL, Template, title and Translation counts per language (current, stale, missing); the Site Fields; Templates and Section types with Fields, Variants and Tones; images; the caller's open Proposals. Paged for large Sites. |
 | `get_page` | read-only | The Page's `version`, and every Field of it with its path, label, rules, value (rich text as Markdown), and each Translation with its state; IDs of pending Proposals that touch the Page. |
 | `search_content` | read-only | Hits across Pages and languages with Page, Field path, language and snippet, from the Site's search index. |
 | `get_schema` | read-only | JSON Schema for one Template or Section type, plus its Variants and Tones. |

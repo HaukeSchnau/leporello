@@ -230,6 +230,7 @@ img {
 
 .fuss address {
 	font-style: normal;
+	white-space: pre-line;
 }
 
 /* A Page's own head above its Sections, as on a termin Page */

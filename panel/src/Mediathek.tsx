@@ -1,7 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { useContext, useEffect, useId, useState } from "react"
-import type { Api } from "./Api.ts"
+import { Api } from "./Api.ts"
 import { Editor } from "./Editor.ts"
 import { FieldEditor } from "./Formular.tsx"
 import { Language } from "./Language.ts"
@@ -246,7 +246,7 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
         <ul className="media-uses" aria-label="Verwendet auf">
           {media.uses.map((use) => (
             <li key={use.page}>
-              <a href={`#/seiten/${use.page}`}>{use.title ?? PageTree.url(use.path)}</a> <small className="hint">{PageTree.url(use.path)}</small>
+              <a href={`#/seiten/${use.page}`}>{use.title ?? PageTree.url(use.path)}</a> {use.page !== Api.SITE && <small className="hint">{PageTree.url(use.path)}</small>}
             </li>
           ))}
         </ul>

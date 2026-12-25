@@ -37,6 +37,7 @@ use Leporello\Render\Kit;
 use Leporello\Render\Renderer;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
+use Leporello\Schema\Template;
 use Leporello\SiteFiles;
 use Leporello\Users\Account;
 use Leporello\Users\AccountEntry;
@@ -724,8 +725,9 @@ final readonly class PanelApi
 
     /**
      * The live Pages, and among them the Pages the editor creates, which are not live yet, in order:
-     * Pages::inOrder(). Each carries the editor's draft of it if there is one. The editor's drafts that were
-     * discarded lately come along, so the panel tells them.
+     * Pages::inOrder(). The Page of the Site Fields comes apart from them, as `site`. Each carries the
+     * editor's draft of it if there is one. The editor's drafts that were discarded lately come along, so
+     * the panel tells them.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -746,6 +748,14 @@ final readonly class PanelApi
         $tree = UrlTree::of($this->site);
         // Where visitors find the Page, by language; empty while they can't.
         $urls = static fn (string $path, Page $page): array => ['urls' => (object) ($page->status === 'draft' ? [] : $tree->urls($path))];
+        $siteFields = null;
+        if ($schema->siteFields() !== null && $pages->pathOf(Page::SITE) !== null) {
+            $page = $pages->get(Page::SITE);
+            $draft = $drafts[Page::SITE] ?? null;
+            // Its preview is the home Page, so that is where to see it online.
+            $siteFields = ['title' => $schema->siteFields()->label] + $summary(Page::SITE, Template::SITE, $page)
+                + ['urls' => (object) $tree->urls('home')] + $translations($page, $draft) + $this->draft($sets, $draft);
+        }
         $live = $all = $pages->all();
         $created = [];
         foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
@@ -769,7 +779,7 @@ final readonly class PanelApi
             'discardedAt' => $set->rejectedAt(),
         ], $sets->discarded(self::author($account)));
 
-        return self::json(200, ['pages' => $list, 'discarded' => $discarded]);
+        return self::json(200, ['pages' => $list, 'site' => $siteFields, 'discarded' => $discarded]);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -1026,7 +1036,7 @@ final readonly class PanelApi
         $list = [];
         foreach ($pages->paths() as $id => $path) {
             if (isset($on[$id])) {
-                $title = $pages->get($id)->field('title');
+                $title = $id === Page::SITE ? $this->site->schema()->siteFields()?->label : $pages->get($id)->field('title');
                 $list[] = ['page' => $id, 'path' => $path, 'title' => is_string($title) ? $title : null];
             }
         }

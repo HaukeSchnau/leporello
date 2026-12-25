@@ -33,6 +33,7 @@ use Leporello\TestHooks;
  *     the URL links to it take there
  *   - a Page's place among its siblings orders the menu and lists, those its child Pages are in too
  *   - a Page at the top of the URL tree is in the menu on every Page
+ *   - the Site Fields, whose Page sits at the top too, may show on every Page
  *   - a media file's URL changes with its version, and any Page may show it or its Fields
  * - `cache/.lists` maps each cached path to what it shows of other Pages (Listing::shown()): the Templates
  *   whose Pages it lists, and single Pages such as its parent, its children or a link's target. refresh()

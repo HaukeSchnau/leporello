@@ -16,6 +16,7 @@ use Leporello\Render\SectionError;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
+use Leporello\Schema\Template;
 
 /**
  * The Content part of `leporello check`: every invalid value on every Page and in the Kit's sample
@@ -119,6 +120,22 @@ final readonly class Check
         return $problems;
     }
 
+    /**
+     * Why the Page can't sit at $path in `content/`, or null when it can. A Page that was at the Site Fields'
+     * place before the Schema declared them stays online, and they stay empty until it moves.
+     */
+    private function misplaced(Page $page, string $path): ?string
+    {
+        $declared = $this->schema->siteFields() !== null;
+
+        return match (true) {
+            $page->id === Page::SITE => $path === Template::SITE && $page->template === Template::SITE ? null : 'has the ID of the Site Fields, which sit at content/site/ with the Template site',
+            $declared && $page->template === Template::SITE => 'has the Template of the Site Fields, which only the Page ' . Page::SITE . ' at content/site/ holds',
+            $declared && $path === Template::SITE => 'sits where the Site Fields go, so they stay empty and nobody can edit them; give this Page another address',
+            default => UrlTree::unreachable($path, $this->schema->reservedSlugs()),
+        };
+    }
+
     /** `site/…/x.php:12: `, the first file and line in the Site's own code that the throw passed, or ''. */
     private static function where(\Throwable $e, string $code): string
     {
@@ -152,9 +169,9 @@ final readonly class Check
         }
 
         $problems = [];
-        $unreachable = UrlTree::unreachable(substr(dirname($file), strlen('content/')), $this->schema->translationLanguages());
-        if ($unreachable !== null) {
-            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $unreachable];
+        $misplaced = $this->misplaced($page, substr(dirname($file), strlen('content/')));
+        if ($misplaced !== null) {
+            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $misplaced];
         }
         $found = [];
         foreach ($invalidUtf8 as $at) {

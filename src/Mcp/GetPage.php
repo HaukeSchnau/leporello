@@ -6,7 +6,6 @@ namespace Leporello\Mcp;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeSet;
-use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
@@ -42,7 +41,7 @@ final readonly class GetPage implements Tool
                 . 'Sections are listed in order with their type, variant and tone, and their fields have paths below them. Also lists the pending proposals that touch the page.',
             'inputSchema' => [
                 'type' => 'object',
-                'properties' => ['page' => ['type' => 'string', 'description' => 'The page\'s id (pg_…) or path, such as termine/brotbackkurs, from get_site']],
+                'properties' => ['page' => ['type' => 'string', 'description' => 'The page\'s id (pg_…) or path, such as termine/brotbackkurs, from get_site; site for the fields that belong to no page']],
                 'required' => ['page'],
                 'additionalProperties' => false,
             ],
@@ -95,27 +94,27 @@ final readonly class GetPage implements Tool
         $schema = $this->site->schema();
         $dump = json_decode(json_encode($schema->toDump(), JSON_THROW_ON_ERROR), true, flags: JSON_THROW_ON_ERROR);
         $pages = new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
-        $paths = $pages->paths();
-        $id = Ids::isPage($ref) ? $ref : array_search(trim($ref, '/'), $paths, true);
-        if (!is_string($id) || !isset($paths[$id])) {
+        $id = $pages->idOf($ref);
+        $path = $id === null ? null : $pages->pathOf($id);
+        if ($id === null || $path === null) {
             throw new ToolError("No page has the id or path $ref. get_site lists every page.");
         }
         try {
             $page = $pages->get($id);
         } catch (ContentError $e) {
-            throw new ToolError("The page {$paths[$id]} cannot be read: {$e->getMessage()} leporello check reports it.");
+            throw new ToolError("The page $path cannot be read: {$e->getMessage()} leporello check reports it.");
         }
         $template = $schema->template($page->template)
-            ?? throw new ToolError("The page {$paths[$id]} has the template $page->template, which the Schema does not declare.");
+            ?? throw new ToolError("The page $path has the template $page->template, which the Schema does not declare.");
 
         $read = new PageFields($page, Translations::states($page, $template, $schema), is_array($dump) ? $dump : []);
         $read->addAll();
         $tree = UrlTree::of($this->site);
-        $url = $tree->urls($paths[$id])[$schema->sourceLanguage()] ?? null;
+        $url = $tree->urls($path)[$schema->sourceLanguage()] ?? null;
 
         return [
             'id' => $id,
-            'path' => $paths[$id],
+            'path' => $path,
             'url' => $url === null ? null : $tree->origin . $url,
             'template' => $page->template,
             'status' => $page->status,

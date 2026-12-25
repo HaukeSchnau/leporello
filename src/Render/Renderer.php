@@ -48,16 +48,21 @@ final readonly class Renderer
     /**
      * $page as the panel previews it, whether or not it is live yet, in the source language or in
      * $translation. Each Section's `<section>` names its path in `data-section`, and each element that
-     * shows a Field's value names that Field in `data-leporello-field` (FieldTags).
+     * shows a Field's value names that Field in `data-leporello-field` (FieldTags). The Site Fields show on
+     * the first Page, the home Page, whose own values get no tag then.
      */
     public function preview(Page $page, ?string $translation = null): string
     {
         $tree = $this->tree();
         $schema = $this->site->schema();
-
         $tags = new FieldTags();
+        [$siteFields, $pageTags, $siteTags] = [$tree->site, $tags, $tags->forSite()];
+        if ($page->id === Page::SITE) {
+            [$siteFields, $pageTags, $siteTags] = [$page, null, $tags];
+            [$page] = array_values($tree->pages())[0] ?? throw new ContentError('The Site has no Page to show its Site Fields on.');
+        }
 
-        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $this->dates(), $tags)->html);
+        return $tags->apply($this->page($tree, $schema, self::dump($schema), $page, $translation ?? $schema->sourceLanguage(), $this->dates(), $pageTags, siteFields: $siteFields, siteTags: $siteTags)->html);
     }
 
     /**
@@ -91,8 +96,9 @@ final readonly class Renderer
      * `<script>` as `$search`.
      *
      * @param array<mixed> $dump the Schema dump, decoded to arrays
+     * @param ?Page $siteFields the Page of the Site Fields to show in place of the tree's, for a preview
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms()): Rendered
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms(), ?Page $siteFields = null, ?FieldTags $siteTags = null): Rendered
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -105,7 +111,7 @@ final readonly class Renderer
         $headings = new HeadingIds();
         // A Page that a list shows gets no tags: its Fields belong to that Page, not to the one being edited.
         $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null): Values
-            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags, $forms);
+            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags, $forms, $siteFields ?? $tree->site, $siteTags);
         $pages = new Listing(array_map(strval(...), array_keys($templates)), $tree->pages(), $lang, $tree->origin, $page->id, $values);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
@@ -114,12 +120,13 @@ final readonly class Renderer
         }
 
         TemplateClasses::load($this->site->code);
+        $shown = $values($page, $pages, $tags);
         $variables = [
-            'page' => $values($page, $pages, $tags)->view(),
+            'page' => $shown->view(),
             'pages' => $pages,
             'dates' => $dates,
             'menu' => $menu,
-        ];
+        ] + $shown->site();
 
         $html = self::include($layout, $variables + [
             'body' => self::include($template, $variables),

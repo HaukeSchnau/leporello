@@ -6,6 +6,7 @@ namespace Leporello\Render;
 
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\Schema\Template;
 use Leporello\SiteFiles;
 
 /**
@@ -32,12 +33,14 @@ final readonly class UrlTree
      * @param array<int|string, array{Page, array<string, string>}> $pages by path in `content/`, in order (Pages::inOrder()): the Page and its URL by language
      * @param array<string, array{string, string}> $routes public URL => path in `content/` and language
      * @param list<string> $languages the source language first
+     * @param Page $site the Page of the Site Fields, which has no URL
      */
     private function __construct(
         private array $pages,
         private array $routes,
         private array $languages,
         public string $origin,
+        public Page $site,
     ) {}
 
     /** @param ?array<int|string, Page> $pages by path in `content/`, in place of the Pages there now: a preview's */
@@ -46,6 +49,13 @@ final readonly class UrlTree
         $schema = $site->schema();
         $languages = [$schema->sourceLanguage(), ...$schema->translationLanguages()];
         $pages ??= UrlState::pagesIn($site->content, $schema->translationLanguages());
+        $siteFields = Page::emptySite(1);
+        foreach ($pages as $path => $page) {
+            if ($page->id === Page::SITE) {
+                $siteFields = $page;
+                unset($pages[$path]);
+            }
+        }
         $urls = UrlState::fromPages($pages, $languages)->urls();
 
         $withUrls = [];
@@ -58,21 +68,21 @@ final readonly class UrlTree
             }
         }
 
-        return new self($withUrls, $routes, $languages, $site->config()->origin());
+        return new self($withUrls, $routes, $languages, $site->config()->origin(), $siteFields);
     }
 
     /**
      * Why no URL may reach a Page at $tree in `content/`, or null when one may.
      *
-     * @param list<string> $translationLanguages each of them owns `/<lang>/`
+     * @param list<string> $reserved what the Schema keeps besides, such as each translation language, which owns `/<lang>/`
      */
-    public static function unreachable(string $tree, array $translationLanguages): ?string
+    public static function unreachable(string $tree, array $reserved): ?string
     {
         $first = explode('/', $tree)[0];
 
         return match (true) {
             $first === 'home' && $tree !== 'home' => 'sits under the home Page, which is / and has no child Pages',
-            in_array($first, [...self::RESERVED, ...$translationLanguages], true) => "starts with the reserved slug $first, which the webspace or a language uses",
+            in_array($first, [...self::RESERVED, ...$reserved], true) => "starts with the reserved slug $first, which " . ($first === Template::SITE ? 'holds the Site Fields' : 'the webspace or a language uses'),
             default => null,
         };
     }

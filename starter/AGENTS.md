@@ -19,11 +19,11 @@ Both must pass with every list empty before you hand the work back. `stale` list
 
 | Path | What it holds |
 |---|---|
-| `site/schema.php` | The Schema: languages, Tones, the Kit of Section types, Templates |
+| `site/schema.php` | The Schema: languages, Tones, the Kit of Section types, the Site Fields, Templates |
 | `site/config.php` | Hosts (the first is the canonical origin), time zone, SMTP |
-| `site/layout.php` | The HTML around every Page. It gets `$page`, `$pages`, `$dates`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
-| `site/templates/<template>.php` | One per Template. It sees `$page`, `$pages`, `$dates` and `$menu` |
-| `site/sections/<type>.php` | One per Section type. It sees `$section`, `$page`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
+| `site/layout.php` | The HTML around every Page. It gets `$page`, `$site`, `$pages`, `$dates`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
+| `site/templates/<template>.php` | One per Template. It sees `$page`, `$site`, `$pages`, `$dates` and `$menu` |
+| `site/sections/<type>.php` | One per Section type. It sees `$section`, `$page`, `$site`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
 | `site/sections/<type>.css` | The Section type's styles |
 | `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview, with the moment and the Pages it shows |
 | `site/theme.css` | Type, spacing and shape for the whole Site. No colours |
@@ -40,6 +40,20 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form.
 - **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
 - **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add images with `vendor/bin/leporello media:import <file>`.
+
+## Site Fields: what belongs to no Page
+
+A phone number, an address, footer links, a slogan, social profiles, a banner: whatever shows on many Pages and belongs to none is a Site Field. Declare it in `->site(…)` in `site/schema.php`, and print it anywhere with `$site`:
+
+```php
+<?php /** @var \Site\SiteFields $site */ ?>
+<a href="tel:<?= $site->telefon ?>"><?= $site->telefon ?></a>
+```
+
+- Never write such a text into `site/layout.php`, where the client can't change it, and don't put it on the home Page. The client finds the Site Fields in the panel as "Auf allen Seiten", above the Pages.
+- They take every Field type but `Sections`, and they are translated like a Page's Fields. Lists such as footer links are `Items`.
+- Their values are in `content/site/page.json`, which the first edit in the panel writes. Until then every value is empty, so ask `isEmpty()` before you print what goes around one.
+- `$page->telefon` is a Field of the Page, `$site->telefon` one of the Site.
 
 ## What a value can tell you
 
@@ -112,4 +126,4 @@ Take screenshots of it at 390 and 1440 px wide to review a design change.
   "require": { "php": "^8.3", "leporello/cms": "^0.1" }
   ```
 
-- Replace the Tones, fonts, Content and media with the client's, and keep `check` and `build` passing.
+- Replace the Tones, fonts, Content, Site Fields and media with the client's, and keep `check` and `build` passing.
