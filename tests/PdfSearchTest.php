@@ -71,7 +71,7 @@ final class PdfSearchTest extends TestCase
     public function testAPdfWhoseTextCannotBeReadIsImportedAndFoundByItsTitleAndCaption(string $kind, array $php): void
     {
         $file = "$this->site.pdf";
-        $kind === 'huge' ? self::writeHugePdf($file, 80) : copy(__DIR__ . '/fixtures/media/flyer.pdf', $file);
+        $kind === 'huge' ? self::writeHugePdf($file, 80) : file_put_contents($file, file_get_contents(__DIR__ . '/fixtures/media/flyer.pdf') . "\n");
 
         [$exitCode, $stdout, $stderr] = $this->leporello(['media:import', $file], php: $php);
 
@@ -117,6 +117,42 @@ final class PdfSearchTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         self::assertSame(["media/$id/$old.pdf", "media/$id/$old.txt"], self::decode($stdout)['purged']);
         self::assertSame(["$new.pdf", "$new.txt", 'media.json'], $this->filesIn($id));
+    }
+
+    public function testAFileThatNoPageUsesLeavesTheSearchIndexAsItIs(): void
+    {
+        $this->publish([['page' => self::KURS, 'field' => 'anmeldung', 'before' => self::ANMELDUNG, 'after' => 'mailto:backstube@example.org']]);
+        $before = $this->manifest();
+        file_put_contents("$this->site.pdf", self::textPdf(...self::PREISLISTE));
+
+        [$exitCode, $stdout, $trace] = $this->leporello(['media:import', "$this->site.pdf", __DIR__ . '/fixtures/media/foto.jpg'], ['LEPORELLO_TEST_TRACE' => '1']);
+
+        unlink("$this->site.pdf");
+        self::assertSame(0, $exitCode, $stdout);
+        $files = self::decode($stdout)['files'];
+        self::assertIsArray($files);
+        [$pdf, $photo] = array_column($files, 'media');
+        self::assertIsString($pdf);
+        self::assertIsString($photo);
+        self::assertSame([true], array_column($files, 'text'));
+        self::assertStringNotContainsString('indexWritten', $trace, 'No index is built.');
+        self::assertEquals(['seq' => 2] + $before, $this->manifest());
+
+        // Its metadata, and another file's deletion, change nothing either.
+        $this->publish([['page' => $pdf, 'field' => 'title', 'before' => basename($this->site), 'after' => 'Preisliste']]);
+        self::assertSame(0, $this->leporello(['media:delete', $photo])[0]);
+        self::assertEquals(['seq' => 4] + $before, $this->manifest());
+
+        $this->publish([['page' => self::KURS, 'field' => 'anmeldung', 'before' => 'mailto:backstube@example.org', 'after' => $pdf]]);
+        self::assertSame(1, $this->search('Roggenmischbrot')['total'], 'Once a Page links it, search finds what it says.');
+        $this->publish([['page' => $pdf, 'field' => 'title', 'before' => 'Preisliste', 'after' => 'Brotkarte']]);
+        self::assertSame(1, $this->search('Brotkarte')['total'], 'And then a change to it counts.');
+    }
+
+    /** @return array<mixed> the German index's manifest */
+    private function manifest(): array
+    {
+        return self::decode($this->read('search/de/manifest.json'));
     }
 
     /** @return array{string, array<mixed>} the new file's ID and what the import answered */

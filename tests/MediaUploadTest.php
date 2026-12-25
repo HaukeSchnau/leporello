@@ -92,6 +92,20 @@ final class MediaUploadTest extends TestCase
         }
     }
 
+    public function testAFileSentAgainIsTheOneTheLibraryHas(): void
+    {
+        foreach (['Hafen.jpg' => self::photo(1600, 1200), 'film.mp4' => (string) file_get_contents(__DIR__ . '/fixtures/media/film.mp4')] as $name => $bytes) {
+            $first = $this->upload($name, $bytes);
+            self::assertSame(201, $first['status'], $first['body']);
+
+            $again = $this->upload("Kopie von $name", $bytes);
+
+            self::assertSame(200, $again['status'], $again['body']);
+            self::assertSame(self::decode($first['body']) + ['known' => true], self::decode($again['body']));
+        }
+        self::assertSame(['00000001.json', '00000002.json'], array_values(array_diff(scandir("$this->site/content/.changes/log/0000") ?: [], ['.', '..'])));
+    }
+
     public function testAFilmLargerThanPhpsMemoryIsTakenIn(): void
     {
         self::writeLongFilm("$this->site.mp4", 30);

@@ -6,8 +6,11 @@ namespace Leporello\Search;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
+use Leporello\Changes\FieldChange;
+use Leporello\Changes\MediaChanges;
 use Leporello\Media\Library;
 use Leporello\Media\Upload;
+use Leporello\Media\Uses;
 use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
@@ -21,8 +24,10 @@ use Leporello\TestHooks;
  *   Schema it was built from
  * - `search/<lang>/<version>/` holds that version's files (LanguageIndex)
  *
- * Every Publish brings it up to the log's head under the Site lock. A version is written in full
- * into the temp folder and renamed into place, then the manifest switches to it in one `rename`.
+ * Every Publish brings it up to the log's head under the Site lock. One that only touched files no
+ * Page uses, such as an upload, changes nothing a visitor can find, so only the manifest's seq moves.
+ * Otherwise a version is written in full into the temp folder and renamed into place, then the
+ * manifest switches to it in one `rename`.
  * A crash before that leaves the old manifest serving the old version, and the next lock holder
  * sees the index behind the head and builds it again. The version before the current one stays
  * until the next switch, for visitors whose page loaded the old manifest. A redaction deletes it at
@@ -54,12 +59,22 @@ final readonly class SearchIndex
     /**
      * Builds each language's index again if it is behind $seq or another Schema built it. The
      * caller holds the Site lock. Safe to repeat and to cut short.
+     *
+     * @param ?int $from the head when the caller took the lock. An index that was current then stays as it is
+     *     when no change since is on a Page or on a file a Page uses.
      */
-    public function refresh(int $seq): void
+    public function refresh(int $seq, ?int $from = null): void
     {
         $dump = self::dump($this->site);
-        $schema = self::hash($dump, $this->site);
+        $uses = (new Uses($this->site->content, $this->files))->refresh()['uses'];
+        $schema = self::hash($dump, $this->site, $uses);
         $stale = array_filter(self::languages($dump), fn (string $lang) => !$this->isCurrent($lang, $seq, $schema));
+        if ($stale !== [] && $from !== null && $this->findsTheSame($from, $uses)) {
+            foreach (array_filter($stale, fn (string $lang) => $this->isCurrent($lang, $from, $schema)) as $i => $lang) {
+                $this->changeManifest("$this->folder/$lang", ['seq' => $seq]);
+                unset($stale[$i]);
+            }
+        }
         if ($stale === []) {
             return;
         }
@@ -87,10 +102,35 @@ final readonly class SearchIndex
             }
             $json = json_decode((string) @file_get_contents("$dir/manifest.json"), true);
             if (is_array($json) && ($json['previous'] ?? null) !== null) {
-                $this->files->replace("$dir/manifest.json", json_encode(['previous' => null] + $json, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR) . "\n");
+                $this->changeManifest($dir, ['previous' => null]);
             }
             $this->removeAllBut($dir, [is_array($json) ? $json['version'] ?? null : null]);
         }
+    }
+
+    /**
+     * Whether every change since $from is on a file that no Page uses.
+     *
+     * @param array<string, mixed> $uses where each file is used, by its ID
+     */
+    private function findsTheSame(int $from, array $uses): bool
+    {
+        foreach ((new ChangeLog("{$this->site->content}/.changes/log", $this->files))->since($from) as [, , $changes]) {
+            $findable = array_filter($changes, static fn (FieldChange $change): bool => !MediaChanges::addresses($change) || isset($uses[$change->page]));
+            // An entry without changes is a redaction, after which no old text may stay.
+            if ($changes === [] || $findable !== []) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @param array<string, mixed> $entries what changes in the manifest of the language folder $dir */
+    private function changeManifest(string $dir, array $entries): void
+    {
+        $json = json_decode((string) file_get_contents("$dir/manifest.json"), true);
+        $this->files->replace("$dir/manifest.json", json_encode($entries + (is_array($json) ? $json : []), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR) . "\n");
     }
 
     /**
@@ -137,13 +177,14 @@ final readonly class SearchIndex
 
     /**
      * What decides what the index holds besides Content: the Schema, the index's own format, and
-     * which PDFs have their text read, since reading one is no entry in the Change log.
+     * which PDFs that a Page uses have their text read, since reading one is no entry in the Change log.
      *
      * @param array<mixed> $dump
+     * @param array<string, mixed> $uses where each file is used, by its ID
      */
-    private static function hash(array $dump, SiteFiles $site): string
+    private static function hash(array $dump, SiteFiles $site, array $uses): string
     {
-        $texts = implode("\n", Library::of($site)->texts());
+        $texts = implode("\n", array_filter(Library::of($site)->texts(), static fn (string $text) => isset($uses[dirname($text)])));
 
         return substr(hash('sha256', self::FORMAT . "\n" . json_encode($dump, JSON_THROW_ON_ERROR) . "\n$texts"), 0, 16);
     }
@@ -169,9 +210,10 @@ final readonly class SearchIndex
     public static function exported(SiteFiles $site, ?string $public): array
     {
         $dump = self::dump($site);
-        $schema = self::hash($dump, $site);
+        $files = new AtomicFiles("$site->content/.changes/tmp");
+        $schema = self::hash($dump, $site, Uses::merged((new Uses($site->content, $files))->now()));
         $indexes = self::indexes($site, $dump);
-        $seq = (new ChangeLog("$site->content/.changes/log", new AtomicFiles("$site->content/.changes/tmp")))->head();
+        $seq = (new ChangeLog("$site->content/.changes/log", $files))->head();
         $files = [];
         $copies = [];
         foreach ($indexes as $lang => $index) {

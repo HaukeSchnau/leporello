@@ -73,6 +73,23 @@ final class MediaUploadApacheTest extends TestCase
         self::assertSame(['error' => 'Die Datei ist größer als 16 MB.', 'code' => 'tooBig'], self::decode($response['body']));
     }
 
+    public function testARecordingCutOffOnItsWayIsNotStoredAsAShorterOne(): void
+    {
+        $mp3 = str_repeat((string) file_get_contents(__DIR__ . '/fixtures/media/gespraech.mp3'), 200);
+        $before = glob("$this->site/media/*");
+        $socket = stream_socket_client("tcp://$this->address");
+        self::assertIsResource($socket);
+        fwrite($socket, "PUT /panel/api/media HTTP/1.1\r\nHost: " . self::HOST . "\r\nOrigin: https://" . self::HOST . "\r\nCookie: {$this->anna['cookie']}\r\nX-Leporello-Csrf: {$this->anna['csrf']}\r\n"
+            . "Content-Type: application/octet-stream\r\nX-Leporello-File-Name: gespraech.mp3\r\nContent-Length: " . strlen($mp3) . "\r\n\r\n" . substr($mp3, 0, intdiv(strlen($mp3), 2)));
+        stream_socket_shutdown($socket, STREAM_SHUT_WR);
+        $answer = stream_get_contents($socket);
+        fclose($socket);
+
+        // Apache answers at once, while PHP still works on what it got.
+        sleep(2);
+        self::assertSame($before, glob("$this->site/media/*"), (string) $answer);
+    }
+
     /** @return array{status: int, headers: array<string, string>, body: string} */
     private function upload(string $name, string $bytes): array
     {

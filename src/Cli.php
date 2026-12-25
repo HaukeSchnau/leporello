@@ -85,8 +85,9 @@ final class Cli
                          or with $file a media file's old bytes, with every copy on the webspace, and
                          record that it ran; deletes the snapshots a rollback may need, and names the
                          copies out of its reach, such as the backups
-          media:import <file>
-                         add a file to the media library
+          media:import <path>...
+                         add files, and every file in a folder, to the media library in one
+                         Change set; names each file it refuses and exits with 1 then
           media:replace <md_id> <file>
                          make a file the media file's new version; the old bytes stay
           media:delete <md_id>
@@ -175,7 +176,7 @@ final class Cli
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
-                count($arguments) === 2 && $arguments[0] === 'media:import' => self::importMedia($site, $arguments[1]),
+                count($arguments) >= 2 && $arguments[0] === 'media:import' => self::importMedia($site, array_slice($arguments, 1)),
                 count($arguments) === 3 && $arguments[0] === 'media:replace' => self::replaceMedia($site, self::mediaId($arguments[1]), $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'media:delete' => self::deleteMedia($site, self::mediaId($arguments[1])),
                 count($arguments) === 2 && $arguments[0] === 'richtext:from-markdown' => self::fromMarkdown($arguments[1]),
@@ -684,17 +685,76 @@ final class Cli
         return [0, ['query' => $query, 'lang' => $lang] + (new Query($folder, $lang))($query, $typing)];
     }
 
-    /** @return array{int, array<string, mixed>} */
-    private static function importMedia(SiteFiles $site, string $file): array
+    /**
+     * One file answers as the other media commands do, a file the library had before as `known`. Several
+     * paths, or a folder, answer with a list of what came of each file.
+     *
+     * @param list<string> $paths files, and folders that stand for every file in them
+     * @return array{int, array<string, mixed>}
+     */
+    private static function importMedia(SiteFiles $site, array $paths): array
     {
-        $path = self::upload($site, $file);
-        try {
-            [$id, $version, $answer] = Import::file($site, $path, basename($file), self::AUTHOR);
-        } finally {
-            @unlink($path);
+        $isOne = count($paths) === 1 && !is_dir($paths[0]);
+        [$files, $refused, $answer] = (new Import($site, self::AUTHOR))->files(array_merge(...array_map(self::filesAt(...), $paths)));
+        if ($isOne) {
+            foreach ($refused as [, $e]) {
+                throw $e;
+            }
+            [[, $file]] = $files;
+
+            return $answer === null
+                ? [0, ['result' => 'known', 'media' => $file->id]]
+                : self::withText($site, $file->id, $file->file(), self::published($answer, $file->id));
+        }
+        if ($answer !== null && $answer['result'] !== 'live') {
+            return [1, $answer];
+        }
+        $answer = [
+            ...$answer ?? ['result' => $files === [] ? 'refused' : 'known'],
+            'files' => array_map(static fn (array $file): array => ['file' => mb_scrub($file[0], 'UTF-8'), 'media' => $file[1]->id, 'new' => $file[2]], $files),
+            'refused' => array_map(static fn (array $file): array => ['file' => mb_scrub($file[0], 'UTF-8'), 'error' => $file[1]->getMessage()], $refused),
+        ];
+
+        return self::withTexts($site, $answer, array_filter($files, static fn (array $file): bool => $file[2] && $file[1]->file()['type'] === 'application/pdf'));
+    }
+
+    /**
+     * Reads the text of each new PDF, the largest last, since one that runs PHP out of memory ends the
+     * command. Every PDF in the answer says whether its text was read.
+     *
+     * @param array{files: list<array{file: string, media: string, new: bool, text?: bool}>, refused: list<mixed>, ...} $answer
+     * @param array<int, array{string, MediaFile, bool}> $pdfs by their place in `files`
+     * @return array{int, array<string, mixed>}
+     */
+    private static function withTexts(SiteFiles $site, array $answer, array $pdfs): array
+    {
+        $exitCode = $answer['refused'] === [] ? 0 : 1;
+        uasort($pdfs, static fn (array $a, array $b): int => $a[1]->file()['size'] <=> $b[1]->file()['size']);
+        foreach (array_keys($pdfs) as $i) {
+            $answer['files'][$i]['text'] = false;
+        }
+        foreach ($pdfs as $i => [, $file]) {
+            $answer['files'][$i]['text'] = PdfText::store(Library::of($site), $file->id, $file->file(), static function () use (&$answer, $exitCode): never {
+                fwrite(STDOUT, Json::encode($answer));
+                exit($exitCode);
+            });
         }
 
-        return self::withText($site, $id, $version, self::published($answer, $id));
+        return [$exitCode, $answer];
+    }
+
+    /** @return list<string> the file at $path, or every file in the folder and its subfolders, sorted, without hidden ones */
+    private static function filesAt(string $path): array
+    {
+        if (!is_dir($path)) {
+            return [$path];
+        }
+        $files = [];
+        foreach (array_filter(scandir($path) ?: [], static fn (string $entry): bool => $entry[0] !== '.') as $entry) {
+            array_push($files, ...self::filesAt(rtrim($path, '/') . "/$entry"));
+        }
+
+        return $files;
     }
 
     /** @return array{int, array<string, mixed>} */

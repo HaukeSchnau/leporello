@@ -417,7 +417,10 @@ final class McpTest extends TestCase
 
     private function importPdf(): void
     {
-        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/flyer.pdf']);
+        // The fixture's library has the flyer as it is.
+        file_put_contents("$this->site.pdf", file_get_contents(__DIR__ . '/fixtures/media/flyer.pdf') . "\n");
+        [$exitCode, $stdout] = $this->leporello(['media:import', "$this->site.pdf"]);
+        unlink("$this->site.pdf");
         self::assertSame(0, $exitCode, $stdout);
     }
 

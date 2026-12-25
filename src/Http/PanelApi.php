@@ -979,7 +979,7 @@ final readonly class PanelApi
     }
 
     /**
-     * The library's files, for an image Field to pick from and for the library to list: each with the
+     * The library's files, newest first, for an image Field to pick from and for the library to list: each with the
      * Pages that use it, and the editor's draft of it if there is one. `maxBytes` says how large an
      * upload of each kind may be, so the panel tells the person before it sends one.
      *
@@ -994,12 +994,15 @@ final readonly class PanelApi
         $pages = $this->livePages()->all();
         $lang = $this->site->schema()->sourceLanguage();
         $media = [];
-        foreach ($library->ids() as $id) {
+        foreach (array_reverse($library->ids()) as $id) {
             $file = $library->get($id);
             if ($file !== null) {
                 $media[] = self::mediaEntry($library, $file, $lang) + ['uses' => $this->usedOn($pages, $uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
             }
         }
+
+        // A thousand files make 600 KB of JSON that shrinks to a tenth, and not every host compresses what PHP answers.
+        ini_set('zlib.output_compression', '1');
 
         return self::json(200, ['media' => $media, 'maxBytes' => Doctor::uploadLimits($this->site)]);
     }
@@ -1157,6 +1160,10 @@ final readonly class PanelApi
         $path = (int) $request->header('Content-Length') > $most ? null : Library::of($this->site)->receive(Request::upload(), $most);
         try {
             $limit = $path === null ? $most : Upload::maxBytes($path);
+            // A cut-off MP3 would pass as a shorter one.
+            if ($path !== null && $request->header('Content-Length') !== '' && filesize($path) !== (int) $request->header('Content-Length')) {
+                return self::json(400, ['error' => 'Die Datei ist nicht vollständig angekommen.', 'code' => 'cutShort']);
+            }
             if ($path === null || filesize($path) > $limit) {
                 return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', $limit >> 20), 'code' => 'tooBig']);
             }
@@ -1211,35 +1218,32 @@ final readonly class PanelApi
     /**
      * Adds the body to the library as the file `X-Leporello-File-Name` names, live at once, as
      * `media:import` does. The panel has shrunk a photo before it sent it. The file's title is its
-     * name without the extension, so the person recognises it in the library.
+     * name without the extension, so the person recognises it in the library. For a file the library
+     * has already, the answer is that one, with `known`.
      *
      * @return array{int, string, array<string, string>}
      */
     private function upload(Request $request, Account $account): array
     {
-        return $this->received($request, fn (string $path, string $name): array => $this->imported(...Import::file($this->site, $path, $name, self::author($account))));
+        return $this->received($request, fn (string $path, string $name): array => $this->imported(...(new Import($this->site, self::author($account)))->file($path, $name)));
     }
 
     /**
-     * @param array{name: string, type: string, size: int, width?: int, height?: int} $version
-     * @param Answer $answer
+     * @param ?Answer $answer null when the library had the file
      * @return array{int, string, array<string, string>}
      */
-    private function imported(string $id, array $version, array $answer): array
+    private function imported(MediaFile $file, ?array $answer): array
     {
-        if ($answer['result'] !== 'live') {
+        if ($answer !== null && $answer['result'] !== 'live') {
             return self::published($answer);
         }
         $library = Library::of($this->site);
-        $file = $library->get($id) ?? throw new \LogicException("The upload $id went live without its record.");
         $entry = ['media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage())];
-        $text = $this->text($library, $id, $version, $entry);
-        if ($text['text'] ?? false) {
-            // The search index takes in the text the Publish before it could not see yet.
-            Publish::of($this->site, $this->site->schema())->hold(static fn () => null);
+        if ($answer === null) {
+            return self::json(200, $entry + ['known' => true]);
         }
 
-        return self::json(201, $entry + $text);
+        return self::json(201, $entry + $this->text($library, $file->id, $file->file(), $entry));
     }
 
     /**

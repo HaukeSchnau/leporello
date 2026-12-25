@@ -41,15 +41,19 @@ final class MediaLibraryTest extends TestCase
         $media = self::body($this->api('GET', 'media'))['media'];
 
         self::assertIsArray($media);
-        self::assertSame([self::BROT, self::PREISLISTE], array_column($media, 'id'));
+        self::assertSame([self::PREISLISTE, self::BROT], array_column($media, 'id'), 'The newest comes first.');
         self::assertSame([
             ['page' => self::BACKSTUBE, 'path' => 'backstube', 'title' => 'Über die Backstube'],
             ['page' => self::KURS, 'path' => 'termine/brotbackkurs', 'title' => 'Brotbackkurs'],
-        ], self::at($media, 0, 'uses'));
-        self::assertSame([], self::at($media, 1, 'uses'));
+        ], self::at($media, 1, 'uses'));
+        self::assertSame([], self::at($media, 0, 'uses'));
+
+        $packed = $this->request('GET', '/panel/api/media', ['Cookie' => $this->anna['cookie'], 'Accept-Encoding' => 'gzip']);
+        self::assertSame(['gzip', 'Accept-Encoding'], [$packed['headers']['content-encoding'] ?? null, $packed['headers']['vary'] ?? null]);
+        self::assertSame($media, self::decode((string) gzdecode($packed['body']))['media']);
 
         $file = self::body($this->api('GET', 'media/' . self::BROT));
-        self::assertSame(self::at($media, 0, 'uses'), $file['uses']);
+        self::assertSame(self::at($media, 1, 'uses'), $file['uses']);
         self::assertSame(['title', 'alt', 'caption', 'credit'], array_column(self::list($file['fields']), 'name'));
         self::assertNull($file['changeSet']);
     }
@@ -70,7 +74,7 @@ final class MediaLibraryTest extends TestCase
         // The server gives a Translation sent without one the source it is made from: the German this set publishes.
         self::assertSame(['value' => 'A loaf of rye bread', 'source' => self::source('Ein Laib Roggenbrot')], self::at($set, 'changes', 2, 'after'));
         self::assertSame($set, self::body($this->api('GET', 'media/' . self::BROT))['changeSet'], 'the file reads back with its draft');
-        self::assertSame(3, self::at(self::body($this->api('GET', 'media')), 'media', 0, 'draft', 'changes'), 'the library counts the draft\'s changes');
+        self::assertSame(3, self::at(self::body($this->api('GET', 'media')), 'media', 1, 'draft', 'changes'), 'the library counts the draft\'s changes');
 
         $published = $this->api('POST', 'media/' . self::BROT . '/change-set/publish', ['rev' => 1]);
 

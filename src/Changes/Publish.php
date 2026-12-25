@@ -316,9 +316,10 @@ final readonly class Publish
             (new AtomicFiles(dirname($this->content) . '/storage/tmp'))->deleteOldTemps();
             (new Snapshots($this->content))->deleteOldReplaced();
             $this->recover();
+            $from = $this->log->head();
             $result = $work();
             $wakeUp = $this->cache?->refresh();
-            $this->search?->refresh($this->log->head());
+            $this->search?->refresh($this->log->head(), $from);
 
             return [$result, $wakeUp];
         };
