@@ -192,22 +192,22 @@ final class MigrateTest extends TestCase
         $this->publishAnEditAtFormat1();
         $this->writeLaterAndDraft();
         $start = $this->snapshot();
-        $began = hrtime(true);
-        $this->migrate('rename');
-        $cleanRun = (hrtime(true) - $began) / 1000;
+        [, , $trace] = $this->leporello(['migrate'], $this->release('rename') + ['LEPORELLO_TEST_TRACE' => '1']);
+        self::assertSame(2, preg_match_all('/^crash point \d+ (?:locked|unlocking) (\d+)$/m', $trace, $moments), $trace);
+        $holdsLock = intdiv((int) $moments[1][1] - (int) $moments[1][0], 1000);
         $golden = self::normalized($this->tree());
 
         $midway = 0;
         for ($round = 0; $round < 25; $round++) {
             $this->restore($start);
             for ($kill = random_int(1, 3); $kill > 0; $kill--) {
-                $midway += $this->killAfter(random_int(0, (int) ($cleanRun * 1.2))) ? 1 : 0;
+                $midway += $this->killAfter(random_int(0, $holdsLock)) ? 1 : 0;
             }
             [$exitCode, $stdout] = $this->migrate('rename');
             self::assertSame(0, $exitCode, "round $round: $stdout");
             self::assertSame($golden, self::normalized($this->tree()), "round $round: the Site differs from the clean run");
         }
-        // The kills must land inside the migration, not only before PHP starts or after it ends.
+        // The kills must land inside the migration, not only after it ends.
         self::assertGreaterThan(0, $midway);
     }
 
@@ -355,7 +355,7 @@ final class MigrateTest extends TestCase
         file_put_contents($sample, str_replace('"titel"', '"ueberschrift"', (string) file_get_contents($sample)));
     }
 
-    /** Runs `migrate` and kills it after $microseconds. Reports whether it died between taking the lock and finishing. */
+    /** Runs `migrate` and kills it $microseconds after it took the lock, since how long PHP takes to start depends on the machine. Reports whether it died between taking the lock and finishing. */
     private function killAfter(int $microseconds): bool
     {
         $trace = $this->site . '.trace';
@@ -367,6 +367,9 @@ final class MigrateTest extends TestCase
             $this->release('rename') + ['LEPORELLO_TEST_TRACE' => '1'] + getenv(),
         );
         self::assertIsResource($process);
+        while (!str_contains((string) file_get_contents($trace), ' locked ') && proc_get_status($process)['running']) {
+            usleep(500);
+        }
         usleep($microseconds);
         proc_terminate($process, 9);
         proc_close($process);
