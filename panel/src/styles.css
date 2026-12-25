@@ -2110,6 +2110,12 @@ fieldset.img > legend {
   box-shadow: inset 0 0 0 1px var(--c-line);
   background: var(--c-bg);
 }
+/* A PNG is mostly a logo, which nobody knows again without its ends. */
+.tile-pic[data-type="image/png"],
+.lib-thumb[data-type="image/png"] {
+  padding: 6px;
+  object-fit: contain;
+}
 .lib-type {
   display: grid;
   place-items: center;

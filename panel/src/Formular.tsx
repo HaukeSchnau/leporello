@@ -581,7 +581,7 @@ function ItemCard(props: {
             // A mouse drags a picture by the picture itself. A finger there scrolls, so it takes the handle.
             onPointerDown={(event) => isTile && event.pointerType === "mouse" && sortable.listeners?.onPointerDown?.(event)}
           >
-            {isTile && (file?.thumbnail == null ? <span className="tile-pic">Kein Bild</span> : <img className="tile-pic" src={file.thumbnail} alt="" loading="lazy" draggable={false} />)}
+            {isTile && (file?.thumbnail == null ? <span className="tile-pic">Kein Bild</span> : <img className="tile-pic" data-type={file.type} src={file.thumbnail} alt="" loading="lazy" draggable={false} />)}
             <span className="li-name">{name ?? label}</span>
             {!open && incomplete && <span className="li-bad"> (unvollständig)</span>}
           </button>
