@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello;
 
 use Leporello\Media\Library;
+use Leporello\Render\OldAddresses;
 use Leporello\Schema\SchemaError;
 use Leporello\Schema\Site;
 
@@ -96,6 +97,19 @@ final readonly class SiteFiles
         }
 
         return Config::parse((static fn () => require $file)());
+    }
+
+    /**
+     * The addresses the Site had before it ran on Leporello, from `site/redirects.php`, and that file's
+     * problems. A Site without the file has none.
+     *
+     * @return array{OldAddresses, list<array{path: string, message: string}>}
+     */
+    public function oldAddresses(): array
+    {
+        $file = "$this->code/site/redirects.php";
+
+        return OldAddresses::parse(is_file($file) ? (static fn () => require $file)() : []);
     }
 
     /**

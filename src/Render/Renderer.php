@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\ContentError;
 use Leporello\Forms\Inbox;
@@ -13,7 +14,11 @@ use Leporello\Schema\Site;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
-/** Renders the Page at a URL path, in the language the path is in, through its Template. */
+/**
+ * Renders the Page at a URL path, in the language the path is in, through its Template.
+ *
+ * @phpstan-import-type OldAddress from OldAddresses
+ */
 final readonly class Renderer
 {
     /**
@@ -173,23 +178,91 @@ final readonly class Renderer
 
     /**
      * Where a canonical $path that serves no Page sends its visitor, with the status to send. An old URL
-     * of a Page goes where the Page is now (Redirects). A path under `/<lang>/` whose Page is there only
-     * in the source language goes to it with a 302: a Page without a Translation is never an empty page,
-     * and the Translation may come.
+     * of a Page goes where the Page is now (Redirects), and one from before the Site ran on Leporello
+     * where `site/redirects.php` says, which may also give a deleted Page's URL a new place. A path under
+     * `/<lang>/` whose Page is there only in the source language goes to it with a 302: a Page without a
+     * Translation is never an empty page, and the Translation may come.
      *
      * @return array{301|302, string}|array{410, null}|null
      */
     public function redirect(string $path): ?array
     {
         $tree = $this->tree();
+        $moved = Redirects::of($this->site, $tree)->at($path);
+        if ($moved !== null && $moved[0] !== 410) {
+            return $moved;
+        }
+        $address = $this->site->oldAddresses()[0]->at($path);
         $location = $tree->redirect($path);
 
-        return Redirects::of($this->site, $tree)->at($path) ?? ($location === null ? null : [302, $location]);
+        return ($address === null ? null : $this->leadsTo($address)) ?? $moved ?? ($location === null ? null : [302, $location]);
     }
 
     /**
-     * The 404 or 410 page in the language $path is in: the source language at the root, another
-     * language under `/<lang>/`. It names no Page, so it needs no template, and it links to the home Page.
+     * Where an address with a query from before the Site ran on Leporello leads, such as `/?p=1003`, or
+     * null. It goes before the Page at $path, which would ignore the query. The parameters that name the
+     * address are gone from the `Location`, and the others stay.
+     *
+     * @return array{301|302, string}|array{410, null}|null
+     */
+    public function redirectQuery(string $path, string $query): ?array
+    {
+        parse_str($query, $given);
+        $address = $given === [] ? null : $this->site->oldAddresses()[0]->at($path, $given);
+        $to = $address === null ? null : $this->leadsTo($address);
+
+        return $address === null || $to === null || $to[0] === 410
+            ? $to
+            : [$to[0], OldAddresses::withQuery($to[1], http_build_query(array_diff_key($given, $address['query'])))];
+    }
+
+    /**
+     * The status and `Location` for an old address: for a Page as for its own old URLs, in the language of
+     * the address. A media file's URL changes with its version, so a browser must not keep it: 302.
+     *
+     * @param OldAddress $address
+     * @return array{301|302, string}|array{410, null}|null null when it leads to a draft, which nothing may give away
+     */
+    private function leadsTo(array $address): ?array
+    {
+        [$to, $anchor] = explode('#', $address['to'], 2) + [1 => ''];
+        if (Ids::isMedia($to)) {
+            $url = Library::of($this->site)->url($to);
+
+            return $url === null ? [410, null] : [302, $url];
+        }
+        if (!str_starts_with($to, 'pg_')) {
+            return [301, $address['to']];
+        }
+        $schema = $this->site->schema();
+        $source = $schema->sourceLanguage();
+        $lang = self::language($address['path'], $source, $schema->translationLanguages());
+        [$page, $urls] = $this->tree()->byId($to) ?? [null, []];
+
+        return match (true) {
+            $page === null => [410, null],
+            $page->status === 'draft' => null,
+            default => [isset($urls[$lang]) ? 301 : 302, ($urls[$lang] ?? $urls[$source]) . ($anchor === '' ? '' : "#$anchor")],
+        };
+    }
+
+    /**
+     * The URL of the Page that visitors see at a $path that serves none, in the language $path is in if
+     * the Page has it: the one at `content/404/`. Null when the Site has none, or only a draft.
+     */
+    public function missingPage(string $path): ?string
+    {
+        $schema = $this->site->schema();
+        $tree = $this->tree();
+        $urls = $tree->urls(UrlTree::MISSING);
+        $url = $urls[self::language($path, $schema->sourceLanguage(), $schema->translationLanguages())] ?? $urls[$schema->sourceLanguage()] ?? null;
+
+        return $url === null || $tree->page($url) === null ? null : $url;
+    }
+
+    /**
+     * The 404 or 410 page of a Site without a Page of its own for it (missingPage()), in the language $path
+     * is in: the source language at the root, another language under `/<lang>/`. It links to the home Page.
      *
      * @param bool $gone whether the path had a Page that is gone (410) rather than none (404)
      */
@@ -223,12 +296,13 @@ final readonly class Renderer
         return $this->tree()->page($path) !== null;
     }
 
-    /** The sitemap: every URL that serves a Page, in every language. */
+    /** The sitemap: every URL that serves a Page, in every language, but not the Page for paths without one. */
     public function sitemap(): string
     {
         $tree = $this->tree();
         $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n";
-        foreach ($tree->live() as $url) {
+        $missing = $tree->urls(UrlTree::MISSING);
+        foreach (array_diff($tree->live(), $missing) as $url) {
             $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $url, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc></url>\n";
         }
 

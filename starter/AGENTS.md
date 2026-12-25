@@ -21,6 +21,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 |---|---|
 | `site/schema.php` | The Schema: languages, Tones, the Kit of Section types, Templates |
 | `site/config.php` | Hosts (the first is the canonical origin), time zone, SMTP |
+| `site/redirects.php` | Optional: the addresses of the website this one replaces, and where each leads now |
 | `site/layout.php` | The HTML around every Page. It gets `$page`, `$pages`, `$dates`, `$menu`, `$body`, `$stylesheet` and `$search`, the search client's `<script>` |
 | `site/templates/<template>.php` | One per Template. It sees `$page`, `$pages`, `$dates` and `$menu` |
 | `site/sections/<type>.php` | One per Section type. It sees `$section`, `$page`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
@@ -113,3 +114,15 @@ Take screenshots of it at 390 and 1440 px wide to review a design change.
   ```
 
 - Replace the Tones, fonts, Content and media with the client's, and keep `check` and `build` passing.
+- **Replacing an older website:** collect its addresses before it goes, from its sitemap, its redirects and its server log. Send each one that people still use to its new place in `site/redirects.php`, and `check` names those that lead nowhere:
+
+  ```php
+  return [
+      '/ueber-uns.html' => 'pg_01MAC…',              // a Page, wherever clients move it
+      '/?p=1003' => 'pg_01MAD…#anmeldung',           // an address with a query, and an anchor
+      '/wp-content/uploads/plan.pdf' => 'md_01MAE…', // a file of the media library
+      '/shop' => 'https://shop.example/',
+  ];
+  ```
+
+- **The page for paths that lead nowhere** is the Page at `content/404/`. Create it in the panel with the address `404`, show it neither in the menu nor in the search (`unlisted`), and write what helps a lost visitor. Without it, a plain page answers.

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
@@ -114,6 +115,35 @@ final readonly class Check
         foreach ((new Kit($site))->failures() as [$type, $label, $e]) {
             $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
             $problems[] = ['file' => "site/sections/$type.sample.json", 'message' => "in the Kit preview as $label: " . self::where($thrown, $site->code) . $thrown->getMessage()];
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The problems of `site/redirects.php`, each at its address: those of the file, a target that is not
+     * there or that visitors can't reach, and an address where a Page sits, which wins.
+     *
+     * @return list<array{path: string, message: string}>
+     */
+    public static function oldAddresses(SiteFiles $site): array
+    {
+        [$addresses, $problems] = $site->oldAddresses();
+        $tree = UrlTree::of($site);
+        $library = Library::of($site);
+        foreach ($addresses->all() as ['path' => $path, 'query' => $query, 'to' => $to]) {
+            $id = explode('#', $to)[0];
+            $message = match (true) {
+                $query === [] && $tree->page($path) !== null => 'never redirects, because a Page has this URL',
+                Ids::isMedia($id) => $library->url($id) === null ? "leads to $id, which the media library does not have" : null,
+                !str_starts_with($id, 'pg_') => null,
+                $tree->byId($id) === null => "leads to $id, which is no Page",
+                $tree->byId($id)[0]->status === 'draft' => "leads to $id, which is a draft, so visitors get a 404",
+                default => null,
+            };
+            if ($message !== null) {
+                $problems[] = ['path' => rtrim($path, '/') . ($query === [] ? '' : '/?' . http_build_query($query)), 'message' => $message];
+            }
         }
 
         return $problems;

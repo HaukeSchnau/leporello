@@ -344,6 +344,9 @@ final class Cli
         foreach (is_dir("$site->content/.changes/pending") ? Publish::of($site, $schema)->overdue() : [] as $set) {
             $problems['pending'][] = ['file' => "content/.changes/{$set['file']}", 'code' => 'overdue', 'message' => $set['message']];
         }
+        if (is_file("$site->code/site/redirects.php")) {
+            $problems['redirects'] = Check::oldAddresses($site);
+        }
         $exitCode = array_filter($problems) === [] ? 0 : 1;
 
         // A Stale translation is work to do, not a problem, so it leaves the exit code alone.

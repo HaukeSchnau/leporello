@@ -22,6 +22,9 @@ final readonly class UrlTree
     /** The slug Translation's path in `translations.<lang>`. */
     public const string SLUG = '$slug';
 
+    /** Where the Page sits in `content/` that visitors see at a path without one. */
+    public const string MISSING = '404';
+
     /** One URL segment, as `content/` names folders. */
     public const string SEGMENT = '/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/';
 
