@@ -532,9 +532,13 @@ export const make = (options: {
 
   /**
    * The session is gone. One that ran out keeps the unsaved edits for the next login; one that was
-   * ended, by disabling the account, a new password or logging out, takes them with it.
+   * ended, by disabling the account, a new password or logging out, takes them with it. Only the first
+   * answer that says so counts: a later one may come when the person has logged in again already.
    */
+  let ended = false
   const unauthorized = () => {
+    if (ended) return
+    ended = true
     looks++
     const ranOut = options.expiresAt !== undefined && Date.now() >= Date.parse(options.expiresAt)
     if (!ranOut) forget()
@@ -717,6 +721,14 @@ export const make = (options: {
     return result
   }
 
+  /** Whether the person described the photo `value` after the autosave of `sent` left, so that a refusal of it says nothing any more. */
+  const describedSince = (sent: Editing, value: unknown) => {
+    if (!Predicate.isString(value)) return false
+    const now = current()
+    const alt = now?.page === sent.page ? now.draft.values[AltText.key(value)] : undefined
+    return alt !== undefined && alt !== null && !Draft.equal(alt, sent.draft.values[AltText.key(value)])
+  }
+
   /** One autosave. The answer is why it failed, in the person's words, or null. */
   const saveOnce = async (): Promise<string | null> => {
     const before = current()
@@ -759,16 +771,19 @@ export const make = (options: {
           registry.set(noticeAtom, refusedDelete.message)
           return null
         }
-        const refused = refusals(before, request, result.failure.problems)
+        const all = refusals(before, request, result.failure.problems)
+        const refused = Object.fromEntries(Object.entries(all).filter(([, refusal]) => !describedSince(before, refusal.value)))
+        if (Object.keys(refused).length < Object.keys(all).length) again = true
         if (Object.keys(refused).length > 0) {
           registry.update(openAtom, (open) => updateEditing(open, before.page, (now) => ({ ...now, refused: { ...now.refused, ...refused } })))
           // The next autosave leaves the refused values out, unless they are what the server holds already.
           const now = current()
           const next = now === undefined ? null : requestOf(now)
-          again = next === null || !Draft.sameChanges(next.changes, request.changes)
+          again = again || next === null || !Draft.sameChanges(next.changes, request.changes)
           if (!again) say("failed")
           return again ? null : HAS_PROBLEMS
         }
+        if (again) return null
         registry.set(noticeAtom, `Speichern ging nicht: ${listed(result.failure.problems)}`)
         say("failed")
         return `Speichern ging nicht: ${listed(result.failure.problems)}.`
@@ -1267,6 +1282,7 @@ export const make = (options: {
    * record, so the next login, maybe someone else's, never finds this one's draft open.
    */
   const start = () => {
+    ended = false
     const unsubscribe = registry.subscribe(openAtom, (now) => {
       const open = editing(now)
       if (open === undefined) return
@@ -1277,6 +1293,7 @@ export const make = (options: {
     const interval = setInterval(onFocus, RECHECK_MS)
     window.addEventListener("focus", onFocus)
     return () => {
+      ended = true
       unsubscribe()
       clearInterval(interval)
       clearTimeout(timer)

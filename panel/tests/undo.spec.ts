@@ -380,6 +380,46 @@ test("edits made after the session ran out come back after the next login", asyn
     ])
 })
 
+test("a save that hears only after the next login that the session ran out neither loses edits nor ends the new session", async ({ page, site }) => {
+  await openKurs(page, site)
+  const sessions = join(site.root, "storage/sessions")
+  for (const file of await readdir(sessions)) {
+    const record = JSON.parse(await readFile(join(sessions, file), "utf8"))
+    await writeFile(join(sessions, file), JSON.stringify({ ...record, expiresAt: Math.floor(Date.now() / 1000) - 60 }))
+  }
+  let answer = () => {}
+  const later = new Promise<void>((resolve) => (answer = resolve))
+  let isLate = true
+  await page.route(/\/change-set$/, async (route) => {
+    if (!isLate) return route.continue()
+    isLate = false
+    const response = await route.fetch()
+    await later
+    await route.fulfill({ response })
+  })
+  await page.clock.setFixedTime(Date.now() + 8 * 86_400_000)
+  const sent = page.waitForRequest((request) => request.method() === "PUT")
+  await raum(page).fill("Hafenspeicher")
+  await sent
+  // The window comes back, and the panel asks the server how things stand.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+  await expect(page.getByText("Deine Sitzung ist abgelaufen.")).toBeVisible()
+
+  await page.clock.setFixedTime(Date.now())
+  await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
+  await page.getByLabel("Passwort").fill(PASSWORD)
+  await page.getByRole("button", { name: "Anmelden" }).click()
+  await site.secondFactor(page)
+  await expect(raum(page)).toHaveValue("Hafenspeicher")
+  const answered = page.waitForResponse((response) => response.request().method() === "PUT" && response.status() === 401)
+  answer()
+  await answered
+
+  await saved(page)
+  await page.reload()
+  await expect(raum(page)).toHaveValue("Hafenspeicher")
+})
+
 test("typing a whole session in rich text is one undo step, and redo brings it back", async ({ page, site }) => {
   await openKurs(page, site)
   const kurztext = page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: "Kurztext" })

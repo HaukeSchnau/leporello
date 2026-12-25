@@ -127,6 +127,27 @@ test("Schritt zurück takes back the description, then the photo, and an emptied
   await expect(status(page)).toContainText("Alles ist veröffentlicht")
 })
 
+test("a description typed while the server still refuses the photo without one goes out with it", async ({ page, site }) => {
+  await logIn(page, site)
+  await openTitelbild(page)
+  let answer = () => {}
+  const typed = new Promise<void>((resolve) => (answer = resolve))
+  const saves: Array<number> = []
+  await page.route(/\/panel\/api\/pages\/[^/]+\/change-set$/, async (route) => {
+    const response = await route.fetch()
+    if (saves.push(response.status()) === 1) await typed
+    await route.fulfill({ response })
+  })
+  await bild(page).getByLabel("Bild hochladen").setInputFiles(await site.photo("dinkelbrot.jpg", 1200, 800))
+  await expect.poll(() => saves).toEqual([422])
+  await description(page).fill(DESCRIPTION)
+  await description(page).blur()
+  answer()
+
+  await expect(status(page)).toContainText("Gespeichert")
+  await expect(publishButton(page)).toBeEnabled()
+})
+
 test("a photo and its description survive a reload, and a description without its photo stays out of the draft", async ({ page, site }) => {
   await logIn(page, site)
   await openTitelbild(page)
