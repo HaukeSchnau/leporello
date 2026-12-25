@@ -1160,7 +1160,7 @@ final class DeployTest extends TestCase
             self::markTestSkipped('Set LEPORELLO_TEST_HTTPD to an Apache httpd binary.');
         }
         $fastCgi = $this->startHostFpm();
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         file_put_contents($this->serverRun() . '/httpd.conf', $this->httpdConf(dirname($httpd, 2), $this->serverRun(), $fastCgi));
         $this->spawn([$httpd, '-f', $this->serverRun() . '/httpd.conf', '-DFOREGROUND'], $this->serverRun() . '/server.out');
         $this->awaitServer();

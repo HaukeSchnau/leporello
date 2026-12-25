@@ -26,7 +26,7 @@ trait NginxWebspace
             Assert::markTestSkipped('Set LEPORELLO_TEST_NGINX to an nginx binary.');
         }
         $fastCgi = $this->startFpm();
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         $run = $this->serverRun();
         file_put_contents("$run/nginx.conf", $this->nginxConf(dirname($nginx, 2), $run, $fastCgi));
         $this->startWebServer([$nginx, '-p', $run, '-e', "$run/error.log", '-c', "$run/nginx.conf"]);

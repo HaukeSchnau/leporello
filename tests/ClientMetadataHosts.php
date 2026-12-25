@@ -51,7 +51,7 @@ trait ClientMetadataHosts
             ...$extra,
         ], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
 
-        $address = self::freeAddress();
+        $address = FreeAddress::next();
         $hosts = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/client-metadata-server.php', $address, $folder], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
         Assert::assertIsResource($hosts);
         $this->metadataHosts = $hosts;

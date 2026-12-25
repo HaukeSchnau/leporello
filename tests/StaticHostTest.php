@@ -49,7 +49,7 @@ final class StaticHostTest extends TestCase
         }
         $this->writeHistory();
         self::assertSame(0, $this->leporello(['export'])[0]);
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         $port = substr($this->address, strrpos($this->address, ':') + 1);
         $this->serve([$python, '-m', 'http.server', $port, '--bind', '127.0.0.1', '--directory', "$this->site/public"]);
 
@@ -119,7 +119,7 @@ final class StaticHostTest extends TestCase
         $this->addSchoolNews($this->site);
         $this->publish(self::move($this->pageId('aktuelles'), 'aktuelles', 'neues'));
         self::assertSame(0, $this->leporello(['export'])[0]);
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         file_put_contents("$this->site.httpd.conf", $this->httpdConf(dirname($httpd, 2)));
         $this->serve([$httpd, '-f', "$this->site.httpd.conf", '-DFOREGROUND']);
 
@@ -145,7 +145,7 @@ final class StaticHostTest extends TestCase
         mkdir("$this->site/content/entwurf");
         file_put_contents("$this->site/content/entwurf/page.json", '{"format": 2, "id": "pg_01JFQ9ENTWVRF0000000000000", "template": "seite", "status": "draft", "fields": {"title": "Entwurf"}}');
         self::assertSame(0, $this->leporello(['export'])[0]);
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         file_put_contents("$this->site.httpd.conf", $this->httpdConf(dirname($httpd, 2)));
         $this->serve([$httpd, '-f', "$this->site.httpd.conf", '-DFOREGROUND']);
 
@@ -298,15 +298,5 @@ final class StaticHostTest extends TestCase
         }
 
         return ['status' => (int) substr($lines[0], 9, 3), 'headers' => $headers, 'body' => $body];
-    }
-
-    private static function freeAddress(): string
-    {
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
-        self::assertIsResource($probe);
-        $address = (string) stream_socket_get_name($probe, false);
-        fclose($probe);
-
-        return $address;
     }
 }

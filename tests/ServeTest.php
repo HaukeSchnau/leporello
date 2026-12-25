@@ -135,10 +135,7 @@ final class ServeTest extends TestCase
 
     private function serve(): void
     {
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
-        self::assertIsResource($probe);
-        $port = (int) substr((string) strrchr((string) stream_socket_get_name($probe, false), ':'), 1);
-        fclose($probe);
+        $port = (int) explode(':', FreeAddress::next())[1];
         $log = "$this->site.serve.log";
         $server = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'serve', (string) $port], [1 => ['file', "$this->site/serve.json", 'w'], 2 => ['file', $log, 'w']], $pipes, $this->site);
         self::assertIsResource($server);

@@ -172,14 +172,13 @@ const enrolAnna = async (url: string) => {
   return { api, secret }
 }
 
-const freePort = () =>
-  new Promise<number>((done, fail) => {
+/** A port below those the system gives to outgoing connections, of which a test run has thousands: one of them could take it before the server does. */
+const freePort = (): Promise<number> =>
+  new Promise((done) => {
+    const port = 10_000 + Math.floor(Math.random() * 20_000)
     const probe = createServer()
-    probe.once("error", fail)
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address()
-      probe.close(() => (typeof address === "object" && address !== null ? done(address.port) : fail(new Error("no port"))))
-    })
+    probe.once("error", () => done(freePort()))
+    probe.listen(port, "127.0.0.1", () => probe.close(() => done(port)))
   })
 
 const leporello = async (root: string, args: ReadonlyArray<string>, env: Record<string, string> = {}) =>

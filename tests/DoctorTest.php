@@ -341,7 +341,7 @@ final class DoctorTest extends TestCase
     {
         $folder = "$this->site.https";
         mkdir($folder);
-        $address = self::freeAddress();
+        $address = FreeAddress::next();
         $https = proc_open([PHP_BINARY, __DIR__ . '/fixtures/hosts/client-metadata-server.php', $address, $folder], [0 => ['file', '/dev/null', 'r'], 1 => ['file', "$folder/out", 'a'], 2 => ['file', "$folder/out", 'a']], $pipes);
         self::assertIsResource($https);
         $this->https = $https;

@@ -247,7 +247,7 @@ final class SecondFactorTest extends TestCase
         $php = ['-d', 'disable_functions=link'];
         $this->restartServer($env, $php);
         $one = $this->address;
-        $this->address = self::freeAddress();
+        $this->address = FreeAddress::next();
         $this->spawn([PHP_BINARY, ...self::FRESH_CODE, ...$php, '-S', $this->address, '-t', $this->site, "$this->site/index.php"], $this->serverLogFile(), $env);
         $this->awaitServer();
         $login = (string) json_encode(['credential' => $passkey->get($this->challenge('login/passkey/options'))]);

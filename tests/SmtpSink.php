@@ -31,10 +31,7 @@ trait SmtpSink
     {
         $this->mailbox = "$this->site.mailbox";
         mkdir($this->mailbox);
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
-        Assert::assertIsResource($probe);
-        $address = (string) stream_socket_get_name($probe, false);
-        fclose($probe);
+        $address = FreeAddress::next();
         $log = "$this->mailbox/server.log";
         $server = proc_open(
             [PHP_BINARY, __DIR__ . '/fixtures/hosts/smtp-server.php', $address, $mode, $this->mailbox, self::MAILBOX_USER, self::MAILBOX_PASSWORD],
