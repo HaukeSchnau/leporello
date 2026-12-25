@@ -137,7 +137,7 @@ final class MediaUploadTest extends TestCase
     public function testAFilmLargerThanPhpsMemoryIsTakenIn(): void
     {
         self::writeLongFilm("$this->site.mp4", 30);
-        $this->restartServer([], ['-d', 'memory_limit=24M']);
+        $this->restartServer([], ['-d', 'memory_limit=24M', '-d', 'post_max_size=64M']);
 
         $response = $this->upload('hafen.mp4', (string) file_get_contents("$this->site.mp4"));
         unlink("$this->site.mp4");

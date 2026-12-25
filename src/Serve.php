@@ -53,7 +53,8 @@ final class Serve
         $token = bin2hex(random_bytes(16));
         $url = "http://localhost:$port";
         fwrite($stdout, Json::encode(['site' => "$url/", 'panel' => $url . self::LOGIN . $token]));
-        $arguments = ['-d', 'opcache.revalidate_freq=0', '-d', 'upload_max_filesize=64M', '-d', 'post_max_size=64M', '-S', "localhost:$port", '-t', $webspace, dirname(__DIR__) . '/webspace/serve.php'];
+        // From PHP 8.6 on, its server holds every body to post_max_size, an upload by PUT too. Web servers don't.
+        $arguments = ['-d', 'opcache.revalidate_freq=0', '-d', 'post_max_size=' . (max(Upload::MAX_BYTES) >> 20) + 1 . 'M', '-S', "localhost:$port", '-t', $webspace, dirname(__DIR__) . '/webspace/serve.php'];
         $env = [
             'LEPORELLO_SERVE' => $token,
             'LEPORELLO_AUTOLOAD' => (string) realpath(is_string($GLOBALS['_composer_autoload_path'] ?? null) ? $GLOBALS['_composer_autoload_path'] : dirname(__DIR__) . '/vendor/autoload.php'),

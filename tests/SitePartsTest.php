@@ -228,7 +228,8 @@ final class SitePartsTest extends TestCase
 
         self::assertSame('', $stderr);
         self::assertSame(1, $exitCode);
-        self::assertSame([['file' => $file, 'message' => $message]], self::decode($stdout)['render']);
+        // From PHP 8.6 on, PHP says "Cannot redeclare function".
+        self::assertSame([['file' => $file, 'message' => $message]], self::decode(str_replace('Cannot redeclare function ', 'Cannot redeclare ', $stdout))['render']);
     }
 
     public function testCheckNamesThePartThatThrowsOrReadsTheClock(): void

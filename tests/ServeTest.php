@@ -71,6 +71,22 @@ final class ServeTest extends TestCase
         }
     }
 
+    public function testItTakesABodyAsLargeAsTheLargestFilm(): void
+    {
+        $this->serve();
+        $address = (string) parse_url($this->url, PHP_URL_HOST) . ':' . parse_url($this->url, PHP_URL_PORT);
+        $socket = stream_socket_client("tcp://$address", $errorCode, $error, 5);
+        self::assertIsResource($socket, (string) $error);
+        stream_set_timeout($socket, 60);
+        fwrite($socket, "PUT /panel/api/media HTTP/1.0\r\nHost: $address\r\nContent-Length: " . (128 << 20) . "\r\n\r\n");
+        $chunk = str_repeat("\0", 1 << 20);
+        for ($i = 0; $i < 128; $i++) {
+            fwrite($socket, $chunk);
+        }
+
+        self::assertStringContainsString(' 401 ', (string) fgets($socket), 'Leporello answers, which asks for a login first.');
+    }
+
     public function testItServesAnyPartOfAFilmAsApacheDoes(): void
     {
         [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/film.mp4']);
@@ -146,9 +162,13 @@ final class ServeTest extends TestCase
     private function get(string $path, array $headers = []): array
     {
         $context = stream_context_create(['http' => ['header' => $headers, 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 60]]);
-        $body = file_get_contents($this->url . $path, false, $context);
-        self::assertIsString($body);
-        $answer = $http_response_header;
+        $stream = fopen($this->url . $path, 'r', false, $context);
+        self::assertIsResource($stream);
+        $body = (string) stream_get_contents($stream);
+        $answer = stream_get_meta_data($stream)['wrapper_data'] ?? null;
+        self::assertIsArray($answer);
+        $answer = array_values(array_filter($answer, is_string(...)));
+        fclose($stream);
 
         return [(int) substr($answer[0], 9, 3), $body, implode("\n", $answer)];
     }
