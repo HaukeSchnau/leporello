@@ -9,7 +9,7 @@ use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
- * The one lock per Site. Every write to `page.json`, the Change log and an existing pending file
+ * The one lock per Site, and a second one for who builds the search index (SearchIndex). Every write to `page.json`, the Change log and an existing pending file
  * happens while it is held. Readers never take it, and neither does creating a fresh pending file.
  *
  * `flock` on `.changes/lock` is the default. Where `flock` does not exclude, the `mkdir` lock
@@ -22,10 +22,23 @@ final readonly class SiteLock
     public const int DEFAULT_LEASE = 30;
 
     private function __construct(
-        private string $changes,
+        private string $folder,
         private bool $directory,
         private int $lease,
+        private string $points = '',
     ) {}
+
+    /**
+     * A lock of its own, in the Site's mode, for the one who builds the search index. Whoever wants both takes
+     * the Site lock first. Its lease is that of the Site lock.
+     */
+    public static function forSearch(SiteFiles $site): self
+    {
+        $folder = $site->storage('search');
+        is_dir("$folder/tmp") || @mkdir("$folder/tmp");
+
+        return new self($folder, Doctor::lockMode($site) !== 'flock', self::lease(), 'search-');
+    }
 
     /**
      * The Site's lock in the mode the doctor check chose: `mkdir` where `flock` does not exclude,
@@ -37,12 +50,18 @@ final readonly class SiteLock
         if (Doctor::lockMode($site) === 'flock') {
             return self::flock($changes);
         }
+
+        return self::mkdir($changes, self::lease());
+    }
+
+    private static function lease(): int
+    {
         $lease = getenv('LEPORELLO_LOCK_LEASE');
         if ($lease !== false && !ctype_digit($lease)) {
             throw new \UnexpectedValueException("LEPORELLO_LOCK_LEASE must be a whole number of seconds, not $lease.");
         }
 
-        return self::mkdir($changes, $lease === false ? self::DEFAULT_LEASE : (int) $lease);
+        return $lease === false ? self::DEFAULT_LEASE : (int) $lease;
     }
 
     public static function flock(string $changes): self
@@ -86,7 +105,7 @@ final readonly class SiteLock
      */
     private function holdFlock(callable $work, bool $wait): ?array
     {
-        $lock = fopen("$this->changes/lock", 'c');
+        $lock = fopen("$this->folder/lock", 'c');
         if ($lock === false) {
             throw new \RuntimeException('Could not take the Site lock.');
         }
@@ -96,9 +115,9 @@ final readonly class SiteLock
             return $wait ? throw new \RuntimeException('Could not take the Site lock.') : null;
         }
         try {
-            TestHooks::crashPoint('locked');
+            TestHooks::crashPoint("{$this->points}locked");
             $result = $work();
-            TestHooks::crashPoint('unlocking');
+            TestHooks::crashPoint("{$this->points}unlocking");
 
             return [$result];
         } finally {
@@ -118,9 +137,9 @@ final readonly class SiteLock
      */
     private function holdDirectory(callable $work, bool $wait): ?array
     {
-        $lock = "$this->changes/lock.d";
+        $lock = "$this->folder/lock.d";
         $token = bin2hex(random_bytes(8));
-        $claim = "$this->changes/tmp/lock-$token";
+        $claim = "$this->folder/tmp/lock-$token";
         if (!mkdir($claim)) {
             throw new \RuntimeException("Could not create the lock claim $claim.");
         }
@@ -143,9 +162,9 @@ final readonly class SiteLock
             usleep(random_int(1_000, 10_000));
         }
         try {
-            TestHooks::crashPoint('locked');
+            TestHooks::crashPoint("{$this->points}locked");
             $result = $work();
-            TestHooks::crashPoint('unlocking');
+            TestHooks::crashPoint("{$this->points}unlocking");
 
             return [$result];
         } finally {

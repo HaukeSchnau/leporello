@@ -200,7 +200,7 @@ for (const width of [1440, 390]) {
       expect(await liveTitle(site)).toBe("Brotbackkurs am Deich")
     })
 
-    test("logging out drops what was not saved, of every Page", async ({ page, site }) => {
+    test("logging out names what was not saved, of every Page, and drops it only when the person says so", async ({ page, site }) => {
       await logIn(page, site)
       for (const [id, title] of [
         [KONTAKT, "Kontakt"],
@@ -220,6 +220,19 @@ for (const width of [1440, 390]) {
       // On a phone the rail with "Abmelden" shows on the start screen.
       if (width < 900) await page.getByRole("link", { name: "Leporello" }).click()
       await page.getByRole("button", { name: "Abmelden" }).click()
+      const asked = page.getByRole("dialog", { name: "Noch nicht alles gespeichert" })
+      await expect(asked.getByRole("listitem")).toHaveCount(2)
+      await expect(asked).toContainText("Änderungen an Brotbackkurs")
+      await expect(asked).toContainText("Änderungen an Kontakt")
+      await shot(page, "abmelden", width)
+      await asked.getByRole("link", { name: "Kontakt" }).click()
+      await expect(asked).toHaveCount(0)
+      await expect(titel(page)).toHaveValue("")
+      expect(await kept(page)).toHaveLength(2)
+
+      if (width < 900) await page.getByRole("link", { name: "Leporello" }).click()
+      await page.getByRole("button", { name: "Abmelden" }).click()
+      await asked.getByRole("button", { name: "Trotzdem abmelden" }).click()
       await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
       expect(await kept(page)).toEqual([])
 
@@ -227,6 +240,39 @@ for (const width of [1440, 390]) {
       await openPage(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       await expect(back(page)).toHaveCount(0)
+    })
+
+    test("what was typed in a Field the website has no more is shown to copy, and the rest comes back", async ({ page, site, context }) => {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"])
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      const reconnect = await cutOff(page)
+      await page.getByRole("textbox", { name: "Raum", exact: true }).fill("Hafenspeicher, zweiter Stock")
+      await titel(page).fill("Brotbackkurs am Hafen")
+      await expect(status(page)).toContainText("Nicht gespeichert")
+      const schema = "releases/test/site/schema.php"
+      await site.write(schema, (await site.read(schema)).replace("            Text::make('raum', 'Raum')->translatable(false),\n", ""))
+      await expect.poll(async () => (await page.request.get(`${site.url}/panel/api/schema`)).text()).not.toContain('"raum"')
+      await reconnect()
+
+      await page.reload()
+
+      const gone = page.getByRole("region", { name: "Das Feld „Raum“ gibt es nicht mehr" })
+      await expect(gone).toContainText("Hafenspeicher, zweiter Stock")
+      await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
+      await expect.poll(() => draftTitle(page)).toBe("Brotbackkurs am Hafen")
+      await shot(page, "feld-weg", width)
+      await gone.getByRole("button", { name: "Text kopieren" }).click()
+      await expect(gone.getByRole("button", { name: "Kopiert" })).toBeVisible()
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Hafenspeicher, zweiter Stock")
+
+      // Undecided, it is still there the next time.
+      await page.reload()
+      await expect(gone).toContainText("Hafenspeicher, zweiter Stock")
+      await gone.getByRole("button", { name: "Brauche ich nicht mehr" }).click()
+      await expect(gone).toHaveCount(0)
+      await expect(status(page)).toContainText("Gespeichert")
+      await expect.poll(() => kept(page)).toEqual([])
     })
 
     test("what another tab saved over is offered, and goes back in only when the person says so", async ({ page, site }) => {
@@ -561,6 +607,30 @@ test("a browser whose clock lags the server keeps the edits of a session that ra
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
   await openPage(page, "Kontakt")
   await expect(titel(page)).toHaveValue("Schreib uns")
+})
+
+test("what was typed in a Section's Field the website has no more is shown to copy, and keeps nothing from being saved", async ({ page, site }) => {
+  await logIn(page, site)
+  await openPage(page, "Über die Backstube")
+  await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 2:/ }).click()
+  const reconnect = await cutOff(page)
+  const heading = page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: "Überschrift" })
+  await heading.fill("Offen ab sechs")
+  await expect(status(page)).toContainText("Nicht gespeichert")
+  const schema = "releases/test/site/schema.php"
+  const php = await site.read(schema)
+  const at = php.indexOf("SectionType::make('oeffnungszeiten'")
+  await site.write(schema, php.slice(0, at) + php.slice(at).replace(/\n *Text::make\('titel'[^\n]*/, ""))
+  await expect.poll(async () => JSON.parse(await (await page.request.get(`${site.url}/panel/api/schema`)).text()).sectionTypes.oeffnungszeiten.fields.map(({ name }: { name: string }) => name)).not.toContain("titel")
+  await reconnect()
+
+  await page.reload()
+
+  const gone = page.getByRole("region", { name: "Das Feld „Überschrift“ gibt es nicht mehr" })
+  await expect(gone).toContainText("Offen ab sechs")
+  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await titel(page).fill("Die Backstube")
+  await expect(status(page)).toContainText("Gespeichert")
 })
 
 test("a session that was ended takes what a tab had not saved with it", async ({ context, page, site }) => {

@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Media;
+
+use Leporello\Content\Ids;
+use Leporello\SiteFiles;
+
+/**
+ * What became of each file the panel sent, for a panel whose session or connection ended before the answer
+ * came. The panel names an upload by a ULID of its own, and asks for it after the next login.
+ *
+ * A receipt is `storage/state/uploads/<ULID>`. It is locked while the server takes the file in, so whoever asks
+ * meanwhile waits for the end, also when the process dies. It only grows, by a line each time: the file's ID
+ * before anything is stored, and `stored` once it is in the library or waits to go online with others. A process killed between
+ * the two leaves the ID, and the library says whether the file made it.
+ */
+final readonly class Receipts
+{
+    /** The panel asks no longer than this after it sent a file (panel/src/Uploads.ts). */
+    private const int KEPT_DAYS = 30;
+
+    private const string STORED = 'stored';
+
+    private string $folder;
+
+    public function __construct(SiteFiles $site, private string $author)
+    {
+        $this->folder = $site->storage('state/uploads');
+    }
+
+    public static function isKey(mixed $key): bool
+    {
+        return is_string($key) && preg_match('/\A' . Ids::ULID . '\z/', $key) === 1;
+    }
+
+    /**
+     * Answers an upload under the receipt $key, from before the server has read any of it.
+     *
+     * @param \Closure(\Closure(string): void): array{int, string, array<string, string>} $answer gets what notes
+     *     the file's ID, for just before it is stored, and gives the response
+     * @return array{int, string, array<string, string>}
+     */
+    public function during(string $key, \Closure $answer): array
+    {
+        foreach (glob("$this->folder/*") ?: [] as $old) {
+            if (@filemtime($old) < time() - self::KEPT_DAYS * 86400) {
+                @unlink($old);
+            }
+        }
+        $receipt = fopen("$this->folder/$key", 'a') ?: throw new \RuntimeException("Could not open storage/state/uploads/$key.");
+        flock($receipt, LOCK_EX);
+        try {
+            $note = function (string $line) use ($receipt): void {
+                fwrite($receipt, "$this->author $line\n");
+                fflush($receipt);
+            };
+            $response = $answer($note);
+            if ($response[0] < 300) {
+                $note(self::STORED);
+            }
+
+            return $response;
+        } finally {
+            fclose($receipt);
+        }
+    }
+
+    /**
+     * Whether the server stored the file of $key, once it is done with it.
+     *
+     * @param \Closure(string): bool $holds whether the library, or a set that waits, has the file with an ID
+     */
+    public function has(string $key, \Closure $holds): bool
+    {
+        $receipt = @fopen("$this->folder/$key", 'r');
+        if ($receipt === false) {
+            return false;
+        }
+        flock($receipt, LOCK_SH);
+        $lines = explode("\n", (string) stream_get_contents($receipt));
+        fclose($receipt);
+        foreach ($lines as $line) {
+            [$author, $what] = [...explode(' ', $line, 2), ''];
+            if ($author === $this->author && ($what === self::STORED || $holds($what))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

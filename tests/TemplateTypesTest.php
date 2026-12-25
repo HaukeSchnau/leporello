@@ -71,6 +71,50 @@ final class TemplateTypesTest extends TestCase
 
         PHP;
 
+    public function testAPartReadsAFieldOfEveryTemplateThatHasItWithoutNamingThem(): void
+    {
+        mkdir("$this->site/site/parts");
+        file_put_contents("$this->site/site/parts/kopf.php", <<<'PHP'
+            <?php
+
+            namespace Site\Parts;
+
+            use Leporello\Render\PageView;
+            use Site\HasInhalt;
+            use Site\HasStart;
+            use Site\HasTitle;
+
+            function kopf(PageView $page): void
+            {
+                echo $page instanceof HasStart ? $page->start->format('Y') : '';
+                foreach ($page instanceof HasInhalt ? $page->inhalt : [] as $section) {
+                    echo $section->id;
+                }
+            }
+
+            function zeile(HasTitle&HasStart $page): void
+            {
+                echo $page->title, $page->start->format('Y'), $page->url();
+            }
+
+            PHP);
+        file_put_contents("$this->site/site/templates/termin.php", "<?php /** @var \\Site\\TerminPage \$page */ ?>\n<?php Site\\Parts\\kopf(\$page) ?>\n<p><?php Site\\Parts\\zeile(\$page) ?></p>\n");
+
+        [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
+
+        self::assertSame(0, $exitCode, $stdout);
+        [$exitCode, $stdout] = $this->leporello(['export']);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertMatchesRegularExpression('~\d{4}\s*<p>Brotbackkurs\d{4}/termine/brotbackkurs/</p>~', $this->read('public/termine/brotbackkurs/index.html'));
+
+        file_put_contents("$this->site/site/parts/kopf.php", str_replace('$page->start->format(\'Y\'), $page->url()', '$page->ende', $this->read('site/parts/kopf.php')));
+        file_put_contents("$this->site/site/templates/seite.php", "<?php /** @var \\Site\\SeitePage \$page */ ?>\n<?php Site\\Parts\\zeile(\$page) ?>\n");
+        [, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
+        $phpstan = self::decode($stdout)['phpstan'];
+        self::assertIsArray($phpstan);
+        self::assertSame(['site/parts/kopf.php', 'site/templates/seite.php'], array_keys(array_count_values(array_filter(array_column($phpstan, 'path'), is_string(...)))), 'A Field it doesn\'t ask for, and a Page without a start.');
+    }
+
     public function testCheckReportsEachPlantedTemplateMistakeWithFileAndLine(): void
     {
         file_put_contents("$this->site/site/templates/termin.php", self::TYPOS);
@@ -99,6 +143,19 @@ final class TemplateTypesTest extends TestCase
         self::assertContains('site/templates/angebot.php:2: Access to an undefined property Site\\ZeitraumValue::$bsi.', $found);
         self::assertContains('site/templates/angebot.php:3: Parameter #1 $string of function strlen expects string, string|null given.', $found);
         self::assertContains('site/templates/termin.php:6: Strict comparison using === between Site\Tone::Hell and Site\Tone::Dunkel will always evaluate to false.', $found);
+    }
+
+    public function testFieldsWhoseNamesDifferOnlyInCaseLeaveTheClassesLoadable(): void
+    {
+        $schema = "$this->site/site/schema.php";
+        $before = (string) file_get_contents($schema);
+        $after = str_replace("Template::make('termin', 'Termin')->fields(\n            \$titel(),", "Template::make('termin', 'Termin')->fields(\n            \$titel(), Text::make('tiTle', 'Zweiter Titel'),", $before);
+        self::assertNotSame($before, $after);
+        file_put_contents($schema, $after);
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check']);
+
+        self::assertSame([0, ''], [$exitCode, $stderr], $stdout);
     }
 
     public function testTheSameReadsWrittenCorrectlyPass(): void

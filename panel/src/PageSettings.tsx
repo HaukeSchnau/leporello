@@ -122,6 +122,8 @@ function Place(props: { readonly editing: Editor.Editing; readonly controller: E
   const under = PageTree.parent(path)
   const slug = PageTree.slug(path)
   const about = `${id}-about`
+  // Only a Page that visitors reach has an address to lead on from.
+  const isOnline = !props.editing.created && props.editing.draft.before["$status"] !== "draft"
   return (
     <div className="fld" ref={box}>
       <label className="fld-l" htmlFor={`${id}-under`}>
@@ -160,7 +162,7 @@ function Place(props: { readonly editing: Editor.Editing; readonly controller: E
       </span>
       <div className="fld-about" id={about}>
         {problem === undefined ? (
-          <span className="hint">Die alte Adresse leitet nach dem Veröffentlichen auf die neue weiter.</span>
+          isOnline && <span className="hint">Die alte Adresse leitet nach dem Veröffentlichen auf die neue weiter.</span>
         ) : (
           <span className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {problem}

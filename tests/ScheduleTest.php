@@ -290,6 +290,27 @@ final class ScheduleTest extends TestCase
         self::assertSame([], $this->scheduled());
     }
 
+    public function testASetWhoseTimePassedDuringARollbackSaysSoAndTakesANewTime(): void
+    {
+        self::assertSame(200, $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['field' => '$status', 'before' => 'listed', 'after' => 'draft']]])['status']);
+        $id = self::stringAt(self::body($this->api('POST', 'pages/' . self::KURS . '/change-set/schedule', ['rev' => 1, 'start' => self::START, 'end' => self::END])), 'id');
+        self::assertSame(0, $this->leporello(['migrate', '1'], ['LEPORELLO_TEST_NOW' => self::NOW])[0]);
+        self::assertSame([], $this->pendingFiles(), 'The older release has no place for it.');
+        self::assertSame(0, $this->leporello(['migrate'], ['LEPORELLO_TEST_NOW' => '2027-12-20T08:00:00Z'])[0]);
+        $this->at('2027-12-20T08:00:00Z');
+
+        self::assertSame(['missed', 0], [$this->entry($id)['status'], $this->entry($id)['moved']]);
+
+        $late = $this->reschedule($id, ['start' => self::START, 'end' => self::END]);
+        self::assertSame([422, 'startPassed'], [$late['status'], self::body($late)['code']]);
+        $again = $this->reschedule($id, ['start' => '2027-12-21T06:00', 'end' => self::END]);
+        self::assertSame(200, $again['status'], $again['body']);
+        self::assertSame('approved', $this->entry($id)['status']);
+        $this->at('2027-12-21T05:00:00Z');
+        self::assertSame(404, $this->get('/termine/brotbackkurs/')['status']);
+        self::assertSame('draft', self::decode($this->read(self::KURS_FILE))['status']);
+    }
+
     public function testCancellingTheEndDeletesTheScheduledRevertAndTheChangeStays(): void
     {
         $id = $this->schedule(['title' => 'Kurs im Advent']);

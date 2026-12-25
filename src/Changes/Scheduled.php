@@ -101,7 +101,8 @@ final readonly class Scheduled
     /**
      * Moves the times of the scheduled set $id, which $by then approves. A scheduled revert has only
      * an $end: a later one moves it, and null deletes it, so the change it would undo stays. Nothing
-     * moves when the set has other times by now than $before, those the person saw.
+     * moves when the set has other times by now than $before, those the person saw. A set that missed its
+     * time takes a new one, which approves it again.
      *
      * @param array{start: ?string, end: ?string} $before on the Site's wall clock
      * @return BadTime|array{result: 'moved'|'cancelled'|'gone'|'conflicted'|'movedAgain', id: string}
@@ -121,7 +122,7 @@ final readonly class Scheduled
 
                 return ['result' => 'cancelled', 'id' => $id];
             }
-            if ($set->status === 'conflicted') {
+            if ($set->status === 'conflicted' && !$set->missedItsTime()) {
                 return ['result' => 'conflicted', 'id' => $id];
             }
             if ($set->isScheduledRevert()) {

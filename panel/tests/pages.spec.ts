@@ -83,6 +83,24 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Osterbacken für Kinder" })).toBeVisible()
     })
 
+    test("a new Page has its place in its own preview, and promises no redirect from an address it never had", async ({ page, site }) => {
+      await site.write("releases/test/site/templates/seite.php", `<nav><?php foreach ($page->ancestors() as $above): ?><?= $above->title() ?> › <?php endforeach ?><?= $page->title ?></nav>`)
+      const hint = page.getByText("Die alte Adresse leitet nach dem Veröffentlichen auf die neue weiter.")
+      await logIn(page, site)
+      await page.getByRole("link", { name: "+ Neue Seite" }).click()
+      await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Seite" })
+      await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
+      await moveUnder(page, "Kontakt")
+      await page.getByRole("button", { name: "Anlegen" }).click()
+
+      await expect(page.frameLocator("iframe").getByText("Kontakt › Anfahrt")).toBeVisible()
+      await expect(address(page)).toHaveValue("anfahrt")
+      await expect(hint).toHaveCount(0)
+      if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/neue-seite-${width}.png`, fullPage: true })
+      await publish(page)
+      await expect(hint).toBeVisible()
+    })
+
     test("after a slug change is published, the old URL answers 301", async ({ page, site }) => {
       await logIn(page, site)
       await open(page, "Brotbackkurs")

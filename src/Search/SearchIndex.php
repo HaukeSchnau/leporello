@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\MediaChanges;
+use Leporello\Changes\SiteLock;
 use Leporello\Content\Page;
 use Leporello\Media\Library;
 use Leporello\Media\Upload;
@@ -25,11 +26,12 @@ use Leporello\TestHooks;
  *   Schema it was built from
  * - `search/<lang>/<version>/` holds that version's files (LanguageIndex)
  *
- * Every Publish brings it up to the log's head under the Site lock. One that only touched files no
+ * Every Publish brings it up to the log's head, under a lock of its own once the Site lock is free
+ * (refresh()). One that only touched files no
  * Page uses, such as an upload, changes nothing a visitor can find, so only the manifest's seq moves.
  * Otherwise a version is written in full into the temp folder and renamed into place, then the
  * manifest switches to it in one `rename`.
- * A crash before that leaves the old manifest serving the old version, and the next lock holder
+ * A crash before that leaves the old manifest serving the old version, and the next holder of the Site lock
  * sees the index behind the head and builds it again. The version before the current one stays
  * until the next switch, for visitors whose page loaded the old manifest. It is public, so it goes at
  * once when it could tell what is gone: after a redaction (dropPrevious()), and when a Page went offline
@@ -60,17 +62,65 @@ final readonly class SearchIndex
     }
 
     /**
-     * Builds each language's index again if it is behind $seq or another Schema built it. The
-     * caller holds the Site lock. Safe to repeat and to cut short.
+     * Brings each language's index up to $seq if it is behind or another Schema built it. The caller holds the
+     * Site lock. Building takes most of a Publish and would keep every visitor of a Page that isn't cached
+     * waiting, so it is left for when the Site lock is free. Only when a Page went offline or was deleted does
+     * it run here, since the search must not find that Page any more.
+     *
+     * Safe to repeat and to cut short.
      *
      * @param ?int $from the head when the caller took the lock. An index that was current then stays as it is
      *     when no change since is on a Page or on a file a Page uses.
+     * @return ?\Closure(): void what is left to do, which needs no Site lock
      */
-    public function refresh(int $seq, ?int $from = null): void
+    public function refresh(int $seq, ?int $from = null): ?\Closure
+    {
+        [$dump, $uses, $schema] = $this->inputs();
+        $isDone = true;
+        $hides = false;
+        foreach (self::languages($dump) as $lang) {
+            $manifest = self::manifestIn("$this->folder/$lang");
+            $isDone = $isDone && $manifest !== null && $this->isCurrent($lang, $seq, $schema) && $this->others("$this->folder/$lang", [$manifest['version'], $manifest['previous']]) === [];
+            $hides = $hides || ($manifest !== null && self::hidSince($this->site, $manifest['seq'], ['draft', 'unlisted']));
+        }
+        if ($isDone) {
+            return null;
+        }
+        $update = fn () => SiteLock::forSearch($this->site)->hold(fn () => $this->update($seq, $from, $dump, $uses, $schema));
+        if (!$hides) {
+            return $update;
+        }
+        $update();
+
+        return null;
+    }
+
+    /**
+     * What an index is built from besides the Pages. The caller holds the Site lock.
+     *
+     * @return array{array<mixed>, array<string, mixed>, string} the dump, where each file is used, and hash()
+     */
+    private function inputs(): array
     {
         $dump = self::dump($this->site);
         $uses = (new Uses($this->site->content, $this->files))->refresh()['uses'];
-        $schema = self::hash($dump, $this->site, $uses);
+
+        return [$dump, $uses, self::hash($dump, $this->site, $uses)];
+    }
+
+    /**
+     * Builds what refresh() found to do. The caller holds the search lock, and may have let go of the Site lock.
+     * Then a Publish may write Pages meanwhile. Its log entry is there before it writes the first one, so
+     * while the head is still $seq, every Page read is as it was then. Otherwise that Publish builds the index.
+     *
+     * @param array<mixed> $dump
+     * @param array<string, mixed> $uses where each file is used, by its ID
+     */
+    private function update(int $seq, ?int $from, array $dump, array $uses, string $schema): void
+    {
+        if ($this->isOvertaken($seq)) {
+            return;
+        }
         $stale = [];
         foreach (self::languages($dump) as $lang) {
             $manifest = $this->isCurrent($lang, $seq, $schema) ? self::manifestIn("$this->folder/$lang") : null;
@@ -90,10 +140,28 @@ final readonly class SearchIndex
         if ($stale === []) {
             return;
         }
-        $indexes = self::indexes($this->site, $dump, array_filter(array_map(fn (string $lang): string => "$this->folder/$lang", array_combine($stale, $stale)), static fn (string $dir): bool => (self::manifestIn($dir)['schema'] ?? null) === $schema));
+        try {
+            $indexes = self::indexes($this->site, $dump, array_filter(array_map(fn (string $lang): string => "$this->folder/$lang", array_combine($stale, $stale)), static fn (string $dir): bool => (self::manifestIn($dir)['schema'] ?? null) === $schema));
+        } catch (\Throwable $e) {
+            // A Page moved away while it was read.
+            $indexes = $this->isOvertaken($seq) ? [] : throw $e;
+        }
+        if ($this->isOvertaken($seq)) {
+            return;
+        }
         foreach ($stale as $lang) {
             $this->switchTo($lang, $indexes[$lang], $seq, $schema);
         }
+    }
+
+    /**
+     * Whether another Publish went live after $seq.
+     *
+     * @phpstan-impure
+     */
+    private function isOvertaken(int $seq): bool
+    {
+        return self::log($this->site)->head() !== $seq;
     }
 
     /**
@@ -104,20 +172,22 @@ final readonly class SearchIndex
      */
     public function dropPrevious(int $seq): void
     {
-        $this->refresh($seq);
-        $languages = self::languages(self::dump($this->site));
-        foreach (glob("$this->folder/*", GLOB_ONLYDIR) ?: [] as $dir) {
-            if (!in_array(basename($dir), $languages, true)) {
-                // The Schema dropped this language, so nothing brings its index up to date.
-                $this->files->removeFolder($dir);
-                continue;
+        [$dump, $uses, $schema] = $this->inputs();
+        SiteLock::forSearch($this->site)->hold(function () use ($seq, $dump, $uses, $schema): void {
+            $this->update($seq, null, $dump, $uses, $schema);
+            foreach (glob("$this->folder/*", GLOB_ONLYDIR) ?: [] as $dir) {
+                if (!in_array(basename($dir), self::languages($dump), true)) {
+                    // The Schema dropped this language, so nothing brings its index up to date.
+                    $this->files->removeFolder($dir);
+                    continue;
+                }
+                $json = json_decode((string) @file_get_contents("$dir/manifest.json"), true);
+                if (is_array($json) && ($json['previous'] ?? null) !== null) {
+                    $this->changeManifest($dir, ['previous' => null]);
+                }
+                $this->removeAllBut($dir, [is_array($json) ? $json['version'] ?? null : null]);
             }
-            $json = json_decode((string) @file_get_contents("$dir/manifest.json"), true);
-            if (is_array($json) && ($json['previous'] ?? null) !== null) {
-                $this->changeManifest($dir, ['previous' => null]);
-            }
-            $this->removeAllBut($dir, [is_array($json) ? $json['version'] ?? null : null]);
-        }
+        });
     }
 
     /**
@@ -290,11 +360,20 @@ final readonly class SearchIndex
     /** @param list<mixed> $versions the version folders of $dir that stay */
     private function removeAllBut(string $dir, array $versions): void
     {
-        foreach (array_diff(scandir($dir) ?: [], ['.', '..', ...array_filter($versions, is_string(...))]) as $entry) {
-            if (is_dir("$dir/$entry")) {
-                $this->files->removeFolder("$dir/$entry");
-            }
+        foreach ($this->others($dir, $versions) as $entry) {
+            $this->files->removeFolder("$dir/$entry");
         }
+    }
+
+    /**
+     * @param list<mixed> $versions
+     * @return list<string> the folders of $dir besides $versions
+     */
+    private function others(string $dir, array $versions): array
+    {
+        $entries = array_diff(scandir($dir) ?: [], ['.', '..', ...array_filter($versions, is_string(...))]);
+
+        return array_values(array_filter($entries, static fn (string $entry): bool => is_dir("$dir/$entry")));
     }
 
     /**
@@ -315,12 +394,16 @@ final readonly class SearchIndex
         return $previous !== null && is_dir("$dir/$previous") ? $previous : null;
     }
 
-    /** Whether a Page went offline or was deleted after $seq. */
-    private static function hidSince(SiteFiles $site, int $seq): bool
+    /**
+     * Whether a Page was deleted or got one of $statuses after $seq.
+     *
+     * @param list<string> $statuses
+     */
+    private static function hidSince(SiteFiles $site, int $seq, array $statuses = ['draft']): bool
     {
         foreach (self::log($site)->since($seq) as [, , $changes]) {
             foreach ($changes as $change) {
-                if (($change->field === Page::STATUS && $change->after === 'draft') || ($change->field === '$page' && $change->after === null)) {
+                if (($change->field === Page::STATUS && in_array($change->after, $statuses, true)) || ($change->field === '$page' && $change->after === null)) {
                     return true;
                 }
             }

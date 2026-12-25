@@ -249,6 +249,10 @@ interface FileToSend {
   readonly file: { readonly bytes: Blob; readonly name: string }
   /** Hears how much of the file is sent, from 0 to 1. */
   readonly onProgress: (sent: number) => void
+  /** Whether other files belong to the same upload, with which it goes online. */
+  readonly more?: boolean
+  /** Names the upload, so that storedUploads() can say what became of it when its answer never came. */
+  readonly key?: string
 }
 
 /** Sends a file as the raw body. By XMLHttpRequest, because fetch doesn't say how much of a body it sent. */
@@ -260,6 +264,8 @@ const sendFile = (route: string, options: FileToSend) =>
     request.setRequestHeader("Content-Type", "application/octet-stream")
     request.setRequestHeader("X-Leporello-File-Name", encodeURIComponent(options.file.name))
     request.setRequestHeader("X-Leporello-Csrf", options.csrf)
+    if (options.more === true) request.setRequestHeader("X-Leporello-More", "1")
+    if (options.key !== undefined) request.setRequestHeader("X-Leporello-Upload", options.key)
     request.upload.onprogress = (event) => options.onProgress(event.total === 0 ? 0 : event.loaded / event.total)
     request.onerror = (cause) => resume(Effect.fail(new Offline({ cause })))
     request.onload = () => {
@@ -501,10 +507,29 @@ const Uploaded = Schema.Struct({
   text: Schema.optionalKey(Schema.Boolean),
   /** The library had these bytes already, and `media` is the file that has them. */
   known: Schema.optionalKey(Schema.Boolean),
+  /** It goes online with the others of its upload, through publishFiles(). The person's drafts may use it already. */
+  waits: Schema.optionalKey(Schema.Boolean),
 })
 
-/** Adds a file to the library, live at once. Its title is its name without the extension. */
+/** Adds a file to the library, live at once or with those that belong to it. Its title is its name without the extension. */
 export const upload = (options: FileToSend) => sendFile("media", options).pipe(Effect.flatMap(decode(Uploaded)))
+
+/** Which of the uploads the server stored. It waits for one the server is still at. */
+export const storedUploads = (options: { readonly csrf: string; readonly keys: ReadonlyArray<string> }) =>
+  send("POST", "media/received", { csrf: options.csrf, body: { uploads: options.keys } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ stored: Schema.Array(Schema.String) }))),
+    Effect.map(({ stored }) => stored),
+  )
+
+/**
+ * Puts the files online that wait for the rest of their upload, in one Change set. It succeeds too when there are none.
+ * The answer names those the server dropped, since their bytes are gone. A tab that closes hears no answer, so then they wait on.
+ */
+export const publishFiles = (options: { readonly csrf: string; readonly keepalive?: boolean }) =>
+  send("POST", "media/publish", options.keepalive === true ? options : { ...options, body: {} }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.String, lost: Schema.Array(Schema.String) }))),
+    Effect.map(({ lost }) => lost),
+  )
 
 const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
 /** A version whose bytes the library keeps, with where to see it. */
@@ -768,8 +793,8 @@ const Scheduled = Schema.Struct({
   id: Schema.String,
   /** A change waiting for its start, or the end of one that is live. */
   kind: Schema.Literals(["change", "revert"]),
-  /** Overdue: its time has passed, but the server cannot publish it. */
-  status: Schema.Literals(["approved", "conflicted", "overdue"]),
+  /** Overdue: its time has passed, but the server cannot publish it. Missed: its time passed during a rollback, and it waits for a new one. */
+  status: Schema.Literals(["approved", "conflicted", "overdue", "missed"]),
   mine: Schema.Boolean,
   by: Schema.Literals(["person", "assistant"]),
   /** The Page or media file it changes. */
@@ -782,6 +807,8 @@ const Scheduled = Schema.Struct({
   changes: Schema.Number,
   /** How many of its Fields someone changed on the live Site since. */
   moved: Schema.Number,
+  /** What it fills that an update of the Site removed, which keeps all of it from going live. */
+  lost: Schema.Array(Schema.String),
 })
 /** A change that goes live, or back, by itself. */
 export interface Scheduled extends Schema.Schema.Type<typeof Scheduled> {}

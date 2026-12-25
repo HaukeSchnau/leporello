@@ -30,7 +30,7 @@ final class SchemaDiffTest extends TestCase
     private const string SO = 'it_01JFQA0Z2T0000000000000000';
     private const string HINWEIS = 'em_01JFQA0H1NWE1S000000000000';
 
-    private const array NOTHING = ['orphaned' => [], 'missing' => [], 'stale' => [], 'orphanedTranslations' => []];
+    private const array NOTHING = ['orphaned' => [], 'missing' => [], 'stale' => [], 'orphanedTranslations' => [], 'pending' => []];
 
     protected function setUp(): void
     {

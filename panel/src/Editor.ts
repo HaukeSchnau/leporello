@@ -11,6 +11,7 @@ import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
 import type { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
+import { Lost } from "./Lost.ts"
 import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
 import { Uploads } from "./Uploads.ts"
@@ -75,6 +76,10 @@ export interface Editing {
   readonly media: Api.MediaDetail | null
   /** Unsaved edits the browser keeps that were made on another state of the set than the server's: the person decides on each. */
   readonly offered: ReadonlyArray<Copy>
+  /** Unsaved edits the browser keeps for Fields the Schema no longer has: the person copies what they need. */
+  readonly gone: ReadonlyArray<Gone>
+  /** Whether `gone` still lies in the server's draft, since the browser could not keep it. The draft goes online once the person has dismissed it. */
+  readonly holdsGone: boolean
 }
 
 /** Edits the server does not hold, as the browser keeps them. `key` is where, and the set is the one they were made on. */
@@ -84,6 +89,22 @@ export interface Copy extends Draft.Unsaved {
   readonly rev: number
   /** Whether the person was asked about it already. Then only they put it back, also when the server is at that set again. */
   readonly offered: boolean
+  /** What the Field at each path was called, for the day the Schema has it no more. */
+  readonly labels: Readonly<Record<string, string>>
+}
+
+/** An unsaved edit whose Field is gone, in the copy at `key`. */
+export interface Gone {
+  readonly key: string
+  readonly path: string
+  readonly label: string
+  readonly value: unknown
+}
+
+/** A record whose last edits the server does not have, by its ID, with its title where the panel knows it. */
+export interface Unsaved {
+  readonly page: string
+  readonly title: string | null
 }
 
 export type Open =
@@ -518,13 +539,28 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
 const MOVED_AGAIN = "Online hat sich inzwischen noch einmal etwas geändert. Schau dir die neue Fassung an und entscheide noch einmal."
 
 const Values = Schema.Record(Schema.String, Schema.Unknown)
-const isUnsaved = Schema.is(Schema.Struct({ before: Values, saved: Schema.optionalKey(Values), values: Values, changeSet: Schema.optionalKey(Schema.NullOr(Schema.String)), rev: Schema.optionalKey(Schema.Number), offered: Schema.optionalKey(Schema.Boolean) }))
+const isUnsaved = Schema.is(
+  Schema.Struct({
+    before: Values,
+    saved: Schema.optionalKey(Values),
+    values: Values,
+    changeSet: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    rev: Schema.optionalKey(Schema.Number),
+    offered: Schema.optionalKey(Schema.Boolean),
+    labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  }),
+)
+const isGone = Schema.is(Schema.Struct({ gone: Schema.Array(Schema.Struct({ key: Schema.String, path: Schema.String, label: Schema.String, value: Schema.Unknown })) }))
+/** What ends the key of edits whose Fields are gone. */
+const GONE = ".gone"
 // A panel from before an update kept the values alone, or did not say on which set they were made.
 const isValues = Schema.is(Values)
 
 /** Why nothing goes online while the server lacks part of the draft. */
 const UNSAVED = "Deine letzten Änderungen ließen sich gerade nicht speichern. Versuch es gleich noch einmal."
 const HAS_PROBLEMS = "In einem Feld steht etwas, das sich nicht speichern lässt. Der Hinweis steht beim Feld."
+
+const HOLDS_GONE = "Hier steht noch etwas aus einem Feld, das es nicht mehr gibt. Kopier es dir, wenn du es noch brauchst, und schließ den Hinweis."
 
 /** Every few seconds while a draft is open, the panel asks whether the live Site moved under it. */
 const RECHECK_MS = 30_000
@@ -580,8 +616,9 @@ export const make = (options: {
   // edits under keys of its own, so none overwrites or drops what another keeps.
   const backups = `leporello.unsaved.${options.account}.`
   const ownKeys = new Map<string, string>()
+  const newKey = (page: string) => `${backups}${page}.${FieldPath.ulid()}`
   const ownKey = (page: string) => {
-    const key = ownKeys.get(page) ?? `${backups}${page}.${FieldPath.ulid()}`
+    const key = ownKeys.get(page) ?? newKey(page)
     ownKeys.set(page, key)
     return key
   }
@@ -589,18 +626,25 @@ export const make = (options: {
     try {
       const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
       const unsaved = isUnsaved(value) ? value : isValues(value) ? { before: {}, values: value } : undefined
-      return unsaved === undefined ? [] : [{ saved: {}, changeSet: null, rev: 0, offered: false, ...unsaved, key }]
+      return unsaved === undefined ? [] : [{ saved: {}, changeSet: null, rev: 0, offered: false, labels: {}, ...unsaved, key }]
     } catch {
       return []
     }
   }
-  /** What the browser keeps of a record, from every tab, oldest first. */
-  const copiesOf = (page: string): ReadonlyArray<Copy> => {
+  const readGone = (key: string): ReadonlyArray<Gone> => {
+    try {
+      const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null")
+      return isGone(value) ? value.gone : []
+    } catch {
+      return []
+    }
+  }
+  /** Where the browser keeps something of a record, from every tab, oldest first. */
+  const keysOf = (page: string): ReadonlyArray<string> => {
     try {
       return Object.keys(localStorage)
         .filter((key) => key === backups + page || key.startsWith(`${backups}${page}.`))
         .toSorted()
-        .flatMap(readCopy)
     } catch {
       return []
     }
@@ -610,7 +654,15 @@ export const make = (options: {
     try {
       const unsaved = Draft.unsaved(open.draft)
       if (Object.keys(unsaved.values).length === 0) localStorage.removeItem(ownKey(open.page))
-      else localStorage.setItem(ownKey(open.page), JSON.stringify({ ...unsaved, ...Draft.seen(open.draft) }))
+      else {
+        const labels = Object.fromEntries(
+          Draft.unsavedPaths(open.draft).flatMap((path) => {
+            const field = fieldOf(open, path)
+            return field === undefined ? [] : [[path, field.label]]
+          }),
+        )
+        localStorage.setItem(ownKey(open.page), JSON.stringify({ ...unsaved, ...Draft.seen(open.draft), labels }))
+      }
     } catch {
       // Without storage, an expired session still loses what it could not save.
     }
@@ -628,6 +680,62 @@ export const make = (options: {
     } catch {
       // Nothing was stored.
     }
+  }
+
+  /** Keeps what was typed in Fields that are gone until the person drops it, once for each place it was found in. */
+  const keepGone = (key: string, lost: ReadonlyArray<Gone>): boolean => {
+    try {
+      const known = readGone(key)
+      const more = lost.filter((entry) => !known.some((other) => other.path === entry.path && Draft.equal(other.value, entry.value)))
+      if (more.length > 0) localStorage.setItem(key, JSON.stringify({ gone: [...known, ...more] }))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  /** Takes out of a copy what the Schema has no place for any more. The rest stays under its key. */
+  const sortOut = (known: Lost.Known, live: Readonly<Record<string, unknown>>, draft: Draft, copy: Copy): { readonly copy?: Copy; readonly gone: ReadonlyArray<Gone> } => {
+    const entries = Draft.pathsOf(draft, copy)
+    const { kept, lost } = Lost.sort(known, live, { ...draft.values, ...copy.values }, entries)
+    if (lost.length === 0 && kept.length === entries.length) return { copy, gone: [] }
+    const gone = lost.map(({ path, name, value }) => ({ key: `${copy.key}${GONE}`, path, label: copy.labels[path] ?? name, value }))
+    // Without room for it, the copy stays whole for the next time.
+    if (!keepGone(`${copy.key}${GONE}`, gone)) return { gone }
+    const rest = { ...copy, ...Draft.narrowed(draft, copy, kept) }
+    if (kept.length === 0) {
+      dropCopy(copy.key)
+      return { gone }
+    }
+    try {
+      localStorage.setItem(copy.key, JSON.stringify(rest))
+    } catch {
+      // Without room, the copy stays whole, and is sorted again the next time.
+    }
+    return { copy: rest, gone }
+  }
+
+  /** The sets whose leftovers the person has dismissed, while the browser could not keep them. */
+  const dismissed = new Set<string>()
+
+  /** Drops what was typed in Fields that are gone. */
+  const dropGone = async () => {
+    const shown = current()
+    if (shown?.holdsGone === true && shown.draft.changeSet !== null) {
+      // What was typed beside it is on the server before the draft is read again without it: the browser keeps no copy.
+      const here = look()
+      const why = await saveAll()
+      if (!here()) return
+      if (why !== null) return registry.set(noticeAtom, `Der Hinweis bleibt noch stehen. ${why}`)
+      dismissed.add(shown.draft.changeSet)
+      return open(shown.page)
+    }
+    const page = shown?.page
+    if (page !== undefined) for (const key of keysOf(page)) if (key.endsWith(GONE)) dropCopy(key)
+    registry.update(openAtom, (now) => {
+      const open = editing(now)
+      return open === undefined ? now : { ...open, gone: [] }
+    })
   }
 
   /** Drops the account's unsaved edits from the browser, of every record, and keeps none from here on. */
@@ -654,10 +762,17 @@ export const make = (options: {
     options.onUnauthorized()
   }
 
-  /** Before logging out: saves what the server still takes, for a few seconds at most, and forgets the rest. */
-  const end = async () => {
-    await Promise.race([flush(), new Promise((resolve) => setTimeout(resolve, 5000))])
-    forget()
+  /** Before logging out: saves what the server still takes, for a few seconds at most. The answer is every record whose edits it lacks, from any tab. */
+  const saveBeforeLeaving = async (): Promise<ReadonlyArray<Unsaved>> => {
+    await Promise.race([Promise.all([flush(), uploads.publishWaiting()]), new Promise((resolve) => setTimeout(resolve, 5000))])
+    const unsaved = new Map<string, string | null>()
+    try {
+      for (const key of Object.keys(localStorage)) if (key.startsWith(backups)) unsaved.set(key.slice(backups.length).split(".")[0] ?? "", null)
+    } catch {
+      // What this tab has open is known without storage.
+    }
+    for (const [page, open] of seen) if (unsaved.has(page) || Object.keys(Draft.unsaved(open.draft).values).length > 0) unsaved.set(page, titleOf(open))
+    return [...unsaved].map(([page, title]) => ({ page, title }))
   }
 
   const failedToLoad = (page: string, failure: Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline) => {
@@ -673,15 +788,40 @@ export const make = (options: {
    * another state of it, because another tab saved since, are offered instead: they would overwrite that. Once
    * offered, they stay so: a Page without a draft is at the same state again after each Publish.
    */
-  const opened = (loaded: Omit<Editing, "draft" | "offered">, live: Draft, notice: string | null) => {
-    const copies = copiesOf(loaded.page)
+  const opened = (loaded: Omit<Editing, "draft" | "offered" | "gone" | "holdsGone">, record: Parameters<typeof Draft.make>[0], notice: string | null) => {
+    const { changeSet } = record
+    const whole = Draft.make(record)
+    // A new Page has nothing online.
+    const online = loaded.created ? {} : record.live
+    const inSet = (changeSet?.changes ?? []).map((change) => ({ change, path: Draft.keyOf(change), value: change.after }))
+    const { kept, lost } = Lost.sort(loaded, online, whole.values, inSet)
+    const changes = inSet.flatMap(({ change, path }) => {
+      const stays = kept.find((entry) => entry.path === path)
+      return stays === undefined || Draft.equal(stays.value, change.before) ? [] : [{ ...change, after: stays.value }]
+    })
+    const behind =
+      changes.length < inSet.length ||
+      changes.some((change, index) => !Draft.equal(change.after, inSet[index]?.value)) ||
+      (loaded.created && Object.keys(loaded.content).some((name) => !loaded.fields.some((field) => field.name === name)))
+    const setKey = `${backups}${loaded.page}.${changeSet?.id}${GONE}`
+    const isRead = changeSet !== null && dismissed.has(changeSet.id)
+    const fromSet = isRead ? [] : lost.map(({ path, name, value }) => ({ key: setKey, path, label: name, value }))
+    // Only what is safe in the browser is taken out of the server's set. Otherwise it stays there, and in the draft, until the person has read it.
+    const isSafe = fromSet.length === 0 || keepGone(setKey, fromSet)
+    const live = behind && isSafe && changeSet !== null ? Draft.make({ ...record, changeSet: { ...changeSet, changes }, behind }) : whole
+    const sorted = keysOf(loaded.page)
+      .filter((key) => !key.endsWith(GONE))
+      .flatMap(readCopy)
+      .map((copy) => sortOut(loaded, online, live, copy))
+    const copies = sorted.flatMap(({ copy }) => copy ?? [])
+    const gone = [...fromSet, ...sorted.flatMap((one) => one.gone), ...keysOf(loaded.page).filter((key) => key.endsWith(GONE)).flatMap(readGone)]
     const own = copies.findLast((copy) => !copy.offered && copy.changeSet === live.changeSet && copy.rev === live.rev)
     const draft = own === undefined ? live : Draft.restored(live, own)
     const restored = draft !== live
     const offered = copies.filter((copy) => copy !== own && Draft.differences(draft, Draft.restored(draft, copy)).length > 0)
     // What came back is kept under a new key before the old ones go.
     ownKeys.delete(loaded.page)
-    registry.set(openAtom, { ...loaded, draft, offered })
+    registry.set(openAtom, { ...loaded, draft, offered, gone: gone.filter((entry, at) => gone.findIndex((other) => other.path === entry.path && Draft.equal(other.value, entry.value)) === at), holdsGone: !isSafe })
     registry.update(leftAtom, (left) => left.filter(({ page }) => page !== loaded.page))
     for (const copy of copies) {
       if (!offered.includes(copy)) dropCopy(copy.key)
@@ -692,7 +832,7 @@ export const make = (options: {
     registry.update(savesAtom, (saves) => saves + 1)
     registry.set(savingAtom, "saved")
     registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : notice)
-    if (restored) schedule()
+    if (restored || (behind && isSafe)) schedule()
     uploads.deliver()
   }
 
@@ -739,7 +879,7 @@ export const make = (options: {
         translations: {},
         media: detail,
       },
-      Draft.make({ keys, live, changeSet }),
+      { keys, live, changeSet },
       notice,
     )
   }
@@ -811,7 +951,7 @@ export const make = (options: {
         translations,
         media: null,
       },
-      Draft.make({ keys, live, changeSet, stacks }),
+      { keys, live, changeSet, stacks },
       notice,
     )
   }
@@ -1076,6 +1216,7 @@ export const make = (options: {
     const first = await saved()
     if (!here()) return undefined
     if (first !== undefined) return first
+    if (current()?.holdsGone === true) return { kind: "unsaved", why: HOLDS_GONE }
     // The live Site may have moved under the draft since the last look: then the editor decides first.
     if ((await recheck()).length > 0) return here() ? { kind: "moved" } : undefined
     // What the person typed during that look goes along.
@@ -1619,7 +1760,8 @@ export const make = (options: {
     schedule,
     flush,
     flushOnExit,
-    end,
+    saveBeforeLeaving,
+    forget,
     publish,
     publishLater,
     recheck,
@@ -1628,6 +1770,7 @@ export const make = (options: {
     revertGone,
     cancelRevert,
     decide,
+    dropGone,
     changeItems,
     changeSections,
     startList,

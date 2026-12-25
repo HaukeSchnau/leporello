@@ -242,6 +242,7 @@ for (const width of [1440, 390]) {
       const logout = "**/panel/api/logout"
       await page.route(logout, (route) => route.abort("failed"))
       await page.getByRole("button", { name: "Abmelden" }).click()
+      await page.getByRole("button", { name: "Trotzdem abmelden" }).click()
 
       const still = page.getByRole("heading", { name: "Du bist noch angemeldet" })
       await expect(still).toBeVisible()

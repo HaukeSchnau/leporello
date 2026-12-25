@@ -42,12 +42,13 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **When six roles are too few, name more colours:** `->colours(blau: '#1e3a4c', himmel: 'linear-gradient(135deg, var(--blau), #3b566a)')` on the Site gives every stylesheet `var(--blau)` and `var(--himmel)`. Set `color` and `background` in one rule, both to a named colour, and `build` holds the pair to WCAG AA. It can't see a pair split over two rules or inherited, a Tone's role beside a named colour, transparency, pictures or a `style` in a template: check those yourself.
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
-- **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library and loads lazily. Pass `fetchpriority: 'high'` for the one large image at the top. Style the `img`, never the `picture` around it, which has no box of its own: a width, a ratio or a grid place set on `picture` does nothing.
+- **Templates print values, never build HTML from them.** A value escapes itself. `$value->raw()` gives the unescaped string, for comparisons only. An image prints its tag with `$section->bild->img($sizes)`, which takes the alt text from the media library and loads lazily. Pass `fetchpriority: 'high'` for the one large image at the top. Give `$sizes` the width it really shows at, `'80px'` for a portrait, and a phone loads 240 px and not 960. Style the `img`. The `picture` around it has no box until your CSS gives it one, as in `.hero picture { display: block }`. So leave `picture` out of a reset such as `img, picture { display: block }`: in a grid or a flex row, the `picture` would take the place of the `img`.
 - **Speak the Page's language.** `$page->lang()` and `$section->lang()` say which language is being rendered, for the words a template says itself: `<?= $section->lang() === 'de' ? 'geschlossen' : 'closed' ?>`. A form's own words are translated in the Schema, with `->translate('en', labels: ['name' => 'Name'])` on the form. Its thank-you and its button are `->thanks('Danke!', en: 'Thank you!')` and `->button('Anfrage senden', en: 'Send request')`; without them Leporello's own words stand there.
 - **A new Page is empty.** The panel shows it as soon as it is created, when only its title and the Fields with a `->default(…)` have a value, required ones too. Ask `isEmpty()`, or `=== null` for a number, a select or a file, before you calculate with a value. `check` renders each Template this way and says "on a new Page" where one fails.
 - **`100vh` works in the panel's preview** as on a visitor's screen, and so do `svh`, `dvh` and `html { height: 100% }`. A media query on the height or the orientation doesn't: the preview's frame is as tall as its page.
 - **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
 - **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add files with `vendor/bin/leporello media:import <path>...`, which takes many files and whole folders in one run, names what it refused and gives the ID of a file the library already has: JPEG, PNG, WebP, GIF, PDF, MP3, M4A, WAV and MP4 with H.264. It removes the place a phone wrote into a photo or a film.
+- **After an update of Leporello,** `vendor/bin/leporello media:resize` brings the photos of a library from before to the widths the new release writes, and deletes those it no longer needs. Nothing breaks without it. From 0.1 it frees about a third of `media/`.
 
 ## Site Fields: what belongs to no Page
 
@@ -98,6 +99,7 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | The Pages below or beside it | `$page->children()`, `$page->siblings()`, which holds the Page itself: `$page->isCurrent()` |
 | A second level in the menu | `foreach ($item->page()->children() as $child)` |
 | A Field of one of those Pages | `if ($child instanceof \Site\TerminPage)`, then `$child->start` |
+| A Field that several Templates have | `$page instanceof \Site\HasKurztext ? $page->kurztext : null`. `build` writes such an interface for each Field of a Template; of names that differ only in case, the first one gets it. A part that needs two takes a `HasTitle&HasKurztext $page` |
 | The title of a link's target | `$section->ziel->target()?->title()`, `null` for an external address |
 | A download's type, size and date | `$datei = $section->ziel->file()`, then `$datei?->type()`, `$datei?->size()`, `$datei?->replaced()` |
 | A recording, a film or a PDF | `File::make('ton', 'Aufnahme')->types('audio')` in the Schema, of `audio`, `video`, `pdf` and `image`. Its value is `null` or a file: `<?php if ($section->ton !== null): ?><audio controls src="<?= $section->ton->url() ?>"></audio>` |
@@ -123,9 +125,49 @@ Templates, the layout and parts name all three, and `check` finds a wrong name o
 - **A script:** `<?= Site\script('galerie') ?>` loads `site/scripts/galerie.js`, on the Pages that print it only. It is a module: it runs once, after the HTML is read, and its variables are its own. It can't import another file (`build` refuses `import … from`, and an `import(…)` finds nothing), so put a library into the script that uses it.
 - **A file:** `<?= Site\asset('icons/telefon.svg') ?>` is the URL of `assets/icons/telefon.svg`. It takes SVG, PNG, JPG, WebP and fonts. In a part, write `\Site\asset()`.
 - **A changing name** needs its values in the type, as in `@param 'telefon'|'karte' $icon` for `"icons/$icon.svg"`.
+- **A script that sets a start state,** such as what it fades in later, runs after the first paint, so the page flashes. Print it in the `<head>` of `site/layout.php` with `<?= Site\script('start', blocking: true) ?>`, and the browser shows nothing until it ran. That holds up the whole page, so keep such a script short, print it only where it is needed (`if ($page instanceof \Site\HomePage)`) and leave the rest to a plain one. In a Template or a Section it is too late and changes nothing.
 - **Every Page must be readable without its scripts,** because the panel's preview runs none. Hide something only once its script is there: `galerie.classList.add('js')` in the script, then `.galerie.js .galerie-bild { opacity: 0 }`.
+- **What a script places needs a resting place in CSS,** where it stands without the script: a slider's pictures side by side in a row that scrolls, a counter's last number as the text, a pinned scene as an ordinary Section. A person edits the page as it looks at rest.
+- **Split a text into words or letters in the script,** not in the template: `titel.innerHTML = …` from `titel.textContent`. The preview then shows the whole text, and a click on it opens its Field. A text that a template takes apart belongs to no Field any more.
 
 `site/parts/metadaten.php` prints the description, the canonical link and Open Graph. Extend it when a Template gets a Field that says it better.
+
+### Styles that several Sections share
+
+`build` puts `site/theme.css` first, then each `site/parts/*.css`, then each `site/sections/*.css`, so the later one wins at the same specificity. A design that brings its own class names, such as an older website's, goes into them like this:
+
+- **Classes that stand alone go into `site/theme.css`,** the only file that takes any selector: `.btn`, `.container`, the headings, the spacing.
+- **A component with parts of its own goes into `site/parts/<class>.css`,** one file for each class, also without a `.php` beside it. Each selector starts with that class. Names such as `teaser__titel` nest in it, and a modifier stands beside it:
+
+  ```css
+  .teaser {
+  	border: 1px solid var(--line);
+
+  	.teaser__titel { font-weight: 700; }
+  }
+
+  .teaser.teaser--gross { padding: 2rem; }
+  ```
+
+- **What only one Section type uses goes into its own stylesheet,** below its class.
+
+## The menu
+
+`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Im Menü" in the panel also decides whether lists, cards and the search show a Page, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, and leave out both in the layout:
+
+```php
+Toggle::make('ohneMenue', 'Nicht im Menü zeigen')->help('Die Seite steht weiter auf Karten, in Listen und in der Suche.')
+```
+
+```php
+<?php foreach ($menu as $item): ?>
+<?php $seite = $item->page() ?>
+<?php if ($seite instanceof \Site\HomePage || ($seite instanceof \Site\HasOhneMenue && $seite->ohneMenue)) continue ?>
+<a href="<?= $item->url ?>"><?= $item->title ?></a>
+<?php endforeach ?>
+```
+
+Name such a switch by what it turns off. A Page from before has no value for it, which counts as off, so nothing changes until someone sets it.
 
 ## Adding a Section type
 

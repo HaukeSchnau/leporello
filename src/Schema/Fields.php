@@ -13,6 +13,9 @@ namespace Leporello\Schema;
  */
 final readonly class Fields
 {
+    /** How a problem says that a value has no Field, as when an update of the Site removed it. */
+    public const string UNKNOWN = 'is not a Field of';
+
     /** A Field name is a template's property name and a segment of a Field path. */
     private const string NAME = '/\A[a-z][a-zA-Z0-9]*\z/';
 
@@ -136,7 +139,7 @@ final readonly class Fields
     public function problem(string $name, \stdClass $values, string $path, Site $site, string $owner): array
     {
         return match (true) {
-            !isset($this->byName[$name]) => [['field' => $path, 'message' => "is not a Field of $owner"]],
+            !isset($this->byName[$name]) => [['field' => $path, 'message' => self::UNKNOWN . " $owner"]],
             isset($this->hidden($values)[$name]) => [],
             // Content written before the Schema gained a Field has no key for it, which is an empty value.
             default => $this->byName[$name]->problems($values->{$name} ?? null, $path, $site),

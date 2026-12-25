@@ -285,7 +285,7 @@ final class MediaLibraryTest extends TestCase
         $versions = self::list(self::body($this->api('GET', 'media/' . self::BROT))['versions']);
         self::assertSame([[$version, true], [$old, false]], array_map(static fn (array $entry): array => [$entry['version'], $entry['current']], $versions));
         self::assertIsString($version['name']);
-        self::assertStringContainsString(self::BROT . '/' . substr($version['name'], 0, 16) . '-480.jpg', $this->get('/backstube/')['body']);
+        self::assertStringContainsString(self::BROT . '/' . substr($version['name'], 0, 16) . '-480.webp', $this->get('/backstube/')['body']);
 
         $this->publishFile($old);
 

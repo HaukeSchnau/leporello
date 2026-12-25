@@ -18,6 +18,7 @@ import { Sections } from "./Sections.ts"
 import { PreviewLinks } from "./Teilen.tsx"
 import { Visibility } from "./Visibility.ts"
 import { Abschnitt, type Context, Felder, Wert } from "./Wert.tsx"
+import { Typed } from "./Typed.ts"
 
 // The review of an Assistant's Proposal at #/vorschlaege/<cs_>: each change against the live Page,
 // the Pages with the Proposal applied, and the decision. Accepting sends the hash of the Proposal on
@@ -207,6 +208,7 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
         {refusal !== null && <Problem alert>{refusal}</Problem>}
         {isOpen && (
           <Entscheidung
+            id={id}
             busy={busy}
             canAccept={proposal.status !== "approved" && moved.length === 0}
             onAccept={() => void decide(Api.acceptProposal({ csrf, id, hash: proposal.hash }))}
@@ -411,9 +413,9 @@ function Seite(props: { readonly value: unknown; readonly change: Api.ProposalCh
 }
 
 /** Accept, or reject with a reason the Assistant reads. */
-function Entscheidung(props: { readonly busy: boolean; readonly canAccept: boolean; readonly onAccept: () => void; readonly onReject: (reason: string) => void }) {
+function Entscheidung(props: { readonly id: string; readonly busy: boolean; readonly canAccept: boolean; readonly onAccept: () => void; readonly onReject: (reason: string) => void }) {
   const [rejecting, setRejecting] = useState(false)
-  const [reason, setReason] = useState("")
+  const [reason, setReason] = Typed.useTyped(`vorschlag ${props.id}`, "")
   if (rejecting) {
     return (
       <form

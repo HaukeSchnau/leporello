@@ -15,8 +15,10 @@ import { FieldPath } from "./FieldPath.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
+import { GoneFields } from "./GoneFields.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage, PlanButton } from "./Geplant.tsx"
 import { Login } from "./Login.tsx"
+import { Logout } from "./Logout.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
 import { NewPage } from "./NewPage.tsx"
@@ -35,6 +37,7 @@ import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
 import { labelAt, LanguageSwitch, OpenPages } from "./Uebersetzung.tsx"
 import { UploadsLeft, UploadSign, useComing } from "./UploadList.tsx"
+import { Unbroken } from "./Unbroken.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
@@ -135,9 +138,11 @@ function Shell(props: {
     // Closing or hiding the tab sends what typing has not saved yet, so nothing is lost.
     const onHide = () => document.visibilityState === "hidden" && controller.flushOnExit()
     window.addEventListener("pagehide", controller.flushOnExit)
+    window.addEventListener("pagehide", controller.uploads.publishOnExit)
     document.addEventListener("visibilitychange", onHide)
     return () => {
       window.removeEventListener("pagehide", controller.flushOnExit)
+      window.removeEventListener("pagehide", controller.uploads.publishOnExit)
       document.removeEventListener("visibilitychange", onHide)
     }
   }, [controller])
@@ -208,47 +213,48 @@ function Shell(props: {
           <a className="ri ri-pw" href="#/passwort" aria-current={password ? "page" : undefined}>
             Passwort ändern
           </a>
-          <button className="ri ri-out" type="button" onClick={() => void controller.end().then(() => Panel.logOut(registry, props.session.csrf))}>
-            Abmelden
-          </button>
+          <Logout csrf={props.session.csrf} pages={props.pages} controller={controller} />
         </nav>
         <main className="mat">
-          <Discarded account={props.session.account.id} discarded={props.discarded} />
-          <UploadsLeft uploads={controller.uploads} />
-          <GeplantNotice quiet={scheduled} />
-          <Notice controller={controller} />
-          <LeftUnsaved />
-          {accounts && <Accounts session={props.session} />}
-          {server && <Server session={props.session} />}
-          {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
-          {password && <ChangePassword session={props.session} />}
-          {security && <Security session={props.session} />}
-          {scheduled && <Geplant controller={controller} csrf={props.session.csrf} />}
-          {submissions && <Nachrichten session={props.session} />}
-          {assistants && <Assistenten session={props.session} />}
-          {library && <Mediathek controller={controller} />}
-          {proposal !== null && <Vorschlag key={proposal} id={proposal} session={props.session} dump={props.dump} pages={props.pages} />}
-          {open.kind === "none" && nothing && <p className="mat-empty">{narrow ? "Tipp auf die Seite, die du bearbeiten möchtest." : "Wähl links eine Seite aus, die du bearbeiten möchtest."}</p>}
-          {open.kind === "loading" && (
-            <p className="mat-empty" aria-busy="true">
-              {open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
-            </p>
-          )}
-          {open.kind === "failed" && (
-            <p className="problem" role="alert">
-              <span className="problem-mk" aria-hidden="true">!</span> {open.message}
-            </p>
-          )}
-          {open.kind === "editing" && <RevertConflict editing={open} controller={controller} context={props} />}
-          {open.kind === "editing" && open.offered[0] !== undefined && <Offered key={open.offered[0].key} editing={open} copy={open.offered[0]} controller={controller} context={props} />}
-          {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
-          {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={props.session.csrf} />}
-          {open.kind === "editing" &&
-            (open.media === null ? (
-              <Workspace key={open.page} editing={open} controller={controller} title={title} summary={summary} pages={props.pages} dump={props.dump} csrf={props.session.csrf} />
-            ) : (
-              <MediaWorkspace key={open.page} editing={open} controller={controller} />
-            ))}
+          <Unbroken at={JSON.stringify(props.route)}>
+            <Discarded account={props.session.account.id} discarded={props.discarded} />
+            <UploadsLeft uploads={controller.uploads} />
+            <GeplantNotice quiet={scheduled} />
+            <Notice controller={controller} />
+            <LeftUnsaved />
+            {accounts && <Accounts session={props.session} />}
+            {server && <Server session={props.session} />}
+            {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
+            {password && <ChangePassword session={props.session} />}
+            {security && <Security session={props.session} />}
+            {scheduled && <Geplant controller={controller} csrf={props.session.csrf} />}
+            {submissions && <Nachrichten session={props.session} />}
+            {assistants && <Assistenten session={props.session} />}
+            {library && <Mediathek controller={controller} />}
+            {proposal !== null && <Vorschlag key={proposal} id={proposal} session={props.session} dump={props.dump} pages={props.pages} />}
+            {open.kind === "none" && nothing && <p className="mat-empty">{narrow ? "Tipp auf die Seite, die du bearbeiten möchtest." : "Wähl links eine Seite aus, die du bearbeiten möchtest."}</p>}
+            {open.kind === "loading" && (
+              <p className="mat-empty" aria-busy="true">
+                {open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
+              </p>
+            )}
+            {open.kind === "failed" && (
+              <p className="problem" role="alert">
+                <span className="problem-mk" aria-hidden="true">!</span> {open.message}
+              </p>
+            )}
+            {open.kind === "editing" && <RevertConflict editing={open} controller={controller} context={props} />}
+            {open.kind === "editing" && open.offered[0] !== undefined && <Offered key={open.offered[0].key} editing={open} copy={open.offered[0]} controller={controller} context={props} />}
+            {open.kind === "editing" && <GoneFields gone={open.gone} controller={controller} context={props} />}
+            {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
+            {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={props.session.csrf} />}
+            {open.kind === "editing" &&
+              (open.media === null ? (
+                <Workspace key={open.page} editing={open} controller={controller} title={title} summary={summary} pages={props.pages} dump={props.dump} csrf={props.session.csrf} />
+              ) : (
+                <MediaWorkspace key={open.page} editing={open} controller={controller} />
+              ))}
+          </Unbroken>
         </main>
       </div>
     </div>

@@ -107,7 +107,7 @@ final class PerLanguageListTest extends TestCase
         $message = 'has no Translation of its own: each language has its own list zeiten, translated as a whole';
         self::assertSame(['orphaned' => [], 'missing' => [], 'stale' => [], 'orphanedTranslations' => [
             ['schema' => 'sectionTypes/oeffnungszeiten/zeiten', 'message' => $message, 'pages' => [['file' => self::FILE, 'page' => self::PAGE, 'lang' => 'en', 'field' => $item]]],
-        ]], self::decode($this->leporello(['schema:diff'])[1]));
+        ], 'pending' => []], self::decode($this->leporello(['schema:diff'])[1]));
         self::assertSame(['Weekdays', 'So'], $this->shown('/en/backstube/'), 'Nothing a visitor reads is lost.');
         $this->assertCheck([['file' => self::FILE, 'page' => self::PAGE, 'field' => $item, 'lang' => 'en', 'message' => $message]], []);
 

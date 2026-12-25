@@ -74,6 +74,8 @@ export interface Draft {
   readonly kept: ReadonlyArray<Change>
   /** The keys that are sections Fields, each with its live value, which the set's paths compose onto. */
   readonly stacks: Values
+  /** The server's set holds something this draft left out, because its Field is gone. The next autosave takes it out there too. */
+  readonly behind: boolean
 }
 
 /** An autosave. It names the set it builds on, because each set counts its `rev` from 1. */
@@ -94,7 +96,7 @@ const isOther = (key: string) => key.startsWith("md_")
 const isFileField = (key: string) => isOther(key) && !key.includes("/$")
 
 /** Whether a value shows the media file `file`: an image Field's, or a Section, list or rich text around one. */
-const shows = (value: unknown, file: string): boolean =>
+export const shows = (value: unknown, file: string): boolean =>
   value === file || (Array.isArray(value) ? value.some((inner) => shows(inner, file)) : Predicate.isObject(value) && Object.values(value).some((inner) => shows(inner, file)))
 
 const target = (key: string): { readonly page?: string; readonly field: string; readonly lang?: string } => {
@@ -120,11 +122,13 @@ export const make = (options: {
   readonly changeSet: ChangeSet | null
   /** The keys among `keys` that are sections Fields. */
   readonly stacks?: ReadonlyArray<string>
+  /** Whether the server's set holds more than `changeSet` says. */
+  readonly behind?: boolean
 }): Draft => {
   const before = Object.fromEntries(options.keys.map((key) => [key, options.live[key] ?? null]))
   const stacks = Object.fromEntries((options.stacks ?? []).map((key) => [key, options.live[key] ?? null]))
-  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], stacks }
-  return synced(draft, options.changeSet, true)
+  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], stacks, behind: false }
+  return { ...synced(draft, options.changeSet, true), behind: options.behind === true }
 }
 
 /**
@@ -133,7 +137,7 @@ export const make = (options: {
  * sent while the draft still holds what was sent.
  */
 export const saved = (draft: Draft, changeSet: ChangeSet | null, sent?: Request): Draft => {
-  const next = synced(draft, changeSet, false)
+  const next = { ...synced(draft, changeSet, false), behind: false }
   const normalised = Object.entries(next.saved).filter(([key, after]) => {
     const was = sent?.changes.find((change) => keyOf(change) === key)
     return was !== undefined && !equal(was.after, after) && equal(draft.values[key], was.after)
@@ -376,6 +380,36 @@ export const restored = (opened: Draft, unsaved: Unsaved): Draft => {
   return { ...draft, before, values, stacks, steps: Object.keys(step).length === 0 ? draft.steps : [...draft.steps, { values: step }], undone: [], typing: null }
 }
 
+/** A place in kept edits, with what the person put there. */
+interface Kept {
+  /** A key, or a path inside a stack. */
+  readonly path: string
+  readonly value: unknown
+}
+
+/** The paths of `unsaved`: each key, and in a stack each path the edits changed. */
+export const pathsOf = (draft: Draft, unsaved: Unsaved): ReadonlyArray<Kept> =>
+  Object.entries(unsaved.values).flatMap(([key, value]) =>
+    key in draft.stacks ? Sections.changes(key, baseOf(unsaved, key), value, equal).map(({ field, after }) => ({ path: field, value: after })) : [{ path: key, value }],
+  )
+
+const baseOf = (unsaved: Unsaved, key: string) => (key in unsaved.saved ? unsaved.saved[key] : (unsaved.before[key] ?? null))
+
+/** What the server doesn't hold yet by path, as a person reads the draft. */
+export const unsavedPaths = (draft: Draft): ReadonlyArray<string> => pathsOf(draft, unsaved(draft)).map(({ path }) => path)
+
+/** `unsaved` with `kept` alone at its paths. */
+export const narrowed = (draft: Draft, unsaved: Unsaved, kept: ReadonlyArray<Kept>): Unsaved => {
+  const stackAt = (path: string) => Object.keys(draft.stacks).find((stack) => Sections.isInside(stack, path))
+  const keys = [...new Set(kept.map(({ path }) => stackAt(path) ?? path))]
+  const of = (held: Values) => Object.fromEntries(keys.filter((key) => key in held).map((key) => [key, held[key]]))
+  const valueOf = (key: string) =>
+    key in draft.stacks
+      ? Sections.applied(key, baseOf(unsaved, key), kept.filter(({ path }) => stackAt(path) === key).map(({ path, value }) => ({ field: path, value })))
+      : kept.find(({ path }) => path === key)?.value
+  return { before: of(unsaved.before), saved: of(unsaved.saved), values: Object.fromEntries(keys.map((key) => [key, valueOf(key)])) }
+}
+
 /** A place where two drafts of one record differ, with the value each holds there. */
 export interface Difference {
   readonly page?: string | undefined
@@ -404,11 +438,12 @@ export const published = (draft: Draft, live: Draft): Draft => ({
   rev: 0,
   saved: {},
   kept: [],
+  behind: false,
 })
 
 /** The draft once its set waits in the schedule: what was edited since is a new draft on the live values. */
 export const scheduled = (draft: Draft): Draft =>
-  restored({ ...draft, values: draft.before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [] }, unsaved(draft))
+  restored({ ...draft, values: draft.before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], behind: false }, unsaved(draft))
 
 /** Values compare as decoded JSON, as the server compares them, so a list edited back drops out too. */
 export const equal = (a: unknown, b: unknown): boolean => {
@@ -481,7 +516,7 @@ export const request = (draft: Draft, isValid: (key: string, value: unknown) => 
   const held = (key: string) => (key in draft.saved ? draft.saved[key] : draft.before[key])
   const changes = changesOf(draft, (key) => (isValid(key, draft.values[key]) ? draft.values[key] : held(key)))
   // Deleting drops the changes the draft has no key for, so the server must hear of it.
-  if (sameChanges(changes, changesOf(draft, held)) && !(deletes(draft) && draft.kept.length > 0)) return null
+  if (!draft.behind && sameChanges(changes, changesOf(draft, held)) && !(deletes(draft) && draft.kept.length > 0)) return null
   return { ...seen(draft), changes }
 }
 
