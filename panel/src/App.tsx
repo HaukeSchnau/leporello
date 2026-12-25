@@ -19,7 +19,7 @@ import { Login } from "./Login.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
 import { NewPage } from "./NewPage.tsx"
-import { PageTree } from "./PageTree.ts"
+import { draftAge, PageList } from "./PageList.tsx"
 import { Panel } from "./Panel.ts"
 import { Library } from "./Library.ts"
 import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
@@ -32,7 +32,7 @@ import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
-import { labelAt, LanguageSwitch, OpenPages, PageOpen } from "./Uebersetzung.tsx"
+import { labelAt, LanguageSwitch, OpenPages } from "./Uebersetzung.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
@@ -60,9 +60,6 @@ export function App() {
       return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} discarded={auth.discarded} route={route} />
   }
 }
-
-/** A draft's age as the panel says it. */
-const draftAge = (days: number | null) => (days === null || days === 0 ? "Entwurf von heute" : days === 1 ? "Entwurf von gestern" : `Entwurf von vor ${days} Tagen`)
 
 function Shell(props: {
   readonly session: Api.Session
@@ -160,26 +157,8 @@ function Shell(props: {
           <VorschlagRail current={proposal} />
           <h2 className="rail-h">Seiten</h2>
           {narrow && <OpenPages pages={props.pages} shown={translations} onToggle={() => setTranslations(!translations)} />}
+          <PageList pages={props.pages} current={page} translations={!narrow || translations} csrf={props.session.csrf} />
           <ul>
-            {PageTree.entries(props.pages).map(({ page: summary, depth }) => (
-              <li key={summary.id}>
-                <a
-                  className="ri"
-                  href={`#/seiten/${summary.id}`}
-                  aria-current={summary.id === page ? "page" : undefined}
-                  style={depth === 0 ? undefined : { paddingInlineStart: `${16 + depth * 14}px` }}
-                >
-                  {summary.title ?? summary.path}
-                  {summary.created === true && <span className="ri-new"> · neu</span>}
-                  {summary.draft !== undefined && (
-                    <small className="ri-draft">
-                      <i className="mk-draft" aria-hidden="true" /> {draftAge(summary.draft.days)}
-                    </small>
-                  )}
-                </a>
-                {(!narrow || translations) && <PageOpen page={summary} indent={depth * 14} />}
-              </li>
-            ))}
             <li>
               <a className="ri ri-add" href="#/seiten/neu" aria-current={creating ? "page" : undefined}>
                 + Neue Seite
@@ -376,7 +355,7 @@ function Status({ controller, title, page }: { readonly controller: Editor.Contr
 }
 
 /** A Field's label in the Formular, with its language when it is a Translation. */
-const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $slug: "Adresse", $file: "Fassung", $media: "Datei" }
+const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $sort: "Reihenfolge", $slug: "Adresse", $file: "Fassung", $media: "Datei" }
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
   page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? labelAt(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
 

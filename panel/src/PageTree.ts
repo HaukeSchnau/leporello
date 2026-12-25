@@ -9,11 +9,40 @@ export interface Entry {
   readonly depth: number
 }
 
-/** The Pages in tree order, each parent before its child Pages. */
-export const entries = (pages: ReadonlyArray<Api.PageSummary>): ReadonlyArray<Entry> =>
-  [...pages]
-    .sort((a, b) => (a.path === "home" ? -1 : b.path === "home" ? 1 : a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-    .map((page) => ({ page, depth: page.path.split("/").length - 1 }))
+/** The Pages in the server's order, each parent before its child Pages. */
+export const entries = (pages: ReadonlyArray<Api.PageSummary>): ReadonlyArray<Entry> => pages.map((page) => ({ page, depth: page.path.split("/").length - 1 }))
+
+/** A folder of the URL tree with what lies in it. Its Page is null when it has Pages below it but none of its own. */
+export interface Folder {
+  readonly path: string
+  readonly page: Api.PageSummary | null
+  readonly children: ReadonlyArray<Folder>
+}
+
+/** The Pages as folders inside folders, in the server's order. */
+export const folders = (pages: ReadonlyArray<Api.PageSummary>, under: string | null = null): ReadonlyArray<Folder> => {
+  const depth = under === null ? 1 : under.split("/").length + 1
+  const paths = [...new Set(pages.filter((page) => under === null || page.path.startsWith(`${under}/`)).map((page) => page.path.split("/").slice(0, depth).join("/")))]
+  return paths.flatMap((path) => {
+    // The editor may be creating a Page where a colleague put one meanwhile, so a path can have two.
+    const [first = null, ...others] = pages.filter((page) => page.path === path)
+    return [{ path, page: first, children: folders(pages, path) }, ...others.map((page) => ({ path, page, children: [] }))]
+  })
+}
+
+/** Whether a Page takes a place among its siblings: every live one but the start page, which is always first. */
+export const isMovable = (page: Api.PageSummary): boolean => page.path !== "home" && page.created !== true
+
+/** The Pages with those of one folder in the order `ids`, each with its child Pages. */
+export const reordered = (pages: ReadonlyArray<Api.PageSummary>, ids: ReadonlyArray<string>): ReadonlyArray<Api.PageSummary> => {
+  const moved = ids.flatMap((id) => {
+    const path = pages.find((page) => page.id === id)?.path
+    return path === undefined ? [] : pages.filter((page) => page.path === path || page.path.startsWith(`${path}/`))
+  })
+  const at = pages.findIndex((page) => moved.includes(page))
+  const others = pages.filter((page) => !moved.includes(page))
+  return [...others.slice(0, at), ...moved, ...others.slice(at)]
+}
 
 /** The German URL of the Page at a path, as visitors see it: the start page is `/`. */
 export const url = (path: string): string => (path === "home" ? "/" : `/${path}/`)

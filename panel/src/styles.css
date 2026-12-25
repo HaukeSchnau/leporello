@@ -242,8 +242,72 @@ a {
   color: var(--c-ink);
 }
 
+/* A folder without a Page leads nowhere. */
+.rail .ri.ri-folder {
+  color: var(--c-mute);
+}
+
 .ri[aria-current="page"] {
   box-shadow: inset 2px 0 0 var(--c-ink);
+}
+
+/* The handle that moves a Page among its siblings waits at the row's end until the row is pointed at. */
+.ri-row {
+  position: relative;
+}
+
+.ri-row > .handle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  margin: 0;
+  opacity: 0;
+}
+
+.ri-row:hover > .handle,
+.ri-row:focus-within > .handle,
+.dragging > .ri-row > .handle {
+  opacity: 1;
+}
+
+.ri-row:has(> .handle) > .ri {
+  padding-inline-end: 32px;
+}
+
+.ri-item.dragging {
+  position: relative;
+  z-index: 1;
+  background: var(--c-surf);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+}
+
+/* What a move did stays in sight below a long list. */
+.ri-moved {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: 4px 0;
+  padding: 8px 16px;
+  background: var(--c-surf);
+  border-left: 2px solid var(--c-ink);
+  font-size: calc(12.5px + var(--up));
+  animation: fade-in var(--fade);
+}
+
+@media (hover: none), (pointer: coarse) {
+  .ri-row > .handle {
+    opacity: 1;
+    right: 0;
+  }
+
+  .ri-row:has(> .handle) > .ri {
+    padding-inline-end: 48px;
+  }
+
+  .ri-moved .chipbtn {
+    min-height: 44px;
+  }
 }
 
 .ri-out,
