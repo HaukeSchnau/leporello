@@ -89,7 +89,8 @@ final readonly class Image implements \Stringable
     /**
      * The image as `<picture>`: WebP for browsers that read it, the JPEG (or PNG) for the rest, and the
      * file's alt text in the page's language. The `<picture>` makes no box, so CSS lays the `<img>` out as
-     * a child of the element the template puts it in.
+     * a child of the element the template puts it in. Its `<source>` is hidden, since Chrome gives it a
+     * box of its own there, which takes a grid's first cell.
      *
      * @param string $sizes how wide the image shows, as the `sizes` attribute says it, such as `(min-width: 60rem) 50vw, 100vw`
      * @param Text|string|null $alt alt text to use instead of the file's own
@@ -117,7 +118,7 @@ final readonly class Image implements \Stringable
             $more .= " $name=\"" . self::escaped($value) . '"';
         }
         $html = '<picture style="display:contents">'
-            . ($picture->webp === [] ? '' : '<source type="image/webp"' . self::srcset($picture->webp, $sizes) . '>')
+            . ($picture->webp === [] ? '' : '<source hidden type="image/webp"' . self::srcset($picture->webp, $sizes) . '>')
             . sprintf('<img src="%s"%s width="%d" height="%d" alt="%s"%s>', self::escaped($src), self::srcset($picture->fallback, $sizes), $picture->width, $picture->height, self::escaped($alt), $more)
             . '</picture>';
 

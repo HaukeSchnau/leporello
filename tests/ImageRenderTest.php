@@ -37,7 +37,7 @@ final class ImageRenderTest extends TestCase
         self::assertSame(200, $german['status'], $this->serverLog());
         self::assertStringContainsString(
             '<picture style="display:contents">'
-            . "<source type=\"image/webp\" srcset=\"{$srcset('webp')}\" sizes=\"$sizes\">"
+            . "<source hidden type=\"image/webp\" srcset=\"{$srcset('webp')}\" sizes=\"$sizes\">"
             . "<img src=\"$stem-1600.jpg\" srcset=\"{$srcset('jpg')}\" sizes=\"$sizes\" width=\"3200\" height=\"2400\" alt=\"Brote im Ofen &amp; auf dem Blech\" loading=\"lazy\">"
             . '</picture>',
             $german['body'],
