@@ -71,11 +71,13 @@ final readonly class Renderer
         $tree = $this->tree();
         $schema = $this->site->schema();
         $dump = self::dump($schema);
+        // Nothing goes live meanwhile, so the Change log is read once for all.
+        $replacements = new Replacements($this->site);
         $failures = [];
         foreach ($tree->pages() as $at => [$page, $urls]) {
             foreach (array_keys($urls) as $lang) {
                 try {
-                    $this->page($tree, $schema, $dump, $page, $lang, $this->dates());
+                    $this->page($tree, $schema, $dump, $page, $lang, $this->dates(), replacements: $replacements);
                 } catch (\Throwable $e) {
                     $failures[] = [(string) $at, $page, $lang, $e];
                 }
@@ -92,7 +94,7 @@ final readonly class Renderer
      *
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms()): Rendered
+    private function page(UrlTree $tree, Site $schema, array $dump, Page $page, string $lang, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms(), ?Replacements $replacements = null): Rendered
     {
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
         $templates = is_array($dump['templates'] ?? null) ? $dump['templates'] : [];
@@ -101,7 +103,7 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site), new Replacements($this->site));
+        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site), $replacements ?? new Replacements($this->site));
         $headings = new HeadingIds();
         // A Page that a list shows gets no tags: its Fields belong to that Page, not to the one being edited.
         $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null): Values

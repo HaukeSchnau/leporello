@@ -6,6 +6,7 @@ namespace Leporello\Render;
 
 use Leporello\Content\Page;
 use Leporello\ContentError;
+use Leporello\Json;
 use Leporello\Media\Library;
 use Leporello\SiteFiles;
 
@@ -114,7 +115,9 @@ final readonly class Kit
             foreach ($variants as $variant => $variantLabel) {
                 foreach ($accepts as $tone) {
                     $id = sprintf('se_%026d', count($kit));
-                    $section = new (TemplateClasses::section($type))($values($page, $pages), "\$kit/$id", $sample->fields ?? new \stdClass(), Values::fields($entry), $id, $type, (string) $variant, $tone);
+                    // A copy, since a heading's ID belongs to its node, and each Section shows it again.
+                    $fields = Json::decode(Json::encode($sample->fields ?? new \stdClass()));
+                    $section = new (TemplateClasses::section($type))($values($page, $pages), "\$kit/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), Values::fields($entry), $id, $type, (string) $variant, $tone);
                     $kit[] = [implode(' · ', [$label($entry, $type), is_string($variantLabel) ? $variantLabel : (string) $variant, $label($tones[$tone] ?? null, $tone)]), $section, $type, $sample, $dates, $pages];
                 }
             }
