@@ -1,4 +1,4 @@
-import type { Dump } from "./Dump.ts"
+import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { Sections } from "./Sections.ts"
 
@@ -23,7 +23,7 @@ interface Record {
 }
 
 const requiringIn = (record: Record, fields: ReadonlyArray<Dump.Field>, values: Readonly<{ [name: string]: unknown }>, file: string, at: string): ReadonlyArray<string> =>
-  fields.flatMap((field) => {
+  Dump.shown(fields, values).flatMap((field) => {
     const value = values[field.name]
     const path = `${at}${field.name}`
     switch (field.type) {

@@ -236,6 +236,7 @@ interface TranslatedProps<F extends Dump.Field> {
 }
 
 function TranslatedField(props: TranslatedProps<Dump.Field>) {
+  if (useAtomValue(Editor.hiddenAtom(props.path))) return null
   return props.field.type === "list" ? <TranslatedList {...props} field={props.field} /> : <TranslatedValue {...props} />
 }
 

@@ -52,6 +52,8 @@ export interface Editing {
   readonly kit: Dump.Kit
   /** The Site's Tones by name. */
   readonly tones: Dump.Shape["tones"]
+  /** The Site's named colours. */
+  readonly colours: Readonly<Record<string, string>>
   /** The Page's Fields as loaded, for those the Formular shows but does not edit. */
   readonly content: Readonly<Record<string, unknown>>
   /** The editor's set creates the Page, which is not live yet. */
@@ -208,8 +210,8 @@ const refusalAt = (open: Editing, path: string, value: unknown) => {
   return refusal !== undefined && Draft.equal(refusal.value, value) ? refusal : undefined
 }
 
-/** Whether the server refused what a Field's `value` holds at `inner`. A refusal in a list entry or Section that is gone counts no more. */
-const isRefusedIn = (open: Editing, path: string, value: unknown, inner: string) => FieldPath.has(value, inner) && refusalAt(open, path, FieldPath.read(value, inner)) !== undefined
+/** Whether the server refused what a Field's `value` holds at `inner`. A refusal in a list entry or Section that is gone, or in a Field that hides, counts no more. */
+const isRefusedIn = (open: Editing, path: string, value: unknown, inner: string) => FieldPath.has(value, inner) && refusalAt(open, path, FieldPath.read(value, inner)) !== undefined && !isHidden(open, path)
 
 // The draft keys for the record itself rather than one of its Fields: `$path`, `$page`, `$media`, `$file`,
 // a slug in another language, and a change on a media file a Page's set holds besides.
@@ -222,6 +224,29 @@ const pageKeyProblem = (key: string, value: unknown) => {
   if (key.endsWith(":$slug")) return Predicate.hasProperty(value, "value") && Predicate.isString(value.value) && PageTree.isSlug(value.value) ? undefined : PageTree.NOT_A_SLUG
   return undefined
 }
+
+/** The Page's own values, by Field. */
+const within = (open: Editing): Dump.Within => ({ values: { ...open.content, ...open.draft.values }, embeds: open.embeds, kit: open.kit })
+
+/** What a path inside a Translation is read against: the Translation's own value as its only Field. */
+const withinTranslation = (open: Editing, key: string): Dump.Within => ({ values: { [FieldPath.VALUE]: valueAt(open, key) }, embeds: open.embeds })
+
+/** Whether another Field's value hides the Field a path names, or what holds it. */
+const isHidden = (open: Editing, path: string): boolean => {
+  if (isPageKey(path)) return false
+  const translation = FieldPath.translation(path)
+  if (Dump.isHidden(open.fields, translation?.field ?? path, within(open))) return true
+  const field = translation === undefined || translation.inner === FieldPath.VALUE ? undefined : fieldOf(open, translation.key)
+  return translation !== undefined && field !== undefined && Dump.isHidden([{ ...field, name: FieldPath.VALUE }], translation.inner, withinTranslation(open, translation.key))
+}
+
+/** Whether another Field's value hides the one at a path, so that nothing shows it, asks for it or checks it. */
+export const hiddenAtom = Atom.family((path: string) =>
+  Atom.make((get) => {
+    const open = editing(get(openAtom))
+    return open !== undefined && isHidden(open, path)
+  }),
+)
 
 /** Whether autosave may send a Translation's value. No Translation is always fine, and one whose Section or list item is gone goes with it. */
 const isValidTranslation = (open: Editing, { key, field }: FieldPath.Translation, value: unknown) => {
@@ -239,6 +264,7 @@ const isValidTranslation = (open: Editing, { key, field }: FieldPath.Translation
 /** Whether autosave may send a Field's value: its schema accepts it, and the server refused none of it. */
 const isValid = (open: Editing, field: string, value: unknown) => {
   if (isPageKey(field)) return pageKeyProblem(field, value) === undefined && !(value === null && AltText.requiring(open, field) !== undefined) && refusalAt(open, field, value) === undefined
+  if (isHidden(open, field)) return true
   const translation = FieldPath.translation(field)
   if (translation !== undefined) return isValidTranslation(open, translation, translatedValue(value))
   const definition = Dump.fieldAt(open.fields, field)
@@ -252,11 +278,11 @@ const isValid = (open: Editing, field: string, value: unknown) => {
 export const fieldOf = (open: Editing, path: string): Dump.Field | undefined => {
   const translation = FieldPath.translation(path)
   const at = translation?.field ?? path
-  const field = Dump.fieldAt(open.fields, at, { value: valueAt(open, FieldPath.field(at)), embeds: open.embeds, kit: open.kit })
+  const field = Dump.fieldAt(open.fields, at, within(open))
   // An Embed inside a Translation is the Translation's own.
   return field === undefined || translation === undefined || translation.inner === FieldPath.VALUE
     ? field
-    : Dump.fieldAt([{ ...field, name: FieldPath.VALUE }], translation.inner, { value: valueAt(open, translation.key), embeds: open.embeds })
+    : Dump.fieldAt([{ ...field, name: FieldPath.VALUE }], translation.inner, withinTranslation(open, translation.key))
 }
 
 /** A server problem with a part of a custom value, which the server names at the start of its message. */
@@ -306,6 +332,9 @@ export const partProblemsAtom = Atom.family((path: string) =>
 
 export const embedsAtom = Atom.make((get) => editing(get(openAtom))?.embeds ?? {})
 
+/** The Site's named colours. */
+export const coloursAtom = Atom.make((get) => editing(get(openAtom))?.colours ?? {})
+
 /** The selected Section's path while the draft still holds that Section, else null for the Page. */
 export const selectedAtom = Atom.make((get) => {
   const open = editing(get(openAtom))
@@ -338,13 +367,13 @@ export const itemIncompleteAtom = Atom.family((path: string) =>
     const item = FieldPath.items(valueAt(open, path.slice(0, at))).find((candidate) => candidate.id === path.slice(at + 1))
     return (
       (item !== undefined && Dump.problem(schemaOf(open, list), [item]) !== undefined) ||
-      Object.keys(open.refused).some((refused) => refused.startsWith(`${path}/`) && refusalAt(open, refused, valueAt(open, refused)) !== undefined)
+      Object.keys(open.refused).some((refused) => refused.startsWith(`${path}/`) && refusalAt(open, refused, valueAt(open, refused)) !== undefined && !isHidden(open, refused))
     )
   }),
 )
 
-/** Whether something inside a list item needs to be seen: its selected Field, or what keeps it from being saved. */
-export const itemWantedAtom = Atom.family((path: string) => Atom.make((get) => get(selectedFieldAtom)?.startsWith(`${path}/`) === true || get(itemIncompleteAtom(path))))
+/** Whether the selected Field lies inside a list item. */
+export const itemSelectedAtom = Atom.family((path: string) => Atom.make((get) => get(selectedFieldAtom)?.startsWith(`${path}/`) === true))
 
 /** The state of the Translation at a path in another language, or undefined when its German is empty and so is it. */
 export const translationStateAtom = Atom.family((path: string) =>
@@ -406,7 +435,14 @@ export const obstacleAtom = Atom.make((get): Obstacle | null => {
 
 export const hasProblemsAtom = Atom.make((get) => get(obstacleAtom) !== null)
 
-const requestOf = (open: Editing) => Draft.request(open.draft, (field, value) => isValid(open, field, value))
+/**
+ * Whether a value may go to the server: it is valid, and so is every Field it makes show, since the server refuses
+ * "Anderer Ort" while the place it asks for then is missing. A new Page is saved with what it has.
+ */
+const isSendable = (open: Editing, field: string, value: unknown): boolean =>
+  isValid(open, field, value) && (open.created || open.fields.every((sub) => sub.when?.field !== field || isSendable(open, sub.name, open.draft.values[sub.name] ?? null)))
+
+const requestOf = (open: Editing) => Draft.request(open.draft, (field, value) => isSendable(open, field, value))
 
 /** Where the draft's last edits are. `saved` only while the server holds everything in it. */
 export const statusAtom = Atom.make((get): Saving | "incomplete" => {
@@ -626,6 +662,7 @@ export const make = (options: {
         embeds,
         kit: options.dump.sectionTypes,
         tones: options.dump.tones,
+        colours: options.dump.colours ?? {},
         content: record.fields,
         created: false,
         languages,
@@ -697,6 +734,7 @@ export const make = (options: {
         embeds,
         kit: options.dump.sectionTypes,
         tones: options.dump.tones,
+        colours: options.dump.colours ?? {},
         content: content.fields,
         created,
         languages,

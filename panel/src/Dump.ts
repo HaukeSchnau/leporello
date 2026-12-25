@@ -2,6 +2,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as SchemaTransformation from "effect/SchemaTransformation"
+import { isHex } from "./Colour.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { Kind } from "./Kind.ts"
 import { Link } from "./Link.ts"
@@ -12,11 +13,16 @@ import { ValueShape } from "./ValueShape.ts"
 // The Schema dump from `GET /panel/api/schema`, as far as the panel reads it. Field types the panel
 // cannot edit yet decode as an OtherField, so a new type on the server never breaks the panel.
 
+const When = Schema.Struct({ field: Schema.String, is: Schema.Array(Schema.Union([Schema.String, Schema.Boolean])) })
+/** When a Field shows: while the select or toggle `field` beside it holds one of `is`. */
+export interface When extends Schema.Schema.Type<typeof When> {}
+
 const common = {
   name: Schema.String,
   label: Schema.String,
   help: Schema.optionalKey(Schema.String),
   required: Schema.optionalKey(Schema.Boolean),
+  when: Schema.optionalKey(When),
   /** Whether its value differs per language, so it holds Translations. */
   translatable: Schema.optionalKey(Schema.Boolean),
 }
@@ -44,12 +50,26 @@ const NumberField = Schema.Struct({
 })
 export interface NumberField extends Schema.Schema.Type<typeof NumberField> {}
 
+const Options = Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String }))
+
 const SelectField = Schema.Struct({
   ...common,
   type: Schema.Literal("select"),
-  options: Schema.Array(Schema.Struct({ value: Schema.String, label: Schema.String })),
+  options: Options,
+  /** Whether it takes several of the options, as a list in their order. */
+  multiple: Schema.optionalKey(Schema.Boolean),
 })
 export interface SelectField extends Schema.Schema.Type<typeof SelectField> {}
+
+const ColourField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("colour"),
+  /** The Site's colours it offers, each stored by its name in the dump's `colours`. */
+  options: Schema.optionalKey(Options),
+  /** Whether it takes any other colour, as `#rrggbb`. */
+  free: Schema.optionalKey(Schema.Boolean),
+})
+export interface ColourField extends Schema.Schema.Type<typeof ColourField> {}
 
 const RichTextField = Schema.Struct({
   ...common,
@@ -68,6 +88,7 @@ export interface ListField {
   readonly label: string
   readonly help?: string
   readonly required?: boolean
+  readonly when?: When
   readonly type: "list"
   readonly fields: ReadonlyArray<Field>
 }
@@ -78,6 +99,7 @@ export interface SectionsField {
   readonly label: string
   readonly help?: string
   readonly required?: boolean
+  readonly when?: When
   readonly type: "sections"
   readonly allow: ReadonlyArray<string>
 }
@@ -91,6 +113,7 @@ export interface OtherField {
   readonly of: string
   readonly help?: string
   readonly required?: boolean
+  readonly when?: When
   /** An image Field whose file must have alt text. */
   readonly requireAlt?: boolean
   /** The kinds of file a file Field takes, all of them when it names none. */
@@ -109,6 +132,7 @@ export interface CustomField {
   readonly label: string
   readonly help?: string
   readonly required?: boolean
+  readonly when?: When
   readonly translatable?: boolean
   readonly type: "custom"
   /** The custom type's name. */
@@ -120,7 +144,7 @@ export interface CustomField {
   readonly editor?: string
 }
 
-export type Field = TextField | PlainField | DateField | NumberField | SelectField | RichTextField | ListField | SectionsField | CustomField | OtherField
+export type Field = TextField | PlainField | DateField | NumberField | SelectField | ColourField | RichTextField | ListField | SectionsField | CustomField | OtherField
 export type EditableField = Exclude<Field, OtherField>
 
 const otherCommon = {
@@ -128,6 +152,7 @@ const otherCommon = {
   label: Schema.String,
   help: Schema.optionalKey(Schema.String),
   required: Schema.optionalKey(Schema.Boolean),
+  when: Schema.optionalKey(When),
   requireAlt: Schema.optionalKey(Schema.Boolean),
   types: Schema.optionalKey(Schema.Array(Schema.Literals(Kind.ALL))),
   translatable: Schema.optionalKey(Schema.Boolean),
@@ -149,6 +174,7 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
   DateField,
   NumberField,
   SelectField,
+  ColourField,
   RichTextField,
   Schema.Struct({ ...common, type: Schema.Literal("list"), fields: Schema.Array(Schema.suspend(() => Field)) }),
   Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String) }),
@@ -180,7 +206,7 @@ const SectionType = Schema.Struct({
   description: Schema.optionalKey(Schema.String),
   /** Each Variant's label by its name, in the Schema's order. */
   variants: Schema.Record(Schema.String, Schema.String),
-  /** The names of the Tones the type accepts. */
+  /** The names of the Tones the type accepts, none when its Sections take the Page's. */
   tones: Schema.Array(Schema.String),
   fields: Schema.Array(Field),
 })
@@ -205,6 +231,8 @@ export const Shape = Schema.Struct({
   embeds: Schema.Record(Schema.String, Embed),
   sectionTypes: Schema.Record(Schema.String, SectionType),
   tones: Schema.Record(Schema.String, Tone),
+  /** The Site's named colours, each `#rrggbb` or a gradient. */
+  colours: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   templates: Schema.Record(Schema.String, Template),
   /** The Site Fields, which belong to no Page, when the Site declares any. */
   site: Schema.optionalKey(Template),
@@ -219,6 +247,42 @@ export const isEditable = (field: Field): field is EditableField => field.type !
 /** The kinds of file an image or a file Field takes, which the Formular uploads or picks from the library; undefined for any other Field. */
 export const picks = (field: Field): ReadonlyArray<Kind.Kind> | undefined =>
   field.type !== "other" ? undefined : field.of === "image" ? ["image"] : field.of === "file" ? (field.types ?? Kind.ALL) : undefined
+
+/** The Field types whose value is a few words at most. */
+const SHORT: ReadonlySet<string> = new Set(["text", "link", "date", "time", "number", "select", "colour", "toggle", "tel", "email"])
+
+/**
+ * The image Field of a list that shows as a grid of pictures: one whose entries hold an image and at most two short
+ * Fields beside it. Undefined for any other list, which shows its entries below each other.
+ */
+export const pictureOf = (list: ListField): OtherField | undefined => {
+  const [picture, ...pictures] = list.fields.flatMap((sub) => (sub.type === "other" && sub.of === "image" ? [sub] : []))
+  const rest = list.fields.filter((sub) => sub !== picture)
+  return pictures.length === 0 && rest.length <= 2 && rest.every((sub) => SHORT.has(sub.type) && !(sub.type === "text" && sub.multiline === true)) ? picture : undefined
+}
+
+type Values = Readonly<{ [name: string]: unknown }>
+
+/**
+ * The names of the Fields that the `values` beside them hide, as src/Schema/When.php decides it. A hidden Field keeps
+ * its value, and nothing asks for it or checks it until it shows again.
+ */
+export const hidden = (fields: ReadonlyArray<Field>, values: Values): ReadonlySet<string> => {
+  const names = new Set<string>()
+  for (const { name, when } of fields) {
+    if (when === undefined) continue
+    // A toggle nobody touched is off, and a select with several options holds a list.
+    const value = values[when.field] ?? false
+    if (names.has(when.field) || !(Array.isArray(value) ? value : [value]).some((one) => when.is.includes(one))) names.add(name)
+  }
+  return names
+}
+
+/** The Fields that show at `values`. */
+export const shown = (fields: ReadonlyArray<Field>, values: Values): ReadonlyArray<Field> => {
+  const names = hidden(fields, values)
+  return fields.filter((field) => !names.has(field.name))
+}
 
 /** The Site's editor modules: each one's URL by the custom Field type it edits. */
 export type Editors = Readonly<Record<string, string>>
@@ -304,16 +368,24 @@ const numberValue = (field: NumberField) => {
   )
 }
 
-const fieldsValue = (fields: ReadonlyArray<Field>, embeds: Embeds, kit: Kit) =>
-  // Content written before the Schema gained a Field has no key for it, which is an empty value.
-  Schema.Struct(
-    Object.fromEntries(
-      fields.map((sub) => {
-        const value = isEditable(sub) ? valueSchema(sub, embeds, kit) : Schema.Unknown
-        return [sub.name, sub.required === true && isEditable(sub) ? value : Schema.optionalKey(value)]
-      }),
-    ),
-  )
+/** The first problem among the values of `fields`, of those that show. */
+const firstOf = (fields: ReadonlyArray<Field>, embeds: Embeds, kit: Kit) => {
+  const schemas = new Map(fields.flatMap((sub) => (isEditable(sub) ? [[sub.name, valueSchema(sub, embeds, kit)] as const] : [])))
+  return (values: Values): { readonly field: Field; readonly message: string } | undefined => {
+    for (const field of shown(fields, values)) {
+      const schema = schemas.get(field.name)
+      // Content written before the Schema gained a Field has no key for it, which is an empty value.
+      const message = schema === undefined ? undefined : problem(schema, values[field.name] ?? null)
+      if (message !== undefined) return { field, message }
+    }
+    return undefined
+  }
+}
+
+const fieldsValue = (fields: ReadonlyArray<Field>, embeds: Embeds, kit: Kit) => {
+  const first = firstOf(fields, embeds, kit)
+  return Schema.Record(Schema.String, Schema.Unknown).check(Schema.makeFilter((values: Values) => first(values)?.message ?? true))
+}
 
 const listValue = (field: ListField, embeds: Embeds, kit: Kit) =>
   Schema.Array(
@@ -330,7 +402,7 @@ const sectionsValue = (field: SectionsField, embeds: Embeds, kit: Kit) => {
   const byType = new Map(
     field.allow.flatMap((name) => {
       const type = kit[name]
-      return type === undefined ? [] : [[name, { type, fields: type.fields.flatMap((sub) => (isEditable(sub) ? [{ sub, schema: valueSchema(sub, embeds, kit) }] : [])) }] as const]
+      return type === undefined ? [] : [[name, { type, first: firstOf(type.fields, embeds, kit) }] as const]
     }),
   )
   return Schema.Array(SectionShape).check(
@@ -340,10 +412,8 @@ const sectionsValue = (field: SectionsField, embeds: Embeds, kit: Kit) => {
         if (!SECTION_ID.test(section.id)) return "Ein Abschnitt braucht eine ID aus se_ und einer ULID."
         const known = byType.get(section.type)
         if (known === undefined) return `Ein Abschnitt vom Typ ${section.type} ist hier nicht erlaubt.`
-        for (const { sub, schema } of known.fields) {
-          const message = problem(schema, section.fields[sub.name] ?? null)
-          if (message !== undefined) return `${known.type.label}, ${sub.label}: ${message}`
-        }
+        const found = known.first(section.fields)
+        if (found !== undefined) return `${known.type.label}, ${found.field.label}: ${found.message}`
       }
       return true
     }),
@@ -367,10 +437,8 @@ const richTextValue = (field: RichTextField, embeds: Embeds, kit: Kit) =>
       for (const node of FieldPath.embeds(doc)) {
         const embed = (field.embeds ?? []).includes(node.attrs.type) ? embeds[node.attrs.type] : undefined
         if (embed === undefined) return `Ein ${node.attrs.type}-Element ist hier nicht erlaubt.`
-        for (const sub of embed.fields) {
-          const message = isEditable(sub) ? problem(valueSchema(sub, embeds, kit), node.attrs.fields[sub.name] ?? null) : undefined
-          if (message !== undefined) return `${embed.label}, ${sub.label}: ${message}`
-        }
+        const found = firstOf(embed.fields, embeds, kit)(node.attrs.fields)
+        if (found !== undefined) return `${embed.label}, ${found.field.label}: ${found.message}`
       }
       return true
     }),
@@ -398,8 +466,16 @@ const valueOf = (field: EditableField, embeds: Embeds, kit: Kit): Schema.Codec<u
       return string(check((text) => /^([01]\d|2[0-3]):[0-5]\d$/.test(text), "Bitte gib eine Uhrzeit wie 09:45 an."))
     case "number":
       return numberValue(field)
-    case "select":
-      return Schema.Literals(field.options.map((option) => option.value)).annotate({ message: mismatch(field) })
+    case "select": {
+      const isOption = (value: unknown) => field.options.some((option) => option.value === value)
+      return Schema.Unknown.check(
+        Schema.makeFilter((value: unknown) => (field.multiple === true ? Array.isArray(value) && value.length > 0 && new Set(value).size === value.length && value.every(isOption) : isOption(value)) || mismatch(field)),
+      )
+    }
+    case "colour":
+      return Schema.Unknown.check(
+        Schema.makeFilter((value: unknown) => (field.free === true && isHex(value)) || field.options?.some((option) => option.value === value) === true || mismatch(field)),
+      )
     case "toggle":
       return Schema.Boolean
     case "tel":
@@ -425,6 +501,8 @@ const mismatch = (field: EditableField) => {
       return "Bitte gib eine Zahl ein."
     case "select":
       return "Bitte wähl eine der Möglichkeiten."
+    case "colour":
+      return field.free === true ? "Bitte gib eine Farbe wie #3a7bd5 an." : "Bitte wähl eine der Farben."
     case "toggle":
       return "Bitte wähl an oder aus."
     case "richtext":
@@ -466,39 +544,53 @@ export const ownSchema = (field: EditableField): ValueSchema | undefined => {
   }
 }
 
+/** What a path is read against: the values beside the Fields it starts at, and the Site's Embeds and Kit. */
+export interface Within {
+  readonly values: Values
+  readonly embeds: Embeds
+  readonly kit?: Kit
+}
+
+const NOTHING: Within = { values: {}, embeds: {} }
+
 /**
- * The Field a path names in a Template's Fields: `ablauf` is a Field, `ablauf/it_…/zeit` a Field
- * of that list's item, `text/em_…/text` a Field of an Embed in that rich text, and `inhalt/se_…/titel`
- * a Field of that Section. An Embed's or a Section's type is in the value, so naming one takes the
- * value of the path's first Field, and the Site's Embeds and Kit.
+ * The Field a path names in a Template's Fields, and whether a value hides it or what holds it: `ablauf` is a Field,
+ * `ablauf/it_…/zeit` a Field of that list's item, `text/em_…/text` a Field of an Embed in that rich text, and
+ * `inhalt/se_…/titel` a Field of that Section. An Embed's or a Section's type is in the value, so naming one
+ * takes the values.
  */
-export const fieldAt = (
-  fields: ReadonlyArray<Field>,
-  path: string,
-  within: { readonly value: unknown; readonly embeds: Embeds; readonly kit?: Kit } = { value: null, embeds: {} },
-): Field | undefined => {
-  const [name, id, ...rest] = path.split("/")
+const locate = (fields: ReadonlyArray<Field>, path: string, within: Within): { readonly field: Field; readonly hidden: boolean } | undefined => {
+  const [name = "", id, ...rest] = path.split("/")
   const field = fields.find((candidate) => candidate.name === name)
-  if (id === undefined || field === undefined) return field
-  const inner = rest.join("/")
-  const value = FieldPath.read(within.value, `${name}/${id}/${FieldPath.field(inner)}`)
+  if (field === undefined) return undefined
+  const isHidden = hidden(fields, within.values).has(name)
+  if (id === undefined) return { field, hidden: isHidden }
+  const value = within.values[name]
+  const inside = (inner: ReadonlyArray<Field> | undefined, values: Values | undefined) => {
+    const found = inner === undefined ? undefined : locate(inner, rest.join("/"), { ...within, values: values ?? {} })
+    return found === undefined ? undefined : { ...found, hidden: found.hidden || isHidden }
+  }
   switch (field.type) {
     case "list":
-      return fieldAt(field.fields, inner, { ...within, value })
+      return inside(field.fields, FieldPath.items(value).find((item) => item.id === id)?.fields)
     case "richtext": {
-      const type = FieldPath.embeds(within.value).find((node) => node.attrs.id === id)?.attrs.type
-      const embed = type === undefined || !(field.embeds ?? []).includes(type) ? undefined : within.embeds[type]
-      return embed === undefined ? undefined : fieldAt(embed.fields, inner, { ...within, value })
+      const embed = FieldPath.embeds(value).find((node) => node.attrs.id === id)?.attrs
+      return embed === undefined || !(field.embeds ?? []).includes(embed.type) ? undefined : inside(within.embeds[embed.type]?.fields, embed.fields)
     }
     case "sections": {
-      const type = Sections.of(within.value).find((section) => section.id === id)?.type
-      const section = type === undefined || !field.allow.includes(type) ? undefined : within.kit?.[type]
-      return section === undefined ? undefined : fieldAt(section.fields, inner, { ...within, value })
+      const section = Sections.of(value).find((candidate) => candidate.id === id)
+      return section === undefined || !field.allow.includes(section.type) ? undefined : inside(within.kit?.[section.type]?.fields, section.fields)
     }
     default:
       return undefined
   }
 }
+
+/** The Field a path names, hidden or not. */
+export const fieldAt = (fields: ReadonlyArray<Field>, path: string, within: Within = NOTHING): Field | undefined => locate(fields, path, within)?.field
+
+/** Whether the value of another Field hides the one a path names. */
+export const isHidden = (fields: ReadonlyArray<Field>, path: string, within: Within): boolean => locate(fields, path, within)?.hidden === true
 
 /**
  * The first place in a Field's value that its schema refuses, as the card shows them from top to bottom: the
@@ -509,7 +601,7 @@ export const firstProblem = (field: Field, value: unknown, path: string, embeds:
   const parts =
     field.type === "list" ? FieldPath.items(value).map((item) => ({ item, fields: field.fields })) : field.type === "sections" ? Sections.of(value).map((item) => ({ item, fields: kit[item.type]?.fields ?? [] })) : []
   for (const { item, fields } of parts)
-    for (const sub of fields) {
+    for (const sub of shown(fields, item.fields)) {
       const found = firstProblem(sub, item.fields[sub.name] ?? null, FieldPath.join(path, item.id, sub.name), embeds, kit)
       if (found !== undefined) return found
     }

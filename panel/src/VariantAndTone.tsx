@@ -27,7 +27,8 @@ export function VariantAndTone(props: {
         gone={(name) => (name === null ? "Wähl eine Darstellung." : `Die Darstellung „${name}“ gibt es für diesen Abschnitt nicht mehr. Wähl eine andere.`)}
         controller={controller}
       />
-      <Choice
+      {/* Without Tones of its own, a Section takes the Page's. */}
+      {type.tones.length > 0 && <Choice
         legend="Hintergrund"
         path={`${props.path}/$tone`}
         options={type.tones.flatMap((name) => {
@@ -36,7 +37,7 @@ export function VariantAndTone(props: {
         })}
         gone={(name) => (name === null ? "Wähl einen Hintergrund." : `Den Hintergrund „${tones[name]?.label ?? name}“ gibt es für diesen Abschnitt nicht mehr. Wähl einen anderen.`)}
         controller={controller}
-      />
+      />}
     </>
   )
 }
