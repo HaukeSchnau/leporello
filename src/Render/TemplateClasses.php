@@ -75,6 +75,7 @@ final class TemplateClasses
             $classes->record($class, EmbedView::class, [...$classes->properties($class, $embed['fields']), ...self::form($embed)]);
         }
         $shared = [];
+        $spelled = [];
         foreach (self::map($dump['templates']) as $name => $template) {
             $class = self::studly($name) . 'Page';
             $template = self::map($template);
@@ -82,8 +83,13 @@ final class TemplateClasses
             $interfaces = [];
             foreach ($properties as $property) {
                 [$type, $field] = explode(' $', $property);
-                $interfaces[] = $interface = 'Has' . ucfirst($field);
-                $shared[$interface][$field]["($type)"] = true;
+                $interface = 'Has' . ucfirst($field);
+                // PHP takes `HasUntertitel` and `HasUnterTitel` for one name, so the Field met first has it.
+                $spelled[strtolower($interface)] ??= $interface;
+                if ($spelled[strtolower($interface)] === $interface) {
+                    $interfaces[] = $interface;
+                    $shared[$interface][$field]["($type)"] = true;
+                }
             }
             $classes->record($class, PageView::class, $properties, self::filter($template), $interfaces);
         }

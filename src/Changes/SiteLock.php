@@ -30,14 +30,14 @@ final readonly class SiteLock
 
     /**
      * A lock of its own, in the Site's mode, for the one who builds the search index. Whoever wants both takes
-     * the Site lock first.
+     * the Site lock first. Its lease is that of the Site lock.
      */
     public static function forSearch(SiteFiles $site): self
     {
         $folder = $site->storage('search');
         is_dir("$folder/tmp") || @mkdir("$folder/tmp");
 
-        return new self($folder, Doctor::lockMode($site) !== 'flock', self::DEFAULT_LEASE, 'search-');
+        return new self($folder, Doctor::lockMode($site) !== 'flock', self::lease(), 'search-');
     }
 
     /**
@@ -50,12 +50,18 @@ final readonly class SiteLock
         if (Doctor::lockMode($site) === 'flock') {
             return self::flock($changes);
         }
+
+        return self::mkdir($changes, self::lease());
+    }
+
+    private static function lease(): int
+    {
         $lease = getenv('LEPORELLO_LOCK_LEASE');
         if ($lease !== false && !ctype_digit($lease)) {
             throw new \UnexpectedValueException("LEPORELLO_LOCK_LEASE must be a whole number of seconds, not $lease.");
         }
 
-        return self::mkdir($changes, $lease === false ? self::DEFAULT_LEASE : (int) $lease);
+        return $lease === false ? self::DEFAULT_LEASE : (int) $lease;
     }
 
     public static function flock(string $changes): self

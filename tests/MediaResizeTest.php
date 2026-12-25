@@ -33,6 +33,7 @@ final class MediaResizeTest extends TestCase
         self::assertSame([1, 2, []], [$answer['written'], $answer['deleted'], $answer['refused']]);
         self::assertGreaterThan(0, $answer['freedBytes']);
         self::assertSame(["$stem-1600.webp", "$stem-240.webp", "$stem-480.webp", "$stem-960.jpg", "$stem-960.webp", "$stem.jpg", 'media.json'], $this->files($id));
+        self::assertFileDoesNotExist("$this->site/cache/backstube/index.html", 'Apache would serve it with the JPEGs that are gone.');
         self::assertSame($master, $this->read("media/$id/$stem.jpg"));
         self::assertSame([240, 180], array_slice((array) getimagesizefromstring($this->read("media/$id/$stem-240.webp")), 0, 2));
         $body = $this->get('/backstube/')['body'];

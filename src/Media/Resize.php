@@ -51,19 +51,19 @@ final readonly class Resize
                     }
                     // A host that can't write WebP makes a JPEG only where no WebP file is.
                     $files = array_filter($files, static fn (string $name): bool => !$isThere($name) && (in_array($name, $names, true) || !$hasWebp($name)), ARRAY_FILTER_USE_KEY);
-                    $this->library->store($id, $files);
                     $needless = array_values(array_filter(
                         array_diff(ImagePipeline::names($version, webp: false), $names),
                         static fn (string $name): bool => $isThere($name) && $hasWebp($name),
                     ));
+                    if ($files !== [] || $needless !== []) {
+                        // A cached Page names the widths that were there when it was rendered, and Apache serves it without asking PHP.
+                        HtmlCache::of($this->site)?->forgetMedia($id);
+                    }
                     $answer['freedBytes'] += array_sum(array_map(static fn (string $name): int => (int) filesize(dirname($path) . "/$name"), $needless)) - array_sum(array_map(strlen(...), $files));
+                    $this->library->store($id, $files);
                     $this->library->deleteBytes($id, $needless);
                     $answer['written'] += count($files);
                     $answer['deleted'] += count($needless);
-                    if ($files !== [] || $needless !== []) {
-                        // A cached Page names the widths that were there when it was rendered.
-                        HtmlCache::of($this->site)?->expire();
-                    }
                 });
             }
         }
