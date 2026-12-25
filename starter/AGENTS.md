@@ -1,6 +1,6 @@
 # Agent instructions
 
-This is a Leporello Site: Backstube Möwe, the starter every client Site begins from. Leporello is a flat-file PHP CMS. The Schema lives in code, Content lives in `content/` as one `page.json` per Page, and every edit to Content is a Change set.
+This is a Leporello Site: Backstube Möwe, the reference client Sites copy from. Leporello is a flat-file PHP CMS. The Schema lives in code, Content lives in `content/` as one `page.json` per Page, and every edit to Content is a Change set.
 
 ## The loop: `check`, then `build`
 
@@ -154,7 +154,9 @@ A template prints the value with `<?= $sonder->zeitraum ?>` and reads its parts 
 
 Take screenshots of it at 390 and 1440 px wide to review a design change.
 
-## Starting a client Site from this starter
+## Starting a client Site
+
+`leporello new <folder>` starts an empty one (the README's "Starting a Site"). Copy the Section types, parts and templates you want from this starter into it. To begin with a copy of the whole starter instead:
 
 - Put the client's domain first in `hosts` in `site/config.php`, and their mailbox under `smtp`.
 - In `composer.json`, the repository points at the Leporello checkout this starter lives in. Leporello isn't on Packagist yet, so name its GitHub repository instead, and require a release:
@@ -176,4 +178,20 @@ Take screenshots of it at 390 and 1440 px wide to review a design change.
   ];
   ```
 
-- **The page for paths that lead nowhere** is the Page at `content/404/`. Create it in the panel with the address `404`, and write what helps a lost visitor. The menu, the search and the sitemap leave it out. Without it, a plain page answers.
+## Moving a website to Leporello
+
+An importer is a script you write for the one website: it reads the old pages and writes `page.json` files. Work in this order.
+
+1. **Start with `leporello new`,** so the hidden `content/.changes/format.json` is there, and declare the Schema the old pages need.
+2. **Import the files first:** `vendor/bin/leporello media:import <folder>`. Its JSON lists each file with its `md_` ID, which the Pages name. The bytes decide a file's type, so a JPEG named `.png` goes in as a JPEG. `refused` lists what didn't go in and why. A second run stores nothing twice.
+3. **Write the Pages,** one `content/<path>/page.json` each, over the home Page from `new`. Take the format of that file as the pattern. Every Page needs a `pg_` ID and every Section a `se_` ID, a prefix and a ULID. Derive each ID from something that stays, such as the old page's own ID, so the next run writes the same ones: with new IDs, it would delete every Page and create another. `vendor/bin/leporello richtext:from-markdown <file>` prints the rich text for a Markdown file.
+4. **Run `vendor/bin/leporello check`** and fix the importer until it lists nothing.
+5. **Run `vendor/bin/leporello adopt --all`.** It records every Page and file as it is now, and the history starts there. Plain `adopt` answers `clean` after a first import, because the Change log doesn't know the Pages yet.
+6. **After every further import,** run `check` and `adopt --all` again. Without it, a webspace keeps showing the cached old Pages and the search keeps the old words. What someone edited in the panel meanwhile, the import has overwritten, so stop importing once the client edits.
+7. **Send the old addresses to their new places** in `site/redirects.php`, as described above, before the first Deploy.
+
+"Rückgängig" can't undo `adopt --all`, since that would delete the Site. To start over before the first Deploy, delete `content/.changes/log/` and run it again.
+
+## The page for paths that lead nowhere
+
+It is the Page at `content/404/`. Create it in the panel with the address `404`, and write what helps a lost visitor. The menu, the search and the sitemap leave it out. Without it, a plain page answers.

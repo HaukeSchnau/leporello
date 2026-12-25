@@ -97,6 +97,7 @@
               ./bin
               ./js
               ./migrations
+              ./skeleton
               ./src
               ./starter
               ./tests

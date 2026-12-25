@@ -43,6 +43,12 @@ final readonly class FieldChange
         return $this->lang !== null && $this->lang !== $sourceLanguage;
     }
 
+    /** What this change addresses, without its values, so whoever keeps many of them doesn't keep those. */
+    public function address(): self
+    {
+        return new self($this->page, $this->field, $this->lang, null, null);
+    }
+
     /** The same change with another `after`. */
     public function withAfter(mixed $after): self
     {

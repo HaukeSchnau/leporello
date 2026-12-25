@@ -1,0 +1,28 @@
+{
+    "text": {
+        "type": "doc",
+        "content": [
+            {
+                "type": "heading",
+                "attrs": {
+                    "level": 2
+                },
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Eine Überschrift"
+                    }
+                ]
+            },
+            {
+                "type": "paragraph",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": "Ein Absatz, wie er auf einer Seite steht."
+                    }
+                ]
+            }
+        ]
+    }
+}

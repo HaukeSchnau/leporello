@@ -1,5 +1,6 @@
 # What Composer installs from a release tag. Packagist hands out GitHub's archive of the tag, which, like
-# `git archive`, leaves out every path marked export-ignore. Everything is, except what a Site runs.
+# `git archive`, leaves out every path marked export-ignore. Everything is, except what a Site runs, what
+# `leporello new` writes and the guide for whoever builds the Site.
 /* export-ignore
 /bin -export-ignore
 /js -export-ignore
@@ -7,7 +8,11 @@
 /panel -export-ignore
 /panel/* export-ignore
 /panel/dist -export-ignore
+/skeleton -export-ignore
 /src -export-ignore
+/starter -export-ignore
+/starter/* export-ignore
+/starter/AGENTS.md -export-ignore
 /webspace -export-ignore
 /composer.json -export-ignore
 /LICENSE -export-ignore

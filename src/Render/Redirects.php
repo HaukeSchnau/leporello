@@ -6,6 +6,8 @@ namespace Leporello\Render;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
+use Leporello\Changes\ChangeSet;
+use Leporello\Changes\FieldChange;
 use Leporello\Json;
 use Leporello\SiteFiles;
 
@@ -140,7 +142,13 @@ final readonly class Redirects
     {
         $state = UrlState::of($site->content, $site->schema());
         $old = [];
-        foreach ($log->since(0) as [$seq, , $changes]) {
+        foreach (array_reverse($log->seqs()) as $seq) {
+            unset($changes);
+            [$id, $changes] = $log->at($seq);
+            if (ChangeSet::isAdoption($id)) {
+                // The Pages it records were there before it, so their older URLs lie further back.
+                $changes = array_values(array_filter($changes, static fn (FieldChange $change): bool => $change->before !== null || !in_array($change->field, ['$page', '$path'], true)));
+            }
             $before = $state->through($changes, false);
             if ($before === $state) {
                 continue;

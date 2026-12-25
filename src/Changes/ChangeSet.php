@@ -6,6 +6,8 @@ namespace Leporello\Changes;
 
 use Leporello\Content\FieldPath;
 use Leporello\Content\Page;
+use Leporello\Content\Pages;
+use Leporello\Content\Unreadable;
 use Leporello\ContentError;
 use Leporello\Json;
 
@@ -184,19 +186,34 @@ final readonly class ChangeSet
     }
 
     /**
-     * The Site's content format, which every new Change set carries.
+     * The Site's content format, which every new Change set carries. A Site that holds nothing yet is at the
+     * one this release writes, which Publish puts into the file before the first write.
      *
      * @param string $changes the Site's `content/.changes` folder
      */
     public static function siteFormat(string $changes): int
     {
         $json = @file_get_contents("$changes/format.json");
+        if ($json === false && self::startsEmpty($changes)) {
+            return Migrations::shipped()->format();
+        }
         $format = $json === false ? null : Json::decode($json);
         if (!$format instanceof \stdClass || !is_int($format->format ?? null)) {
-            throw new ContentError('content/.changes/format.json must hold the Site\'s content format.');
+            throw new ContentError('content/.changes/format.json must hold the Site\'s content format.' . ($json !== false ? '' : ' It is missing, and what content/ and media/ hold may be of any format. Bring the file back, or, if every page.json and media.json was just written for this release, create it with ' . json_encode(['format' => Migrations::shipped()->format()]) . '.'));
         }
 
         return $format->format;
+    }
+
+    /** Whether the Site has no format file and nothing that could be of another format: no Page, no media record and no log entry. */
+    public static function startsEmpty(string $changes): bool
+    {
+        $content = dirname($changes);
+
+        return !Unreadable::isThere("$changes/format.json")
+            && (glob(dirname($content) . '/media/md_*/media.json') ?: []) === []
+            && (glob("$changes/log/*/*.json") ?: []) === []
+            && Pages::files($content) === [];
     }
 
     /**
@@ -247,6 +264,15 @@ final readonly class ChangeSet
     public static function bySync(string $id, int $format, array $changes): self
     {
         return new self($id, 'approved', $format, 'sync', [], $changes);
+    }
+
+    /**
+     * Whether $id is an adoption's (Adopt): a set by `sync` that records Pages and files which were there
+     * before it. Their `before` is null because the log did not know them, so undoing it would delete them.
+     */
+    public static function isAdoption(string $id): bool
+    {
+        return str_starts_with($id, 'ad_');
     }
 
     /**

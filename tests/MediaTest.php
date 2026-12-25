@@ -241,6 +241,84 @@ final class MediaTest extends TestCase
         $this->assertCheckIsClean();
     }
 
+    /** @return iterable<string, array{int, int, int}> */
+    public static function fullDisks(): iterable
+    {
+        yield 'while a photo is stored, after others were' => [3, 900, 40];
+        yield 'while the Change set of many small files is written' => [40, 4, 8];
+    }
+
+    /**
+     * A limit on the size of a file stands in for a full disk: the write that reaches it fails.
+     *
+     * @param int $count how many pictures, each larger than the one before
+     * @param int $size the width of the last one in pixels
+     * @param int $limit in KiB
+     */
+    #[DataProvider('fullDisks')]
+    public function testAnImportWhoseWriteFailsLeavesNothingBehindAndRunsAgain(int $count, int $size, int $limit): void
+    {
+        $folder = "$this->site.upload";
+        mkdir($folder);
+        for ($i = 1; $i <= $count; $i++) {
+            $image = imagecreatetruecolor(max(1, intdiv($size * $i, $count)), max(1, intdiv($size * $i, $count)));
+            self::assertInstanceOf(\GdImage::class, $image);
+            imagefill($image, 0, 0, $i * 5);
+            for ($line = 0; $line < imagesx($image); $line += 3) {
+                imageline($image, $line, 0, 0, $line, ($line * 7919 + $i * 5) % 0xFFFFFF);
+            }
+            imagepng($image, sprintf('%s/%02d.png', $folder, $i));
+        }
+
+        try {
+            [$exitCode, $stdout, $stderr] = $this->leporello(['media:import', $folder], wrapper: ['bash', '-c', "trap '' XFSZ; ulimit -f $limit; exec \"\$@\"", 'bash']);
+
+            self::assertNotSame(0, $exitCode, $stdout);
+            self::assertStringContainsString('Could not write', $stdout . $stderr);
+            self::assertSame([], $this->folders('media'));
+            self::assertSame([], $this->files('content/.changes/tmp'));
+            self::assertSame([], is_dir("$this->site/content/.changes/pending") ? $this->files('content/.changes/pending') : []);
+            self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000001.json");
+
+            [$exitCode, $stdout] = $this->leporello(['media:import', $folder]);
+            self::assertSame([0, 1], [$exitCode, self::decode($stdout)['seq'] ?? null], $stdout);
+            self::assertCount($count, $this->folders('media'));
+        } finally {
+            self::removeTree($folder);
+        }
+    }
+
+    /** @return iterable<string, array{list<string>}> */
+    public static function stoppedImports(): iterable
+    {
+        yield 'with files left' => [['film.mp4', 'foto.jpg']];
+        yield 'at the last file' => [['film.mp4']];
+    }
+
+    /** @param list<string> $files */
+    #[DataProvider('stoppedImports')]
+    public function testAnImportStoppedInTheMiddleLeavesNothingBehind(array $files): void
+    {
+        $env = ['LEPORELLO_TEST_PAUSE_AT' => 'stored:20'] + getenv();
+        $running = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'media:import', ...array_map(static fn (string $file): string => self::FIXTURES . "/$file", $files)], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->site, $env);
+        self::assertIsResource($running);
+        $until = microtime(true) + 20;
+        while ($this->folders('media') === [] && microtime(true) < $until) {
+            usleep(20_000);
+        }
+        self::assertCount(1, $this->folders('media'));
+
+        // Ctrl+C. It ends the pause too.
+        proc_terminate($running, SIGINT);
+        $stdout = (string) stream_get_contents($pipes[1]);
+
+        self::assertSame(1, proc_close($running), $stdout);
+        self::assertStringContainsString('stopped', self::string(self::decode($stdout)['error']));
+        self::assertSame([], $this->folders('media'));
+        self::assertSame([], $this->files('content/.changes/tmp'));
+        self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000001.json");
+    }
+
     /** @return iterable<string, array{string}> */
     public static function filesSentAgain(): iterable
     {

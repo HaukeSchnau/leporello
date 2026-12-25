@@ -142,7 +142,7 @@ final readonly class Publish
     /**
      * Publishes a Change set made on the spot by $author, such as a CLI import. It goes through a pending
      * file like any other, so a crash after it went live is finished by the next lock holder. A set that
-     * cannot go live leaves no pending file behind.
+     * cannot go live, or whose write fails before it is, leaves no pending file behind.
      *
      * @param list<FieldChange> $changes
      * @return Answer
@@ -153,8 +153,15 @@ final readonly class Publish
             $id = Ids::newChangeSet();
             $pending = "$this->changes/pending/$id.json";
             $set = ChangeSet::editing($id, ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
-            $this->files->create($pending, $set->toJson());
-            $answer = $this->locked($id);
+            try {
+                $this->files->create($pending, $set->toJson());
+                $answer = $this->locked($id);
+            } catch (\Throwable $e) {
+                if ($this->log->seqOf($id) === null) {
+                    @unlink($pending);
+                }
+                throw $e;
+            }
             if ($answer['result'] !== 'live' && is_file($pending) && !unlink($pending)) {
                 throw new \RuntimeException("Could not delete pending/$id.json.");
             }
@@ -312,6 +319,9 @@ final readonly class Publish
     private function underLock(\Closure $work): \Closure
     {
         return function () use ($work): array {
+            if (ChangeSet::startsEmpty($this->changes)) {
+                $this->files->replace("$this->changes/format.json", Json::encode(['format' => Migrations::shipped()->format()]));
+            }
             $this->files->deleteOldTemps();
             (new AtomicFiles(dirname($this->content) . '/storage/tmp'))->deleteOldTemps();
             (new Snapshots($this->content))->deleteOldReplaced();

@@ -1,0 +1,23 @@
+{
+    "type": "project",
+    "license": "proprietary",
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/HaukeSchnau/leporello"
+        }
+    ],
+    "require": {
+        "php": "^8.3",
+        "leporello/cms": "^{version}"
+    },
+    "require-dev": {
+        "phpstan/phpstan": "2.4.0"
+    },
+    "config": {
+        "platform": {
+            "php": "8.3.0"
+        },
+        "sort-packages": true
+    }
+}
