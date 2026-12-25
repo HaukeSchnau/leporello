@@ -7,6 +7,7 @@ import * as Result from "effect/Result"
 import * as Schema from "effect/Schema"
 import { type ReactNode, type SyntheticEvent, useCallback, useContext, useEffect, useRef, useState } from "react"
 import { Api } from "./Api.ts"
+import { Canvas } from "./Canvas.ts"
 import { Conflicts } from "./Conflicts.tsx"
 import { Dump } from "./Dump.ts"
 import { Latest } from "./Latest.ts"
@@ -459,15 +460,9 @@ function Vorschau({ proposal, children }: { readonly proposal: Api.Proposal; rea
     const frame = event.currentTarget
     const document = frame.contentDocument
     if (document === null) return
-    const fit = () => {
-      frame.style.height = `${document.documentElement.scrollHeight}px`
-    }
-    // A document is never shorter than its frame, so the frame of the Page before must not set the height.
-    frame.style.height = "0"
-    fit()
     observer.current?.disconnect()
-    observer.current = new ResizeObserver(fit)
-    observer.current.observe(document.documentElement)
+    observer.current = new ResizeObserver(() => Canvas.fit(frame))
+    for (const element of Canvas.measured(document)) observer.current.observe(element)
     document.addEventListener("click", (click) => click.preventDefault(), { capture: true })
   }
   if (page === undefined) return null

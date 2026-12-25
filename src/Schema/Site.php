@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
+use Leporello\Design\Design;
 use Leporello\Media\Library;
 
 /**
@@ -30,6 +31,12 @@ final class Site
 
     /** @var list<Tone> */
     private array $tones = [];
+
+    /** @var array<string, string> name => `#rrggbb` or a gradient */
+    private array $colours = [];
+
+    /** @var list<string> each colour declared without a name */
+    private array $unnamedColours = [];
 
     /** @var list<SectionType> */
     private array $kit = [];
@@ -70,6 +77,24 @@ final class Site
         $this->tones = array_values($tones);
 
         return $this;
+    }
+
+    /**
+     * Colours of the design beside the Tones, each `#rrggbb` or a CSS gradient of such colours and of others
+     * by `var(--name)`. Every stylesheet has each as a custom property: `blau` is `var(--blau)`.
+     */
+    public function colours(string ...$colours): self
+    {
+        $this->colours = array_filter($colours, is_string(...), ARRAY_FILTER_USE_KEY);
+        $this->unnamedColours = array_values(array_filter($colours, is_int(...), ARRAY_FILTER_USE_KEY));
+
+        return $this;
+    }
+
+    /** The value of a named colour, `#rrggbb` or a gradient, or null when the Site declares none of that name. */
+    public function colour(string $name): ?string
+    {
+        return $this->colours[$name] ?? null;
     }
 
     /** The Section types a page body may be built from. */
@@ -202,6 +227,12 @@ final class Site
         return self::named($this->tones, $name) ?? throw new SchemaError("The Site declares no Tone $name.");
     }
 
+    /** @return list<string> */
+    public function toneNames(): array
+    {
+        return array_column($this->tones, 'name');
+    }
+
     public function hasTone(string $name): bool
     {
         return self::named($this->tones, $name) !== null;
@@ -250,6 +281,7 @@ final class Site
     public function problems(): array
     {
         $problems = $this->languages === [] ? [['path' => 'languages', 'message' => 'declares no languages: call languages() on the Site']] : [];
+        array_push($problems, ...$this->colourProblems());
         $kinds = [
             ['tones', 'Tone', $this->tones], ['sectionTypes', 'Section type', $this->kit], ['embeds', 'Embed', $this->embeds],
             ['fieldTypes', 'Field type', $this->fieldTypes], ['templates', 'Template', $this->templates], ['forms', 'form', $this->forms],
@@ -276,6 +308,30 @@ final class Site
                 if ($field instanceof Sections) {
                     $problems[] = ['path' => Template::SITE . "/$field->name", 'message' => 'is a sections Field, which only a Page can hold'];
                 }
+            }
+        }
+
+        return $problems;
+    }
+
+    /** @return list<SchemaProblem> */
+    private function colourProblems(): array
+    {
+        $problems = array_map(static fn (string $colour): array => ['path' => 'colours', 'message' => "name each colour, as in colours(blau: '$colour')"], $this->unnamedColours);
+        foreach ($this->colours as $name => $value) {
+            $path = "colours/$name";
+            array_push($problems, ...self::nameProblems($path, 'colour', [$name]));
+            preg_match_all('~var\(\s*--([^\s,)]*)~', $value, $used);
+            $unknown = array_filter($used[1], fn (string $other): bool => preg_match(Colour::HEX, $this->colours[$other] ?? '') !== 1);
+            $message = match (true) {
+                in_array("--$name", Design::ROLES, true) => "is the name of the Tones' role --$name; choose another name",
+                preg_match(Colour::HEX, $value) === 1 => null,
+                preg_match('~\A(?:repeating-)?(?:linear|radial|conic)-gradient(\((?:[^(){};]++|(?1))*\))\z~', $value) !== 1 => "must be a colour as #rrggbb or a gradient, as in linear-gradient(90deg, #1e3a4c, #b46029), got $value",
+                $unknown !== [] => 'uses ' . implode(' and ', array_map(static fn (string $other): string => "var(--$other)", $unknown)) . ', which is not a colour as #rrggbb in colours()',
+                default => null,
+            };
+            if ($message !== null) {
+                $problems[] = ['path' => $path, 'message' => $message];
             }
         }
 
@@ -317,7 +373,8 @@ final class Site
             'fieldTypes' => self::byName($this->fieldTypes),
             'templates' => self::byName($this->templates),
             'forms' => self::byName($this->forms),
-        ] + ($this->siteFields === null ? [] : ['site' => $this->siteFields->toDump()]);
+        ] + ($this->siteFields === null ? [] : ['site' => $this->siteFields->toDump()])
+            + ($this->colours === [] ? [] : ['colours' => $this->colours]);
     }
 
     /** @param list<Tone|SectionType|Embed|FieldType|Template|Form> $entries */

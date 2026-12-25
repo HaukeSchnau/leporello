@@ -13,16 +13,18 @@ use Leporello\TestHooks;
  *
  *     [
  *         'from' => 1, 'to' => 2,
- *         'up'       => fn (\stdClass $page): \stdClass => …,
+ *         'up'       => fn (\stdClass $page, ?\stdClass $was): \stdClass => …,
  *         'down'     => fn (\stdClass $page): \stdClass => …,
- *         'upPath'   => fn (string $field, ?\stdClass $page): ?string => …,
- *         'downPath' => fn (string $field, ?\stdClass $page): ?string => …,
+ *         'upPath'   => fn (string $field, ?\stdClass $page, ?string $id): ?string => …,
+ *         'downPath' => fn (string $field, ?\stdClass $page, ?string $id): ?string => …,
  *     ]
  *
  * `up` and `down` turn a whole Page, as its `page.json` decodes, into the Page at the other format.
- * Each gets its own copy and may change it. `upPath` and `downPath` rewrite a Field path of a pending
- * Change set, given its Page as it was before the step, or null. They answer null for a path the other
- * format has no place for, whose change then goes, and so does a set that held nothing else. A pending
+ * Each gets its own copy and may change it. After a rollback, `up` also gets the Page as it was before
+ * that, to put back what the older format had no place for. `upPath` and `downPath` rewrite a Field path of a pending
+ * Change set, given its Page as it was before the step, or null, and that Page's ID. They answer null for
+ * a path the other format has no place for. On the way up its change then goes, and so does a set that held
+ * nothing else. On the way down the whole set is set aside until the way up (Migration::SET_ASIDE). A pending
  * change to a media file never reaches them: a step migrates Pages, and media files keep their Fields.
  *
  * A step that cannot be reversed, which only a major ships, has null for both `down` and `downPath`.

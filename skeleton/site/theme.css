@@ -1,0 +1,28 @@
+/* Type, spacing and shape for the whole Site. Colours come from the Tones in site/schema.php. */
+body {
+	margin: 0;
+	font: 400 1rem / 1.6 system-ui, sans-serif;
+}
+
+img {
+	display: block;
+	max-width: 100%;
+	height: auto;
+}
+
+.menu,
+.titel {
+	max-width: 40rem;
+	margin: 0 auto;
+	padding: 1rem;
+}
+
+.menu {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 1rem;
+}
+
+.menu a {
+	color: var(--accent);
+}

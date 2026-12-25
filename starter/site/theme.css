@@ -115,6 +115,25 @@ img {
 	text-decoration-thickness: 2px;
 }
 
+/* The language switch, on Pages that exist in more than one language */
+.kopf .sprachen {
+	gap: 0 var(--space-4);
+	font-size: var(--text-sm);
+}
+
+.sprachen a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+}
+
+.kopf .sprachen a[aria-current] {
+	font-weight: 600;
+	text-decoration: underline;
+	text-decoration-color: var(--accent);
+	text-decoration-thickness: 2px;
+}
+
 /* The search box, which the search client shows and fills with hits */
 .kopf {
 	position: relative;
@@ -231,4 +250,11 @@ img {
 .fuss address {
 	font-style: normal;
 	white-space: pre-line;
+}
+
+/* The link to the calendar: site/templates/termine.php */
+.abo {
+	max-width: var(--text-max);
+	margin-inline: auto;
+	padding: var(--space-6) var(--gutter);
 }

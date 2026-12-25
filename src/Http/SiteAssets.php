@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\Design\ScreenUnits;
 use Leporello\SiteFiles;
 
 /**
@@ -46,9 +47,10 @@ final readonly class SiteAssets
 
     /**
      * @param string $path the URL path, below `/assets/`
+     * @param string $query ScreenUnits::QUERY for a stylesheet as the panel's preview needs it
      * @return array{int, string, array<string, string>} status, body and headers
      */
-    public function answer(string $path): array
+    public function answer(string $path, string $query = ''): array
     {
         $types = implode('|', array_keys(self::TYPES));
         if (preg_match("~\\A/assets/([A-Za-z0-9_-]+\\.[0-9a-f]{16}\\.($types))\\z~", $path, $match) !== 1) {
@@ -59,6 +61,11 @@ final readonly class SiteAssets
             if (($bytes = @file_get_contents("$folder/$match[1]")) !== false) {
                 break;
             }
+        }
+
+        if ($bytes !== false && $match[2] === 'css' && $query === ScreenUnits::QUERY) {
+            // The release of Leporello decides these bytes too, so no browser may keep them for good.
+            return [200, ScreenUnits::css($bytes), ['Content-Type' => self::TYPES['css'], 'X-Content-Type-Options' => 'nosniff']];
         }
 
         return $bytes === false ? self::missing() : [200, $bytes, [

@@ -148,7 +148,7 @@ final class PreflightTest extends TestCase
 
         // Again, it has nothing left to do.
         $again = $this->request('POST', '/_leporello/deploy/migrate', $this->token());
-        self::assertSame([200, ['format' => 2, 'steps' => []]], [$again['status'], self::decode($again['body'])]);
+        self::assertSame([200, ['format' => 2, 'steps' => [], 'setAside' => []]], [$again['status'], self::decode($again['body'])]);
     }
 
     public function testASnapshotWithTheTokenKeepsTheContentAsItWasInStorage(): void

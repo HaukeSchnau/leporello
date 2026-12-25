@@ -10,6 +10,7 @@ import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
 import { useNarrow } from "./Dock.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
+import { FieldPath } from "./FieldPath.ts"
 import { useAboveKeyboard } from "./Keyboard.ts"
 import { useAfterPress } from "./Scroll.ts"
 import { SectionControls } from "./SectionControls.tsx"
@@ -137,19 +138,32 @@ export function Seite(props: {
     setSession(null)
   }, [lang])
 
-  // The document: fit the frame to the page, so the panel scrolls one page, and take clicks and the undo keys.
-  useEffect(() => {
-    const element = frame.current
-    if (element === null || document === null) return
-    // A longer page gives the card beside it another place, and a shorter one moves what the window shows.
-    const fit = () =>
+  // Fits the frame to the page, so the panel scrolls one page. A longer page gives the card beside it another
+  // place, and a shorter one moves what the window shows.
+  const fit = useCallback(
+    () =>
       afterPress(() => {
-        element.style.height = `${document.documentElement.scrollHeight}px`
+        if (frame.current === null) return
+        Canvas.fit(frame.current)
         setFitted(true)
-      })
+      }),
+    [afterPress],
+  )
+  useEffect(() => {
+    if (document === null) return
     fit()
     const observer = new ResizeObserver(fit)
-    observer.observe(document.documentElement)
+    for (const element of Canvas.measured(document)) observer.observe(element)
+    window.addEventListener("resize", fit)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", fit)
+    }
+  }, [document, render, fit])
+
+  // Takes clicks and the undo keys.
+  useEffect(() => {
+    if (document === null) return
     const onClick = (event: MouseEvent) => {
       // Links and forms stay inert: the preview is not the live Site. A key press in a link or a
       // <summary> that is being edited arrives as a click too, one without a count.
@@ -170,12 +184,19 @@ export function Seite(props: {
         // In another language the page shows Translations, and German where there is none. Its texts are
         // edited in the card alone, so a click never edits the German by mistake.
         const states = open.kind === "editing" ? (open.translations[lang] ?? {}) : {}
+        // An entry of a list the language has of its own shows a Field inside one Translation.
+        const translationOf = (path: string) => Object.keys(states).find((state) => path === state || (path.startsWith(`${state}/it_`) && definitionOf(state)?.type === "list"))
         let shown = Canvas.fieldAt(event.target)
-        while (shown !== null && !Object.hasOwn(states, shown.path)) shown = Canvas.fieldAt(shown.element.parentElement)
+        while (shown !== null && translationOf(shown.path) === undefined) shown = Canvas.fieldAt(shown.element.parentElement)
+        const translation = shown === null ? undefined : translationOf(shown.path)
         const section = Canvas.sectionAt(event.target)
         clicked.current = section
-        if (shown === null) controller.select(section)
-        else controller.goTo(Draft.key(shown.path, lang))
+        if (shown === null || translation === undefined) controller.select(section)
+        else {
+          const key = Draft.key(translation, lang)
+          const isOwn = registry.get(Editor.valueAtom(key)) !== null
+          controller.goTo(isOwn ? FieldPath.inside(key, translation, shown.path) : key)
+        }
         return
       }
       let hit = Canvas.fieldAt(event.target)
@@ -204,11 +225,10 @@ export function Seite(props: {
     document.addEventListener("click", onClick, { capture: true })
     document.addEventListener("keydown", controller.onHistoryKey, { capture: true })
     return () => {
-      observer.disconnect()
       document.removeEventListener("click", onClick, { capture: true })
       document.removeEventListener("keydown", controller.onHistoryKey, { capture: true })
     }
-  }, [document, controller, registry, lang, afterPress])
+  }, [document, controller, registry, lang])
 
   useAboveKeyboard(frame, session !== null, afterPress)
 
@@ -281,6 +301,7 @@ export function Seite(props: {
   useLayoutEffect(() => {
     if (!anchored || document === null || card.current === null) {
       setAnchor(null)
+      fit()
       return
     }
     const element = Canvas.sectionElement(document, selected)
@@ -291,6 +312,8 @@ export function Seite(props: {
     }
     const place = () => {
       Canvas.keepRoom(document, { section: selected, height: card.current?.getBoundingClientRect().height ?? 0 })
+      // On a page whose root is as tall as the screen, the room changes the size of nothing.
+      fit()
       // The frame is as tall as its page and never scrolls, so its viewport is the page; the header sits above it.
       setAnchor(element.getBoundingClientRect().bottom + (frame.current?.offsetTop ?? 0))
     }
@@ -302,14 +325,14 @@ export function Seite(props: {
       observer.disconnect()
       Canvas.keepRoom(document, null)
     }
-  }, [anchored, selected, document, render])
+  }, [anchored, selected, document, render, fit])
 
   // The card leaves one Section and opens under another, which moves the page: what was clicked stays under the finger.
   useLayoutEffect(() => {
     const now = held.current
     held.current = null
     if (now === null || document === null || frame.current === null || !now.element.isConnected) return
-    frame.current.style.height = `${document.documentElement.scrollHeight}px`
+    Canvas.fit(frame.current)
     window.scrollBy({ top: topOf(now.element) - now.top, behavior: "instant" })
   }, [document, selected, anchored, session])
 

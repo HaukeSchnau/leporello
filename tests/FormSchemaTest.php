@@ -85,6 +85,14 @@ final class FormSchemaTest extends TestCase
                 ['path' => 'forms/kontakt/name', 'message' => 'translates a into fr, which is not one of its options'],
             ],
         ];
+        yield 'its own words in a language the Site lacks, and empty ones' => [
+            ['->retention(30)' => "->retention(30)->thanks('Danke!', fr: 'Merci !')->button(' ', en: '')"],
+            [
+                ['path' => 'forms/kontakt', 'message' => 'thanks() has words in fr, which the Site does not translate into'],
+                ['path' => 'forms/kontakt', 'message' => "button() has no words; leave it out for Leporello's own"],
+                ['path' => 'forms/kontakt', 'message' => "button() has no words in en; leave it out for Leporello's own"],
+            ],
+        ];
         yield 'a Field no visitor fills in' => [
             ["Tel::make('telefon', 'Telefon')," => "Image::make('telefon', 'Foto'),"],
             [['path' => 'forms/kontakt/telefon', 'message' => 'is not a Field a visitor fills in: a form takes text, email, tel, select and toggle Fields']],

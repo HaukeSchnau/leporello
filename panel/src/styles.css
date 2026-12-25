@@ -652,6 +652,134 @@ input.in[type="time"] {
   transform: translateX(12px);
 }
 
+/* ---------- several options, and a colour ---------- */
+
+.chks,
+.col {
+  border: 0;
+  padding: 0;
+  margin: 0 0 14px;
+}
+
+.chks > legend,
+.col > legend {
+  padding: 0;
+  margin-bottom: 4px;
+}
+
+.chk-opts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0 12px;
+}
+
+.chk {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 30px;
+  font-size: calc(14.5px + var(--up));
+  cursor: pointer;
+}
+
+.chk input {
+  appearance: none;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.5px var(--c-mute);
+  cursor: pointer;
+  transition: background-color var(--fade);
+}
+
+.chk input:checked {
+  background: var(--c-ink);
+  box-shadow: none;
+}
+
+.chk input:checked::after {
+  content: "";
+  width: 4px;
+  height: 8px;
+  margin-top: -2px;
+  border: solid var(--c-surf);
+  border-width: 0 1.6px 1.6px 0;
+  transform: rotate(45deg);
+}
+
+.col-sw {
+  flex: none;
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  forced-color-adjust: none;
+}
+
+.col-sw[data-none] {
+  background: linear-gradient(to top right, transparent calc(50% - 0.7px), var(--c-mute) calc(50% - 0.7px) calc(50% + 0.7px), transparent calc(50% + 0.7px));
+}
+
+.vt-opt:has(.col-sw) {
+  padding-left: 5px;
+}
+
+.col-own {
+  display: grid;
+  gap: 2px;
+  margin-top: 8px;
+}
+
+.col-free {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.col-free > .in {
+  max-width: 12ch;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The browser's picker opens from the swatch itself. */
+.col-pick {
+  position: relative;
+  display: flex;
+}
+
+.col-pick .col-sw {
+  width: 32px;
+  height: 32px;
+}
+
+.col-pick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.col-pick:focus-within {
+  outline: 2px solid var(--c-ink);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.wt-colour {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .tgl-l {
   font-size: calc(14.5px + var(--up));
 }
@@ -740,8 +868,78 @@ p.hint {
   transform: translateY(-2px) rotate(45deg);
 }
 
-.lst-first {
-  margin-bottom: 8px;
+/* A list of pictures: tiles that open to a row of their own. */
+.lst-grid {
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 10px 8px;
+}
+
+.lst-grid > .li:not(.tile) {
+  grid-column: 1 / -1;
+}
+
+.tile {
+  min-width: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+.tile.dragging {
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+}
+
+.tile .li-h {
+  display: block;
+}
+
+.tile .li-t {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 0;
+  font-size: calc(12px + var(--up));
+  white-space: normal;
+}
+
+.tile .li-t::before {
+  content: none;
+}
+
+.tile .li-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-pic {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: 2px;
+  color: var(--c-mute);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+
+/* On the picture's corner, on the surface's own colour, so it reads on any photo. */
+.tile .handle {
+  position: absolute;
+  z-index: 1;
+  top: 4px;
+  left: 4px;
+  margin: 0;
+  place-items: start;
+  color: var(--c-ink);
+}
+
+/* The mark stays small where the handle grows to a fingertip. */
+.tile .handle svg {
+  width: 24px;
+  height: 28px;
+  padding: 6px 7px;
+  border-radius: 4px;
+  background: var(--c-surf);
 }
 
 .handle {
@@ -809,6 +1007,10 @@ p.hint {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.lst > .lst-add:has(~ .lst-items) {
+  margin-bottom: 8px;
 }
 
 .btn-sm:hover {
@@ -2403,6 +2605,27 @@ video.player {
 .ue-de > .fld-l {
   display: block;
 }
+/* The entries of the German list that the language's own lacks. */
+.ue-absent > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ue-absent li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--c-line);
+}
+.ue-absent li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ue-f > :is(.btn-sm, .chipbtn) {
+  justify-self: start;
+}
 .ue-list {
   border-top: 1px solid var(--c-line);
   padding-top: 14px;
@@ -3317,6 +3540,13 @@ html:has(.mm-outline) {
   .up .chipbtn,
   .menu-i {
     min-height: 44px;
+  }
+  .chk {
+    min-height: 44px;
+  }
+  .col-pick .col-sw {
+    width: 44px;
+    height: 44px;
   }
   .img-up {
     display: flex;

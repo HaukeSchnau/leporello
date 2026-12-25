@@ -1,4 +1,5 @@
 import type { Api } from "./Api.ts"
+import type { Dump } from "./Dump.ts"
 
 // Who sees a Page: its `$status`, in the words of the panel.
 
@@ -14,6 +15,12 @@ export const CHOICES: ReadonlyArray<Choice> = [
   { name: "unlisted", label: "Nur über Links", says: "Die Seite ist online, fehlt aber im Menü, in Listen und in der Suche: Besucher brauchen einen Link oder die Adresse." },
   { name: "draft", label: "Nicht öffentlich", says: "Besucher sehen die Seite nicht, und ihre Adresse antwortet mit „Seite nicht gefunden“." },
 ]
+
+/** What visitors see of a Page of `template` with this `$status`. */
+export const says = (status: unknown, template: Dump.Template | undefined): string | undefined =>
+  status === "unlisted" && template?.search === "unlisted"
+    ? "Die Seite ist online und die Suche findet sie, sie fehlt aber im Menü und in Listen."
+    : CHOICES.find((choice) => choice.name === status)?.says
 
 export const label = (status: unknown): string => CHOICES.find((choice) => choice.name === status)?.label ?? String(status)
 

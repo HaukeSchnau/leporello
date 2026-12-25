@@ -28,6 +28,8 @@ $ueberschrift = static fn () => Text::make('titel', 'Überschrift')->maxLength(7
 $kurztext = static fn () => Text::make('kurztext', 'Kurztext')->multiline()->maxLength(200)->help('Steht in der Liste unter dem Titel.');
 $hoechstens = static fn () => Number::make('anzahl', 'Höchstens so viele')->help('Leer heißt alle.');
 $leer = static fn () => Text::make('leer', 'Wenn nichts ansteht')->maxLength(120);
+$inhalt = static fn () => Sections::make('inhalt', 'Inhalt')->required()
+    ->allow('oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq');
 $zeit = static fn () => Text::make('zeit', 'Uhrzeit')->maxLength(40)->help('Leer heißt geschlossen.');
 
 // The custom Field type: a range of whole days, both ends included, such as a holiday closure.
@@ -213,11 +215,10 @@ return Site::make()
             Sections::make('inhalt', 'Inhalt')->required()
                 ->allow('hero', 'oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
         ),
-        Template::make('seite', 'Seite')->fields(
-            $titel(),
-            Sections::make('inhalt', 'Inhalt')->required()
-                ->allow('oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
-        ),
+        // The news shows 10 at a time, and the rest at /aktuelles/seite-2/ and so on.
+        Template::make('seite', 'Seite')->paged(10)->fields($titel(), $inhalt()),
+        // The Page of the events, which visitors subscribe to at /termine.ics (termine.ics.php).
+        Template::make('termine', 'Terminkalender')->once()->fields($titel(), $inhalt()),
         Template::make('termin', 'Termin')->under('termine')->newestFirst('start')->fields(
             $titel(),
             Date::make('start', 'Beginn')->required()->withTime(),

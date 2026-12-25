@@ -13,12 +13,12 @@ namespace Leporello\Render;
  * `/wp-content/uploads/plan.pdf`, or an address with a query, `/?p=1003`. A slash at its end makes no
  * difference. Its value is a Page ID, with a `?query` or `#anchor` if need be, a media ID, a path or an https URL.
  *
- * @phpstan-type OldAddress array{path: string, query: array<string, string>, to: string}
+ * @phpstan-type OldAddress array{path: string, query: array<array-key, string>, to: string}
  */
 final readonly class OldAddresses
 {
-    /** Prefixes that Leporello answers itself, before it looks for a Page. */
-    private const string TAKEN = '~\A/(?:_leporello|\.well-known|assets|mcp|panel)/~';
+    /** What Leporello answers itself, before it looks for a Page: these prefixes and the sitemap. */
+    private const string TAKEN = '~\A/(?:(?:_leporello|\.well-known|assets|mcp|panel)/|sitemap\.xml/\z)~';
 
     private const string TARGET = '~\A(?:pg_[0-9A-HJKMNP-TV-Z]{26}(?:\?[^\s#]+)?(?:#[^\s#]+)?|md_[0-9A-HJKMNP-TV-Z]{26}|/(?!/)[^\s\\\\]*|https?://[^\s/\\\\]+[^\s\\\\]*)\z~';
 
@@ -62,13 +62,13 @@ final readonly class OldAddresses
      * Where the address leads whose path is $path and whose parameters are all in $query, or null. The
      * first in the file that fits wins, and one without a query fits only when $query is empty.
      *
-     * @param array<array-key, mixed> $query
+     * @param array<array-key, string> $query from parameters()
      * @return OldAddress|null
      */
     public function at(string $path, array $query = []): ?array
     {
         foreach ($this->byPath[self::path($path)] ?? [] as $address) {
-            $given = array_filter($address['query'], static fn (string $value, string $name): bool => ($query[$name] ?? null) === $value, ARRAY_FILTER_USE_BOTH);
+            $given = array_filter($address['query'], static fn (string $value, int|string $name): bool => ($query[$name] ?? null) === $value, ARRAY_FILTER_USE_BOTH);
             if (($address['query'] === []) === ($query === []) && $given === $address['query']) {
                 return $address;
             }
@@ -97,6 +97,33 @@ final readonly class OldAddresses
         return $url . ($query === '' ? '' : (str_contains($url, '?') ? '&' : '?') . $query) . ($anchor === '' ? '' : "#$anchor");
     }
 
+    /**
+     * The parameters of a query string by name. Not parse_str(), which reads `a.b` as `a_b`, so no rule made
+     * from it would match what a browser sends. `?print` counts as `?print=`.
+     *
+     * @return array<array-key, string> PHP makes a name of digits a number
+     */
+    public static function parameters(string $query): array
+    {
+        $parameters = [];
+        foreach (array_filter(explode('&', $query), static fn (string $pair): bool => $pair !== '') as $pair) {
+            [$name, $value] = explode('=', $pair, 2) + [1 => ''];
+            $parameters[urldecode($name)] = urldecode($value);
+        }
+
+        return $parameters;
+    }
+
+    /**
+     * $query without the parameters $names has, the others as they are written.
+     *
+     * @param array<array-key, string> $names
+     */
+    public static function without(string $query, array $names): string
+    {
+        return implode('&', array_filter(explode('&', $query), static fn (string $pair): bool => array_diff_key(self::parameters($pair), $names) !== []));
+    }
+
     /** @return OldAddress|string the address, or its problem */
     private static function address(string $from, mixed $to): array|string
     {
@@ -111,16 +138,15 @@ final readonly class OldAddresses
         if (self::isTaken($path)) {
             return 'is an address Leporello answers itself';
         }
-        parse_str($query, $parameters);
-        $strings = array_filter($parameters, is_string(...));
-        if (count($strings) !== count($parameters) || ($query !== '' && $strings === [])) {
+        $parameters = self::parameters($query);
+        if (($query !== '' && $parameters === []) || preg_grep('/\A\z|\[/', array_map(strval(...), array_keys($parameters))) !== []) {
             return 'has a query that is not made of plain name=value pairs';
         }
         if (!is_string($to) || preg_match(self::TARGET, $to) !== 1) {
             return 'must lead to a Page ID, a media ID, a path that starts with a slash or an https URL';
         }
 
-        return ['path' => $path, 'query' => array_combine(array_map(strval(...), array_keys($strings)), $strings), 'to' => $to];
+        return ['path' => $path, 'query' => $parameters, 'to' => $to];
     }
 
     /** $path decoded and with its slash at the end, as addresses are compared. */

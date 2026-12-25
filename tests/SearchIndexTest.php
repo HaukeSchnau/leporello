@@ -16,6 +16,7 @@ final class SearchIndexTest extends TestCase
 {
     use CrashHarness;
     use SearchPages;
+    use TestPdfs;
     use FixtureSite {
         setUp as copyFixture;
         tearDown as removeFixture;
@@ -114,6 +115,68 @@ final class SearchIndexTest extends TestCase
             self::assertSame([], $this->urls($query), $query);
         }
         self::assertEqualsCanonicalizing(['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $this->indexedUrls('de'), 'Not the draft, the unlisted Page or the Page of a Template that is not searched.');
+    }
+
+    /** An editor may have taken a Page out of the search by taking it out of the menu, so only the Schema changes that. */
+    public function testTheSearchFindsUnlistedPagesOnlyOfATemplateThatSaysSo(): void
+    {
+        file_put_contents("$this->site.pdf", self::textPdf(['Roggenmischbrot 3,90 €']));
+        $pdf = self::decode($this->leporello(['media:import', "$this->site.pdf"])[1])['media'];
+        self::assertIsString($pdf);
+        unlink("$this->site.pdf");
+        $link = (object) ['type' => 'doc', 'content' => [(object) ['type' => 'paragraph', 'content' => [(object) ['type' => 'text', 'marks' => [(object) ['type' => 'link', 'attrs' => (object) ['href' => $pdf]]], 'text' => 'Preisliste']]]]];
+        $this->writePage('impressum', 'artikel', 'unlisted', ['title' => 'Impressum', 'text' => $link]);
+        $this->writePage('404', 'artikel', 'unlisted', ['title' => 'Nichts gefunden', 'text' => self::doc('Hier war nie etwas.')]);
+        $this->writePage('entwurf', 'artikel', 'draft', ['title' => 'Entwurfsseite', 'text' => self::doc('Noch nicht fertig.')]);
+        $this->writePage('danke', 'seite', 'unlisted', ['title' => 'Dankeschön']);
+        $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
+        $before = $this->indexedUrls('de');
+        self::assertEqualsCanonicalizing(['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $before);
+        self::assertSame([], $this->urls('Roggenmischbrot'), 'Nor a PDF that only an unlisted Page links.');
+
+        file_put_contents("$this->site/site/schema.php", str_replace("Template::make('artikel', 'Artikel')", "Template::make('artikel', 'Artikel')->search(unlisted: true)", $this->read('site/schema.php')));
+        $this->publish('cs_01JFZ000000000000000000002', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt');
+
+        self::assertSame(['/impressum/'], $this->urls('Impressum'));
+        self::assertStringStartsWith("/media/$pdf/", $this->urls('Roggenmischbrot')[0] ?? '');
+        self::assertEqualsCanonicalizing([...$before, '/impressum/', ...$this->urls('Roggenmischbrot')], $this->indexedUrls('de'), 'Not the draft, the Page for paths without one or the unlisted Page of another Template.');
+        $this->leporello(['build']);
+        self::assertStringContainsString('"search": "unlisted"', $this->read('build/schema.json'));
+    }
+
+    /** A Publish takes what is still the same from the version before. The Export builds its index from nothing. */
+    public function testAfterAnyEditTheIndexIsTheOneBuiltFromNothing(): void
+    {
+        $this->leporello(['build']);
+        $this->writePage('mensa', 'artikel', 'listed', ['title' => 'Mensa', 'text' => self::doc('Montags gibt es 2027 Suppen und Brot.')]);
+        $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
+        $this->assertBuiltAsFromNothing();
+
+        // The same text under another title, a new Page that moves all after it, and one that is gone.
+        $this->publish('cs_01JFZ000000000000000000002', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt mit Brot');
+        $this->assertBuiltAsFromNothing();
+        $this->writePage('aula', 'artikel', 'listed', ['title' => 'Aula 7', 'text' => self::doc('Die Aula fasst 300 Gäste.')]);
+        unlink("$this->site/content/mensa/page.json");
+        $this->publish('cs_01JFZ000000000000000000003', self::HOME, 'title', 'Herbstmarkt mit Brot', 'Wintermarkt');
+        $this->assertBuiltAsFromNothing();
+        self::assertSame(['/aula/'], $this->urls('Gäste'));
+        self::assertSame([], $this->urls('Suppen'));
+
+        // A host that lost or cut a file must not lose its words for good.
+        $version = "$this->site/search/de/{$this->manifest('de')['version']}";
+        unlink("$version/t/" . bin2hex('au') . '.gz');
+        $this->publish('cs_01JFZ000000000000000000004', self::HOME, 'title', 'Wintermarkt', 'Ostermarkt');
+        $this->assertBuiltAsFromNothing();
+        self::assertSame(['/aula/'], $this->urls('Aula'));
+    }
+
+    private function assertBuiltAsFromNothing(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['export'], ['LEPORELLO_TEST_NOW' => self::NOW]);
+        self::assertSame(0, $exitCode, $stdout);
+        $version = $this->manifest('de', 'public/search')['version'];
+        self::assertSame($version, $this->manifest('de')['version']);
+        self::assertSame(self::filesIn("$this->site/public/search/de/$version"), self::filesIn("$this->site/search/de/$version"));
     }
 
     public function testAPublishKilledAtAnyPointLeavesThePreviousVersionServingAndTheNextOneFinishesTheSwitch(): void

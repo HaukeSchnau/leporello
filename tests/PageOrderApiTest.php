@@ -68,8 +68,8 @@ final class PageOrderApiTest extends TestCase
         $entry = self::decode($this->read('content/.changes/log/0000/00000002.json'));
         self::assertSame([$live['id'], 'user:' . $this->owner['account']], [$entry['id'], $entry['author']]);
         self::assertSame([
-            ['page' => self::KONTAKT, 'field' => '$sort', 'before' => 2, 'after' => 1],
-            ['page' => self::TERMINE, 'field' => '$sort', 'before' => 1, 'after' => null],
+            ['page' => self::KONTAKT, 'field' => '$sort', 'lang' => 'zxx', 'before' => 2, 'after' => 1],
+            ['page' => self::TERMINE, 'field' => '$sort', 'lang' => 'zxx', 'before' => 1, 'after' => null],
         ], $entry['changes'], 'Behind Kontakt the folder names already say the order.');
         self::assertSame(['home', 'kontakt', 'backstube', 'termine', 'termine/brotbackkurs'], $this->panelPaths());
         self::assertSame([], glob("$this->site/content/.changes/pending/*") ?: []);
@@ -92,8 +92,8 @@ final class PageOrderApiTest extends TestCase
 
         self::assertSame(200, $answer['status'], $answer['body']);
         self::assertSame([
-            ['page' => self::KURS, 'field' => '$sort', 'before' => null, 'after' => 1],
-            ['page' => $ids[2], 'field' => '$sort', 'before' => null, 'after' => 2],
+            ['page' => self::KURS, 'field' => '$sort', 'lang' => 'zxx', 'before' => null, 'after' => 1],
+            ['page' => $ids[2], 'field' => '$sort', 'lang' => 'zxx', 'before' => null, 'after' => 2],
         ], self::decode($this->read('content/.changes/log/0000/00000001.json'))['changes']);
     }
 
@@ -268,17 +268,22 @@ final class PageOrderApiTest extends TestCase
         self::assertSame(['home', 'termine', 'termine/anfahrt', 'termine/brotbackkurs', 'kontakt', 'aktuelles', 'backstube'], $this->panelPaths());
     }
 
-    public function testARollbackToAReleaseWithoutTheOrderDropsItAndTheStepUpChangesNothingElse(): void
+    public function testARollbackToAReleaseWithoutTheOrderDropsItUntilTheStepUpAndRueckgaengigStillWorks(): void
     {
         file_put_contents("$this->site/storage/deploy.json", json_encode(['secret' => self::DEPLOY_SECRET], JSON_THROW_ON_ERROR));
         $before = $this->read('content/kontakt/page.json');
-        $this->order(null, [self::TERMINE, self::KONTAKT, self::BACKSTUBE]);
+        $id = self::decode($this->order(null, [self::TERMINE, self::KONTAKT, self::BACKSTUBE])['body'])['id'];
 
         $down = $this->migrateTo(1);
 
         self::assertSame(200, $down['status'], $down['body']);
         self::assertSame(str_replace('"format": 2', '"format": 1', $before), $this->read('content/kontakt/page.json'), 'As the older release wrote it.');
         self::assertSame(200, $this->migrateTo(2)['status']);
+        self::assertSame(['/', '/termine/', '/kontakt/', '/backstube/'], $this->menu('/'));
+
+        $reverted = $this->api('POST', 'pages/' . self::KONTAKT . '/revert', ['id' => $id]);
+
+        self::assertSame(200, $reverted['status'], $reverted['body']);
         self::assertSame($before, $this->read('content/kontakt/page.json'));
     }
 

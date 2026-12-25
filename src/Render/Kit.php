@@ -11,7 +11,7 @@ use Leporello\Media\Library;
 use Leporello\SiteFiles;
 
 /**
- * The Kit preview: every Section type of the Kit in each of its Variants and each Tone it accepts,
+ * The Kit preview: every Section type of the Kit in each of its Variants and each Tone it may have,
  * filled with its sample Content from `site/sections/<type>.sample.json`, for review and for
  * screenshots. Each Section renders through its own template, as on a Page in the source language, at the
  * moment and with the Pages its sample names, so the preview shows the same today and in a year.
@@ -112,6 +112,8 @@ final readonly class Kit
             $pages = new Listing($schema, $tree, $lang, '', $page->id, $values);
             $variants = is_array($entry['variants'] ?? null) ? $entry['variants'] : [];
             $accepts = array_filter(is_array($entry['tones'] ?? null) ? $entry['tones'] : [], is_string(...));
+            // A Section type without Tones of its own may stand on a Page in any.
+            $accepts = $accepts === [] ? $schema->toneNames() : $accepts;
             foreach ($variants as $variant => $variantLabel) {
                 foreach ($accepts as $tone) {
                     $id = sprintf('se_%026d', count($kit));

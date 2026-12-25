@@ -54,6 +54,24 @@ final class PanelTranslationsTest extends TestCase
         self::assertSame(['en' => ['current' => 2, 'stale' => 0, 'missing' => 5]], $this->summary(self::BACKSTUBE)['translations'], 'The list counts the draft too.');
     }
 
+    public function testAListOfTheLanguagesOwnIsOneTranslationMadeFromTheGermanListItIsSavedWith(): void
+    {
+        $file = $this->release() . '/site/schema.php';
+        file_put_contents($file, str_replace("Items::make('zeiten', 'Zeiten')->", "Items::make('zeiten', 'Zeiten')->perLanguage()->", (string) file_get_contents($file)));
+        $list = self::ZEITEN . '/zeiten';
+        $states = self::body($this->api('GET', 'pages/' . self::BACKSTUBE))['translations'];
+        self::assertSame(['en' => array_fill_keys(['title', self::HERO, self::ZEITEN . '/titel', $list, self::TEXT], 'missing')], $states);
+
+        $saved = $this->save(0, [[$list, 'en', ['value' => [['id' => self::SO, 'fields' => ['tage' => 'Sun', 'zeit' => null]]]]]]);
+
+        self::assertSame('current', self::state($saved, $list));
+        $edited = $this->save(1, [
+            [$list, 'en', ['value' => [['id' => self::SO, 'fields' => ['tage' => 'Sun', 'zeit' => null]]]]],
+            [$list, null, [['id' => self::SO, 'fields' => ['tage' => 'Sonntag', 'zeit' => null]]]],
+        ]);
+        self::assertSame('current', self::state($edited, $list), 'Both go live together.');
+    }
+
     public function testEditingTheGermanMakesTheEnglishStaleAndEditingTheEnglishMakesItCurrent(): void
     {
         $this->translate(['title' => ['value' => 'About the bakery', 'source' => self::source('Über die Backstube')]]);

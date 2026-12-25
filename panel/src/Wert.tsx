@@ -3,6 +3,7 @@ import * as Predicate from "effect/Predicate"
 import * as Schema from "effect/Schema"
 import { Fragment, type ReactNode, useContext, useEffect } from "react"
 import type { Api } from "./Api.ts"
+import { ColourSwatch } from "./ColourInput.tsx"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { Library } from "./Library.ts"
@@ -43,7 +44,16 @@ export function Wert(props: { readonly field: Dump.Field | undefined; readonly v
     case "sections":
       return Sections.of(value).map((section) => <Abschnitt key={section.id} section={section} context={context} />)
     case "select":
+      if (Array.isArray(value)) return value.map((one) => field.options.find((option) => option.value === one)?.label ?? String(one)).join(", ")
       return field.options.find((option) => option.value === value)?.label ?? <Plain value={value} />
+    case "colour": {
+      const name = field.options?.find((option) => option.value === value)?.label
+      return (
+        <span className="wt-colour">
+          <ColourSwatch colour={context.dump.colours?.[String(value)] ?? value} /> {name ?? String(value)}
+        </span>
+      )
+    }
     case "date":
       return Predicate.isString(value) ? <Datum value={value} /> : <Plain value={value} />
     case "time":
@@ -85,7 +95,7 @@ export function Felder(props: { readonly fields: ReadonlyArray<Dump.Field>; read
 export function Abschnitt(props: { readonly section: Sections.Section; readonly context: Context }) {
   const { section, context } = props
   const type = context.dump.sectionTypes[section.type]
-  const look = [section.variant === null ? null : (type?.variants[section.variant] ?? section.variant), section.tone === null ? null : (context.dump.tones[section.tone]?.label ?? section.tone)]
+  const look = [section.variant === null ? null : (type?.variants[section.variant] ?? section.variant), section.tone === null || type?.tones.length === 0 ? null : (context.dump.tones[section.tone]?.label ?? section.tone)]
   return (
     <div className="wt-part">
       <p className="wt-part-h">

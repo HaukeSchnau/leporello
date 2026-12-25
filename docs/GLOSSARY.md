@@ -48,6 +48,14 @@ _Avoid_: block, module, component, row
 One entry of the **Kit**, declared in the **Schema** with its own **Fields** and **Variants**.
 _Avoid_: block type, component
 
+**Feed**:
+A **Page** in a second format for programs, such as the calendar at `/termine.ics` or the news as RSS at `/aktuelles.xml`. Its **Template** has a file for it, and it lives and moves with its Page.
+_Avoid_: representation, output format, endpoint
+
+**List path**:
+An address below a **Page** where it shows another part of its list: a numbered page, `/aktuelles/seite-2/`, or the entries that chose one option, `/aktuelles/oberstufe/`. It is no Page of its own.
+_Avoid_: pagination URL, route, archive, subpage
+
 **Embed**:
 An element placed inside the rich text of a **Section**, such as an image, a notice, a button or a download. It is declared in the **Schema** and has **Fields**, but no **Variant** or **Tone**.
 _Avoid_: block, inline block, widget
@@ -81,11 +89,19 @@ One of the fixed layouts a **Section type** offers.
 _Avoid_: style, layout option
 
 **Tone**:
-One of the fixed background treatments from the **Site**'s palette that a section may take.
+One of the fixed background treatments from the **Site**'s palette. A **Section** has one of its own, or takes the one of its **Page** when its **Section type** offers none.
 _Avoid_: color, theme
 
+**Named colour**:
+A colour or a gradient the **Site**'s design declares under a name, beside its **Tones**. Stylesheets use it, and a colour **Field** may offer it.
+_Avoid_: swatch, token, variable
+
+**Hidden Field**:
+A **Field** that does not show at the moment, because another **Field** beside it holds a value at which it is not needed. It keeps its value. A hidden **Section** is something else: an editor hid it.
+_Avoid_: conditional field, disabled field, dependent field
+
 **Translation**:
-A **Field** value in a language other than the **Site**'s source language. It records which source text it was made from.
+A **Field** value in a language other than the **Site**'s source language. It records which source text it was made from. A whole list is one where each language has a list of its own.
 _Avoid_: localization, locale copy
 
 **Stale translation**:

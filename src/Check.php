@@ -24,7 +24,7 @@ use Leporello\Schema\Template;
 /**
  * The Content part of `leporello check`: every invalid value on every Page and in the Kit's sample
  * Content, each named by its file and Field path, so an agent can fix them all in one pass, every
- * reference to a media file that is not in the library, every URL two Pages share, and every Stale
+ * reference to a media file that is not in the library, every URL two Pages share or that hides a filter, and every Stale
  * translation.
  *
  * @phpstan-type Problem array{file: string, page?: string, field?: string, lang?: string, message: string}
@@ -57,7 +57,43 @@ final readonly class Check
             }
         }
 
+        array_push($problems, ...$this->hiddenFilters($urls));
+
         return [$problems, $stale];
+    }
+
+    /**
+     * Each public Page whose URL is where another Page's list would show the entries of one option: the
+     * Page wins, so nobody could reach that filter.
+     *
+     * @return list<Problem>
+     */
+    private function hiddenFilters(UrlState $state): array
+    {
+        $pages = UrlState::pagesIn($this->content, $this->schema->translationLanguages());
+        $urls = $state->urls();
+        $at = [];
+        foreach ($urls as $path => $byLang) {
+            foreach (($pages[$path] ?? null)?->status === 'draft' ? [] : $byLang as $lang => $url) {
+                $at[$url] = [$path, $lang];
+            }
+        }
+        $problems = [];
+        foreach ($urls as $path => $byLang) {
+            $page = $pages[$path] ?? null;
+            foreach ($page === null ? [] : $this->schema->template($page->template)?->filters($this->schema) ?? [] as $option) {
+                foreach ($byLang as $lang => $url) {
+                    [$by, $its] = $at["$url$option/"] ?? [null, $lang];
+                    if ($by !== null) {
+                        $problems[] = ['file' => "content/$by/page.json", 'page' => (string) $state->id((string) $by)]
+                            + ($its === $this->schema->sourceLanguage() ? ['field' => '$path'] : ['field' => UrlTree::SLUG, 'lang' => $its])
+                            + ['message' => "its URL $url$option/ hides the filter $option of the list at $url"];
+                    }
+                }
+            }
+        }
+
+        return $problems;
     }
 
     /**
@@ -97,9 +133,10 @@ final readonly class Check
     }
 
     /**
-     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, and
-     * the Kit preview. Each one that throws is named with its language when that is not the source
-     * language, and with the Section's path when a Section threw, and the message starts at the
+     * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, with
+     * each part of its list and its Feeds, each Template as a new Page starts, with nothing in it but its
+     * defaults, and the Kit preview. Each one that throws is named with its language when that is not the
+     * source language, and with the Section's path when a Section threw, and the message starts at the
      * Site's file and line that failed. When the parts don't load, no template can run, so that is all it says.
      *
      * @return list<Problem>
@@ -112,16 +149,22 @@ final readonly class Check
         }
         $source = $site->schema()->sourceLanguage();
         $problems = [];
-        foreach ((new Renderer($site))->failures() as [$at, $page, $lang, $e]) {
-            $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
+        $renderer = new Renderer($site);
+        foreach ($renderer->all(drafts: true) as ['at' => $at, 'address' => $address, 'rendered' => $e]) {
+            if (!$e instanceof \Throwable) {
+                continue;
+            }
+            [$page, $lang] = [$address->page, $address->lang];
             $problems[] = ['file' => "content/$at/page.json", 'page' => $page->id]
                 + ($e instanceof SectionError ? ['field' => $e->field] : [])
                 + ($lang === $source ? [] : ['lang' => $lang])
-                + ['message' => self::where($thrown, $site->code) . $thrown->getMessage()];
+                + ['message' => self::reason($e, $site->code)];
+        }
+        foreach ($renderer->newPageFailures() as $template => $e) {
+            $problems[] = ['file' => "site/templates/$template.php", 'message' => 'on a new Page: ' . self::reason($e, $site->code)];
         }
         foreach ((new Kit($site))->failures() as [$type, $label, $e]) {
-            $thrown = $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
-            $problems[] = ['file' => "site/sections/$type.sample.json", 'message' => "in the Kit preview as $label: " . self::where($thrown, $site->code) . $thrown->getMessage()];
+            $problems[] = ['file' => "site/sections/$type.sample.json", 'message' => "in the Kit preview as $label: " . self::reason($e, $site->code)];
         }
 
         return $problems;
@@ -155,16 +198,19 @@ final readonly class Check
         $tree = UrlTree::of($site);
         $library = Library::of($site);
         $renderer = new Renderer($site, $tree);
-        foreach ($addresses->all() as ['path' => $path, 'query' => $query, 'to' => $to]) {
+        foreach ($addresses->all() as $address) {
+            ['path' => $path, 'query' => $query, 'to' => $to] = $address;
+            // The Site's own URL in full leads where its path does.
+            $to = str_starts_with($to, "$tree->origin/") ? substr($to, strlen($tree->origin)) : $to;
             $id = substr($to, 0, strcspn($to, '?#'));
             $message = match (true) {
-                $query === [] && $tree->page($path) !== null => 'never redirects, because a Page has this URL',
+                $query === [] && ($renderer->has($path) || $renderer->has(rtrim($path, '/'))) => 'never redirects, because a Page has this URL',
                 Ids::isMedia($id) => $library->url($id) === null ? "leads to $id, which the media library does not have" : null,
-                str_starts_with($to, '/') => self::deadEnd($to, $addresses, $tree, $renderer),
+                str_starts_with($to, '/') => self::deadEnd($to, $addresses, $renderer),
                 !str_starts_with($id, 'pg_') => null,
                 $tree->byId($id) === null => "leads to $id, which is no Page",
                 $tree->byId($id)[0]->status === 'draft' => "leads to $id, which is a draft, so visitors get a 404",
-                default => null,
+                default => self::deadEnd((string) ($renderer->leadsTo($address)[1] ?? ''), $addresses, $renderer),
             };
             if ($message !== null) {
                 $problems[] = ['path' => rtrim($path, '/') . ($query === [] ? '' : '/?' . http_build_query($query)), 'message' => $message];
@@ -175,32 +221,48 @@ final readonly class Check
     }
 
     /** What is wrong with the path $to that an old address leads to, or null. What only a request can tell, such as a file's URL, passes. */
-    private static function deadEnd(string $to, OldAddresses $addresses, UrlTree $tree, Renderer $renderer): ?string
+    private static function deadEnd(string $to, OldAddresses $addresses, Renderer $renderer): ?string
     {
         [$path, $query] = explode('?', explode('#', $to)[0], 2) + [1 => ''];
-        parse_str($query, $parameters);
+        $parameters = OldAddresses::parameters($query);
         $page = rtrim($path, '/') . '/';
+        $served = $renderer->has($page) || $renderer->has($path);
 
         return match (true) {
             $parameters !== [] && $addresses->at($path, $parameters) !== null,
-            $tree->page($page) === null && $addresses->at($path) !== null => "leads to $to, which is an old address itself: name where that one leads",
-            $tree->page($page) !== null, str_contains(basename($path), '.'), OldAddresses::isTaken($page) => null,
+            !$served && $addresses->at($path) !== null => "leads to $to, which is an old address itself: name where that one leads",
+            $served, str_contains(basename($path), '.'), OldAddresses::isTaken($page) => null,
             $renderer->redirect($page) === null => "leads to $to, where no Page is",
             default => null,
         };
     }
 
-    /** `site/…/x.php:12: `, the first file and line in the Site's own code that the throw passed, or ''. */
-    private static function where(\Throwable $e, string $code): string
+    /** What a render threw, after the place in the Site's code when there is one: `site/…/x.php:12: message`. */
+    private static function reason(\Throwable $e, string $code): string
     {
+        $where = self::where($e, $code);
+
+        return ($where === null ? '' : "$where: ") . self::cause($e)->getMessage();
+    }
+
+    /** What a Section's template threw, for a SectionError around it. */
+    private static function cause(\Throwable $e): \Throwable
+    {
+        return $e instanceof SectionError ? $e->getPrevious() ?? $e : $e;
+    }
+
+    /** `site/…/x.php:12`, the first file and line in the Site's own code that what a render threw passed, or null. */
+    public static function where(\Throwable $e, string $code): ?string
+    {
+        $e = self::cause($e);
         foreach ([['file' => $e->getFile(), 'line' => $e->getLine()], ...$e->getTrace()] as $frame) {
             $file = $frame['file'] ?? '';
             if (str_starts_with($file, "$code/site/")) {
-                return substr($file, strlen($code) + 1) . ':' . ($frame['line'] ?? 0) . ': ';
+                return substr($file, strlen($code) + 1) . ':' . ($frame['line'] ?? 0);
             }
         }
 
-        return '';
+        return null;
     }
 
     /**

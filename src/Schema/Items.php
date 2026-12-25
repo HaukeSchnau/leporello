@@ -6,17 +6,38 @@ namespace Leporello\Schema;
 
 /**
  * A list of items with their own Fields. Each item is `{"id": "it_…", "fields": {…}}`, and the list is
- * set as one value. Translations address a Field inside an item by the item's ID.
+ * set as one value. Translations address a Field inside an item by the item's ID, unless each language has a
+ * list of its own: then the whole list is one Translation, and nothing inside it has one.
  */
 final class Items extends Field
 {
     private Fields $fields;
+    private bool $perLanguage = false;
 
     public function fields(Field ...$fields): static
     {
         $this->fields = Fields::of(...$fields);
 
         return $this;
+    }
+
+    /** Lets the list hold other items, or the same in another order, in each language. */
+    public function perLanguage(): static
+    {
+        $this->perLanguage = true;
+
+        return $this;
+    }
+
+    public function isTranslatable(): bool
+    {
+        return $this->perLanguage;
+    }
+
+    /** @return array<true> the names of the Fields that an item's $values hide */
+    public function hidden(\stdClass $values): array
+    {
+        return $this->fields->hidden($values);
     }
 
     public function field(string $name): ?Field
@@ -40,7 +61,30 @@ final class Items extends Field
 
     protected function rules(): array
     {
-        return ['fields' => $this->fields->toDump()];
+        $fields = $this->fields->toDump();
+
+        return ['fields' => $this->perLanguage ? self::untranslated($fields) : $fields];
+    }
+
+    /**
+     * Fields without Translations of their own, those of a list inside a list too.
+     *
+     * @param array<mixed> $fields their dump entries
+     * @return list<mixed>
+     */
+    private static function untranslated(array $fields): array
+    {
+        return array_map(static function (mixed $field): mixed {
+            if (!is_array($field)) {
+                return $field;
+            }
+            unset($field['translatable']);
+            if (($field['type'] ?? null) === 'list' && is_array($field['fields'] ?? null)) {
+                $field['fields'] = self::untranslated($field['fields']);
+            }
+
+            return $field;
+        }, array_values($fields));
     }
 
     protected function problemsAt(string $path, mixed $value, Site $site): array

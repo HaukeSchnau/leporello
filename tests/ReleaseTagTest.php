@@ -32,7 +32,7 @@ final class ReleaseTagTest extends TestCase
     private const int SKIPPED = 75;
 
     /** What the tag ships: every path `.gitattributes` doesn't export-ignore. */
-    private const array SHIPPED = ['LICENSE', 'README.md', 'bin', 'composer.json', 'js', 'migrations', 'panel', 'release.json', 'src', 'webspace'];
+    private const array SHIPPED = ['LICENSE', 'README.md', 'bin', 'composer.json', 'js', 'migrations', 'panel', 'release.json', 'skeleton', 'src', 'starter', 'webspace'];
 
     /** Holds the source repository, the forge, the mirror and the Composer Site. */
     private string $work;
@@ -169,6 +169,10 @@ final class ReleaseTagTest extends TestCase
         }
         [$exitCode, $stdout] = $this->runIn([PHP_BINARY, "$vendor/bin/leporello", '--version'], dirname($vendor));
         self::assertSame([0, 'leporello ' . self::VERSION . "\n"], [$exitCode, $stdout]);
+        self::assertSame(['AGENTS.md'], self::names("$package/starter"));
+        [$exitCode, $stdout] = $this->runIn([PHP_BINARY, "$vendor/bin/leporello", 'new', 'website'], $this->work);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertFileEquals("$package/skeleton/site/schema.php", "$this->work/website/site/schema.php");
 
         // The installed package becomes the live release's vendor/, as a Deploy uploads it, and the
         // server runs with nothing on its PATH but PHP.

@@ -32,6 +32,7 @@ final class TemplateClasses
         'date' => '\\' . Date::class,
         'number' => 'int|float|null',
         'toggle' => 'bool',
+        'colour' => '\\' . Colour::class,
     ];
 
     /** The PHPDoc type of a property of a custom Field type's object value, by its type in the shape. */
@@ -72,7 +73,8 @@ final class TemplateClasses
         }
         foreach (self::map($dump['templates']) as $name => $template) {
             $class = self::studly($name) . 'Page';
-            $classes->record($class, PageView::class, $classes->properties($class, self::map($template)['fields']));
+            $template = self::map($template);
+            $classes->record($class, PageView::class, $classes->properties($class, $template['fields']), self::filter($template));
         }
 
         if (isset($dump['site'])) {
@@ -186,7 +188,8 @@ final class TemplateClasses
         $class = self::studly($name) . 'Section';
         $this->enum("{$class}Variant", array_map(self::string(...), self::map($type['variants'])));
         $tones = implode('|', array_map(static fn (mixed $tone): string => 'Tone::' . self::studly(self::string($tone)), self::list($type['tones'])));
-        $this->record($class, SectionView::class, ['string $id', "{$class}Variant \$variant", "$tones \$tone", ...$this->properties($class, $type['fields']), ...self::form($type)]);
+        // One without Tones of its own has the Page's, which may be any.
+        $this->record($class, SectionView::class, ['string $id', "{$class}Variant \$variant", ($tones === '' ? 'Tone' : $tones) . ' $tone', ...$this->properties($class, $type['fields']), ...self::form($type)]);
     }
 
     /**
@@ -214,7 +217,7 @@ final class TemplateClasses
             $fieldType = self::string($field['type']);
             $nested = $owner . ucfirst($name);
             $type = match ($fieldType) {
-                'select' => "?{$nested}Option",
+                'select' => ($field['multiple'] ?? false) === true ? "list<{$nested}Option>" : "?{$nested}Option",
                 'list' => "list<{$nested}Item>",
                 'sections' => 'list<' . implode('|', array_map(static fn (mixed $type): string => self::studly(self::string($type)) . 'Section', self::list($field['allow']))) . '>',
                 default => self::TYPES[$fieldType] ?? self::studly($fieldType) . 'Value',
@@ -234,6 +237,22 @@ final class TemplateClasses
         return $properties;
     }
 
+    /**
+     * `filter()` on a Page whose list is filtered by a select, with the select's enum as its type.
+     *
+     * @param array<mixed> $template
+     */
+    private static function filter(array $template): string
+    {
+        if (!isset($template['filteredBy'])) {
+            return '';
+        }
+        [$of, $field] = array_map(self::string(...), self::list($template['filteredBy']));
+        $enum = self::studly((string) $of) . 'Page' . ucfirst((string) $field) . 'Option';
+
+        return "\n    /** @return $enum|null */\n    public function filter(): ?\\BackedEnum\n    {\n        return parent::filter();\n    }\n";
+    }
+
     /** @param array<string, string> $labels value => label */
     private function enum(string $name, array $labels): void
     {
@@ -251,10 +270,10 @@ final class TemplateClasses
      * @param class-string $extends
      * @param list<string> $properties each `type $name`
      */
-    private function record(string $name, string $extends, array $properties): void
+    private function record(string $name, string $extends, array $properties, string $body = ''): void
     {
         $doc = implode('', array_map(static fn (string $property): string => " * @property-read $property\n", $properties));
-        $this->code[$name] = "/**\n$doc */\nfinal readonly class $name extends \\$extends {}\n";
+        $this->code[$name] = "/**\n$doc */\nfinal readonly class $name extends \\$extends {" . $body . "}\n";
     }
 
     /** `oeffnungszeiten` is `Oeffnungszeiten`, `bild-text` is `BildText`, and `stufe-1` is `Stufe_1`. */

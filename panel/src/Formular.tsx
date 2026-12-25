@@ -1,10 +1,11 @@
 import { closestCenter, DndContext, type DragEndEvent, KeyboardSensor, PointerSensor, type UniqueIdentifier, useSensor, useSensors } from "@dnd-kit/core"
-import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
+import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Api } from "./Api.ts"
+import { ColourInput } from "./ColourInput.tsx"
 import { CustomInput } from "./CustomField.tsx"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
@@ -102,10 +103,11 @@ interface EditorProps<F extends Dump.Field> {
   readonly controller: Editor.Controller
 }
 
-/** A Field's editor. It marks the selected Field and brings it into view in the docked card, and focusing it selects the Field. */
+/** A Field's editor, or nothing while another Field's value hides it. It marks the selected Field and brings it into view in the docked card, and focusing it selects the Field. */
 export function FieldEditor(props: EditorProps<Dump.Field>) {
   const { path, controller } = props
   const at = useAtomValue(Editor.selectedFieldAtom)
+  const hidden = useAtomValue(Editor.hiddenAtom(path))
   // An Embed's Fields have no inputs in the card but in the dialog of the rich text that holds it.
   const selected = at === path || (props.field.type === "richtext" && at?.startsWith(`${path}/`) === true)
   const ref = useRef<HTMLDivElement>(null)
@@ -119,8 +121,8 @@ export function FieldEditor(props: EditorProps<Dump.Field>) {
     if (top < 0 || bottom > 0) card.scrollTop += top - 24
   }, [selected])
   // A Translation's own box takes its cursor, with the German below it in view, and the outline that of a sections Field.
-  useFocus(FieldPath.translation(path) === undefined && props.field.type !== "sections" ? path : null, ref)
-  if (props.field.type === "sections") return null
+  useFocus((FieldPath.translation(path)?.inner ?? "") !== FieldPath.VALUE && props.field.type !== "sections" ? path : null, ref)
+  if (hidden || props.field.type === "sections") return null
   return (
     <div
       ref={ref}
@@ -153,7 +155,9 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
     case "number":
       return <NumberInput field={field} path={path} controller={controller} />
     case "select":
-      return <SelectInput field={field} path={path} controller={controller} />
+      return field.multiple === true ? <SeveralInput field={field} path={path} controller={controller} /> : <SelectInput field={field} path={path} controller={controller} />
+    case "colour":
+      return <ColourInput field={field} path={path} controller={controller} />
     case "toggle":
       return <ToggleInput field={field} path={path} controller={controller} />
     case "richtext":
@@ -190,7 +194,7 @@ function Labeled(props: {
   )
 }
 
-function About(props: { readonly id: string; readonly field: Dump.EditableField; readonly path: string; readonly extra?: ReactNode }) {
+export function About(props: { readonly id: string; readonly field: Dump.EditableField; readonly path: string; readonly extra?: ReactNode }) {
   const problem = useAtomValue(Editor.problemAtom(props.path))
   return (
     <div className="fld-about" id={`${props.id}-about`}>
@@ -207,7 +211,7 @@ function About(props: { readonly id: string; readonly field: Dump.EditableField;
 }
 
 /** The props every input shares: an emptied input is stored as null, as the server stores every empty value. */
-const useInput = (path: string, controller: Editor.Controller) => {
+export const useInput = (path: string, controller: Editor.Controller) => {
   const id = useId()
   const [value, setValue] = useAtom(Editor.valueAtom(path))
   const problem = useAtomValue(Editor.problemAtom(path))
@@ -345,6 +349,39 @@ function SelectInput({ field, path, controller }: EditorProps<Dump.SelectField>)
   )
 }
 
+/** A select that takes several options: a checkbox for each, stored in the Schema's order. */
+function SeveralInput({ field, path, controller }: EditorProps<Dump.SelectField>) {
+  const { value, setValue, props } = useInput(path, controller)
+  const chosen: ReadonlyArray<unknown> = Array.isArray(value) ? value : []
+  return (
+    <fieldset className="fld chks" aria-describedby={`${props.id}-about`} aria-invalid={props["aria-invalid"]}>
+      <legend className="fld-l">
+        {field.label}
+        {field.required === true && <span className="req"> (Pflichtfeld)</span>}
+      </legend>
+      <div className="chk-opts">
+        {field.options.map((option) => (
+          <label className="chk" key={option.value}>
+            <input
+              type="checkbox"
+              checked={chosen.includes(option.value)}
+              onChange={(event) => {
+                const on = event.currentTarget.checked
+                const next = field.options.map((other) => other.value).filter((other) => (other === option.value ? on : chosen.includes(other)))
+                // Each tick is its own undo step.
+                setValue(next.length === 0 ? null : next)
+                controller.settle()
+              }}
+            />
+            {option.label}
+          </label>
+        ))}
+      </div>
+      <About id={props.id} field={field} path={path} />
+    </fieldset>
+  )
+}
+
 function ToggleInput({ field, path, controller }: EditorProps<Dump.PlainField>) {
   const { value, setValue, props } = useInput(path, controller)
   return (
@@ -370,16 +407,25 @@ function ToggleInput({ field, path, controller }: EditorProps<Dump.PlainField>) 
 
 const itemLabel = (position: number) => `Eintrag ${position}`
 
-/** Whether a list's items are tall, so each shows as one line until the person opens it. */
-const folds = (list: Dump.ListField) => list.fields.length > 2 || list.fields.some((sub) => sub.type === "richtext" || sub.type === "list")
+/** From how many entries on a list is long, so that what adds to it also stands above it. */
+const LONG = 8
+
+/** Whether a list's items show folded until the person opens one: tall ones as a line, those of a grid as a picture. */
+const folds = (list: Dump.ListField) => Dump.pictureOf(list) !== undefined || list.fields.length > 2 || list.fields.some((sub) => sub.type === "richtext" || sub.type === "list")
 
 /** What an item is called: its first text, or undefined while it has none. */
 const itemName = (list: Dump.ListField, item: FieldPath.Item) =>
   list.fields.filter((sub) => sub.type === "text").map((sub) => item.fields[sub.name]).find((value): value is string => Predicate.isString(value) && value.trim() !== "")
 
 function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
+  const registry = useContext(RegistryContext)
   const id = useId()
   const items = FieldPath.items(useAtomValue(Editor.valueAtom(path)))
+  const picture = Dump.pictureOf(field)
+  const isGrid = picture !== undefined
+  useEffect(() => {
+    if (isGrid) Library.load(registry)
+  }, [registry, isGrid])
   const ids = items.map((item) => item.id)
   const position = (item: UniqueIdentifier) => ids.indexOf(String(item)) + 1
   // The item just added, which opens and takes the focus.
@@ -405,17 +451,46 @@ function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
     })
   }
 
+  const addSeveral = filled !== undefined && (
+    <label className="btn-sm img-up">
+      <input
+        type="file"
+        multiple
+        accept={kinds.map((kind) => Kind.ACCEPT[kind]).join(",")}
+        onChange={(event) => {
+          const chosen = [...(event.currentTarget.files ?? [])]
+          event.currentTarget.value = ""
+          controller.addFiles(path, field, filled.name, kinds, chosen)
+        }}
+      />
+      Mehrere hinzufügen
+    </label>
+  )
+  const addLast = (
+    <div className="lst-add">
+      <button className="btn-sm" type="button" onClick={() => add((now, item) => [...now, item])}>
+        Eintrag hinzufügen
+      </button>
+      {addSeveral}
+    </div>
+  )
+
   return (
     <fieldset className="fld lst" aria-describedby={`${id}-about`}>
       <legend className="fld-l">
         {field.label}
         {field.required === true && <span className="req"> (Pflichtfeld)</span>}
       </legend>
-      {folds(field) && items.length > 0 && (
-        <button className="btn-sm lst-first" type="button" onClick={() => add((now, item) => [item, ...now])}>
-          Oben hinzufügen
-        </button>
-      )}
+      {isGrid
+        ? addLast
+        : items.length > (folds(field) ? 0 : LONG) && (
+            <div className="lst-add">
+              <button className="btn-sm" type="button" onClick={() => add((now, item) => [item, ...now])}>
+                Oben hinzufügen
+              </button>
+              {items.length > LONG && addSeveral}
+            </div>
+          )}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCenter}
@@ -430,40 +505,28 @@ function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
           },
         }}
       >
-        <SortableContext items={ids} strategy={verticalListSortingStrategy}>
-          <ol className="lst-items">
+        <SortableContext items={ids} strategy={isGrid ? rectSortingStrategy : verticalListSortingStrategy}>
+          <ol className={isGrid ? "lst-items lst-grid" : "lst-items"}>
             {items.map((item, index) => (
               <ItemCard key={item.id} list={field} path={path} item={item} position={index + 1} added={item.id === added} controller={controller} />
             ))}
           </ol>
         </SortableContext>
       </DndContext>
-      <div className="lst-add">
-        <button className="btn-sm" type="button" onClick={() => add((now, item) => [...now, item])}>
-          Eintrag hinzufügen
-        </button>
-        {filled !== undefined && (
-          <label className="btn-sm img-up">
-            <input
-              type="file"
-              multiple
-              accept={kinds.map((kind) => Kind.ACCEPT[kind]).join(",")}
-              onChange={(event) => {
-                const chosen = [...(event.currentTarget.files ?? [])]
-                event.currentTarget.value = ""
-                controller.addFiles(path, field, filled.name, kinds, chosen)
-              }}
-            />
-            Mehrere hinzufügen
-          </label>
-        )}
-      </div>
+      {!isGrid && addLast}
       <UploadList uploads={controller.uploads} place={place} />
       <About id={id} field={field} path={path} />
     </fieldset>
   )
 }
 
+/** The file an entry of a grid shows, or undefined while it has none or the library is not there yet. */
+const useFile = (id: unknown) => {
+  const library = useAtomValue(Library.libraryAtom)
+  return library.kind === "loaded" ? library.files.find((file) => file.id === id) : undefined
+}
+
+/** One entry of a list. One that folds is a line, or in a grid a picture, until it is opened. */
 function ItemCard(props: {
   readonly list: Dump.ListField
   readonly path: string
@@ -474,9 +537,14 @@ function ItemCard(props: {
 }) {
   const sortable = useSortable({ id: props.item.id })
   const label = itemLabel(props.position)
-  const name = itemName(props.list, props.item)
-  const wanted = useAtomValue(Editor.itemWantedAtom(`${props.path}/${props.item.id}`))
-  const incomplete = useAtomValue(Editor.itemIncompleteAtom(`${props.path}/${props.item.id}`))
+  const picture = Dump.pictureOf(props.list)
+  const file = useFile(picture === undefined ? null : props.item.fields[picture.name])
+  const name = itemName(props.list, props.item) ?? file?.title ?? undefined
+  const at = FieldPath.item(props.path, props.item.id)
+  const selected = useAtomValue(Editor.itemSelectedAtom(at))
+  const incomplete = useAtomValue(Editor.itemIncompleteAtom(at))
+  // Many pictures added at once may all lack a title, so in a grid each only says so.
+  const wanted = selected || (incomplete && picture === undefined)
   const [opened, setOpened] = useState(props.added || wanted)
   // Opening follows what the person selects on the page, and stays when they select something else.
   const [seen, setSeen] = useState(wanted)
@@ -485,6 +553,7 @@ function ItemCard(props: {
     if (wanted) setOpened(true)
   }
   const open = opened || !folds(props.list)
+  const isTile = picture !== undefined && !open
   const fields = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (props.added) fields.current?.querySelector<HTMLElement>("input, textarea, select, [contenteditable=true]")?.focus()
@@ -492,7 +561,7 @@ function ItemCard(props: {
   return (
     <li
       ref={sortable.setNodeRef}
-      className={sortable.isDragging ? "li dragging" : "li"}
+      className={`li${isTile ? " tile" : ""}${sortable.isDragging ? " dragging" : ""}`}
       role="group"
       aria-label={label}
       style={{ transform: CSS.Translate.toString(sortable.transform), transition: sortable.transition }}
@@ -504,21 +573,31 @@ function ItemCard(props: {
           </svg>
         </button>
         {folds(props.list) ? (
-          <button className="li-n li-t" type="button" aria-expanded={open} onClick={() => setOpened(!open)}>
-            {name ?? label}
+          <button
+            className="li-n li-t"
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpened(!open)}
+            // A mouse drags a picture by the picture itself. A finger there scrolls, so it takes the handle.
+            onPointerDown={(event) => isTile && event.pointerType === "mouse" && sortable.listeners?.onPointerDown?.(event)}
+          >
+            {isTile && (file?.thumbnail == null ? <span className="tile-pic">Kein Bild</span> : <img className="tile-pic" src={file.thumbnail} alt="" loading="lazy" draggable={false} />)}
+            <span className="li-name">{name ?? label}</span>
             {!open && incomplete && <span className="li-bad"> (unvollständig)</span>}
           </button>
         ) : (
           <span className="li-n">{label}</span>
         )}
-        <button
-          className="li-x"
-          type="button"
-          aria-label={`${label} entfernen`}
-          onClick={() => props.controller.changeItems(props.path, (now) => now.filter((candidate) => candidate.id !== props.item.id))}
-        >
-          Entfernen
-        </button>
+        {!isTile && (
+          <button
+            className="li-x"
+            type="button"
+            aria-label={`${label} entfernen`}
+            onClick={() => props.controller.changeItems(props.path, (now) => now.filter((candidate) => candidate.id !== props.item.id))}
+          >
+            Entfernen
+          </button>
+        )}
       </div>
       {open && (
         <div className="li-fs" ref={fields}>
@@ -529,6 +608,13 @@ function ItemCard(props: {
       )}
     </li>
   )
+}
+
+/** What an item is called where it stands alone: its first text, else the title of its file, else its place. */
+export function ItemName({ list, item, position }: { readonly list: Dump.ListField; readonly item: FieldPath.Item; readonly position: number }) {
+  const picture = Dump.pictureOf(list)
+  const file = useFile(picture === undefined ? null : item.fields[picture.name])
+  return itemName(list, item) ?? file?.title ?? itemLabel(position)
 }
 
 function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextField>) {

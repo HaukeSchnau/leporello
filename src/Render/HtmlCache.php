@@ -17,8 +17,8 @@ use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
- * The webspace's `cache/`: one `index.html` per canonical path, which `.htaccess` serves without
- * PHP. Two rules keep it true to `content/`:
+ * The webspace's `cache/`: one `index.html` per canonical path, and a Feed under its own name, which
+ * `.htaccess` serves without PHP. Two rules keep it true to `content/`:
  *
  * - A Page's cache file is deleted before its `page.json` changes, so a crash never leaves a
  *   cached page older than the file it came from.
@@ -36,18 +36,19 @@ use Leporello\TestHooks;
  *   - a Page's place among its siblings orders the menu and lists, those its child Pages are in too
  *   - a Page at the top of the URL tree is in the menu on every Page
  *   - the Site Fields, whose Page sits at the top too, may show on every Page
- *   - a media file's URL changes with its version, and any Page may show it or its Fields
  * - `cache/.lists` maps each cached path to what it shows of other Pages (Listing::shown()): the Templates
- *   whose Pages it lists, and single Pages such as its parent, its children or a link's target. refresh()
- *   deletes the paths that show a touched Page or list its Template, and leaves the rest.
+ *   whose Pages it lists, and single Pages such as its parent, its children or a link's target. Beside them
+ *   are the media files its render read (Links::read()), for their URL, which changes with the version, or
+ *   for their Fields. refresh() deletes the paths that show a touched Page or file or list its Template, and
+ *   leaves the rest.
  * - `cache/.release` names the release that rendered it. A Deploy brings new templates and a new
  *   layout, so the first PHP request on another release clears the whole cache.
  *
  * It also keeps the next wake-up: the earliest `publishAt` still pending, the earliest date
- * boundary ahead that a cached Page compared with (see Dates), or the earliest end of a form
+ * boundary that a cached Page compared with (see Dates), or the earliest end of a form
  * submission's retention period (see Submissions), whichever comes first. A `publishAt`
- * that has passed stays the wake-up until `due` applies its set, so a writer other than `due`
- * never moves the wake-up past it. `.htaccess` serves the
+ * that has passed stays the wake-up until `due` applies its set, and a boundary until refresh()
+ * lets go of its Page, so no other writer ever moves the wake-up past them. `.htaccess` serves the
  * cache only until then, and `cache/.wake` holds it for PHP. `cache/.boundaries` maps each cached
  * path to its next boundary; it lives and dies with the cache, and storing a Page adds its own.
  * `.htaccess` writes the wake-up on Apache's wall clock, in the zone `cache/.zone` holds: what PHP
@@ -58,7 +59,7 @@ use Leporello\TestHooks;
  */
 final readonly class HtmlCache
 {
-    /** A canonical path, the only kind the cache holds. */
+    /** The canonical path of a Page or a part of its list. The cache holds only these, and their Feeds. */
     private const string CANONICAL = '~\A/(?:[a-z0-9]+(?:-[a-z0-9]+)*/)*\z~';
 
     private string $folder;
@@ -127,10 +128,12 @@ final readonly class HtmlCache
             foreach ($this->log->since($rendered) as [, , $changes]) {
                 foreach ($changes as $change) {
                     $touched[$change->page] = true;
+                    if (Ids::isMedia($change->page)) {
+                        continue;
+                    }
                     $clearAll = $clearAll
                         || in_array($change->field, ['$path', '$page', UrlTree::SLUG, ...Page::OWN], true)
                         || ($change->translates($source) && ($change->before === null || $change->after === null))
-                        || Ids::isMedia($change->page)
                         || !str_contains($pages->pathOf($change->page) ?? '/', '/');
                 }
             }
@@ -151,7 +154,7 @@ final readonly class HtmlCache
     /** The HTML cached for a path, or null when there is none. */
     public function cached(string $path): ?string
     {
-        $html = preg_match(self::CANONICAL, $path) === 1 ? @file_get_contents("$this->folder{$path}index.html") : false;
+        $html = self::isCanonical($path) ? @file_get_contents($this->file($path)) : false;
 
         return $html === false ? null : $html;
     }
@@ -207,12 +210,11 @@ final readonly class HtmlCache
         }
     }
 
-    /** Deletes the cached HTML of the Page at $tree in `content/`, in every language. Call it before its page.json changes. */
+    /** Deletes the cached HTML of the Page at $tree in `content/`, in every language, and what else shows it, such as its Feed. Call it before its page.json changes. */
     public function forget(string $tree): void
     {
-        foreach ($this->urls($tree) as $url) {
-            $this->forgetPath($url);
-        }
+        $showing = array_filter($this->lists(), static fn (array $shown): bool => in_array("/$tree", $shown, true));
+        array_map($this->forgetPath(...), [...$this->urls($tree), ...array_keys($showing)]);
     }
 
     /**
@@ -233,9 +235,10 @@ final readonly class HtmlCache
     }
 
     /**
-     * The cached paths of these Pages, and those that show one of them or list a Template one of them has.
+     * The cached paths of these Pages, and those that show one of them or of these media files, or list a
+     * Template one of the Pages has.
      *
-     * @param list<string> $ids Page IDs
+     * @param list<string> $ids Page and media IDs
      * @return list<string>
      */
     private function showing(Pages $pages, array $ids): array
@@ -244,6 +247,10 @@ final readonly class HtmlCache
         $own = [];
         $seen = [];
         foreach ($ids as $id) {
+            if (Ids::isMedia($id)) {
+                $seen[] = $id;
+                continue;
+            }
             $path = $pages->pathOf($id);
             if ($path !== null) {
                 array_push($own, ...array_values($tree->urls($path)));
@@ -263,7 +270,7 @@ final readonly class HtmlCache
         foreach ($boundaries as $path => $at) {
             if ($at <= $now) {
                 $this->forgetPath($path);
-            } elseif (is_file("$this->folder{$path}index.html")) {
+            } elseif (is_file($this->file($path))) {
                 $kept[$path] = $at;
             }
         }
@@ -272,9 +279,20 @@ final readonly class HtmlCache
         }
     }
 
+    private static function isCanonical(string $path): bool
+    {
+        return preg_match(self::CANONICAL, Feed::split($path)[0] ?? $path) === 1;
+    }
+
+    /** Where the cache keeps the answer at $path, as `.htaccess` finds it. */
+    private function file(string $path): string
+    {
+        return $this->folder . $path . (str_ends_with($path, '/') ? 'index.html' : '');
+    }
+
     private function forgetPath(string $path): void
     {
-        $file = "$this->folder{$path}index.html";
+        $file = $this->file($path);
         if (is_file($file) && !unlink($file)) {
             throw new \RuntimeException("Could not delete the cached $file.");
         }
@@ -282,10 +300,10 @@ final readonly class HtmlCache
 
     private function storeHtml(string $path, Rendered $rendered, ?int $boundary): void
     {
-        if (preg_match(self::CANONICAL, $path) !== 1) {
+        if (!self::isCanonical($path)) {
             throw new \LogicException("$path is not a canonical path.");
         }
-        self::ensureFolder($this->folder . $path);
+        self::ensureFolder(dirname($this->file($path)));
         $boundaries = $this->boundaries();
         if (($boundaries[$path] ?? null) !== $boundary) {
             if ($boundary === null) {
@@ -301,23 +319,19 @@ final readonly class HtmlCache
             $this->files->replace("$this->folder/.lists", json_encode((object) array_filter($lists), JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES) . "\n");
         }
         // Last, so a crash never leaves a cached page whose boundary or lists nothing knows.
-        $this->files->replace("$this->folder{$path}index.html", $rendered->html);
+        $this->files->replace($this->file($path), $rendered->html);
     }
 
     /**
      * Stores the next wake-up for PHP, then writes it into `.htaccess`. A crash between the two
      * leaves `.htaccess` stale, which the next PHP request sees and fixes. Submissions are deleted
-     * here, where the next one's end is asked for, so no wake-up ever moves past one that is due.
+     * here, where the next one's end is asked for, so no wake-up ever moves past one that is due. A
+     * boundary that came since the last refresh() stays the wake-up too, until a refresh lets go of its Page.
      */
     private function writeWakeUp(int $now): ?int
     {
-        $wakeUp = $this->schedule->next();
-        $submissionEnds = $this->submissions->deleteExpired($now);
-        foreach ([...array_values($this->boundaries()), ...($submissionEnds === null ? [] : [$submissionEnds])] as $at) {
-            if ($at > $now) {
-                $wakeUp = min($wakeUp ?? $at, $at);
-            }
-        }
+        $ends = array_filter([$this->schedule->next(), $this->submissions->deleteExpired($now), ...array_values($this->boundaries())], is_int(...));
+        $wakeUp = $ends === [] ? null : min($ends);
         $stored = $wakeUp === null ? "none\n" : "$wakeUp\n";
         if (@file_get_contents("$this->folder/.wake") !== $stored) {
             $this->files->replace("$this->folder/.wake", $stored);
@@ -356,7 +370,7 @@ final readonly class HtmlCache
         return $boundaries;
     }
 
-    /** @return array<string, list<string>> what each cached path shows of other Pages; a path no longer cached may still be here */
+    /** @return array<string, list<string>> what each cached path shows of other Pages and of the media library; a path no longer cached may still be here */
     private function lists(): array
     {
         $decoded = json_decode((string) @file_get_contents("$this->folder/.lists"), true);

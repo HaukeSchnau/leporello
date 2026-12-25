@@ -38,6 +38,24 @@ final class Hammer
         $this->run($while);
     }
 
+    /**
+     * Asks for four seconds while these cached files come and go. A Publish deletes each once; here it happens
+     * all the time, so some requests find a file and can't open it.
+     */
+    public function runWhileTheyGo(string ...$cached): void
+    {
+        foreach ($cached as $file) {
+            copy($file, "$file.kept");
+        }
+        $code = 'for ($end = microtime(true) + 4; microtime(true) < $end; usleep(50)) { foreach (array_slice($argv, 1) as $file) { @link("$file.kept", $file); } usleep(50); foreach (array_slice($argv, 1) as $file) { @unlink($file); } }';
+        $publishes = proc_open([PHP_BINARY, '-r', $code, '--', ...array_values($cached)], [], $pipes);
+        if ($publishes === false) {
+            throw new \RuntimeException('Could not start PHP.');
+        }
+        $this->runWhile(static fn (): bool => proc_get_status($publishes)['running']);
+        proc_close($publishes);
+    }
+
     public function runFor(float $seconds): void
     {
         $end = microtime(true) + $seconds;
@@ -134,7 +152,7 @@ final class Hammer
 
             return null;
         }
-        if (str_starts_with($path, '/assets/')) {
+        if (str_starts_with($path, '/assets/') || preg_match('~\.(?:ics|xml|json|txt)\z~', $path) === 1) {
             return null;
         }
         $release = preg_match('/^X-Leporello-Release: (\S+)/mi', $head, $match) === 1 ? $match[1] : null;

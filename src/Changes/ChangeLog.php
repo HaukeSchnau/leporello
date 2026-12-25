@@ -124,6 +124,30 @@ final readonly class ChangeLog
         return null;
     }
 
+    /** @return list<int> the seq of every entry, oldest first, for at() */
+    public function seqs(): array
+    {
+        $seqs = [];
+        foreach (array_reverse($this->buckets()) as $bucket) {
+            array_push($seqs, ...array_map(intval(...), array_reverse($this->files($bucket))));
+        }
+
+        return $seqs;
+    }
+
+    /**
+     * One entry. An import's entry can hold every Page, and entries() keeps the last one in memory while it
+     * reads the next, so whoever walks the whole log on a host asks for one after the other.
+     *
+     * @return array{string, list<FieldChange>} its Change set ID and changes
+     */
+    public function at(int $seq): array
+    {
+        [, $id, $changes] = $this->changes(self::file($seq));
+
+        return [$id, $changes];
+    }
+
     /**
      * Every entry, oldest first.
      *

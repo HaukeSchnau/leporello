@@ -59,6 +59,43 @@ final class RenderCheckTest extends TestCase
         ], self::decode($stdout)['render']);
     }
 
+    public function testCheckRendersEachTemplateAsANewPageStarts(): void
+    {
+        // Every stored event has its date, and a new one doesn't have it yet.
+        file_put_contents("$this->site/site/templates/termin.php", "<?php /** @var \\Site\\TerminPage \$page */ ?>\n<p><?= DateTimeImmutable::createFromFormat('Y-m-d\\TH:i', \$page->start->raw())->format('d.m.') ?></p>\n");
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([
+            ['file' => 'site/templates/termin.php', 'message' => 'on a new Page: site/templates/termin.php:2: Call to a member function format() on false'],
+        ], self::decode($stdout)['render']);
+    }
+
+    public function testCheckGivesTheNewPageItsDefaults(): void
+    {
+        $schema = "$this->site/site/schema.php";
+        file_put_contents($schema, str_replace("Date::make('start', 'Beginn')->required()->withTime()", "Date::make('start', 'Beginn')->required()->withTime()->default('today')", (string) file_get_contents($schema)));
+        file_put_contents("$this->site/site/templates/termin.php", "<?php /** @var \\Site\\TerminPage \$page */ ?>\n<p><?= explode('-', \$page->start->raw())[1] ?></p>\n");
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame([], self::decode($stdout)['render']);
+        self::assertSame(0, $exitCode, $stdout);
+    }
+
+    public function testCheckMakesNoNewPageOfATemplateWhoseOnePageIsThere(): void
+    {
+        $schema = "$this->site/site/schema.php";
+        file_put_contents($schema, str_replace("Template::make('termin', 'Termin')->fields(", "Template::make('termin', 'Termin')->once()->fields(", (string) file_get_contents($schema)));
+        file_put_contents("$this->site/site/templates/termin.php", "<?php if (\$page->start->isEmpty()) { throw new RuntimeException('Ohne Beginn.'); } ?>\n");
+
+        [$exitCode, $stdout] = $this->leporello(['check']);
+
+        self::assertSame([], self::decode($stdout)['render'], 'The panel offers no second one.');
+        self::assertSame(0, $exitCode, $stdout);
+    }
+
     public function testASectionTemplateReadingAFieldItsTypeLacksFailsPhpstan(): void
     {
         file_put_contents(
