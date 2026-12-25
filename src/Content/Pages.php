@@ -9,6 +9,7 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\FieldChange;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Schema\Site;
 use Leporello\Schema\Template;
 
 /**
@@ -100,14 +101,14 @@ final class Pages
     }
 
     /** @return array<int|string, Page> every Page by path, in order, without that of the Site Fields */
-    public function all(): array
+    public function all(Site $schema): array
     {
         $pages = [];
         foreach (array_diff_key($this->paths(), [Page::SITE => true]) as $id => $path) {
             $pages[$path] = $this->get($id);
         }
 
-        return self::inOrder($pages);
+        return self::inOrder($pages, $schema);
     }
 
     /** Whether anything at all sits at $path, a Page or not. */
@@ -151,26 +152,52 @@ final class Pages
     /**
      * The order Pages come in everywhere: the menu, `$pages->of()`, the sitemap, `get_site` and the panel. The
      * home Page is first, and a Page's child Pages follow it. Among the Pages of one folder, those with a
-     * `sort` come first, by it, then the others by folder name. A folder without a Page of its own has no `sort`.
+     * `sort` come first, by it, then the others by folder name (nameKey()). A folder without a Page of its own
+     * has no `sort`. Last come those whose Template lists them by a date (Template::newestFirst()), the newest
+     * first and those without one at the end; a `sort` they may have from before counts for nothing.
      *
      * @param array<int|string, Page> $pages by path in `content/`
      * @return array<int|string, Page>
      */
-    public static function inOrder(array $pages): array
+    public static function inOrder(array $pages, Site $schema): array
     {
         $keys = [];
         foreach (array_keys($pages) as $path) {
             $key = $at = '';
             foreach (explode('/', (string) $path) as $segment) {
                 $at = ltrim("$at/$segment", '/');
-                // Lower than any character of a name, so `termine/x` comes before `termine-archiv`.
-                $key .= sprintf('%019d', $pages[$at]->sort ?? PHP_INT_MAX) . "$segment\0";
+                $page = $pages[$at] ?? null;
+                $dated = $page === null ? null : $schema->template($page->template)?->dateField();
+                if ($page === null || $dated === null) {
+                    $key .= sprintf('%019d', $page->sort ?? PHP_INT_MAX);
+                } else {
+                    $date = $page->field($dated);
+                    // `:` follows every digit, and with its digits turned round a later date comes first.
+                    $key .= ':' . (is_string($date) ? strtr($date, '0123456789', '9876543210') : '~');
+                }
+                $key .= "\0" . self::nameKey($segment) . "\0";
             }
             $keys[$path] = $path === 'home' ? '' : $key;
         }
         uksort($pages, static fn (int|string $a, int|string $b): int => strcmp($keys[$a], $keys[$b]));
 
         return $pages;
+    }
+
+    /**
+     * What puts folder names in the order a person counts in when compared byte by byte: each number goes by
+     * its length first, so `jahrgang-5` comes before `jahrgang-10`. NUL is lower than any character of a
+     * name, so `termine/x` comes before `termine-archiv`.
+     */
+    public static function nameKey(string $name): string
+    {
+        $counted = preg_replace_callback('/\d+/', static function (array $number): string {
+            $digits = ltrim($number[0], '0');
+
+            return sprintf('%03d', strlen($digits)) . $digits;
+        }, $name);
+
+        return "$counted\0$name";
     }
 
     /**

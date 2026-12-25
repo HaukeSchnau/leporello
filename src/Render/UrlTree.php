@@ -63,7 +63,7 @@ final readonly class UrlTree
 
         $withUrls = [];
         $routes = [];
-        foreach (Pages::inOrder($pages) as $tree => $page) {
+        foreach (Pages::inOrder($pages, $schema) as $tree => $page) {
             $withUrls[$tree] = [$page, $urls[$tree]];
             foreach ($page->status === 'draft' ? [] : $urls[$tree] as $lang => $url) {
                 // Of two Pages with one URL, the first in order wins. Publish refuses a second one, and `check` reports it.

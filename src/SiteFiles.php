@@ -76,6 +76,12 @@ final readonly class SiteFiles
         throw new ConfigError(($problem['path'] === '' ? $problem['message'] : "site/config.php, at {$problem['path']}, {$problem['message']}") . '. leporello check lists every problem.');
     }
 
+    /** The time now on the Site's clock, whatever zone the host runs in. */
+    public function now(): \DateTimeImmutable
+    {
+        return (new \DateTimeImmutable(TestHooks::now()))->setTimezone($this->config()->zone);
+    }
+
     /**
      * The problems of `site/config.php`, each at its path in the config.
      *

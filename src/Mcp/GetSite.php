@@ -120,7 +120,7 @@ final readonly class GetSite implements Tool
         $dump = $schema->toDump();
         $tree = UrlTree::of($this->site);
         $pages = new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
-        $live = $pages->all();
+        $live = $pages->all($schema);
         if ($offset > 0 && $offset >= count($live)) {
             throw new ToolError('This cursor is out of date. Call get_site without a cursor to start over.');
         }

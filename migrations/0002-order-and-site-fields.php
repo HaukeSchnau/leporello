@@ -31,5 +31,5 @@ return [
         return $page;
     },
     'upPath' => static fn (string $field): string => $field,
-    'downPath' => static fn (string $field): ?string => $field === '$sort' ? null : $field,
+    'downPath' => static fn (string $field): ?string => in_array($field, ['$sort', '$status'], true) ? null : $field,
 ];

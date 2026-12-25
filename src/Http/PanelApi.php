@@ -93,6 +93,9 @@ final readonly class PanelApi
         'displaced' => 'Diese Seite wandert mit einer anderen gleich weiter. Veröffentliche die Schritte bitte einzeln.',
         'urlClash' => 'Diese Adresse hat schon eine andere Seite.',
         'template' => 'Diese Vorlage gibt es nicht.',
+        'wrongPlace' => 'Seiten mit dieser Vorlage liegen woanders. Wähl bitte eine andere Stelle.',
+        'once' => 'Von dieser Vorlage hat die Website höchstens eine Seite, und die gibt es schon.',
+        'homeStatus' => 'Die Startseite ist immer für alle da.',
         'altRequired' => 'Beschreib bitte, was zu sehen ist. Eine Seite zeigt diese Datei an einer Stelle, die eine Beschreibung braucht.',
         'stillUsed' => 'Diese Datei wird noch verwendet. Nimm sie zuerst überall heraus.',
         'wrongKind' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus der Mediathek oder lade eine hoch.',
@@ -310,7 +313,7 @@ final readonly class PanelApi
         if ($label === null || $pages->pathOf(Page::SITE) !== null) {
             return [];
         }
-        foreach ($pages->all() as $path => $page) {
+        foreach ($pages->all($this->site->schema()) as $path => $page) {
             if (str_starts_with("$path/", Template::SITE . '/')) {
                 $title = $page->field('title');
                 $name = is_string($title) ? " „{$title}“" : '';
@@ -724,7 +727,7 @@ final readonly class PanelApi
 
     /**
      * Gives the Pages of one folder the order of `{under, pages}`, live at once: `under` is the folder,
-     * null for the top, and `pages` every Page in it but the home Page. "Rückgängig" reverts the answer's
+     * null for the top, and `pages` every Page in it but the home Page and those listed by a date. "Rückgängig" reverts the answer's
      * `id` through any Page.
      *
      * @return array{int, string, array<string, string>}
@@ -741,7 +744,7 @@ final readonly class PanelApi
         if (!($under === null || (is_string($under) && Pages::isPath($under))) || $pages !== $sent) {
             return self::json(400, ['error' => 'Die Reihenfolge braucht under, einen Ordner oder null, und pages, die IDs seiner Seiten.']);
         }
-        $answer = (new PageOrder($this->site->content, Publish::of($this->site, $this->site->schema())))(self::author($account), $under, $pages);
+        $answer = (new PageOrder($this->site->content, $this->site->schema(), Publish::of($this->site, $this->site->schema())))(self::author($account), $under, $pages);
 
         return match ($answer['result']) {
             'unchanged' => self::json(200, $answer),
@@ -767,8 +770,11 @@ final readonly class PanelApi
         $schema = $this->site->schema();
         $summary = static function (string $id, string $path, Page $page) use ($schema): array {
             $title = $page->field('title');
+            // What its Template lists it by, null while it is empty. Only such a Page has the key.
+            $listedBy = $schema->template($page->template)?->dateField();
+            $date = $listedBy === null ? [] : ['date' => $page->field($listedBy)];
 
-            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null, 'sections' => LinkableSections::of($page, $schema)];
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + $date + ['sections' => LinkableSections::of($page, $schema)];
         };
         // How much there is to translate on each Page, once the editor's draft of it is published.
         $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
@@ -783,14 +789,14 @@ final readonly class PanelApi
             $siteFields = ['title' => $schema->siteFields()->label] + $summary(Page::SITE, Template::SITE, $page)
                 + ['urls' => (object) $tree->urls('home')] + $translations($page, $draft) + $this->draft($sets, $draft);
         }
-        $live = $all = $pages->all();
+        $live = $all = $pages->all($schema);
         $created = [];
         foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
             $all[$path] ??= $page;
             $created[$path][] = $summary($id, $path, $page) + ['urls' => new \stdClass()] + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
         }
         $list = [];
-        foreach (Pages::inOrder($all) as $path => $page) {
+        foreach (Pages::inOrder($all, $schema) as $path => $page) {
             if (isset($live[$path])) {
                 $path = (string) $path;
                 $list[] = $summary($page->id, $path, $page) + $urls($path, $page) + $translations($page, $drafts[$page->id] ?? null) + $this->draft($sets, $drafts[$page->id] ?? null);
@@ -969,7 +975,7 @@ final readonly class PanelApi
             $edits[] = ['field' => (string) $field, 'lang' => null, 'before' => null, 'after' => $after];
         }
         $sets = $this->editingSets();
-        $saved = $sets->create(self::author($account), $template, $path, $edits);
+        $saved = $sets->create(self::author($account), $template, $path, $edits, $this->site->now());
         if ($saved['result'] !== 'saved' || $saved['changeSet'] === null) {
             return self::invalid($saved['problems'] ?? []);
         }
@@ -991,7 +997,7 @@ final readonly class PanelApi
         $uses = $this->uses();
         $sets = $this->editingSets();
         $drafts = $sets->drafts(self::author($account));
-        $pages = $this->livePages()->all();
+        $pages = $this->livePages()->all($this->site->schema());
         $lang = $this->site->schema()->sourceLanguage();
         $media = [];
         foreach ($library->ids() as $id) {
@@ -1034,7 +1040,7 @@ final readonly class PanelApi
             'media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage()),
             'record' => $file->decoded(),
             'fields' => $fields,
-            'uses' => $this->usedOn($this->livePages()->all(), $this->uses()[$id] ?? []),
+            'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
             'versions' => $this->versions($library, $file),
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),

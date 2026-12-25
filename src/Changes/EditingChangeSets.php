@@ -62,6 +62,9 @@ final readonly class EditingChangeSets
     private const int DISCARD_AFTER_DAYS = 90;
     private const int RECORD_DAYS = 30;
 
+    /** What a new Page's status counts as changed from, since it has none live. */
+    private const string PLAIN_STATUS = 'listed';
+
     private string $changes;
     private AtomicFiles $files;
 
@@ -163,14 +166,15 @@ final readonly class EditingChangeSets
 
     /**
      * Starts $author's editing Change set that creates a Page from the Template $template at $path,
-     * with every Field empty but those $edits set.
+     * with every Field empty but those $edits set and those that start with a default ($now is on the Site's clock).
      *
      * @param list<Edit> $edits
      * @return Saved
      */
-    public function create(string $author, string $template, string $path, array $edits): array
+    public function create(string $author, string $template, string $path, array $edits, \DateTimeImmutable $now): array
     {
-        if ($this->schema->template($template) === null) {
+        $declared = $this->schema->template($template);
+        if ($declared === null) {
             return ['result' => 'invalid', 'problems' => [['field' => 'template', 'code' => 'template', 'message' => "the Schema declares no Template $template"]]];
         }
         $page = Ids::new('pg');
@@ -178,11 +182,14 @@ final readonly class EditingChangeSets
             'format' => ChangeSet::siteFormat($this->changes),
             'id' => $page,
             'template' => $template,
-            'status' => UrlTree::newStatus($path),
+            'status' => self::PLAIN_STATUS,
             'fields' => new \stdClass(),
         ]);
+        foreach (array_diff_key($declared->defaults($now), array_column($edits, 'after', 'field')) + ['$path' => $path, Page::STATUS => UrlTree::newStatus($path)] as $field => $after) {
+            $edits[] = ['field' => (string) $field, 'lang' => null, 'before' => null, 'after' => $after];
+        }
 
-        return $this->publish->hold(fn (): array => $this->saved($author, $page, null, [$start], [...$edits, ['field' => '$path', 'lang' => null, 'before' => null, 'after' => $path]]));
+        return $this->publish->hold(fn (): array => $this->saved($author, $page, null, [$start], $edits));
     }
 
     /**
@@ -215,7 +222,8 @@ final readonly class EditingChangeSets
 
     /**
      * The changes of $set as the editor sees them: a Page the set creates shows each of its Fields and
-     * Translations set from nothing, and its `$path`; any other set shows its changes as they are.
+     * Translations set from nothing, its `$path`, and its status unless it is PLAIN_STATUS; any other set
+     * shows its changes as they are.
      *
      * @return list<FieldChange>
      */
@@ -228,6 +236,9 @@ final readonly class EditingChangeSets
                 continue;
             }
             $page = Page::fromDecoded($change->after, "$change->page \$page");
+            if ($page->status !== self::PLAIN_STATUS) {
+                $shown[] = new FieldChange($change->page, Page::STATUS, null, self::PLAIN_STATUS, $page->status);
+            }
             foreach ($page->fields() as $name => $value) {
                 if ($value !== null) {
                     $shown[] = new FieldChange($change->page, $name, null, null, $value);
@@ -558,7 +569,7 @@ final readonly class EditingChangeSets
                 Ids::isMedia($on) => $this->mediaRefusal($on === $record ? $deletes : false, $field, $after),
                 $field === '$page' && $after !== null => ['notAField', 'is set to null to delete the Page; a new Page is created with POST pages'],
                 $field === UrlTree::SLUG && ($lang === null || $lang === $source) => ['slug', "is a slug in another language; the $source slug is the last segment of \$path"],
-                str_starts_with($field, '$') && !in_array($field, ['$page', '$path', UrlTree::SLUG], true) => ['notAField', 'is not a Field path'],
+                str_starts_with($field, '$') && !in_array($field, ['$page', '$path', UrlTree::SLUG, Page::STATUS], true) => ['notAField', 'is not a Field path'],
                 $deletes && !in_array($field, ['$page', '$path'], true) => ['deletedPage', 'changes on a Page that this Change set deletes'],
                 default => null,
             };
@@ -669,7 +680,7 @@ final readonly class EditingChangeSets
 
     /**
      * $edits on a Page the set creates, folded into its `$page` change: each Field and Translation is
-     * set on the Page with every Field empty, and `$path` places it. No edits left discard the new Page.
+     * set on the Page with every Field empty, `$path` places it and `$status` says who sees it. No edits left discard the new Page.
      * An edit of a media file, such as its alt text, stays a change of its own.
      *
      * @param list<FieldChange> $held
@@ -688,7 +699,7 @@ final readonly class EditingChangeSets
             $fields->{$field['name']} = null;
         }
         $translations = new \stdClass();
-        [$path, $problems] = [null, self::twice($page, $edits, $source)];
+        [$path, $status, $problems] = [null, self::PLAIN_STATUS, self::twice($page, $edits, $source)];
         [$translated, $onFiles] = [[], []];
         foreach ($problems === [] ? $edits : [] as $edit) {
             ['field' => $field, 'lang' => $lang, 'after' => $after] = $edit;
@@ -704,6 +715,14 @@ final readonly class EditingChangeSets
             }
             if ($lang !== null && $lang !== $source) {
                 $translated[] = [$lang, $field, $after, $at];
+                continue;
+            }
+            if ($field === Page::STATUS) {
+                try {
+                    $status = Page::status($after);
+                } catch (ContentError $e) {
+                    $problems[] = $at + ['code' => 'invalidValue', 'message' => $e->getMessage()];
+                }
                 continue;
             }
             if (str_starts_with($field, '$')) {
@@ -736,7 +755,7 @@ final readonly class EditingChangeSets
         if ($problems !== []) {
             return [[], $problems];
         }
-        $after = (object) ['format' => $new->format, 'id' => $page, 'template' => $new->template, 'status' => $new->status, 'fields' => $fields];
+        $after = (object) ['format' => $new->format, 'id' => $page, 'template' => $new->template, 'status' => $status, 'fields' => $fields];
         $german = Page::fromDecoded($after, "$page \$page");
         foreach (get_object_vars($translations) as $byPath) {
             foreach ($byPath instanceof \stdClass ? get_object_vars($byPath) : [] as $field => $translation) {
