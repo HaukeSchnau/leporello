@@ -82,7 +82,7 @@ final class SitePartsTest extends TestCase
         yield 'of names, over lines' => ["import {\n\toeffne,\n\tschliesse as zu,\n} from \"./menue.js\";\n", 4, './menue.js'];
         yield 'minified' => ['const a=1;import{b as c}from"./menue.js";', 1, './menue.js'];
         yield 'passed on' => ["export * from './menue.js';\n", 1, './menue.js'];
-        yield 'while it runs' => ["/* one\ntwo */ const menue = await import('./menue.js');\n", 2, './menue.js'];
+        yield 'after a comment and a block' => ["/* one\ntwo */ if (a) {}import './menue.js';\n", 2, './menue.js'];
         yield 'from another host' => ["import x from 'https://cdn.example/x.js';\n", 1, 'https://cdn.example/x.js'];
     }
 
@@ -104,7 +104,8 @@ final class SitePartsTest extends TestCase
         ]], self::decode($stdout)['problems']);
     }
 
-    public function testAScriptThatOnlyTalksOfImportsBuilds(): void
+    /** A script that builds may still fail in the browser. One the build refuses by mistake leaves its developer no way out. */
+    public function testAScriptThatOnlyTalksOfImportsOrImportsWhileItRunsBuilds(): void
     {
         self::addParts($this->site);
         file_put_contents("$this->site/site/scripts/held.js", <<<'JS'
@@ -116,6 +117,10 @@ final class SitePartsTest extends TestCase
             import './menue.js';
             `;
             const important = 'from "./menue.js"', url = import.meta.url;
+            const quoted = "import('./menue.js')", listed = "a; import './menue.js'; export * from './menue.js'";
+            loader.import('./menue.js');
+            const menue = await import('./menue.js');
+            import('./menue.js').then(() => {});
             export default 'held';
 
             JS);
@@ -148,6 +153,69 @@ final class SitePartsTest extends TestCase
             'site/parts',
             'prints while it loads, outside its functions: <p>Hallo</p>',
         ];
+    }
+
+    public function testTheBuildHoldsNoPictureInMemory(): void
+    {
+        self::addParts($this->site);
+        // Two files larger than the memory, one named by a template and one by the CSS, without the disk space.
+        foreach (['assets/gross.jpg', 'site/parts/gross.png'] as $size => $path) {
+            $file = fopen("$this->site/$path", 'w');
+            self::assertIsResource($file);
+            ftruncate($file, 40_000_000 + $size);
+            fclose($file);
+        }
+        file_put_contents("$this->site/site/parts/marke.css", ".marke { background: url('gross.png'); }\n");
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['build'], php: ['-d', 'memory_limit=32M']);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        foreach (['jpg' => 40_000_000, 'png' => 40_000_001] as $ending => $size) {
+            $built = glob("$this->site/build/assets/gross.*.$ending") ?: [];
+            self::assertCount(1, $built);
+            self::assertSame($size, filesize($built[0]));
+            self::assertSame(substr((string) hash_file('sha256', $built[0]), 0, 16), explode('.', basename($built[0]))[1]);
+        }
+    }
+
+    /** Shared hosts disable proc_open, and `check` runs there too. */
+    public function testCheckLoadsThePartsAndSaysThatPhpstanDidNotRunWhereNoProcessCanStart(): void
+    {
+        self::addParts($this->site);
+        $host = ['-d', 'disable_functions=proc_open'];
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['check'], php: $host);
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+
+        [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN, $host);
+        self::assertSame(1, $exitCode);
+        self::assertSame(
+            [['message' => 'PHPStan could not start, so no template was checked. This host lets PHP start no other program (proc_open): run leporello check where the Site is built.']],
+            self::decode($stdout)['phpstan'],
+        );
+        self::assertSame([], self::decode($stdout)['render']);
+    }
+
+    /** @return iterable<string, array{string, string, string}> brokenParts() without the one that ends PHP */
+    public static function brokenPartsInOneProcess(): iterable
+    {
+        foreach (self::brokenParts() as $name => $part) {
+            if ($name !== 'a function another part has') {
+                yield $name => $part;
+            }
+        }
+    }
+
+    #[DataProvider('brokenPartsInOneProcess')]
+    public function testCheckNamesWhatKeepsThePartsFromLoadingWhereNoProcessCanStart(string $part, string $file, string $message): void
+    {
+        self::addParts($this->site);
+        file_put_contents("$this->site/site/parts/zweite.php", $part);
+
+        [$exitCode, $stdout] = $this->leporello(['check'], php: ['-d', 'disable_functions=proc_open']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertSame([['file' => $file, 'message' => $message]], self::decode($stdout)['render']);
     }
 
     #[DataProvider('brokenParts')]

@@ -21,7 +21,7 @@ final readonly class Assets
 
     /**
      * @param list<DesignProblem> $problems
-     * @param array<string, string> $files each file's bytes, by its hashed name
+     * @param array<string, string> $files the path of each file to copy, by its hashed name
      * @param string $php the code of the two functions
      */
     private function __construct(
@@ -36,9 +36,8 @@ final readonly class Assets
         [$problems, $files, $assets, $scripts] = [[], [], [], []];
         foreach (self::in("$code/assets") as $name => $path) {
             if (in_array(strtolower(pathinfo($path, PATHINFO_EXTENSION)), self::endings(), true)) {
-                $bytes = (string) file_get_contents($path);
-                $assets[$name] = self::name($path, $bytes);
-                $files[$assets[$name]] = $bytes;
+                $assets[$name] = self::name($path);
+                $files[$assets[$name]] = $path;
             }
         }
         foreach (glob("$code/site/scripts/*.js") ?: [] as $path) {
@@ -46,10 +45,9 @@ final readonly class Assets
             if (preg_match(self::UNSAFE, $name) === 1) {
                 continue;
             }
-            $bytes = (string) file_get_contents($path);
-            $scripts[$name] = self::name($path, $bytes);
-            $files[$scripts[$name]] = $bytes;
-            foreach (self::imports($bytes) as [$line, $import]) {
+            $scripts[$name] = self::name($path);
+            $files[$scripts[$name]] = $path;
+            foreach (self::imports((string) file_get_contents($path)) as [$line, $import]) {
                 $problems[] = [
                     'file' => "site/scripts/$name.js",
                     'line' => $line,
@@ -73,16 +71,10 @@ final readonly class Assets
         return array_values(array_diff(array_keys(SiteAssets::TYPES), ['css', 'js']));
     }
 
-    /** The name $path gets in `build/assets/`: its own, and the hash of its $bytes. */
-    public static function name(string $path, string $bytes): string
+    /** The name $path gets in `build/assets/`: its own, and the hash of its bytes, which may be too many for the memory. */
+    public static function name(string $path): string
     {
-        return preg_replace('~[^A-Za-z0-9_-]+~', '-', pathinfo($path, PATHINFO_FILENAME)) . '.' . self::hash($bytes) . '.' . strtolower(pathinfo($path, PATHINFO_EXTENSION));
-    }
-
-    /** The first 16 hex digits of the SHA-256 of $bytes: a name that changes exactly when the bytes do. */
-    public static function hash(string $bytes): string
-    {
-        return substr(hash('sha256', $bytes), 0, 16);
+        return preg_replace('~[^A-Za-z0-9_-]+~', '-', pathinfo($path, PATHINFO_FILENAME)) . '.' . substr((string) hash_file('sha256', $path), 0, 16) . '.' . strtolower(pathinfo($path, PATHINFO_EXTENSION));
     }
 
     /** @return array<string, string> the path of each file in $folder, by its path below it, sorted */
@@ -102,18 +94,28 @@ final readonly class Assets
         return $paths;
     }
 
-    /** @return list<array{int, string}> the line and the target of each `import` that names one */
+    /**
+     * The line and the target of each static `import` and `export … from`. Only these fail the build, and
+     * only where a statement starts: what this takes for an import by mistake, a developer can't build. So
+     * every `import(…)` passes, though one that names another script finds nothing in the browser.
+     *
+     * @return list<array{int, string}>
+     */
     private static function imports(string $script): array
     {
-        // Comments and template strings go, their newlines kept, so that what they say is no import.
+        // Comments and what strings say go, their length and newlines kept, since no import starts in them.
         $code = (string) preg_replace_callback(
             '~"(?:[^"\\\\\n]++|\\\\.)*+"|\'(?:[^\'\\\\\n]++|\\\\.)*+\'|`(?:[^`\\\\]++|\\\\.)*+`|//[^\n]*+|/\*.*?\*/~s',
-            static fn (array $match): string => in_array($match[0][0], ['"', "'"], true) ? $match[0] : (string) preg_replace('~[^\n]~', ' ', $match[0]),
+            static function (array $match): string {
+                $blank = (string) preg_replace('~[^\n]~', ' ', $match[0]);
+
+                return in_array($match[0][0], ['"', "'"], true) ? '"' . substr($blank, 1, -1) . '"' : $blank;
+            },
             $script,
         );
-        preg_match_all('~(?:(?:^|[;{}])\s*(?:import|export)\b\s*(?:[\w$*{][^;"\'()=]*?\bfrom\s*)?|\bimport\s*\(\s*)["\']([^"\'\n]+)["\']~m', $code, $found, PREG_OFFSET_CAPTURE);
+        preg_match_all('~(?:^|[;}])\s*(?:import|export)\b\s*(?:[\w$*{][^;"\'()=]*?\bfrom\s*)?"( *)"~m', $code, $found, PREG_OFFSET_CAPTURE);
 
-        return array_map(static fn (array $target): array => [substr_count($code, "\n", 0, $target[1]) + 1, $target[0]], $found[1]);
+        return array_map(static fn (array $target): array => [substr_count($code, "\n", 0, $target[1]) + 1, substr($script, $target[1], strlen($target[0]))], $found[1]);
     }
 
     /**
