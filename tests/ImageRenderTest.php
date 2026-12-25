@@ -15,7 +15,7 @@ final class ImageRenderTest extends TestCase
     private const string KURS = 'pg_01JFQ9BR0T0000000000000000';
     private const string FIXTURE_IMAGE = 'md_01JFQB00000000000000000000';
 
-    public function testTheImageHelperRendersAPictureWithWebpAndJpegSrcsetsAndTheAltTextOfEachLanguage(): void
+    public function testTheImageHelperRendersAPictureWithEachWidthAsWebpAndOneJpegAndTheAltTextOfEachLanguage(): void
     {
         $this->showTheCourseImage("<?= \$page->bild->img('(min-width: 60rem) 50vw, 100vw') ?>");
         [$id, $master] = $this->importPhoto(3200, 2400);
@@ -28,7 +28,7 @@ final class ImageRenderTest extends TestCase
             ['page' => self::KURS, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => self::translation('bread-class', 'brotbackkurs')],
         ]);
         $stem = "/media/$id/" . pathinfo($master, PATHINFO_FILENAME);
-        $srcset = static fn (string $extension): string => implode(', ', array_map(static fn (int $w): string => "$stem-$w.$extension {$w}w", [480, 960, 1600, 2400]));
+        $srcset = implode(', ', array_map(static fn (int $w): string => "$stem-$w.webp {$w}w", [240, 480, 960, 1600, 2400]));
         $sizes = '(min-width: 60rem) 50vw, 100vw';
 
         $german = $this->get('/termine/brotbackkurs/');
@@ -37,8 +37,8 @@ final class ImageRenderTest extends TestCase
         self::assertSame(200, $german['status'], $this->serverLog());
         self::assertStringContainsString(
             '<picture style="display:contents">'
-            . "<source hidden type=\"image/webp\" srcset=\"{$srcset('webp')}\" sizes=\"$sizes\">"
-            . "<img src=\"$stem-1600.jpg\" srcset=\"{$srcset('jpg')}\" sizes=\"$sizes\" width=\"3200\" height=\"2400\" alt=\"Brote im Ofen &amp; auf dem Blech\" loading=\"lazy\">"
+            . "<source hidden type=\"image/webp\" srcset=\"$srcset\" sizes=\"$sizes\">"
+            . "<img src=\"$stem-960.jpg\" srcset=\"$stem-960.jpg 960w\" sizes=\"$sizes\" width=\"3200\" height=\"2400\" alt=\"Brote im Ofen &amp; auf dem Blech\" loading=\"lazy\">"
             . '</picture>',
             $german['body'],
         );

@@ -18,7 +18,7 @@ final class ImageTest extends TestCase
     use FixtureSite;
     use TestImages;
 
-    private const array WIDTHS = [480, 960, 1600, 2400];
+    private const array WIDTHS = [240, 480, 960, 1600, 2400];
 
     /** @return iterable<string, array{string}> the PHP builds, by what they offer */
     public static function hosts(): iterable
@@ -73,7 +73,7 @@ final class ImageTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         [$id, $master] = $this->imported($stdout);
         self::assertSame([3200, 2133], self::pixelSize($this->read("media/$id/$master")));
-        self::assertSame(self::WIDTHS, array_keys($this->derived($id, $master, 'jpg')));
+        self::assertSame(self::WIDTHS, array_keys($this->derived($id, $master, 'webp')));
     }
 
     /** @return iterable<string, array{string, int, int, list<int>, array{int, int}}> host, upload size, the widths written, the master's size */
@@ -82,9 +82,11 @@ final class ImageTest extends TestCase
         foreach (self::hosts() as $name => [$host]) {
             yield "a browser's 3200 px master on $name" => [$host, 3200, 2400, self::WIDTHS, [3200, 2400]];
             yield "a larger upload from the CLI on $name" => [$host, 4000, 3000, self::WIDTHS, [3200, 2400]];
-            yield "a master narrower than 1600 px on $name" => [$host, 1200, 800, [480, 960, 1200], [1200, 800]];
-            yield "a portrait master on $name" => [$host, 1500, 2000, [480, 960, 1500], [1500, 2000]];
-            yield "a master narrower than 480 px on $name" => [$host, 300, 200, [300], [300, 200]];
+            yield "a master narrower than 1600 px on $name" => [$host, 1200, 800, [240, 480, 960, 1200], [1200, 800]];
+            yield "a portrait master on $name" => [$host, 1500, 2000, [240, 480, 960, 1500], [1500, 2000]];
+            yield "a master 960 px wide on $name" => [$host, 960, 600, [240, 480, 960], [960, 600]];
+            yield "a master narrower than 480 px on $name" => [$host, 300, 200, [240, 300], [300, 200]];
+            yield "a master narrower than 240 px on $name" => [$host, 160, 160, [160], [160, 160]];
         }
     }
 
@@ -95,7 +97,7 @@ final class ImageTest extends TestCase
      * @param array{int, int} $masterSize
      */
     #[DataProvider('sizes')]
-    public function testAnAcceptedImageYieldsEachWidthUpToTheMastersAsJpegAndWebp(string $host, int $width, int $height, array $widths, array $masterSize): void
+    public function testAnAcceptedImageYieldsEachWidthOnceAsWebpAndOneJpegOrAsJpegWhereTheHostWritesNoWebp(string $host, int $width, int $height, array $widths, array $masterSize): void
     {
         [$exitCode, $stdout] = $this->leporello(['media:import', $this->upload('foto.jpg', self::photo($width, $height))], binary: self::php($host));
 
@@ -108,7 +110,8 @@ final class ImageTest extends TestCase
         self::assertSame(substr(hash('sha256', $masterBytes), 0, 16) . '.jpg', $master, 'The master is named by its own bytes.');
 
         $jpegs = $this->derived($id, $master, 'jpg');
-        self::assertSame($widths, array_keys($jpegs));
+        $fallback = $masterSize[0] > 960 ? [960] : [];
+        self::assertSame($host === 'gd-no-webp' ? $widths : $fallback, array_keys($jpegs), 'The master stands in for a JPEG of 960 px where it is no wider.');
         foreach ($jpegs as $w => $jpeg) {
             self::assertSame([$w, (int) round($masterSize[1] * $w / $masterSize[0])], self::pixelSize($jpeg), "$w px JPEG");
             self::assertSame([6, 4, 4], self::quantization($jpeg, 3), "$w px JPEG: libjpeg's tables for quality 82");
@@ -193,7 +196,7 @@ final class ImageTest extends TestCase
                 $files["$width.$extension"] = $bytes;
             }
         }
-        self::assertSame([480, 640], array_keys($this->derived($id, $master, 'jpg')));
+        self::assertSame([240, 480, 640], array_keys($this->derived($id, $master, $host === 'gd-no-webp' ? 'jpg' : 'webp')));
         foreach ($files as $name => $bytes) {
             [$width, $height] = self::pixelSize($bytes);
             self::assertSame($width * 400, $height * 640, "$name keeps the upright aspect ratio");
@@ -204,7 +207,7 @@ final class ImageTest extends TestCase
     #[DataProvider('hosts')]
     public function testAPngKeepsItsTransparencyInPngAndWebp(string $host): void
     {
-        [$exitCode, $stdout] = $this->leporello(['media:import', $this->upload('logo.png', self::logo(600, 400))], binary: self::php($host));
+        [$exitCode, $stdout] = $this->leporello(['media:import', $this->upload('logo.png', self::logo(1200, 800))], binary: self::php($host));
 
         self::assertSame(0, $exitCode, $stdout);
         [$id, $master] = $this->imported($stdout);
@@ -216,7 +219,7 @@ final class ImageTest extends TestCase
                 $files["$width.$extension"] = $bytes;
             }
         }
-        self::assertCount($host === 'gd-no-webp' ? 3 : 5, $files);
+        self::assertCount($host === 'gd-no-webp' ? 5 : 6, $files);
         foreach ($files as $name => $bytes) {
             $image = imagecreatefromstring($bytes);
             self::assertNotFalse($image);
@@ -241,7 +244,7 @@ final class ImageTest extends TestCase
         $new = $record['file']['name'];
         self::assertIsString($new);
         self::assertNotSame($old, $new);
-        self::assertSame([480, 960, 1600, 2000], array_keys($this->derived($id, $new, 'jpg')));
+        self::assertSame([240, 480, 960, 1600, 2000], array_keys($this->derived($id, $new, 'webp')));
         self::assertSame([], array_values(array_diff($oldFiles, $this->files("media/$id"))), 'The old version keeps its files.');
     }
 

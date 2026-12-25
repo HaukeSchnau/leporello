@@ -1005,12 +1005,11 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $drafts = $sets->drafts(self::author($account));
         $pages = $this->livePages()->all($this->site->schema());
-        $lang = $this->site->schema()->sourceLanguage();
         $media = [];
         foreach (array_reverse($library->ids()) as $id) {
             $file = $library->get($id);
             if ($file !== null) {
-                $media[] = self::mediaEntry($library, $file, $lang) + ['uses' => $this->usedOn($pages, $uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
+                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
             }
         }
 
@@ -1047,7 +1046,7 @@ final readonly class PanelApi
         );
 
         return self::json(200, [
-            'media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage()),
+            'media' => self::mediaEntry($library, $file),
             'record' => $file->decoded(),
             'fields' => $fields,
             'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
@@ -1251,7 +1250,7 @@ final readonly class PanelApi
             return self::published($answer);
         }
         $library = Library::of($this->site);
-        $entry = ['media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage())];
+        $entry = ['media' => self::mediaEntry($library, $file)];
         if ($answer === null) {
             return self::json(200, $entry + ['known' => true]);
         }
@@ -1265,20 +1264,19 @@ final readonly class PanelApi
     }
 
     /**
-     * A file as the panel lists it. The thumbnail is the narrowest width written beside an image.
+     * A file as the panel lists it, an image with a thumbnail.
      *
-     * @return array{id: string, type: string, url: ?string, thumbnail: ?string, title: mixed, alt: mixed, record: \stdClass}
+     * @return array{id: string, type: string, url: string, thumbnail: ?string, title: mixed, alt: mixed, record: \stdClass}
      */
-    private static function mediaEntry(Library $library, MediaFile $file, string $lang): array
+    private static function mediaEntry(Library $library, MediaFile $file): array
     {
-        $url = $library->url($file->id);
-        $picture = $library->picture($file->id, $lang);
+        $urls = $library->urls($file->id, $file->file());
 
         return [
             'id' => $file->id,
             'type' => $file->file()['type'],
-            'url' => $url,
-            'thumbnail' => $picture === null ? null : $picture->fallback[0][0] ?? $url,
+            'url' => $urls['url'],
+            'thumbnail' => isset($file->file()['width']) ? $urls['thumbnail'] : null,
             'title' => $file->field('title'),
             'alt' => $file->field('alt'),
             // What deleting it with the Page that uses it replaces.

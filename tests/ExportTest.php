@@ -44,10 +44,8 @@ final class ExportTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         $stem = pathinfo($this->currentVersion($this->photo), PATHINFO_FILENAME);
         $expected = [];
-        foreach ([480, 960, 1000] as $width) {
-            foreach (['jpg', 'webp'] as $extension) {
-                $expected[] = "$this->photo/$stem-$width.$extension";
-            }
+        foreach (['240.webp', '480.webp', '960.webp', '960.jpg', '1000.webp'] as $file) {
+            $expected[] = "$this->photo/$stem-$file";
         }
         // The hero on the Backstube Page shows the fixture's master, which has no widths.
         $expected[] = 'md_01JFQB00000000000000000000/06d0819da0373ed5.jpg';

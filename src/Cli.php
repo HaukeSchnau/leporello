@@ -32,6 +32,7 @@ use Leporello\Media\Import;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\PdfText;
+use Leporello\Media\Resize;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\Render\ClockReads;
@@ -98,6 +99,8 @@ final class Cli
                          make a file the media file's new version; the old bytes stay
           media:delete <md_id>
                          take a file out of the media library, once nothing uses it
+          media:resize   give every image in the library the widths this release writes, and delete the
+                         ones it no longer needs; the masters stay
           media:uses [--rebuild]
                          where each media file is used, read again from every Page with --rebuild
           richtext:from-markdown <file>
@@ -187,6 +190,7 @@ final class Cli
                 count($arguments) >= 2 && $arguments[0] === 'media:import' => self::importMedia($site, array_slice($arguments, 1)),
                 count($arguments) === 3 && $arguments[0] === 'media:replace' => self::replaceMedia($site, self::mediaId($arguments[1]), $arguments[2]),
                 count($arguments) === 2 && $arguments[0] === 'media:delete' => self::deleteMedia($site, self::mediaId($arguments[1])),
+                $arguments === ['media:resize'] => self::resizeMedia($site),
                 count($arguments) === 2 && $arguments[0] === 'richtext:from-markdown' => self::fromMarkdown($arguments[1]),
                 in_array($arguments, [['media:uses'], ['media:uses', '--rebuild']], true) => self::mediaUses($site, $arguments === ['media:uses', '--rebuild']),
                 default => throw new UsageError(),
@@ -844,6 +848,14 @@ final class Cli
         $index = Publish::of($site, $site->schema())->hold(static fn () => $rebuild ? $uses->rebuild() : $uses->refresh());
 
         return [0, ['seq' => $index['seq'], 'uses' => (object) $index['uses']]];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function resizeMedia(SiteFiles $site): array
+    {
+        $answer = (new Resize($site))();
+
+        return [$answer['refused'] === [] ? 0 : 1, $answer];
     }
 
     /**
