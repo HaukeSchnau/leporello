@@ -1269,8 +1269,11 @@ final readonly class PanelApi
 
         $receipts = new Receipts($this->site, self::author($account));
         $answer = fn (?\Closure $note = null): array => $this->received($request, function (string $path, string $name) use ($request, $account, $key, $receipts, $note): array {
-            [$file, $answer] = (new Import($this->site, self::author($account)))->file($path, $name, $request->header('X-Leporello-More') !== '', $note);
-            if ($answer['result'] === 'waits' && $key !== '' && $receipts->isAlone($key)) {
+            $waits = $request->header('X-Leporello-More') !== '';
+            [$file, $answer] = (new Import($this->site, self::author($account)))->file($path, $name, $waits, $note);
+            $isAlone = $answer['result'] === 'waits' && $key !== '' && $receipts->isAlone($key);
+            // The same file may wait from an upload before, and this one asks for it online.
+            if ($isAlone || (!$waits && $answer['result'] === 'known' && in_array($file->id, array_column($this->editingSets()->arriving(self::author($account)), 'page'), true))) {
                 $this->publishWaiting($account);
             }
 

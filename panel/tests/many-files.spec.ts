@@ -692,3 +692,32 @@ test("what an earlier visit left waiting goes online although the server is busy
   await expect.poll(async () => (await uploaded(site)).every((id) => existsSync(join(site.root, "media", id, "media.json")))).toBe(true)
   await expect(next.getByText("Gerade ist viel los.")).toHaveCount(0)
 })
+
+test("a late answer from when the panel opened keeps files from going online no more than a busy server does", async ({ page, site }) => {
+  const publish = "**/panel/api/media/publish"
+  const opened = Promise.withResolvers<void>()
+  let asked = 0
+  await page.route(publish, async (route) => {
+    asked++
+    if (asked === 1) {
+      const response = await route.fetch()
+      await opened.promise
+      return route.fulfill({ response })
+    }
+    return asked === 2 ? route.fulfill({ status: 503, json: { error: "Gerade ist viel los." } }) : route.fallback()
+  })
+  await page.route("**/panel/api/media", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback()
+    await route.fetch()
+    return route.abort("connectionreset")
+  })
+  await logIn(page, site)
+  await open(page, "Mediathek")
+  await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+  await expect(rows(page).filter({ hasText: "Die Verbindung ist abgebrochen." })).toHaveCount(2)
+  await expect.poll(() => asked).toBe(2)
+
+  opened.resolve()
+
+  await expect.poll(async () => (await uploaded(site)).filter((id) => existsSync(join(site.root, "media", id, "media.json"))).length, { timeout: 15_000 }).toBe(2)
+})

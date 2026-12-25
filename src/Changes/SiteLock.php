@@ -77,13 +77,22 @@ final readonly class SiteLock
     /**
      * @template T
      * @param callable(): T $work
+     * @param ?\Closure(): void $meanwhile runs again and again while a lock with a lease is waited for, and once it is taken
      * @return T
      */
-    public function hold(callable $work): mixed
+    public function hold(callable $work, ?\Closure $meanwhile = null): mixed
     {
-        $held = $this->directory ? $this->holdDirectory($work, true) : $this->holdFlock($work, true);
+        $held = $this->directory ? $this->holdDirectory($work, true, $meanwhile) : $this->holdFlock($work, true);
 
         return $held === null ? throw new \LogicException('A lock that waits always runs its work.') : $held[0];
+    }
+
+    /** Starts the lease anew, for the holder who has to wait for something else. */
+    public function renew(): void
+    {
+        foreach ($this->directory ? glob("$this->folder/lock.d/*") ?: [] : [] as $token) {
+            @touch($token);
+        }
     }
 
     /**
@@ -133,9 +142,10 @@ final readonly class SiteLock
      *
      * @template T
      * @param callable(): T $work
+     * @param ?\Closure(): void $meanwhile
      * @return ?array{T}
      */
-    private function holdDirectory(callable $work, bool $wait): ?array
+    private function holdDirectory(callable $work, bool $wait, ?\Closure $meanwhile = null): ?array
     {
         $lock = "$this->folder/lock.d";
         $token = bin2hex(random_bytes(8));
@@ -144,6 +154,7 @@ final readonly class SiteLock
             throw new \RuntimeException("Could not create the lock claim $claim.");
         }
         while (true) {
+            $meanwhile?->__invoke();
             // The lease runs from the moment the claim lands, not from when this writer started waiting.
             touch("$claim/$token");
             if (@rename($claim, $lock)) {
@@ -162,6 +173,7 @@ final readonly class SiteLock
             usleep(random_int(1_000, 10_000));
         }
         try {
+            $meanwhile?->__invoke();
             TestHooks::crashPoint("{$this->points}locked");
             $result = $work();
             TestHooks::crashPoint("{$this->points}unlocking");

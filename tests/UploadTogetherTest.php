@@ -171,6 +171,17 @@ final class UploadTogetherTest extends TestCase
         return [self::body($answer)['result'] ?? null, self::body($answer)['lost'] ?? null];
     }
 
+    public function testAPhotoThatWaitsGoesOnlineWhenItIsSentAgainOnItsOwn(): void
+    {
+        $photo = $this->send('Hafen.jpg', self::photo(1200, 800));
+
+        $again = $this->put('Hafen.jpg', self::photo(1200, 800));
+
+        self::assertSame([200, true], [$again['status'], self::body($again)['known'] ?? null], $again['body']);
+        self::assertContains($photo, $this->listed($this->ben()));
+        self::assertSame([['$media']], $this->changed());
+    }
+
     public function testADescriptionWrittenWhileThePhotoWaitsIsSaved(): void
     {
         $photo = $this->send('Hafen.jpg', self::photo(1200, 800));

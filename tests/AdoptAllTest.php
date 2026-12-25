@@ -66,6 +66,16 @@ final class AdoptAllTest extends TestCase
         self::assertStringContainsString('<lastmod>', $this->get('/sitemap.xml')['body'], 'What changed since has its day.');
     }
 
+    public function testAHandEditRecordedWithAnImportHasTheDayItWasRecorded(): void
+    {
+        $this->publishChanges([[self::KURS, 'raum', null, 'Backstube', null]]);
+        $this->replaceIn(self::KURS_FILE, '"raum": null', '"raum": "Hafenspeicher"');
+
+        self::assertSame(0, $this->leporello(['adopt', '--all'], ['LEPORELLO_TEST_NOW' => '2031-05-01T08:00:00Z'])[0]);
+
+        self::assertMatchesRegularExpression('~/termine/brotbackkurs/</loc><lastmod>2031-05-01T~', $this->get('/sitemap.xml')['body']);
+    }
+
     public function testASecondImportReachesVisitorsAndTheSearch(): void
     {
         $this->adoptAll();

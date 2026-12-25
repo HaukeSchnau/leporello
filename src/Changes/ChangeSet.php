@@ -277,11 +277,12 @@ final readonly class ChangeSet
 
     /**
      * Whether $change in the log entry $entry, both as stored, only records what was there before the log. Then the entry's
-     * moment says nothing about when the Page or the file changed.
+     * moment says nothing about when the Page or the file changed. The drift in the same entry names a Field.
      */
     public static function onlyAdopts(\stdClass $entry, \stdClass $change): bool
     {
-        return is_string($entry->id ?? null) && self::isAdoption($entry->id) && ($change->before ?? null) === null;
+        return is_string($entry->id ?? null) && self::isAdoption($entry->id) && ($change->before ?? null) === null
+            && in_array($change->field ?? null, ['$page', '$path', '$media'], true);
     }
 
     /**

@@ -36,5 +36,5 @@ it.each(reasons)("%s says %s", (file, says, reason, german) => {
 })
 
 it("leaves what nobody causes by editing to the general answer", () => {
-  for (const reason of ["content[2]: must be a node with a type", "content[0]: table is not allowed here; allowed: paragraph", "ends before it starts"]) expect(Reasons.inGerman(reason)).toBeUndefined()
+  for (const reason of ["content[2]: must be a node with a type", "content[0]: table is not allowed here; allowed: paragraph", "content[0]: constructor is not allowed here; allowed: paragraph", "content[0]: __proto__ is not allowed here; allowed: paragraph", "ends before it starts"]) expect(Reasons.inGerman(reason)).toBeUndefined()
 })

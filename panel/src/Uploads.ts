@@ -175,7 +175,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
   let ids = 0
   /** What breaks each file off that is on its way. */
   const running = new Map<number, AbortController>()
-  /** Counts the files that wait to go online, so that one stored while others go is not taken for one of them. */
+  /** Counts the files that wait to go online, or may, so that one stored while others go is not taken for one of them. */
   let stored = 0
   let retry: ReturnType<typeof setTimeout> | undefined
   /** The files the server may have though no answer says so: on their way, or their answer got lost. */
@@ -371,7 +371,10 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
         const isHeard = failure._tag !== "Api.Offline" && !(failure._tag === "Api.Refused" && (failure.status < 400 || failure.status >= 500))
         // An answer that says no counts for this time alone: one sent before may have arrived.
         if (isHeard && !wasSent) unsure.delete(id)
-        if (!isHeard && unsure.has(id)) mayWait = true
+        if (!isHeard && unsure.has(id)) {
+          stored++
+          mayWait = true
+        }
         if (failure._tag === "Api.Unauthorized") options.onUnauthorized(failure)
         return failed(failure)
       })

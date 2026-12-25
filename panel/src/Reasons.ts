@@ -30,7 +30,7 @@ const REASONS: ReadonlyArray<readonly [RegExp, (...found: ReadonlyArray<string>)
   [/^only http, https, mailto and tel links/, () => "Erlaubt sind Links mit https://, http://, mailto: oder tel:."],
   [/^must be a media ID/, () => "Bitte wähl eine Datei aus der Mediathek."],
   [/: heading level (\d) is not allowed; allowed: ([\d, ]+)$/, (level, allowed = "") => `„Überschrift ${level}“ ist in diesem Text nicht erlaubt. Setz den Cursor hinein und wähl oben „Absatz“ oder Überschrift ${allowed.replace(/, (?=\d+$)/, " oder ")}.`],
-  [/: (\w+) is not allowed here; allowed:/, (what = "") => NODES[what] ?? (what in MARKS ? `„${MARKS[what]}“ ist in diesem Text nicht erlaubt. Markier die Stelle und klick oben auf „${MARKS[what]}“.` : undefined)],
+  [/: (\w+) is not allowed here; allowed:/, (what = "") => (Object.hasOwn(NODES, what) ? NODES[what] : Object.hasOwn(MARKS, what) ? `„${MARKS[what]}“ ist in diesem Text nicht erlaubt. Markier die Stelle und klick oben auf „${MARKS[what]}“.` : undefined)],
 ]
 
 /** What the server's reason means to the person, or undefined for one that nobody causes by editing. */

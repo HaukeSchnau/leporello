@@ -81,19 +81,30 @@ final readonly class SearchIndex
         foreach (self::languages($dump) as $lang) {
             $manifest = self::manifestIn("$this->folder/$lang");
             $isDone = $isDone && $manifest !== null && $this->isCurrent($lang, $seq, $schema) && $this->others("$this->folder/$lang", [$manifest['version'], $manifest['previous']]) === [];
-            // Without a manifest the first build may still be running, and would bring in a Page hidden meanwhile.
-            $hides = $hides || self::hidSince($this->site, $manifest['seq'] ?? $from ?? 0, ['draft', 'unlisted']);
+            // Without a manifest the first build may still be running, and would bring in a Page hidden meanwhile. The
+            // entry at $from may be of a Publish that died, which the caller has just finished.
+            $hides = $hides || self::hidSince($this->site, $manifest['seq'] ?? max(0, ($from ?? 1) - 1), ['draft', 'unlisted']);
         }
         if ($isDone) {
             return null;
         }
-        $update = fn () => SiteLock::forSearch($this->site)->hold(fn () => $this->update($seq, $from, $dump, $uses, $schema));
+        $update = fn (?\Closure $meanwhile = null) => SiteLock::forSearch($this->site)->hold(fn () => $this->update($seq, $from, $dump, $uses, $schema), $meanwhile);
         if (!$hides) {
             return $update;
         }
-        $update();
+        $update($this->keepingSiteLock());
 
         return null;
+    }
+
+    /**
+     * For a holder of the Site lock who waits for the search lock: the wait and the own build together may outlast the lease.
+     *
+     * @return \Closure(): void
+     */
+    private function keepingSiteLock(): \Closure
+    {
+        return SiteLock::of($this->site)->renew(...);
     }
 
     /**
@@ -188,7 +199,7 @@ final readonly class SearchIndex
                 }
                 $this->removeAllBut($dir, [is_array($json) ? $json['version'] ?? null : null]);
             }
-        });
+        }, $this->keepingSiteLock());
     }
 
     /**

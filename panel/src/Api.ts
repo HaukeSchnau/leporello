@@ -541,7 +541,10 @@ export const publishFiles = (options: { readonly csrf: string; readonly keepaliv
 
 /** Says that the person has read which files lost their bytes. */
 export const forgetLost = (options: { readonly csrf: string; readonly files: ReadonlyArray<string> }) =>
-  send("POST", "media/lost", { csrf: options.csrf, body: { files: options.files } }).pipe(Effect.asVoid)
+  send("POST", "media/lost", { csrf: options.csrf, body: { files: options.files } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.String }))),
+    Effect.asVoid,
+  )
 
 const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
 /** A version whose bytes the library keeps, with where to see it. */

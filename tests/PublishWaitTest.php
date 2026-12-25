@@ -78,15 +78,32 @@ final class PublishWaitTest extends TestCase
         self::assertSame(2, self::decode($this->read('search/de/manifest.json'))['seq']);
     }
 
+    public function testAPublishThatHidesAPageKeepsItsLeaseWhileItWaitsForTheIndexOfAnother(): void
+    {
+        $this->chooseLock('mkdir');
+        $lease = ['LEPORELLO_LOCK_LEASE' => '4'];
+        self::assertSame([0, 'live'], $this->publish(self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest'));
+        // Neither build outlasts the lease, but the second Publish waits for the first one's and then builds its own.
+        $first = $this->start('indexStarted', self::HOME, 'title', 'Sommerfest', 'Herbstmarkt', $lease);
+        $hides = $this->start('indexStarted', self::KONTAKT, '$status', 'listed', 'draft', $lease);
+
+        self::assertSame([0, 'live'], $this->publish(self::HOME, 'title', 'Herbstmarkt', 'Wintermarkt', $lease));
+
+        self::assertSame([0, 0], [proc_close($first), proc_close($hides)], 'Nobody stole its lock.');
+        self::assertSame([], $this->found('Kontakt'));
+        self::assertSame(['/'], $this->found('Wintermarkt'));
+    }
+
     /**
      * Starts a Publish that sleeps for 3 seconds at the crash point $at, and waits until its Change set is applied.
      *
+     * @param array<string, string> $env
      * @return resource
      */
-    private function start(string $at, string $page, string $field, string $before, string $after)
+    private function start(string $at, string $page, string $field, string $before, string $after, array $env = [])
     {
         $id = $this->pending($page, $field, $before, $after);
-        $env = ['LEPORELLO_TEST_PAUSE_AT' => "$at:3"] + getenv();
+        $env += ['LEPORELLO_TEST_PAUSE_AT' => "$at:3"] + getenv();
         $publish = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'publish', $id], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $this->site, $env);
         self::assertIsResource($publish);
         for ($until = microtime(true) + 10; is_file("$this->site/content/.changes/pending/$id.json") && microtime(true) < $until; clearstatcache()) {
@@ -98,10 +115,13 @@ final class PublishWaitTest extends TestCase
         return $publish;
     }
 
-    /** @return array{int, mixed} the exit code and the result */
-    private function publish(string $page, string $field, string $before, string $after): array
+    /**
+     * @param array<string, string> $env
+     * @return array{int, mixed} the exit code and the result
+     */
+    private function publish(string $page, string $field, string $before, string $after, array $env = []): array
     {
-        [$exitCode, $stdout] = $this->leporello(['publish', $this->pending($page, $field, $before, $after)]);
+        [$exitCode, $stdout] = $this->leporello(['publish', $this->pending($page, $field, $before, $after)], $env);
 
         return [$exitCode, self::decode($stdout)['result'] ?? $stdout];
     }
