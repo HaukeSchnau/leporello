@@ -53,7 +53,7 @@ The kind of value a **Field** holds. Sites use a fixed core set, plus custom typ
 _Avoid_: input type, control
 
 **Media library**:
-Every file of a **Site** that its **Content** refers to by ID: images, PDFs, sound and films, each with a title, a caption and other **Fields** of its own.
+Every file of a **Site** that its **Content** refers to by ID: images, PDFs, sound and films, each with a title, a caption and other **Fields** of its own. The same bytes are in it once.
 _Avoid_: assets, uploads folder, gallery
 
 **Kind**:

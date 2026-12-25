@@ -1,4 +1,3 @@
-import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
@@ -7,14 +6,13 @@ import * as Atom from "effect/reactivity/Atom"
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import { AltText } from "./AltText.ts"
 import { Api } from "./Api.ts"
-import { Downscale } from "./Downscale.ts"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
-import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
+import { Uploads } from "./Uploads.ts"
 import { ValueShape } from "./ValueShape.ts"
 
 // The open record, a Page or a media file: its Fields, the draft, and what the server refused. One
@@ -1126,13 +1124,13 @@ export const make = (options: {
     }
   }
 
-  /** Adds, moves or removes a list's items, as one undo step. */
-  const changeItems = (path: string, change: (items: ReadonlyArray<FieldPath.Item>) => ReadonlyArray<FieldPath.Item>) => {
+  /** Adds, moves or removes a list's items, as one undo step. With `goesOn`, further changes to the list join that step until something else is edited. */
+  const changeItems = (path: string, change: (items: ReadonlyArray<FieldPath.Item>) => ReadonlyArray<FieldPath.Item>, goesOn = false) => {
     registry.update(openAtom, (open) =>
       updateDraft(open, (draft) => {
-        const settled = Draft.settle(draft)
-        const field = FieldPath.field(path)
-        return Draft.settle(writeAt(settled, path, FieldPath.changeItems(FieldPath.read(settled.values[field], path), change)))
+        const from = goesOn ? draft : Draft.settle(draft)
+        const next = writeAt(from, path, FieldPath.changeItems(FieldPath.read(from.values[FieldPath.field(path)], path), change))
+        return goesOn ? next : Draft.settle(next)
       }),
     )
     void flush()
@@ -1282,27 +1280,8 @@ export const make = (options: {
       clearTimeout(timer)
       window.removeEventListener("focus", onFocus)
       looks++
+      uploads.stop()
       registry.set(openAtom, { kind: "none" })
-    }
-  }
-
-  /** What the person is told when a file could not be sent. */
-  const unsent = (failure: TooLarge | Downscale.Unreadable | Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline): string => {
-    switch (failure._tag) {
-      case "Editor.TooLarge":
-        return `Diese Datei hat ${Kind.size(failure.bytes)}. Der Server nimmt solche Dateien nur bis ${Kind.size(failure.most)}.${failure.wav ? ` ${Kind.WAV_IS_LARGE}` : ""}`
-      case "Downscale.Unreadable":
-        return "Diese Datei ist kein Bild, das dein Browser öffnen kann, und keine PDF-, MP3-, M4A-, WAV- oder MP4-Datei."
-      case "Api.Unauthorized":
-        unauthorized()
-        return "Deine Sitzung ist abgelaufen."
-      case "Api.Refused":
-        return failure.message
-      case "Api.Invalid":
-      case "Api.Stale":
-      case "Api.Conflicted":
-      case "Api.Offline":
-        return "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal."
     }
   }
 
@@ -1311,55 +1290,39 @@ export const make = (options: {
     arriving = notice
   }
 
-  /** A photo shrunk in the browser, or another file as it is, unless it is larger than the host takes: then nothing is sent. */
-  const prepared = (file: File) =>
-    Effect.gen(function* () {
-      const kind = yield* Kind.asItIs(file)
-      const ready = kind === null ? yield* Downscale.shrink(file) : { bytes: file, name: file.name }
-      const library = registry.get(Library.libraryAtom)
-      const most = library.kind === "loaded" ? library.maxBytes[kind ?? "image"] : Number.POSITIVE_INFINITY
-      return ready.bytes.size > most ? yield* new TooLarge({ bytes: ready.bytes.size, most, wav: /\.wav$/i.test(file.name) }) : ready
-    })
+  const uploads = Uploads.make({ registry, csrf, onUnauthorized: unauthorized })
 
-  /** Adds a file to the library, live at once. The answer is the new file, or what to tell the person. */
-  const upload = async (file: File): Promise<Api.Uploaded | string> => {
-    const result = await run(prepared(file).pipe(Effect.flatMap((ready) => Api.upload({ csrf, file: ready }))))
-    if (Result.isFailure(result)) return unsent(result.failure)
-    Library.added(registry, result.success.media)
-    return result.success
+  /** Whether the record is open and still has what `path` goes through, so a file that arrives late finds its Field. */
+  const holds = (record: string | null, path: string): boolean => {
+    const open = current()
+    return open !== undefined && open.page === record && FieldPath.has(open.draft.values[FieldPath.field(path)], path)
   }
 
-  /**
-   * Stores a new version of the open file and makes it current in the draft, as one undo step. The
-   * answer is what to tell the person, if anything.
-   */
-  const replace = async (file: File): Promise<string | null> => {
+  /** Stores a new version of the open file and makes it current in the draft, as one undo step. */
+  const replace = (file: File, place: string) => {
     const target = current()
-    if (target === undefined) return null
-    const result = await run(prepared(file).pipe(Effect.flatMap((ready) => Api.newVersion({ csrf, id: target.page, file: ready }))))
-    if (Result.isFailure(result)) return unsent(result.failure)
-    const { version, url, thumbnail } = result.success
-    // The person went on to another record, whose draft must not take this file's version.
-    if (current()?.page !== target.page) {
-      registry.set(noticeAtom, "Die neue Fassung ist nicht übernommen, weil du die Datei vorher verlassen hast. Lade sie dort bitte noch einmal hoch.")
-      return null
-    }
-    registry.update(openAtom, (now) =>
-      updateEditing(now, target.page, (editing) => ({
-        ...editing,
-        // The new version shows before it is published, as the kept versions show theirs.
-        media: editing.media === null ? null : { ...editing.media, versions: [{ version, url, thumbnail, current: false }, ...editing.media.versions] },
-      })),
-    )
-    useVersion(version)
-    return result.success.text === false ? PDF_UNREAD : null
+    if (target === undefined) return
+    uploads.toVersion(file, target.page, place, ({ version, url, thumbnail }) => {
+      // The person went on to another record, whose draft must not take this file's version.
+      if (current()?.page !== target.page)
+        return registry.set(noticeAtom, "Die neue Fassung ist nicht übernommen, weil du die Datei vorher verlassen hast. Lade sie dort bitte noch einmal hoch.")
+      registry.update(openAtom, (now) =>
+        updateEditing(now, target.page, (editing) => ({
+          ...editing,
+          // The new version shows before it is published, as the kept versions show theirs.
+          media: editing.media === null ? null : { ...editing.media, versions: [{ version, url, thumbnail, current: false }, ...editing.media.versions] },
+        })),
+      )
+      useVersion(version)
+    })
   }
 
   return {
     open,
     close,
     arrive,
-    upload,
+    uploads,
+    holds,
     replace,
     schedule,
     flush,
@@ -1407,15 +1370,8 @@ const keep = (draft: Draft) =>
     ),
   )
 
-/** A file larger than the host takes, which is not sent. */
-class TooLarge extends Data.TaggedError("Editor.TooLarge")<{ readonly bytes: number; readonly most: number; readonly wav: boolean }> {}
-
 /** What the person is told when an upload ends after they went on. */
 export const IN_LIBRARY = "Die Datei ist hochgeladen. Du findest sie in der Mediathek."
-
-/** What the person is told about a PDF whose text Leporello could not read. */
-export const PDF_UNREAD = "Den Text dieser PDF konnte Leporello nicht lesen. Die Suche findet sie über ihren Titel und ihre Beschreibung."
-
 
 /** Whether the draft holds a Field's value: the Formular edits it, or picks it, as an image or a file. */
 const isDrafted = (field: Dump.Field) => Dump.isEditable(field) || Dump.picks(field) !== undefined

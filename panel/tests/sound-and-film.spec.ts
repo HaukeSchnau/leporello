@@ -31,7 +31,7 @@ const open = async (page: Page, title: string) => {
 
 const uploadInLibrary = async (page: Page, file: string) => {
   await open(page, "Mediathek")
-  await library(page).getByLabel("Datei hochladen").setInputFiles(file)
+  await library(page).getByLabel("Dateien hochladen").setInputFiles(file)
   await expect(fileView(page).getByRole("heading", { level: 1 })).toBeVisible()
 }
 
@@ -107,7 +107,7 @@ for (const width of [1440, 390]) {
       await expect(files).toHaveCount(4)
       await shot(page, "mediathek", width)
       const kinds = library(page).getByRole("group", { name: "Zeigen" })
-      await expect(kinds.getByRole("button")).toHaveText(["Alle", "Bilder", "PDF", "Audio", "Filme"])
+      await expect(kinds.getByRole("button")).toHaveText(["Alle", "Bilder", "PDF", "Audio", "Filme", "Nicht verwendet"])
       await kinds.getByRole("button", { name: "Audio" }).click()
       await expect(files).toHaveText([/gespraechMP3, 24 KB/])
       await kinds.getByRole("button", { name: "Alle" }).click()
@@ -166,7 +166,7 @@ test("a WAV plays, and a file no browser plays everywhere is refused in German w
   await playAndSeek(fileView(page).getByLabel("gespraech"))
 
   await open(page, "Mediathek")
-  await library(page).getByLabel("Datei hochladen").setInputFiles(`${MEDIA}/hevc.mp4`)
+  await library(page).getByLabel("Dateien hochladen").setInputFiles(`${MEDIA}/hevc.mp4`)
   await expect(library(page).getByRole("alert")).toHaveText(
     "! Diese Datei spielt nicht jeder Browser ab. Speichere einen Film als MP4 mit H.264 und eine Tonaufnahme als MP3 und lade sie dann hoch.",
   )
@@ -184,7 +184,7 @@ test("a file larger than the host takes is refused before it is sent", async ({ 
     if (request.method() === "PUT") sent++
   })
 
-  await library(page).getByLabel("Datei hochladen").setInputFiles(join(site.root, "lang.mp3"))
+  await library(page).getByLabel("Dateien hochladen").setInputFiles(join(site.root, "lang.mp3"))
 
   await expect(library(page).getByRole("alert")).toContainText("Diese Datei hat 1,5 MB. Der Server nimmt solche Dateien nur bis 1 MB.")
   expect(sent).toBe(0)

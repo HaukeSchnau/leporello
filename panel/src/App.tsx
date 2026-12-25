@@ -33,6 +33,7 @@ import { Seite } from "./Seite.tsx"
 import { Server } from "./Server.tsx"
 import { Teilen } from "./Teilen.tsx"
 import { labelAt, LanguageSwitch, OpenPages } from "./Uebersetzung.tsx"
+import { UploadSign } from "./UploadList.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { SeeOnline, WebsiteLink } from "./Website.tsx"
@@ -152,6 +153,7 @@ function Shell(props: {
           <span className="bar-name">Leporello</span>
         </a>
         {title !== null && <span className="bar-page">{title}</span>}
+        <UploadSign />
         {open.kind === "editing" && <Status controller={controller} title={title} page={summary} />}
       </Bar>
       <div className="body">

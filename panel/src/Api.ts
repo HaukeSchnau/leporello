@@ -216,7 +216,7 @@ interface Answer {
 export const send = (
   method: "GET" | "POST" | "PUT" | "DELETE",
   route: string,
-  options: { readonly csrf?: string; readonly body?: unknown; readonly file?: { readonly bytes: Blob; readonly name: string }; readonly keepalive?: boolean } = {},
+  options: { readonly csrf?: string; readonly body?: unknown; readonly keepalive?: boolean } = {},
 ) =>
   Effect.tryPromise({
     try: async (signal): Promise<Answer> => {
@@ -229,18 +229,46 @@ export const send = (
         headers: {
           Accept: "application/json",
           ...(options.body === undefined ? {} : { "Content-Type": "application/json" }),
-          ...(options.file === undefined ? {} : { "Content-Type": "application/octet-stream", "X-Leporello-File-Name": encodeURIComponent(options.file.name) }),
           ...(options.csrf === undefined ? {} : { "X-Leporello-Csrf": options.csrf }),
         },
         ...(options.body === undefined ? {} : { body: JSON.stringify(options.body) }),
-        ...(options.file === undefined ? {} : { body: options.file.bytes }),
       })
       const text = await response.text()
-      // A web server that refuses a large file answers itself, with a page of its own.
-      const isOwn = response.status === 413 && response.headers.get("Content-Type")?.startsWith("application/json") !== true
-      return { status: response.status, body: text === "" || isOwn ? null : JSON.parse(text) }
+      return { status: response.status, body: text === "" ? null : JSON.parse(text) }
     },
     catch: (cause) => new Offline({ cause }),
+  })
+
+interface FileToSend {
+  readonly csrf: string
+  readonly file: { readonly bytes: Blob; readonly name: string }
+  /** Hears how much of the file is sent, from 0 to 1. */
+  readonly onProgress: (sent: number) => void
+}
+
+/** Sends a file as the raw body. By XMLHttpRequest, because fetch doesn't say how much of a body it sent. */
+const sendFile = (route: string, options: FileToSend) =>
+  Effect.callback<Answer, Offline>((resume) => {
+    const request = new XMLHttpRequest()
+    request.open("PUT", `/panel/api/${route}`)
+    request.setRequestHeader("Accept", "application/json")
+    request.setRequestHeader("Content-Type", "application/octet-stream")
+    request.setRequestHeader("X-Leporello-File-Name", encodeURIComponent(options.file.name))
+    request.setRequestHeader("X-Leporello-Csrf", options.csrf)
+    request.upload.onprogress = (event) => options.onProgress(event.total === 0 ? 0 : event.loaded / event.total)
+    request.onerror = (cause) => resume(Effect.fail(new Offline({ cause })))
+    request.onload = () => {
+      // A web server that refuses a large file answers itself, with a page of its own.
+      const isOwn = request.status === 413 && request.getResponseHeader("Content-Type")?.startsWith("application/json") !== true
+      resume(
+        Effect.try({
+          try: () => ({ status: request.status, body: request.responseText === "" || isOwn ? null : JSON.parse(request.responseText) }),
+          catch: (cause) => new Offline({ cause }),
+        }),
+      )
+    }
+    request.send(options.file.bytes)
+    return Effect.sync(() => request.abort())
   })
 
 const ErrorBody = Schema.Struct({ error: Schema.String })
@@ -465,13 +493,12 @@ const Uploaded = Schema.Struct({
   media: MediaFile,
   /** For a PDF: whether its text was read, so search finds what it says. */
   text: Schema.optionalKey(Schema.Boolean),
+  /** The library had these bytes already, and `media` is the file that has them. */
+  known: Schema.optionalKey(Schema.Boolean),
 })
-/** A file just added to the library. */
-export interface Uploaded extends Schema.Schema.Type<typeof Uploaded> {}
 
 /** Adds a file to the library, live at once. Its title is its name without the extension. */
-export const upload = (options: { readonly csrf: string; readonly file: { readonly bytes: Blob; readonly name: string } }) =>
-  send("PUT", "media", { csrf: options.csrf, file: options.file }).pipe(Effect.flatMap(decode(Uploaded)))
+export const upload = (options: FileToSend) => sendFile("media", options).pipe(Effect.flatMap(decode(Uploaded)))
 
 const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
 /** A version whose bytes the library keeps, with where to see it. */
@@ -494,11 +521,11 @@ export interface MediaDetail extends Schema.Schema.Type<typeof MediaDetail> {}
 
 export const mediaFile = (id: string) => send("GET", `media/${id}`).pipe(Effect.flatMap(decode(MediaDetail)))
 
+const NewVersion = Schema.Struct({ ...StoredVersion.fields, text: Schema.optionalKey(Schema.Boolean) })
+export interface NewVersion extends Schema.Schema.Type<typeof NewVersion> {}
+
 /** Stores a new version of a file, which its editing set then makes current. Nothing goes live. */
-export const newVersion = (options: { readonly csrf: string; readonly id: string; readonly file: { readonly bytes: Blob; readonly name: string } }) =>
-  send("PUT", `media/${options.id}/file`, { csrf: options.csrf, file: options.file }).pipe(
-    Effect.flatMap(decode(Schema.Struct({ ...StoredVersion.fields, text: Schema.optionalKey(Schema.Boolean) }))),
-  )
+export const newVersion = (options: FileToSend & { readonly id: string }) => sendFile(`media/${options.id}/file`, options).pipe(Effect.flatMap(decode(NewVersion)))
 
 const Check = Schema.Struct({
   /** null when the check could not tell. */

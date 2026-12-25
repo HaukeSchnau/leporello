@@ -1,0 +1,212 @@
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Result from "effect/Result"
+import * as Atom from "effect/reactivity/Atom"
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
+import { Api } from "./Api.ts"
+import { Downscale } from "./Downscale.ts"
+import { Kind } from "./Kind.ts"
+import { Library } from "./Library.ts"
+
+// The files on their way to the server, from the library and from every Field. They go up one after the
+// other, because the host resizes one photo per request, and go on wherever the person works in the
+// panel. One that is refused or breaks off doesn't stop the rest.
+
+export type State =
+  | { readonly kind: "waiting" }
+  /** The browser shrinks a photo. */
+  | { readonly kind: "preparing" }
+  | { readonly kind: "sending"; readonly percent: number }
+  /** The server has all of it and checks, resizes and stores it, which nothing can take back. */
+  | { readonly kind: "storing" }
+  | { readonly kind: "done"; readonly file: string; readonly note: string | null }
+  /** `again`: sending the same file again may work. */
+  | { readonly kind: "failed"; readonly message: string; readonly again: boolean }
+
+export interface Upload {
+  readonly id: number
+  /** The file's name on the person's device. */
+  readonly name: string
+  /** Where it was chosen: LIBRARY, or a Field by at(). */
+  readonly place: string
+  readonly state: State
+}
+
+export const uploadsAtom = Atom.make<ReadonlyArray<Upload>>([]).pipe(Atom.keepAlive)
+
+/** The library as the place an upload was started from. */
+export const LIBRARY = "library"
+
+/** A Field as the place an upload was started from: the same path may be on every Page. */
+export const at = (record: string | null, path: string) => `${record} ${path}`
+
+export const isActive = (upload: Upload) => upload.state.kind !== "done" && upload.state.kind !== "failed"
+
+/** What the person is told when the library has the file already. */
+export const KNOWN = "Diese Datei gibt es schon."
+
+/** What the person is told about a PDF whose text Leporello could not read. */
+export const PDF_UNREAD = "Den Text dieser PDF konnte Leporello nicht lesen. Die Suche findet sie über ihren Titel und ihre Beschreibung."
+
+/** A file larger than the host takes, which is not sent. */
+class TooLarge extends Data.TaggedError("Uploads.TooLarge")<{ readonly bytes: number; readonly most: number; readonly wav: boolean }> {}
+
+/** A file of a kind its Field doesn't take, which is not sent. */
+class WrongKind extends Data.TaggedError("Uploads.WrongKind")<{ readonly kinds: ReadonlyArray<Kind.Kind> }> {}
+
+type Refusal = Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline
+
+interface Ready {
+  readonly bytes: Blob
+  readonly name: string
+}
+type Transmit<A> = (file: Ready, onProgress: (sent: number) => void) => Effect.Effect<A, Refusal>
+
+/** Why a file could not be sent, in the person's words. */
+const failed = (failure: TooLarge | WrongKind | Downscale.Unreadable | Refusal): State & { readonly kind: "failed" } => {
+  const say = (message: string, again = false) => ({ kind: "failed", message, again }) as const
+  switch (failure._tag) {
+    case "Uploads.TooLarge":
+      return say(`Diese Datei hat ${Kind.size(failure.bytes)}. Der Server nimmt solche Dateien nur bis ${Kind.size(failure.most)}.${failure.wav ? ` ${Kind.WAV_IS_LARGE}` : ""}`)
+    case "Uploads.WrongKind":
+      return say(`Diese Art von Datei passt nicht in dieses Feld. Es nimmt: ${failure.kinds.map((kind) => Kind.PLURAL[kind]).join(", ")}.`)
+    case "Downscale.Unreadable":
+      return say("Diese Datei ist kein Bild, das dein Browser öffnen kann, und keine PDF-, MP3-, M4A-, WAV- oder MP4-Datei.")
+    case "Api.Unauthorized":
+      return say("Deine Sitzung ist abgelaufen.")
+    case "Api.Refused":
+      // A gateway that gave up, or a file that did not arrive whole.
+      return say(failure.message, failure.status === 400 || failure.status >= 500)
+    case "Api.Offline":
+      return say("Die Verbindung ist abgebrochen.", true)
+    case "Api.Invalid":
+    case "Api.Stale":
+    case "Api.Conflicted":
+      return say("Der Server konnte die Datei nicht aufnehmen.", true)
+  }
+}
+
+export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; readonly csrf: string; readonly onUnauthorized: () => void }) => {
+  const { registry, csrf } = options
+  /** What sends each file that is not settled, or failed and may be sent again. */
+  const jobs = new Map<number, (signal: AbortSignal) => Promise<State>>()
+  let ids = 0
+  let running: { readonly id: number; readonly stop: AbortController } | undefined
+
+  const change = (id: number, state: State) => registry.update(uploadsAtom, (uploads) => uploads.map((upload) => (upload.id === id ? { ...upload, state } : upload)))
+  const drop = (gone: (upload: Upload) => boolean) =>
+    registry.update(uploadsAtom, (uploads) => {
+      for (const upload of uploads) if (gone(upload)) jobs.delete(upload.id)
+      return uploads.filter((upload) => !gone(upload))
+    })
+
+  /** Takes every settled file off the list, at one place or everywhere. */
+  const clear = (place?: string) => drop((upload) => !isActive(upload) && (place === undefined || upload.place === place))
+
+  /** Takes what a Field shows itself off its list once all its files are there. The library's list leads to each of them, so it stays. */
+  const tidy = () => {
+    const uploads = registry.get(uploadsAtom)
+    const open = new Set(uploads.filter((upload) => isActive(upload) || upload.state.kind === "failed").map((upload) => upload.place))
+    drop((upload) => upload.place !== LIBRARY && !open.has(upload.place) && upload.state.kind === "done" && upload.state.note === null)
+  }
+
+  /** Sends the next file that waits, unless one is on its way. */
+  const work = async (): Promise<void> => {
+    const next = running === undefined ? registry.get(uploadsAtom).find((upload) => upload.state.kind === "waiting") : undefined
+    const job = next === undefined ? undefined : jobs.get(next.id)
+    if (next === undefined || job === undefined) return
+    const stop = new AbortController()
+    running = { id: next.id, stop }
+    const state = await job(stop.signal)
+    running = undefined
+    if (!stop.signal.aborted) change(next.id, state)
+    tidy()
+    return work()
+  }
+
+  /** A photo shrunk in the browser, or another file as it is, unless its place or the host doesn't take it: then nothing is sent. */
+  const prepared = (file: File, kinds: ReadonlyArray<Kind.Kind>) =>
+    Effect.gen(function* () {
+      const asItIs = yield* Kind.asItIs(file)
+      const kind = asItIs ?? "image"
+      if (!kinds.includes(kind)) return yield* new WrongKind({ kinds })
+      const ready = asItIs === null ? yield* Downscale.shrink(file) : { bytes: file, name: file.name }
+      const library = registry.get(Library.libraryAtom)
+      const most = library.kind === "loaded" ? library.maxBytes[kind] : Number.POSITIVE_INFINITY
+      return ready.bytes.size > most ? yield* new TooLarge({ bytes: ready.bytes.size, most, wav: /\.wav$/i.test(file.name) }) : ready
+    })
+
+  /** Queues the files. `done` gets each answer as it comes, with the file's place among `files`. */
+  const add = <A>(
+    files: ReadonlyArray<File>,
+    place: string,
+    kinds: ReadonlyArray<Kind.Kind>,
+    transmit: Transmit<A>,
+    done: (answer: A, index: number) => { readonly file: string; readonly note: string | null },
+  ) => {
+    clear(place)
+    const added = files.map((file, index): Upload => {
+      const id = ++ids
+      const onProgress = (sent: number) => change(id, sent === 1 ? { kind: "storing" } : { kind: "sending", percent: Math.floor(sent * 100) })
+      jobs.set(id, async (signal) => {
+        change(id, { kind: "preparing" })
+        const exit = await Effect.runPromiseExit(Effect.result(prepared(file, kinds).pipe(Effect.flatMap((ready) => transmit(ready, onProgress)))), { signal })
+        if (Exit.isFailure(exit)) return failed(new Api.Offline({ cause: exit.cause }))
+        if (Result.isSuccess(exit.value)) return { kind: "done", ...done(exit.value.success, index) }
+        if (exit.value.failure._tag === "Api.Unauthorized") options.onUnauthorized()
+        return failed(exit.value.failure)
+      })
+      return { id, name: file.name, place, state: { kind: "waiting" } }
+    })
+    registry.update(uploadsAtom, (uploads) => [...uploads, ...added])
+    void work()
+  }
+
+  return {
+    /** Adds files to the library, each live at once. For one the library has, `done` gets that one. */
+    toLibrary: (
+      files: ReadonlyArray<File>,
+      from: { readonly place: string; readonly kinds?: ReadonlyArray<Kind.Kind>; readonly done: (file: Api.MediaFile, note: string | null, index: number) => void },
+    ) =>
+      add(
+        files,
+        from.place,
+        from.kinds ?? Kind.ALL,
+        (file, onProgress) => Api.upload({ csrf, file, onProgress }),
+        (answer, index) => {
+          Library.added(registry, answer.media, answer.known === true)
+          const note = answer.known === true ? KNOWN : answer.text === false ? PDF_UNREAD : null
+          from.done(answer.media, note, index)
+          return { file: answer.media.id, note }
+        },
+      ),
+    /** Stores a new version of the file `id`, of the kind it is, live nowhere yet. */
+    toVersion: (file: File, id: string, place: string, done: (stored: Api.NewVersion) => void) =>
+      add([file], place, Kind.ALL, (ready, onProgress) => Api.newVersion({ csrf, id, file: ready, onProgress }), (answer) => {
+        done(answer)
+        return { file: id, note: answer.text === false ? PDF_UNREAD : null }
+      }),
+    /** Breaks off a file, or takes one that is settled off the list. */
+    remove: (id: number) => {
+      if (running?.id === id) running.stop.abort()
+      drop((upload) => upload.id === id)
+      tidy()
+    },
+    clear,
+    /** Sends files again that broke off. */
+    again: (ids: ReadonlyArray<number>) => {
+      for (const id of ids) change(id, { kind: "waiting" })
+      void work()
+    },
+    /** The session is over: nothing more goes up, and the next person sees none of it. */
+    stop: () => {
+      running?.stop.abort()
+      drop(() => true)
+    },
+  }
+}
+
+export type Controller = ReturnType<typeof make>
+
+export * as Uploads from "./Uploads.ts"
