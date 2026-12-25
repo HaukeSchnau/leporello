@@ -32,6 +32,7 @@ export function Formular(props: {
   readonly controller: Editor.Controller
   readonly title: string | null
   readonly pages: ReadonlyArray<Api.PageSummary>
+  readonly dump: Dump.Shape
 }) {
   const { editing, controller } = props
   const pageChange = useAtomValue(Editor.pageChangeAtom)
@@ -51,7 +52,7 @@ export function Formular(props: {
         <Deleting editing={editing} controller={controller} />
       ) : (
         <>
-          <PageSettings editing={editing} controller={controller} pages={props.pages} />
+          <PageSettings editing={editing} controller={controller} pages={props.pages} dump={props.dump} />
           {editing.fields.map((field) => (
             <FieldEditor key={field.name} field={field} path={field.name} controller={controller} />
           ))}
@@ -114,8 +115,8 @@ export function FieldEditor(props: EditorProps<Dump.Field>) {
     // Only the card scrolls, so the page beside it stays where the person clicked.
     if (top < 0 || bottom > 0) card.scrollTop += top - 24
   }, [selected])
-  // A Translation's own box takes its cursor, with the German below it in view.
-  useFocus(FieldPath.translation(path) === undefined ? path : null, ref)
+  // A Translation's own box takes its cursor, with the German below it in view, and the outline that of a sections Field.
+  useFocus(FieldPath.translation(path) === undefined && props.field.type !== "sections" ? path : null, ref)
   if (props.field.type === "sections") return null
   return (
     <div

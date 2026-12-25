@@ -208,7 +208,7 @@ return Site::make()
         Text::make('adresse', 'Adresse')->multiline()->maxLength(200),
     )
     ->templates(
-        Template::make('home', 'Startseite')->fields(
+        Template::make('home', 'Startseite')->once()->fields(
             $titel(),
             Sections::make('inhalt', 'Inhalt')->required()
                 ->allow('hero', 'oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
@@ -218,7 +218,7 @@ return Site::make()
             Sections::make('inhalt', 'Inhalt')->required()
                 ->allow('oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
         ),
-        Template::make('termin', 'Termin')->fields(
+        Template::make('termin', 'Termin')->under('termine')->newestFirst('start')->fields(
             $titel(),
             Date::make('start', 'Beginn')->required()->withTime(),
             Date::make('ende', 'Letzter Tag')->help('Nur wenn der Termin mehrere Tage dauert. Danach verschwindet er aus der Liste.'),
@@ -227,9 +227,9 @@ return Site::make()
             Toggle::make('ausgebucht', 'Ausgebucht'),
             Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq'),
         ),
-        Template::make('neuigkeit', 'Neuigkeit')->fields(
+        Template::make('neuigkeit', 'Neuigkeit')->under('aktuelles')->newestFirst('datum')->fields(
             $titel(),
-            Date::make('datum', 'Datum')->required(),
+            Date::make('datum', 'Datum')->required()->default('today'),
             Date::make('bis', 'Zeigen bis')->help('Nach diesem Tag verschwindet die Neuigkeit aus der Liste. Leer heißt, sie bleibt.'),
             $kurztext(),
             Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq'),

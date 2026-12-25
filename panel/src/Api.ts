@@ -112,6 +112,8 @@ const PageSummary = Schema.Struct({
   template: Schema.String,
   status: Schema.String,
   title: Schema.NullOr(Schema.String),
+  /** The date its Template lists it by, null while it is empty. Only a Page of such a Template has the key. */
+  date: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The Sections a visitor sees on the Page, in order. */
   sections: Schema.Array(LinkableSection),
   /** Where visitors find the Page, by language, the source language first; empty while they can't. */
@@ -186,7 +188,7 @@ export interface Problem {
 }
 
 // The server words these codes in German itself (PanelApi::GERMAN), so their message is the person's.
-const worded = new Set(["slug", "reservedPath", "underHome", "taken", "insideItself", "noParent", "hasChildren", "displaced", "urlClash", "template", "altRequired", "stillUsed", "missingMedia", "wrongKind"])
+const worded = new Set(["slug", "reservedPath", "underHome", "taken", "insideItself", "noParent", "hasChildren", "displaced", "urlClash", "template", "wrongPlace", "once", "homeStatus", "altRequired", "stillUsed", "missingMedia", "wrongKind"])
 
 // Codes whose English message says nothing more to a person than the panel's own words.
 const problemTexts: Readonly<Record<string, string>> = {

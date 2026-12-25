@@ -19,7 +19,7 @@ import { choiceAt } from "./VariantAndTone.tsx"
 
 type Published = Extract<Editor.Outcome, { readonly kind: "published" }>
 
-const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $file: "Fassung der Datei" }
+const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $status: "Sichtbarkeit", $file: "Fassung der Datei" }
 
 /** A Field change in a person's words, such as "Abschnitt 1: Titelbild, Überschrift". */
 const describe = (editing: Editor.Editing, change: Draft.Sent, files: ReadonlyArray<Api.MediaFile>): string => {

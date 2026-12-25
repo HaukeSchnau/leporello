@@ -158,7 +158,14 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
 /** Fields as the dump lists them, such as a media file's metadata. */
 export const Fields = Schema.Array(Field)
 
-const Template = Schema.Struct({ label: Schema.String, fields: Schema.Array(Field) })
+const Template = Schema.Struct({
+  label: Schema.String,
+  /** The paths of the folders its Pages lie in. */
+  under: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Whether a Site has one Page of it at most. */
+  once: Schema.optionalKey(Schema.Boolean),
+  fields: Schema.Array(Field),
+})
 export interface Template extends Schema.Schema.Type<typeof Template> {}
 
 const Embed = Schema.Struct({ label: Schema.String, fields: Schema.Array(Field) })
@@ -491,6 +498,22 @@ export const fieldAt = (
     default:
       return undefined
   }
+}
+
+/**
+ * The first place in a Field's value that its schema refuses, as the card shows them from top to bottom: the
+ * path of a Field inside a Section or list item, or `path` itself when the value as a whole is what is wrong.
+ */
+export const firstProblem = (field: Field, value: unknown, path: string, embeds: Embeds, kit: Kit): string | undefined => {
+  if (!isEditable(field) || problem(valueSchema(field, embeds, kit), value) === undefined) return undefined
+  const parts =
+    field.type === "list" ? FieldPath.items(value).map((item) => ({ item, fields: field.fields })) : field.type === "sections" ? Sections.of(value).map((item) => ({ item, fields: kit[item.type]?.fields ?? [] })) : []
+  for (const { item, fields } of parts)
+    for (const sub of fields) {
+      const found = firstProblem(sub, item.fields[sub.name] ?? null, FieldPath.join(path, item.id, sub.name), embeds, kit)
+      if (found !== undefined) return found
+    }
+  return path
 }
 
 const formatter = SchemaIssue.makeFormatterStandardSchemaV1()

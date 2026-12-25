@@ -140,6 +140,11 @@ a {
   color: var(--c-ink);
 }
 
+.bar-why {
+  color: var(--c-ink);
+  text-align: left;
+}
+
 /* The marker's shape differs per state too, so it never depends on colour alone. */
 .dot {
   width: 8px;
@@ -211,6 +216,29 @@ a {
   flex-direction: column;
 }
 
+@media (min-width: 900px) {
+  /* The rail stays while the page scrolls, and the list of Pages scrolls in it between the entries around it. */
+  .rail {
+    position: sticky;
+    top: 0;
+    height: min(100%, 100dvh - 48px);
+    overflow-y: auto;
+  }
+  .ri-list {
+    flex: 1 1 0;
+    min-height: 240px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    /* A line where the list goes on below, which its own end covers. */
+    background:
+      linear-gradient(var(--c-bg), var(--c-bg)) bottom / 100% 1px no-repeat local,
+      linear-gradient(var(--c-line), var(--c-line)) bottom / 100% 1px no-repeat scroll;
+  }
+  .ri-list .ri {
+    scroll-margin-block: 48px;
+  }
+}
+
 .rail ul {
   list-style: none;
   margin: 0;
@@ -267,6 +295,86 @@ a {
 /* The handle that moves a Page among its siblings waits at the row's end until the row is pointed at. */
 .ri-row {
   position: relative;
+  display: flex;
+}
+
+/* What can be done to the list of Pages stands beside its name. */
+.ri-pages {
+  display: flex;
+  align-items: baseline;
+}
+.ri-pages > .ri-add {
+  width: auto;
+  margin-left: auto;
+}
+.ri-search {
+  width: calc(100% - 32px);
+  margin: 0 16px 6px;
+  padding: 5px 0 6px;
+  border: 0;
+  border-bottom: 1px solid var(--c-line);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.ri-search::placeholder {
+  color: var(--c-mute);
+}
+.ri-search:focus {
+  outline: none;
+  border-bottom-color: var(--c-ink);
+}
+.ri-found {
+  margin: 0;
+  padding: 4px 16px;
+  font-size: calc(12px + var(--up));
+  color: var(--c-mute);
+}
+
+/* How many Pages a folder holds; the arrow turns down when they show. */
+.ri-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: calc(12px + var(--up));
+  font-variant-numeric: tabular-nums;
+  color: var(--c-mute);
+}
+.ri-count svg {
+  width: 10px;
+  height: 10px;
+  transition: transform var(--fade);
+}
+[aria-expanded="true"] > .ri-count svg {
+  transform: rotate(90deg);
+}
+.ri-fold {
+  flex: none;
+  padding: 6px 8px 6px 4px;
+  margin-right: 24px;
+}
+:is(.ri-fold, .ri-folder):hover .ri-count {
+  color: var(--c-ink);
+}
+.rail .ri.ri-folder {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-right: 32px;
+}
+.ri-date {
+  display: block;
+  font-size: calc(12px + var(--up));
+  font-variant-numeric: tabular-nums;
+  color: var(--c-mute);
+}
+.ri-rest {
+  text-decoration: underline;
+  text-decoration-color: var(--c-line);
+  text-underline-offset: 3px;
 }
 
 .ri-row > .handle {
@@ -284,7 +392,12 @@ a {
   opacity: 1;
 }
 
-.ri-row:has(> .handle) > .ri {
+.ri-row > .ri {
+  flex: 1;
+  min-width: 0;
+}
+
+.ri-row:has(> .handle):not(:has(> .ri-fold)) > .ri {
   padding-inline-end: 32px;
 }
 
@@ -314,8 +427,18 @@ a {
     right: 0;
   }
 
-  .ri-row:has(> .handle) > .ri {
+  .ri-row:has(> .handle):not(:has(> .ri-fold)) > .ri {
     padding-inline-end: 48px;
+  }
+
+  .ri-fold {
+    min-width: 44px;
+    margin-right: 44px;
+    text-align: right;
+  }
+
+  .rail .ri.ri-folder {
+    padding-right: 52px;
   }
 
   .ri-moved .chipbtn {
@@ -761,6 +884,16 @@ p.hint {
   gap: 6px;
   font-size: calc(12px + var(--up));
   color: var(--c-mute);
+}
+
+/* A Page off the menus: a ring that is open on one side. */
+.mk-link {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.5px solid var(--c-mute);
+  border-right-color: transparent;
 }
 
 .mk-draft {
@@ -1419,8 +1552,21 @@ fieldset.img > legend {
   background: var(--c-bg);
 }
 
+.pk {
+  display: block;
+}
+.menu-i[role="option"] {
+  cursor: pointer;
+}
+.menu-i[data-active] {
+  background: var(--c-bg);
+}
+.menu-i[aria-selected="true"] {
+  font-weight: 600;
+}
 .menu-i small {
   display: block;
+  font-weight: 400;
   font-size: calc(12px + var(--up));
   color: var(--c-mute);
 }
@@ -2075,6 +2221,7 @@ video.player {
 }
 .ue-page {
   display: flex;
+  padding-inline: 16px;
   margin: -5px 0 4px;
   flex-wrap: wrap;
   gap: 0 6px;
@@ -3151,7 +3298,7 @@ html {
   display: block;
   padding: 0 16px 8px;
   color: var(--c-mute);
-  font-size: 14px;
+  font-size: calc(12px + var(--up));
 }
 .ue-more {
   text-decoration: underline;
@@ -3258,6 +3405,16 @@ html {
   .bar-status small {
     font-size: 14px;
   }
+  /* What to do next says more there than how much is saved. */
+  .bar-status:has(> .bar-why) > small {
+    display: none;
+  }
+  .bar-status > .bar-why {
+    font-size: 14px;
+    min-height: 0;
+    padding-block: 13px;
+    margin-block: -13px;
+  }
   .bar-status > .web-see {
     justify-self: start;
     min-height: 0;
@@ -3292,6 +3449,20 @@ html {
   .mat-empty {
     margin: 4px 0 12px;
     color: var(--c-ink);
+  }
+  .ri-top {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .ri-top .ri {
+    width: auto;
+  }
+  .ri-search {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .ri-fold {
+    min-height: 44px;
   }
   .rail .ri {
     display: flex;

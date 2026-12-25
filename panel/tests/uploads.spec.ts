@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Uploads: the browser shrinks a photo, fixes its orientation and drops its metadata before the
 // server makes the library's master from it. The fixture's "Über die Backstube" starts with a
@@ -24,7 +24,10 @@ const logIn = async (page: Page, site: Site) => {
   await site.secondFactor(page)
 }
 
-const openPage = (page: Page, title: string) => page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+const openPage = async (page: Page, title: string) => {
+  await unfold(page)
+  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+}
 
 /** The Backstube page's Titelbild, selected, with its fields in the card. */
 const openHero = async (page: Page, site: Site) => {

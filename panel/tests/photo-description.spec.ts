@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // A photo and what it shows, in one go: where a Field requires alt text, the person describes the photo
 // right under it, as part of the Page's draft. On the starter Site, whose Titelbild requires it. With
@@ -23,6 +23,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const openPage = async (page: Page, title: string) => {
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   await expect(formular(page)).toBeVisible()
 }

@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
-import { ARTIKEL, EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { ARTIKEL, EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Rich text in the Formular: one TipTap editor per Field, limited to what the Field allows.
 
@@ -9,6 +9,7 @@ const open = async (page: Page, site: Site, title: string) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   return page.getByRole("region", { name: "Formular" })
 }

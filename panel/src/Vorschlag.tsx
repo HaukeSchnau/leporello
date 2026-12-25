@@ -15,6 +15,7 @@ import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Sections } from "./Sections.ts"
 import { PreviewLinks } from "./Teilen.tsx"
+import { Visibility } from "./Visibility.ts"
 import { Abschnitt, type Context, Felder, Wert } from "./Wert.tsx"
 
 // The review of an Assistant's Proposal at #/vorschlaege/<cs_>: each change against the live Page,
@@ -354,7 +355,6 @@ const NewPage = Schema.Struct({
 const isNewPage = Schema.is(NewPage)
 const isTranslation = Schema.is(Schema.Struct({ value: Schema.Unknown, source: Schema.Unknown }))
 const isIds = Schema.is(Schema.Array(Schema.String))
-const VISIBLE: Readonly<Record<string, string>> = { listed: "Öffentlich und in Menüs", unlisted: "Öffentlich, aber in keinem Menü", draft: "Nicht öffentlich" }
 
 /** One side of a change: the value its path holds before or after. */
 function Seite(props: { readonly value: unknown; readonly change: Api.ProposalChange; readonly proposal: Api.Proposal; readonly context: Context }): ReactNode {
@@ -364,11 +364,12 @@ function Seite(props: { readonly value: unknown; readonly change: Api.ProposalCh
   const [, id, part] = change.field.split("/")
   const typeOf = (section: string) => dump.sectionTypes[proposal.sections[section] ?? ""]
 
+  if (change.field === "$status") return Visibility.label(value)
   if (change.field === "$page" && isNewPage(value)) {
     const fields = dump.templates[value.template]?.fields ?? []
     return (
       <>
-        <p className="vs-visible">{VISIBLE[value.status] ?? value.status}</p>
+        <p className="vs-visible">{Visibility.label(value.status)}</p>
         <Felder fields={fields} values={value.fields} context={context} />
         {Object.entries(value.translations ?? {}).map(([lang, byPath]) => (
           <div className="wt-part" key={lang}>

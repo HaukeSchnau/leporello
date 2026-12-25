@@ -232,7 +232,7 @@ const isValidTranslation = (open: Editing, { key, field }: FieldPath.Translation
 
 /** Whether autosave may send a Field's value: its schema accepts it, and the server refused none of it. */
 const isValid = (open: Editing, field: string, value: unknown) => {
-  if (isPageKey(field)) return pageKeyProblem(field, value) === undefined && !(value === null && AltText.isRequired(open, field)) && refusalAt(open, field, value) === undefined
+  if (isPageKey(field)) return pageKeyProblem(field, value) === undefined && !(value === null && AltText.requiring(open, field) !== undefined) && refusalAt(open, field, value) === undefined
   const translation = FieldPath.translation(field)
   if (translation !== undefined) return isValidTranslation(open, translation, translatedValue(value))
   const definition = Dump.fieldAt(open.fields, field)
@@ -369,10 +369,32 @@ export const daysAtom = Atom.make((get) => editing(get(openAtom))?.days ?? null)
 /** Whether the server holds the editor's set for the open Page: an autosave took it, and it is not published or emptied since. */
 export const heldAtom = Atom.make((get) => (editing(get(openAtom))?.draft.changeSet ?? null) !== null)
 
-export const hasProblemsAtom = Atom.make((get) => {
+/** What keeps the draft from being saved whole, and with that from going online. */
+export interface Obstacle {
+  /** Where it is: a Field path, or a draft key such as `$path` or `en:$slug`. */
+  readonly path: string
+  /** Whether a value is missing there rather than wrong. */
+  readonly missing: boolean
+}
+
+/** The first obstacle as the card shows them: the Page's own settings, then its Fields in the Schema's order, then what is translated. */
+export const obstacleAtom = Atom.make((get): Obstacle | null => {
   const open = editing(get(openAtom))
-  return open !== undefined && Object.entries(open.draft.values).some(([field, value]) => !isValid(open, field, value))
+  // A record that goes takes what is wrong with it along.
+  if (open === undefined || Draft.deletes(open.draft)) return null
+  const { values } = open.draft
+  const order = [...Object.keys(values).filter((key) => key.startsWith("$") || key.endsWith(":$slug")), ...open.fields.map((field) => field.name).filter((name) => name in values)]
+  const key = [...new Set([...order, ...Object.keys(values)])].find((candidate) => !isValid(open, candidate, values[candidate]))
+  if (key === undefined) return null
+  const alt = AltText.requiring(open, key)
+  if (alt !== undefined) return { path: alt, missing: false }
+  const field = open.fields.find((candidate) => candidate.name === key)
+  const refused = Object.keys(open.refused).find((path) => (FieldPath.translation(path)?.key ?? FieldPath.field(path)) === key && refusalAt(open, path, valueAt(open, path)) !== undefined)
+  const path = refused ?? (field === undefined ? undefined : Dump.firstProblem(field, values[key], key, open.embeds, open.kit)) ?? key
+  return { path, missing: refused === undefined && valueAt(open, path) === null }
 })
+
+export const hasProblemsAtom = Atom.make((get) => get(obstacleAtom) !== null)
 
 const requestOf = (open: Editing) => Draft.request(open.draft, (field, value) => isValid(open, field, value))
 
@@ -643,10 +665,12 @@ export const make = (options: {
       ...slugs,
       ...(created ? {} : Object.fromEntries(english)),
       $path: created ? null : path,
+      // A new Page counts as changed from this, as the server counts it.
+      $status: created ? "listed" : content.status,
       ...(created ? {} : { $page: content }),
       ...Object.fromEntries(others.map((change) => [Draft.keyOf(change), change.before])),
     }
-    const keys = [...fields.filter(isDrafted).map((field) => field.name), ...new Set([...Object.keys(slugs), ...english.map(([key]) => key), ...held]), "$path", ...(created ? [] : ["$page"]), ...others.map(Draft.keyOf)]
+    const keys = [...fields.filter(isDrafted).map((field) => field.name), ...new Set([...Object.keys(slugs), ...english.map(([key]) => key), ...held]), "$path", "$status", ...(created ? [] : ["$page"]), ...others.map(Draft.keyOf)]
     const stacks = fields.filter((field) => field.type === "sections").map((field) => field.name)
     opened(
       {
@@ -1165,13 +1189,10 @@ export const make = (options: {
     void flush()
   }
 
-  /** Shows the Field a path in another language names, and puts the cursor in it. */
+  /** Shows the Field a path names, in German or another language, and puts the cursor in it. A list item around it opens. */
   const goTo = (path: string) => {
-    const translation = FieldPath.translation(path)
-    if (translation === undefined) return
-    const [stack, section] = translation.field.split("/")
-    registry.set(languageAtom, translation.lang)
-    registry.set(selectionAtom, section?.startsWith("se_") === true ? `${stack}/${section}` : null)
+    registry.set(languageAtom, FieldPath.translation(path)?.lang ?? null)
+    selectField(path)
     registry.set(focusAtom, path)
   }
 

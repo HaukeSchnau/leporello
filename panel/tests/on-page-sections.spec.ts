@@ -193,7 +193,7 @@ test.describe("at 1440 px", () => {
   test("the English view inserts and moves nothing", async ({ page, site }) => {
     await open(page, site)
     await expect(controls(page)).toHaveCount(1)
-    await page.getByRole("button", { name: "Englisch" }).click()
+    await page.getByRole("group", { name: "Sprache der Seite" }).getByRole("button", { name: "Englisch" }).click()
     await expect(canvas(page).locator("html")).toHaveAttribute("lang", "en")
     await expect(sections(page)).toHaveCount(3)
     await expect(controls(page)).toHaveCount(0)

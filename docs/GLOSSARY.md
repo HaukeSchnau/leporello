@@ -17,11 +17,15 @@ One addressable document of a **Site**, built from one **Template**.
 _Avoid_: entry, node, document
 
 **Place**:
-Where a **Page** stands among the Pages of its folder, as an editor arranged them. Menus and lists follow it.
+Where a **Page** stands among the Pages of its folder, as an editor arranged them. Menus and lists follow it. A Page its **Template** lists by a date has none.
 _Avoid_: position, sort order, weight
 
+**Status**:
+Who sees a **Page**: `listed` (public and in menus), `unlisted` (public, not in menus) or `draft` (not public). The panel calls it "Sichtbarkeit".
+_Avoid_: visibility (in code), state, published flag
+
 **Template**:
-A kind of **Page** declared in the **Schema**, with its own **Fields**.
+A kind of **Page** declared in the **Schema**, with its own **Fields**. It may also say where its Pages lie, that a **Site** has one at most, and that they are listed by a date.
 _Avoid_: page type, blueprint
 
 **Field**:

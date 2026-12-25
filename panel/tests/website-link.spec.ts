@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // The way from the panel to the website: the public Page at the address visitors use, and no link
 // while visitors can't see it. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -15,6 +15,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const openPage = async (page: Page, title: string) => {
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }

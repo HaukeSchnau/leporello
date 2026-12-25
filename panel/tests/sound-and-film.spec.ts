@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // Sound, films and GIFs in the panel: uploaded, played and searched through in the library, and picked
 // in a file Field, which the test gives the Brotbackkurs. With LEPORELLO_SHOTS set to a folder, each
@@ -26,6 +26,7 @@ const nav = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
 const open = async (page: Page, title: string) => {
   // On a phone the rail hides while something is open; the start screen shows it again.
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await nav(page).getByRole("link", { name: title }).click()
 }
 

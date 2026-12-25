@@ -108,14 +108,28 @@ Templates, the layout and parts name all three, and `check` finds a wrong name o
 
 ## News, events and other lists of Pages
 
-Events are Pages of the Template `termin` and news are Pages of `neuigkeit`, so clients create, schedule and translate them like any other Page. The Sections `termine` and `aktuelles` list them:
+Events are Pages of the Template `termin` and news are Pages of `neuigkeit`, so clients create, schedule and translate them like any other Page. A Template says how its Pages are kept, which matters once there are hundreds:
+
+```php
+Template::make('neuigkeit', 'Neuigkeit')->under('aktuelles')->newestFirst('datum')->fields(
+    Text::make('title', 'Titel')->required(),
+    Date::make('datum', 'Datum')->required()->default('today'),
+)
+```
+
+- `->under('aktuelles')` keeps its Pages right under `content/aktuelles/`, so "+ Neue Seite" doesn't ask the client where news belongs. If a client moves that folder, a new Page may lie anywhere until you name the new path.
+- `->newestFirst('datum')` lists them by that date Field in the panel, `$pages->of()`, `children()` and the menu. Without it, Pages stand as the client drags them and then by folder name, `jahrgang-5` before `jahrgang-10`.
+- `->once()` is for a Template with one Page, such as the home Page or the legal notice.
+- `->default(…)` on a Field of a Template is what a new Page starts with. A date Field takes `'today'`.
+
+The Sections `termine` and `aktuelles` list the Pages, the events from the next one on:
 
 ```php
 $termine = array_filter($pages->of(\Site\TerminPage::class), static fn ($termin): bool => !$dates->dayHasPassed($termin->start));
 usort($termine, static fn ($a, $b): int => $a->start->raw() <=> $b->start->raw());
 ```
 
-- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in path order. Drafts and unlisted Pages stay out. Sort and filter in the template.
+- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them. Drafts and unlisted Pages stay out. Filter in the template, and sort there only when a list needs another order.
 - Each entry is that Page, typed as in its own template, and `$termin->url()` links to it.
 - A date Field prints in the Page's language. `raw()` is the stored value, for `<time datetime>` and for sorting.
 - Leporello renders the list again when one of the Pages changes and when a date it compared passes. You don't clear any cache.

@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -15,6 +15,7 @@ const logIn = async (page: Page, site: Site) => {
 /** Opens a Page from the rail, which a narrow screen shows only while no Page is open. */
 const open = async (page: Page, title: string) => {
   await page.getByRole("link", { name: "Leporello" }).click()
+  if (title === "Brotbackkurs") await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title, exact: true }).click()
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
@@ -26,6 +27,11 @@ const publish = async (page: Page) => {
 }
 const address = (page: Page) => page.getByRole("textbox", { name: "Adresse", exact: true })
 const under = (page: Page) => page.getByRole("combobox", { name: "Liegt unter" })
+/** Puts the Page under another, found by a part of its name. */
+const moveUnder = async (page: Page, title: string) => {
+  await under(page).fill(title)
+  await page.getByRole("option", { name: new RegExp(`^${title}`) }).click()
+}
 const english = (page: Page) => page.getByRole("textbox", { name: "Adresse auf Englisch" })
 const problem = (page: Page, text: string) => page.getByRole("alert").filter({ hasText: text })
 
@@ -51,7 +57,7 @@ for (const width of [1440, 390]) {
       await page.getByRole("link", { name: "+ Neue Seite" }).click()
       await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Termin" })
       await page.getByRole("textbox", { name: "Titel" }).fill("Osterbacken für Kinder")
-      await under(page).selectOption({ label: "Termine" })
+      await moveUnder(page, "Termine")
       await expect(address(page)).toHaveValue("osterbacken-fuer-kinder")
       await page.getByRole("button", { name: "Anlegen" }).click()
 
@@ -73,6 +79,7 @@ for (const width of [1440, 390]) {
       expect(live.status).toBe(200)
       expect(live.body).toContain(">Osterbacken für Kinder</h1>")
       await page.getByRole("link", { name: "Leporello" }).click()
+      await unfold(page)
       await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Osterbacken für Kinder" })).toBeVisible()
     })
 
@@ -90,7 +97,7 @@ for (const width of [1440, 390]) {
     test("moving a Page under another parent and deleting a Page both publish", async ({ page, site }) => {
       await logIn(page, site)
       await open(page, "Brotbackkurs")
-      await under(page).selectOption({ label: "Kontakt" })
+      await moveUnder(page, "Kontakt")
       await expect(page.locator(".addr-pre").first()).toHaveText("/kontakt/")
       await publish(page)
       expect((await visit(page, site, "/kontakt/brotbackkurs/")).status).toBe(200)
@@ -112,7 +119,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await open(page, "Termine")
       await expect(page.getByRole("button", { name: "Seite löschen" })).toBeDisabled()
-      await under(page).selectOption("termine/brotbackkurs")
+      await moveUnder(page, "Brotbackkurs")
       await expect(problem(page, "Eine Seite kann nicht unter eine ihrer eigenen Unterseiten wandern.")).toBeVisible()
       await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       await page.getByRole("button", { name: "Schritt zurück" }).click()

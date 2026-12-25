@@ -1,7 +1,7 @@
 import { access, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // The media library in the panel. The fixture's photo "Ein Laib Brot" is the Brotbackkurs's image
 // and the Titelbild of "Über die Backstube"; its "Preisliste" PDF is on no Page. A file opens like a
@@ -41,6 +41,7 @@ const openFile = async (page: Page, name: string) => {
 
 const openPage = async (page: Page, title: string) => {
   await page.getByRole("link", { name: "Leporello" }).click()
+  await unfold(page)
   await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
   await expect(formular(page)).toBeVisible()
 }

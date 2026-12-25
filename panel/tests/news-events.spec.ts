@@ -22,7 +22,8 @@ const create = async (page: Page, template: string, title: string, under: string
   await page.getByRole("link", { name: "+ Neue Seite" }).click()
   await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: template })
   await page.getByRole("textbox", { name: "Titel" }).fill(title)
-  await page.getByRole("combobox", { name: "Liegt unter" }).selectOption({ label: under })
+  // The Template says where its Pages lie, so there is nothing to choose.
+  await expect(page.getByRole("textbox", { name: "Liegt unter" })).toHaveValue(under)
   await page.getByRole("button", { name: "Anlegen" }).click()
   const formular = page.getByRole("region", { name: "Formular" })
   await expect(formular.getByRole("heading", { name: title })).toBeVisible()

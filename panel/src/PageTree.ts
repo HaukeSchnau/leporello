@@ -30,8 +30,35 @@ export const folders = (pages: ReadonlyArray<Api.PageSummary>, under: string | n
   })
 }
 
-/** Whether a Page takes a place among its siblings: every live one but the start page, which is always first. */
-export const isMovable = (page: Api.PageSummary): boolean => page.path !== "home" && page.created !== true
+/** Whether a Page's Template lists it by a date, the newest first. */
+export const isDated = (page: Api.PageSummary): boolean => page.date !== undefined
+
+/** Whether a Page takes a place among its siblings: every live one but the start page, which is always first, and those that go by their date. */
+export const isMovable = (page: Api.PageSummary): boolean => page.path !== "home" && page.created !== true && !isDated(page)
+
+/** The Pages below a path, at any depth. */
+export const below = (pages: ReadonlyArray<Api.PageSummary>, path: string): ReadonlyArray<Api.PageSummary> => pages.filter((page) => page.path.startsWith(`${path}/`))
+
+/** What a person calls the folder at a path: its Page's title, or its name in the address when it has no Page. */
+export const nameAt = (pages: ReadonlyArray<Api.PageSummary>, path: string): string => pages.find((page) => page.path === path)?.title ?? slug(path)
+
+/** The names of the folders a path lies in, from the top down, such as "Aktuelles › Archiv"; empty at the top. */
+export const trail = (pages: ReadonlyArray<Api.PageSummary>, path: string): string => {
+  const folders = path.split("/").slice(0, -1)
+  return folders.map((_, i) => nameAt(pages, folders.slice(0, i + 1).join("/"))).join(" › ")
+}
+
+/** A text as a search compares it: without case, accents and the dots of an umlaut. */
+const plain = (text: string) => text.toLowerCase().replaceAll("ß", "ss").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+
+/** Whether every word a person typed is in one of the texts. */
+export const matches = (query: string, ...texts: ReadonlyArray<string>): boolean => {
+  const all = plain(texts.join(" "))
+  return plain(query).split(/\s+/).every((word) => all.includes(word))
+}
+
+/** The Pages whose title or address holds what a person typed. */
+export const search = (pages: ReadonlyArray<Api.PageSummary>, query: string): ReadonlyArray<Api.PageSummary> => pages.filter((page) => matches(query, page.title ?? "", url(page.path)))
 
 /** The Pages with those of one folder in the order `ids`, each with its child Pages. */
 export const reordered = (pages: ReadonlyArray<Api.PageSummary>, ids: ReadonlyArray<string>): ReadonlyArray<Api.PageSummary> => {
@@ -57,9 +84,29 @@ export const slug = (path: string): string => path.slice(path.lastIndexOf("/") +
 
 export const join = (under: string | null, slug: string): string => (under === null ? slug : `${under}/${slug}`)
 
-/** The Pages a Page can sit under: every live Page but the start page, which has none. */
-export const parents = (pages: ReadonlyArray<Api.PageSummary>): ReadonlyArray<Entry> =>
-  entries(pages).filter((entry) => entry.page.path !== "home" && entry.page.created !== true)
+/** Where a Page can lie: a folder by its path, or the top level, which is null. */
+export interface Place {
+  readonly path: string | null
+  readonly name: string
+  /** The folders around it. */
+  readonly trail: string
+}
+
+const placeAt = (pages: ReadonlyArray<Api.PageSummary>, path: string | null): Place => (path === null ? { path, name: "Oberste Ebene", trail: "" } : { path, name: nameAt(pages, path), trail: trail(pages, path) })
+
+/**
+ * Where a Page of a Template may lie, `now` first when it is none of them. A Template names the folders for
+ * its Pages with `under`, which counts while the Site has one of them; any other takes the top level and every
+ * live folder but the start page and what goes by its date, such as news, until something lies below it.
+ */
+export const places = (pages: ReadonlyArray<Api.PageSummary>, under: ReadonlyArray<string> | undefined, now?: string | null): ReadonlyArray<Place> => {
+  const flat = (folders: ReadonlyArray<Folder>): ReadonlyArray<string> => 
+    folders.flatMap((folder) => [...(folder.page !== null && isDated(folder.page) && folder.children.length === 0 ? [] : [folder.path]), ...flat(folder.children)])
+  const all = [...new Set(flat(folders(pages.filter((page) => page.path !== "home" && page.created !== true))))]
+  const named = (under ?? []).filter((path) => all.includes(path))
+  const paths = named.length > 0 ? named : [null, ...all]
+  return (now === undefined || paths.includes(now) ? paths : [now, ...paths]).map((path) => placeAt(pages, path))
+}
 
 const SEGMENT = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 

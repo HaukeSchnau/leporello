@@ -3,14 +3,14 @@
     "$pages": [
         {
             "format": 2,
-            "id": "pg_01MACD8PK90000000000000001",
+            "id": "pg_01MACD8PK90000000000000003",
             "template": "neuigkeit",
             "status": "listed",
             "fields": {
-                "title": "Stollen vorbestellen",
-                "datum": "2026-11-16",
-                "bis": "2026-12-23",
-                "kurztext": "Unseren Butterstollen gibt es nur auf Bestellung. Sag uns bis zum 23. Dezember Bescheid.",
+                "title": "Der Steinofen ist wieder in Betrieb",
+                "datum": "2026-12-14",
+                "bis": null,
+                "kurztext": null,
                 "inhalt": null
             }
         },
@@ -29,14 +29,14 @@
         },
         {
             "format": 2,
-            "id": "pg_01MACD8PK90000000000000003",
+            "id": "pg_01MACD8PK90000000000000001",
             "template": "neuigkeit",
             "status": "listed",
             "fields": {
-                "title": "Der Steinofen ist wieder in Betrieb",
-                "datum": "2026-12-14",
-                "bis": null,
-                "kurztext": null,
+                "title": "Stollen vorbestellen",
+                "datum": "2026-11-16",
+                "bis": "2026-12-23",
+                "kurztext": "Unseren Butterstollen gibt es nur auf Bestellung. Sag uns bis zum 23. Dezember Bescheid.",
                 "inhalt": null
             }
         }
