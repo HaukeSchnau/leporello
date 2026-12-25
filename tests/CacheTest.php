@@ -206,7 +206,7 @@ final class CacheTest extends TestCase
     {
         $this->get('/');
         $headers = [];
-        foreach (['Lep-Cache', 'LEP_CACHE', 'Redirect-Lep-Cache', 'REDIRECT_LEP_CACHE', 'Redirect-Status'] as $name) {
+        foreach (['Lep-Cache', 'LEP_CACHE', 'Redirect-Lep-Cache', 'REDIRECT_LEP_CACHE', 'Redirect-Redirect-Lep-Cache', 'Redirect-Status', 'Leporello-Cache-Gone', 'HTTP_leporello_cache_gone'] as $name) {
             $headers[$name] = '1';
         }
 
@@ -215,6 +215,9 @@ final class CacheTest extends TestCase
             self::assertSame(404, $response['status'], $path);
             self::assertSame('index.php', $this->lastServed(), $path);
         }
+        $draft = "$this->site/content/kontakt/page.json";
+        file_put_contents($draft, str_replace('"status": "listed"', '"status": "draft"', (string) file_get_contents($draft)));
+        self::assertSame([404, 404], [$this->get('/kontakt/', $headers)['status'], $this->get('/cache/kontakt/index.html', $headers)['status']]);
     }
 
     public function testAnErrorPageIsHtmlWithNoCache(): void

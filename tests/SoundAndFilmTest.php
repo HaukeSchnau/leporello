@@ -249,6 +249,7 @@ final class SoundAndFilmTest extends TestCase
         yield 'a track with more samples than chunks' => ['film.mp4', self::film('x', self::box('trak', self::box('mdia', self::box('minf', self::box('stbl', self::box('stsz', pack('N*', 0, 0, 1, 1))))))), 'cut short or damaged'];
         yield 'a fragmented MP4' => ['film.mp4', self::film('x', self::box('mvex')), 'fragmented MP4'];
         yield 'a MOV' => ['film.mov', self::film('x', brand: 'qt  '), 'QuickTime film (MOV)'];
+        yield 'a MOV with a size of 64 bits' => ['film.mp4', pack('N', 1) . 'ftyp' . pack('J', 28) . 'qt  ' . "\0\0\2\0" . 'qt  ' . substr(self::film('x'), 20), 'QuickTime film (MOV)'];
         yield 'a MOV named MP4' => ['film.mp4', self::film('x', brand: 'qt  '), 'QuickTime film (MOV)'];
         yield 'a film made of empty boxes' => ['film.mp4', self::film('x') . str_repeat(self::box('free'), 20_000), 'more parts than a film has'];
         yield 'a film as HEVC' => ['film.mp4', (string) file_get_contents(self::FIXTURES . '/hevc.mp4'), 'holds a picture as hvc1, which not every browser plays'];

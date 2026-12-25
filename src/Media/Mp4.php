@@ -105,7 +105,8 @@ final class Mp4
      */
     private function parts(): array
     {
-        $brand = $this->read(8, 4);
+        // After a size of 64 bits, the content starts later.
+        $brand = $this->read(self::number($this->read(0, 4), 0) === 1 ? 16 : 8, 4);
         if ($brand === 'qt  ') {
             throw new Refused(Refusal::Mov, "$this->name is a QuickTime film (MOV), which not every browser plays. Save it as MP4 with H.264.");
         }

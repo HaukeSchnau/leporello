@@ -205,14 +205,14 @@ final readonly class ChangeSet
         return $format->format;
     }
 
-    /** Whether the Site has no format file and nothing that could be of another format: no Page, no media record and no log entry. */
+    /** Whether the Site has no format file and nothing that could be of another format: no Page, no media record, no log entry and no pending Change set. */
     public static function startsEmpty(string $changes): bool
     {
         $content = dirname($changes);
 
         return !Unreadable::isThere("$changes/format.json")
             && (glob(dirname($content) . '/media/md_*/media.json') ?: []) === []
-            && (glob("$changes/log/*/*.json") ?: []) === []
+            && array_merge(...array_map(static fn (string $sets): array => glob("$changes/$sets/*.json") ?: [], ['log/*', 'pending', Migration::SET_ASIDE])) === []
             && Pages::files($content) === [];
     }
 

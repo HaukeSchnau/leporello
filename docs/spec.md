@@ -677,7 +677,7 @@ From fu-bfcbad29 (direction C, Schema tokens):
   - a hard-coded colour literal
   - text in a named colour on another or on a gradient below WCAG AA, where one rule sets both
 - **Named colours** are custom properties on `:root` in the tokens stylesheet, so every stylesheet has `var(--blau)`. A colour literal stays refused, and the fix names the nearest of them. A name can't be one of the six roles.
-- **What the contrast check sees of them:** a rule that sets `color` and `background` or `background-color`, each to one `var(--name)`, needs 4.5:1. On a gradient every stop needs it, with the text lighter than all stops or darker than all, because between a lighter and a darker stop some place is as bright as the text.
+- **What the contrast check sees of them:** a rule that sets `color` and `background` or `background-color`, each to one `var(--name)`, needs 4.5:1. On a gradient every stop needs it, and so does what lies between two stops, since red to green gets darker on the way, with the text lighter than all stops or darker than all, because between a lighter and a darker stop some place is as bright as the text.
 - **What it can't see:** a pair whose halves stand in two rules, or where one is inherited; a Tone's role beside a named colour; a picture, a colour with transparency or `color-mix()`; a `style` in a template and what a client picks in a colour Field; and how large the text is, so large text gets no 3:1.
 - **The panel reads each Tone's swatches** from the dump.
 - **Self-hosted fonts.** No request to Google Fonts.

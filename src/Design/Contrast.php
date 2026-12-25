@@ -68,7 +68,7 @@ final class Contrast
 
     /**
      * Why text in the colour $text fails WCAG AA on a background, and what fixes it, or null when it passes. A gradient
-     * passes when each of its stops does and the text is lighter than all of them or darker than all of them:
+     * passes when each of its stops and what lies between them does and the text is lighter than all of them or darker than all of them:
      * otherwise a place between two stops is as bright as the text.
      *
      * @param non-empty-list<string> $stops the background's colours, one unless it is a gradient
@@ -82,15 +82,35 @@ final class Contrast
             return ['message' => "is as bright as $text somewhere between its stops, so text there cannot be read", 'fix' => 'use a text colour that is lighter than every stop, or darker than every stop'];
         }
         $worst = $stops[0];
-        foreach ($stops as $stop) {
-            $worst = self::ratio($text, $stop) < self::ratio($text, $worst) ? $stop : $worst;
+        foreach ([...$stops, ...self::between($stops)] as $place) {
+            $worst = self::ratio($text, $place) < self::ratio($text, $worst) ? $place : $worst;
         }
         $ratio = self::ratio($text, $worst);
 
         return $ratio >= 4.5 ? null : [
-            'message' => sprintf('is %s, and %s on it is %s:1, below the 4.5:1 WCAG AA needs', $worst, $text, number_format(floor($ratio * 100) / 100, 2)),
+            'message' => sprintf('is %s%s, and %s on it is %s:1, below the 4.5:1 WCAG AA needs', $worst, in_array($worst, $stops, true) ? '' : ' between two stops', $text, number_format(floor($ratio * 100) / 100, 2)),
             'fix' => 'use a text colour such as ' . self::readableOn($worst) . ', or a background further from the text',
         ];
+    }
+
+    /**
+     * The colours a gradient passes from each stop to the next, sixteen steps apart. A browser mixes red, green and
+     * blue as numbers, so between red and green it gets darker than either.
+     *
+     * @param non-empty-list<string> $stops
+     * @return list<string>
+     */
+    private static function between(array $stops): array
+    {
+        $between = [];
+        foreach (array_slice($stops, 1) as $k => $to) {
+            [$a, $b] = [self::rgb($stops[$k]), self::rgb($to)];
+            for ($step = 1; $step < 16; $step++) {
+                $between[] = '#' . implode('', array_map(static fn (float|int $from, float|int $until): string => sprintf('%02x', (int) round(255 * ($from + ($until - $from) * $step / 16))), $a, $b));
+            }
+        }
+
+        return $between;
     }
 
     /**

@@ -12,7 +12,7 @@ final class ColoursTest extends TestCase
 {
     use FixtureSite;
 
-    private const string COLOURS = "->colours(blau: '#1e3a4c', gelb: '#ffd400', creme: '#fffaf1', himmel: 'linear-gradient(135deg, var(--blau), #3b566a)', grau: 'linear-gradient(#000000, #ffffff)', matt: '#8a9aa6', schleier: 'linear-gradient(transparent, var(--blau))')";
+    private const string COLOURS = "->colours(blau: '#1e3a4c', gelb: '#ffd400', creme: '#fffaf1', himmel: 'linear-gradient(135deg, var(--blau), #3b566a)', grau: 'linear-gradient(#000000, #ffffff)', matt: '#8a9aa6', schleier: 'linear-gradient(transparent, var(--blau))', ampel: 'linear-gradient(#ff0000, #008f00)', schwarz: '#000000')";
     private const string SEITE = "Template::make('seite', 'Seite')->fields(\n            \$titel(),\n";
 
     public function testNamedColoursAreCustomPropertiesOfEveryStylesheetAndPartOfTheDump(): void
@@ -53,6 +53,7 @@ final class ColoursTest extends TestCase
         yield 'text that cannot be read' => ["color: var(--creme);\n\tbackground: var(--gelb);", 'text in var(--creme) on var(--gelb): --gelb is #ffd400, and #fffaf1 on it is 1.37:1, below the 4.5:1 WCAG AA needs'];
         yield 'text a gradient passes on its way' => ["color: var(--gelb);\n\tbackground: var(--grau);", 'text in var(--gelb) on var(--grau): --grau is as bright as #ffd400 somewhere between its stops, so text there cannot be read'];
         yield 'text lighter than every stop, but not enough' => ["color: var(--matt);\n\tbackground-color: var(--himmel);", 'text in var(--matt) on var(--himmel): --himmel is #3b566a, and #8a9aa6 on it is 2.66:1, below the 4.5:1 WCAG AA needs'];
+        yield 'a gradient that gets darker on its way' => ["color: var(--schwarz);\n\tbackground: var(--ampel);", 'text in var(--schwarz) on var(--ampel): --ampel is #705000 between two stops, and #000000 on it is 2.83:1, below the 4.5:1 WCAG AA needs'];
         yield 'a pair that reads well' => ["color: var(--blau);\n\tbackground: var(--gelb);", null];
         yield 'a later declaration that takes its place' => ["color: var(--creme);\n\tbackground: var(--gelb);\n\tbackground: var(--blau);", null];
         yield 'halves in two rules, which nobody can pair here' => ["color: var(--creme);\n\t& cite {\n\t\tbackground: var(--gelb);\n\t}", null];

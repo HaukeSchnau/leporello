@@ -106,6 +106,22 @@ final class NewSiteTest extends TestCase
         self::assertFileDoesNotExist("$this->site/content/.changes/format.json");
     }
 
+    public function testAPendingChangeSetAloneIsContentOfAnUnknownFormatToo(): void
+    {
+        unlink("$this->site/content/.changes/format.json");
+        foreach (array_diff(scandir("$this->site/content") ?: [], ['.', '..', '.changes']) as $page) {
+            self::removeTree("$this->site/content/$page");
+        }
+        self::removeTree("$this->site/media");
+        is_dir("$this->site/content/.changes/pending") || mkdir("$this->site/content/.changes/pending");
+        file_put_contents("$this->site/content/.changes/pending/cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z.json", '{"format": 1}');
+
+        [$exitCode, $stdout] = $this->leporello(['media:import', self::FOTO]);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('It is missing', $stdout);
+    }
+
     /** @return array<mixed> */
     private static function problems(mixed $list): array
     {
