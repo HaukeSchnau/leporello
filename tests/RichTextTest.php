@@ -94,7 +94,7 @@ final class RichTextTest extends TestCase
         $id = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
         @mkdir("$this->site/content/.changes/pending", 0777, true);
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
-            'id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => [
+            'id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => [
                 ['page' => $termine, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => $translation('events', 'termine')],
                 ['page' => $kurs, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => $translation('bread-class', 'brotbackkurs')],
                 ['page' => 'pg_01JFQ9NEWS0000000000000000', 'field' => 'text', 'lang' => 'en', 'before' => null, 'after' => $translation($text, self::at($article, 'fields', 'text'))],

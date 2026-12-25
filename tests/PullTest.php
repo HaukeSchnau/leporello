@@ -137,7 +137,7 @@ final class PullTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode([
             'id' => $id,
             'status' => $status,
-            'format' => 1,
+            'format' => 2,
             'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000',
             'createdAt' => '2026-12-20T10:00:00Z',
             'changes' => [['page' => self::HOME, 'field' => 'title', 'before' => $before, 'after' => $after]],

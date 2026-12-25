@@ -53,7 +53,7 @@ trait ExportHistory
         ]);
         $this->publish(self::move(self::KONTAKT, 'kontakt', 'impressum'));
 
-        $aktion = json_decode('{"format": 1, "id": "' . self::AKTION . '", "template": "seite", "status": "listed", "fields": {"title": "Aktion"}}');
+        $aktion = json_decode('{"format": 2, "id": "' . self::AKTION . '", "template": "seite", "status": "listed", "fields": {"title": "Aktion"}}');
         $this->publish([[self::AKTION, '$page', null, null, $aktion], [self::AKTION, '$path', null, null, 'aktion']]);
         $this->publish([[self::AKTION, '$page', null, $aktion, null], [self::AKTION, '$path', null, 'aktion', null]]);
 

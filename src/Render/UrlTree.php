@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 use Leporello\Content\Page;
+use Leporello\Content\Pages;
 use Leporello\SiteFiles;
 
 /**
@@ -28,7 +29,7 @@ final readonly class UrlTree
     private const array RESERVED = ['content', 'storage', 'media', 'cache', 'pointers', 'releases', 'panel', 'mcp', 'assets', 'search'];
 
     /**
-     * @param array<int|string, array{Page, array<string, string>}> $pages by path in `content/`, in path order: the Page and its URL by language
+     * @param array<int|string, array{Page, array<string, string>}> $pages by path in `content/`, in order (Pages::inOrder()): the Page and its URL by language
      * @param array<string, array{string, string}> $routes public URL => path in `content/` and language
      * @param list<string> $languages the source language first
      */
@@ -39,7 +40,7 @@ final readonly class UrlTree
         public string $origin,
     ) {}
 
-    /** @param ?array<int|string, Page> $pages by path in `content/`, in path order, in place of the Pages there now: a preview's */
+    /** @param ?array<int|string, Page> $pages by path in `content/`, in place of the Pages there now: a preview's */
     public static function of(SiteFiles $site, ?array $pages = null): self
     {
         $schema = $site->schema();
@@ -49,10 +50,10 @@ final readonly class UrlTree
 
         $withUrls = [];
         $routes = [];
-        foreach ($pages as $tree => $page) {
+        foreach (Pages::inOrder($pages) as $tree => $page) {
             $withUrls[$tree] = [$page, $urls[$tree]];
             foreach ($page->status === 'draft' ? [] : $urls[$tree] as $lang => $url) {
-                // Of two Pages with one URL, the first in path order wins. Publish refuses a second one, and `check` reports it.
+                // Of two Pages with one URL, the first in order wins. Publish refuses a second one, and `check` reports it.
                 $routes[$url] ??= [(string) $tree, $lang];
             }
         }
@@ -147,7 +148,7 @@ final readonly class UrlTree
     /**
      * Every Page a URL may reach, drafts included, and its URL in each language it exists in.
      *
-     * @return array<int|string, array{Page, array<string, string>}> by path in `content/`, in path order
+     * @return array<int|string, array{Page, array<string, string>}> by path in `content/`, in order
      */
     public function pages(): array
     {
@@ -165,29 +166,24 @@ final readonly class UrlTree
     }
 
     /**
-     * The menu in $lang: the listed Pages at the top of the URL tree that exist in it, the home Page first.
+     * The menu in $lang: the listed Pages at the top of the URL tree that exist in it, in order.
      *
      * @return list<array{Page, string}> each Page and its URL in $lang
      */
     public function menu(string $lang): array
     {
-        $home = [];
         $menu = [];
         foreach ($this->pages as $tree => [$page, $urls]) {
             if (!str_contains((string) $tree, '/') && $page->status === 'listed' && isset($urls[$lang])) {
-                if ($tree === 'home') {
-                    $home[] = [$page, $urls[$lang]];
-                } else {
-                    $menu[] = [$page, $urls[$lang]];
-                }
+                $menu[] = [$page, $urls[$lang]];
             }
         }
 
-        return [...$home, ...$menu];
+        return $menu;
     }
 
     /**
-     * Every URL that serves a Page, in path order and each Page's languages in Schema order.
+     * Every URL that serves a Page, in order and each Page's languages in Schema order.
      *
      * @return list<string>
      */

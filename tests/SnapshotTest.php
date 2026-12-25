@@ -219,7 +219,7 @@ final class SnapshotTest extends TestCase
     {
         is_dir("$this->site/content/.changes/pending") || mkdir("$this->site/content/.changes/pending", 0777, true);
         file_put_contents("$this->site/content/.changes/pending/$id.json", (string) json_encode(
-            ['id' => $id, 'status' => $set['status'], 'format' => 1, 'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000', 'createdAt' => '2026-12-20T10:00:00Z', 'changes' => $set['changes']],
+            ['id' => $id, 'status' => $set['status'], 'format' => 2, 'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000', 'createdAt' => '2026-12-20T10:00:00Z', 'changes' => $set['changes']],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
         ) . "\n");
     }

@@ -96,6 +96,7 @@
             fileset = lib.fileset.unions [
               ./bin
               ./js
+              ./migrations
               ./src
               ./starter
               ./tests
@@ -215,7 +216,7 @@
         rec {
           composer-validate = check "composer-validate" floor "composer validate --strict --no-interaction";
           php-lint = check "php-lint" floor ''
-            find bin src tests webspace -type f \( -name '*.php' -o -path bin/leporello \) -print0 \
+            find bin migrations src tests webspace -type f \( -name '*.php' -o -path bin/leporello \) -print0 \
               | xargs -0 -n1 php -l
           '';
           # PHP's default 128 MB is too little for a PHPStan worker at level max once the code base grows.

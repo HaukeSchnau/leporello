@@ -267,7 +267,7 @@ const withList = async (root: string) => {
 const withArticle = async (root: string) => {
   await mkdir(join(root, "content/aktuelles"))
   const page = {
-    format: 1,
+    format: 2,
     id: ARTIKEL,
     template: "artikel",
     status: "listed",
@@ -318,7 +318,7 @@ const withCustomTypes = async (root: string) => {
       ),
   )
   await mkdir(join(root, "content/stollen"))
-  const page = { format: 1, id: STOLLEN, template: "angebot", status: "listed", fields: { title: "Stollen", gilt: { von: "2027-12-01", bis: "2027-12-24" }, lieferung: null, extras: null } }
+  const page = { format: 2, id: STOLLEN, template: "angebot", status: "listed", fields: { title: "Stollen", gilt: { von: "2027-12-01", bis: "2027-12-24" }, lieferung: null, extras: null } }
   await writeFile(join(root, "content/stollen/page.json"), `${JSON.stringify(page, null, 4)}\n`)
 }
 
@@ -468,7 +468,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
           const set = {
             id,
             status: "approved",
-            format: 1,
+            format: 2,
             author: "user:ben",
             changes: Object.entries(changes).map(([field, [before, after]]) => ({ page, field, before, after })),
           }

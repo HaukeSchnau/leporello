@@ -62,7 +62,7 @@ final class EmptyFieldTest extends TestCase
         $json = json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             ...$extra,
             'changes' => [['page' => self::PAGE, 'field' => $field, 'lang' => 'de', 'before' => $before, 'after' => $after]],

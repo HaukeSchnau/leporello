@@ -19,7 +19,7 @@ final class Listing
 
     /**
      * @param list<string> $templates the names of the Schema's Templates
-     * @param list<array{Page, array<string, string>}> $pages each Page and its URL in each language it exists in, in path order
+     * @param list<array{Page, array<string, string>}> $pages each Page and its URL in each language it exists in, in order
      * @param string $lang the language being rendered
      * @param string $origin what makes those URLs absolute
      * @param \Closure(Page, self): Values $values reads a Page's Fields as part of this render
@@ -33,7 +33,8 @@ final class Listing
     ) {}
 
     /**
-     * Every listed Page of a Template that exists in the language being rendered, in path order. As in
+     * Every listed Page of a Template that exists in the language being rendered, in the order the editors
+     * gave them (Pages::inOrder()). As in
      * the menu, drafts and unlisted Pages stay out. A template sorts and filters the list by the Pages'
      * own Fields:
      *

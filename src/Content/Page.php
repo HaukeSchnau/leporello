@@ -10,14 +10,21 @@ use Leporello\Json;
 /** One `page.json`: the truth for a Page's current state, always written in this key order. */
 final readonly class Page
 {
-    private const array KEYS = ['format', 'id', 'template', 'status', 'fields', 'translations'];
+    /** The field of a Change set's change that sets a Page's place among its siblings. */
+    public const string SORT = '$sort';
 
-    /** @param \stdClass $fields Field values in their stored order; never changed after construction */
+    private const array KEYS = ['format', 'id', 'template', 'status', 'sort', 'fields', 'translations'];
+
+    /**
+     * @param ?int $sort the Page's place among the Pages of its folder, from 1; null when no one gave it one (Pages::inOrder())
+     * @param \stdClass $fields Field values in their stored order; never changed after construction
+     */
     private function __construct(
         public int $format,
         public string $id,
         public string $template,
         public string $status,
+        public ?int $sort,
         private \stdClass $fields,
         private ?\stdClass $translations,
     ) {}
@@ -54,7 +61,12 @@ final readonly class Page
             throw new ContentError("$path needs format, a pg_ id, template, status and fields.");
         }
 
-        return new self($page->format, $page->id, $page->template, $page->status, $page->fields, $translations);
+        $sort = null;
+        if (property_exists($page, 'sort')) {
+            $sort = self::isSort($page->sort) ? $page->sort : throw new ContentError("$path: sort must be a whole number from 1.");
+        }
+
+        return new self($page->format, $page->id, $page->template, $page->status, $sort, $page->fields, $translations);
     }
 
     /** Names the Page as it is, so that a reader can say later which state they read. Any change to it gives another. */
@@ -63,9 +75,10 @@ final readonly class Page
         return substr(hash('sha256', $this->toJson()), 0, 12);
     }
 
+    /** A Field's value, or the Page's place at SORT, which a Change set reads and writes like a Field. */
     public function field(string $name): mixed
     {
-        return $this->fields->{$name} ?? null;
+        return $name === self::SORT ? $this->sort : $this->fields->{$name} ?? null;
     }
 
     /** A Field's value in $lang: its Translation's value, or the source value when it has none. Null is the source language. */
@@ -87,12 +100,18 @@ final readonly class Page
         return $fields;
     }
 
+    /** @throws ContentError when $value is no place, at SORT */
     public function withField(string $name, mixed $value): self
     {
+        if ($name === self::SORT) {
+            $sort = $value === null || self::isSort($value) ? $value : throw new ContentError('must be a whole number from 1, or null');
+
+            return new self($this->format, $this->id, $this->template, $this->status, $sort, $this->fields, $this->translations);
+        }
         $fields = clone $this->fields;
         $fields->{$name} = $value;
 
-        return new self($this->format, $this->id, $this->template, $this->status, $fields, $this->translations);
+        return new self($this->format, $this->id, $this->template, $this->status, $this->sort, $fields, $this->translations);
     }
 
     /** @return array<string, mixed> each language's Translations, as stored, by language */
@@ -131,7 +150,7 @@ final readonly class Page
             $translations->{$lang} = $byPath;
         }
 
-        return new self($this->format, $this->id, $this->template, $this->status, $this->fields, get_object_vars($translations) === [] ? null : $translations);
+        return new self($this->format, $this->id, $this->template, $this->status, $this->sort, $this->fields, get_object_vars($translations) === [] ? null : $translations);
     }
 
     public function toJson(): string
@@ -141,12 +160,19 @@ final readonly class Page
             'id' => $this->id,
             'template' => $this->template,
             'status' => $this->status,
-            'fields' => $this->fields,
-        ];
+        ]
+            + ($this->sort === null ? [] : ['sort' => $this->sort])
+            + ['fields' => $this->fields];
         if ($this->translations !== null) {
             $page['translations'] = $this->translations;
         }
 
         return Json::encode($page);
+    }
+
+    /** @phpstan-assert-if-true int<1, max> $value */
+    private static function isSort(mixed $value): bool
+    {
+        return is_int($value) && $value >= 1;
     }
 }

@@ -63,7 +63,7 @@ final class StarterSiteTest extends TestCase
         $id = 'cs_01MAC74TRFA1TREM0VED000000';
         @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(
-            ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => [
+            ['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => [
                 ['page' => self::LAIBE, 'field' => 'alt', 'lang' => 'de', 'before' => $alt, 'after' => null],
             ]],
             JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,

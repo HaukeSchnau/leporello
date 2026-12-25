@@ -397,7 +397,7 @@ final class WakeUpTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => $changes,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));

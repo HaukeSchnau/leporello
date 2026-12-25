@@ -190,7 +190,7 @@ final class CacheTest extends TestCase
             $this->plant($file, match (true) {
                 str_ends_with($file, '.php') => "<?php echo 'SECRET-' . 'EXECUTED';\n// SECRET-SOURCE\n",
                 // A log entry the renderer reads, since the log's head moved.
-                str_contains($file, '/log/') => json_encode(['seq' => 1, 'id' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', 'format' => 1, 'author' => 'user:anna', 'appliedAt' => '2026-12-20T12:00:00Z', 'note' => 'SECRET-SOURCE', 'changes' => []], JSON_THROW_ON_ERROR),
+                str_contains($file, '/log/') => json_encode(['seq' => 1, 'id' => 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', 'format' => 2, 'author' => 'user:anna', 'appliedAt' => '2026-12-20T12:00:00Z', 'note' => 'SECRET-SOURCE', 'changes' => []], JSON_THROW_ON_ERROR),
                 default => "SECRET-SOURCE\n",
             });
         }
@@ -246,7 +246,7 @@ final class CacheTest extends TestCase
         $this->plant("content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'approved',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'publishAt' => '2027-12-24T08:00:00Z',
             'changes' => [self::title(self::HOME, self::HOME_TITLE, 'Frohe Weihnachten')],
@@ -428,7 +428,7 @@ final class CacheTest extends TestCase
         $this->plant("content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'approved',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'publishAt' => '2027-12-24T08:00:00Z',
             'changes' => [
@@ -518,7 +518,7 @@ final class CacheTest extends TestCase
         $this->plant("content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => $changes,
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));

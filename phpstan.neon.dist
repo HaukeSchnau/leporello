@@ -2,6 +2,7 @@ parameters:
     level: max
     paths:
         - bin/leporello
+        - migrations
         - src
         - tests
         - webspace

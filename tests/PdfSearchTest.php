@@ -139,7 +139,7 @@ final class PdfSearchTest extends TestCase
         $id = sprintf('cs_01JFQ8M3XK7T9V2B5N4R6W%04d', ++self::$changeSets);
         @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(
-            ['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes],
+            ['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => $changes],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         ) . "\n");
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);

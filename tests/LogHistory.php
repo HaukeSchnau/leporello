@@ -30,7 +30,7 @@ trait LogHistory
             file_put_contents(sprintf('%s/%08d.json', $folder, $seq), json_encode([
                 'seq' => $seq,
                 'id' => sprintf('cs_01JFP0%020d', $seq),
-                'format' => 1,
+                'format' => $this->siteFormat(),
                 'author' => 'user:anna',
                 'appliedAt' => '2026-01-01T00:00:00Z',
                 'changes' => [['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => $titles[($seq + 1) % 2], 'after' => $titles[$seq % 2]]],
@@ -110,7 +110,7 @@ trait LogHistory
     {
         @mkdir("$this->site/content/.changes/pending");
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(
-            ['id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'changes' => $changes],
+            ['id' => $id, 'status' => 'approved', 'format' => $this->siteFormat(), 'author' => 'user:anna', 'changes' => $changes],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR,
         ));
         [$exitCode, $stdout] = $this->leporello(['publish', $id]);

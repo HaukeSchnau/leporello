@@ -475,7 +475,7 @@ final readonly class Publish
         }
         // A revert puts back the bytes it undoes, a stale Translation's `source` included.
         if ($changeSet->reverts() === null) {
-            $changeSet = $changeSet->withChanges($this->media->stamped($this->stamped($changeSet->changes)));
+            $changeSet = $changeSet->withChanges($this->withoutOldPlaces($this->media->stamped($this->stamped($changeSet->changes))));
         }
         $this->uses->refresh();
         // A hand edit leaves no log entry for refresh() to follow, so what a file's deletion depends on is read from every Page.
@@ -667,6 +667,29 @@ final readonly class Publish
 
             return $after === $change->after ? $change : $change->withAfter($after);
         }, $changes);
+    }
+
+    /**
+     * The changes, and for each Page they move to another folder one that ends its `sort`, which said its
+     * place among the Pages it leaves: it goes to the end of the new folder, and a revert gives it back.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<FieldChange>
+     */
+    private function withoutOldPlaces(array $changes): array
+    {
+        $placed = array_column(array_filter($changes, static fn (FieldChange $change): bool => $change->field === Page::SORT), 'page');
+        foreach ($changes as $change) {
+            if ($change->field !== '$path' || !is_string($change->before) || !is_string($change->after) || dirname($change->before) === dirname($change->after)) {
+                continue;
+            }
+            $sort = $this->pages->pathOf($change->page) === null || in_array($change->page, $placed, true) ? null : $this->pages->get($change->page)->sort;
+            if ($sort !== null) {
+                $changes[] = new FieldChange($change->page, Page::SORT, null, $sort, null);
+            }
+        }
+
+        return $changes;
     }
 
     /** A Page a `$page` change creates, with each of its Translations' `source` taken from its own Fields. */
@@ -871,6 +894,9 @@ final readonly class Publish
      */
     private static function pathProblems(string $field, Template $template): array
     {
+        if ($field === Page::SORT) {
+            return [];
+        }
         try {
             $path = FieldPath::parse($field);
         } catch (ContentError $e) {
@@ -902,7 +928,8 @@ final readonly class Publish
             [$after, $cannot] = self::applied($before, $fieldChanges, $translationChanges);
             array_push($problems, ...$cannot);
             $template = $this->schema->template($before->template) ?? throw new \LogicException('problems() checks the Template.');
-            foreach (array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)) as $field) {
+            // applied() already refused a `sort` that is no place, and the Schema knows nothing of it.
+            foreach (array_diff(array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)), [Page::SORT]) as $field) {
                 $had = $template->problems($field, $before->field($field), $this->schema);
                 foreach ($template->problems($field, $after->field($field), $schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
@@ -1003,6 +1030,7 @@ final readonly class Publish
      */
     public function previewAll(array $pages, array $changes): array
     {
+        $changes = $this->withoutOldPlaces($changes);
         $byPage = $this->byPage($changes);
 
         return array_map(

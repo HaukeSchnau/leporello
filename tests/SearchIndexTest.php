@@ -178,7 +178,7 @@ final class SearchIndexTest extends TestCase
 
     private function writePending(string $id, string $page, string $field, mixed $before, mixed $after): void
     {
-        $changeSet = ['id' => $id, 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'changes' => [
+        $changeSet = ['id' => $id, 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', 'changes' => [
             ['page' => $page, 'field' => $field, 'before' => $before, 'after' => $after],
         ]];
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode($changeSet, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");

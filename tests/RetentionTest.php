@@ -87,7 +87,7 @@ final class RetentionTest extends TestCase
         // An editor's draft in the panel brings the first version back. Only pruned entries name it.
         $restore = 'cs_01JFQ8000000000000000000A3';
         file_put_contents("$this->site/content/.changes/pending/$restore.json", json_encode(
-            ['id' => $restore, 'status' => 'editing', 'format' => 1, 'author' => 'user:us_01JFQ9ANNA000000000000000', 'createdAt' => '2026-12-20T10:00:00Z', 'rev' => 1, 'baseSeq' => 2000,
+            ['id' => $restore, 'status' => 'editing', 'format' => 2, 'author' => 'user:us_01JFQ9ANNA000000000000000', 'createdAt' => '2026-12-20T10:00:00Z', 'rev' => 1, 'baseSeq' => 2000,
                 'changes' => [['page' => $id, 'field' => '$file', 'before' => $now, 'after' => $record]]],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
         ));
@@ -211,7 +211,7 @@ final class RetentionTest extends TestCase
         $id = 'cs_01JFQ8000000000000000000P2';
         $change = ['page' => self::NEW, 'field' => 'untertitel', 'before' => null, 'after' => 'Mit unserer Bäckerin'];
         $write = fn (string $now) => file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
-            'id' => $id, 'status' => 'conflicted', 'format' => 1, 'author' => 'user:anna',
+            'id' => $id, 'status' => 'conflicted', 'format' => 2, 'author' => 'user:anna',
             'conflicts' => [['page' => self::NEW, 'field' => 'untertitel', 'now' => $now]], 'changes' => [$change],
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
 
@@ -243,7 +243,7 @@ final class RetentionTest extends TestCase
         $this->publishHistoryNamingAnna();
         $pending = "$this->site/content/.changes/pending/cs_01JFQ8000000000000000000P1.json";
         file_put_contents($pending, json_encode([
-            'id' => 'cs_01JFQ8000000000000000000P1', 'status' => 'approved', 'format' => 1, 'author' => 'user:anna', 'publishAt' => '2030-01-01T00:00:00Z',
+            'id' => 'cs_01JFQ8000000000000000000P1', 'status' => 'approved', 'format' => 2, 'author' => 'user:anna', 'publishAt' => '2030-01-01T00:00:00Z',
             'changes' => [['page' => self::NEW, 'field' => 'untertitel', 'before' => 'Mit unserer Bäckerin', 'after' => 'Mit Anna Müller']],
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
         $log = $this->logEntries();
@@ -257,7 +257,7 @@ final class RetentionTest extends TestCase
 
     public function testRedactDeletesARejectedChangeSetThatHoldsAnOldValueAndTheNoteOnAnEntryThatDid(): void
     {
-        $set = static fn (string $id, array $more): string => json_encode(['id' => $id, 'format' => 1, 'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000'] + $more, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        $set = static fn (string $id, array $more): string => json_encode(['id' => $id, 'format' => 2, 'author' => 'mcp:tk_01JFQ9N0B0DY00000000000000'] + $more, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         $change = static fn (string $before, string $after): array => ['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => $before, 'after' => $after];
         $this->publishChanges('cs_01JFQ8000000000000000000N0', [$change('Kontakt', 'Anfahrt')]);
         $pending = "$this->site/content/.changes/pending";
@@ -279,6 +279,7 @@ final class RetentionTest extends TestCase
 
     public function testRedactFollowsAFieldBackThroughAFormatStepThatRenamedIt(): void
     {
+        $this->releaseWithoutSteps();
         $hero = 'inhalt/' . self::HERO;
         $publish = fn (string $id, string $field, string $before, string $after) => $this->publishChanges($id, [['page' => self::BACKSTUBE, 'field' => $field, 'before' => $before, 'after' => $after]]);
         $publish('cs_01JFQ8000000000000000000G1', "$hero/titel", 'Brot vom Hafen', 'Brot von Anna Müller');
@@ -309,6 +310,7 @@ final class RetentionTest extends TestCase
 
     public function testRedactNamesTheFormatStepItCouldNotSeeThrough(): void
     {
+        $this->releaseWithoutSteps();
         $this->publishChanges('cs_01JFQ8000000000000000000H1', [['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Anna Müller']]);
         self::assertSame(0, $this->leporello(['migrate'], ['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/title'])[0]);
 

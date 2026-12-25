@@ -8,6 +8,7 @@ use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Forms\Submissions;
 use Leporello\Http\ApacheZone;
@@ -30,6 +31,7 @@ use Leporello\TestHooks;
  *     Translation, change its URL, and any Page may link to it
  *   - adding or removing a Translation can make a Page exist in a language or stop, which changes
  *     the URL links to it take there
+ *   - a Page's place among its siblings orders the menu and lists, those its child Pages are in too
  *   - a Page at the top of the URL tree is in the menu on every Page
  *   - a media file's URL changes with its version, and any Page may show it or its Fields
  * - `cache/.lists` maps each cached path to the Templates whose Pages it lists (see Listing). refresh()
@@ -122,6 +124,11 @@ final readonly class HtmlCache
             $clearAll = false;
             foreach ($this->log->since($rendered) as [, , $changes]) {
                 foreach ($changes as $change) {
+                    if ($change->field === Page::SORT) {
+                        // An order touches every Page of its folder, too many to render now: their next visits do.
+                        $clearAll = true;
+                        continue;
+                    }
                     $touched[$change->page] = true;
                     $clearAll = $clearAll
                         || in_array($change->field, ['$path', '$page', UrlTree::SLUG], true)

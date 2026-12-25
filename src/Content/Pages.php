@@ -40,8 +40,9 @@ final class Pages
 
     /**
      * The value a change addresses now, and whether it is there at all: a Field, a Translation (`null`
-     * when there is none), the whole Page as its `page.json` decodes (`$page`), or its path (`$path`).
-     * The last two are `null` when no Page has the ID. A Field inside a Section that is gone is not there.
+     * when there is none), the whole Page as its `page.json` decodes (`$page`), its path (`$path`) or its
+     * place among its siblings (`$sort`). `$page` and `$path` are `null` when no Page has the ID. A Field
+     * inside a Section that is gone is not there.
      *
      * @return array{bool, mixed}
      */
@@ -80,6 +81,17 @@ final class Pages
         return $this->paths ??= $this->scan();
     }
 
+    /** @return array<int|string, Page> every Page by path, in order */
+    public function all(): array
+    {
+        $pages = [];
+        foreach ($this->paths() as $id => $path) {
+            $pages[$path] = $this->get($id);
+        }
+
+        return self::inOrder($pages);
+    }
+
     /** Whether anything at all sits at $path, a Page or not. */
     public function occupied(string $path): bool
     {
@@ -111,6 +123,31 @@ final class Pages
     {
         $this->files->removeFolder("$this->root/$path");
         $this->paths = null;
+    }
+
+    /**
+     * The order Pages come in everywhere: the menu, `$pages->of()`, the sitemap, `get_site` and the panel. The
+     * home Page is first, and a Page's child Pages follow it. Among the Pages of one folder, those with a
+     * `sort` come first, by it, then the others by folder name. A folder without a Page of its own has no `sort`.
+     *
+     * @param array<int|string, Page> $pages by path in `content/`
+     * @return array<int|string, Page>
+     */
+    public static function inOrder(array $pages): array
+    {
+        $keys = [];
+        foreach (array_keys($pages) as $path) {
+            $key = $at = '';
+            foreach (explode('/', (string) $path) as $segment) {
+                $at = ltrim("$at/$segment", '/');
+                // Lower than any character of a name, so `termine/x` comes before `termine-archiv`.
+                $key .= sprintf('%019d', $pages[$at]->sort ?? PHP_INT_MAX) . "$segment\0";
+            }
+            $keys[$path] = $path === 'home' ? '' : $key;
+        }
+        uksort($pages, static fn (int|string $a, int|string $b): int => strcmp($keys[$a], $keys[$b]));
+
+        return $pages;
     }
 
     /** @return list<string> the path of every page.json under $folder, in URL-tree order */

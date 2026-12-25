@@ -22,6 +22,8 @@ final class PreflightTest extends TestCase
     protected function setUp(): void
     {
         $this->setUpWebspace();
+        $this->releaseWithoutSteps();
+        $this->restartServer([]);
         mkdir("$this->site/storage", 0777, true);
         file_put_contents("$this->site/storage/deploy.json", json_encode(['secret' => self::SECRET], JSON_THROW_ON_ERROR));
     }

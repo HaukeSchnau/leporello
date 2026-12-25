@@ -38,7 +38,7 @@ final class RenderTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => [['page' => self::PAGE, 'field' => 'title', 'lang' => 'de', 'before' => self::TITLE, 'after' => 'Frisch aus dem Ofen']],
         ], JSON_THROW_ON_ERROR));

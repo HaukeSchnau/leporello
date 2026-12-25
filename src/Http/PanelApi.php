@@ -9,6 +9,7 @@ use Leporello\Changes\ChangeLog;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
+use Leporello\Changes\PageOrder;
 use Leporello\Changes\PreviewLink;
 use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
@@ -113,7 +114,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Diese Adresse ist ungültig.']);
         }
         $parts = explode('/', $route);
-        $page = $parts[0] === 'pages' ? $parts[1] ?? null : null;
+        $page = $parts[0] === 'pages' && $route !== 'pages/order' ? $parts[1] ?? null : null;
         if ($page !== null && !Ids::isPage($page)) {
             return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
         }
@@ -232,6 +233,7 @@ final readonly class PanelApi
             ),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
+            ['POST', 'pages/order'] => $write(fn (Account $account): array => $this->orderPages($request, $account)),
             ['GET', 'media'] => $read(fn (Account $account): array => $this->media($account)),
             // PUT, because PHP checks a POST body against `post_max_size`, 8 MB by default, before a
             // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
@@ -693,8 +695,36 @@ final readonly class PanelApi
     }
 
     /**
-     * The live Pages in path order, and after them the Pages the editor creates, which are not live
-     * yet. Each carries the editor's draft of it if there is one. The editor's drafts that were
+     * Gives the Pages of one folder the order of `{under, pages}`, live at once: `under` is the folder,
+     * null for the top, and `pages` every Page in it but the home Page. "Rückgängig" reverts the answer's
+     * `id` through any Page.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function orderPages(Request $request, Account $account): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $under = $input->under ?? null;
+        $sent = is_array($input->pages ?? null) ? array_values($input->pages) : null;
+        $pages = array_values(array_filter($sent ?? [], static fn (mixed $id): bool => is_string($id) && Ids::isPage($id)));
+        if (!($under === null || (is_string($under) && Pages::isPath($under))) || $pages !== $sent) {
+            return self::json(400, ['error' => 'Die Reihenfolge braucht under, einen Ordner oder null, und pages, die IDs seiner Seiten.']);
+        }
+        $answer = (new PageOrder($this->site->content, Publish::of($this->site, $this->site->schema())))(self::author($account), $under, $pages);
+
+        return match ($answer['result']) {
+            'unchanged' => self::json(200, $answer),
+            'otherPages' => self::json(409, ['error' => 'Inzwischen gibt es hier andere Seiten. Schau dir die Liste an und versuch es noch einmal.', 'code' => 'otherPages', 'pages' => $answer['pages']]),
+            default => self::published($answer),
+        };
+    }
+
+    /**
+     * The live Pages, and among them the Pages the editor creates, which are not live yet, in order:
+     * Pages::inOrder(). Each carries the editor's draft of it if there is one. The editor's drafts that were
      * discarded lately come along, so the panel tells them.
      *
      * @return array{int, string, array<string, string>}
@@ -716,13 +746,19 @@ final readonly class PanelApi
         $tree = UrlTree::of($this->site);
         // Where visitors find the Page, by language; empty while they can't.
         $urls = static fn (string $path, Page $page): array => ['urls' => (object) ($page->status === 'draft' ? [] : $tree->urls($path))];
-        $list = [];
-        foreach ($pages->paths() as $id => $path) {
-            $page = $pages->get($id);
-            $list[] = $summary($id, $path, $page) + $urls($path, $page) + $translations($page, $drafts[$id] ?? null) + $this->draft($sets, $drafts[$id] ?? null);
-        }
+        $live = $all = $pages->all();
+        $created = [];
         foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
-            $list[] = $summary($id, $path, $page) + ['urls' => new \stdClass()] + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
+            $all[$path] ??= $page;
+            $created[$path][] = $summary($id, $path, $page) + ['urls' => new \stdClass()] + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
+        }
+        $list = [];
+        foreach (Pages::inOrder($all) as $path => $page) {
+            if (isset($live[$path])) {
+                $path = (string) $path;
+                $list[] = $summary($page->id, $path, $page) + $urls($path, $page) + $translations($page, $drafts[$page->id] ?? null) + $this->draft($sets, $drafts[$page->id] ?? null);
+            }
+            array_push($list, ...$created[$path] ?? []);
         }
         $discarded = array_map(fn (ChangeSet $set): array => [
             'id' => $set->id,
@@ -1370,6 +1406,13 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $reverts = $this->reverts($sets);
         $answer = $reverts->revert(self::author($account), $page, $id, $resolutions);
+
+        if ($answer['result'] === 'conflicted' && $reverts->pending(self::author($account), $id)?->ordersPages() === true) {
+            // An order is one thing: there are no Fields to choose from, so the newer order stays.
+            $reverts->cancel(self::author($account), $id);
+
+            return self::json(409, ['error' => 'Die Reihenfolge hat sich seitdem noch einmal geändert. Es bleibt alles, wie es jetzt ist.', 'code' => 'orderMoved']);
+        }
 
         return match ($answer['result']) {
             'conflicted' => self::json(409, [

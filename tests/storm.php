@@ -63,7 +63,7 @@ function changeSetId(): string
 function writePending(string $site, string $id, array $changes): void
 {
     $temp = "$site/content/.changes/pending/.$id.tmp";
-    file_put_contents($temp, json_encode(['id' => $id, 'status' => 'editing', 'format' => 1, 'author' => 'user:storm', 'changes' => $changes], JSON_PRETTY_PRINT) . "\n");
+    file_put_contents($temp, json_encode(['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:storm', 'changes' => $changes], JSON_PRETTY_PRINT) . "\n");
     rename($temp, "$site/content/.changes/pending/$id.json");
 }
 

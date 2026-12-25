@@ -29,7 +29,7 @@ for (const width of [1440, 390]) {
         JSON.stringify({
           id: OVERDUE,
           status: "approved",
-          format: 1,
+          format: 2,
           author: "user:ben",
           publishAt: "2026-01-05T07:00:00Z",
           changes: [{ page: KURS, field: "title", before: "Brotbackkurs", after: "x".repeat(71) }],

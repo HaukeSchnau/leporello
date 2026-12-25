@@ -50,6 +50,8 @@ final class DeployTest extends TestCase
     protected function setUp(): void
     {
         $this->setUpFixtureSite();
+        // The package these tests install ships no content format step until shipMigrations() adds some.
+        $this->toFormat1();
         $this->repo = "$this->site.repo";
         rename($this->site, $this->repo);
         mkdir($this->site);
@@ -1098,7 +1100,7 @@ final class DeployTest extends TestCase
             'author' => 'user:anna',
             'changes' => [['page' => 'pg_01JFQ9H0ME0000000000000000', 'field' => 'title', 'lang' => 'de', 'before' => 'Backstube Möwe – Brot & Kuchen', 'after' => 'Live geändert']],
         ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
-        [$exitCode, $stdout] = $this->leporello(['publish', $id]);
+        [$exitCode, $stdout] = $this->leporello(['publish', $id], ['LEPORELLO_TEST_MIGRATIONS' => __DIR__ . '/fixtures/migrations/none']);
         self::assertSame(0, $exitCode, $stdout);
     }
 

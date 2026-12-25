@@ -14,11 +14,20 @@ use PHPUnit\Framework\TestCase;
  */
 final class MigrateHttpTest extends TestCase
 {
-    use Webspace;
+    use Webspace {
+        setUp as private setUpWebspace;
+    }
 
     private const string BACKSTUBE = 'pg_01JFQ9ABSCHN1TTE0000000000';
     private const string HERO = 'inhalt/se_01JFQA0HER0000000000000000';
     private const string LATER = 'cs_01JFZ000000000000000000002';
+
+    protected function setUp(): void
+    {
+        $this->setUpWebspace();
+        $this->releaseWithoutSteps();
+        $this->restartServer([]);
+    }
 
     /** @return array<string, array{'flock'|'mkdir'}> */
     public static function lockModes(): array

@@ -271,7 +271,7 @@ final class LanguageRoutingTest extends TestCase
         file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => array_map(static fn (array $change) => ['page' => $change[0], 'field' => $change[1]]
                 + ($change[2] === null ? [] : ['lang' => $change[2]])

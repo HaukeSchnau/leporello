@@ -52,7 +52,7 @@ final class LockTest extends TestCase
 
             PHP);
         file_put_contents($this->site . '/content/home/page.json', json_encode(
-            ['format' => 1, 'id' => self::PAGE, 'template' => 'seite', 'status' => 'listed', 'fields' => $fields],
+            ['format' => 2, 'id' => self::PAGE, 'template' => 'seite', 'status' => 'listed', 'fields' => $fields],
             JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE,
         ) . "\n");
     }
@@ -333,7 +333,7 @@ final class LockTest extends TestCase
         file_put_contents($this->site . "/content/.changes/pending/$id.json", json_encode([
             'id' => $id,
             'status' => 'editing',
-            'format' => 1,
+            'format' => 2,
             'author' => 'user:anna',
             'changes' => [['page' => self::PAGE, 'field' => $field, 'before' => $before, 'after' => $after]],
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
