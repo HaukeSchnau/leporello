@@ -166,6 +166,21 @@ final class StarterWebspaceTest extends TestCase
         }
     }
 
+    public function testTheHeadSaysWhatThePageHasForSearchEnginesAndSharedLinks(): void
+    {
+        $home = $this->get('/')['body'];
+        self::assertStringContainsString("<meta name=\"description\" content=\"Sauerteig, Steinofen und Zeit.\nJeden Morgen ab sieben Uhr.\">", $home, 'The hero\'s text stands in for a Kurztext.');
+        self::assertStringContainsString('<link rel="canonical" href="https://backstube-moewe.test/">', $home);
+        self::assertMatchesRegularExpression('~<meta property="og:image" content="https://backstube-moewe\.test/media/md_[0-9A-Z]{26}/[0-9a-f]{16}\.jpg">~', $home);
+
+        $termin = $this->get('/termine/brotbackkurs/')['body'];
+        self::assertStringContainsString('<meta property="og:title" content="Brotbackkurs für Einsteiger">', $termin);
+        self::assertStringContainsString('<meta property="og:url" content="https://backstube-moewe.test/termine/brotbackkurs/">', $termin);
+        self::assertStringContainsString('<meta name="description" content="In drei Stunden backst du dein eigenes Sauerteigbrot. Noch vier Plätze frei.">', $termin);
+
+        self::assertStringNotContainsString('description', explode('</head>', $this->get('/termine/')['body'])[0], 'A Page without such a text has no empty description.');
+    }
+
     /** @return string the Cookie header of a fresh session of the first admin */
     private function logIn(): string
     {

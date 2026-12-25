@@ -46,6 +46,8 @@ final class Site
     /** @var list<Form> */
     private array $forms = [];
 
+    private ?Template $siteFields = null;
+
     private ?Library $library = null;
 
     private function __construct() {}
@@ -100,6 +102,23 @@ final class Site
         return $this;
     }
 
+    /**
+     * The Site Fields: what belongs to the Site and to no Page, such as its phone number. They are a Template
+     * of their own, whose one Page (Page::SITE) has no address. Templates read them as `$site`.
+     */
+    public function site(Field ...$fields): self
+    {
+        $this->siteFields = Template::make(Template::SITE, 'Auf allen Seiten')->fields(...$fields);
+
+        return $this;
+    }
+
+    /** The Template of the Site Fields, or null for a Site that declares none. */
+    public function siteFields(): ?Template
+    {
+        return $this->siteFields;
+    }
+
     /** The forms a Section type or an Embed places on a Page. */
     public function forms(Form ...$forms): self
     {
@@ -140,9 +159,10 @@ final class Site
         return $this->library;
     }
 
+    /** The Template a Page names, that of the Site Fields included. */
     public function template(string $name): ?Template
     {
-        return self::named($this->templates, $name);
+        return self::named($this->templates, $name) ?? ($name === Template::SITE ? $this->siteFields : null);
     }
 
     public function sectionType(string $name): SectionType
@@ -208,6 +228,12 @@ final class Site
         return array_slice($this->languages, 1);
     }
 
+    /** @return list<string> the first URL segments this Schema keeps from Pages: each translation language and the Site Fields' folder */
+    public function reservedSlugs(): array
+    {
+        return [...$this->translationLanguages(), ...($this->siteFields === null ? [] : [Template::SITE])];
+    }
+
     /**
      * Everything that breaks the Schema's own rules, in dump order: names that are invalid or used
      * twice, references to Tones, Section types and Embeds the Schema does not declare, and Fields
@@ -233,6 +259,17 @@ final class Site
                     default => $entry->schemaProblems($path, $this),
                 });
                 $seen[$entry->name] = true;
+            }
+        }
+        if ($this->siteFields !== null) {
+            if (self::named($this->templates, Template::SITE) !== null) {
+                $problems[] = ['path' => 'templates/' . Template::SITE, 'message' => 'has the name of the Site Fields, which site() declares; give the Template another name'];
+            }
+            array_push($problems, ...$this->siteFields->schemaProblems(Template::SITE, $this));
+            foreach ($this->siteFields->allFields() as $field) {
+                if ($field instanceof Sections) {
+                    $problems[] = ['path' => Template::SITE . "/$field->name", 'message' => 'is a sections Field, which only a Page can hold'];
+                }
             }
         }
 
@@ -274,7 +311,7 @@ final class Site
             'fieldTypes' => self::byName($this->fieldTypes),
             'templates' => self::byName($this->templates),
             'forms' => self::byName($this->forms),
-        ];
+        ] + ($this->siteFields === null ? [] : ['site' => $this->siteFields->toDump()]);
     }
 
     /** @param list<Tone|SectionType|Embed|FieldType|Template|Form> $entries */

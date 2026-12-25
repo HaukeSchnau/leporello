@@ -28,7 +28,6 @@ use Leporello\Design\Design;
 use Leporello\Mail\MailError;
 use Leporello\Mail\Mailer;
 use Leporello\Mcp\Markdown;
-use Leporello\Media\ImagePipeline;
 use Leporello\Media\Import;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
@@ -225,6 +224,7 @@ final class Cli
             'schema' => 'build/schema.json',
             'classes' => 'build/classes.php',
             'phpstan' => 'build/phpstan.neon',
+            'assets' => 'build/assets.php',
             'tokens' => 'build/tokens.css',
             'css' => "build/$design->bundle",
             'stylesheet' => 'build/stylesheet.html',
@@ -251,7 +251,7 @@ final class Cli
     }
 
     /**
-     * What `build` writes from a Schema without problems: the files built from the dump, the search
+     * What `build` writes from a Schema without problems: the files the templates need, the search
      * client, and the design.
      *
      * @return array{array<string, string>, Design}
@@ -260,14 +260,16 @@ final class Cli
     {
         $dump = Json::encode($schema->toDump());
         $decoded = (array) json_decode($dump, true);
+        $design = Design::of($site->code, $schema, $decoded);
 
         return [
             [
                 'schema.json' => $dump,
                 'classes.php' => TemplateClasses::php($decoded),
                 'phpstan.neon' => TemplateAnalysis::CONFIG,
+                'assets.php' => $design->names,
             ] + SearchClient::files(),
-            Design::of($site->code, $schema, $decoded),
+            $design,
         ];
     }
 
@@ -679,32 +681,39 @@ final class Cli
     /** @return array{int, array<string, mixed>} */
     private static function importMedia(SiteFiles $site, string $file): array
     {
-        $bytes = self::upload($file);
-        [$id, $version, $answer] = Import::file($site, $bytes, basename($file), self::AUTHOR);
+        $path = self::upload($site, $file);
+        try {
+            [$id, $version, $answer] = Import::file($site, $path, basename($file), self::AUTHOR);
+        } finally {
+            @unlink($path);
+        }
 
-        return self::withText($site, $id, $version, $bytes, self::published($answer, $id));
+        return self::withText($site, $id, $version, self::published($answer, $id));
     }
 
     /** @return array{int, array<string, mixed>} */
     private static function replaceMedia(SiteFiles $site, string $id, string $file): array
     {
-        $bytes = self::upload($file);
-        $upload = Upload::check($bytes, basename($file));
         $library = Library::of($site);
         $current = $library->get($id)?->file() ?? throw new ContentError("No media file has the ID $id.");
-        // Refused before anything is decoded or stored, as Publish would refuse the change.
-        $problem = MediaFile::replacementProblem($current, $upload);
-        if ($problem !== null) {
-            throw new ContentError(basename($file) . " $problem.");
+        $path = self::upload($site, $file);
+        try {
+            $upload = Upload::check($path, basename($file));
+            // Refused before anything is decoded or stored, as Publish would refuse the change.
+            $problem = MediaFile::replacementProblem($current, $upload);
+            if ($problem !== null) {
+                throw new ContentError(basename($file) . " $problem.");
+            }
+            $version = $library->add($id, $path, $upload, basename($file));
+        } finally {
+            @unlink($path);
         }
-        [$version, $files] = ImagePipeline::files($bytes, $upload, basename($file));
         if ($current['name'] === $version['name']) {
             throw new ContentError(basename($file) . " is already the current version of $id.");
         }
-        $library->store($id, $files);
         $change = new FieldChange($id, '$file', null, (object) $current, (object) $version);
 
-        return self::withText($site, $id, $version, $bytes, self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id));
+        return self::withText($site, $id, $version, self::published(Publish::of($site, $site->schema())->now([$change], self::AUTHOR), $id));
     }
 
     /**
@@ -716,13 +725,13 @@ final class Cli
      * @param array{int, array<string, mixed>} $published
      * @return array{int, array<string, mixed>}
      */
-    private static function withText(SiteFiles $site, string $id, array $version, string $bytes, array $published): array
+    private static function withText(SiteFiles $site, string $id, array $version, array $published): array
     {
         [$exitCode, $answer] = $published;
         if ($exitCode !== 0 || $version['type'] !== 'application/pdf') {
             return $published;
         }
-        $text = PdfText::store(Library::of($site), $id, $version, $bytes, static function () use ($answer): never {
+        $text = PdfText::store(Library::of($site), $id, $version, static function () use ($answer): never {
             fwrite(STDOUT, Json::encode($answer + ['text' => false]));
             exit(0);
         });
@@ -760,11 +769,12 @@ final class Cli
         return [$answer['result'] === 'live' ? 0 : 1, $answer + ['media' => $id]];
     }
 
-    private static function upload(string $file): string
+    /** A copy of the file to import, which the library may change and move. Whoever asks for it deletes it. */
+    private static function upload(SiteFiles $site, string $file): string
     {
-        $bytes = is_file($file) ? file_get_contents($file) : false;
+        $from = is_file($file) ? fopen($file, 'r') : false;
 
-        return $bytes === false ? throw new ContentError(basename($file) . ' cannot be read.') : $bytes;
+        return $from === false ? throw new ContentError(basename($file) . ' cannot be read.') : (string) Library::of($site)->receive($from);
     }
 
     private static function mediaId(string $id): string

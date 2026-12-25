@@ -7,6 +7,7 @@ namespace Leporello\Search;
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
 use Leporello\Media\Library;
+use Leporello\Media\Upload;
 use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
@@ -28,8 +29,8 @@ use Leporello\TestHooks;
  * once (dropPrevious()).
  *
  * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept
- * out of the menus and out of search. A PDF is searched in a language while a listed Page in that
- * language links it (PageText), after the Pages, by its URL in the library.
+ * out of the menus and out of search. A PDF, a sound file or a film is searched in a language while a
+ * listed Page in that language holds or links it (PageText), after the Pages, by its URL in the library.
  */
 final readonly class SearchIndex
 {
@@ -119,10 +120,10 @@ final readonly class SearchIndex
             ksort($ids, SORT_STRING);
             foreach (array_keys($ids) as $id) {
                 $file = $library->get((string) $id);
-                if ($file === null || $file->file()['type'] !== 'application/pdf') {
+                if ($file === null || Upload::kind($file->file()['type']) === 'image') {
                     continue;
                 }
-                $fields = PageText::pdf($file, $lang === $languages[0] ? null : $lang, $library->text($file->id));
+                $fields = PageText::file($file, $lang === $languages[0] ? null : $lang, $library->text($file->id));
                 $pages[$lang][] = ['url' => "/media/$file->id/{$file->file()['name']}", 'title' => $fields['title'] ?? '', 'text' => implode("\n", array_diff_key($fields, ['title' => true]))];
             }
         }

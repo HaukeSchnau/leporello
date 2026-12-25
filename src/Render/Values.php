@@ -9,6 +9,7 @@ use Leporello\Content\Page;
 use Leporello\ContentError;
 use Leporello\Schema\Link as LinkField;
 use Leporello\Schema\Site;
+use Leporello\Schema\Template;
 
 /**
  * One render of one Page in one language: turns stored Field values into what a template prints,
@@ -36,6 +37,9 @@ final readonly class Values
         /** For the panel's preview: tags what shows a Field, and each Section's `<section>` names its path in `data-section`. */
         private ?FieldTags $tags = null,
         private Forms $forms = new Forms(),
+        /** The Page of the Site Fields, and in the panel's preview the tags for its values. */
+        private ?Page $site = null,
+        private ?FieldTags $siteTags = null,
     ) {}
 
     /** The ID of the Page being rendered. */
@@ -67,6 +71,18 @@ final readonly class Values
         );
     }
 
+    /** @return array{site?: SiteView} `$site` for a template, when the Schema declares Site Fields */
+    public function site(): array
+    {
+        $entry = $this->dump[Template::SITE] ?? null;
+        if ($this->site === null || !is_array($entry)) {
+            return [];
+        }
+        $values = new self($this->links, $this->dump, $this->schema, $this->code, $this->site, $this->translation, $this->dates, $this->pages, $this->headings, $this->siteTags, $this->forms, $this->site, $this->siteTags);
+
+        return ['site' => new (TemplateClasses::site())($values, '', (object) $this->site->fields(), self::fields($entry))];
+    }
+
     /**
      * A Field's value in the language being rendered: its Translation's value at $path, or the
      * stored value when it has none.
@@ -91,6 +107,7 @@ final readonly class Values
             $type === 'image' && ($value === null || is_string($value)) => is_string($value)
                 ? new Image($id, $path, $value, new Url($id, $path, $this->links->media($value), $this->pages->origin), $this->links->picture($value), $this->links->file($value), $this->tags)
                 : new Image($id, $path, null, new Url($id, $path, null), null, null),
+            $type === 'file' && ($value === null || is_string($value)) => $value === null ? null : $this->links->file($value),
             $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $value,
             $type === 'toggle' && ($value === null || is_bool($value)) => $value === true,
             $type === 'select' && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
@@ -150,7 +167,7 @@ final readonly class Values
             if (!is_file($file)) {
                 throw new ContentError("The Section type $type has no site/sections/$type.php.");
             }
-            $html = Renderer::include($file, ['section' => $section, 'page' => $this->view(), 'dates' => $this->dates, 'pages' => $this->pages]);
+            $html = Renderer::include($file, ['section' => $section, 'page' => $this->view(), 'dates' => $this->dates, 'pages' => $this->pages] + $this->site());
         } catch (\Throwable $e) {
             throw new SectionError($path, $e);
         }
@@ -182,7 +199,7 @@ final readonly class Values
 
         $html = Renderer::include($file, [
             'embed' => new (TemplateClasses::embed((string) $type))($this, "$field/$id", $fields instanceof \stdClass ? $fields : new \stdClass(), self::fields($embed), (string) $type, $id),
-        ]);
+        ] + $this->site());
 
         return $this->tags?->embed($id, $html) ?? $html;
     }

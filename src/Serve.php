@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello;
 
 use Leporello\Http\Front;
+use Leporello\Media\Upload;
 use Leporello\Users\Accounts;
 use Leporello\Users\Sessions;
 use Leporello\Users\Stage;
@@ -21,7 +22,7 @@ final class Serve
     private const string LOGIN = '/_leporello/serve/login/';
 
     /** Which files Apache would send itself. The rest go through PHP, as `.htaccess` sends them. */
-    private const string STATIC = '~\A/(?:media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:jpg|png|webp|pdf)|search/[a-z]+(?:-[a-z]+)*/(?:manifest\.json|[0-9a-f]{16}/(?:t/[0-9a-f]+|[mf]/[0-9]+)\.gz))\z~';
+    private const string STATIC = '~\A/(?:media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:' . Upload::EXTENSION . ')|search/[a-z]+(?:-[a-z]+)*/(?:manifest\.json|[0-9a-f]{16}/(?:t/[0-9a-f]+|[mf]/[0-9]+)\.gz))\z~';
 
     /**
      * Prints where the Site is and serves it until the process is stopped.
@@ -76,8 +77,7 @@ final class Serve
         $path = parse_url(is_string($_SERVER['REQUEST_URI'] ?? null) ? $_SERVER['REQUEST_URI'] : '/', PHP_URL_PATH);
         $path = is_string($path) ? $path : '/';
         if (preg_match(self::STATIC, $path) === 1 && is_file($webspace . $path)) {
-            header('Content-Type: ' . (str_ends_with($path, '.gz') ? 'application/gzip' : mime_content_type($webspace . $path)));
-            readfile($webspace . $path);
+            self::send($webspace . $path);
 
             return;
         }
@@ -97,6 +97,37 @@ final class Serve
         // Every Page renders again, so a hand edit to a template or a page.json shows at once.
         @unlink("$webspace/cache/.seq");
         Front::serve(webspace: $webspace, release: $folder);
+    }
+
+    /** Sends a file as Apache does, or the one range of it the request asks for, without which Safari plays no film. */
+    public static function send(string $file): void
+    {
+        $extension = pathinfo($file, PATHINFO_EXTENSION);
+        $size = (int) filesize($file);
+        [$from, $to] = [0, $size - 1];
+        header('Content-Type: ' . (array_flip(Upload::EXTENSIONS)[$extension] ?? ($extension === 'gz' ? 'application/gzip' : 'application/json')));
+        header('X-Content-Type-Options: nosniff');
+        header('Accept-Ranges: bytes');
+        $range = is_string($_SERVER['HTTP_RANGE'] ?? null) ? $_SERVER['HTTP_RANGE'] : '';
+        if (preg_match('/\Abytes=(\d*)-(\d*)\z/', $range, $match) === 1 && "$match[1]$match[2]" !== '') {
+            [$from, $to] = $match[1] === '' ? [max(0, $size - (int) $match[2]), $to] : [(int) $match[1], $match[2] === '' ? $to : min($to, (int) $match[2])];
+            if ($from > $to) {
+                http_response_code(416);
+                header("Content-Range: bytes */$size");
+
+                return;
+            }
+            http_response_code(206);
+            header("Content-Range: bytes $from-$to/$size");
+        }
+        header('Content-Length: ' . ($to - $from + 1));
+        $stream = fopen($file, 'r');
+        if ($stream !== false) {
+            fseek($stream, $from);
+            for ($left = $to - $from + 1; $left > 0 && !feof($stream); $left -= 1 << 16) {
+                echo fread($stream, max(1, min($left, 1 << 16)));
+            }
+        }
     }
 
     /** Whether requests for this host are for `leporello serve`, whatever hosts the Site's config names. */

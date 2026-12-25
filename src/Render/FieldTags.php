@@ -30,6 +30,18 @@ final class FieldTags
     private array $values = [];
 
     /**
+     * @param string $prefix goes before each Field path
+     * @param ?self $into the tags of the whole render, when these are for some of its values
+     */
+    public function __construct(private readonly string $prefix = '', private readonly ?self $into = null) {}
+
+    /** These tags for the Site Fields on a Page: their paths start with `$site/`, which no Field of the Page does. */
+    public function forSite(): self
+    {
+        return new self('$site/', $this);
+    }
+
+    /**
      * $html, what a Field's value prints, between its markers. An empty value stays '', so a
      * template that compares it still sees that.
      *
@@ -39,6 +51,9 @@ final class FieldTags
     {
         if ($html === '') {
             return '';
+        }
+        if ($this->into !== null) {
+            return $this->into->mark($this->prefix . $field, $html, $blocks);
         }
         $this->values[] = [$field, $html, $blocks];
         $index = '';

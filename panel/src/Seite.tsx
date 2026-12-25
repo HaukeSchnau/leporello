@@ -149,6 +149,12 @@ export function Seite(props: {
       // <summary> that is being edited arrives as a click too, one without a count.
       event.preventDefault()
       if (event.detail === 0) return
+      const shownField = Canvas.fieldAt(event.target)?.path
+      if (shownField?.startsWith(Canvas.SITE) === true) {
+        // It is on every Page and belongs to none, so it is edited where the Site Fields are.
+        controller.openSiteField(shownField.slice(Canvas.SITE.length))
+        return
+      }
       setClicks((count) => count + 1)
       const summary = Canvas.elementOf(event.target)?.closest("summary")
       summary?.parentElement?.setAttribute("open", "")

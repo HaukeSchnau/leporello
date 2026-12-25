@@ -604,6 +604,14 @@ final class PanelApiTest extends TestCase
         return $this->api('PUT', "pages/$page/change-set", ['rev' => $rev, 'changes' => $changes], as: $as);
     }
 
+    public function testAFileOfAnotherKindInAnImageFieldIsRefusedInGerman(): void
+    {
+        $response = $this->autosave(self::KURS, 0, ['bild' => 'md_01JFQD00000000000000000000']);
+
+        self::assertSame(422, $response['status'], $response['body']);
+        self::assertSame([['field' => 'bild', 'code' => 'wrongKind', 'message' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus der Mediathek oder lade eine hoch.']], self::decode($response['body'])['problems']);
+    }
+
     public function testAConflictedSetGoesLiveOnlyOnceTheEditorSavesItAgain(): void
     {
         $this->autosave(self::KURS, 0, ['title' => 'Brotbackkurs am Hafen']);

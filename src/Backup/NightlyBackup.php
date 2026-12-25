@@ -146,12 +146,9 @@ final readonly class NightlyBackup
         $damaged = [];
         foreach ($suspects as $file) {
             $path = dirname($folder) . "/$file";
-            [$goodCopy, $bytes] = $restic->newest($file, static fn (string $bytes): bool => Upload::names(basename($file), hash('sha256', $bytes))) ?? [null, null];
-            unlink($path);
-            if ($bytes === null) {
+            $goodCopy = $restic->newest($file, $path, static fn (): bool => !Upload::isDamaged($path));
+            if ($goodCopy === null) {
                 $files--;
-            } else {
-                file_put_contents($path, $bytes);
             }
             $damaged[] = ['file' => $file, 'goodCopy' => $goodCopy];
         }

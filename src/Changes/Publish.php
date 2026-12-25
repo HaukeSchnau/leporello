@@ -18,6 +18,7 @@ use Leporello\Media\Uses;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
+use Leporello\Schema\File;
 use Leporello\Schema\Image;
 use Leporello\Schema\Sections;
 use Leporello\Schema\Site;
@@ -588,8 +589,12 @@ final readonly class Publish
     {
         $problems = [];
         foreach ($changes as $change) {
+            if ($change->page === Page::SITE && str_starts_with($change->field, '$')) {
+                $problems[] = ['page' => $change->page, 'field' => $change->field, 'message' => 'does not apply to the Site Fields, which have no address and no place and stay on the Site', 'code' => 'notAField'];
+                continue;
+            }
             if ($change->field === '$path') {
-                $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->translationLanguages()) : null;
+                $unreachable = is_string($change->after) ? UrlTree::unreachable($change->after, $this->schema->reservedSlugs()) : null;
                 if ($unreachable !== null) {
                     $problems[] = ['page' => $change->page, 'field' => '$path', 'message' => $unreachable, 'code' => 'reservedPath'];
                 }
@@ -619,6 +624,7 @@ final readonly class Publish
             }
             $template = $this->schema->template($page->template);
             $found = match (true) {
+                $template !== null && $template === $this->schema->siteFields() && $page->id !== Page::SITE => [['field' => $change->field, 'message' => 'uses the Template of the Site Fields, which a Site has once', 'code' => 'unknownTemplate']],
                 $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare", 'code' => 'unknownTemplate']],
                 $change->field === '$page' => array_map(static fn (array $problem) => [...$problem, 'code' => 'invalidValue'], [
                     ...$template->pageProblems((object) $page->fields(), $schema),
@@ -934,7 +940,7 @@ final readonly class Publish
                 foreach ($template->problems($field, $after->field($field), $schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
                     if ($changed !== [] || !in_array($problem, $had, true)) {
-                        $problems[] = ['page' => $id] + $problem + ['code' => 'invalidValue'];
+                        $problems[] = ['page' => $id] + $problem + ['code' => str_contains($problem['message'], File::WRONG_KIND) ? 'wrongKind' : 'invalidValue'];
                     }
                 }
             }
@@ -944,7 +950,7 @@ final readonly class Publish
                 $changed = array_filter($translationChanges, static fn (array $change) => $change[0] === $problem['lang']
                     && $at !== null && ($at === $change[1]->field || str_starts_with($at, "{$change[1]->field}/")));
                 if ($changed !== [] || !in_array($problem, $had, true)) {
-                    $problems[] = ['page' => $id] + $problem + ['code' => 'invalidValue'];
+                    $problems[] = ['page' => $id] + $problem + ['code' => str_contains($problem['message'], File::WRONG_KIND) ? 'wrongKind' : 'invalidValue'];
                 }
             }
         }

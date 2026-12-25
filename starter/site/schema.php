@@ -201,6 +201,12 @@ return Site::make()
             )
             ->translate('en', labels: ['name' => 'Name', 'email' => 'Email', 'telefon' => 'Phone', 'nachricht' => 'Message'], help: ['email' => 'We reply to this address.']),
     )
+    // What every Page shows and none owns. A template reads it as $site->telefon.
+    ->site(
+        Text::make('name', 'Name')->required()->maxLength(60)->translatable(false)->help('Steht oben neben dem Menü und unten beim ©.'),
+        Tel::make('telefon', 'Telefon'),
+        Text::make('adresse', 'Adresse')->multiline()->maxLength(200),
+    )
     ->templates(
         Template::make('home', 'Startseite')->fields(
             $titel(),

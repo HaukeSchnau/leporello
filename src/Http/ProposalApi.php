@@ -314,7 +314,7 @@ final readonly class ProposalApi
         foreach (array_unique(array_map(static fn (FieldChange $change): string => $change->page, $set->changes)) as $id) {
             $page = $this->byId($after)[$id] ?? $this->byId($live)[$id] ?? null;
             $path = array_search($page, $after, true);
-            $title = $page?->field('title');
+            $title = $id === Page::SITE ? $this->schema->siteFields()?->label : $page?->field('title');
             $list[] = [
                 'id' => $id,
                 'title' => is_string($title) ? $title : null,

@@ -1,3 +1,4 @@
+import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Predicate from "effect/Predicate"
 import * as Result from "effect/Result"
@@ -10,6 +11,7 @@ import { Downscale } from "./Downscale.ts"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Sections } from "./Sections.ts"
@@ -625,7 +627,7 @@ export const make = (options: {
     if (Result.isFailure(result)) return failedToLoad(page, result.failure)
     const { path, page: content, changeSet, translations, revert } = result.success
     const created = result.success.created === true
-    const fields = options.dump.templates[content.template]?.fields ?? []
+    const fields = Dump.fieldsOf(options.dump, content.template) ?? []
     const languages = options.dump.languages.filter((lang) => lang !== options.dump.sourceLanguage)
     const slugs = Object.fromEntries(languages.map((lang) => [Draft.key("$slug", lang), content.translations?.[lang]?.$slug ?? null]))
     // A new Page is not live: its place and its Fields all change from nothing, and it cannot be deleted, only discarded.
@@ -1173,6 +1175,14 @@ export const make = (options: {
     registry.set(focusAtom, path)
   }
 
+  /** Opens the Site Fields at the one a Page shows, in the language the person works in. */
+  const openSiteField = (path: string) => {
+    const lang = registry.get(languageAtom)
+    window.location.hash = `#/seiten/${Api.SITE}`
+    registry.set(fieldAtom, path)
+    registry.set(focusAtom, lang === null ? path : Draft.key(path, lang))
+  }
+
   const undo = () => {
     registry.update(openAtom, (open) => updateDraft(open, Draft.undo))
     schedule()
@@ -1277,10 +1287,12 @@ export const make = (options: {
   }
 
   /** What the person is told when a file could not be sent. */
-  const unsent = (failure: Downscale.Unreadable | Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline): string => {
+  const unsent = (failure: TooLarge | Downscale.Unreadable | Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline): string => {
     switch (failure._tag) {
+      case "Editor.TooLarge":
+        return `Diese Datei hat ${Kind.size(failure.bytes)}. Der Server nimmt solche Dateien nur bis ${Kind.size(failure.most)}.${failure.wav ? ` ${Kind.WAV_IS_LARGE}` : ""}`
       case "Downscale.Unreadable":
-        return "Diese Datei kann dein Browser nicht als Bild öffnen."
+        return "Diese Datei ist kein Bild, das dein Browser öffnen kann, und keine PDF-, MP3-, M4A-, WAV- oder MP4-Datei."
       case "Api.Unauthorized":
         unauthorized()
         return "Deine Sitzung ist abgelaufen."
@@ -1299,8 +1311,15 @@ export const make = (options: {
     arriving = notice
   }
 
-  /** A photo shrunk in the browser; a PDF goes as it is. */
-  const prepared = (file: File) => (file.type === "application/pdf" ? Effect.succeed({ bytes: file, name: file.name }) : Downscale.shrink(file))
+  /** A photo shrunk in the browser, or another file as it is, unless it is larger than the host takes: then nothing is sent. */
+  const prepared = (file: File) =>
+    Effect.gen(function* () {
+      const kind = yield* Kind.asItIs(file)
+      const ready = kind === null ? yield* Downscale.shrink(file) : { bytes: file, name: file.name }
+      const library = registry.get(Library.libraryAtom)
+      const most = library.kind === "loaded" ? library.maxBytes[kind ?? "image"] : Number.POSITIVE_INFINITY
+      return ready.bytes.size > most ? yield* new TooLarge({ bytes: ready.bytes.size, most, wav: /\.wav$/i.test(file.name) }) : ready
+    })
 
   /** Adds a file to the library, live at once. The answer is the new file, or what to tell the person. */
   const upload = async (file: File): Promise<Api.Uploaded | string> => {
@@ -1359,6 +1378,7 @@ export const make = (options: {
     selectField,
     confirmTranslation,
     goTo,
+    openSiteField,
     undo,
     redo,
     onHistoryKey,
@@ -1387,6 +1407,9 @@ const keep = (draft: Draft) =>
     ),
   )
 
+/** A file larger than the host takes, which is not sent. */
+class TooLarge extends Data.TaggedError("Editor.TooLarge")<{ readonly bytes: number; readonly most: number; readonly wav: boolean }> {}
+
 /** What the person is told when an upload ends after they went on. */
 export const IN_LIBRARY = "Die Datei ist hochgeladen. Du findest sie in der Mediathek."
 
@@ -1394,8 +1417,8 @@ export const IN_LIBRARY = "Die Datei ist hochgeladen. Du findest sie in der Medi
 export const PDF_UNREAD = "Den Text dieser PDF konnte Leporello nicht lesen. Die Suche findet sie über ihren Titel und ihre Beschreibung."
 
 
-/** Whether the draft holds a Field's value: the Formular edits it, or picks it, as an image. */
-const isDrafted = (field: Dump.Field) => Dump.isEditable(field) || (field.type === "other" && field.of === "image")
+/** Whether the draft holds a Field's value: the Formular edits it, or picks it, as an image or a file. */
+const isDrafted = (field: Dump.Field) => Dump.isEditable(field) || Dump.picks(field) !== undefined
 
 export type Controller = ReturnType<typeof make>
 

@@ -20,9 +20,9 @@ use Leporello\Schema\Link;
  * Each value is read in the language asked for, as the Renderer reads it: its Translation at its
  * full path, or the source value without one.
  *
- * A PDF has text too: its title, its caption and what was read from it. It is searched while the
- * text of a searched Page links it, in a link Field or in rich text, the same rule that keeps
- * drafts, unlisted Pages and hidden Sections out.
+ * A PDF, a sound file and a film have text too: their title, their caption and what was read from the
+ * PDF. They are searched while a searched Page holds them in a file Field, or links them in a link Field
+ * or in rich text, the same rule that keeps drafts, unlisted Pages and hidden Sections out.
  */
 final readonly class PageText
 {
@@ -43,14 +43,14 @@ final readonly class PageText
     }
 
     /**
-     * A PDF's text by what holds it: its title and caption Fields, and `$text`, which was read from
-     * the PDF, since that is not a Field.
+     * A media file's text by what holds it: its title and caption Fields, and `$text`, which was read
+     * from a PDF, since that is not a Field.
      *
      * @param ?string $translation the language, unless it is the source language
-     * @param ?string $text what was read from the PDF, null when it could not be read
+     * @param ?string $text what was read from the PDF, null for any other file and when it could not be read
      * @return array<string, string>
      */
-    public static function pdf(MediaFile $file, ?string $translation, ?string $text): array
+    public static function file(MediaFile $file, ?string $translation, ?string $text): array
     {
         $fields = [];
         foreach (['title', 'caption'] as $name) {
@@ -121,7 +121,7 @@ final readonly class PageText
         }
         match ($field['type'] ?? null) {
             'text' => is_string($value) ? $lines[] = [$owner, $value] : null,
-            'link' => self::link($value, $media),
+            'link', 'file' => self::link($value, $media),
             'richtext' => $value instanceof \stdClass && is_array($value->content ?? null) ? $this->richText($value->content, $path, $owner, $page, $translation, $lines, $media) : null,
             'list' => is_array($value) ? $this->inside($value, 'it', Values::fields($field), $path, $owner, $page, $translation, $lines, $media) : null,
             'sections' => is_array($value) ? $this->sections($value, $field, $path, $page, $translation, $lines, $media) : null,

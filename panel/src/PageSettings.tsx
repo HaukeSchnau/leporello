@@ -1,7 +1,7 @@
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { useContext, useEffect, useId } from "react"
-import type { Api } from "./Api.ts"
+import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { Language } from "./Language.ts"
@@ -18,7 +18,8 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
   const { editing, controller } = props
   const pageChange = useAtomValue(Editor.pageChangeAtom)
   // The start page is `/` in every language, so it has no address of its own, and it stays.
-  if (editing.path === "home" && !editing.created) return null
+  // The Site Fields have no address either, and they stay too.
+  if ((editing.path === "home" && !editing.created) || editing.page === Api.SITE) return null
   const hasChildren = props.pages.some((page) => page.path.startsWith(`${editing.path}/`))
 
   return (

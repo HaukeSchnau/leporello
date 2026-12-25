@@ -12,12 +12,14 @@ use Leporello\Media\Library;
 use Leporello\Media\Uses;
 use Leporello\Render\Kit;
 use Leporello\Render\OldAddresses;
+use Leporello\Render\Parts;
 use Leporello\Render\Renderer;
 use Leporello\Render\Sample;
 use Leporello\Render\SectionError;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
+use Leporello\Schema\Template;
 
 /**
  * The Content part of `leporello check`: every invalid value on every Page and in the Kit's sample
@@ -98,12 +100,16 @@ final readonly class Check
      * `check`'s smoke test: every Page, drafts included, rendered in every language it exists in, and
      * the Kit preview. Each one that throws is named with its language when that is not the source
      * language, and with the Section's path when a Section threw, and the message starts at the
-     * Site's file and line that failed.
+     * Site's file and line that failed. When the parts don't load, no template can run, so that is all it says.
      *
      * @return list<Problem>
      */
     public static function render(SiteFiles $site): array
     {
+        $broken = Parts::problem($site->code);
+        if ($broken !== null) {
+            return [$broken];
+        }
         $source = $site->schema()->sourceLanguage();
         $problems = [];
         foreach ((new Renderer($site))->failures() as [$at, $page, $lang, $e]) {
@@ -119,6 +125,22 @@ final readonly class Check
         }
 
         return $problems;
+    }
+
+    /**
+     * Why the Page can't sit at $path in `content/`, or null when it can. A Page that was at the Site Fields'
+     * place before the Schema declared them stays online, and they stay empty until it moves.
+     */
+    private function misplaced(Page $page, string $path): ?string
+    {
+        $declared = $this->schema->siteFields() !== null;
+
+        return match (true) {
+            $page->id === Page::SITE => $path === Template::SITE && $page->template === Template::SITE ? null : 'has the ID of the Site Fields, which sit at content/site/ with the Template site',
+            $declared && $page->template === Template::SITE => 'has the Template of the Site Fields, which only the Page ' . Page::SITE . ' at content/site/ holds',
+            $declared && $path === Template::SITE => 'sits where the Site Fields go, so they stay empty and nobody can edit them; give this Page another address',
+            default => UrlTree::unreachable($path, $this->schema->reservedSlugs()),
+        };
     }
 
     /**
@@ -201,9 +223,9 @@ final readonly class Check
         }
 
         $problems = [];
-        $unreachable = UrlTree::unreachable(substr(dirname($file), strlen('content/')), $this->schema->translationLanguages());
-        if ($unreachable !== null) {
-            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $unreachable];
+        $misplaced = $this->misplaced($page, substr(dirname($file), strlen('content/')));
+        if ($misplaced !== null) {
+            $problems[] = ['file' => $file, 'page' => $page->id, 'message' => $misplaced];
         }
         $found = [];
         foreach ($invalidUtf8 as $at) {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -14,6 +15,7 @@ final class MediaUploadTest extends TestCase
 {
     use SecondFactorLogin;
     use FirstAdmin;
+    use TestFilms;
     use TestImages;
     use Webspace {
         setUp as private setUpWebspace;
@@ -77,6 +79,54 @@ final class MediaUploadTest extends TestCase
         self::assertContains($media + ['uses' => []], $listed, 'An image Field offers it at once.');
     }
 
+    public function testARecordingAFilmAndAGifAreTakenAsTheyAre(): void
+    {
+        foreach (['gespraech.mp3' => 'audio/mpeg', 'ton.m4a' => 'audio/mp4', 'film.mp4' => 'video/mp4', 'bewegt.gif' => 'image/gif'] as $file => $type) {
+            $response = $this->upload($file, (string) file_get_contents(__DIR__ . "/fixtures/media/$file"));
+
+            self::assertSame(201, $response['status'], $response['body']);
+            $media = self::decode($response['body'])['media'];
+            self::assertIsArray($media);
+            self::assertSame([$type, pathinfo($file, PATHINFO_FILENAME)], [$media['type'], $media['title']]);
+            self::assertSame($type === 'image/gif' ? $media['url'] : null, $media['thumbnail'], 'A GIF is its own thumbnail.');
+        }
+    }
+
+    public function testAFilmLargerThanPhpsMemoryIsTakenIn(): void
+    {
+        self::writeLongFilm("$this->site.mp4", 30);
+        $this->restartServer([], ['-d', 'memory_limit=24M']);
+
+        $response = $this->upload('hafen.mp4', (string) file_get_contents("$this->site.mp4"));
+        unlink("$this->site.mp4");
+
+        self::assertSame(201, $response['status'], $response['body'] . $this->serverLog());
+    }
+
+    public function testTheLibrarySaysHowLargeAFileMayBeBeforeOneIsSent(): void
+    {
+        self::assertSame(['image' => 16 << 20, 'pdf' => 16 << 20, 'audio' => 128 << 20, 'video' => 128 << 20], self::decode($this->api('GET', 'media')['body'])['maxBytes']);
+
+        // What the doctor check wrote on a host that takes no more than 32 MB.
+        @mkdir("$this->site/storage/doctor", 0777, true);
+        file_put_contents("$this->site/storage/doctor/report.json", json_encode(['checks' => ['upload' => ['ok' => false, 'maxBytes' => 32 << 20]]]));
+
+        self::assertSame(['image' => 16 << 20, 'pdf' => 16 << 20, 'audio' => 32 << 20, 'video' => 32 << 20], self::decode($this->api('GET', 'media')['body'])['maxBytes']);
+    }
+
+    public function testANewVersionKeepsTheKindOfTheFile(): void
+    {
+        $media = self::decode($this->upload('gespraech.mp3', (string) file_get_contents(__DIR__ . '/fixtures/media/gespraech.mp3'))['body'])['media'];
+        self::assertIsArray($media);
+        self::assertIsString($media['id']);
+
+        $film = $this->upload('film.mp4', (string) file_get_contents(__DIR__ . '/fixtures/media/film.mp4'), "/{$media['id']}/file");
+        $sound = $this->upload('ton.m4a', (string) file_get_contents(__DIR__ . '/fixtures/media/ton.m4a'), "/{$media['id']}/file");
+
+        self::assertSame([422, 'kind'], [$film['status'], self::decode($film['body'])['code'] ?? null], $film['body']);
+        self::assertSame(201, $sound['status'], $sound['body']);
+    }
+
     public function testAnImageOverThePixelBudgetIsRefusedWithTheMaxMpMessage(): void
     {
         // 3600 MP in the header, against 19 MP at the server's 128 MB.
@@ -93,8 +143,35 @@ final class MediaUploadTest extends TestCase
         $response = $this->upload('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>');
 
         self::assertSame(422, $response['status'], $response['body']);
-        self::assertSame(['error' => 'logo.svg: SVG files are not allowed, since they can carry script. Upload a PNG instead.', 'code' => 'file'], self::decode($response['body']));
+        self::assertSame(['error' => 'SVG-Dateien nimmt die Mediathek nicht, weil in ihnen Programme stecken können. Speichere die Grafik als PNG und lade sie dann hoch.', 'code' => 'svg'], self::decode($response['body']));
         self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000001.json");
+    }
+
+    /** @return iterable<string, array{string, string, non-empty-string}> the bytes, the code and the start of what the panel says */
+    public static function refusals(): iterable
+    {
+        $film = (string) file_get_contents(__DIR__ . '/fixtures/media/film.mp4');
+        yield 'an unknown type' => ['OggS' . str_repeat("\0", 40), 'unknownType', 'Diese Art von Datei nimmt die Mediathek nicht.'];
+        yield 'a film cut short' => [substr($film, 0, -9), 'damaged', 'Diese Datei ist unvollständig oder beschädigt.'];
+        yield 'a film with PHP' => [self::film('<?php '), 'holdsPhp', 'In dieser Datei steckt Programmcode'];
+        yield 'a MOV' => [self::film('x', brand: 'qt  '), 'mov', 'Das ist ein MOV-Film, den nicht jeder Browser abspielt. Speichere ihn als MP4 mit H.264'];
+        yield 'a fragmented film' => [self::film('x', self::box('mvex')), 'fragmented', 'In diesem Film könnten Besucher nicht vor- und zurückspringen.'];
+        yield 'a film without a picture' => [self::film('x', handler: 'text'), 'noPictureOrSound', 'In dieser Datei ist weder ein Film noch Ton.'];
+        yield 'a film as HEVC' => [(string) file_get_contents(__DIR__ . '/fixtures/media/hevc.mp4'), 'codec', 'Diese Datei spielt nicht jeder Browser ab.'];
+        yield 'a WAV with ADPCM' => ['RIFF' . pack('V', 28) . 'WAVEfmt ' . pack('VvvVVvv', 16, 2, 1, 8000, 4000, 1, 4), 'wavFormat', 'Diese WAV-Datei spielt nicht jeder Browser ab. Speichere die Aufnahme als MP3'];
+    }
+
+    /** @param non-empty-string $message */
+    #[DataProvider('refusals')]
+    public function testARefusedFileCarriesACodeAndAGermanSentenceThatSaysWhatToDo(string $bytes, string $code, string $message): void
+    {
+        $response = $this->upload('datei.mp4', $bytes);
+
+        $answer = self::decode($response['body']);
+        self::assertSame([422, $code], [$response['status'], $answer['code'] ?? null], $response['body']);
+        self::assertIsString($answer['error']);
+        self::assertStringStartsWith($message, $answer['error']);
+        self::assertDoesNotMatchRegularExpression('/\b(?:the|is|not|file)\b/', $answer['error']);
     }
 
     public function testAnUploadWithoutAFileNameIsRefused(): void
@@ -114,9 +191,9 @@ final class MediaUploadTest extends TestCase
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */
-    private function upload(string $name, string $bytes): array
+    private function upload(string $name, string $bytes, string $to = ''): array
     {
-        return $this->request('PUT', '/panel/api/media', [
+        return $this->request('PUT', "/panel/api/media$to", [
             'Cookie' => $this->anna['cookie'],
             'X-Leporello-Csrf' => $this->anna['csrf'],
             'Content-Type' => 'application/octet-stream',

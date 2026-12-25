@@ -103,7 +103,7 @@ final readonly class Library
 
     /**
      * The URL of a version of the file and of its narrowest derived width, which the panel shows as
-     * a thumbnail: the version's own URL for a PDF.
+     * a thumbnail: the version's own URL for a file without widths.
      *
      * @param Version $version
      * @return array{url: string, thumbnail: string}
@@ -178,7 +178,48 @@ final readonly class Library
      */
     public function has(string $id, array $version): bool
     {
-        return Ids::isMedia($id) && is_file("$this->folder/$id/{$version['name']}");
+        return Ids::isMedia($id) && is_file($this->path($id, $version));
+    }
+
+    /**
+     * Copies an upload to a temp file beside the library, for Upload::check() and add(). Whoever asks
+     * for it deletes it.
+     *
+     * @param resource $from
+     * @return ?string null when it is larger than $maxBytes
+     */
+    public function receive($from, ?int $maxBytes = null): ?string
+    {
+        return $this->files->receive($from, $maxBytes);
+    }
+
+    /**
+     * Stores a checked upload in the file's folder: a photo as its master and widths, anything else as
+     * it is, which moves the temp file there.
+     *
+     * @param Version $upload what Upload::check() found
+     * @param string $name the client's file name, for messages
+     * @return Version the stored version
+     */
+    public function add(string $id, string $path, array $upload, string $name): array
+    {
+        [$version, $files] = ImagePipeline::files($path, $upload, $name);
+        $this->store($id, $files);
+        if ($files === []) {
+            $this->files->move($path, $this->path($id, $version));
+        }
+
+        return $version;
+    }
+
+    /**
+     * Where a version's bytes are.
+     *
+     * @param Version $version
+     */
+    public function path(string $id, array $version): string
+    {
+        return "$this->folder/$id/{$version['name']}";
     }
 
     /**
@@ -220,7 +261,7 @@ final readonly class Library
      * A file of bytes in a file's folder: a version's master, a file derived from it at a width, or
      * the text read from a PDF.
      */
-    private const string BYTES = '/\A([0-9a-f]{16})(?:-\d+)?\.(?:jpg|png|webp|pdf|txt)\z/';
+    private const string BYTES = '/\A([0-9a-f]{16})(?:-\d+)?\.(?:' . Upload::EXTENSION . '|txt)\z/';
 
     /**
      * Deletes the bytes of one version: its master and every file derived from it. Only pruning and

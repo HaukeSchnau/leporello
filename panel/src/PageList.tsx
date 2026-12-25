@@ -7,6 +7,7 @@ import * as Result from "effect/Result"
 import { type ReactNode, useContext, useState } from "react"
 import { Grip } from "./Abschnitte.tsx"
 import { Api } from "./Api.ts"
+import type { Dump } from "./Dump.ts"
 import { Latest } from "./Latest.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
@@ -176,6 +177,36 @@ function SortableItem(props: RowProps & { readonly page: Api.PageSummary }) {
   )
 }
 
+/** How many Fields the entry names, so a phone's list of Pages starts high on the screen. */
+const NAMED = 4
+
+/**
+ * The way to the Site Fields, above the Pages: who looks for the phone number in the footer looks in no
+ * Page. It names the first Fields, since "Auf allen Seiten" alone doesn't say what is there.
+ */
+export function SiteEntry(props: { readonly site: Api.PageSummary; readonly fields: ReadonlyArray<Dump.Field>; readonly current: string | null }) {
+  const { site, fields } = props
+  return (
+    <ul className="ri-site">
+      <li>
+        <a className="ri" href={`#/seiten/${site.id}`} aria-current={site.id === props.current ? "page" : undefined}>
+          {nameOf(site)}
+          <small className="ri-what">{`${fields.slice(0, NAMED).map((field) => field.label).join(", ")}${fields.length > NAMED ? " …" : ""}`}</small>
+          <DraftMark page={site} />
+        </a>
+        <PageOpen page={site} indent={0} />
+      </li>
+    </ul>
+  )
+}
+
+const DraftMark = ({ page }: { readonly page: Api.PageSummary }) =>
+  page.draft !== undefined && (
+    <small className="ri-draft">
+      <i className="mk-draft" aria-hidden="true" /> {draftAge(page.draft.days)}
+    </small>
+  )
+
 /** A Page's link, or the name of a folder that has no Page, and below it what lies in it. */
 function Row({ handle, ...props }: RowProps & { readonly handle?: ReactNode }) {
   const { folder, depth, ...list } = props
@@ -192,11 +223,7 @@ function Row({ handle, ...props }: RowProps & { readonly handle?: ReactNode }) {
           <a className="ri" href={`#/seiten/${page.id}`} aria-current={page.id === props.current ? "page" : undefined} style={indent}>
             {nameOf(page)}
             {page.created === true && <span className="ri-new"> · neu</span>}
-            {page.draft !== undefined && (
-              <small className="ri-draft">
-                <i className="mk-draft" aria-hidden="true" /> {draftAge(page.draft.days)}
-              </small>
-            )}
+            <DraftMark page={page} />
           </a>
         )}
         {handle}

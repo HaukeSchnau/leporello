@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Mcp;
 
+use Leporello\Media\Upload;
 use Leporello\Schema\FieldType;
 
 /**
@@ -28,6 +29,7 @@ final readonly class FieldRules
             'text' => ['text', ...self::maxLength($field, 'characters'), ($field['multiline'] ?? false) === true ? 'may hold line breaks' : 'one line'],
             'richtext' => [$this->markdown($field), ...self::maxLength($field, 'characters of text')],
             'image' => ['image: a media ID, md_…'],
+            'file' => ['file: a media ID, md_…' . (isset($field['types']) ? ', of ' . implode(' or ', array_map(static fn (mixed $kind): string => Upload::KINDS[self::text($kind)] ?? '', self::list($field['types']))) : '')],
             'link' => ['link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment; pg_…#se_… leads to that Section'],
             'date' => [($field['withTime'] ?? false) === true ? 'date and time as YYYY-MM-DDTHH:MM' : 'date as YYYY-MM-DD'],
             'time' => ['time as HH:MM'],
@@ -66,7 +68,7 @@ final readonly class FieldRules
                 + (is_int($field['maxLength'] ?? null) ? ['maxLength' => $field['maxLength']] : [])
                 + (($field['multiline'] ?? false) === true ? [] : ['pattern' => '^[^\r\n]*$']),
             'richtext', 'link' => $string,
-            'image' => ['type' => 'string', 'pattern' => '^md_' . self::ULID . '$'],
+            'image', 'file' => ['type' => 'string', 'pattern' => '^md_' . self::ULID . '$'],
             'date' => ['type' => 'string', 'pattern' => ($field['withTime'] ?? false) === true ? '^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$' : '^\d{4}-\d{2}-\d{2}$'],
             'time' => ['type' => 'string', 'pattern' => '^([01]\d|2[0-3]):[0-5]\d$'],
             'number' => ['type' => is_int($field['decimals'] ?? null) ? 'number' : 'integer'],

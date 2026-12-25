@@ -6,12 +6,16 @@ namespace Leporello\Content;
 
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Schema\Template;
 
 /** One `page.json`: the truth for a Page's current state, always written in this key order. */
 final readonly class Page
 {
     /** The field of a Change set's change that sets a Page's place among its siblings. */
     public const string SORT = '$sort';
+
+    /** The ID of the one Page without an address, which holds the Site Fields. It is the same on every Site, so it can be edited before its file exists. */
+    public const string SITE = 'pg_0000000000000000000000S1TE';
 
     private const array KEYS = ['format', 'id', 'template', 'status', 'sort', 'fields', 'translations'];
 
@@ -28,6 +32,12 @@ final readonly class Page
         private \stdClass $fields,
         private ?\stdClass $translations,
     ) {}
+
+    /** The Page of the Site Fields while it has no file: every value is empty. */
+    public static function emptySite(int $format): self
+    {
+        return new self($format, self::SITE, Template::SITE, 'unlisted', null, new \stdClass(), null);
+    }
 
     public static function fromJson(string $json, string $path): self
     {

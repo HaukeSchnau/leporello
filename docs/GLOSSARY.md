@@ -25,11 +25,15 @@ A kind of **Page** declared in the **Schema**, with its own **Fields**.
 _Avoid_: page type, blueprint
 
 **Field**:
-A named, typed value on a **Page** or a **Section**.
+A named, typed value on a **Page**, a **Section** or the **Site**.
 _Avoid_: property, attribute
 
+**Site Fields**:
+The **Fields** that belong to the **Site** and to no **Page**, such as its phone number. The panel calls them "Auf allen Seiten".
+_Avoid_: globals, settings, options
+
 **Content**:
-The **Pages** of a **Site** and the values of their **Fields**.
+The **Pages** of a **Site** with the values of their **Fields**, and its **Site Fields**.
 _Avoid_: data, entries
 
 **Section**:
@@ -48,9 +52,25 @@ _Avoid_: block, inline block, widget
 The kind of value a **Field** holds. Sites use a fixed core set, plus custom types that a **Site** declares as a named value shape.
 _Avoid_: input type, control
 
+**Media library**:
+Every file of a **Site** that its **Content** refers to by ID: images, PDFs, sound and films, each with a title, a caption and other **Fields** of its own.
+_Avoid_: assets, uploads folder, gallery
+
+**Kind**:
+What a file in the **Media library** is to a person: an image, a PDF, sound or a film. A file **Field** names the kinds it takes, and a new version of a file keeps its kind.
+_Avoid_: format, MIME type, category
+
 **Kit**:
 The set of **Section types** a **Site**'s design offers. Clients compose pages only from the kit.
 _Avoid_: library, component set, Baukasten (in code)
+
+**Part**:
+A function that several templates of a **Site** share, with the styles of what it prints. It sees only what its caller passes, and clients never see it in the panel.
+_Avoid_: component, partial, snippet, block
+
+**Asset**:
+A file of a **Site**'s design that ships with its code, such as a font, an icon or a logo. A photo or a PDF that a client may replace is Content and lives in the media library.
+_Avoid_: media, resource
 
 **Variant**:
 One of the fixed layouts a **Section type** offers.

@@ -22,6 +22,7 @@ final class DeployTest extends TestCase
         tearDown as private tearDownWebspace;
     }
     use SftpServer;
+    use SiteParts;
 
     private const string ADMIN = 'inhaberin@backstube-moewe.test';
     private const string ADMIN_PASSWORD = 'Brötchen-um-sechs-Uhr';
@@ -80,6 +81,7 @@ final class DeployTest extends TestCase
 
     public function testTheFirstDeployInstallsTheSiteAndItsFirstAdmin(): void
     {
+        self::addParts($this->repo);
         [$exitCode, $stdout, $stderr] = $this->deploy();
 
         self::assertSame(0, $exitCode, $stdout . $stderr . $this->sftpLog());
@@ -101,6 +103,8 @@ final class DeployTest extends TestCase
         self::assertSame(200, $home['status']);
         self::assertSame($release, $home['headers']['x-leporello-release'] ?? null);
         self::assertStringContainsString('Ausgabe 1', $home['body']);
+        self::assertShowsParts($this->get('/backstube/')['body']);
+        self::assertSame(self::SCRIPT, $this->get('/assets/' . self::hashed('held', self::SCRIPT, 'js'))['body']);
 
         // Content and media came from the repository, once.
         self::assertSame($this->tree("$this->repo/content"), $this->tree("$this->site/content"));

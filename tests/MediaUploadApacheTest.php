@@ -17,6 +17,7 @@ final class MediaUploadApacheTest extends TestCase
 {
     use SecondFactorLogin;
     use FirstAdmin;
+    use TestFilms;
     use ApacheWebspace {
         setUp as private setUpWebspace;
     }
@@ -49,6 +50,19 @@ final class MediaUploadApacheTest extends TestCase
         $record = self::decode($this->read("media/{$media['id']}/media.json"));
         self::assertIsArray($record['file']);
         self::assertSame(['image/png', 1900, 1850], [$record['file']['type'], $record['file']['width'], $record['file']['height']]);
+    }
+
+    public function testAFilmMayBeLargerThanAPhoto(): void
+    {
+        self::writeLongFilm("$this->site.mp4", 30);
+
+        $response = $this->upload('hafen.mp4', (string) file_get_contents("$this->site.mp4"));
+        unlink("$this->site.mp4");
+
+        self::assertSame(201, $response['status'], $response['body'] . $this->serverLog());
+        $media = self::decode($response['body'])['media'];
+        self::assertIsArray($media);
+        self::assertSame(['video/mp4', 'hafen', null], [$media['type'], $media['title'], $media['thumbnail']]);
     }
 
     public function testAFileOverSixteenMegabytesIsRefused(): void

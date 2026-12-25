@@ -7,7 +7,12 @@ namespace Leporello\Render;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Upload;
 
-/** A file of the media library in a template, from a link or an image: its current version and its own Fields, in the language being rendered. */
+/**
+ * A file of the media library in a template: a file Field's value, which is null when the Field is
+ * empty, or what a link or an image leads to. It knows its current version and its own Fields, in the
+ * language being rendered. A player is the template's own markup:
+ * `<audio controls src="<?= $audio->url() ?>"></audio>`.
+ */
 final readonly class File
 {
     /** @param \Closure(): ?string $replaced when its current version went live, as a date Field stores it */
@@ -39,7 +44,13 @@ final readonly class File
         return $this->text('credit');
     }
 
-    /** What people call its type: `PDF`, `JPEG`, `PNG` or `WebP`. */
+    /** Its type for the browser, such as `video/mp4`, as a `<source>`'s `type` says it. */
+    public function mime(): string
+    {
+        return $this->file->file()['type'];
+    }
+
+    /** What people call its type: `PDF`, `JPEG`, `PNG`, `WebP`, `GIF`, `MP3`, `M4A`, `WAV` or `MP4`. */
     public function type(): string
     {
         return Upload::NAMES[$this->file->file()['type']] ?? '';

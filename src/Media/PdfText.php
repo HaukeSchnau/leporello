@@ -32,7 +32,7 @@ final class PdfText
      * @param \Closure(): void $died
      * @return bool whether the text is stored
      */
-    public static function store(Library $library, string $id, array $version, string $bytes, \Closure $died): bool
+    public static function store(Library $library, string $id, array $version, \Closure $died): bool
     {
         self::$reading = [$died, str_repeat("\0", self::RESERVE)];
         register_shutdown_function(static function (): void {
@@ -42,7 +42,7 @@ final class PdfText
                 $died();
             }
         });
-        $text = self::read($bytes);
+        $text = self::read((string) file_get_contents($library->path($id, $version)));
         self::$reading = null;
         if ($text === null) {
             return false;

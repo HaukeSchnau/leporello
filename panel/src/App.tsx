@@ -2,7 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useEffect, useMemo, useState } from "react"
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
-import type { Api } from "./Api.ts"
+import { Api } from "./Api.ts"
 import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
 import { ChangePassword } from "./ChangePassword.tsx"
@@ -19,7 +19,7 @@ import { Login } from "./Login.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
 import { NewPage } from "./NewPage.tsx"
-import { draftAge, PageList } from "./PageList.tsx"
+import { draftAge, PageList, SiteEntry } from "./PageList.tsx"
 import { Panel } from "./Panel.ts"
 import { Library } from "./Library.ts"
 import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
@@ -57,7 +57,7 @@ export function App() {
     case "enrol":
       return <Enrol session={auth.session} />
     case "in":
-      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} discarded={auth.discarded} route={route} />
+      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} site={auth.site} discarded={auth.discarded} route={route} />
   }
 }
 
@@ -65,6 +65,7 @@ function Shell(props: {
   readonly session: Api.Session
   readonly dump: Dump.Shape
   readonly pages: ReadonlyArray<Api.PageSummary>
+  readonly site: Api.PageSummary | null
   readonly discarded: ReadonlyArray<Api.Discarded>
   readonly route: Route.Route
 }) {
@@ -139,7 +140,8 @@ function Shell(props: {
     }
   }, [controller])
 
-  const title = open.kind === "editing" && open.media !== null ? null : (props.pages.find((summary) => summary.id === page)?.title ?? null)
+  const summary = page === Api.SITE ? (props.site ?? undefined) : props.pages.find((candidate) => candidate.id === page)
+  const title = open.kind === "editing" && open.media !== null ? null : (summary?.title ?? null)
   const nothing = page === null && !accounts && !server && !creating && !password && !security && !assistants && !library && proposal === null && !scheduled && !submissions
 
   return (
@@ -150,11 +152,12 @@ function Shell(props: {
           <span className="bar-name">Leporello</span>
         </a>
         {title !== null && <span className="bar-page">{title}</span>}
-        {open.kind === "editing" && <Status controller={controller} title={title} page={props.pages.find((summary) => summary.id === page)} />}
+        {open.kind === "editing" && <Status controller={controller} title={title} page={summary} />}
       </Bar>
       <div className="body">
         <nav className="rail" aria-label="Seiten">
           <VorschlagRail current={proposal} />
+          {props.site !== null && <SiteEntry site={props.site} fields={props.dump.site?.fields ?? []} current={page} />}
           <h2 className="rail-h">Seiten</h2>
           {narrow && <OpenPages pages={props.pages} shown={translations} onToggle={() => setTranslations(!translations)} />}
           <PageList pages={props.pages} current={page} translations={!narrow || translations} csrf={props.session.csrf} />
@@ -242,7 +245,7 @@ function Shell(props: {
           {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={props.session.csrf} />}
           {open.kind === "editing" &&
             (open.media === null ? (
-              <Workspace key={open.page} editing={open} controller={controller} title={title} pages={props.pages} csrf={props.session.csrf} />
+              <Workspace key={open.page} editing={open} controller={controller} title={title} summary={summary} pages={props.pages} csrf={props.session.csrf} />
             ) : (
               <MediaWorkspace key={open.page} editing={open} controller={controller} />
             ))}
@@ -261,6 +264,7 @@ function Workspace(props: {
   readonly editing: Editor.Editing
   readonly controller: Editor.Controller
   readonly title: string | null
+  readonly summary: Api.PageSummary | undefined
   readonly pages: ReadonlyArray<Api.PageSummary>
   readonly csrf: string
 }) {
@@ -288,7 +292,7 @@ function Workspace(props: {
         onShown={setShown}
         header={
           <>
-            <WebsiteLink page={props.pages.find((summary) => summary.id === props.editing.page)} />
+            <WebsiteLink page={props.summary} />
             <Teilen page={props.editing.page} csrf={props.csrf} />
           </>
         }
@@ -320,8 +324,8 @@ function Status({ controller, title, page }: { readonly controller: Editor.Contr
     if (pageChange === "create") return ["edit", "Neue Seite, nicht veröffentlicht"]
     if (pageChange === "delete") return ["edit", "Wird beim Veröffentlichen gelöscht"]
     if (count > 0) return ["edit", `${plural(count)}, nicht veröffentlicht`]
-    if (outcome?.kind === "published") return ["pub", media ? "Veröffentlicht. Die Datei ist so online." : "Veröffentlicht. Die Seite ist online."]
-    if (outcome?.kind === "reverted") return ["pub", media ? "Rückgängig gemacht. Die Datei ist wieder wie vorher." : "Rückgängig gemacht. Die Seite ist wieder wie vorher."]
+    if (outcome?.kind === "published") return ["pub", `Veröffentlicht. ${media ? "Die Datei ist so online." : page?.id === Api.SITE ? "Alle Seiten zeigen es so." : "Die Seite ist online."}`]
+    if (outcome?.kind === "reverted") return ["pub", `Rückgängig gemacht. ${media ? "Die Datei ist" : page?.id === Api.SITE ? "Alle Seiten sind" : "Die Seite ist"} wieder wie vorher.`]
     if (scheduled) return ["clean", "Kein Entwurf, Änderung geplant"]
     return ["clean", "Alles ist veröffentlicht"]
   })()

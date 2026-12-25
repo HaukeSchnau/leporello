@@ -89,7 +89,7 @@ final readonly class MediaFile
         $keys = $file instanceof \stdClass ? array_keys(get_object_vars($file)) : [];
         $name = $file instanceof \stdClass ? $file->name ?? null : null;
         $type = $file instanceof \stdClass ? $file->type ?? null : null;
-        $image = $type !== 'application/pdf';
+        $image = is_string($type) && Upload::kind($type) === 'image';
         if (
             !$file instanceof \stdClass
             || $keys !== ($image ? ['name', 'type', 'size', 'width', 'height'] : ['name', 'type', 'size'])
@@ -106,17 +106,17 @@ final readonly class MediaFile
     }
 
     /**
-     * Why $to cannot replace $from, or null when it can. A replacement keeps the file's kind, an image
-     * or a PDF, because a Page shows the two differently; a file of the other kind is a new file.
+     * Why $to cannot replace $from, or null when it can. A replacement keeps the file's kind, because
+     * a Page shows each kind differently; a file of another kind is a new file.
      *
      * @param Version $from
      * @param Version $to
      */
     public static function replacementProblem(array $from, array $to): ?string
     {
-        $kind = static fn (array $version): string => $version['type'] === 'application/pdf' ? 'a PDF' : 'an image';
+        [$from, $to] = [Upload::kind($from['type']), Upload::kind($to['type'])];
 
-        return $kind($from) === $kind($to) ? null : 'replaces ' . $kind($from) . ' with ' . $kind($to) . '; import it as a new file instead';
+        return $from === $to ? null : 'replaces ' . Upload::KINDS[$from] . ' with ' . Upload::KINDS[$to] . '; import it as a new file instead';
     }
 
     /** @return Version */

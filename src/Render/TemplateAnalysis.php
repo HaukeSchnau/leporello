@@ -23,6 +23,7 @@ final class TemplateAnalysis
                 - ../site
             scanFiles:
                 - classes.php
+                - assets.php
             tmpDir: phpstan
 
         NEON;

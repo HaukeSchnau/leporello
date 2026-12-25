@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useEffect, useId, useState } from "react"
 import type { Api } from "./Api.ts"
+import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { Link } from "./Link.ts"
 import { PageTree } from "./PageTree.ts"
@@ -11,9 +12,9 @@ import { SectionLinks } from "./SectionLinks.ts"
 // text's link dialog share it.
 
 /** A Section of the open Page is a kind of its own: the person looks for it by the name in the outline, not by the Page it is on. */
-type Kind = Link.Kind | "section"
+type Target = Link.Kind | "section"
 
-const KINDS: ReadonlyArray<readonly [Kind, string]> = [
+const KINDS: ReadonlyArray<readonly [Target, string]> = [
   ["page", "Seite dieser Website"],
   ["section", "Abschnitt auf dieser Seite"],
   ["file", "Datei, zum Beispiel eine PDF"],
@@ -59,9 +60,9 @@ export function LinkPicker(props: {
   const { value, onChange } = props
   const id = useId()
   const { pages, files, open, sectionsOf, sectionAt } = useTargets()
-  const kindOf = (href: string | null): Kind | null =>
+  const kindOf = (href: string | null): Target | null =>
     href === null ? null : open !== null && Link.reference(href) === open.page && Link.isSection(Link.fragment(href)) ? "section" : Link.kindOf(href)
-  const [kind, setKind] = useState<Kind | null>(kindOf(value))
+  const [kind, setKind] = useState<Target | null>(kindOf(value))
   const [text, setText] = useState(value === null ? "" : Link.textOf(value))
   const [shown, setShown] = useState(value)
   // An undo changes the target from outside; what was typed stays while it is still what the target says.
@@ -182,8 +183,9 @@ export function LinkPicker(props: {
               Datei nicht mehr da
             </option>
           )}
-          <Files label="PDF" files={(files ?? []).filter((entry) => !entry.type.startsWith("image/"))} />
-          <Files label="Bilder" files={(files ?? []).filter((entry) => entry.type.startsWith("image/"))} />
+          {(["pdf", "audio", "video", "image"] as const).map((kind) => (
+            <Files key={kind} label={Kind.PLURAL[kind]} files={(files ?? []).filter((entry) => Kind.of(entry.type) === kind)} />
+          ))}
         </select>
       )}
       {typed !== null && (

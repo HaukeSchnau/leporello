@@ -1,12 +1,14 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { useContext, useEffect, useId, useState } from "react"
-import type { Api } from "./Api.ts"
+import { Api } from "./Api.ts"
 import { Editor } from "./Editor.ts"
 import { FieldEditor } from "./Formular.tsx"
+import { Kind } from "./Kind.ts"
 import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
+import { Player, Thumb } from "./Player.tsx"
 import { Route } from "./Route.ts"
 import { TranslationInput } from "./Uebersetzung.tsx"
 
@@ -14,19 +16,11 @@ import { TranslationInput } from "./Uebersetzung.tsx"
 // Page, so its metadata, a new version and its deletion are an editing Change set that autosave,
 // Schritt zurück, Publish and Rückgängig treat as they treat a Page's.
 
-const isPdf = (type: string) => type === "application/pdf"
-
 /** How the panel names a file: by its title, else its alt text. */
 const nameOf = (file: { readonly title: string | null; readonly alt: string | null; readonly type: string }) =>
-  file.title ?? file.alt ?? (isPdf(file.type) ? "PDF ohne Titel" : "Bild ohne Titel")
+  file.title ?? file.alt ?? `${Kind.short(file.type)} ohne Titel`
 
 const pagesText = (uses: ReadonlyArray<Api.UsedOn>) => uses.map((use) => use.title ?? PageTree.url(use.path)).join(", ")
-
-/** A version by its measures. */
-export const sizeOf = (version: Api.Version) =>
-  version.width === undefined || version.height === undefined
-    ? `PDF, ${Math.max(1, Math.round(version.size / 1024)).toLocaleString("de-DE")} KB`
-    : `${version.width} × ${version.height} px`
 
 type Sending = { readonly kind: "idle" } | { readonly kind: "sending" } | { readonly kind: "failed"; readonly message: string }
 
@@ -37,6 +31,10 @@ export function Mediathek({ controller }: { readonly controller: Editor.Controll
   const [sending, setSending] = useState<Sending>({ kind: "idle" })
   useEffect(() => Library.refresh(registry), [registry])
   const showing = Route.useShowing()
+  const [filter, setFilter] = useState<Kind.Kind | null>(null)
+  const files = library.kind === "loaded" ? library.files : []
+  const kinds = Kind.ALL.filter((kind) => files.some((file) => Kind.of(file.type) === kind))
+  const shown = filter === null || !kinds.includes(filter) ? files : files.filter((file) => Kind.of(file.type) === filter)
 
   const send = async (file: File) => {
     setSending({ kind: "sending" })
@@ -58,7 +56,7 @@ export function Mediathek({ controller }: { readonly controller: Editor.Controll
         <label className="btn-sm img-up" data-busy={sending.kind === "sending" ? "" : undefined}>
           <input
             type="file"
-            accept="image/*,application/pdf"
+            accept={Object.values(Kind.ACCEPT).join(",")}
             disabled={sending.kind === "sending"}
             onChange={(event) => {
               const file = event.currentTarget.files?.[0]
@@ -81,20 +79,28 @@ export function Mediathek({ controller }: { readonly controller: Editor.Controll
       )}
       {library.kind === "loading" && <p className="hint">Die Dateien werden geladen …</p>}
       {library.kind === "failed" && <p className="hint">Die Mediathek ließ sich gerade nicht laden.</p>}
-      {library.kind === "loaded" && library.files.length === 0 && <p className="card-lead">In der Mediathek ist noch nichts. Lade ein Bild oder eine PDF hoch.</p>}
-      {library.kind === "loaded" && library.files.length > 0 && (
+      {library.kind === "loaded" && (
+        <p className="card-lead">
+          {files.length === 0 && "In der Mediathek ist noch nichts. "}Fotos und Dateien: {Kind.limits(Kind.ALL, library.maxBytes)}.
+        </p>
+      )}
+      {kinds.length > 1 && (
+        <div className="lib-kinds" role="group" aria-label="Zeigen">
+          {[null, ...kinds].map((kind) => (
+            <button className="btn-sm" type="button" key={kind} aria-pressed={kind === filter} onClick={() => setFilter(kind)}>
+              {kind === null ? "Alle" : Kind.PLURAL[kind]}
+            </button>
+          ))}
+        </div>
+      )}
+      {shown.length > 0 && (
         <ul className="lib-grid" aria-label="Dateien">
-          {library.files.map((file) => (
+          {shown.map((file) => (
             <li key={file.id}>
               <a className="lib-item" href={`#/medien/${file.id}`}>
-                {isPdf(file.type) || file.thumbnail === null ? (
-                  <span className="lib-thumb lib-pdf" aria-hidden="true">
-                    PDF
-                  </span>
-                ) : (
-                  <img className="lib-thumb" src={file.thumbnail} alt="" loading="lazy" />
-                )}
+                <Thumb type={file.type} src={file.thumbnail} />
                 <span className="lib-name">{nameOf(file)}</span>
+                {Kind.of(file.type) !== "image" && <small className="lib-uses">{Kind.measures(file.record.file)}</small>}
                 <small className="lib-uses">{(file.uses ?? []).length === 0 ? "Auf keiner Seite" : `Auf: ${pagesText(file.uses ?? [])}`}</small>
                 {file.draft !== undefined && (
                   <small className="ri-draft">
@@ -153,7 +159,7 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
   const [blocked, setBlocked] = useState(false)
   const drafted = editing.draft.values.$file
   const shown = media.versions.find((entry) => Predicate.hasProperty(drafted, "name") && entry.version.name === drafted.name) ?? media.versions.find((entry) => entry.current)
-  const pdf = isPdf(media.record.file.type)
+  const kind = Kind.of(media.record.file.type)
   const title = editing.draft.values.title
   const name = nameOf({ title: Predicate.isString(title) ? title : null, alt: media.media.alt, type: media.record.file.type })
 
@@ -167,7 +173,7 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
     <section className="card media" aria-label="Datei">
       <header className="card-h">
         <h1 className="card-t">{name}</h1>
-        <span className="card-sub">{shown === undefined ? "" : sizeOf(shown.version)}</span>
+        <span className="card-sub">{shown === undefined ? "" : Kind.measures(shown.version)}</span>
       </header>
       {props.deleting ? (
         <div className="page-set">
@@ -181,20 +187,23 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
       ) : (
         <>
           <figure className="media-view">
-            {pdf || shown === undefined ? (
+            {kind === "pdf" || shown === undefined ? (
               <a className="btn-sm" href={shown?.url ?? media.media.url ?? "#"} target="_blank" rel="noreferrer">
                 PDF öffnen
               </a>
-            ) : (
+            ) : kind === "image" ? (
               <img src={shown.url} alt="" />
+            ) : (
+              <Player type={shown.version.type} url={shown.url} name={name} />
             )}
+            {shown !== undefined && Kind.isLargeWav(shown.version) && <p className="hint">{Kind.WAV_IS_LARGE}</p>}
             {shown !== undefined && !shown.current && <figcaption className="hint">Diese Fassung ist online, sobald du veröffentlichst.</figcaption>}
           </figure>
           <div className="img-acts">
             <label className="btn-sm img-up" data-busy={sending.kind === "sending" ? "" : undefined}>
               <input
                 type="file"
-                accept={pdf ? "application/pdf" : "image/*"}
+                accept={Kind.ACCEPT[kind]}
                 disabled={sending.kind === "sending"}
                 onChange={(event) => {
                   const file = event.currentTarget.files?.[0]
@@ -222,15 +231,9 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
                 {media.versions.map((entry) => (
                   <label className="img-pick" key={entry.version.name}>
                     <input type="radio" name={`${id}-version`} checked={entry === shown} onChange={() => controller.useVersion(entry.version)} />
-                    {pdf ? (
-                      <span className="lib-thumb lib-pdf" aria-hidden="true">
-                        PDF
-                      </span>
-                    ) : (
-                      <img src={entry.thumbnail} alt="" loading="lazy" />
-                    )}
+                    <Thumb type={entry.version.type} src={entry.thumbnail} />
                     <span>
-                      {entry.current ? "Jetzt online" : "Andere Fassung"}, {sizeOf(entry.version)}
+                      {entry.current ? "Jetzt online" : "Andere Fassung"}, {Kind.measures(entry.version)}
                     </span>
                   </label>
                 ))}
@@ -246,7 +249,7 @@ function MediaFile(props: { readonly editing: Editor.Editing; readonly media: Ap
         <ul className="media-uses" aria-label="Verwendet auf">
           {media.uses.map((use) => (
             <li key={use.page}>
-              <a href={`#/seiten/${use.page}`}>{use.title ?? PageTree.url(use.path)}</a> <small className="hint">{PageTree.url(use.path)}</small>
+              <a href={`#/seiten/${use.page}`}>{use.title ?? PageTree.url(use.path)}</a> {use.page !== Api.SITE && <small className="hint">{PageTree.url(use.path)}</small>}
             </li>
           ))}
         </ul>

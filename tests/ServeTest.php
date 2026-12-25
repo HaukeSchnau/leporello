@@ -12,6 +12,7 @@ final class ServeTest extends TestCase
     use FixtureSite {
         tearDown as private tearDownFixtureSite;
     }
+    use SiteParts;
 
     /** @var resource|null */
     private $server;
@@ -67,6 +68,52 @@ final class ServeTest extends TestCase
         self::assertSame('full', self::decode($session)['stage']);
         foreach (['/', '/search/de/manifest.json', (string) parse_url($this->panel, PHP_URL_PATH)] as $path) {
             self::assertSame(421, $this->get($path, ['Host: evil.test'])[0], $path);
+        }
+    }
+
+    public function testItServesAnyPartOfAFilmAsApacheDoes(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['media:import', __DIR__ . '/fixtures/media/film.mp4']);
+        self::assertSame(0, $exitCode, $stdout);
+        $id = self::decode($stdout)['media'];
+        self::assertIsString($id);
+        $file = self::decode($this->read("media/$id/media.json"))['file'];
+        self::assertIsArray($file);
+        self::assertIsString($file['name']);
+        $path = "/media/$id/{$file['name']}";
+        $bytes = $this->read(ltrim($path, '/'));
+        $size = strlen($bytes);
+        $this->serve();
+
+        [$status, $body, $headers] = $this->get($path);
+        self::assertSame([200, $bytes], [$status, $body]);
+        self::assertStringContainsString("\nContent-Type: video/mp4\n", $headers);
+        self::assertStringContainsString("\nAccept-Ranges: bytes\n", $headers);
+        foreach (['bytes=0-1' => [0, 1], 'bytes=1000-' => [1000, $size - 1], 'bytes=-500' => [$size - 500, $size - 1], "bytes=9-$size" => [9, $size - 1]] as $range => [$from, $to]) {
+            [$status, $body, $headers] = $this->get($path, ["Range: $range"]);
+            self::assertSame([206, substr($bytes, $from, $to - $from + 1)], [$status, $body], $range);
+            self::assertStringContainsString("\nContent-Range: bytes $from-$to/$size", $headers);
+        }
+        self::assertSame(416, $this->get($path, ["Range: bytes=$size-"])[0]);
+    }
+
+    public function testAPartAnIconAndAScriptShowOnThePageInTheKitAndInThePanelsPreview(): void
+    {
+        self::addParts($this->site);
+        $this->serve();
+        $cookie = preg_match('/^Set-Cookie: (leporello_session=[^;]+)/mi', $this->get((string) parse_url($this->panel, PHP_URL_PATH))[2], $found) === 1 ? $found[1] : self::fail('The link logs nobody in.');
+
+        self::assertShowsParts($this->get('/backstube/')[1]);
+        self::assertShowsParts($this->get('/panel/kit/', ["Cookie: $cookie"])[1]);
+        [$status, $preview] = $this->get('/panel/api/pages/pg_01JFQ9ABSCHN1TTE0000000000/preview', ["Cookie: $cookie"]);
+        self::assertSame(200, $status, $preview);
+        self::assertShowsParts((string) preg_replace('~<span data-leporello-field="[^"]*">([^<]*)</span>~', '$1', $preview));
+
+        foreach ([['held', self::SCRIPT, 'js', 'text/javascript; charset=utf-8'], ['telefon', self::ICON, 'svg', 'image/svg+xml']] as [$stem, $bytes, $ending, $type]) {
+            [$status, $body, $headers] = $this->get('/assets/' . self::hashed($stem, $bytes, $ending));
+            self::assertSame([200, $bytes], [$status, $body]);
+            self::assertStringContainsStringIgnoringCase("Content-Type: $type", $headers);
+            self::assertStringContainsString('Cache-Control: public, max-age=31536000, immutable', $headers);
         }
     }
 

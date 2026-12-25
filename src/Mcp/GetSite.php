@@ -6,12 +6,15 @@ namespace Leporello\Mcp;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeSet;
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Media\Library;
+use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\Render\UrlTree;
+use Leporello\Schema\Site;
 use Leporello\SiteFiles;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
@@ -35,13 +38,14 @@ final readonly class GetSite implements Tool
         $nullableString = ['anyOf' => [$string, ['type' => 'null']]];
         $count = ['type' => 'integer', 'minimum' => 0];
         $named = JsonSchema::object(['name' => $string, 'label' => $string]);
+        $translations = ['type' => 'object', 'additionalProperties' => JsonSchema::object(['current' => $count, 'stale' => $count, 'missing' => $count])];
         $fields = ['type' => 'array', 'items' => JsonSchema::object(['name' => $string, 'label' => $string, 'type' => $string, 'required' => ['type' => 'boolean'], 'translatable' => ['type' => 'boolean']])];
 
         return [
             'name' => 'get_site',
             'title' => 'Website overview',
             'description' => 'Start here. Lists every page with its id, path, URL, template, title and how many of its translations are current, stale (the source text changed since) or missing; '
-                . 'the page templates and section types with their fields, variants and tones; every image in the media library with its id (an image field takes it as its value), alt text and the pages that use it; and your open proposals. '
+                . 'the page templates and section types with their fields, variants and tones; the fields that belong to the site and to no page, such as its phone number or footer (siteFields; read and change them like a page, by the id it names); every image in the media library with its id (an image field takes it as its value), alt text and the pages that use it; every other file there, a PDF, a sound file or a film, with its id for a file field; and your open proposals. '
                 . 'Large sites come in parts: while the result has nextCursor, call again with it as cursor.',
             'inputSchema' => [
                 'type' => 'object',
@@ -57,8 +61,9 @@ final readonly class GetSite implements Tool
                     'template' => $string,
                     'status' => $string,
                     'title' => $nullableString,
-                    'translations' => ['type' => 'object', 'additionalProperties' => JsonSchema::object(['current' => $count, 'stale' => $count, 'missing' => $count])],
+                    'translations' => $translations,
                 ])],
+                'siteFields' => JsonSchema::object(['page' => $string, 'label' => $string, 'fields' => $fields, 'translations' => $translations]),
                 'templates' => ['type' => 'array', 'items' => JsonSchema::object(['name' => $string, 'label' => $string, 'fields' => $fields])],
                 'sectionTypes' => ['type' => 'array', 'items' => JsonSchema::object([
                     'name' => $string,
@@ -79,6 +84,16 @@ final readonly class GetSite implements Tool
                     'credit' => $nullableString,
                     'usedOn' => ['type' => 'array', 'items' => $string],
                 ])],
+                'files' => ['type' => 'array', 'items' => JsonSchema::object([
+                    'id' => $string,
+                    'kind' => ['type' => 'string', 'enum' => ['pdf', 'audio', 'video']],
+                    'url' => $string,
+                    'bytes' => $count,
+                    'title' => $nullableString,
+                    'caption' => $nullableString,
+                    'credit' => $nullableString,
+                    'usedOn' => ['type' => 'array', 'items' => $string],
+                ])],
                 'openProposals' => ['type' => 'array', 'items' => JsonSchema::object([
                     'id' => $string,
                     'status' => ['type' => 'string', 'enum' => self::OPEN],
@@ -87,7 +102,7 @@ final readonly class GetSite implements Tool
                     'reviewUrl' => $string,
                 ])],
                 'nextCursor' => $string,
-            ], optional: ['nextCursor']),
+            ], optional: ['siteFields', 'nextCursor']),
             'annotations' => ['readOnlyHint' => true, 'openWorldHint' => false],
         ];
     }
@@ -112,7 +127,6 @@ final readonly class GetSite implements Tool
 
         $listed = [];
         foreach (array_slice($live, $offset, self::PAGE_SIZE, true) as $path => $page) {
-            $template = $schema->template($page->template);
             $title = $page->field('title');
             $url = $tree->urls((string) $path)[$schema->sourceLanguage()] ?? null;
             $listed[] = [
@@ -122,29 +136,45 @@ final readonly class GetSite implements Tool
                 'template' => $page->template,
                 'status' => $page->status,
                 'title' => is_string($title) ? $title : null,
-                'translations' => (object) ($template === null ? [] : Translations::counts(Translations::states($page, $template, $schema))),
+                'translations' => self::translations($page, $schema),
             ];
         }
+        $siteFields = $schema->siteFields();
 
         $next = $offset + self::PAGE_SIZE;
 
         return [
             'site' => ['url' => $tree->origin, 'sourceLanguage' => $schema->sourceLanguage(), 'languages' => [$schema->sourceLanguage(), ...$schema->translationLanguages()]],
             'pages' => $listed,
+            ...($siteFields === null || $pages->pathOf(Page::SITE) === null ? [] : ['siteFields' => [
+                'page' => Page::SITE,
+                'label' => $siteFields->label,
+                'fields' => self::fields($siteFields->toDump()['fields']),
+                'translations' => self::translations($pages->get(Page::SITE), $schema),
+            ]]),
             'templates' => self::templates($dump),
             'sectionTypes' => self::sectionTypes($dump),
-            'images' => $this->images($pages, $tree->origin),
+            ...$this->media($pages, $tree->origin),
             'openProposals' => $this->openProposals($caller, $tree->origin, $schema->sourceLanguage()),
             ...($next < count($live) ? ['nextCursor' => base64_encode("pages:$next")] : []),
         ];
     }
 
+    /** How many of the Page's Translations are in each state, by language. */
+    private static function translations(Page $page, Site $schema): \stdClass
+    {
+        $template = $schema->template($page->template);
+
+        return (object) ($template === null ? [] : Translations::counts(Translations::states($page, $template, $schema)));
+    }
+
     /**
-     * Every image in the library with its metadata in the source language, and the Pages that use it.
+     * Every image in the library with its metadata in the source language and the Pages that use it, and
+     * every other file.
      *
-     * @return list<array<string, mixed>>
+     * @return array{images: list<array<string, mixed>>, files: list<array<string, mixed>>}
      */
-    private function images(Pages $pages, string $origin): array
+    private function media(Pages $pages, string $origin): array
     {
         $byPage = [];
         foreach (array_keys($pages->paths()) as $id) {
@@ -156,7 +186,7 @@ final readonly class GetSite implements Tool
         }
         $uses = Uses::merged($byPage);
         $library = Library::of($this->site);
-        $images = [];
+        [$images, $files] = [[], []];
         foreach ($library->ids() as $id) {
             try {
                 $file = $library->get($id);
@@ -164,24 +194,39 @@ final readonly class GetSite implements Tool
                 continue;
             }
             $version = $file?->file();
-            if ($file === null || !isset($version['width'], $version['height'])) {
+            if ($file === null || $version === null) {
                 continue;
             }
             $text = static fn (string $field): ?string => is_string($file->field($field)) ? $file->field($field) : null;
+            $url = "$origin/media/$id/{$version['name']}";
+            $usedOn = array_values(array_unique(array_column($uses[$id] ?? [], 'page')));
+            if (!isset($version['width'], $version['height'])) {
+                $files[] = [
+                    'id' => $id,
+                    'kind' => Upload::kind($version['type']),
+                    'url' => $url,
+                    'bytes' => $version['size'],
+                    'title' => $text('title'),
+                    'caption' => $text('caption'),
+                    'credit' => $text('credit'),
+                    'usedOn' => $usedOn,
+                ];
+                continue;
+            }
             $images[] = [
                 'id' => $id,
-                'url' => "$origin/media/$id/{$version['name']}",
+                'url' => $url,
                 'width' => $version['width'],
                 'height' => $version['height'],
                 'title' => $text('title'),
                 'alt' => $text('alt'),
                 'caption' => $text('caption'),
                 'credit' => $text('credit'),
-                'usedOn' => array_values(array_unique(array_column($uses[$id] ?? [], 'page'))),
+                'usedOn' => $usedOn,
             ];
         }
 
-        return $images;
+        return ['images' => $images, 'files' => $files];
     }
 
     /**
