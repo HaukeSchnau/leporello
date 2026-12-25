@@ -21,7 +21,7 @@ Where a **Page** stands among the Pages of its folder, as an editor arranged the
 _Avoid_: position, sort order, weight
 
 **Status**:
-Who sees a **Page**: `listed` (public and in menus), `unlisted` (public and searchable, not in menus or lists) or `draft` (not public). The panel calls it "Sichtbarkeit".
+Who sees a **Page**: `listed` (public and in menus), `unlisted` (public, not in menus) or `draft` (not public). The panel calls it "Sichtbarkeit".
 _Avoid_: visibility (in code), state, published flag
 
 **Template**:

@@ -24,7 +24,7 @@ use Leporello\Schema\Template;
 /**
  * The Content part of `leporello check`: every invalid value on every Page and in the Kit's sample
  * Content, each named by its file and Field path, so an agent can fix them all in one pass, every
- * reference to a media file that is not in the library, every URL two Pages share, and every Stale
+ * reference to a media file that is not in the library, every URL two Pages share or that hides a filter, and every Stale
  * translation.
  *
  * @phpstan-type Problem array{file: string, page?: string, field?: string, lang?: string, message: string}
@@ -57,7 +57,43 @@ final readonly class Check
             }
         }
 
+        array_push($problems, ...$this->hiddenFilters($urls));
+
         return [$problems, $stale];
+    }
+
+    /**
+     * Each public Page whose URL is where another Page's list would show the entries of one option: the
+     * Page wins, so nobody could reach that filter.
+     *
+     * @return list<Problem>
+     */
+    private function hiddenFilters(UrlState $state): array
+    {
+        $pages = UrlState::pagesIn($this->content, $this->schema->translationLanguages());
+        $urls = $state->urls();
+        $at = [];
+        foreach ($urls as $path => $byLang) {
+            foreach (($pages[$path] ?? null)?->status === 'draft' ? [] : $byLang as $lang => $url) {
+                $at[$url] = [$path, $lang];
+            }
+        }
+        $problems = [];
+        foreach ($urls as $path => $byLang) {
+            $page = $pages[$path] ?? null;
+            foreach ($page === null ? [] : $this->schema->template($page->template)?->filters($this->schema) ?? [] as $option) {
+                foreach ($byLang as $lang => $url) {
+                    [$by, $its] = $at["$url$option/"] ?? [null, $lang];
+                    if ($by !== null) {
+                        $problems[] = ['file' => "content/$by/page.json", 'page' => (string) $state->id((string) $by)]
+                            + ($its === $this->schema->sourceLanguage() ? ['field' => '$path'] : ['field' => UrlTree::SLUG, 'lang' => $its])
+                            + ['message' => "its URL $url$option/ hides the filter $option of the list at $url"];
+                    }
+                }
+            }
+        }
+
+        return $problems;
     }
 
     /**

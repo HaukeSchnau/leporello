@@ -35,16 +35,17 @@ use Leporello\TestHooks;
  * once when it could tell what is gone: after a redaction (dropPrevious()), and when a Page went offline
  * or was deleted (previous()).
  *
- * Every public Page is searched, in a menu or not, but for the one that answers paths without a Page and
- * those whose Template says `search(false)`. A PDF, a sound file or a film is searched in a language while a
- * public Page in that language holds or links it (PageText), after the Pages, by its URL in the library.
+ * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept out of
+ * the menus and out of search, unless its Template says `search(unlisted: true)`. Even then the Page that
+ * answers paths without one stays out. A PDF, a sound file or a film is searched in a language while a
+ * searched Page in that language holds or links it (PageText), after the Pages, by its URL in the library.
  */
 final readonly class SearchIndex
 {
     public const string FOLDER = 'search';
 
     /** Goes up when the index's layout or its terms change, so every Site builds its index again. */
-    private const int FORMAT = 4;
+    private const int FORMAT = 3;
 
     private string $folder;
     /** The Content's temp folder, which sits on the same file system as `search/`. */
@@ -156,7 +157,9 @@ final readonly class SearchIndex
         $pages = array_fill_keys($languages, []);
         $linked = array_fill_keys($languages, []);
         foreach (UrlTree::of($site)->pages() as $at => [$page, $urls]) {
-            if ($page->status === 'draft' || (string) $at === UrlTree::MISSING) {
+            $found = $page->status === 'listed'
+                || ($page->status === 'unlisted' && (string) $at !== UrlTree::MISSING && $site->schema()->template($page->template)?->searchesUnlisted() === true);
+            if (!$found) {
                 continue;
             }
             foreach ($urls as $lang => $url) {

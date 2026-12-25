@@ -131,7 +131,7 @@ $termine = array_filter($pages->of(\Site\TerminPage::class), static fn ($termin)
 usort($termine, static fn ($a, $b): int => $a->start->raw() <=> $b->start->raw());
 ```
 
-- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them, and with `newestFirst()` by that date across all folders. Drafts and unlisted Pages stay out, though the search finds the unlisted ones. `->search(false)` on a Template keeps its Pages out of the search. Filter in the template, and sort there only when a list needs another order.
+- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them, and with `newestFirst()` by that date across all folders. Drafts and unlisted Pages stay out, of the search too. `->search(unlisted: true)` on a Template lets the search find its unlisted Pages, such as an imprint that is in no menu, and the panel tells the client so. `->search(false)` keeps all its Pages out of the search. Filter in the template, and sort there only when a list needs another order.
 - Each entry is that Page, typed as in its own template, and `$termin->url()` links to it.
 - A date Field prints in the Page's language. `raw()` is the stored value, for `<time datetime>` and for sorting.
 - Leporello renders the list again when one of the Pages changes and when a date it compared passes. You don't clear any cache.
@@ -150,7 +150,7 @@ foreach (\Site\NeuigkeitPageStufeOption::cases() as $option) { … $page->filter
 ```
 
 - Give `paged()` the whole list, filtered and in order. A Template without `->paged()` gets all of it back, so the Section `aktuelles` works on every Page.
-- A Page of its own at the same address wins, so don't let a piece of news have the address of an option.
+- A Page of its own at the same address wins and hides that option, so `check` names a piece of news called `oberstufe`. Give it another address.
 - Old addresses with a number need a line each in `site/redirects.php`: `foreach (range(2, 25) as $n) { $alt["/aktuelles?seite=$n"] = "/aktuelles/seite-$n/"; }`
 
 ### A calendar or RSS beside a Page

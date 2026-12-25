@@ -22,7 +22,7 @@ use Leporello\Schema\Link;
  *
  * A PDF, a sound file and a film have text too: their title, their caption and what was read from the
  * PDF. They are searched while a searched Page holds them in a file Field, or links them in a link Field
- * or in rich text, the same rule that keeps drafts and hidden Sections out.
+ * or in rich text, the same rule that keeps drafts, unlisted Pages and hidden Sections out.
  */
 final readonly class PageText
 {

@@ -19,6 +19,7 @@ final class Template
 
     private Fields $fields;
     private bool $searched = true;
+    private bool $unlistedSearched = false;
     /** @var list<string> */
     private array $folders = [];
     private bool $once = false;
@@ -46,10 +47,14 @@ final class Template
         return $this;
     }
 
-    /** Whether the search index holds its Pages, such as not for a listing with no text of its own. */
-    public function search(bool $searched): self
+    /**
+     * Whether the search index holds its Pages, such as not for a listing with no text of its own. It holds
+     * the listed ones. With $unlisted it holds those that are public but in no menu too.
+     */
+    public function search(bool $searched = true, bool $unlisted = false): self
     {
         $this->searched = $searched;
+        $this->unlistedSearched = $unlisted;
 
         return $this;
     }
@@ -101,6 +106,12 @@ final class Template
         $this->newestFirst = $field;
 
         return $this;
+    }
+
+    /** Whether the search finds its unlisted Pages. */
+    public function searchesUnlisted(): bool
+    {
+        return $this->searched && $this->unlistedSearched;
     }
 
     public function isOnce(): bool
@@ -212,11 +223,11 @@ final class Template
         return $problems;
     }
 
-    /** @return array{label: string, search?: false, under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, search?: false|'unlisted', under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, fields: list<array<string, mixed>>} */
     public function toDump(): array
     {
         return ['label' => $this->label]
-            + ($this->searched ? [] : ['search' => false])
+            + ($this->searched ? ($this->unlistedSearched ? ['search' => 'unlisted'] : []) : ['search' => false])
             + ($this->folders === [] ? [] : ['under' => $this->folders])
             + ($this->once ? ['once' => true] : [])
             + ($this->newestFirst === null ? [] : ['newestFirst' => $this->newestFirst])

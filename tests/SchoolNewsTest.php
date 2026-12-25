@@ -81,6 +81,21 @@ final class SchoolNewsTest extends TestCase
         ], self::decode($this->leporello(['check'])[1])['redirects']);
     }
 
+    public function testCheckNamesAPageThatHidesAFilterOfTheList(): void
+    {
+        $id = $this->writePage('aktuelles/oberstufe', 'neuigkeit', 'listed', ['title' => 'Oberstufe', 'datum' => '2027-01-01', 'stufe' => null], ['en' => ['title' => 'Sixth form']]);
+        $this->writePage('aktuelles/unterstufe', 'neuigkeit', 'draft', ['title' => 'Unterstufe', 'datum' => '2027-01-01', 'stufe' => null]);
+        $list = json_decode($this->read('content/aktuelles/page.json'), true);
+        self::assertIsArray($list);
+        file_put_contents("$this->site/content/aktuelles/page.json", json_encode($list + ['translations' => ['en' => ['$slug' => ['value' => 'news', 'source' => '0000000000000000']]]], JSON_THROW_ON_ERROR));
+
+        $file = 'content/aktuelles/oberstufe/page.json';
+        self::assertSame([
+            ['file' => $file, 'page' => $id, 'field' => '$path', 'message' => 'its URL /aktuelles/oberstufe/ hides the filter oberstufe of the list at /aktuelles/'],
+            ['file' => $file, 'page' => $id, 'field' => '$slug', 'lang' => 'en', 'message' => 'its URL /en/news/oberstufe/ hides the filter oberstufe of the list at /en/news/'],
+        ], self::decode($this->leporello(['check'])[1])['content'], 'Not the draft, which no URL serves.');
+    }
+
     public function testTheExportHoldsTheFeedsAndEveryPartOfTheListAndTheirRedirects(): void
     {
         $this->publish(self::move($this->pageId('aktuelles'), 'aktuelles', 'neues'));

@@ -25,7 +25,7 @@ use Leporello\Users\AssistantToken;
  * change addresses: its `md_` ID as `page`, and `title` or `caption` as `field`, or `$text` for the text
  * read from a PDF, which is no Field. Its `url` is the file's.
  *
- * The index holds what is public, listed or not, so drafts are not found.
+ * The index holds what a visitor's search finds, so drafts are not found, and unlisted Pages only where their Template says so.
  */
 final readonly class SearchContent implements Tool
 {
@@ -47,7 +47,7 @@ final readonly class SearchContent implements Tool
             'title' => 'Search the content',
             'description' => 'Searches the published pages in every language, as the site\'s own search does: German and English word forms, ß and ae, oe, ue spellings, '
                 . 'every word must match, and a word that is nowhere finds nothing. Each hit is one field of a page in one language, best pages first, '
-                . 'with the field\'s path for get_page and propose_change and the text around the match. Drafts are not searched. '
+                . 'with the field\'s path for get_page and propose_change and the text around the match. Drafts are not searched, and unlisted pages only where their template says so. '
                 . 'A PDF, a sound file or a film a page holds or links is a hit too: its page is the file\'s md_ ID and its field is title, caption or $text, the text read from a PDF.',
             'inputSchema' => [
                 'type' => 'object',

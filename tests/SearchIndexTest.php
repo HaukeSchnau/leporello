@@ -16,6 +16,7 @@ final class SearchIndexTest extends TestCase
 {
     use CrashHarness;
     use SearchPages;
+    use TestPdfs;
     use FixtureSite {
         setUp as copyFixture;
         tearDown as removeFixture;
@@ -83,7 +84,7 @@ final class SearchIndexTest extends TestCase
         self::assertNull($after['previous']);
     }
 
-    public function testOnlyTheTextAVisitorReadsOnAPublicPageIsSearched(): void
+    public function testOnlyTheTextAVisitorReadsOnAListedPageIsSearched(): void
     {
         $schema = $this->read('site/schema.php');
         $schema = str_replace("Text::make('raum', 'Raum')->translatable(false)", "Text::make('raum', 'Raum')->translatable(false)->search(false)", $schema);
@@ -95,9 +96,7 @@ final class SearchIndexTest extends TestCase
         file_put_contents("$this->site/content/backstube/page.json", $backstube);
         $this->writePage('sonderangebot', 'angebot', 'listed', ['title' => 'Sonderangebot', 'gilt' => ['von' => '2027-01-01', 'bis' => '2027-01-31']]);
         $this->writePage('entwurf', 'artikel', 'draft', ['title' => 'Entwurfsseite', 'text' => self::doc('Noch nicht fertig.')]);
-        $this->writePage('impressum', 'artikel', 'unlisted', ['title' => 'Impressum', 'text' => self::doc('In keinem Menü.')]);
-        $this->writePage('404', 'artikel', 'unlisted', ['title' => 'Nichts gefunden', 'text' => self::doc('Hier war nie etwas.')]);
-        $this->writePage('404-tage', 'artikel', 'unlisted', ['title' => 'Vierhundertvier Tage', 'text' => self::doc('Eine andere Seite.')]);
+        $this->writePage('versteckt', 'artikel', 'unlisted', ['title' => 'Geheimseite', 'text' => self::doc('Nur mit dem Link zu finden.')]);
 
         $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest im Garten');
 
@@ -112,11 +111,37 @@ final class SearchIndexTest extends TestCase
             'The list items, rich text and Embed of the visible Sections, not the hidden hero.',
         );
         self::assertSame(['/termine/brotbackkurs/'], $this->urls('Brotbackkurs'));
-        self::assertSame(['/impressum/'], $this->urls('Impressum'), 'Public, though in no menu.');
-        foreach (['Hafen', 'Sonderangebot', 'Entwurfsseite', 'Nichts gefunden', 'md_01JFQB00000000000000000000', '2027', '49', 'example', 'kurse', '4298'] as $query) {
+        foreach (['Hafen', 'Sonderangebot', 'Entwurfsseite', 'Geheimseite', 'md_01JFQB00000000000000000000', '2027', '49', 'example', 'kurse', '4298'] as $query) {
             self::assertSame([], $this->urls($query), $query);
         }
-        self::assertEqualsCanonicalizing(['/', '/404-tage/', '/backstube/', '/impressum/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $this->indexedUrls('de'), 'Not the draft, the Page for paths without one or the Page of a Template that is not searched.');
+        self::assertEqualsCanonicalizing(['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $this->indexedUrls('de'), 'Not the draft, the unlisted Page or the Page of a Template that is not searched.');
+    }
+
+    /** An editor may have taken a Page out of the search by taking it out of the menu, so only the Schema changes that. */
+    public function testTheSearchFindsUnlistedPagesOnlyOfATemplateThatSaysSo(): void
+    {
+        file_put_contents("$this->site.pdf", self::textPdf(['Roggenmischbrot 3,90 €']));
+        $pdf = self::decode($this->leporello(['media:import', "$this->site.pdf"])[1])['media'];
+        self::assertIsString($pdf);
+        unlink("$this->site.pdf");
+        $link = (object) ['type' => 'doc', 'content' => [(object) ['type' => 'paragraph', 'content' => [(object) ['type' => 'text', 'marks' => [(object) ['type' => 'link', 'attrs' => (object) ['href' => $pdf]]], 'text' => 'Preisliste']]]]];
+        $this->writePage('impressum', 'artikel', 'unlisted', ['title' => 'Impressum', 'text' => $link]);
+        $this->writePage('404', 'artikel', 'unlisted', ['title' => 'Nichts gefunden', 'text' => self::doc('Hier war nie etwas.')]);
+        $this->writePage('entwurf', 'artikel', 'draft', ['title' => 'Entwurfsseite', 'text' => self::doc('Noch nicht fertig.')]);
+        $this->writePage('danke', 'seite', 'unlisted', ['title' => 'Dankeschön']);
+        $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
+        $before = $this->indexedUrls('de');
+        self::assertEqualsCanonicalizing(['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $before);
+        self::assertSame([], $this->urls('Roggenmischbrot'), 'Nor a PDF that only an unlisted Page links.');
+
+        file_put_contents("$this->site/site/schema.php", str_replace("Template::make('artikel', 'Artikel')", "Template::make('artikel', 'Artikel')->search(unlisted: true)", $this->read('site/schema.php')));
+        $this->publish('cs_01JFZ000000000000000000002', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt');
+
+        self::assertSame(['/impressum/'], $this->urls('Impressum'));
+        self::assertStringStartsWith("/media/$pdf/", $this->urls('Roggenmischbrot')[0] ?? '');
+        self::assertEqualsCanonicalizing([...$before, '/impressum/', ...$this->urls('Roggenmischbrot')], $this->indexedUrls('de'), 'Not the draft, the Page for paths without one or the unlisted Page of another Template.');
+        $this->leporello(['build']);
+        self::assertStringContainsString('"search": "unlisted"', $this->read('build/schema.json'));
     }
 
     /** A Publish takes what is still the same from the version before. The Export builds its index from nothing. */

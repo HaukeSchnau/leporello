@@ -164,6 +164,8 @@ const Template = Schema.Struct({
   under: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Whether a Site has one Page of it at most. */
   once: Schema.optionalKey(Schema.Boolean),
+  /** Which of its Pages the Site's search finds: none, or the unlisted ones too. Without it, the listed ones. */
+  search: Schema.optionalKey(Schema.Literals([false, "unlisted"])),
   fields: Schema.Array(Field),
 })
 export interface Template extends Schema.Schema.Type<typeof Template> {}
