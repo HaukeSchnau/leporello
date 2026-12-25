@@ -36,13 +36,13 @@ final class Mp4
     /** A film has a few hundred boxes. More than this is a file made to keep the server busy. */
     private const int MAX_BOXES = 10_000;
 
-    /** The largest sample table read of a track that goes: about 250,000 samples. */
-    private const int MAX_TABLE = 1 << 20;
+    /** The largest sample table read: about 4 million samples, a day of sound. */
+    private const int MAX_TABLE = 1 << 24;
 
     private int $boxes = 0;
     private int $blanked = 0;
-    /** @var array{int, int} where the box that describes every track starts and ends */
-    private array $moov = [0, 0];
+    /** @var non-empty-list<array{int, int}> where the content of each `mdat` starts and ends, in the order of the file */
+    private array $media = [[0, 0]];
 
     /** @param resource $file */
     private function __construct(private $file, private int $size, private string $name) {}
@@ -55,7 +55,7 @@ final class Mp4
 
     /**
      * Checks that the boxes fill the file from its first byte to its last, and takes out in place what
-     * no player needs.
+     * no player needs. What it wrote is read again: the same tracks must be there, with the same samples.
      *
      * @param string $path a file of the Site's own, never the person's
      * @param string $name the client's file name, for messages
@@ -77,47 +77,73 @@ final class Mp4
     /** @return 'audio/mp4'|'video/mp4' */
     private function cleaned(): string
     {
+        [$kept, $gone, $needless] = $this->parts();
+        $samples = $this->samples($kept);
+        foreach ($gone as [$start, $from, $to]) {
+            $this->blankSamples($from, $to);
+            $this->free($start, $from, $to);
+        }
+        foreach ($needless as [$start, $from, $to]) {
+            $this->free($start, $from, $to);
+        }
+        foreach ($kept as [, $from, $to]) {
+            $this->keepWithin('trak', $from, $to);
+        }
+        $this->boxes = 0;
+        if ($this->parts()[0] !== $kept || $this->samples($kept) !== $samples) {
+            throw $this->damaged();
+        }
+
+        return in_array('vide', array_column($kept, 0), true) ? 'video/mp4' : 'audio/mp4';
+    }
+
+    /**
+     * The tracks that stay, each with its kind and where its content starts and ends, then the tracks and
+     * the other boxes that go, each with where it starts and where its content starts and ends.
+     *
+     * @return array{non-empty-list<array{'soun'|'vide', int, int}>, list<array{int, int, int}>, list<array{int, int, int}>}
+     */
+    private function parts(): array
+    {
         $brand = $this->read(8, 4);
         if ($brand === 'qt  ') {
             throw new Refused(Refusal::Mov, "$this->name is a QuickTime film (MOV), which not every browser plays. Save it as MP4 with H.264.");
         }
-        $top = $this->inside(0, $this->size);
+        $top = $this->inside(0, $this->size, true);
         $moov = array_values(array_filter($top, static fn (array $box): bool => $box[0] === 'moov'));
-        if (count($moov) !== 1 || !in_array('mdat', array_column($top, 0), true)) {
+        $media = array_values(array_filter($top, static fn (array $box): bool => $box[0] === 'mdat'));
+        if (count($moov) !== 1 || $media === []) {
             throw new Refused(Refusal::Silent, "$this->name is no MP4 with a film or sound in it.");
         }
-        $this->moov = [$moov[0][1], $moov[0][3]];
+        $this->media = array_map(static fn (array $box): array => [$box[2], $box[3]], $media);
         $inMoov = $this->inside($moov[0][2], $moov[0][3]);
         if (in_array('mvex', array_column($inMoov, 0), true)) {
             throw new Refused(Refusal::Fragmented, "$this->name is a fragmented MP4, as a live recording writes it, in which a browser cannot seek. Save it as an ordinary MP4.");
         }
         // The pictures an M4A may have are its chapters' covers, not a film.
         $isAudio = str_starts_with($brand, 'M4A') || str_starts_with($brand, 'M4B');
-        $kinds = [];
+        [$kept, $gone, $needless] = [[], [], []];
         foreach ($inMoov as [$type, $start, $from, $to]) {
-            if ($type !== 'trak') {
-                continue;
-            }
-            $kind = $this->kind($from, $to);
+            $kind = $type === 'trak' ? $this->kind($from, $to) : '';
             if ($kind === 'soun' || ($kind === 'vide' && !$isAudio)) {
-                $kinds[$kind] = true;
                 $this->checkCodec($kind, $from, $to);
-                $this->keepWithin('trak', $from, $to);
-            } else {
-                $this->blankSamples($from, $to);
-                $this->free($start, $from, $to);
+                $kept[] = [$kind, $from, $to];
+            } elseif ($type === 'trak') {
+                $gone[] = [$start, $from, $to];
+            } elseif (!in_array($type, self::KEPT['moov'], true)) {
+                $needless[] = [$start, $from, $to];
             }
         }
-        if ($kinds === []) {
+        if ($kept === []) {
             throw new Refused(Refusal::Silent, "$this->name is no MP4 with a film or sound in it.");
         }
-        foreach ([...$top, ...$inMoov] as [$type, $start, $from, $to]) {
-            if (!in_array($type, [...self::KEPT['file'], ...self::KEPT['moov']], true)) {
-                $this->free($start, $from, $to);
+        foreach ($top as [$type, $start, $from, $to]) {
+            if (!in_array($type, self::KEPT['file'], true)) {
+                $needless[] = [$start, $from, $to];
             }
         }
 
-        return isset($kinds['vide']) ? 'video/mp4' : 'audio/mp4';
+        return [$kept, $gone, $needless];
     }
 
     /** Frees every box below a kept one that no player needs. */
@@ -135,9 +161,10 @@ final class Mp4
     /**
      * The boxes that fill the bytes $from to $to.
      *
+     * @param bool $isFile whether that is the whole file, whose last box may be an `mdat` that runs to its end
      * @return list<array{string, int, int, int}> each one's type, where it starts, and where its content starts and ends
      */
-    private function inside(int $from, int $to): array
+    private function inside(int $from, int $to, bool $isFile = false): array
     {
         $boxes = [];
         while ($from < $to) {
@@ -148,6 +175,8 @@ final class Mp4
             if ($size === 1) {
                 $size = self::number($head, 8) << 32 | self::number($head, 12);
                 $header = 16;
+            } elseif ($size === 0 && $isFile && $type === 'mdat') {
+                $size = $to - $from;
             }
             if ($size < $header || $size > $to - $from) {
                 throw $this->damaged();
@@ -202,52 +231,100 @@ final class Mp4
         }
     }
 
-    /** Overwrites the samples of a track that goes, which its tables find: how many a chunk has, how large each is, and where each chunk starts. */
+    /** Overwrites the samples of a track that goes. */
     private function blankSamples(int $from, int $to): void
     {
-        $perChunk = $this->table($from, $to, 'stsc');
-        $sizes = $this->table($from, $to, 'stsz');
-        $wide = $this->table($from, $to, 'co64');
-        $offsets = $wide === [] ? array_slice($this->table($from, $to, 'stco'), 2) : [];
-        for ($i = 2; $i + 1 < count($wide); $i += 2) {
-            $offsets[] = $wide[$i] << 32 | $wide[$i + 1];
-        }
-        // Every table starts with its version, and `stsz` then says one size for all samples, or 0.
-        [, $size, $count] = $sizes + [0, 0, 0];
-        $sample = 0;
-        $run = 2;
-        foreach ($offsets as $chunk => $at) {
-            while (($perChunk[$run + 3] ?? PHP_INT_MAX) <= $chunk + 1) {
-                $run += 3;
-            }
-            $samples = min($perChunk[$run + 1] ?? 0, $count - $sample);
-            $length = $size > 0 ? $size * $samples : array_sum(array_slice($sizes, 3 + $sample, max(0, $samples)));
-            $sample += $samples;
-            if ($at + $length > $this->size || ($at < $this->moov[1] && $at + $length > $this->moov[0])) {
+        $chunks = $this->chunks($from, $to);
+        foreach ($chunks as [$at, $end]) {
+            if (!$this->isMedia($at, $end)) {
                 throw $this->damaged();
             }
-            $this->blank($at, $at + $length);
+            $this->blank($at, $end);
         }
-        if ($sample < $count || ($offsets !== [] && $count === 0)) {
+        if (!$chunks->getReturn()) {
             throw $this->damaged();
         }
     }
 
-    /** @return list<int> a sample table as its 32-bit numbers, empty when the track has none */
-    private function table(int $from, int $to, string $type): array
+    /**
+     * The samples of $tracks, as one hash.
+     *
+     * @param list<array{string, int, int}> $tracks from parts()
+     */
+    private function samples(array $tracks): string
     {
-        $table = $this->find($from, $to, 'mdia', 'minf', 'stbl', $type);
-        if ($table === null) {
-            return [];
+        $hash = hash_init('xxh128');
+        $left = 2 * $this->size;
+        foreach ($tracks as [, $from, $to]) {
+            foreach ($this->chunks($from, $to) as [$at, $end]) {
+                $left -= $end - $at;
+                if ($left < 0) {
+                    throw $this->damaged();
+                }
+                fseek($this->file, $at);
+                hash_update_stream($hash, $this->file, $end - $at);
+            }
         }
-        [$start, $end] = $table;
-        if ($end - $start > self::MAX_TABLE) {
-            throw new Refused(Refusal::Damaged, "$this->name has a data track too long to take out. Save it as a new MP4 without it.");
-        }
-        /** @var array<int, int>|false $numbers */
-        $numbers = $end - $start < 4 ? [] : unpack('N*', $this->read($start, ($end - $start) & ~3));
 
-        return array_values($numbers === false ? [] : $numbers);
+        return hash_final($hash);
+    }
+
+    /**
+     * Where each chunk of a track starts and ends, which its tables say: how many samples a chunk has, how
+     * large each is, and where each chunk starts.
+     *
+     * @return \Generator<int, array{int, int}, mixed, bool> whether the chunks hold every sample the tables name
+     */
+    private function chunks(int $from, int $to): \Generator
+    {
+        $perChunk = $this->table($from, $to, 'stsc');
+        $sizes = $this->table($from, $to, 'stsz');
+        $offsets = $this->table($from, $to, 'co64');
+        $width = $offsets === '' ? 4 : 8;
+        $offsets = $offsets === '' ? $this->table($from, $to, 'stco') : $offsets;
+        // Every table starts with its version, and `stsz` then says one size for all samples, or 0.
+        [$size, $count] = [self::number($sizes, 4), self::number($sizes, 8)];
+        [$sample, $run] = [0, 8];
+        for ($chunk = 1, $i = 8; $i + $width <= strlen($offsets); $chunk++, $i += $width) {
+            $at = $width === 4 ? self::number($offsets, $i) : self::number($offsets, $i) << 32 | self::number($offsets, $i + 4);
+            while ($run + 12 < strlen($perChunk) && self::number($perChunk, $run + 12) <= $chunk) {
+                $run += 12;
+            }
+            $samples = min(self::number($perChunk, $run + 4), $count - $sample);
+            $length = $size > 0 ? $size * $samples : array_sum(unpack('N*', substr($sizes, 12 + 4 * $sample, 4 * $samples)) ?: []);
+            $sample += $samples;
+            if ($at < 0 || $at + $length > $this->size) {
+                throw $this->damaged();
+            }
+            if ($length > 0) {
+                yield [$at, (int) ($at + $length)];
+            }
+        }
+
+        return $sample === $count && ($size > 0 || strlen($sizes) >= 12 + 4 * $count) && ($count > 0 || strlen($offsets) <= 8);
+    }
+
+    /** Whether the bytes $at to $end lie in one `mdat`, where samples are. */
+    private function isMedia(int $at, int $end): bool
+    {
+        [$box, $after] = [0, count($this->media)];
+        while ($after - $box > 1) {
+            $middle = intdiv($box + $after, 2);
+            [$box, $after] = $this->media[$middle][0] <= $at ? [$middle, $after] : [$box, $middle];
+        }
+
+        return $at >= $this->media[$box][0] && $end <= $this->media[$box][1];
+    }
+
+    /** The bytes of a sample table, empty when the track has none. */
+    private function table(int $from, int $to, string $type): string
+    {
+        [$start, $end] = $this->find($from, $to, 'mdia', 'minf', 'stbl', $type) ?? [0, 0];
+        if ($end - $start > self::MAX_TABLE) {
+            throw new Refused(Refusal::Damaged, "$this->name has a track of more samples than Leporello can check.");
+        }
+
+        return $this->read($start, $end - $start);
     }
 
     /** Turns a box into a `free` one of the same size, which holds nothing. */
