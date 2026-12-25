@@ -5,7 +5,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><?= $page->title() ?></title>
+<?php Site\Parts\metadaten($page) ?>
 <?= $page->hreflang() ?>
+<link rel="icon" href="<?= Site\asset('icon.svg') ?>" type="image/svg+xml">
 <?= $stylesheet ?>
 <?= $search ?>
 </head>

@@ -27,8 +27,10 @@ Both must pass with every list empty before you hand the work back. `stale` list
 | `site/sections/<type>.php` | One per Section type. It sees `$section`, `$page`, `$pages` and `$dates`. Leporello writes the `<section>` around it |
 | `site/sections/<type>.css` | The Section type's styles |
 | `site/sections/<type>.sample.json` | The Fields of one Section of the type, for the Kit preview, with the moment and the Pages it shows |
+| `site/parts/<name>.php`, `<name>.css` | What several templates share: functions, and the styles of what they print |
+| `site/scripts/<name>.js` | The Site's own JavaScript |
 | `site/theme.css` | Type, spacing and shape for the whole Site. No colours |
-| `assets/fonts/` | The self-hosted fonts and their licences |
+| `assets/` | The design's own files, such as icons, logos and `fonts/` with their licences. A client's photos belong in `media/` |
 | `content/`, `media/` | Pages, the Change log and the media library |
 | `storage/`, `build/`, `public/` | Generated or private. Never commit them |
 
@@ -62,6 +64,18 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | Whether there is anything to print | `$section->titel->isEmpty()`, on every value but numbers, toggles, selects and lists |
 
 A heading's `id` never holds an underscore, so give your own `id`s one, such as `suche_feld`.
+
+## Parts, scripts and files of the design
+
+Templates, the layout and parts name all three, and `check` finds a wrong name or argument.
+
+- **A part** is a typed PHP function in the namespace `Site\Parts`: `<?php Site\Parts\seitenkopf($page->lang(), $page->title) ?>`. It sees only what you pass, `$dates` included. Each selector in `site/parts/<name>.css` starts with `.<name>`. Look at `site/parts/seitenkopf.php` first.
+- **A script:** `<?= Site\script('galerie') ?>` loads `site/scripts/galerie.js`, on the Pages that print it only. It is a module: it runs once, after the HTML is read, and its variables are its own. It can't import another file, so put a library into the script that uses it.
+- **A file:** `<?= Site\asset('icons/telefon.svg') ?>` is the URL of `assets/icons/telefon.svg`. It takes SVG, PNG, JPG, WebP and fonts. In a part, write `\Site\asset()`.
+- **A changing name** needs its values in the type, as in `@param 'telefon'|'karte' $icon` for `"icons/$icon.svg"`.
+- **Every Page must be readable without its scripts,** because the panel's preview runs none. Hide something only once its script is there: `galerie.classList.add('js')` in the script, then `.galerie.js .galerie-bild { opacity: 0 }`.
+
+`site/parts/metadaten.php` prints the description, the canonical link and Open Graph. Extend it when a Template gets a Field that says it better.
 
 ## Adding a Section type
 
