@@ -21,6 +21,7 @@ abstract class Field
 
     private ?string $help = null;
     private bool $required = false;
+    private ?When $when = null;
     private bool $searched = true;
     private string|int|float|bool|null $default = null;
     /** @var list<string> what a builder call got wrong, reported by `check` rather than thrown */
@@ -50,6 +51,22 @@ abstract class Field
         return $this;
     }
 
+    /**
+     * Shows the Field only while $field, a select or a toggle above it, holds one of $values: an option's
+     * value, or `true` or `false`. See When for what a hidden Field is.
+     */
+    public function when(string $field, string|bool ...$values): static
+    {
+        $this->when = new When($field, array_values($values));
+
+        return $this;
+    }
+
+    public function condition(): ?When
+    {
+        return $this->when;
+    }
+
     /** Whether the search index holds the Field's text. A Field of a type that holds no text never has any. */
     public function search(bool $searched): static
     {
@@ -72,12 +89,13 @@ abstract class Field
         return $this->default;
     }
 
-    /** @return array<string, mixed> the dump entry: name, type, label, help, required, default, translatable, search, then the type's rules */
+    /** @return array<string, mixed> the dump entry: name, type, label, help, required, when, default, translatable, search, then the type's rules */
     final public function toDump(): array
     {
         return ['name' => $this->name, 'type' => $this->type(), 'label' => $this->label]
             + ($this->help === null ? [] : ['help' => $this->help])
             + ($this->required ? ['required' => true] : [])
+            + ($this->when === null ? [] : ['when' => $this->when->toDump()])
             + ($this->default === null ? [] : ['default' => $this->default])
             + ($this->isTranslatable() ? ['translatable' => true] : [])
             + ($this->searched ? [] : ['search' => false])

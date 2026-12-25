@@ -1,0 +1,268 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Seam 2: a Field that shows only at some values of another, and a select with several options, for `check`,
+ * Publish, a visitor in both languages and an Assistant over `/mcp`, who also learns of colours and of Sections
+ * without Tones here. ColoursTest covers those for everyone else.
+ */
+final class ConditionalFieldsTest extends TestCase
+{
+    use SecondFactorLogin;
+    use FirstAdmin;
+    use McpCalls;
+    use Webspace {
+        setUp as private setUpWebspace;
+    }
+
+    private const string KURS = 'pg_01JFQ9BR0T0000000000000000';
+    private const string HERO = 'inhalt/se_01JFQA0HER0000000000000000';
+    private const string SET = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+    private const string FIELDS = "Select::make('ort', 'Ort')->options(backstube: 'Backstube', anderer: 'Anderer Ort'), Text::make('ortsname', 'Name des Ortes')->required()->when('ort', 'anderer'), Toggle::make('mitPlan', 'Mit Plan')->when('ort', 'anderer'), Text::make('weg', 'Weg')->when('mitPlan', true), Select::make('tage', 'Tage')->options(mo: 'Montag', mi: 'Mittwoch', fr: 'Freitag')->multiple(),";
+
+    /** How many Change sets the test published. */
+    private int $sets = 0;
+
+    protected function setUp(): void
+    {
+        $this->setUpWebspace();
+        $release = $this->release();
+        self::replaceIn("$release/site/schema.php", "Template::make('termin', 'Termin')->fields(\n            \$titel(),", "Template::make('termin', 'Termin')->fields(\n            \$titel(), " . self::FIELDS);
+        self::replaceIn("$release/site/schema.php", "Image::make('bild', 'Bild'),\n            ),", "Image::make('bild', 'Bild'), " . self::FIELDS . "\n            ),");
+        file_put_contents("$release/site/templates/termin.php", <<<'PHP'
+            <?php /** @var \Site\TerminPage $page */ ?>
+            <p>Ort: <?= $page->ort?->label() ?>/<?= $page->ortsname ?>/<?= $page->mitPlan ? 'Plan' : 'ohne' ?>/<?= $page->weg ?>.</p>
+            <p>Tage: <?= implode(', ', array_map(static fn (\Site\TerminPageTageOption $tag): string => $tag->label(), $page->tage)) ?>.</p>
+            PHP);
+        $this->rebuild();
+    }
+
+    public function testAHiddenFieldKeepsItsValueButNoTemplateAndNoVisitorSeesIt(): void
+    {
+        $this->kurs(['ort' => 'backstube', 'ortsname' => 'Rathaus', 'mitPlan' => true, 'weg' => 'Über den Hof'], ['ortsname' => 'Town hall']);
+        self::assertSame([[], []], $this->check(), 'A hidden Field is not required, and its Translation is not stale.');
+        self::assertStringContainsString('<p>Ort: Backstube//ohne/.</p>', $this->get('/termine/brotbackkurs/')['body']);
+        self::assertStringContainsString('<p>Ort: Backstube//ohne/.</p>', $this->get('/en/termine/brotbackkurs/')['body']);
+
+        $this->publish([[self::KURS, 'ort', 'backstube', 'anderer']]);
+
+        self::assertStringContainsString('<p>Ort: Anderer Ort/Rathaus/Plan/Über den Hof.</p>', $this->get('/termine/brotbackkurs/')['body']);
+        self::assertStringContainsString('<p>Ort: Anderer Ort/Town hall/Plan/', $this->get('/en/termine/brotbackkurs/')['body']);
+    }
+
+    public function testAValueThatMakesARequiredFieldShowNeedsItFilled(): void
+    {
+        $this->kurs(['ort' => 'backstube', 'ortsname' => null]);
+        self::assertSame([[], []], $this->check());
+
+        self::assertSame(
+            [['page' => self::KURS, 'field' => 'ortsname', 'message' => 'is required', 'code' => 'invalidValue']],
+            $this->publishAnswer([[self::KURS, 'ort', 'backstube', 'anderer']])['problems'] ?? null,
+        );
+        self::assertSame('live', $this->publishAnswer([[self::KURS, 'ort', 'backstube', 'anderer'], [self::KURS, 'ortsname', null, 'Rathaus']])['result']);
+        self::assertSame(
+            [['page' => self::KURS, 'field' => 'ortsname', 'message' => 'is required', 'code' => 'invalidValue']],
+            $this->publishAnswer([[self::KURS, 'ortsname', 'Rathaus', null]])['problems'] ?? null,
+        );
+        self::assertSame('live', $this->publishAnswer([[self::KURS, 'ort', 'anderer', 'backstube'], [self::KURS, 'ortsname', 'Rathaus', null]])['result']);
+    }
+
+    public function testAnAssistantIsToldWhenAFieldShowsAndCannotFillAHiddenOne(): void
+    {
+        $this->kurs(['ort' => 'backstube', 'ortsname' => null]);
+        $this->connectAssistant('anna@backstube-moewe.test', 'Sauerteig seit 1987');
+
+        $fields = array_column(self::array($this->tool('get_page', ['page' => self::KURS])['fields']), null, 'path');
+        self::assertSame('text, one line, required, shown and settable only while ort is anderer, translatable', self::at($fields, 'ortsname', 'rules'));
+        self::assertSame('a list of any of mo (Montag), mi (Mittwoch), fr (Freitag)', self::at($fields, 'tage', 'rules'));
+        self::assertSame([], (array) self::at($fields, 'ortsname', 'translations'), 'Nothing to translate while it is hidden.');
+        $schema = $this->tool('get_schema', ['template' => 'termin']);
+        self::assertSame(['type' => 'null'], self::at($schema, 'schema', 'properties', 'ortsname', 'anyOf', 1), 'It may be empty.');
+
+        self::assertSame(
+            'changes[0].field (Name des Ortes): is hidden, so no visitor would see the value: its rules in get_page say when it shows; change that Field too, or leave this one out',
+            $this->refusal([['op' => 'set', 'page' => self::KURS, 'field' => 'ortsname', 'value' => 'Rathaus']]),
+        );
+        self::assertSame('changes[0].fields.ortsname (Name des Ortes): is hidden, so no visitor would see the value: its rules in get_page say when it shows; change that Field too, or leave this one out', $this->refusal([
+            ['op' => 'add_section', 'page' => 'backstube', 'type' => 'hero', 'variant' => 'schlicht', 'tone' => 'hell', 'fields' => ['titel' => 'Neu', 'ortsname' => 'Rathaus']],
+        ]));
+        self::assertSame('changes[0]: ' . self::HERO . '/ortsname is required', $this->refusal([['op' => 'set', 'page' => 'backstube', 'field' => self::HERO . '/ort', 'value' => 'anderer']]));
+
+        $proposal = $this->tool('propose_change', ['note' => 'Neuer Ort', 'changes' => [
+            ['op' => 'set', 'page' => self::KURS, 'field' => 'ortsname', 'value' => 'Rathaus'],
+            ['op' => 'set', 'page' => self::KURS, 'field' => 'ort', 'value' => 'anderer'],
+            ['op' => 'set', 'page' => self::KURS, 'field' => 'tage', 'value' => ['fr', 'mo']],
+        ]]);
+        self::assertSame(['mo', 'fr'], self::at($proposal, 'changes', 2, 'after'), "In the Schema's order.");
+    }
+
+    public function testAnAssistantSetsAColourAndLeavesTheToneOfASectionThatHasNoneOfItsOwn(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        self::replaceIn($schema, "->variants(normal: 'Normal', zentriert: 'Zentriert')\n            ->tones('hell')", "->variants(normal: 'Normal', zentriert: 'Zentriert')");
+        self::replaceIn($schema, '    ->kit(', "    ->colours(blau: '#1e3a4c')\n    ->kit(");
+        self::replaceIn($schema, "Text::make('titel', 'Überschrift')->required()->maxLength(70),", "Text::make('titel', 'Überschrift')->required()->maxLength(70), \\Leporello\\Schema\\Colour::make('farbe', 'Farbe')->options(blau: 'Blau')->free(),");
+        $this->rebuild();
+        $this->connectAssistant('anna@backstube-moewe.test', 'Sauerteig seit 1987');
+        $text = 'inhalt/se_01JFQA0TXT0000000000000000';
+
+        $page = $this->tool('get_page', ['page' => 'backstube']);
+        self::assertSame([null, []], [self::at($page, 'sections', 2, 'tone'), self::at($page, 'sections', 2, 'tones')]);
+        self::assertSame('one of the colours blau (Blau), or a colour as #rrggbb', self::at(array_column(self::array($page['fields']), null, 'path'), self::HERO . '/farbe', 'rules'));
+        self::assertSame(['type' => 'null', 'description' => 'It takes the tone of its page.'], self::at($this->tool('get_schema', ['sectionType' => 'text']), 'schema', 'properties', 'tone'));
+
+        $refused = 'the Section type has no Tones of its own: its Sections take the Tone of the Page';
+        self::assertSame("changes[0].field: $refused", $this->refusal([['op' => 'set', 'page' => 'backstube', 'field' => "$text/\$tone", 'value' => 'hell']]));
+        self::assertSame("changes[0].tone: $refused", $this->refusal([['op' => 'add_section', 'page' => 'backstube', 'type' => 'text', 'variant' => 'normal', 'tone' => 'hell', 'fields' => ['text' => 'Neu']]]));
+        self::assertSame('changes[0].value (Farbe): must be one of blau or a colour as #rrggbb, got "rot"', $this->refusal([['op' => 'set', 'page' => 'backstube', 'field' => self::HERO . '/farbe', 'value' => 'rot']]));
+        $proposal = $this->tool('propose_change', ['note' => 'Farbe', 'changes' => [
+            ['op' => 'set', 'page' => 'backstube', 'field' => self::HERO . '/farbe', 'value' => 'blau'],
+            ['op' => 'add_section', 'page' => 'backstube', 'type' => 'text', 'variant' => 'normal', 'fields' => ['text' => 'Neu']],
+        ]]);
+        self::assertSame(['blau', null], [self::at($proposal, 'changes', 0, 'after'), self::at($proposal, 'changes', 1, 'after', 'tone')]);
+    }
+
+    public function testSeveralOptionsReachTheTemplateAsAList(): void
+    {
+        $this->kurs(['tage' => ['mo', 'fr']]);
+
+        self::assertStringContainsString('<p>Tage: Montag, Freitag.</p>', $this->get('/termine/brotbackkurs/')['body']);
+        self::assertSame(0, $this->leporello(['check'], self::REAL_PHPSTAN)[0], 'PHPStan knows the list and its enum.');
+    }
+
+    /** @return iterable<string, array{mixed, string}> */
+    public static function wrongOptions(): iterable
+    {
+        yield 'one alone' => ['mo', 'must be a list of options of mo, mi, fr, got "mo"'];
+        yield 'one it does not have' => [['mo', 'so'], 'may hold only mo, mi, fr, got "so"'];
+        yield 'one twice' => [['mo', 'mo'], 'holds an option twice'];
+    }
+
+    #[DataProvider('wrongOptions')]
+    public function testCheckNamesOptionsTheSelectDoesNotTake(mixed $value, string $message): void
+    {
+        $this->kurs(['tage' => $value]);
+
+        self::assertSame([$message], array_column($this->check()[0], 'message'));
+    }
+
+    /** @return iterable<string, array{string, string}> a Field and what is wrong with when it shows */
+    public static function wrongConditions(): iterable
+    {
+        yield 'a Field below it' => ["Text::make('neu', 'Neu')->when('ort', 'anderer')", 'shows by ort, which is no select and no toggle above it among the same Fields'];
+        yield 'a text' => ["Text::make('neu', 'Neu')->when('title', 'anderer')", 'shows by title, which is no select and no toggle above it among the same Fields'];
+        yield 'a value it never has' => ["Toggle::make('an', 'An'), Text::make('neu', 'Neu')->when('an', 'ja')", 'shows when an is "ja", which it never is'];
+        yield 'no value' => ["Toggle::make('an', 'An'), Text::make('neu', 'Neu')->when('an')", "names no value of an to show at, as in when('an', true)"];
+        yield 'a stack of Sections' => ["Toggle::make('an', 'An'), Sections::make('neu', 'Neu')->allow('text')->when('an', true)", 'is a sections Field, which always shows: call when() on the Fields of its Section types'];
+    }
+
+    #[DataProvider('wrongConditions')]
+    public function testCheckNamesAConditionThatCannotBe(string $fields, string $message): void
+    {
+        self::replaceIn($this->release() . '/site/schema.php', "Template::make('termin', 'Termin')->fields(\n            \$titel(),", "Template::make('termin', 'Termin')->fields(\n            \$titel(), $fields,");
+
+        self::assertSame([['path' => 'templates/termin/neu', 'message' => $message]], self::decode($this->leporello(['check'])[1])['schema']);
+    }
+
+    public function testAFieldNewlyRequiredIsMissingOnlyWhereItShows(): void
+    {
+        self::replaceIn($this->release() . '/site/schema.php', "Template::make('termin', 'Termin')->fields(\n            \$titel(),", "Template::make('termin', 'Termin')->fields(\n            \$titel(), Toggle::make('an', 'An'), Text::make('neu', 'Neu')->required()->when('an', true), Text::make('immer', 'Immer')->required(),");
+
+        self::assertSame(['templates/termin/immer'], array_column(self::array(self::decode($this->leporello(['schema:diff'])[1])['missing']), 'schema'));
+    }
+
+    /**
+     * Gives the course these values, and Translations made from them.
+     *
+     * @param array<string, mixed> $values
+     * @param array<string, string> $english
+     */
+    private function kurs(array $values, array $english = []): void
+    {
+        $file = 'content/termine/brotbackkurs/page.json';
+        $page = self::decode($this->read($file));
+        $page['fields'] = $values + self::array($page['fields']);
+        $page['translations'] = ['en' => array_map(static fn (string $value): array => ['value' => $value, 'source' => '0123456789abcdef'], $english)];
+        if ($english === []) {
+            unset($page['translations']);
+        }
+        file_put_contents("$this->site/$file", json_encode($page, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) . "\n");
+    }
+
+    /** @return array{list<array<mixed>>, list<array<mixed>>} what `check` says of the Content, and which Translations are stale */
+    private function check(): array
+    {
+        $found = self::decode($this->leporello(['check'])[1]);
+        self::assertIsArray($found['content'] ?? null, (string) json_encode($found));
+
+        /** @var array{list<array<mixed>>, list<array<mixed>>} */
+        return [$found['content'], $found['stale'] ?? []];
+    }
+
+    /** @param list<array{string, string, mixed, mixed}> $changes each a Page, a Field, and its value before and after */
+    private function publish(array $changes): void
+    {
+        self::assertSame('live', $this->publishAnswer($changes)['result']);
+    }
+
+    /**
+     * @param list<array{string, string, mixed, mixed}> $changes
+     * @return array<mixed>
+     */
+    private function publishAnswer(array $changes): array
+    {
+        $id = substr(self::SET, 0, -2) . sprintf('%02d', ++$this->sets);
+        @mkdir("$this->site/content/.changes/pending", 0777, true);
+        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode([
+            'id' => $id, 'status' => 'approved', 'format' => $this->siteFormat(), 'author' => 'user:us_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', 'createdAt' => '2027-12-18T09:12:00Z',
+            'changes' => array_map(static fn (array $change): array => array_combine(['page', 'field', 'before', 'after'], $change), $changes),
+        ], JSON_THROW_ON_ERROR));
+
+        return self::decode($this->leporello(['publish', $id])[1]);
+    }
+
+    /** @param list<array<string, mixed>> $changes */
+    private function refusal(array $changes): string
+    {
+        $result = $this->callTool('propose_change', ['note' => 'Ort', 'changes' => $changes]);
+        self::assertTrue($result['isError'] ?? false, (string) json_encode($result));
+
+        return str_replace("Nothing was proposed. Fix these and call propose_change again:\n- ", '', self::str(self::at($result, 'content', 0, 'text')));
+    }
+
+    private static function replaceIn(string $file, string $before, string $after): void
+    {
+        $text = (string) file_get_contents($file);
+        self::assertSame(1, substr_count($text, $before), "$before in $file");
+        file_put_contents($file, str_replace($before, $after, $text));
+    }
+
+    /** @return array<mixed> */
+    private static function array(mixed $value): array
+    {
+        self::assertIsArray($value);
+
+        return $value;
+    }
+
+    private static function at(mixed $value, string|int ...$path): mixed
+    {
+        foreach ($path as $key) {
+            $value = self::array($value)[$key] ?? null;
+        }
+
+        return $value;
+    }
+
+    private function rebuild(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['build']);
+        self::assertSame(0, $exitCode, $stdout);
+    }
+}

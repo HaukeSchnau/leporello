@@ -107,6 +107,9 @@ final class Form
             if (!in_array($field::class, self::TYPES, true)) {
                 $problems[] = ['path' => "$path/$field->name", 'message' => 'is not a Field a visitor fills in: a form takes text, email, tel, select and toggle Fields'];
             }
+            if ($field->condition() !== null || ($field instanceof Select && $field->isMultiple())) {
+                $problems[] = ['path' => "$path/$field->name", 'message' => 'uses when() or multiple(), which a form does not have: it works without a script'];
+            }
         }
 
         return [...$problems, ...$this->translationProblems($path, $site), ...$this->fields->schemaProblems($path, $site, "the form $this->name", [self::HONEYPOT => "the form's trap for spam robots"])];

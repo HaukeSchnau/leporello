@@ -23,6 +23,8 @@ final class Template
     private array $folders = [];
     private bool $once = false;
     private ?string $newestFirst = null;
+    private ?string $tone = null;
+    private ?string $toneField = null;
 
     private function __construct(
         public readonly string $name,
@@ -78,6 +80,22 @@ final class Template
         return $this;
     }
 
+    /** The Tone its Pages have, which a Section without Tones of its own takes. The Site's first Tone when it names none. */
+    public function tone(string $tone): self
+    {
+        $this->tone = $tone;
+
+        return $this;
+    }
+
+    /** The select Field an editor sets a Page's Tone with. Its options are Tones; while it is empty, tone() counts. */
+    public function toneField(string $field): self
+    {
+        $this->toneField = $field;
+
+        return $this;
+    }
+
     public function isOnce(): bool
     {
         return $this->once;
@@ -124,13 +142,28 @@ final class Template
     }
 
     /**
-     * What is wrong with one top-level Field's value on a Page of this Template.
+     * What is wrong with one top-level Field on a Page of this Template that holds $values.
      *
      * @return list<Problem>
      */
-    public function problems(string $field, mixed $value, Site $site): array
+    public function problems(string $field, \stdClass $values, Site $site): array
     {
-        return $this->fields->problem($field, $value, $field, $site, "the Template $this->name");
+        return $this->fields->problem($field, $values, $field, $site, "the Template $this->name");
+    }
+
+    /** @return array<true> the names of the Fields that a Page's $values hide */
+    public function hidden(\stdClass $values): array
+    {
+        return $this->fields->hidden($values);
+    }
+
+    /**
+     * @param list<string> $names
+     * @return list<string> $names and every Field that shows or hides by one of them
+     */
+    public function withDependents(array $names): array
+    {
+        return $this->fields->withDependents($names);
     }
 
     /**
@@ -157,11 +190,23 @@ final class Template
         if ($this->newestFirst !== null && !$this->field($this->newestFirst) instanceof Date) {
             $problems[] = ['path' => $path, 'message' => "is listed by $this->newestFirst, which is not one of its date Fields"];
         }
+        if ($this->tone !== null && !$site->hasTone($this->tone)) {
+            $problems[] = ['path' => $path, 'message' => "has the Tone $this->tone, which the Site does not declare"];
+        }
+        if ($this->toneField !== null) {
+            $field = $this->field($this->toneField);
+            $strange = $field instanceof Select && !$field->isMultiple() ? array_filter($field->values(), static fn (string $tone): bool => !$site->hasTone($tone)) : null;
+            if ($strange === null) {
+                $problems[] = ['path' => $path, 'message' => "takes its Tone from $this->toneField, which is not one of its select Fields with one option to choose"];
+            } elseif ($strange !== []) {
+                $problems[] = ['path' => "$path/$this->toneField", 'message' => 'sets the Tone, but offers ' . implode(', ', $strange) . ', which the Site does not declare as a Tone'];
+            }
+        }
 
         return $problems;
     }
 
-    /** @return array{label: string, search?: false, under?: list<string>, once?: true, newestFirst?: string, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, search?: false, under?: list<string>, once?: true, newestFirst?: string, tone?: string, toneField?: string, fields: list<array<string, mixed>>} */
     public function toDump(): array
     {
         return ['label' => $this->label]
@@ -169,6 +214,8 @@ final class Template
             + ($this->folders === [] ? [] : ['under' => $this->folders])
             + ($this->once ? ['once' => true] : [])
             + ($this->newestFirst === null ? [] : ['newestFirst' => $this->newestFirst])
+            + ($this->tone === null ? [] : ['tone' => $this->tone])
+            + ($this->toneField === null ? [] : ['toneField' => $this->toneField])
             + ['fields' => $this->fields->toDump()];
     }
 }

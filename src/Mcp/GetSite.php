@@ -311,7 +311,7 @@ final readonly class GetSite implements Tool
                 'name' => self::text($field['name'] ?? null),
                 'label' => self::text($field['label'] ?? null),
                 'type' => self::text($field['type'] ?? null),
-                'required' => ($field['required'] ?? false) === true,
+                'required' => ($field['required'] ?? false) === true && !isset($field['when']),
                 'translatable' => ($field['translatable'] ?? false) === true,
             ];
         }

@@ -32,6 +32,7 @@ final class TemplateClasses
         'date' => '\\' . Date::class,
         'number' => 'int|float|null',
         'toggle' => 'bool',
+        'colour' => '\\' . Colour::class,
     ];
 
     /** The PHPDoc type of a property of a custom Field type's object value, by its type in the shape. */
@@ -186,7 +187,8 @@ final class TemplateClasses
         $class = self::studly($name) . 'Section';
         $this->enum("{$class}Variant", array_map(self::string(...), self::map($type['variants'])));
         $tones = implode('|', array_map(static fn (mixed $tone): string => 'Tone::' . self::studly(self::string($tone)), self::list($type['tones'])));
-        $this->record($class, SectionView::class, ['string $id', "{$class}Variant \$variant", "$tones \$tone", ...$this->properties($class, $type['fields']), ...self::form($type)]);
+        // One without Tones of its own has the Page's, which may be any.
+        $this->record($class, SectionView::class, ['string $id', "{$class}Variant \$variant", ($tones === '' ? 'Tone' : $tones) . ' $tone', ...$this->properties($class, $type['fields']), ...self::form($type)]);
     }
 
     /**
@@ -214,7 +216,7 @@ final class TemplateClasses
             $fieldType = self::string($field['type']);
             $nested = $owner . ucfirst($name);
             $type = match ($fieldType) {
-                'select' => "?{$nested}Option",
+                'select' => ($field['multiple'] ?? false) === true ? "list<{$nested}Option>" : "?{$nested}Option",
                 'list' => "list<{$nested}Item>",
                 'sections' => 'list<' . implode('|', array_map(static fn (mixed $type): string => self::studly(self::string($type)) . 'Section', self::list($field['allow']))) . '>',
                 default => self::TYPES[$fieldType] ?? self::studly($fieldType) . 'Value',

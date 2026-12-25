@@ -14,7 +14,7 @@ use Leporello\Schema\Template;
  * hold, which `check` reports, is shown as stored.
  *
  * @phpstan-type Entry array{path: string, label: string, type: string, rules: string, value: mixed, translations?: \stdClass}
- * @phpstan-type SectionEntry array{path: string, id: string, type: string, label: string, variant: string, tone: string, hidden: bool, variants: list<array{name: string, label: string}>, tones: list<array{name: string, label: string}>}
+ * @phpstan-type SectionEntry array{path: string, id: string, type: string, label: string, variant: string, tone: ?string, hidden: bool, variants: list<array{name: string, label: string}>, tones: list<array{name: string, label: string}>}
  */
 final class PageFields
 {
@@ -95,7 +95,7 @@ final class PageFields
             'type' => $name,
             'label' => self::text($type['label'] ?? null),
             'variant' => self::text($section->variant ?? null),
-            'tone' => self::text($section->tone ?? null),
+            'tone' => $tones === [] ? null : self::text($section->tone ?? null),
             'hidden' => ($section->hidden ?? false) === true,
             'variants' => $variants,
             'tones' => $tones,

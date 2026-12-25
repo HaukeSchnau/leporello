@@ -9,7 +9,7 @@ namespace Leporello\Design;
  * at-rules, each with its line, and the context it sits in. It doesn't validate CSS; the browser does.
  *
  * @phpstan-type Rule array{selector: string, line: int, within: list<string>, nesting: list<string>}
- * @phpstan-type Declaration array{property: string, value: string, line: int}
+ * @phpstan-type Declaration array{property: string, value: string, line: int, block: int}
  * @phpstan-type AtRule array{name: string, prelude: string, line: int}
  * @phpstan-type UrlUse array{url: string, line: int, offset: int, length: int}
  */
@@ -19,7 +19,7 @@ final readonly class Stylesheet
      * @param list<Rule> $rules each style rule; `within` lists what encloses it, outermost first:
      *     an at-rule's name such as `@media`, or `rule` for a nested rule; `nesting` lists the
      *     selectors of the rules around it, outermost first
-     * @param list<Declaration> $declarations
+     * @param list<Declaration> $declarations each with the number of the `{…}` it stands in, 0 outside of all
      * @param list<AtRule> $atRules
      * @param list<UrlUse> $urls each `url()` with where its whole `url(…)` sits in the source
      * @param int|null $unbalancedAt the line of a `}` that closes nothing, or of the last line when a `{` stays open
@@ -40,6 +40,8 @@ final readonly class Stylesheet
         [$rules, $declarations, $atRules] = [[], [], []];
         $within = [];
         $nesting = [];
+        $blocks = [0];
+        $opened = 0;
         $unbalancedAt = null;
         $start = 0;
         $parens = 0;
@@ -62,6 +64,7 @@ final readonly class Stylesheet
             $at = $line($start + strlen($text) - strlen(ltrim($text)));
             $start = $i + 1;
             if ($char === '{') {
+                $blocks[] = ++$opened;
                 if (str_starts_with($trimmed, '@')) {
                     $atRules[] = self::atRule($trimmed, $at);
                     $within[] = $atRules[array_key_last($atRules)]['name'];
@@ -76,9 +79,10 @@ final readonly class Stylesheet
                 $atRules[] = self::atRule($trimmed, $at);
             } elseif (str_contains($trimmed, ':')) {
                 [$property, $value] = explode(':', $trimmed, 2);
-                $declarations[] = ['property' => strtolower(trim($property)), 'value' => trim($value), 'line' => $at];
+                $declarations[] = ['property' => strtolower(trim($property)), 'value' => trim($value), 'line' => $at, 'block' => $blocks[count($blocks) - 1] ?? 0];
             }
             if ($char === '}') {
+                array_pop($blocks);
                 if ($within === []) {
                     $unbalancedAt ??= $line($i);
                 }

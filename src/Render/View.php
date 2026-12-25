@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Leporello\Render;
 
+use Leporello\Schema\When;
+
 /**
  * What a template reads from a Page, a Section, a list item or an Embed: each Field its owner
  * declares, in the language being rendered, as a value that escapes itself. Each owner is an
  * instance of its typed class (see TemplateClasses), which extends a subclass of this one, so the
- * class says which select enums and item classes its Fields use.
+ * class says which select enums and item classes its Fields use. A hidden Field reads as an empty one.
  */
 abstract readonly class View
 {
@@ -44,6 +46,8 @@ abstract readonly class View
     {
         $field = $this->fields[$name] ?? throw new \LogicException(static::class . " has no Field $name.");
 
-        return $this->values->of(static::class, $this->path === '' ? $name : "$this->path/$name", $field, $this->stored->{$name} ?? null);
+        $hidden = isset($field['when'], When::hidden($this->fields, $this->stored)[$name]);
+
+        return $this->values->of(static::class, $this->path === '' ? $name : "$this->path/$name", $field, $this->stored->{$name} ?? null, $hidden);
     }
 }

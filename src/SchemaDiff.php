@@ -9,6 +9,7 @@ use Leporello\Content\Pages;
 use Leporello\Media\MediaFile;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Template;
+use Leporello\Schema\When;
 
 /**
  * What a Schema change does to Content, for `leporello schema:diff`. It compares two Schema dumps,
@@ -16,7 +17,7 @@ use Leporello\Schema\Template;
  *
  * - **orphaned:** a stored value that no Field of the new Schema holds. A Section whose type left the
  *   Kit is orphaned whole, and so is a Page whose Template is gone (at the path `$page`).
- * - **missing:** an empty value of a Field that the new Schema requires and the old one did not.
+ * - **missing:** an empty value of a Field that the new Schema requires there and the old one did not.
  * - **stale:** a Translation of a Field whose type changes. The source value must be migrated to the
  *   new type, so the Translation no longer matches it.
  * - **orphanedTranslations:** a Translation the new Schema has no translatable Field for, or one in a
@@ -27,7 +28,7 @@ use Leporello\Schema\Template;
  * What was already wrong before the change is `check`'s to report and is left out, except orphaned
  * values, which read the same either way.
  *
- * @phpstan-type FieldInfo array{type: string, required: bool, translatable: bool}
+ * @phpstan-type FieldInfo array{type: string, required: bool, translatable: bool, when: mixed}
  * @phpstan-type Shape array{languages: list<string>, owners: array<string, array<string, FieldInfo>>}
  * @phpstan-type Entry array{file: string, page: string, lang?: string, field: string}
  * @phpstan-type Group array{schema: string, from?: string, to?: string, message?: string, pages: list<Entry>}
@@ -121,8 +122,10 @@ final class SchemaDiff
                 $this->inside("$owner/$name", $field['type'], $value, $path, $record);
             }
         }
+        [$hidden, $wasHidden] = [When::hidden($new, $values), When::hidden($old, $values)];
         foreach ($new as $name => $field) {
-            if ($field['required'] && !($old[$name]['required'] ?? false) && ($values->{$name} ?? null) === null) {
+            $wasRequired = ($old[$name]['required'] ?? false) && !isset($wasHidden[$name]);
+            if ($field['required'] && !isset($hidden[$name]) && !$wasRequired && ($values->{$name} ?? null) === null) {
                 $path = $at === '' ? $name : "$at/$name";
                 $this->add('missing', ['schema' => "$owner/$name"], ['file' => $record[0], 'page' => $record[1], 'field' => $path]);
             }
@@ -275,6 +278,7 @@ final class SchemaDiff
                 'type' => $field['type'],
                 'required' => ($field['required'] ?? false) === true,
                 'translatable' => ($field['translatable'] ?? false) === true,
+                'when' => $field['when'] ?? null,
             ];
             if ($field['type'] === 'list') {
                 self::owner($owners, "$owner/{$field['name']}", $field['fields'] ?? null);

@@ -915,7 +915,7 @@ final readonly class Publish
                 $page = array_key_exists($use['page'], $after) ? $after[$use['page']][1] : $this->pages->get($use['page']);
                 $template = $page === null || isset($use['lang']) ? null : $schema->template($page->template);
                 $field = explode('/', $use['field'])[0];
-                foreach ($template?->problems($field, $page?->field($field), $schema) ?? [] as $problem) {
+                foreach ($template?->problems($field, (object) $page?->fields(), $schema) ?? [] as $problem) {
                     if (str_contains($problem['message'], "$media " . Image::NO_ALT)) {
                         $requiring[] = $use;
                         break;
@@ -983,9 +983,10 @@ final readonly class Publish
             array_push($problems, ...$cannot);
             $template = $this->schema->template($before->template) ?? throw new \LogicException('problems() checks the Template.');
             // applied() already refused a `sort` that is no place and a status there is none of, and the Schema knows nothing of them.
-            foreach (array_diff(array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)), Page::OWN) as $field) {
-                $had = $template->problems($field, $before->field($field), $this->schema);
-                foreach ($template->problems($field, $after->field($field), $schema) as $problem) {
+            $touched = array_values(array_diff(array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)), Page::OWN));
+            foreach ($template->withDependents($touched) as $field) {
+                $had = $template->problems($field, (object) $before->fields(), $this->schema);
+                foreach ($template->problems($field, (object) $after->fields(), $schema) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
                     if ($changed !== [] || !in_array($problem, $had, true)) {
                         $problems[] = ['page' => $id] + $problem + ['code' => str_contains($problem['message'], File::WRONG_KIND) ? 'wrongKind' : 'invalidValue'];

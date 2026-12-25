@@ -19,6 +19,12 @@ final class Items extends Field
         return $this;
     }
 
+    /** @return array<true> the names of the Fields that an item's $values hide */
+    public function hidden(\stdClass $values): array
+    {
+        return $this->fields->hidden($values);
+    }
+
     public function field(string $name): ?Field
     {
         return $this->fields->get($name);

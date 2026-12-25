@@ -60,6 +60,12 @@ abstract readonly class PageView extends View
         return $this->values->pages->siblings($this->values->page());
     }
 
+    /** The name of its Tone, which its Sections without Tones of their own have, for a `data-tone` in the layout. */
+    public function tone(): string
+    {
+        return $this->values->tone();
+    }
+
     public function hreflang(): Hreflang
     {
         return $this->hreflang;

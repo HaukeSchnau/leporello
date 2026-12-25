@@ -19,8 +19,10 @@ use Leporello\Schema\Items;
 use Leporello\Schema\RichText;
 use Leporello\Schema\Sections;
 use Leporello\Schema\SchemaError;
+use Leporello\Schema\Select;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
+use Leporello\Schema\When;
 
 /**
  * The Field changes that the operations of one `propose_change` call ask for, read against the live
@@ -47,6 +49,9 @@ final class Proposal
         'move_section' => ['op', 'page', 'version', 'field', 'section', 'after'],
         'create_page' => ['op', 'template', 'path', 'fields', 'translations'],
     ];
+
+    private const string PAGE_TONE = 'the Section type has no Tones of its own: its Sections take the Tone of the Page';
+    private const string HIDDEN = 'is hidden, so no visitor would see the value: its rules in get_page say when it shows; change that Field too, or leave this one out';
 
     /** How Markdown names what rich text problems name by node and mark. */
     private const array IN_MARKDOWN = [
@@ -200,8 +205,25 @@ final class Proposal
         $kept = array_flip(array_keys(array_filter($this->changes, static fn (FieldChange $change): bool => !Json::equal($change->before, $change->after))));
         $this->changes = array_values(array_intersect_key($this->changes, $kept));
         $this->origins = array_values(array_intersect_key($this->origins, $kept));
+        $this->refuseHidden();
 
         return $this->changes;
+    }
+
+    /** Records each value for a Field that is hidden once the Proposal applies: a person would accept what no visitor sees. */
+    private function refuseHidden(): void
+    {
+        foreach ($this->changes as $k => $change) {
+            $page = $this->read[$change->page] ?? null;
+            $template = $page === null ? null : $this->schema->template($page->template);
+            if ($page === null || $template === null || $change->after === null || str_contains($change->field, '$')) {
+                continue;
+            }
+            [$field, , $hidden] = $this->walk($template, $this->applied($page), $change->field);
+            if ($hidden) {
+                $this->problem("changes[{$this->origins[$k][0]}].field", self::HIDDEN, $field);
+            }
+        }
     }
 
     /**
@@ -250,6 +272,11 @@ final class Proposal
             $best = $specific ?? $loose;
             if ($best === null) {
                 $this->problem('changes', "{$problem['page']} $path: {$problem['message']}");
+                continue;
+            }
+            if ($specific === null) {
+                // The change brings the problem about in another Field, such as one it makes show.
+                $this->problem("changes[{$this->origins[$best][0]}]", "$path {$problem['message']}");
                 continue;
             }
             [$at, $field] = $this->origins[$best][2]($path, $lang, $problem['message']);
@@ -345,6 +372,11 @@ final class Proposal
             return;
         }
         $sectionType = $this->schema->sectionType($type);
+        if (($op->tone ?? null) !== null && !$sectionType->hasTones()) {
+            $this->problem("changes[$i].tone", self::PAGE_TONE);
+
+            return;
+        }
         $dump = $sectionType->toDump()['fields'];
         $fields = $this->fields($i, $op->fields ?? null, is_array($dump) ? $dump : [], $sectionType->field(...));
         if ($fields === null) {
@@ -421,11 +453,7 @@ final class Proposal
         if ($problem !== null) {
             $this->problem("changes[$i].path", $problem);
         }
-        $given = $op->fields ?? null;
-        if ($template !== null && ($given === null || $given === [] || $given instanceof \stdClass)) {
-            $given = (object) ((array) $given + $template->defaults($this->now));
-        }
-        $fields = $template === null ? null : $this->fields($i, $given, $template->toDump()['fields'], $template->field(...));
+        $fields = $template === null ? null : $this->fields($i, $op->fields ?? null, $template->toDump()['fields'], $template->field(...), $template->defaults($this->now));
         if ($template === null || $problem !== null || $fields === null || !is_string($path)) {
             return;
         }
@@ -501,12 +529,13 @@ final class Proposal
 
     /**
      * The Field values an operation gives for a Template or a Section type: one key for each of its Fields
-     * in Schema order, `null` for each left out, then any it does not have, for validation to name.
+     * in Schema order, its default or `null` for each left out, then any it does not have, for validation to name.
      *
      * @param array<mixed> $dump the Fields as the Schema dump lists them
      * @param \Closure(string): ?Field $field
+     * @param array<string, mixed> $defaults
      */
-    private function fields(int $i, mixed $values, array $dump, \Closure $field): ?\stdClass
+    private function fields(int $i, mixed $values, array $dump, \Closure $field, array $defaults = []): ?\stdClass
     {
         $values = $values === [] || $values === null ? new \stdClass() : $values;
         if (!$values instanceof \stdClass) {
@@ -520,9 +549,15 @@ final class Proposal
         $names = [...array_filter(array_column(array_filter($dump, is_array(...)), 'name'), is_string(...)), ...array_map(strval(...), array_keys($given))];
         foreach (array_unique($names) as $name) {
             try {
-                $stored->{$name} = self::stored($field($name), $given[$name] ?? null);
+                $stored->{$name} = self::stored($field($name), array_key_exists($name, $given) ? $given[$name] : $defaults[$name] ?? null);
             } catch (ContentError $e) {
                 $this->problem("changes[$i].fields.$name", $e->getMessage(), $field($name));
+                $sound = false;
+            }
+        }
+        foreach (array_keys(When::hidden(array_column(array_filter($dump, is_array(...)), null, 'name'), $stored)) as $name) {
+            if (($given[$name] ?? null) !== null) {
+                $this->problem("changes[$i].fields.$name", self::HIDDEN, $field((string) $name));
                 $sound = false;
             }
         }
@@ -655,6 +690,12 @@ final class Proposal
             return [null, 'a sections Field changes through add_section, remove_section and move_section'];
         }
         if (count($segments) === 3 && in_array($segments[2], ['$variant', '$tone'], true)) {
+            [, $section] = $this->pages->value(new FieldChange($page->id, "$segments[0]/$segments[1]", null, null, null), $this->source);
+            $type = $section instanceof \stdClass && is_string($section->type ?? null) ? $section->type : '';
+            if ($segments[2] === '$tone' && $this->schema->hasSectionType($type) && !$this->schema->sectionType($type)->hasTones()) {
+                return [null, self::PAGE_TONE];
+            }
+
             return in_array($segments[1], $this->sectionIds($page, $segments[0]), true) ? [null, null] : [null, "$segments[0] holds no Section $segments[1]"];
         }
 
@@ -677,18 +718,20 @@ final class Proposal
     }
 
     /**
-     * The Field a path names on a Page, through Sections and list items by their IDs.
+     * The Field a path names on a Page, through Sections and list items by their IDs, or why it names none, and
+     * whether another Field's value hides it.
      *
-     * @return array{?Field, ?string}
+     * @return array{?Field, ?string, bool}
      */
     private function walk(Template $template, Page $page, string $path): array
     {
         $segments = explode('/', $path);
         $field = $template->field($segments[0]);
         if ($field === null) {
-            return [null, "$segments[0] is not a Field of the Template $template->name"];
+            return [null, "$segments[0] is not a Field of the Template $template->name", false];
         }
         $value = $page->field($segments[0]);
+        $hidden = isset($template->hidden((object) $page->fields())[$segments[0]]);
         for ($s = 1; $s + 1 < count($segments); $s += 2) {
             [$id, $name] = [$segments[$s], $segments[$s + 1]];
             $at = implode('/', array_slice($segments, 0, $s));
@@ -697,24 +740,26 @@ final class Proposal
                 $item = $candidate instanceof \stdClass && ($candidate->id ?? null) === $id ? $candidate : $item;
             }
             if (!$field instanceof Sections && !$field instanceof Items) {
-                return [null, "$at holds no Sections or list items"];
+                return [null, "$at holds no Sections or list items", false];
             }
             if ($item === null) {
-                return [null, "$at holds no " . ($field instanceof Sections ? 'Section' : 'list item') . " $id"];
+                return [null, "$at holds no " . ($field instanceof Sections ? 'Section' : 'list item') . " $id", false];
             }
             try {
                 $owner = $field instanceof Items ? $field : $this->schema->sectionType(is_string($item->type ?? null) ? $item->type : '');
             } catch (SchemaError) {
-                return [null, "the Section $id has no Section type of the Kit"];
+                return [null, "the Section $id has no Section type of the Kit", false];
             }
             $field = $owner->field($name);
             if ($field === null) {
-                return [null, "$name is not a Field of " . ($owner instanceof Items ? "the list $owner->name" : "the Section type $owner->name")];
+                return [null, "$name is not a Field of " . ($owner instanceof Items ? "the list $owner->name" : "the Section type $owner->name"), false];
             }
-            $value = ($item->fields ?? null) instanceof \stdClass ? $item->fields->{$name} ?? null : null;
+            $fields = ($item->fields ?? null) instanceof \stdClass ? $item->fields : new \stdClass();
+            $value = $fields->{$name} ?? null;
+            $hidden = $hidden || isset($owner->hidden($fields)[$name]);
         }
 
-        return [$field, null];
+        return [$field, null, $hidden];
     }
 
     /**
@@ -795,8 +840,8 @@ final class Proposal
     }
 
     /**
-     * A value as it is stored: rich text read from Markdown, with an ID for each new Embed, and an ID for
-     * each new list item. Rich text inside an Embed's own Fields stays as the document it is.
+     * A value as it is stored: rich text read from Markdown, with an ID for each new Embed, an ID for each new
+     * list item, and several options in the Schema's order. Rich text inside an Embed's own Fields stays as the document it is.
      *
      * @throws ContentError when Markdown is not rich text
      */
@@ -812,6 +857,9 @@ final class Proposal
             }
 
             return $document;
+        }
+        if ($field instanceof Select) {
+            return $field->ordered($value);
         }
         if (!$field instanceof Items || !is_array($value)) {
             return $value;

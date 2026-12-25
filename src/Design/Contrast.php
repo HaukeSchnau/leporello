@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Design;
 
 /**
- * WCAG 2.2 contrast between a Tone's colour roles, and the nearest colours that would pass. A fix
+ * WCAG 2.2 contrast between a Tone's colour roles or two named colours, and the nearest colours that would pass. A fix
  * keeps a colour's hue and chroma in OKLab and moves only its lightness, so the crust stays crust.
  */
 final class Contrast
@@ -58,6 +58,39 @@ final class Contrast
         }
 
         return $failures;
+    }
+
+    /** The one of black and white with the better contrast on $hex. */
+    public static function readableOn(string $hex): string
+    {
+        return self::ratio('#000000', $hex) >= self::ratio('#ffffff', $hex) ? '#000000' : '#ffffff';
+    }
+
+    /**
+     * Why text in the colour $text fails WCAG AA on a background, and what fixes it, or null when it passes. A gradient
+     * passes when each of its stops does and the text is lighter than all of them or darker than all of them:
+     * otherwise a place between two stops is as bright as the text.
+     *
+     * @param non-empty-list<string> $stops the background's colours, one unless it is a gradient
+     * @return array{message: string, fix: string}|null
+     */
+    public static function textFailure(string $text, array $stops): ?array
+    {
+        $lightness = self::luminance($text);
+        $lighter = array_filter($stops, static fn (string $stop): bool => self::luminance($stop) > $lightness);
+        if ($lighter !== [] && count($lighter) < count($stops)) {
+            return ['message' => "is as bright as $text somewhere between its stops, so text there cannot be read", 'fix' => 'use a text colour that is lighter than every stop, or darker than every stop'];
+        }
+        $worst = $stops[0];
+        foreach ($stops as $stop) {
+            $worst = self::ratio($text, $stop) < self::ratio($text, $worst) ? $stop : $worst;
+        }
+        $ratio = self::ratio($text, $worst);
+
+        return $ratio >= 4.5 ? null : [
+            'message' => sprintf('is %s, and %s on it is %s:1, below the 4.5:1 WCAG AA needs', $worst, $text, number_format(floor($ratio * 100) / 100, 2)),
+            'fix' => 'use a text colour such as ' . self::readableOn($worst) . ', or a background further from the text',
+        ];
     }
 
     /**
