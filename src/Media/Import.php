@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Media;
 
 use Leporello\Changes\ChangeSet;
+use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
@@ -24,26 +25,43 @@ final readonly class Import
 {
     private Library $library;
     private Site $schema;
+    private EditingChangeSets $sets;
 
     public function __construct(private SiteFiles $site, private string $author)
     {
-        $this->library = Library::of($site);
         $this->schema = $site->schema();
+        $publish = Publish::of($site, $this->schema);
+        $this->sets = new EditingChangeSets($site->content, $this->schema, $publish);
+        $this->library = $publish->media()->library($this->sets->arriving($author)->changes ?? []);
     }
 
     /**
-     * One file, live at once.
+     * One file, live at once, or with those that follow it.
      *
      * @param string $path the file from Library::receive()
      * @param string $name the client's file name, which is the file's first title
-     * @return array{MediaFile, ?Answer} the file, and what Publish answered, or null when the library had it
+     * @param bool $waits whether it goes live with the files that follow (EditingChangeSets::arriving())
+     * @return array{MediaFile, Answer|array{result: 'known'|'waits'}} the file, and what Publish answered,
+     *     or that the library had it, or that it waits
      */
-    public function file(string $path, string $name): array
+    public function file(string $path, string $name, bool $waits = false): array
     {
-        return (new DeadImports($this->site, $this->schema))->clearedFor(function () use ($path, $name): array {
+        return (new DeadImports($this->site, $this->schema))->clearedFor(function () use ($path, $name, $waits): array {
             [$file, $isNew] = $this->add($path, $name, []);
+            if (!$isNew) {
+                return [$file, ['result' => 'known']];
+            }
+            if (!$waits) {
+                return [$file, $this->publish([$file])];
+            }
+            try {
+                $this->sets->arrive($this->author, $file);
+            } catch (\Throwable $e) {
+                $this->discard([$file]);
+                throw $e;
+            }
 
-            return [$file, $isNew ? $this->publish([$file]) : null];
+            return [$file, ['result' => 'waits']];
         });
     }
 

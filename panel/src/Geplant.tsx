@@ -6,11 +6,12 @@ import { Editor } from "./Editor.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
 import { Schedule } from "./Schedule.ts"
+import { Typed } from "./Typed.ts"
 
 // Scheduling: a draft gets a start and an optional end, and every scheduled change shows where it
 // stands, on its own screen and on its Page. Conflicts show on every screen, so the next login sees them.
 
-const labels: Readonly<Record<Schedule.State, string>> = { planned: "Geplant", warning: "Konflikt droht", conflict: "Konflikt", stuck: "Nicht online gegangen" }
+const labels: Readonly<Record<Schedule.State, string>> = { planned: "Geplant", warning: "Konflikt droht", conflict: "Konflikt", stuck: "Nicht online gegangen", missed: "Zeit verpasst" }
 
 function Tag({ state }: { readonly state: Schedule.State }) {
   return (
@@ -30,15 +31,20 @@ const sentence = (entry: Api.Scheduled): string => {
   if (entry.kind === "revert") {
     if (state === "conflict") return `Sollte am ${end} wieder zurückgenommen werden. Jemand hat dieselben Felder inzwischen geändert, deshalb ist alles online geblieben, wie es war.`
     if (state === "stuck") return `Sollte am ${end} wieder zurückgenommen werden, das lässt sich aber nicht veröffentlichen.`
+    if (state === "missed") return `Sollte am ${end} wieder zurückgenommen werden. Zu der Zeit wurde an der Technik der Website gearbeitet, deshalb ist alles online geblieben, wie es war. Wähl ein neues Ende, oder heb es auf, wenn alles so bleiben soll.`
     return `Ist online und wird am ${end} wieder zurückgenommen.${state === "warning" ? " Jemand hat dieselben Felder inzwischen geändert. So bleibt am Ende alles online, wie es ist." : ""}`
   }
   if (state === "conflict") return `Sollte am ${start} online gehen. Jemand hat dieselben Felder inzwischen geändert, deshalb ist nichts davon online gegangen.`
   if (state === "stuck") return `Sollte am ${start} online gehen, lässt sich aber nicht veröffentlichen. Hol die Änderung in den Entwurf und prüf sie dort.`
+  if (state === "missed")
+    return `Sollte am ${start} online gehen. Zu der Zeit wurde an der Technik der Website gearbeitet, deshalb ist nichts davon online gegangen. Wähl eine neue Zeit, oder veröffentliche es gleich: Hol die Änderung dafür ${entry.by === "assistant" ? "zurück zur Prüfung" : "in den Entwurf"}.`
   return `Geht am ${start} online${entry.end === null ? " und bleibt es" : ` und wird am ${end} wieder zurückgenommen`}.${state === "warning" ? " Jemand hat dieselben Felder inzwischen geändert. So geht die Änderung nicht online." : ""}`
 }
 
 /** Start and end on the Site's wall clock. A scheduled end alone has no start to set. */
 function Times(props: {
+  /** What tells this form from the same one elsewhere. */
+  readonly name: string
   readonly start: string | null
   readonly end: string
   readonly submit: string
@@ -46,8 +52,8 @@ function Times(props: {
   readonly onClose: () => void
 }) {
   const zone = useAtomValue(Schedule.listAtom)?.zone
-  const [start, setStart] = useState(props.start)
-  const [end, setEnd] = useState(props.end)
+  const [start, setStart] = Typed.useTyped(`${props.name} beginn`, props.start)
+  const [end, setEnd] = Typed.useTyped(`${props.name} ende`, props.end)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const submit = (event: FormEvent) => {
@@ -155,7 +161,7 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
         </p>
       )}
       {editing ? (
-        <Times start={entry.start} end={entry.end ?? ""} submit="Zeiten speichern" onSubmit={move} onClose={() => setEditing(false)} />
+        <Times name={`zeiten ${entry.id}`} start={entry.start} end={entry.end ?? ""} submit="Zeiten speichern" onSubmit={move} onClose={() => setEditing(false)} />
       ) : (
         <div className="gpl-acts">
           {state !== "conflict" && (
@@ -163,7 +169,7 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
               {revert ? "Ende ändern" : "Zeiten ändern"}
             </button>
           )}
-          {entry.end !== null && (revert || state !== "conflict") && (
+          {entry.end !== null && (revert || (state !== "conflict" && state !== "missed")) && (
             <button className="btn-sm" type="button" onClick={cancelEnd}>
               Ende aufheben
             </button>
@@ -205,13 +211,14 @@ export function GeplantOnPage(props: { readonly controller: Editor.Controller; r
   const planning = useAtomValue(Schedule.planningAtom)
   const entries = useAtomValue(Schedule.onOpenAtom)
   const count = useAtomValue(Editor.countAtom)
+  const record = useAtomValue(Editor.recordAtom)
   const close = () => registry.set(Schedule.planningAtom, false)
   return (
     <>
       {planning && count > 0 && (
         <section className="card gpl-card" aria-label="Einplanen">
           <h2 className="card-t">Wann sollen deine Änderungen online gehen?</h2>
-          <Times start="" end="" submit="Einplanen" onSubmit={props.controller.publishLater} onClose={close} />
+          <Times name={`einplanen ${record}`} start="" end="" submit="Einplanen" onSubmit={props.controller.publishLater} onClose={close} />
         </section>
       )}
       {entries.length > 0 && (

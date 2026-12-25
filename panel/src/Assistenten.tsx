@@ -5,6 +5,7 @@ import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Panel } from "./Panel.ts"
 import { Passkey } from "./Passkey.ts"
+import { Typed } from "./Typed.ts"
 
 // The Assistenten screen: the Assistant tokens of whoever is logged in, made by hand or by a
 // connection from Claude or ChatGPT, and for an admin everyone else's. The panel calls a token a
@@ -46,6 +47,7 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
   const [done, setDone] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [name, setName] = Typed.useTyped("assistenten name", "")
   const { csrf } = session
 
   const run = async <A,>(effect: Effect.Effect<A, Attempt.Failure>, then: (value: A) => void) => {
@@ -75,13 +77,11 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
 
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = event.currentTarget
-    const name = String(new FormData(form).get("name"))
     await run(Api.createAssistantToken({ csrf, account: session.account.id, name }), (made) => {
       setDone(null)
       setCreated(made)
       replace(session.account.id, made.token)
-      form.reset()
+      setName("")
     })
   }
 
@@ -199,7 +199,7 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
         <p className="card-lead">Für Programme, die sich nicht selbst verbinden, zum Beispiel Claude Code oder ein Skript.</p>
         <label className="fld">
           <span className="fld-l">Name, zum Beispiel „Claude auf dem Laptop“</span>
-          <input className="in" name="name" autoComplete="off" maxLength={80} pattern=".*\S.*" required />
+          <input className="in" autoComplete="off" maxLength={80} pattern=".*\S.*" required value={name} onChange={(event) => setName(event.currentTarget.value)} />
         </label>
         <button className="btn-pri" type="submit" disabled={busy || own === undefined}>
           Zugang anlegen

@@ -118,7 +118,8 @@ export function UploadSign() {
   const active = all.filter(Uploads.isActive)
   const failed = all.filter((upload) => upload.state.kind === "failed").length
   const held = all.filter((upload) => upload.state.kind === "held")
-  const isBusy = active.length > 0 || held.length > 0
+  const isWaiting = useAtomValue(Uploads.waitingAtom)
+  const isBusy = active.length > 0 || held.length > 0 || isWaiting
   useEffect(() => {
     if (!isBusy) return
     const ask = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -142,7 +143,7 @@ export function UploadSign() {
     <a className="up-sign" href="#/medien">
       {isBusy ? (
         <>
-          <i className="up-mk" aria-hidden="true" /> {active.length > 1 ? `Noch ${active.length} Dateien` : `Lädt hoch${state?.kind === "sending" ? `, ${state.percent} %` : ""}`}
+          <i className="up-mk" aria-hidden="true" /> {active.length > 1 ? `Noch ${active.length} Dateien` : active.length === 0 ? "Geht online …" : `Lädt hoch${state?.kind === "sending" ? `, ${state.percent} %` : ""}`}
         </>
       ) : (
         <>

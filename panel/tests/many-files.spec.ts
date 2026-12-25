@@ -32,6 +32,12 @@ const open = async (page: Page, title: string) => {
 }
 
 const uploaded = async (site: Site) => (await readdir(join(site.root, "media"))).filter((name) => name.startsWith("md_") && !FIXTURE_MEDIA.includes(name)).toSorted()
+/** The Change log, oldest first. */
+const entries = async (site: Site): Promise<ReadonlyArray<{ readonly changes: ReadonlyArray<{ readonly field: string }> }>> => {
+  const log = join(site.root, "content/.changes/log")
+  const names = await readdir(log, { recursive: true }).catch(() => [])
+  return Promise.all(names.filter((name) => name.endsWith(".json")).toSorted().map(async (name) => JSON.parse(await readFile(join(log, name), "utf8"))))
+}
 const titles = async (site: Site) => Promise.all((await uploaded(site)).map(async (id) => JSON.parse(await site.read(`media/${id}/media.json`)).fields.title as string))
 
 const shot = async (page: Page, name: string, width: number, of: Page | Locator = page) => {
@@ -168,6 +174,74 @@ for (const width of [1440, 390]) {
       await expect(rows(page)).toHaveCount(0)
       await expect(sign(page)).toHaveCount(0)
       expect(await uploaded(site)).toEqual([])
+    })
+
+    test.describe("while the server takes its time over each photo", () => {
+      test.use({ pauseAt: "stored:2" })
+
+      test("the next one is sent already, and all go online in one Change set", async ({ page, site }) => {
+        const photos = [await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200), await site.photo("Drei.jpg", 1000, 1000)]
+        const before = (await entries(site)).length
+        await logIn(page, site)
+        await open(page, "Mediathek")
+        await expect(files(page)).toHaveCount(2)
+
+        await library(page).getByLabel("Dateien hochladen").setInputFiles(photos)
+
+        await expect(rows(page)).toContainText(["wird gespeichert", "wird gespeichert", "wartet"])
+        await expect(rows(page)).toContainText(["Hochgeladen", "Hochgeladen", "wird gespeichert"])
+        expect((await entries(site)).length, "Nothing is online before the last is there.").toBe(before)
+        await expect(sign(page)).toHaveCount(0)
+        await expect(page.getByRole("banner").getByRole("link", { name: "Geht online" })).toHaveCount(0)
+        expect((await entries(site)).slice(before).map(({ changes }) => changes.map(({ field }) => field))).toEqual([["$media", "$media", "$media"]])
+      })
+    })
+
+    test("taking back what was changed on one photo of an upload leaves the others", async ({ page, site }) => {
+      await logIn(page, site)
+      await open(page, "Mediathek")
+      await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+      await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
+      await rows(page).nth(0).getByRole("link").click()
+      const title = formular(page).getByRole("textbox", { name: "Titel", exact: true })
+      await title.fill("Der Hafen")
+      await expect(status(page)).toContainText("Gespeichert")
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "1 Änderung rückgängig machen" }).click()
+      await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
+      await expect(status(page)).toContainText("Rückgängig gemacht.")
+      expect(await titles(site)).toEqual(["Eins", "Zwei"])
+    })
+
+    test("photos that are stored when the connection breaks go online once it is back, or when the panel opens again", async ({ page, site }) => {
+      const before = (await entries(site)).length
+      await logIn(page, site)
+      await open(page, "Mediathek")
+      await expect(files(page)).toHaveCount(2)
+      const publish = "**/panel/api/media/publish"
+      await page.route(publish, (route) => route.abort("connectionreset"))
+      const chosen = library(page).getByLabel("Dateien hochladen")
+
+      await chosen.setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
+
+      await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
+      await expect(page.getByRole("banner").getByRole("link", { name: "Geht online" })).toBeVisible()
+      await expect(files(page)).toHaveCount(4)
+      await page.unroute(publish)
+      await expect(page.getByRole("banner").getByRole("link", { name: "Geht online" })).toHaveCount(0)
+      expect((await entries(site)).length).toBe(before + 1)
+
+      // The tab dies before it could say so, as on a phone that runs out of memory.
+      await page.route(publish, (route) => route.abort("connectionreset"))
+      await chosen.setInputFiles([await site.photo("Drei.jpg", 1000, 1000), await site.photo("Vier.jpg", 900, 600)])
+      await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
+      await page.goto("chrome://crash").catch(() => undefined)
+      expect((await entries(site)).length).toBe(before + 1)
+      const next = await page.context().newPage()
+      await next.goto(`${site.url}/panel/#/medien`)
+      await expect(files(next)).toHaveCount(6)
+      await expect.poll(async () => (await entries(site)).length).toBe(before + 2)
+      expect(await titles(site)).toEqual(["Eins", "Zwei", "Drei", "Vier"])
     })
 
     test("an empty entry that was added and removed again keeps nothing after it from going online", async ({ page, site }) => {

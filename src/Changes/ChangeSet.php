@@ -362,6 +362,15 @@ final readonly class ChangeSet
         return $this->conflicts;
     }
 
+    /**
+     * Whether this set only missed its time: it was set aside during a rollback, and came back `conflicted`
+     * without conflicts (Migration::finish()). Nothing is to resolve; a person says when it goes live.
+     */
+    public function missedItsTime(): bool
+    {
+        return $this->status === 'conflicted' && $this->conflicts === [];
+    }
+
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
@@ -566,11 +575,17 @@ final readonly class ChangeSet
     /**
      * Whether this is $author's editing Change set for the record $record, a Page or a media file: one
      * being edited, or one a Publish from the panel found conflicted. A scheduled set that turned
-     * conflicted is not, and neither is a revert.
+     * conflicted is not, and neither is a revert, nor the files of an upload that waits for the rest.
      */
     public function isEditingOf(string $author, string $record): bool
     {
-        return $this->author === $author && $this->isDraft() && !isset($this->meta['reverts']) && $this->edits($record);
+        return $this->author === $author && $this->isDraft() && !isset($this->meta['reverts']) && $this->edits($record) && !$this->addsFiles();
+    }
+
+    /** Whether this set adds files to the library and does nothing else, as an upload's does. */
+    public function addsFiles(): bool
+    {
+        return $this->changes !== [] && array_filter($this->changes, static fn (FieldChange $change): bool => $change->field !== '$media' || $change->before !== null) === [];
     }
 
     /** Whether this is $author's revert of the Change set $reverts that is still pending: one that conflicted. */

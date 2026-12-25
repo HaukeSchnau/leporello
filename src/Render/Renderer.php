@@ -180,7 +180,8 @@ final readonly class Renderer
 
     /**
      * Renders each Template a new Page can still have as the panel previews that Page before anyone fills it
-     * in: each Field that has a default holds it, the others are empty, and no URL serves it yet.
+     * in: each Field that has a default holds it, and the others are empty. No URL serves it here, since it
+     * has no place yet.
      *
      * @return array<string, \Throwable> what each Template that failed threw, by its name
      */

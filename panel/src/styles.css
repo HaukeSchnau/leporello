@@ -1209,6 +1209,11 @@ p.hint {
   content: "✓ ";
 }
 
+.gone-v {
+  overflow-wrap: anywhere;
+  margin-block: 4px 8px;
+}
+
 .cf-acts {
   display: flex;
   flex-wrap: wrap;
