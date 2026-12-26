@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Mail;
 
+use Leporello\Http\AfterTheAnswer;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -62,22 +63,10 @@ final readonly class Mailer
         SmtpClient::send($this->smtp, $password, $message, TestHooks::smtpCa());
     }
 
-    /**
-     * Sends $message once the answer is out where PHP-FPM allows it, and at the end of the process
-     * elsewhere. A failure reaches the error log, never the answer.
-     */
+    /** Sends $message without anyone waiting for it. A failure reaches the error log. */
     public function sendAfterTheAnswer(Message $message): void
     {
-        register_shutdown_function(function () use ($message): void {
-            if (function_exists('fastcgi_finish_request')) {
-                fastcgi_finish_request();
-            }
-            try {
-                $this->send($message);
-            } catch (\Throwable $e) {
-                error_log("Leporello: a mail did not go out: {$e->getMessage()}");
-            }
-        });
+        AfterTheAnswer::run(fn () => $this->send($message), 'a mail did not go out');
     }
 
     /** Counts the mail against the hourly limit before it goes out, so parallel sends cannot pass it. */

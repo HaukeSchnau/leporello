@@ -152,7 +152,11 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
     case "time":
       return <StringInput field={field} path={path} controller={controller} type="time" />
     case "date":
-      return <StringInput field={field} path={path} controller={controller} type={field.withTime === true ? "datetime-local" : "date"} />
+      return field.withTime === "optional" ? (
+        <DayInput key={path} field={field} path={path} controller={controller} />
+      ) : (
+        <StringInput field={field} path={path} controller={controller} type={field.withTime === true ? "datetime-local" : "date"} />
+      )
     case "number":
       return <NumberInput field={field} path={path} controller={controller} />
     case "select":
@@ -265,6 +269,51 @@ function StringInput(props: EditorProps<Dump.EditableField> & { readonly type: s
         value={Predicate.isString(value) ? value : ""}
         onChange={(event) => write(event.currentTarget.value)}
       />
+    </Labeled>
+  )
+}
+
+/** The two boxes of a date whose time may be left out. The time is null while none is wanted. */
+const dayAndTime = (value: unknown): { readonly day: string; readonly time: string | null } => {
+  const [day = "", time = null] = Predicate.isString(value) ? value.split("T") : []
+  return { day, time }
+}
+
+/** A date with a time of day only when the person wants one: a browser's own box for both can't leave the time out. */
+function DayInput({ field, path, controller }: EditorProps<Dump.DateField>) {
+  const { value, setValue, props } = useInput(path, controller)
+  // What the boxes hold is more than the value: a day that is being typed anew is none for a moment, and keeps its time.
+  const [typed, setTyped] = useState(() => dayAndTime(value))
+  const [shown, setShown] = useState(value)
+  if (shown !== value) {
+    setShown(value)
+    setTyped(dayAndTime(value))
+  }
+  const write = (next: typeof typed) => {
+    const joined = next.day === "" ? null : next.time ? `${next.day}T${next.time}` : next.day
+    setTyped(next)
+    setShown(joined)
+    setValue(joined)
+    controller.schedule()
+  }
+  const { id, ...box } = props
+  return (
+    <Labeled id={id} field={field} path={path}>
+      <input type="date" id={id} {...box} value={typed.day} onChange={(event) => write({ ...typed, day: event.currentTarget.value })} />
+      <div className="day-time" role="group" aria-label={`Uhrzeit für „${field.label}“`}>
+        <label className="chk">
+          <input
+            type="checkbox"
+            checked={typed.time !== null}
+            onChange={(event) => {
+              write({ ...typed, time: event.currentTarget.checked ? "" : null })
+              controller.settle()
+            }}
+          />
+          Mit Uhrzeit
+        </label>
+        {typed.time !== null && <input type="time" {...box} aria-label="Uhrzeit" value={typed.time} onChange={(event) => write({ ...typed, time: event.currentTarget.value })} />}
+      </div>
     </Labeled>
   )
 }

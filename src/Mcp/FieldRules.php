@@ -32,7 +32,11 @@ final readonly class FieldRules
             'image' => ['image: a media ID, md_…'],
             'file' => ['file: a media ID, md_…' . (isset($field['types']) ? ', of ' . implode(' or ', array_map(static fn (mixed $kind): string => Upload::KINDS[self::text($kind)] ?? '', self::list($field['types']))) : '')],
             'link' => ['link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment; pg_…#se_… leads to that Section'],
-            'date' => [($field['withTime'] ?? false) === true ? 'date and time as YYYY-MM-DDTHH:MM' : 'date as YYYY-MM-DD'],
+            'date' => [match ($field['withTime'] ?? false) {
+                true => 'date and time as YYYY-MM-DDTHH:MM',
+                'optional' => 'date as YYYY-MM-DD, or with a time as YYYY-MM-DDTHH:MM',
+                default => 'date as YYYY-MM-DD',
+            }],
             'time' => ['time as HH:MM'],
             'number' => [is_int($field['decimals'] ?? null) ? "number with at most {$field['decimals']} decimals" : 'whole number', ...(is_string($field['unit'] ?? null) ? ["in {$field['unit']}"] : [])],
             'select' => [(($field['multiple'] ?? false) === true ? 'a list of any of ' : 'one of ') . self::options($field)],
@@ -49,7 +53,7 @@ final readonly class FieldRules
         }
         $when = self::entry($field['when'] ?? null);
         if ($when !== []) {
-            $parts[] = 'shown and settable only while ' . self::text($when['field'] ?? null) . ' is ' . implode(' or ', array_map(static fn (mixed $value): string => is_bool($value) ? ($value ? 'true' : 'false') : self::text($value), self::list($when['is'] ?? null)));
+            $parts[] = 'shown and settable only while ' . self::text($when['field'] ?? null) . ' is ' . (isset($when['filled']) ? 'filled' : implode(' or ', array_map(static fn (mixed $value): string => is_bool($value) ? ($value ? 'true' : 'false') : self::text($value), self::list($when['is'] ?? null))));
         }
         if (($field['translatable'] ?? false) === true) {
             $parts[] = $type === 'list' ? 'translatable as a whole: with lang, the value is the list of that language, which may hold other items in another order; without one, that language shows this list' : 'translatable';
@@ -76,7 +80,11 @@ final readonly class FieldRules
                 + (($field['multiline'] ?? false) === true ? [] : ['pattern' => '^[^\r\n]*$']),
             'richtext', 'link' => $string,
             'image', 'file' => ['type' => 'string', 'pattern' => '^md_' . self::ULID . '$'],
-            'date' => ['type' => 'string', 'pattern' => ($field['withTime'] ?? false) === true ? '^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d$' : '^\d{4}-\d{2}-\d{2}$'],
+            'date' => ['type' => 'string', 'pattern' => '^\d{4}-\d{2}-\d{2}' . match ($field['withTime'] ?? false) {
+                true => 'T([01]\d|2[0-3]):[0-5]\d',
+                'optional' => '(T([01]\d|2[0-3]):[0-5]\d)?',
+                default => '',
+            } . '$'],
             'time' => ['type' => 'string', 'pattern' => '^([01]\d|2[0-3]):[0-5]\d$'],
             'number' => ['type' => is_int($field['decimals'] ?? null) ? 'number' : 'integer'],
             'select' => ($field['multiple'] ?? false) === true ? ['type' => 'array', 'minItems' => 1, 'uniqueItems' => true, 'items' => self::enum($field)] : self::enum($field),

@@ -46,6 +46,15 @@ final readonly class SiteFiles
         return new self($release, "$webspace/content", $webspace);
     }
 
+    /**
+     * Whether a webspace serves this release now. A Deploy may switch while a request of the release before still
+     * runs. A Site's repository, and `leporello serve`, have one release only.
+     */
+    public function isLive(): bool
+    {
+        return $this->webspace === null || !is_dir("$this->webspace/pointers") || basename(self::at($this->webspace)->code) === basename($this->code);
+    }
+
     public function schema(): Site
     {
         $file = "$this->code/site/schema.php";

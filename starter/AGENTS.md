@@ -47,7 +47,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 - **A new Page is empty.** The panel shows it as soon as it is created, when only its title and the Fields with a `->default(…)` have a value, required ones too. Ask `isEmpty()`, or `=== null` for a number, a select or a file, before you calculate with a value. `check` renders each Template this way and says "on a new Page" where one fails.
 - **`100vh` works in the panel's preview** as on a visitor's screen, and so do `svh`, `dvh` and `html { height: 100% }`. A media query on the height or the orientation doesn't: the preview's frame is as tall as its page.
 - **Read the clock only through `$dates`,** so cached pages change when a date passes. `$dates->hasPassed("{$zeitraum->bis}T24:00")` is true once that day has ended, and `$dates->dayHasPassed($page->start)` says the same for a date Field. For a copyright line, print `$dates->year()`: it re-renders the Pages once a year, where `$dates->now()` does so every midnight.
-- **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add files with `vendor/bin/leporello media:import <path>...`, which takes many files and whole folders in one run, names what it refused and gives the ID of a file the library already has: JPEG, PNG, WebP, GIF, PDF, MP3, M4A, WAV and MP4 with H.264. It removes the place a phone wrote into a photo or a film.
+- **Don't hand-edit `page.json` or `media.json`.** If you must, run `vendor/bin/leporello adopt` afterwards so the Change log records it. Add files with `vendor/bin/leporello media:import <path>...`, which takes many files and whole folders in one run, names what it refused and gives the ID of a file the library already has: JPEG, PNG, WebP, GIF, PDF, MP3, M4A, WAV and MP4 with H.264. It removes the place a phone wrote into a photo or a film. It has no size limit, on purpose: a film above the 128 MB the panel's upload takes goes in this way.
 - **After an update of Leporello,** `vendor/bin/leporello media:resize` brings the photos of a library from before to the widths the new release writes, and deletes those it no longer needs. Nothing breaks without it. From 0.1 it frees about a third of `media/`.
 
 ## Site Fields: what belongs to no Page
@@ -78,7 +78,9 @@ A phone number, an address, footer links, a slogan, social profiles, a banner: w
 | A colour the client picks | `Colour::make('farbe', 'Farbe')`. Offer the design's own with `->options(blau: 'Blau')`, each a name from `colours()`, and any other too with `->free()` |
 | Several of a few options | `Select::make('tage', 'Tage')->options(mo: 'Montag', …)->multiple()` |
 | A Field that is needed only sometimes | `Text::make('ortsname', 'Name des Ortes')->required()->when('ort', 'anderer')`, below the select or toggle it follows. While it is hidden it keeps its value, isn't required and is empty in the template |
-| One background for the whole Page | Leave `tones()` off the Section types, and set the Tone on the Template: `->tone('dunkel')`, or `->toneField('grund')` for a select whose options are Tones. `<body data-tone="<?= $page->tone() ?>">` gives it to the layout |
+| A Field that means something only beside a link, an image or a file | `Select::make('format', 'Format des Videos')->options(…)->whenFilled('video')`, below that Field |
+| A date that may have a time | `Date::make('start', 'Beginn')->withTime(optional: true)`. `withTime()` alone asks for a time in every value. In the template `$page->start->hasTime()` tells an event that lasts all day, and `Calendar` writes it as one |
+| One background for the whole Page | Leave `tones()` off the Section types, and set the Tone on the Template: `->tone('dunkel')`, or `->toneField('grund')` for a select whose options are Tones. `<body data-tone="<?= $page->tone() ?>">` gives it to the layout. Such a Section then paints no background of its own, so `body[data-tone="dunkel"] { background: var(--himmel) }` in `site/theme.css` shows behind it |
 | Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid |
 | A list with other entries or another order per language | `Items::make('logos', 'Logos')->perLanguage()->fields(…)`. English shows the German list until someone gives it its own in the panel. The template prints it like any list |
 | A table | `Items` with a Field for each column, printed as a `<table>`. There is no table Field |
@@ -153,7 +155,7 @@ Templates, the layout and parts name all three, and `check` finds a wrong name o
 
 ## The menu
 
-`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Im Menü" in the panel also decides whether lists, cards and the search show a Page, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, and leave out both in the layout:
+`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Öffentlich" in the panel also decides whether lists, cards and the search show a Page, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, and leave out both in the layout:
 
 ```php
 Toggle::make('ohneMenue', 'Nicht im Menü zeigen')->help('Die Seite steht weiter auf Karten, in Listen und in der Suche.')

@@ -108,11 +108,19 @@ final readonly class HtmlCache
      * Brings the cache, the next wake-up and `.htaccess` up to the log's head and the clock, and
      * deletes the form submissions whose period has ended. Safe to repeat and to cut short.
      *
+     * A release that a Deploy replaced meanwhile only lets go of all cached HTML, since what it just did may have
+     * changed any of it. The cache and the rules in `.htaccess` are the live release's to write.
+     *
      * @return int|null the next wake-up as a Unix time
      */
     public function refresh(): ?int
     {
         self::ensureFolder($this->folder);
+        if (!$this->site->isLive()) {
+            $this->clear($this->folder);
+
+            return null;
+        }
         $now = TestHooks::time();
         $head = $this->log->head();
         $rendered = $this->renderedAt();
@@ -193,6 +201,9 @@ final readonly class HtmlCache
      */
     public function store(string $path, Rendered $rendered, ?int $boundary): void
     {
+        if (!$this->site->isLive()) {
+            return;
+        }
         $now = TestHooks::time();
         // A boundary that came while the Page rendered would be no wake-up any more, so nothing would end what the Page shows.
         if (!$rendered->hasForm && ($boundary === null || $boundary > $now)) {

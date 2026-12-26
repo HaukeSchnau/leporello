@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Render;
 
 /**
- * A date Field's value in a template: a day, with a time of day when the Field has one, on the Site's
+ * A date Field's value in a template: a day, with a time of day when it has one, on the Site's
  * wall clock. Printing it writes it out in the language being rendered, `13. März 2027, 10:00 Uhr` or
  * `13 March 2027, 10:00`, and it knows which Field it came from. An empty value is ''. The date
  * helpers take it as it is: `$dates->hasPassed($page->start)`.
@@ -51,7 +51,7 @@ final readonly class Date implements \Stringable
 
     /**
      * The value as stored, `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`, for `<time datetime>` and for sorting:
-     * values of one Field compare as text in the order they come. An empty value is ''.
+     * values of one Field compare as text in the order they come, a day before the times of that day. An empty value is ''.
      */
     public function raw(): string
     {
@@ -61,6 +61,12 @@ final readonly class Date implements \Stringable
     public function isEmpty(): bool
     {
         return $this->value === null;
+    }
+
+    /** Whether it has a time of day. A day without one is meant as a whole, such as an event that lasts all day. */
+    public function hasTime(): bool
+    {
+        return $this->raw() !== $this->day();
     }
 
     /**

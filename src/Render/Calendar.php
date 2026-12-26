@@ -37,8 +37,8 @@ final class Calendar implements \Stringable
         if ($start->isEmpty()) {
             return;
         }
-        $allDay = $start->raw() === $start->day();
-        $ends = $end === null || $end->isEmpty() ? null : $this->dates->at($end->raw() === $end->day() || $allDay ? "{$end->day()}T24:00" : $end);
+        $allDay = !$start->hasTime();
+        $ends = $end === null || $end->isEmpty() ? null : $this->dates->at(!$end->hasTime() || $allDay ? "{$end->day()}T24:00" : $end);
         $url = $page->url()->absolute();
         array_push(
             $this->lines,

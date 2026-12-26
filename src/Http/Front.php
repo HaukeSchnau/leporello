@@ -17,6 +17,7 @@ use Leporello\Render\HtmlCache;
 use Leporello\Render\OldAddresses;
 use Leporello\Render\Rendered;
 use Leporello\Render\Renderer;
+use Leporello\Search\SearchIndex;
 use Leporello\Serve;
 use Leporello\SiteFiles;
 
@@ -116,6 +117,7 @@ final class Front
             // The wake-up: `.htaccess` stopped serving the cache, so this request applies what is due.
             (DueRun::of($site))();
         }
+        self::bringSearchUp($site);
         if (str_starts_with($path, Preview::PREFIX)) {
             return Preview::land($site, self::server('REQUEST_METHOD'), substr($path, strlen(Preview::PREFIX)));
         }
@@ -161,6 +163,23 @@ final class Front
         }
 
         return $preview->answer(self::server('REQUEST_METHOD'), $page);
+    }
+
+    /**
+     * The search index of a release that just went live still is that of the Schema before, which may hold a Field
+     * the search leaves out now. The build takes most of a Publish, so no visitor waits for it, and only one
+     * request at a time builds.
+     */
+    private static function bringSearchUp(SiteFiles $site): void
+    {
+        $index = new SearchIndex($site);
+        if (!$index->isSeen()) {
+            AfterTheAnswer::run(static function () use ($site, $index): void {
+                if (!$index->isSeen() && !$index->isBeingBuilt()) {
+                    Publish::of($site, $site->schema())->holdIfFree(static fn () => null);
+                }
+            }, 'the search index did not follow the new release');
+        }
     }
 
     /**

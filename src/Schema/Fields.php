@@ -22,7 +22,7 @@ final readonly class Fields
     /**
      * @param list<Field> $fields in declared order
      * @param array<string, Field> $byName the first Field of each name
-     * @param array<string, array{when: ?array{field: string, is: list<string|bool>}}> $conditions when each Field shows
+     * @param array<string, array{when: null|array{field: string, is: list<string|bool>}|array{field: string, filled: true}}> $conditions when each Field shows
      */
     private function __construct(
         private array $fields,
@@ -83,12 +83,14 @@ final readonly class Fields
         }
         $on = isset($above[$when->field]) ? $this->byName[$when->field] : null;
         $wrong = match (true) {
+            $when->values === null => [],
             $on instanceof Select => array_diff(array_filter($when->values, is_string(...)), $on->values()) + array_filter($when->values, is_bool(...)),
             $on instanceof Toggle => array_filter($when->values, is_string(...)),
             default => [],
         };
         $message = match (true) {
             $field instanceof Sections => 'is a sections Field, which always shows: call when() on the Fields of its Section types',
+            $when->values === null => $on instanceof Link || $on instanceof Image || $on instanceof File ? null : "shows once $when->field is filled, which is no link, image or file above it among the same Fields",
             !$on instanceof Select && !$on instanceof Toggle => "shows by $when->field, which is no select and no toggle above it among the same Fields",
             $when->values === [] => "names no value of $when->field to show at, as in when('$when->field', " . ($on instanceof Toggle ? 'true' : "'" . ($on->values()[0] ?? '') . "'") . ')',
             $wrong !== [] => "shows when $when->field is " . implode(' or ', array_map(json_encode(...), $wrong)) . ', which it never is',

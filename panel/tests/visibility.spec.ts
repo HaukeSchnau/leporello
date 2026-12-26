@@ -29,8 +29,8 @@ for (const width of [1440, 390]) {
     test("an editor takes a Page out of the menu, then offline, and back again", async ({ page, site }) => {
       await logIn(page, site)
       await row(page, "Kontakt").click()
-      await expect(visibility(page).getByRole("radio", { name: "Im Menü" })).toBeChecked()
-      await expect(visibility(page)).toContainText("Die Seite steht im Menü und in Listen, und die Suche findet sie.")
+      await expect(visibility(page).getByRole("radio", { name: "Öffentlich", exact: true })).toBeChecked()
+      await expect(visibility(page)).toContainText("Die Website kann die Seite im Menü, in Listen und in der Suche zeigen.")
 
       await visibility(page).getByRole("radio", { name: "Nur über Links" }).check()
       await expect(visibility(page)).toContainText("Besucher brauchen einen Link oder die Adresse.")

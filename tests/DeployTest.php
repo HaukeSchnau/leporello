@@ -160,7 +160,9 @@ final class DeployTest extends TestCase
         // Content, which a deploy must not upload again, differs from it.
         $this->publishOnTheWebspace();
         file_put_contents("$this->repo/content/home/page.json", str_replace('Backstube', 'Bäckerei', (string) file_get_contents("$this->repo/content/home/page.json")));
-        $before = [$this->tree("$this->site/content"), $this->tree("$this->site/media"), $this->tree("$this->site/storage")];
+        // Each release writes its own name into search/release once it saw the search index up to date.
+        $all = fn (): array => [$this->tree("$this->site/content"), $this->tree("$this->site/media"), array_diff_key($this->tree("$this->site/storage"), ['/search/release' => true])];
+        $before = $all();
         $first = preg_match('~href="(/assets/[^"]+\.css)"~', $this->get('/?fresh')['body'], $link) === 1 ? $link[1] : self::fail('The page links no stylesheet.');
 
         for ($i = 0; $i < 4; $i++) {
@@ -173,7 +175,7 @@ final class DeployTest extends TestCase
             self::assertIsArray($result['preflight']);
             self::assertTrue($result['preflight']['ok']);
             self::assertSame([null, null], [$result['snapshot'], $result['migration']]);
-            self::assertSame($before, [$this->tree("$this->site/content"), $this->tree("$this->site/media"), $this->tree("$this->site/storage")]);
+            self::assertSame($before, $all());
             // A page the first release rendered still gets its stylesheet while that release is kept.
             self::assertSame($i < 2 ? 200 : 404, $this->get($first)['status'], "after deploy $i");
         }
