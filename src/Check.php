@@ -93,7 +93,7 @@ final readonly class Check
         };
         foreach ($urls as $path => $byLang) {
             $page = $pages[$path] ?? null;
-            $template = $page === null ? null : $this->schema->template($page->template);
+            $template = $page === null || $page->status === 'draft' ? null : $this->schema->template($page->template);
             foreach ($byLang as $url) {
                 $lists = [$url];
                 foreach ($template?->filters($this->schema) ?? [] as $option) {

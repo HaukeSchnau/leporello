@@ -332,7 +332,10 @@ final readonly class Renderer
                 $part = $feed !== null ? new ListPart() : ListPart::at(substr($path, strlen($base)), $this->languageOf($path));
                 $url = $feed !== null ? Feed::at($to[1], $feed[1]) : $to[1] . $part->path($this->languageOf($to[1]));
 
-                return $this->address($tree, $url)?->part == $part ? [$to[0], $url] : null;
+                // Written back, so /aktuelles/seite-1/ stays the 404 it is where the list never moved.
+                $isWritten = $feed !== null || $base . $part->path($this->languageOf($path)) === $path;
+
+                return $isWritten && $this->address($tree, $url)?->part == $part ? [$to[0], $url] : null;
             }
         }
 

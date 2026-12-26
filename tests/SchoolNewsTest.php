@@ -104,6 +104,12 @@ final class SchoolNewsTest extends TestCase
             ['file' => $file, 'page' => $id, 'field' => '$path', 'message' => 'its URL /aktuelles/oberstufe/seite-2/ hides page 2 of the list at /aktuelles/oberstufe/'],
         ], self::decode($this->leporello(['check'])[1])['content']);
 
+        $list = $this->read('content/aktuelles/page.json');
+        file_put_contents("$this->site/content/aktuelles/page.json", str_replace('"status":"listed"', '"status":"draft"', str_replace('"status": "', '"status":"', $list)));
+        self::assertStringContainsString('"status":"draft"', $this->read('content/aktuelles/page.json'));
+        self::assertSame([], $this->messages('content'), 'A list that is a draft has no address to hide.');
+        file_put_contents("$this->site/content/aktuelles/page.json", $list);
+
         $this->writePage('aktuelles/oberstufe', 'seite', 'listed', ['title' => 'Unsere Oberstufe']);
         self::assertSame(['its URL /aktuelles/oberstufe/ hides the filter oberstufe of the list at /aktuelles/'], $this->messages('content'), 'What is below it is that Page\'s.');
     }

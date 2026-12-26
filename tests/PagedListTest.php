@@ -164,7 +164,9 @@ final class PagedListTest extends TestCase
         $this->publish(self::move($this->pageId('aktuelles'), 'aktuelles', 'neues'));
         self::assertSame([301, '/neues/seite-2/'], $this->leads('/aktuelles/seite-2/'));
         self::assertSame([301, '/neues/oberstufe/seite-2/'], $this->leads('/aktuelles/oberstufe/seite-2'));
-        self::assertSame(404, $this->get('/aktuelles/mittelstufe/')['status']);
+        foreach (['/aktuelles/mittelstufe/', '/aktuelles/seite-1/', '/aktuelles/oberstufe/seite-1/', '/aktuelles/seite-02/'] as $never) {
+            self::assertSame(404, $this->get($never)['status'], $never);
+        }
     }
 
     public function testTheNumberedPagesOfAListThatLostItsEnglishLeadToTheGermanOnes(): void
