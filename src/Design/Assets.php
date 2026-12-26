@@ -153,11 +153,14 @@ final readonly class Assets
              * The tag that loads site/scripts/<name>.js. As a module it runs once on a page, however often its
              * tag is there, and only after the HTML is read.
              *
+             * With \$blocking, a browser shows nothing of the page until the script ran, so what it hides or moves
+             * at the start never flashes. It works only in the layout's <head>, and an older browser ignores it.
+             *
              * @param $scriptNames \$name
              */
-            function script(string \$name): string
+            function script(string \$name, bool \$blocking = false): string
             {
-                return '<script type="module" src="/assets/' . match (\$name) {
+                return '<script type="module"' . (\$blocking ? ' blocking="render"' : '') . ' src="/assets/' . match (\$name) {
             $scriptArms        default => throw new \\Leporello\\ContentError("There is no site/scripts/\$name.js."),
                 } . '"></script>';
             }

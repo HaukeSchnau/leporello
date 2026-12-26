@@ -7,9 +7,9 @@ import type { Site } from "./site.ts"
 
 const id = (kind: string, number: number) => `pg_01JFQ9${kind}${String(number).padStart(20 - kind.length, "0")}`
 
-const NEWS = 200
+export const NEWS = 200
 /** The day of the n-th article, one a week back from 27 December 2026. */
-const dayOf = (number: number) => new Date(Date.UTC(2026, 11, 27 - 7 * number)).toISOString().slice(0, 10)
+export const dayOf = (number: number) => new Date(Date.UTC(2026, 11, 27 - 7 * number)).toISOString().slice(0, 10)
 
 export const CLASS_7B = id("KD", 72)
 

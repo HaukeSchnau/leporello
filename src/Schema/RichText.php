@@ -140,7 +140,7 @@ final class RichText extends Field
                 $problems[] = ['field' => "$path/$id", 'message' => 'is the ID of two Embeds; each needs its own'];
             } elseif (!in_array($type, $this->embeds, true)) {
                 $seen[$id] = true;
-                $problems[] = ['field' => "$path/$id", 'message' => self::show($type) . " is not allowed in $this->name; allowed: " . implode(', ', $this->embeds)];
+                $problems[] = ['field' => "$path/$id", 'message' => self::show($type) . self::NOT_ALLOWED . " $this->name; allowed: " . ($this->embeds === [] ? 'none' : implode(', ', $this->embeds))];
             } else {
                 $seen[$id] = true;
                 array_push($problems, ...$site->embed($type)->problems($attrs, "$path/$id", $site));
@@ -163,10 +163,11 @@ final class RichText extends Field
             $type = $node instanceof \stdClass ? $node->type ?? null : null;
             if (!$node instanceof \stdClass || !is_string($type)) {
                 $problems[] = "$here: must be a node with a type";
+            } elseif ($type === 'embed' && $at === 'content') {
+                // In a Field that takes none too, so that the problem stands at the Embed's own path.
+                $embeds[] = [$here, $node];
             } elseif (!in_array($type, $allowed, true)) {
                 $problems[] = "$here: $type is not allowed here; allowed: " . implode(', ', $allowed);
-            } elseif ($type === 'embed') {
-                $embeds[] = [$here, $node];
             } elseif ($type === 'paragraph') {
                 if ($this->shaped($node, ['type', 'content'], $here, $problems)) {
                     $this->inline($node->content ?? [], "$here.content", $problems, $length);

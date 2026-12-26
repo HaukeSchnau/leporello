@@ -53,7 +53,7 @@ final class Sections extends Field
             $type = $section->type ?? null;
             array_push($problems, ...(in_array($type, $this->allow, true)
                 ? $site->sectionType($type)->problems($section, "$path/$id", $site)
-                : [['field' => "$path/$id", 'message' => self::show($type) . " is not allowed in $this->name; allowed: " . implode(', ', $this->allow)]]));
+                : [['field' => "$path/$id", 'message' => self::show($type) . self::NOT_ALLOWED . " $this->name; allowed: " . implode(', ', $this->allow)]]));
         }
 
         return $problems;

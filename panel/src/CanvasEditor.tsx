@@ -11,7 +11,7 @@ import { FieldPath } from "./FieldPath.ts"
 import { FieldEditor } from "./Formular.tsx"
 import { PlainText } from "./PlainText.ts"
 import { RichText } from "./RichText.ts"
-import { extensionsFor, type Hooks, RichTextTools, SYNC, sync } from "./RichTextInput.tsx"
+import { canShow, extensionsFor, holdsFor, type Hooks, RichTextTools, SYNC, sync, takenBy } from "./RichTextInput.tsx"
 
 // The editor of the one text that is edited on the page canvas. It turns the element that shows the
 // Field into an input, writes to the same atom as the card, and gives the element back when it closes.
@@ -148,7 +148,7 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
   const { session, field, controller, onHost } = props
   const embeds = useAtomValue(Editor.embedsAtom)
   const [value, setValue] = useAtom(Editor.valueAtom(session.path))
-  const [open, setOpen] = useState<{ readonly editor: TipTap; readonly host: HTMLElement } | null>(null)
+  const [open, setOpen] = useState<{ readonly editor: TipTap; readonly host: HTMLElement; readonly holds: RichText.Holds } | null>(null)
   const hooks = useRef<Hooks>({ openLink: () => {}, editEmbed: () => {} })
   const rendered = useRef(props.embeds)
   const shown = useRef(new Set<() => void>())
@@ -162,6 +162,9 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
     const before = host.cloneNode(false) as HTMLElement
     const children = [...host.childNodes]
     const initial = latest.current.value
+    const holds = holdsFor(field, embeds, initial)
+    // The card says why such a text can't be edited.
+    if (!canShow(holds, initial)) return latest.current.onDone()
     rendered.current = Canvas.embedsIn(host)
     onHost(host)
     host.replaceChildren()
@@ -172,7 +175,7 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
       element: { mount: host },
       // The panel's stylesheets don't reach the frame; Canvas.ts holds what the editor needs there.
       injectCSS: false,
-      extensions: extensionsFor(field, embeds, hooks, embedView(rendered, shown.current, embeds)),
+      extensions: extensionsFor(holds, takenBy(field, embeds), hooks, embedView(rendered, shown.current, embeds)),
       content: RichText.toEditor(initial),
       editorProps: {
         attributes: { role: "textbox", "aria-multiline": "true", "aria-label": field.label },
@@ -194,7 +197,7 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
     Canvas.focus(host)
     // The browser puts the caret at the start; this puts it where the click was, before the editor takes the start for the person's choice.
     editor.view.focus()
-    setOpen({ editor, host })
+    setOpen({ editor, host, holds })
     return () => {
       const after = rendering(editor, page)
       const unchanged = latest.current.value === initial
@@ -209,7 +212,10 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
   }, [session, field, embeds, controller, onHost])
 
   useLayoutEffect(() => {
-    if (open !== null) sync(open.editor, value)
+    if (open === null) return
+    // Undo may bring back what this editor was not made for. The page shows it, and the next click opens an editor that is.
+    if (!canShow(open.holds, value)) return latest.current.onDone()
+    sync(open.editor, value)
   }, [open, value])
   // A new render brings an inserted or changed Embed as the Site shows it.
   useLayoutEffect(() => {

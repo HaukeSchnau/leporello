@@ -7,11 +7,11 @@ import type { Passkey } from "./Passkey.ts"
 
 export type Failure = Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline | Passkey.Cancelled
 
-/** A failure as the person reads it, or null when the session is gone and the login takes over. */
-export const problemOf = (failure: Failure): string | null => {
+/** A failure as the person reads it, or as it is when the session is gone and the login takes over. */
+const problemOf = (failure: Failure): string | Api.Unauthorized => {
   switch (failure._tag) {
     case "Api.Unauthorized":
-      return null
+      return failure
     case "Api.Refused":
       return failure.message
     case "Passkey.Cancelled":
@@ -25,7 +25,7 @@ export const problemOf = (failure: Failure): string | null => {
 }
 
 /** Runs `effect`, and hands its failure to `onProblem` in the person's words. */
-export const run = async <A,>(effect: Effect.Effect<A, Failure>, then: (value: A) => unknown, onProblem: (problem: string | null) => void) => {
+export const run = async <A,>(effect: Effect.Effect<A, Failure>, then: (value: A) => unknown, onProblem: (problem: string | Api.Unauthorized) => void) => {
   const result = await Effect.runPromise(Effect.result(effect))
   if (Result.isSuccess(result)) return then(result.success)
   return onProblem(problemOf(result.failure))

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { CLASS_7B, makeLarge } from "./large-site.ts"
+import { CLASS_7B, dayOf, makeLarge, NEWS } from "./large-site.ts"
 import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
 
 // The list of Pages on a Site with about 300 of them: folded away, searched, by date and by number.
@@ -82,6 +82,22 @@ for (const width of [1440, 390]) {
       await expect(row(page, "Klasse 7c")).toBeVisible()
       await folder(page, "Schule").click()
       await expect(row(page, "Klasse 7c")).toHaveCount(0)
+    })
+
+    test("news are found by the date the list shows, typed as a year, a month or a day", async ({ page, site }) => {
+      await logIn(page, site)
+      const days = Array.from({ length: NEWS }, (_, number) => dayOf(number))
+      const [day = "", month = "", year = ""] = (days.find((date) => date.startsWith("2025-05-")) ?? "").split("-").toReversed()
+      const found = rail(page).getByRole("status")
+
+      await search(page).fill(year)
+      await expect(found).toHaveText(`${days.filter((date) => date.startsWith(year)).length} Seiten gefunden`)
+      await search(page).fill(`${month}.${year}`)
+      await expect(found).toHaveText(`${days.filter((date) => date.startsWith(`${year}-${month}`)).length} Seiten gefunden`)
+      await search(page).fill(`${day}.${month}.${year}`)
+      await expect(found).toHaveText("1 Seite gefunden")
+      await expect(links(page).filter({ hasText: `${day}.${month}.${year}` })).toHaveCount(1)
+      if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/suche-datum-${width}.png` })
     })
 
     test("numbers count as a person counts, and the browser remembers an opened folder", async ({ page, site }) => {

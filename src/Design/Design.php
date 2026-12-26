@@ -62,6 +62,9 @@ final readonly class Design
         public string $names,
     ) {}
 
+    /** Image::img()'s `<picture>` makes no box, so flex and grid rules reach the `<img>`. Any selector of the Site's wins over it. */
+    private const string IMAGES = ":where(picture[data-leporello-bild]) {\n\tdisplay: contents;\n}\n";
+
     /**
      * @param string $code the folder that holds `site/` and `assets/`
      * @param array<mixed> $dump the Schema dump, decoded to arrays
@@ -89,7 +92,7 @@ final readonly class Design
         $colours = array_filter(is_array($dump['colours'] ?? null) ? $dump['colours'] : [], is_string(...));
         $tokens = self::tokens($tones, $colours);
 
-        $bundled = [$tokens];
+        $bundled = [self::IMAGES, $tokens];
         $named = Assets::of($code);
         $problems = [...$problems, ...$named->problems];
         $assets = $named->files;

@@ -12,7 +12,8 @@ import { Passkey } from "./Passkey.ts"
 
 export type Auth =
   | { readonly kind: "checking" }
-  | { readonly kind: "out"; readonly message: string | null }
+  /** `ranOut`: the session ran out while the person was at work, and nobody ended it. */
+  | { readonly kind: "out"; readonly message: string | null; readonly ranOut?: true }
   /** The person logged out, but the server did not hear of it: the session is still alive there. */
   | { readonly kind: "leaving" }
   /** The password was right; the code or the passkey is still to come. */
@@ -141,7 +142,8 @@ export const refreshPages = async (registry: AtomRegistry.AtomRegistry) => {
 export const reorderPages = (registry: AtomRegistry.AtomRegistry, ids: ReadonlyArray<string>) =>
   registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, pages: PageTree.reordered(auth.pages, ids) } : auth))
 
-export const signedOut = (registry: AtomRegistry.AtomRegistry) =>
-  registry.set(authAtom, { kind: "out", message: "Deine Sitzung ist abgelaufen. Melde dich bitte neu an." })
+/** Shows the login, as an answer said that the session is gone. */
+export const signedOut = (registry: AtomRegistry.AtomRegistry, { ranOut }: Api.Unauthorized) =>
+  registry.set(authAtom, { kind: "out", message: "Deine Sitzung ist abgelaufen. Melde dich bitte neu an.", ...(ranOut ? { ranOut } : {}) })
 
 export * as Panel from "./Panel.ts"

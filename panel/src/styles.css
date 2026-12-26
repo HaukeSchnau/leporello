@@ -1036,6 +1036,13 @@ p.hint {
   margin: 0;
 }
 
+.problem-why {
+  display: block;
+  color: var(--c-mute);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .problem-mk {
   display: inline-grid;
   place-items: center;
@@ -1207,6 +1214,16 @@ p.hint {
 
 .opt[aria-checked="true"] .opt-cta::before {
   content: "✓ ";
+}
+
+.rt-read > p:last-child {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.gone-v {
+  overflow-wrap: anywhere;
+  margin-block: 4px 8px;
 }
 
 .cf-acts {
@@ -2099,6 +2116,12 @@ fieldset.img > legend {
   border-radius: 2px;
   box-shadow: inset 0 0 0 1px var(--c-line);
   background: var(--c-bg);
+}
+/* A PNG is mostly a logo, which nobody knows again without its ends. */
+.tile-pic[data-type="image/png"],
+.lib-thumb[data-type="image/png"] {
+  padding: 6px;
+  object-fit: contain;
 }
 .lib-type {
   display: grid;

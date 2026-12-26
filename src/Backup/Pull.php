@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Backup;
 
 use Leporello\AtomicFiles;
+use Leporello\Changes\ChangeSet;
 use Leporello\ContentError;
 use Leporello\Http\SnapshotEndpoint;
 use Leporello\Media\ImagePipeline;
@@ -63,7 +64,7 @@ final readonly class Pull
     /** @return array{pages: int, pending: int, log: int, media: int, fetched: int} how many of each came home, and how many media files were fetched */
     public function __invoke(): array
     {
-        $entries = $this->entries();
+        $entries = array_filter($this->entries(), self::isForHome(...), ARRAY_FILTER_USE_BOTH);
         $records = [];
         foreach ($entries as $name => $bytes) {
             if (str_starts_with($name, 'media/')) {
@@ -88,6 +89,24 @@ final readonly class Pull
             'media' => count($records),
             'fetched' => $fetched,
         ];
+    }
+
+    /**
+     * Whether an entry is of use in a repository. The files of an upload that waits for the rest are not: they
+     * have no record yet, so their bytes don't come along, and only the person who sent them can put them online.
+     */
+    private static function isForHome(string $bytes, string $name): bool
+    {
+        if (!str_starts_with($name, 'content/.changes/pending/cs_')) {
+            return true;
+        }
+        try {
+            $set = ChangeSet::fromJson($bytes, $name, '');
+        } catch (ContentError) {
+            return true;
+        }
+
+        return $set->status !== 'editing' || !$set->addsFiles();
     }
 
     /** @return array<string, string> the Snapshot's entries by name, each one checked against the allowlist */
@@ -115,16 +134,27 @@ final readonly class Pull
      */
     private function mirror(string $id, array $version): int
     {
-        $names = [$version['name'] => true];
-        if (isset($version['width'])) {
-            foreach ($version['type'] === 'image/gif' ? [] : ['webp', ImagePipeline::fallbackExtension($version['type'])] as $extension) {
-                foreach (ImagePipeline::widths(max(1, $version['width'])) as $width) {
-                    $names[ImagePipeline::derivedName($version['name'], $width, $extension)] = false;
-                }
+        $fetched = $this->fetch($id, [$version['name']], true);
+        if (isset($version['width']) && $version['type'] !== 'image/gif') {
+            $fetched += $this->fetch($id, ImagePipeline::names($version, webp: true), false);
+            if (glob("$this->media/$id/" . pathinfo($version['name'], PATHINFO_FILENAME) . '-*.webp') === []) {
+                // The webspace's PHP can't write WebP, so it has every width as JPEG or PNG.
+                $fetched += $this->fetch($id, ImagePipeline::names($version, webp: false), false);
             }
         }
+
+        return $fetched;
+    }
+
+    /**
+     * @param list<string> $names files in the media file's folder
+     * @param bool $isVersion whether they are versions, and no widths
+     * @return int how many were fetched
+     */
+    private function fetch(string $id, array $names, bool $isVersion): int
+    {
         $fetched = 0;
-        foreach ($names as $name => $isVersion) {
+        foreach ($names as $name) {
             $path = "$this->media/$id/$name";
             if (is_file($path) && (!$isVersion || !Upload::isDamaged($path))) {
                 continue;

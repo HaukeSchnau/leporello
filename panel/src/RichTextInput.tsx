@@ -1,4 +1,4 @@
-import { Extension, Node, type NodeViewRenderer } from "@tiptap/core"
+import { Extension, getSchema, Node, type NodeViewRenderer } from "@tiptap/core"
 import Bold from "@tiptap/extension-bold"
 import Document from "@tiptap/extension-document"
 import Heading, { type Level } from "@tiptap/extension-heading"
@@ -12,7 +12,7 @@ import { GapCursor, gapCursor } from "@tiptap/pm/gapcursor"
 import { Plugin, TextSelection } from "@tiptap/pm/state"
 import { type Editor as TipTap, EditorContent, NodeViewWrapper, type ReactNodeViewProps, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react"
 import * as Predicate from "effect/Predicate"
-import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
+import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
@@ -61,10 +61,6 @@ function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: 
   )
 }
 
-/**
- * The editor's extensions for one Field: its nodes, marks and heading levels, its Embeds, and the
- * panel's keys. `embedView` shows an Embed between the text.
- */
 /** Shift+Enter: a new line in the same paragraph, which keeps the marks the text has there. */
 const LineBreak = Node.create({
   name: "hardBreak",
@@ -87,42 +83,70 @@ const LineBreak = Node.create({
   },
 })
 
-export const extensionsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, hooks: { current: Hooks }, embedView: NodeViewRenderer) => {
-  const nodes = new Set(field.nodes)
-  const marks = new Set(field.marks ?? [])
+export const takenBy = (field: Dump.RichTextField, embeds: Dump.Embeds): RichText.Holds => ({
+  nodes: field.nodes,
+  marks: field.marks ?? [],
+  levels: field.nodes.includes("heading") ? (field.headingLevels ?? []) : [],
+  embeds: Dump.allowedEmbeds(field, embeds).length > 0,
+})
+
+/** What the editor of a Field holds for `value`: what the Field takes, and what the text has besides. */
+export const holdsFor = (field: Dump.RichTextField, embeds: Dump.Embeds, value: unknown): RichText.Holds => RichText.holdingAlso(takenBy(field, embeds), value)
+
+/** An extension for what only the text still has: no paste, no shortcut and no typed sign brings more of it. */
+const heldOnly = { parseHTML: () => [], addInputRules: () => [], addPasteRules: () => [], addKeyboardShortcuts: () => ({}) }
+
+/** Whether an editor that holds `holds` can show `value` at all. A hand edit or an import may leave a node no editor knows. */
+export const canShow = (holds: RichText.Holds, value: unknown): boolean => {
+  try {
+    getSchema(extensionsFor(holds, holds, { current: { openLink: () => {}, editEmbed: () => {} } }, () => ({ dom: document.createElement("div") }))).nodeFromJSON(RichText.toEditor(value))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The editor's extensions for what it holds, nodes, marks, heading levels and Embeds, and the
+ * panel's keys. Only what the Field `takes` can be typed or pasted. `embedView` shows an Embed between the text.
+ */
+export const extensionsFor = (holds: RichText.Holds, takes: RichText.Holds, hooks: { current: Hooks }, embedView: NodeViewRenderer) => {
+  const nodes = new Set(holds.nodes)
+  const marks = new Set(holds.marks)
   const lists = (["bulletList", "orderedList"] as const).filter((list) => nodes.has(list))
-  const levels = (field.headingLevels ?? []).filter(isLevel)
-  const allowed = Dump.allowedEmbeds(field, embeds)
+  const levels = takes.levels.filter(isLevel)
+  const only = (name: string) => (takes.nodes.includes(name) || takes.marks.includes(name) ? {} : heldOnly)
   return [
-    Document.extend({ content: allowed.length === 0 ? "block+" : "(block | embed)+" }),
+    Document.extend({ content: holds.embeds ? "(block | embed)+" : "block+" }),
     Paragraph,
     Text,
     LineBreak,
-    ...(nodes.has("heading") && levels.length > 0
+    ...(nodes.has("heading") && holds.levels.some(isLevel)
       ? [
-          // Every pasted heading becomes the nearest level the Field allows.
+          // Every pasted heading becomes the nearest level the Field allows. An old one shows at its own.
           Heading.extend({
-            parseHTML: () => [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, attrs: { level: RichText.nearestLevel(level, levels) } })),
+            parseHTML: () => (levels.length === 0 ? [] : [1, 2, 3, 4, 5, 6].map((level) => ({ tag: `h${level}`, attrs: { level: RichText.nearestLevel(level, levels) } }))),
+            renderHTML: ({ node }) => [`h${node.attrs["level"]}`, 0],
           }).configure({ levels }),
         ]
       : []),
     // A list item holds paragraphs and the Field's lists, as the server checks.
     ...(lists.length === 0 ? [] : [ListItem.extend({ content: `paragraph (paragraph | ${lists.join(" | ")})*` }), ListKeymap]),
-    ...(nodes.has("bulletList") ? [BulletList] : []),
-    ...(nodes.has("orderedList") ? [OrderedList] : []),
-    ...(marks.has("bold") ? [Bold] : []),
-    ...(marks.has("italic") ? [Italic] : []),
+    ...(nodes.has("bulletList") ? [BulletList.extend(only("bulletList"))] : []),
+    ...(nodes.has("orderedList") ? [OrderedList.extend(only("orderedList"))] : []),
+    ...(marks.has("bold") ? [Bold.extend(only("bold"))] : []),
+    ...(marks.has("italic") ? [Italic.extend(only("italic"))] : []),
     ...(marks.has("link")
       ? [
           // fromEditor keeps only a link's href, whatever attributes TipTap's Link mark carries.
-          LinkMark.configure({
+          LinkMark.extend(only("link")).configure({
             openOnClick: false,
             autolink: false,
             isAllowedUri: (href) => Link.isHref(href),
           }),
         ]
       : []),
-    ...(allowed.length === 0
+    ...(!holds.embeds
       ? []
       : [
           Node.create({
@@ -243,22 +267,40 @@ interface ToolsProps {
   readonly embedFields: (id: string, embed: Dump.Embed | undefined) => ReactNode
 }
 
-export function RichTextInput(
-  props: ToolsProps & {
-    readonly labelledBy: string
-    readonly describedBy: string
-    readonly invalid: boolean
-    readonly onChange: (value: RichText.Doc | null) => void
-  },
-) {
-  const { field, embeds } = props
+type InputProps = ToolsProps & {
+  readonly labelledBy: string
+  readonly describedBy: string
+  readonly invalid: boolean
+  readonly onChange: (value: RichText.Doc | null) => void
+}
+
+/** The editor for a text. One it can't hold whole shows to read, since editing would drop what it doesn't know. */
+export function RichTextInput(props: InputProps) {
+  const { field, embeds, value } = props
+  const [known, setKnown] = useState(() => holdsFor(field, embeds, value))
+  // Only ever more, so that taking the last old heading out keeps the editor and its cursor.
+  const holds = RichText.holdingAlso(known, value)
+  if (!Draft.equal(holds, known)) setKnown(holds)
+  const isShown = useMemo(() => canShow(holds, value), [JSON.stringify(holds), value])
+  if (!isShown)
+    return (
+      <div className="rt-read" role="group" aria-labelledby={props.labelledBy}>
+        <p className="hint">In diesem Text ist etwas, das sich hier nicht bearbeiten lässt. Er bleibt, wie er ist. Ändern kann ihn, wer eure Website betreut.</p>
+        <p>{RichText.plain(value)}</p>
+      </div>
+    )
+  return <RichTextEditor key={JSON.stringify(holds)} {...props} holds={holds} />
+}
+
+function RichTextEditor(props: InputProps & { readonly holds: RichText.Holds }) {
+  const { embeds } = props
   const hooks = useRef<Hooks>({ openLink: () => {}, editEmbed: () => {} })
   const changed = useRef(props.onChange)
   changed.current = props.onChange
 
   const editor = useEditor(
     {
-      extensions: extensionsFor(field, embeds, hooks, ReactNodeViewRenderer((view: ReactNodeViewProps) => <EmbedCard view={view} embeds={embeds} hooks={hooks} />)),
+      extensions: extensionsFor(props.holds, takenBy(props.field, embeds), hooks, ReactNodeViewRenderer((view: ReactNodeViewProps) => <EmbedCard view={view} embeds={embeds} hooks={hooks} />)),
       content: RichText.toEditor(props.value),
       shouldRerenderOnTransaction: false,
       // useEditor hands these options to the editor on every render, so the attributes stay current.
@@ -290,7 +332,8 @@ export function RichTextInput(
 }
 
 /**
- * The toolbar of a rich text editor with its dialogs. It offers only what the Field allows. The card
+ * The toolbar of a rich text editor with its dialogs. It offers only what the Field allows, and where the
+ * cursor stands in something an update took from the Field, the way out of it. The card
  * shows it above the editor, and the page canvas above the text it edits.
  */
 export function RichTextTools(
@@ -336,7 +379,9 @@ export function RichTextTools(
 
   const marks = new Set(field.marks ?? [])
   const nodes = new Set(field.nodes)
-  const levels = nodes.has("heading") ? (field.headingLevels ?? []).filter(isLevel) : []
+  const allowed = nodes.has("heading") ? (field.headingLevels ?? []).filter(isLevel) : []
+  const at = Number(state.block)
+  const levels = isLevel(at) && !allowed.includes(at) ? [...allowed, at] : allowed
   // An Embed with a required Field the panel can't edit yet waits for that Field's editor. An image or a file picks from the library.
   const insertable = Dump.allowedEmbeds(field, props.embeds).filter(({ embed }) => embed.fields.every((sub) => Dump.isEditable(sub) || Dump.picks(sub) !== undefined || sub.required !== true))
   const editingNode = editing === null ? undefined : FieldPath.embeds(props.value).find((node) => node.attrs.id === editing)
@@ -385,11 +430,11 @@ export function RichTextTools(
             ))}
           </select>
         )}
-        {marks.has("bold") && tool("Fett", state.bold, () => editor.chain().focus().toggleBold().run(), "b")}
-        {marks.has("italic") && tool("Kursiv", state.italic, () => editor.chain().focus().toggleItalic().run(), "i")}
-        {marks.has("link") && tool("Link", state.link, () => hooks.current.openLink())}
-        {nodes.has("bulletList") && tool("Liste", state.bulletList, () => editor.chain().focus().toggleBulletList().run())}
-        {nodes.has("orderedList") && tool("Nummeriert", state.orderedList, () => editor.chain().focus().toggleOrderedList().run())}
+        {(marks.has("bold") || state.bold) && tool("Fett", state.bold, () => editor.chain().focus().toggleBold().run(), "b")}
+        {(marks.has("italic") || state.italic) && tool("Kursiv", state.italic, () => editor.chain().focus().toggleItalic().run(), "i")}
+        {(marks.has("link") || state.link) && tool("Link", state.link, () => hooks.current.openLink())}
+        {(nodes.has("bulletList") || state.bulletList) && tool("Liste", state.bulletList, () => editor.chain().focus().toggleBulletList().run())}
+        {(nodes.has("orderedList") || state.orderedList) && tool("Nummeriert", state.orderedList, () => editor.chain().focus().toggleOrderedList().run())}
         {props.editsEmbeds === true && state.embed !== null && tool("Bearbeiten", false, () => hooks.current.editEmbed(state.embed ?? ""))}
         {insertable.length > 0 && (
           <span>

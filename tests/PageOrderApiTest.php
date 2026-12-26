@@ -215,6 +215,22 @@ final class PageOrderApiTest extends TestCase
         self::assertFileExists("$this->site/" . self::KURS_FILE);
     }
 
+    public function testTheReturnOfADeletedFileIsNoDraftToTakeBackFromTheSchedule(): void
+    {
+        $file = 'md_01JFQB00000000000000000000';
+        foreach (glob("$this->site/content/*/page.json") ?: [] as $page) {
+            file_put_contents($page, str_replace($file, 'md_01JFQD00000000000000000000', (string) file_get_contents($page)));
+        }
+        file_put_contents("$this->site/" . self::KURS_FILE, str_replace($file, 'md_01JFQD00000000000000000000', $this->read(self::KURS_FILE)));
+        $this->publishFromTheCli('cs_01JFQ8M3XK7T9V2B5N4R6W8Y01', [['page' => $file, 'field' => '$media', 'before' => self::decode($this->read("media/$file/media.json")), 'after' => null]], ['revertAt' => '2099-01-02T00:00:00Z']);
+
+        $taken = $this->api('POST', 'scheduled/rv_01JFQ8M3XK7T9V2B5N4R6W8Y01/draft');
+
+        self::assertSame([409, 'deletedFile'], [$taken['status'], self::decode($taken['body'])['code'] ?? null], $taken['body']);
+        self::assertSame('nothing', self::decode($this->api('POST', 'media/publish')['body'])['result'], 'It is no upload that waits.');
+        self::assertFileDoesNotExist("$this->site/media/$file/media.json");
+    }
+
     public function testAnOrderAloneIsNoDraftToTakeBackFromTheSchedule(): void
     {
         $this->publishFromTheCli('cs_01JFQ8M3XK7T9V2B5N4R6W8Y01', [['page' => self::KONTAKT, 'field' => '$sort', 'before' => null, 'after' => 1]], ['revertAt' => '2099-01-02T00:00:00Z']);

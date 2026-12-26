@@ -8,6 +8,8 @@ import { PagePicker } from "./PagePicker.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
+import { Typed } from "./Typed.ts"
+import { Worded } from "./Worded.tsx"
 
 /** Where a problem shows: at the Template, the title, the address, or above the buttons. */
 type Place = "template" | "title" | "path" | "form"
@@ -22,13 +24,15 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
   const registry = useContext(RegistryContext)
   const id = useId()
   const templates = Object.entries(props.dump.templates).filter(([name, entry]) => entry.once !== true || !props.pages.some((page) => page.template === name))
-  const [template, setTemplate] = useState(templates[0]?.[0] ?? "")
-  const [title, setTitle] = useState("")
-  const [chosen, setChosen] = useState<string | null>(null)
+  const [wanted, setTemplate] = Typed.useTyped("neue-seite vorlage", "")
+  // An update may have removed the one chosen before the login.
+  const template = templates.some(([name]) => name === wanted) ? wanted : (templates[0]?.[0] ?? "")
+  const [title, setTitle] = Typed.useTyped("neue-seite titel", "")
+  const [chosen, setChosen] = Typed.useTyped<string | null>("neue-seite ort", null)
   const places = PageTree.places(props.pages, props.dump.templates[template]?.under)
   // A place another Template doesn't have gives way to its first.
   const under = places.some((place) => place.path === chosen) ? chosen : (places[0]?.path ?? null)
-  const [typed, setTyped] = useState<string | null>(null)
+  const [typed, setTyped] = Typed.useTyped<string | null>("neue-seite adresse", null)
   const [problems, setProblems] = useState<ReadonlyArray<Api.Problem>>([])
   const [busy, setBusy] = useState(false)
   const showing = Route.useShowing()
@@ -38,7 +42,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
 
   const problemAt = (place: Place) => {
     const found = problems.filter((problem) => placeOf(problem) === place)
-    return found.length === 0 ? undefined : found.map(Api.problemText).join(" ")
+    return found.length === 0 ? undefined : found.map((problem) => Api.problemText(problem)).join(" ")
   }
 
   const submit = async (event: FormEvent) => {
@@ -60,7 +64,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
     }
     switch (result.failure._tag) {
       case "Api.Unauthorized":
-        return Panel.signedOut(registry)
+        return Panel.signedOut(registry, result.failure)
       case "Api.Invalid":
         return setProblems(result.failure.problems)
       case "Api.Refused":
@@ -104,7 +108,7 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
         </Choice>
         {problemAt("form") !== undefined && (
           <p className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {problemAt("form")}
+            <span className="problem-mk" aria-hidden="true">!</span> <Worded text={problemAt("form") ?? ""} />
           </p>
         )}
         <div className="form-acts">
@@ -130,7 +134,7 @@ function Choice(props: { readonly id: string; readonly label: string; readonly p
       <div className="fld-about" id={`${props.id}-about`}>
         {props.problem !== undefined && (
           <span className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {props.problem}
+            <span className="problem-mk" aria-hidden="true">!</span> <Worded text={props.problem} />
           </span>
         )}
       </div>

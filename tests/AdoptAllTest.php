@@ -52,6 +52,56 @@ final class AdoptAllTest extends TestCase
         self::assertSame([], $this->drift());
     }
 
+    public function testItGivesNoPageAndNoFileTheDayOfTheAdoption(): void
+    {
+        $template = $this->release() . '/site/templates/termin.php';
+        file_put_contents($template, '<p>Stand <?= $page->bild->file()?->replaced()?->format(\'d.m.Y\') ?>.</p>', FILE_APPEND);
+        $this->adoptAll();
+
+        self::assertStringContainsString('<p>Stand .</p>', $this->get('/termine/brotbackkurs/')['body']);
+        self::assertStringNotContainsString('<lastmod>', $this->get('/sitemap.xml')['body']);
+
+        $this->replaceIn(self::KURS_FILE, '"raum": "Backstube"', '"raum": "Hafenspeicher"');
+        $this->adoptAll();
+        self::assertStringContainsString('<lastmod>', $this->get('/sitemap.xml')['body'], 'What changed since has its day.');
+    }
+
+    public function testAHandEditRecordedWithAnImportHasTheDayItWasRecorded(): void
+    {
+        $this->publishChanges([[self::KURS, 'raum', null, 'Backstube', null]]);
+        $this->replaceIn(self::KURS_FILE, '"raum": null', '"raum": "Hafenspeicher"');
+
+        self::assertSame(0, $this->leporello(['adopt', '--all'], ['LEPORELLO_TEST_NOW' => '2031-05-01T08:00:00Z'])[0]);
+
+        self::assertMatchesRegularExpression('~/termine/brotbackkurs/</loc><lastmod>2031-05-01T~', $this->get('/sitemap.xml')['body']);
+    }
+
+    public function testAPageAndAFileSomeonePutBackHaveTheDayThatWasRecorded(): void
+    {
+        $template = $this->release() . '/site/templates/termin.php';
+        file_put_contents($template, '<p>Stand <?= $page->bild->file()?->replaced()?->format(\'d.m.Y\') ?>.</p>', FILE_APPEND);
+        $this->adoptAll();
+        $folders = ['foto' => 'media/md_01JFQB00000000000000000000', 'seite' => 'content/termine/brotbackkurs'];
+        foreach ($folders as $aside => $folder) {
+            rename("$this->site/$folder", "$this->site/$aside");
+        }
+        self::assertSame(0, $this->leporello(['adopt', '--all'], ['LEPORELLO_TEST_NOW' => '2030-01-01T08:00:00Z'])[0]);
+        foreach ($folders as $aside => $folder) {
+            rename("$this->site/$aside", "$this->site/$folder");
+        }
+        // Beside an import, which makes the set an adoption.
+        mkdir("$this->site/content/neu");
+        file_put_contents("$this->site/content/neu/page.json", str_replace(self::KONTAKT, 'pg_01JFQ9NEW00000000000000000', $this->read('content/kontakt/page.json')));
+
+        [$exitCode, $stdout] = $this->leporello(['adopt', '--all'], ['LEPORELLO_TEST_NOW' => '2031-05-01T08:00:00Z']);
+
+        self::assertSame([0, 'ad_'], [$exitCode, substr(self::stringAt(self::decode($stdout), 'id'), 0, 3)], $stdout);
+        $sitemap = $this->get('/sitemap.xml')['body'];
+        self::assertMatchesRegularExpression('~/termine/brotbackkurs/</loc><lastmod>2031-05-01T~', $sitemap);
+        self::assertStringContainsString('/neu/</loc></url>', $sitemap, 'The import has no day.');
+        self::assertStringContainsString('<p>Stand 01.05.2031.</p>', $this->get('/termine/brotbackkurs/')['body']);
+    }
+
     public function testASecondImportReachesVisitorsAndTheSearch(): void
     {
         $this->adoptAll();

@@ -5,6 +5,7 @@ import { type FormEvent, useCallback, useContext, useEffect, useState } from "re
 import type { Api } from "./Api.ts"
 import { Panel } from "./Panel.ts"
 import { Submissions } from "./Submissions.ts"
+import { Typed } from "./Typed.ts"
 
 const when = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" })
 const at = (time: string) => when.format(new Date(time))
@@ -32,7 +33,7 @@ export function Nachrichten({ session }: { readonly session: Api.Session }) {
         return setForms(result.success)
       }
       setDone(null)
-      if (result.failure._tag === "Api.Unauthorized") return Panel.signedOut(registry)
+      if (result.failure._tag === "Api.Unauthorized") return Panel.signedOut(registry, result.failure)
       setProblem(result.failure._tag === "Api.Refused" ? result.failure.message : "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal.")
     },
     [registry],
@@ -175,7 +176,7 @@ function Value({ answer }: { readonly answer: Submissions.Answer }) {
 
 /** The form's retention period. A shorter one that deletes submissions at once asks first. */
 function Retention({ form, csrf, busy, change }: FormProps) {
-  const [text, setText] = useState(String(form.retentionDays))
+  const [text, setText] = Typed.useTyped(`nachrichten ${form.name}`, String(form.retentionDays))
   const [asking, setAsking] = useState(false)
   const days = Number(text)
   const valid = Number.isInteger(days) && days >= 1 && days <= Submissions.MAX_DAYS

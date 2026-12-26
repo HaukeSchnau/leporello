@@ -6,6 +6,7 @@ import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 import { App } from "./App.tsx"
 import { Panel } from "./Panel.ts"
+import { Unbroken } from "./Unbroken.tsx"
 
 // One registry for the whole panel. The autosave runs outside React and reads and writes it too.
 const registry = AtomRegistry.make({ scheduleTask })
@@ -16,7 +17,9 @@ if (root === null) throw new Error("index.html has no #root")
 createRoot(root).render(
   <StrictMode>
     <RegistryContext.Provider value={registry}>
-      <App />
+      <Unbroken at="">
+        <App />
+      </Unbroken>
     </RegistryContext.Provider>
   </StrictMode>,
 )

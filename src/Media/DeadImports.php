@@ -89,11 +89,11 @@ final readonly class DeadImports
         return [array_keys($ids), array_keys(array_filter($adding, static fn (array $named): bool => array_diff_key($named, $ids) === []))];
     }
 
-    /** Whether a pending Change set only adds files and waits for nobody, as an import writes it just before it goes live. */
+    /** Whether a pending Change set only adds files and waits for nobody, as an import writes it just before it goes live. A person's waits for them: the panel puts it online when they open it again. */
     private static function isImport(string $json): bool
     {
         $set = json_decode($json);
-        $changes = $set instanceof \stdClass && ($set->status ?? null) === 'editing' && is_array($set->changes ?? null) ? $set->changes : [];
+        $changes = $set instanceof \stdClass && ($set->status ?? null) === 'editing' && is_string($set->author ?? null) && !str_starts_with($set->author, 'user:') && is_array($set->changes ?? null) ? $set->changes : [];
 
         return $changes !== [] && array_filter($changes, static fn (mixed $change): bool => !$change instanceof \stdClass || ($change->field ?? null) !== '$media' || ($change->before ?? null) !== null) === [];
     }

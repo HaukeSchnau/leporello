@@ -71,9 +71,6 @@ const shot = async (page: Page, name: string, width: number, of: Page | Locator 
   await page.emulateMedia({ colorScheme: null })
 }
 
-// PHP reads the changed Schema at once.
-test.use({ ini: { "opcache.revalidate_freq": "0" } })
-
 /** Fifty entries that show the fixture's photo, each with a title of its own. */
 const fifty = Array.from({ length: 50 }, (_, i) => ({ id: `it_01JFQAGA${String(i).padStart(18, "0")}`, fields: { foto: PHOTO, titel: `Bild ${i + 1}` } }))
 const GALLERY = "Items::make('galerie', 'Galerie')->fields(Image::make('foto', 'Foto')->required(), Text::make('titel', 'Titel')->required())"

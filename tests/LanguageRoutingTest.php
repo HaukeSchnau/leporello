@@ -173,6 +173,54 @@ final class LanguageRoutingTest extends TestCase
         ]), $locations);
     }
 
+    public function testTheSitemapSaysWhenAPageOrOneBelowItLastChanged(): void
+    {
+        self::assertSame(['/' => '', '/backstube/' => '', '/kontakt/' => '', '/termine/' => '', '/termine/brotbackkurs/' => ''], $this->lastmods(), 'The Change log knows nothing of these Pages yet.');
+
+        $this->publishAt('2026-12-01T08:00:00Z', self::FIRST, [[self::KURS, 'title', 'de', 'Brotbackkurs', 'Brotkurs']]);
+        $course = ['/' => '2026-12-01T08:00:00Z', '/backstube/' => '', '/kontakt/' => '', '/termine/' => '2026-12-01T08:00:00Z', '/termine/brotbackkurs/' => '2026-12-01T08:00:00Z'];
+        self::assertSame($course, $this->lastmods(), 'The Page above it lists it, and the home Page may.');
+
+        $this->publishAt('2026-12-05T08:00:00Z', self::SECOND, [[self::KONTAKT, 'title', 'de', 'Kontakt', 'Anfahrt']]);
+        self::assertSame(['/' => '2026-12-05T08:00:00Z', '/kontakt/' => '2026-12-05T08:00:00Z'] + $course, array_replace(['/' => '', '/kontakt/' => ''], $this->lastmods()));
+
+        // What was kept for the last sitemap is derived, and a sitemap needs no room for it.
+        unlink("$this->site/cache/.changed");
+        mkdir("$this->site/cache/.changed");
+        self::assertSame('2026-12-01T08:00:00Z', $this->lastmods()['/termine/']);
+        rmdir("$this->site/cache/.changed");
+        self::assertSame('2026-12-01T08:00:00Z', $this->lastmods()['/termine/']);
+
+        file_put_contents("$this->site/content/kontakt/page.json", str_replace('"status": "listed"', '"status": "draft"', $this->read('content/kontakt/page.json')));
+        self::assertSame(array_diff_key($course, ['/kontakt/' => true]), $this->lastmods(), 'A draft gives nothing away.');
+
+        // As a prune does.
+        unlink("$this->site/content/.changes/log/0000/00000001.json");
+        self::assertSame('', $this->lastmods()['/termine/']);
+    }
+
+    /** @param list<array{string, string, string, mixed, mixed}> $changes */
+    private function publishAt(string $now, string $id, array $changes): void
+    {
+        $this->writePending($id, $changes);
+        [$exitCode, $stdout] = $this->leporello(['publish', $id], ['LEPORELLO_TEST_NOW' => $now]);
+        self::assertSame(0, $exitCode, $stdout);
+    }
+
+    /** @return array<string, string> each path in the sitemap and its lastmod, '' for none, by path */
+    private function lastmods(): array
+    {
+        $sitemap = simplexml_load_string($this->get('/sitemap.xml')['body']);
+        self::assertNotFalse($sitemap);
+        $lastmods = [];
+        foreach ($sitemap->url as $url) {
+            $lastmods[substr((string) $url->loc, strlen(self::ORIGIN))] = (string) $url->lastmod;
+        }
+        ksort($lastmods);
+
+        return $lastmods;
+    }
+
     public function testInternalLinksInEnglishTextLeadToTheEnglishPageWhereThereIsOne(): void
     {
         $this->translateTermine();

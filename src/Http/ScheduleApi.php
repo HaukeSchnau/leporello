@@ -32,11 +32,12 @@ final readonly class ScheduleApi
 
     private EditingChangeSets $sets;
     private Scheduled $scheduled;
+    private Publish $publish;
 
     public function __construct(private SiteFiles $site)
     {
         $schema = $site->schema();
-        $publish = Publish::of($site, $schema);
+        $publish = $this->publish = Publish::of($site, $schema);
         $clock = new WallClock($site->config()->zone);
         $this->sets = new EditingChangeSets($site->content, $schema, $publish);
         $this->scheduled = new Scheduled($site->content, $schema, $clock, $publish, $this->sets);
@@ -114,6 +115,7 @@ final readonly class ScheduleApi
             'draft', 'proposed' => PanelApi::json(200, $answer),
             'draftExists' => PanelApi::json(409, ['error' => 'Du hast hier schon einen Entwurf. Veröffentliche ihn oder nimm deine Änderungen zurück, dann geht es.', 'code' => 'draftExists']),
             'orderedPages' => PanelApi::json(409, ['error' => 'Eine Reihenfolge von Seiten lässt sich nicht als Entwurf bearbeiten.', 'code' => 'orderedPages']),
+            'deletedFile' => PanelApi::json(409, ['error' => 'Diese Datei ist gerade gelöscht und lässt sich nicht als Entwurf bearbeiten.', 'code' => 'deletedFile']),
             'manyRecords' => PanelApi::json(409, ['error' => 'Diese Änderung betrifft mehrere Seiten und passt nicht in einen Entwurf.', 'code' => 'manyRecords']),
             'gone' => self::gone(),
         };
@@ -134,7 +136,11 @@ final readonly class ScheduleApi
             'id' => $set->id,
             'kind' => $revert ? 'revert' : 'change',
             // `due` ran before this request, so a set it left behind is one it cannot publish.
-            'status' => $set->status === 'approved' && strtotime((string) $set->publishAt()) <= TestHooks::time() ? 'overdue' : $set->status,
+            'status' => match (true) {
+                $set->missedItsTime() => 'missed',
+                $set->status === 'approved' && strtotime((string) $set->publishAt()) <= TestHooks::time() => 'overdue',
+                default => $set->status,
+            },
             'mine' => $author === PanelApi::author($account),
             'by' => str_starts_with($author, 'mcp:') ? 'assistant' : 'person',
             'record' => $set->changes[0]->page ?? null,
@@ -143,6 +149,8 @@ final readonly class ScheduleApi
             ...$this->scheduled->shownTimes($set),
             'changes' => count($this->sets->shown($set)),
             'moved' => count($this->sets->moved($set)),
+            // What an update of the Site removed, which keeps the whole set from going live.
+            'lost' => array_column($this->publish->lost($set->changes), 'name'),
         ];
     }
 

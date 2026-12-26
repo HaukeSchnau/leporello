@@ -11,7 +11,7 @@ const grouped = (secret: string) => secret.match(/.{1,4}/g)?.join(" ") ?? secret
  * Sets up an authenticator app: the QR code and the key to type, shown this once, then a code from
  * the app to confirm it.
  */
-export function TotpSetup(props: { readonly csrf: string; readonly onDone: (session: Api.Session) => unknown; readonly onSignedOut: () => unknown }) {
+export function TotpSetup(props: { readonly csrf: string; readonly onDone: (session: Api.Session) => unknown; readonly onSignedOut: (failure: Api.Unauthorized) => unknown }) {
   const [started, setStarted] = useState<Api.TotpStart | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -19,7 +19,7 @@ export function TotpSetup(props: { readonly csrf: string; readonly onDone: (sess
 
   const run = async <A,>(effect: Effect.Effect<A, Attempt.Failure>, then: (value: A) => unknown) => {
     setBusy(true)
-    await Attempt.run(effect, then, (shown) => (shown === null ? props.onSignedOut() : setProblem(shown)))
+    await Attempt.run(effect, then, (shown) => (typeof shown === "string" ? setProblem(shown) : props.onSignedOut(shown)))
     setBusy(false)
   }
 

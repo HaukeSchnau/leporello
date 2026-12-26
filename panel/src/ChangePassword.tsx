@@ -26,7 +26,7 @@ export function ChangePassword({ session }: { readonly session: Api.Session }) {
     }
     switch (result.failure._tag) {
       case "Api.Unauthorized":
-        return Panel.signedOut(registry)
+        return Panel.signedOut(registry, result.failure)
       case "Api.Refused":
         return setState({ kind: "editing", problem: result.failure.message })
       case "Api.Invalid":

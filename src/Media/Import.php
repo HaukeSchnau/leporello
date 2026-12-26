@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Media;
 
 use Leporello\Changes\ChangeSet;
+use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
@@ -24,26 +25,44 @@ final readonly class Import
 {
     private Library $library;
     private Site $schema;
+    private EditingChangeSets $sets;
 
     public function __construct(private SiteFiles $site, private string $author)
     {
-        $this->library = Library::of($site);
         $this->schema = $site->schema();
+        $publish = Publish::of($site, $this->schema);
+        $this->sets = new EditingChangeSets($site->content, $this->schema, $publish);
+        $this->library = $publish->media()->library($this->sets->arriving($author));
     }
 
     /**
-     * One file, live at once.
+     * One file, live at once, or with those that follow it.
      *
      * @param string $path the file from Library::receive()
      * @param string $name the client's file name, which is the file's first title
-     * @return array{MediaFile, ?Answer} the file, and what Publish answered, or null when the library had it
+     * @param bool $waits whether it goes live with the files that follow (EditingChangeSets::arrive())
+     * @param ?\Closure(string): void $note hears the file's ID before anything of it is stored
+     * @return array{MediaFile, Answer|array{result: 'known'|'waits'}} the file, and what Publish answered,
+     *     or that the library had it, or that it waits
      */
-    public function file(string $path, string $name): array
+    public function file(string $path, string $name, bool $waits = false, ?\Closure $note = null): array
     {
-        return (new DeadImports($this->site, $this->schema))->clearedFor(function () use ($path, $name): array {
-            [$file, $isNew] = $this->add($path, $name, []);
+        return (new DeadImports($this->site, $this->schema))->clearedFor(function () use ($path, $name, $waits, $note): array {
+            [$file, $isNew] = $this->add($path, $name, [], $note);
+            if (!$isNew) {
+                return [$file, ['result' => 'known']];
+            }
+            if (!$waits) {
+                return [$file, $this->publish([$file])];
+            }
+            try {
+                $this->sets->arrive($this->author, $file);
+            } catch (\Throwable $e) {
+                $this->discard([$file]);
+                throw $e;
+            }
 
-            return [$file, $isNew ? $this->publish([$file]) : null];
+            return [$file, ['result' => 'waits']];
         });
     }
 
@@ -126,9 +145,10 @@ final readonly class Import
      * import before it, has them.
      *
      * @param array<string, MediaFile> $new the files this import stored so far, by their version's name
+     * @param ?\Closure(string): void $note
      * @return array{MediaFile, bool} the file, and whether it is new
      */
-    private function add(string $path, string $name, array $new): array
+    private function add(string $path, string $name, array $new, ?\Closure $note = null): array
     {
         [$version, $bytes] = ImagePipeline::files($path, Upload::check($path, $name), $name);
         $known = $new[$version['name']] ?? $this->library->named($version['name']);
@@ -139,6 +159,9 @@ final readonly class Import
         $file = MediaFile::new(ChangeSet::siteFormat("{$this->site->content}/.changes"), Ids::new('md'), $version, $title === '' ? null : $title);
         foreach (Library::problems($file, $this->schema)[0] as $problem) {
             throw new ContentError("$name: " . ($problem['field'] ?? '') . " {$problem['message']}.");
+        }
+        if ($note !== null) {
+            $note($file->id);
         }
         try {
             $this->library->keep($file->id, $path, $version, $bytes);

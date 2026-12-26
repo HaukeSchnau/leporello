@@ -23,6 +23,7 @@ final class PullTest extends TestCase
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
     private const string PUBLISHED = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A';
     private const string PROPOSAL = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z';
+    private const string WAITING = 'cs_01JFQ8M3XK7T9V2B5N4R6W8Y2B';
     private const string STRAY_MEDIA = 'md_01JFQZ00000000000000000000';
 
     /** The Site's repository on the developer's machine that pulls. */
@@ -55,6 +56,7 @@ final class PullTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         $this->publishTitle();
         $this->plantProposal();
+        $this->plantWaitingUpload();
         // The developer's copy is out of date: a Page and a media file the Site no longer has, no media
         // bytes at all, and a where-used index that claims to be current.
         self::copyTree("$this->local/content/kontakt", "$this->local/content/alt");
@@ -67,8 +69,11 @@ final class PullTest extends TestCase
         [$exitCode, $stdout, $stderr] = $this->pull($this->createSnapshotToken());
 
         self::assertSame(0, $exitCode, $stdout . $stderr);
-        self::assertSame(['pages' => 5, 'pending' => 1, 'log' => 3, 'media' => 4, 'fetched' => 6], self::decode($stdout));
+        self::assertSame(['pages' => 5, 'pending' => 1, 'log' => 3, 'media' => 4, 'fetched' => 5], self::decode($stdout));
         $content = $this->contentFiles($this->site);
+        self::assertArrayHasKey('content/.changes/pending/' . self::WAITING . '.json', $content);
+        self::assertFileDoesNotExist("$this->local/content/.changes/pending/" . self::WAITING . '.json', 'The bytes of an upload that waits don\'t come along, so neither does its set.');
+        unset($content['content/.changes/pending/' . self::WAITING . '.json']);
         self::assertSame($content, $this->contentFiles($this->local), 'Pages, pending, log and format are the Site\'s, byte for byte, and nothing else.');
         self::assertContains('content/.changes/pending/' . self::PROPOSAL . '.json', array_keys($content));
         self::assertSame($this->mediaFiles($this->site), $this->mediaFiles($this->local), 'Every record and the bytes of each current version, its widths included.');
@@ -131,6 +136,15 @@ final class PullTest extends TestCase
     private function plantProposal(): void
     {
         $this->writePending(self::PROPOSAL, 'proposed', 'Willkommen am Hafen', 'Moin');
+    }
+
+    /** What the panel leaves on the server while the rest of an upload is on its way. */
+    private function plantWaitingUpload(): void
+    {
+        $record = self::decode((string) file_get_contents(__DIR__ . '/fixtures/site/media/md_01JFQD00000000000000000000/media.json'));
+        $record['id'] = 'md_01JFQZ00000000000000000001';
+        $change = ['page' => $record['id'], 'field' => '$media', 'before' => null, 'after' => $record];
+        file_put_contents("$this->site/content/.changes/pending/" . self::WAITING . '.json', (string) json_encode(['id' => self::WAITING, 'format' => 2, 'status' => 'editing', 'author' => 'user:anna', 'createdAt' => '2026-12-18T09:12:00Z', 'updatedAt' => '2026-12-18T09:12:00Z', 'baseSeq' => 3, 'rev' => 1, 'changes' => [$change]]));
     }
 
     private function writePending(string $id, string $status, string $before, string $after): void

@@ -78,8 +78,6 @@ const withRecordingField = async (page: Page, site: Site) => {
       .replace("use Leporello\\Schema\\FieldType;\n", "use Leporello\\Schema\\FieldType;\nuse Leporello\\Schema\\File;\n")
       .replace("            Link::make('anmeldung'", "            File::make('aufnahme', 'Aufnahme')->types('audio', 'video')->help('Ein Gespräch oder ein Film.'),\n            Link::make('anmeldung'"),
   )
-  // PHP's opcache looks at a changed file again only every few seconds.
-  await expect.poll(async () => (await page.request.get(`${site.url}/panel/api/schema`)).text()).toContain('"aufnahme"')
   // The panel reads the Schema once, as a new release brings it.
   await page.reload()
 }

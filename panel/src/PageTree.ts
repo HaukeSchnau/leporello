@@ -57,8 +57,17 @@ export const matches = (query: string, ...texts: ReadonlyArray<string>): boolean
   return plain(query).split(/\s+/).every((word) => all.includes(word))
 }
 
-/** The Pages whose title or address holds what a person typed. */
-export const search = (pages: ReadonlyArray<Api.PageSummary>, query: string): ReadonlyArray<Api.PageSummary> => pages.filter((page) => matches(query, page.title ?? "", url(page.path)))
+/** What a date begins with that a person typed as "2023", "05.2023" or "12.05.2023", or undefined for any other word. */
+const datePrefix = (word: string): string | undefined => {
+  const typed = /^(?:(?:(\d{1,2})\.)?(\d{1,2})\.)?(\d{4})$/.exec(word)
+  return typed === null ? undefined : [typed[3], typed[2]?.padStart(2, "0"), typed[1]?.padStart(2, "0")].filter((part) => part !== undefined).join("-")
+}
+
+/** The Pages that hold each word a person typed in their title or address, or in the date their Template lists them by. */
+export const search = (pages: ReadonlyArray<Api.PageSummary>, query: string): ReadonlyArray<Api.PageSummary> => {
+  const words = query.trim().split(/\s+/).map((word) => ({ word, date: datePrefix(word) }))
+  return pages.filter((page) => words.every(({ word, date }) => (date !== undefined && page.date?.startsWith(date) === true) || matches(word, page.title ?? "", url(page.path))))
+}
 
 /** The Pages with those of one folder in the order `ids`, each with its child Pages. */
 export const reordered = (pages: ReadonlyArray<Api.PageSummary>, ids: ReadonlyArray<string>): ReadonlyArray<Api.PageSummary> => {

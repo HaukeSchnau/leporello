@@ -41,7 +41,7 @@ export function Server({ session }: { readonly session: Api.Session }) {
   const [problem, setProblem] = useState<string | null>(null)
 
   const failed = (failure: Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline) => {
-    if (failure._tag === "Api.Unauthorized") return Panel.signedOut(registry)
+    if (failure._tag === "Api.Unauthorized") return Panel.signedOut(registry, failure)
     setProblem(failure._tag === "Api.Refused" ? failure.message : "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal.")
   }
 

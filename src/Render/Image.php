@@ -88,8 +88,8 @@ final readonly class Image implements \Stringable
 
     /**
      * The image as `<picture>`: WebP for browsers that read it, the JPEG (or PNG) for the rest, and the
-     * file's alt text in the page's language. The `<picture>` makes no box, so CSS lays the `<img>` out as
-     * a child of the element the template puts it in. Its `<source>` is hidden, since Chrome gives it a
+     * file's alt text in the page's language. The bundle's first rule (Design::IMAGES) gives the `<picture>` no box, so CSS lays the `<img>` out as
+     * a child of the element the template puts it in, unless the Site's own CSS gives it one. Its `<source>` is hidden, since Chrome gives it a
      * box of its own there, which takes a grid's first cell.
      *
      * @param string $sizes how wide the image shows, as the `sizes` attribute says it, such as `(min-width: 60rem) 50vw, 100vw`
@@ -117,7 +117,7 @@ final readonly class Image implements \Stringable
         foreach (array_filter($attributes, is_string(...)) as $name => $value) {
             $more .= " $name=\"" . self::escaped($value) . '"';
         }
-        $html = '<picture style="display:contents">'
+        $html = '<picture data-leporello-bild>'
             . ($picture->webp === [] ? '' : '<source hidden type="image/webp"' . self::srcset($picture->webp, $sizes) . '>')
             . sprintf('<img src="%s"%s width="%d" height="%d" alt="%s"%s>', self::escaped($src), self::srcset($picture->fallback, $sizes), $picture->width, $picture->height, self::escaped($alt), $more)
             . '</picture>';

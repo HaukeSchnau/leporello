@@ -260,7 +260,12 @@
           stemmers-generated = stemmers.check src;
           search-client-built = (searchClientFor pkgs).check src;
           panel-typecheck = panel.typecheck;
-          panel-test = panel.step "panel-test" "bun run test";
+          # Reasons.test.ts holds the panel's German words against the reasons these files give.
+          panel-test = panel.step "panel-test" ''
+            mkdir ../src
+            ln -s ${./src/Schema} ../src/Schema
+            bun run test
+          '';
           # Seam 3: the built bundle in Chromium, against the fixture Site on PHP's built-in server.
           panel-browser = panel.browser {
             inherit tree mcpClients;

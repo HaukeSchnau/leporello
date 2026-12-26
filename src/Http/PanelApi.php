@@ -29,6 +29,7 @@ use Leporello\Media\Import;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\PdfText;
+use Leporello\Media\Receipts;
 use Leporello\Media\Refused;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
@@ -36,10 +37,12 @@ use Leporello\OAuth\Grants;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Kit;
 use Leporello\Render\Renderer;
+use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
 use Leporello\Schema\Template;
 use Leporello\SiteFiles;
+use Leporello\TestHooks;
 use Leporello\Users\Account;
 use Leporello\Users\AccountEntry;
 use Leporello\Users\AccountError;
@@ -127,7 +130,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
         }
         // A media file is edited through the same routes as a Page, under media/ and by its ID.
-        $media = $parts[0] === 'media' ? $parts[1] ?? null : null;
+        $media = $parts[0] === 'media' && !in_array($route, ['media/publish', 'media/received', 'media/lost'], true) ? $parts[1] ?? null : null;
         if ($media !== null && !Ids::isMedia($media)) {
             return self::json(400, ['error' => 'Das ist keine Datei-ID.']);
         }
@@ -246,6 +249,9 @@ final readonly class PanelApi
             // PUT, because PHP checks a POST body against `post_max_size`, 8 MB by default, before a
             // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
             ['PUT', 'media'] => $write(fn (Account $account): array => $this->upload($request, $account)),
+            ['POST', 'media/publish'] => $write(fn (Account $account): array => $this->publishArriving($account)),
+            ['POST', 'media/lost'] => $write(fn (Account $account): array => $this->forgetLost($request, $account)),
+            ['POST', 'media/received'] => $write(fn (Account $account): array => $this->receivedFiles($request, $account)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
             ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $media)),
             ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($request, $account, (string) $page)),
@@ -255,7 +261,11 @@ final readonly class PanelApi
             ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($account, (string) $page)),
             ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
-            ['POST', 'pages/{page}/change-set/schedule'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->schedule($request, $account, (string) $page)),
+            ['POST', 'pages/{page}/change-set/schedule'] => $write(function (Account $account) use ($request, $page): array {
+                $this->bring($account, (string) $this->editingSets()->of(self::author($account), (string) $page)?->toJson());
+
+                return (new ScheduleApi($this->site))->schedule($request, $account, (string) $page);
+            }),
             ['GET', 'scheduled'] => $read(fn (Account $account): array => (new ScheduleApi($this->site))->list($account)),
             ['PUT', 'scheduled/{set}'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->move($request, $account, (string) $scheduled)),
             ['POST', 'scheduled/{set}/draft'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->takeBack($account, (string) $scheduled)),
@@ -871,6 +881,7 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $page = $sets->preview(self::author($account), $id);
         $changes = $sets->of(self::author($account), $id)->changes ?? [];
+        $arriving = $sets->arriving(self::author($account));
         if ($page === null) {
             return self::json(404, ['error' => 'Diese Seite gibt es nicht.']);
         }
@@ -882,9 +893,13 @@ final readonly class PanelApi
             'Content-Security-Policy' => "script-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
         ];
         try {
-            $library = Publish::of($this->site, $this->site->schema())->media()->library($changes);
+            $publish = Publish::of($this->site, $this->site->schema());
+            $library = $publish->media()->library([...$changes, ...$arriving]);
+            // A new Page has its place among the others, with a way to it, as it will once it is live.
+            $isNew = $this->livePages()->pathOf($id) === null;
+            $tree = $isNew ? UrlTree::of($this->site, $publish->previewAll(UrlState::pagesIn($this->site->content, $this->site->schema()->translationLanguages()), $changes), [$id]) : null;
 
-            return [200, (new Renderer($this->site, library: $library))->preview($page, $lang), $headers];
+            return [200, (new Renderer($this->site, $tree, $library))->preview($page, $lang), $headers];
         } catch (\Throwable $e) {
             // A draft can hold what a template cannot render yet; the panel keeps showing the last preview.
             return self::noPreview($e, $account, $this->site, 'Die Seite ist gespeichert, es geht nichts verloren.', $headers);
@@ -934,6 +949,7 @@ final readonly class PanelApi
         if ($set === null) {
             return self::json(409, ['error' => 'Hier gibt es noch nichts Unveröffentlichtes zu zeigen.', 'code' => 'noDraft']);
         }
+        $this->bring($account, $set->toJson());
         [$token, $link] = PreviewLinks::of($this->site)->create($set, self::author($account));
 
         return self::json(201, ['link' => $link->toJson() + ['url' => $this->site->config()->origin() . Preview::PREFIX . $token]]);
@@ -1000,17 +1016,18 @@ final readonly class PanelApi
      */
     private function media(Account $account): array
     {
-        $library = Library::of($this->site);
         $uses = $this->uses();
         $sets = $this->editingSets();
         $drafts = $sets->drafts(self::author($account));
+        // What the person is sending is theirs to use before the last file is there and all go live.
+        $arriving = $sets->arriving(self::author($account));
+        $library = Publish::of($this->site, $this->site->schema())->media()->library($arriving);
         $pages = $this->livePages()->all($this->site->schema());
-        $lang = $this->site->schema()->sourceLanguage();
         $media = [];
-        foreach (array_reverse($library->ids()) as $id) {
+        foreach (array_reverse(array_unique([...$library->ids(), ...array_column($arriving, 'page')])) as $id) {
             $file = $library->get($id);
             if ($file !== null) {
-                $media[] = self::mediaEntry($library, $file, $lang) + ['uses' => $this->usedOn($pages, $uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
+                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
             }
         }
 
@@ -1029,6 +1046,7 @@ final readonly class PanelApi
      */
     private function mediaFile(Account $account, string $id): array
     {
+        $this->bring($account, $id);
         $library = Library::of($this->site);
         $file = $library->get($id);
         if ($file === null) {
@@ -1047,7 +1065,7 @@ final readonly class PanelApi
         );
 
         return self::json(200, [
-            'media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage()),
+            'media' => self::mediaEntry($library, $file),
             'record' => $file->decoded(),
             'fields' => $fields,
             'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
@@ -1178,8 +1196,12 @@ final readonly class PanelApi
                 return self::json(400, ['error' => 'Die Datei ist nicht vollständig angekommen.', 'code' => 'cutShort']);
             }
             if ($path === null || filesize($path) > $limit) {
-                return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', $limit >> 20), 'code' => 'tooBig']);
+                $isWav = strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'wav';
+
+                return self::json(413, ['error' => sprintf('Die Datei ist größer als %d MB.', $limit >> 20) . ($isWav ? ' Speichere die Aufnahme als MP3, dann ist sie etwa zehnmal kleiner.' : ''), 'code' => 'tooBig']);
             }
+            TestHooks::crashPoint('received');
+            $turn = $this->turn();
 
             return $store($path, $name);
         } catch (ImageTooLarge $e) {
@@ -1232,29 +1254,151 @@ final readonly class PanelApi
      * Adds the body to the library as the file `X-Leporello-File-Name` names, live at once, as
      * `media:import` does. The panel has shrunk a photo before it sent it. The file's title is its
      * name without the extension, so the person recognises it in the library. For a file the library
-     * has already, the answer is that one, with `known`.
+     * has already, the answer is that one, with `known`. `X-Leporello-More` says that others belong to the
+     * same upload: the file goes live with them through publishArriving(), and the answer says that it `waits`.
+     * `X-Leporello-Upload` names the upload, so that receivedFiles() can say what became of it.
      *
      * @return array{int, string, array<string, string>}
      */
     private function upload(Request $request, Account $account): array
     {
-        return $this->received($request, fn (string $path, string $name): array => $this->imported(...(new Import($this->site, self::author($account)))->file($path, $name)));
+        $key = $request->header('X-Leporello-Upload');
+        if ($key !== '' && !Receipts::isKey($key)) {
+            return self::json(400, ['error' => 'X-Leporello-Upload ist eine ULID.']);
+        }
+
+        $receipts = new Receipts($this->site, self::author($account));
+        $answer = fn (?\Closure $note = null): array => $this->received($request, function (string $path, string $name) use ($request, $account, $key, $receipts, $note): array {
+            $waits = $request->header('X-Leporello-More') !== '';
+            [$file, $answer] = (new Import($this->site, self::author($account)))->file($path, $name, $waits, $note);
+            $isAlone = $answer['result'] === 'waits' && $key !== '' && $receipts->isAlone($key);
+            // The same file may wait from an upload before, and this one asks for it online.
+            if ($isAlone || (!$waits && $answer['result'] === 'known' && in_array($file->id, array_column($this->editingSets()->arriving(self::author($account)), 'page'), true))) {
+                $this->publishWaiting($account);
+            }
+
+            return $this->imported($file, $answer);
+        });
+
+        return $key === '' ? $answer() : $receipts->during($key, $answer);
     }
 
     /**
-     * @param ?Answer $answer null when the library had the file
+     * Which of the uploads `{uploads: [<ULID>]}` the server stored, for a panel that never got their answers. One
+     * the server is still at is waited for.
+     *
      * @return array{int, string, array<string, string>}
      */
-    private function imported(MediaFile $file, ?array $answer): array
+    private function receivedFiles(Request $request, Account $account): array
     {
-        if ($answer !== null && $answer['result'] !== 'live') {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $keys = $input->uploads ?? null;
+        if (!is_array($keys) || array_filter($keys, Receipts::isKey(...)) !== $keys) {
+            return self::json(400, ['error' => 'uploads ist eine Liste von ULIDs.']);
+        }
+        $receipts = new Receipts($this->site, self::author($account));
+        // Under the Site lock, which first finishes what a request that died had put online.
+        $holds = fn (string $id): bool => Publish::of($this->site, $this->site->schema())->hold(
+            fn (): bool => Library::of($this->site)->holds($id) || in_array($id, array_column($this->editingSets()->arriving(self::author($account)), 'page'), true),
+        );
+
+        return self::json(200, ['stored' => array_values(array_filter($keys, static fn (mixed $key): bool => is_string($key) && $receipts->has($key, $holds)))]);
+    }
+
+    /**
+     * Puts the files online that the person sent and that wait for the rest, as nothing more of them is to come.
+     * One still under way, of a tab that closed or that the panel broke off, follows by itself.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function publishArriving(Account $account): array
+    {
+        (new Receipts($this->site, self::author($account)))->leaveAlone();
+        // One that is being resized right now goes along.
+        fclose($this->turn());
+
+        return $this->publishWaiting($account);
+    }
+
+    /**
+     * Puts the files online that wait, in one Change set. One whose bytes are gone can't go along: `lost` names
+     * it each time, until the panel says that the person has read it (forgetLost()).
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function publishWaiting(Account $account): array
+    {
+        [$id, $lost] = $this->editingSets()->partArriving(self::author($account));
+        $answer = $id === null ? ['result' => 'nothing'] : Publish::of($this->site, $this->site->schema())($id);
+
+        return in_array($answer['result'], ['nothing', 'live', 'already'], true) ? self::json(200, $answer + ['lost' => $lost]) : self::published($answer);
+    }
+
+    /**
+     * The person has read that the files `{files: [<media ID>]}` are not whole any more.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function forgetLost(Request $request, Account $account): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        if (!is_array($input->files ?? null)) {
+            return self::json(400, ['error' => 'files ist eine Liste von Datei-IDs.']);
+        }
+        $this->editingSets()->forgetLost(self::author($account), array_values(array_filter($input->files, is_string(...))));
+
+        return self::json(200, ['result' => 'forgotten']);
+    }
+
+    /**
+     * Waits until no other upload is being taken in. The next file arrives while the one before is resized,
+     * and a photo's pixels lie outside PHP's memory limit, so the host holds those of one at a time.
+     *
+     * @return resource the lock, which ends with it
+     */
+    private function turn()
+    {
+        $lock = fopen($this->site->storage('state') . '/upload.lock', 'c') ?: throw new \RuntimeException('Could not open storage/state/upload.lock.');
+        flock($lock, LOCK_EX);
+
+        return $lock;
+    }
+
+    /** Puts the files online that still wait for the rest when one is in $text: IDs, or a Change set that is about to go live. */
+    private function bring(Account $account, string $text): void
+    {
+        foreach ($this->editingSets()->arriving(self::author($account)) as $change) {
+            if (str_contains($text, $change->page)) {
+                fclose($this->turn());
+                $this->publishWaiting($account);
+
+                return;
+            }
+        }
+    }
+
+    /**
+     * @param Answer|array{result: 'known'|'waits'} $answer
+     * @return array{int, string, array<string, string>}
+     */
+    private function imported(MediaFile $file, array $answer): array
+    {
+        if (!in_array($answer['result'], ['live', 'known', 'waits'], true)) {
             return self::published($answer);
         }
-        $library = Library::of($this->site);
-        $entry = ['media' => self::mediaEntry($library, $file, $this->site->schema()->sourceLanguage())];
-        if ($answer === null) {
+        // One that waits has no record in the folder yet.
+        $library = Library::of($this->site)->with([$file->id => $file]);
+        $entry = ['media' => self::mediaEntry($library, $file)];
+        if ($answer['result'] === 'known') {
             return self::json(200, $entry + ['known' => true]);
         }
+        $entry += $answer['result'] === 'waits' ? ['waits' => true] : [];
         $text = $this->text($library, $file->id, $file->file(), $entry);
         if ($text['text'] ?? false) {
             // A Page may use the file by now, and its Publish indexed it without the text.
@@ -1265,20 +1409,19 @@ final readonly class PanelApi
     }
 
     /**
-     * A file as the panel lists it. The thumbnail is the narrowest width written beside an image.
+     * A file as the panel lists it, an image with a thumbnail.
      *
-     * @return array{id: string, type: string, url: ?string, thumbnail: ?string, title: mixed, alt: mixed, record: \stdClass}
+     * @return array{id: string, type: string, url: string, thumbnail: ?string, title: mixed, alt: mixed, record: \stdClass}
      */
-    private static function mediaEntry(Library $library, MediaFile $file, string $lang): array
+    private static function mediaEntry(Library $library, MediaFile $file): array
     {
-        $url = $library->url($file->id);
-        $picture = $library->picture($file->id, $lang);
+        $urls = $library->urls($file->id, $file->file());
 
         return [
             'id' => $file->id,
             'type' => $file->file()['type'],
-            'url' => $url,
-            'thumbnail' => $picture === null ? null : $picture->fallback[0][0] ?? $url,
+            'url' => $urls['url'],
+            'thumbnail' => isset($file->file()['width']) ? $urls['thumbnail'] : null,
             'title' => $file->field('title'),
             'alt' => $file->field('alt'),
             // What deleting it with the Page that uses it replaces.
@@ -1346,6 +1489,8 @@ final readonly class PanelApi
         if (Ids::isMedia($page) ? !Library::of($this->site)->holds($page) : $this->livePages()->pathOf($page) === null && !isset($sets->created(self::author($account))[$page])) {
             return self::json(404, ['error' => Ids::isMedia($page) ? 'Diese Datei gibt es nicht.' : 'Diese Seite gibt es nicht.']);
         }
+        // The description of a photo is a change on it, so the photo goes online first.
+        $this->bring($account, implode(' ', array_column($edits, 'page')));
         $saved = $sets->save(self::author($account), $page, $seen[0], $seen[1], $edits, $inFlight);
 
         return match ($saved['result']) {
@@ -1427,6 +1572,7 @@ final readonly class PanelApi
             return self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted', 'result' => 'conflicted', 'changeSet' => $this->changeSet($sets, $set)]);
         }
 
+        $this->bring($account, $set->toJson());
         $answer = Publish::of($this->site, $this->site->schema())($set->id, $seen[1]);
 
         return match ($answer['result']) {

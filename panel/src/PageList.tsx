@@ -104,7 +104,7 @@ export function PageList(props: ListProps & {
     const result = await Effect.runPromise(Effect.result(change))
     if (!isNewest()) return
     if (Result.isSuccess(result)) setMoved(result.success)
-    else if (result.failure._tag === "Api.Unauthorized") return Panel.signedOut(registry)
+    else if (result.failure._tag === "Api.Unauthorized") return Panel.signedOut(registry, result.failure)
     else setMoved({ text: result.failure._tag === "Api.Refused" ? result.failure.message : "Die Reihenfolge ließ sich gerade nicht ändern. Versuch es gleich noch einmal." })
     await Panel.refreshPages(registry)
   }

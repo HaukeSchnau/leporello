@@ -101,7 +101,8 @@ final readonly class Scheduled
     /**
      * Moves the times of the scheduled set $id, which $by then approves. A scheduled revert has only
      * an $end: a later one moves it, and null deletes it, so the change it would undo stays. Nothing
-     * moves when the set has other times by now than $before, those the person saw.
+     * moves when the set has other times by now than $before, those the person saw. A set that missed its
+     * time takes a new one, which approves it again.
      *
      * @param array{start: ?string, end: ?string} $before on the Site's wall clock
      * @return BadTime|array{result: 'moved'|'cancelled'|'gone'|'conflicted'|'movedAgain', id: string}
@@ -121,7 +122,7 @@ final readonly class Scheduled
 
                 return ['result' => 'cancelled', 'id' => $id];
             }
-            if ($set->status === 'conflicted') {
+            if ($set->status === 'conflicted' && !$set->missedItsTime()) {
                 return ['result' => 'conflicted', 'id' => $id];
             }
             if ($set->isScheduledRevert()) {
@@ -147,9 +148,10 @@ final readonly class Scheduled
      * conflicts there and publishes or schedules it again. A scheduled revert becomes a draft with a
      * new ID, since an `rv_` is always the schedule's. An Assistant's set, which can span many Pages,
      * goes back to its review as a Proposal. An editor has one draft per record, so a set whose record
-     * they are editing already stays scheduled, and so does an order of Pages, which has no draft.
+     * they are editing already stays scheduled, and so do an order of Pages and the return of a deleted file,
+     * which have no draft.
      *
-     * @return array{result: 'draft', id: string, record: string}|array{result: 'proposed'|'gone'|'manyRecords'|'orderedPages'|'draftExists', id: string}
+     * @return array{result: 'draft', id: string, record: string}|array{result: 'proposed'|'gone'|'manyRecords'|'orderedPages'|'deletedFile'|'draftExists', id: string}
      */
     public function takeBack(string $author, string $id): array
     {
@@ -165,6 +167,10 @@ final readonly class Scheduled
             }
             if ($set->ordersPages()) {
                 return ['result' => 'orderedPages', 'id' => $id];
+            }
+            if ($set->addsFiles()) {
+                // The end of a file's deletion. Its draft would be one of a file that is not there, and look like an upload that waits.
+                return ['result' => 'deletedFile', 'id' => $id];
             }
             $record = $set->changes[0]->page ?? null;
             if ($record === null || !$set->edits($record)) {

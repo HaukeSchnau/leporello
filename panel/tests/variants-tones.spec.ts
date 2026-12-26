@@ -168,25 +168,21 @@ test("a stored Tone the type no longer accepts is named by its label, and other 
   expect((await logged(site, 1)).map((change: { readonly field: string }) => change.field)).toEqual(["inhalt/se_01JFQA0TXT0000000000000000/$variant"])
 })
 
-test.describe("on a host that reads a changed Schema at once", () => {
-  test.use({ ini: { "opcache.revalidate_freq": "0" } })
+test("a Tone the server refuses, because the Schema changed since the panel loaded, says so until another is chosen", async ({ page, site }) => {
+  await openBackstube(page, site)
+  await select(page, 2)
+  const schema = "releases/test/site/schema.php"
+  await site.write(schema, (await site.read(schema)).replace("->variants(tabelle: 'Tabelle')\n            ->tones('hell', 'dunkel')", "->variants(tabelle: 'Tabelle')\n            ->tones('hell')"))
 
-  test("a Tone the server refuses, because the Schema changed since the panel loaded, says so until another is chosen", async ({ page, site }) => {
-    await openBackstube(page, site)
-    await select(page, 2)
-    const schema = "releases/test/site/schema.php"
-    await site.write(schema, (await site.read(schema)).replace("->variants(tabelle: 'Tabelle')\n            ->tones('hell', 'dunkel')", "->variants(tabelle: 'Tabelle')\n            ->tones('hell')"))
+  await tones(page).getByRole("radio", { name: "Dunkel" }).check()
+  await expect(tones(page)).toHaveAccessibleDescription(/Den Hintergrund „Dunkel“ gibt es für diesen Abschnitt nicht mehr\./)
+  await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
 
-    await tones(page).getByRole("radio", { name: "Dunkel" }).check()
-    await expect(tones(page)).toHaveAccessibleDescription(/Den Hintergrund „Dunkel“ gibt es für diesen Abschnitt nicht mehr\./)
-    await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
-
-    await tones(page).getByRole("radio", { name: "Hell" }).check()
-    await expect(tones(page)).toHaveAccessibleDescription("")
-    await card(page).getByRole("textbox", { name: "Überschrift", exact: true }).fill("Wann wir backen")
-    await expect(onPage(page, ZEITEN)).toContainText("Wann wir backen")
-    await publish(page)
-  })
+  await tones(page).getByRole("radio", { name: "Hell" }).check()
+  await expect(tones(page)).toHaveAccessibleDescription("")
+  await card(page).getByRole("textbox", { name: "Überschrift", exact: true }).fill("Wann wir backen")
+  await expect(onPage(page, ZEITEN)).toContainText("Wann wir backen")
+  await publish(page)
 })
 
 test("a colleague's switch of the same Variant is a conflict that names the Section and both Variants", async ({ page, site }) => {

@@ -5,6 +5,7 @@ import { type FormEvent, useCallback, useContext, useEffect, useState } from "re
 import { Api } from "./Api.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
+import { Typed } from "./Typed.ts"
 
 const roleLabel = { admin: "Admin", editor: "Redaktion" } as const
 const statusLabel = { invited: "Eingeladen", active: "Aktiv", disabled: "Gesperrt" } as const
@@ -21,7 +22,8 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
   const [handed, setHanded] = useState<Handed | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [role, setRole] = useState<Api.AccountEntry["role"]>("editor")
+  const [email, setEmail] = Typed.useTyped("konten email", "")
+  const [role, setRole] = Typed.useTyped<Api.AccountEntry["role"]>("konten rolle", "editor")
   const { csrf } = session
 
   const run = useCallback(
@@ -35,7 +37,7 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
       }
       switch (result.failure._tag) {
         case "Api.Unauthorized":
-          return Panel.signedOut(registry)
+          return Panel.signedOut(registry, result.failure)
         case "Api.Refused":
           return setProblem(result.failure.message)
         case "Api.Invalid":
@@ -65,12 +67,10 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
 
   const create = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = event.currentTarget
-    const data = new FormData(form)
-    const email = String(data.get("email"))
-    await run(Api.createAccount({ csrf, email, role: data.get("role") === "admin" ? "admin" : "editor" }), (made) => {
+    await run(Api.createAccount({ csrf, email, role }), (made) => {
       hand(made)
-      form.reset()
+      setEmail("")
+      setRole("editor")
     })
   }
 
@@ -133,7 +133,7 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
         <h2 className="card-t">Neues Konto</h2>
         <label className="fld">
           <span className="fld-l">E-Mail-Adresse</span>
-          <input className="in" name="email" type="email" autoComplete="off" required />
+          <input className="in" type="email" autoComplete="off" required value={email} onChange={(event) => setEmail(event.currentTarget.value)} />
         </label>
         <label className="fld">
           <span className="fld-l">Rolle</span>

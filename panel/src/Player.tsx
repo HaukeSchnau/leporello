@@ -17,7 +17,7 @@ export function Player(props: { readonly type: string; readonly url: string; rea
 /** A file's picture in a list: the image itself, or the name of its type. */
 export function Thumb(props: { readonly type: string; readonly src: string | null }) {
   return Kind.of(props.type) === "image" && props.src !== null ? (
-    <img className="lib-thumb" src={props.src} alt="" loading="lazy" />
+    <img className="lib-thumb" data-type={props.type} src={props.src} alt="" loading="lazy" />
   ) : (
     <span className="lib-thumb lib-type" aria-hidden="true">
       {Kind.short(props.type)}

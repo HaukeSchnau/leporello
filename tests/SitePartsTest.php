@@ -29,6 +29,20 @@ final class SitePartsTest extends TestCase
         self::assertStringContainsString('AddType "text/javascript; charset=utf-8" .js', $this->read('public/.htaccess'), 'A browser runs a module only when it comes as JavaScript.');
     }
 
+    public function testAScriptMayHoldBackTheFirstPaint(): void
+    {
+        self::addParts($this->site);
+        file_put_contents("$this->site/site/layout.php", str_replace('<?= $stylesheet ?>', "<?= \$stylesheet ?>\n<?= Site\\script('held', blocking: true) ?>", $this->read('site/layout.php')));
+
+        [$exitCode, $stdout] = $this->leporello(['build']);
+        self::assertSame(0, $exitCode, $stdout);
+        [$exitCode, $stdout] = $this->leporello(['export']);
+        self::assertSame(0, $exitCode, $stdout);
+
+        self::assertStringContainsString('<script type="module" blocking="render" src="/assets/' . self::hashed('held', self::SCRIPT, 'js') . '"></script>', $this->read('public/kontakt/index.html'));
+        self::assertShowsParts($this->read('public/backstube/index.html'));
+    }
+
     public function testCheckTypesEveryCallAndNamesAWrongNameWhereNoPageRendersIt(): void
     {
         self::addParts($this->site);

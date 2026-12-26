@@ -80,10 +80,16 @@ abstract readonly class PageView extends View
         return $this->values->filter();
     }
 
-    /** Where the Page's list shows only the entries that chose $option. */
-    public function filterUrl(\BackedEnum $option): Url
+    /** Where the Page's list shows only the entries that chose $option, or all of them for null. */
+    public function filterUrl(?\BackedEnum $option): Url
     {
-        return $this->values->url(new ListPart((string) $option->value));
+        return $this->values->url(new ListPart($option === null ? null : (string) $option->value));
+    }
+
+    /** Which page of its list this URL shows, 1 for the first, for a title or a link in the layout. */
+    public function pageNumber(): int
+    {
+        return $this->values->pageNumber();
     }
 
     /** Where the Page's Feed is, such as `/termine.ics` for `feed('ics')`. */
