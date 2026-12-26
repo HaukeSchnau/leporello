@@ -105,6 +105,20 @@ final class PagedListTest extends TestCase
         self::assertSame(1, substr_count($this->get('/sitemap.xml')['body'], '/aktuelles/oberstufe/</loc>'));
     }
 
+    public function testAFilterAnswersAtTheOldAddressOfAPageThatMovedAway(): void
+    {
+        $id = $this->writePage('aktuelles/oberstufe', 'seite', 'listed', ['title' => 'Unsere Oberstufe']);
+        self::assertStringContainsString('Unsere Oberstufe', $this->get('/aktuelles/oberstufe/')['body']);
+        $this->publish(self::move($id, 'aktuelles/oberstufe', 'oberstufe'));
+
+        foreach (['index.php', 'cache/aktuelles/oberstufe/index.html'] as $from) {
+            $filter = $this->get('/aktuelles/oberstufe/');
+            self::assertSame([200, ['G', 'E', 'D']], [$filter['status'], self::entries($filter['body'])]);
+            self::assertSame($from, $this->lastServed());
+        }
+        self::assertSame(200, $this->get('/aktuelles/oberstufe/seite-2/')['status']);
+    }
+
     public function testCheckNamesAPageThatHidesANumberedPageOfTheList(): void
     {
         $id = $this->writePage('aktuelles/seite-2', 'seite', 'listed', ['title' => 'Zwei']);

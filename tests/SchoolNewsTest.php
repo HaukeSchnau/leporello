@@ -120,4 +120,38 @@ final class SchoolNewsTest extends TestCase
         self::assertStringContainsString('url=/neues/seite-2/"', $this->read('public/aktuelles/seite-2/index.html'), 'For a host without .htaccess.');
         self::assertSame([], glob("$this->site/public/aktuelles.xml*"), 'A page that sends a browser on is no feed.');
     }
+
+    public function testAFilterThatWorksAtTheOldAddressOfAPageIsExportedInsteadOfItsRedirect(): void
+    {
+        $moved = $this->writePage('aktuelles/oberstufe', 'seite', 'listed', ['title' => 'Unsere Oberstufe']);
+        $gone = $this->writePage('aktuelles/unterstufe', 'seite', 'listed', ['title' => 'Unsere Unterstufe']);
+        $this->publish([[$gone, '$page', null, json_decode($this->read('content/aktuelles/unterstufe/page.json')), null], [$gone, '$path', null, 'aktuelles/unterstufe', null]]);
+        $this->publish(self::move($moved, 'aktuelles/oberstufe', 'oberstufe'));
+
+        self::assertSame(0, $this->leporello(['export'])[0]);
+
+        self::assertSame(['G', 'E', 'D'], self::entries($this->read('public/aktuelles/oberstufe/index.html')));
+        self::assertStringContainsString('<h1>Aktuelles: Unterstufe</h1>', $this->read('public/aktuelles/unterstufe/index.html'));
+        $this->assertNothingIsAPageAndARedirect();
+        self::assertDoesNotMatchRegularExpression('~\^aktuelles/(ober|unter)stufe/\?~', $this->read('public/.htaccess'));
+    }
+
+    public function testAFilterInEnglishIsExportedWhereAPageHasNoEnglish(): void
+    {
+        $this->publish([[$this->pageId('aktuelles'), 'title', 'en', null, self::translation('News', 'Aktuelles')]]);
+        $this->writePage('aktuelles/oberstufe', 'seite', 'listed', ['title' => 'Unsere Oberstufe']);
+
+        self::assertSame(0, $this->leporello(['export'])[0]);
+
+        self::assertStringContainsString('<h1>News: Oberstufe</h1>', $this->read('public/en/aktuelles/oberstufe/index.html'));
+        $this->assertNothingIsAPageAndARedirect();
+    }
+
+    private function assertNothingIsAPageAndARedirect(): void
+    {
+        $manifest = self::decode($this->read('public/.export.json'));
+        self::assertIsArray($manifest['pages']);
+        self::assertIsArray($manifest['redirects']);
+        self::assertSame([], array_values(array_intersect($manifest['pages'], array_keys($manifest['redirects']))));
+    }
 }
