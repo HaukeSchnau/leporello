@@ -232,7 +232,7 @@ final readonly class Export
         }
         foreach ($redirects as $from => ['status' => $status, 'location' => $location]) {
             foreach ($below[$location] ?? [] as $url => $address) {
-                $old = $address->under($from);
+                $old = $address->under($from, Renderer::language($from, $source, $translations));
                 if (!isset($redirects[$old])) {
                     $redirects[$old] = ['status' => $status, 'location' => $url];
                 }

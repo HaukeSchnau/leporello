@@ -167,6 +167,28 @@ final class PagedListTest extends TestCase
         self::assertSame(404, $this->get('/aktuelles/mittelstufe/')['status']);
     }
 
+    public function testTheNumberedPagesOfAListThatLostItsEnglishLeadToTheGermanOnes(): void
+    {
+        $changes = [];
+        foreach (['aktuelles' => 'Aktuelles', 'aktuelles/g' => 'G', 'aktuelles/e' => 'E', 'aktuelles/d' => 'D', 'aktuelles/c' => 'C'] as $path => $title) {
+            $changes[] = [$this->pageId($path), 'title', 'en', null, self::translation("$title (en)", $title)];
+        }
+        $this->publish($changes);
+        self::assertSame(200, $this->get('/en/aktuelles/oberstufe/page-2/')['status']);
+        [$list, $field, $lang, , $english] = $changes[0];
+        $this->publish([[$list, $field, $lang, $english, null]]);
+
+        self::assertSame([302, '/aktuelles/seite-2/'], $this->leads('/en/aktuelles/page-2/'));
+        self::assertSame([302, '/aktuelles/oberstufe/seite-2/'], $this->leads('/en/aktuelles/oberstufe/page-2'));
+        self::assertSame([302, '/aktuelles/oberstufe/'], $this->leads('/en/aktuelles/oberstufe/'));
+        self::assertSame(404, $this->get('/en/aktuelles/seite-2/')['status'], 'It never was an address.');
+        self::assertSame(0, $this->leporello(['export'])[0]);
+        $redirects = self::decode($this->read('public/.export.json'))['redirects'];
+        self::assertIsArray($redirects);
+        self::assertSame(['status' => 302, 'location' => '/aktuelles/oberstufe/seite-2/'], $redirects['/en/aktuelles/oberstufe/page-2/'] ?? null);
+        self::assertArrayNotHasKey('/en/aktuelles/seite-2/', $redirects);
+    }
+
     public function testOldAddressesWithAPageNumberInTheirQueryLeadToTheParts(): void
     {
         $old = [];

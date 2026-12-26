@@ -147,11 +147,20 @@ final class SchoolNewsTest extends TestCase
         $this->assertNothingIsAPageAndARedirect();
     }
 
+    public function testTheNumberedPagesOfAGermanListAreExportedUnderTheirEnglishAddresses(): void
+    {
+        self::assertSame(0, $this->leporello(['export'])[0]);
+
+        self::assertStringContainsString("RewriteRule ^en/aktuelles/oberstufe/page\\-2/?$ /aktuelles/oberstufe/seite-2/ [R=302,L]\n", $this->read('public/.htaccess'));
+        self::assertStringContainsString('url=/aktuelles/seite-2/"', $this->read('public/en/aktuelles/page-2/index.html'));
+        self::assertDirectoryDoesNotExist("$this->site/public/en/aktuelles/seite-2");
+    }
+
     private function assertNothingIsAPageAndARedirect(): void
     {
         $manifest = self::decode($this->read('public/.export.json'));
         self::assertIsArray($manifest['pages']);
         self::assertIsArray($manifest['redirects']);
-        self::assertSame([], array_values(array_intersect($manifest['pages'], array_keys($manifest['redirects']))));
+        self::assertSame([], array_values(array_filter(array_keys($manifest['redirects']), static fn (int|string $url): bool => in_array($url, $manifest['pages'], true))));
     }
 }
