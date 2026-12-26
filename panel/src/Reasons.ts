@@ -20,7 +20,7 @@ const REASONS: ReadonlyArray<readonly [RegExp, (...found: ReadonlyArray<string>)
   [/^must be a whole number, got/, () => "Bitte gib eine ganze Zahl ein."],
   [/^at most (\d+) decimals, got/, (most) => `Höchstens ${most} Nachkommastellen.`],
   [/^must be a date as YYYY-MM-DDTHH:MM, got/, () => "Bitte gib Datum und Uhrzeit an."],
-  [/^must be a date as YYYY-MM-DD, got/, () => "Bitte gib ein Datum an."],
+  [/^must be a date as YYYY-MM-DD(?: or YYYY-MM-DDTHH:MM)?, got/, () => "Bitte gib ein Datum an."],
   [/^must be a time as HH:MM, got/, () => "Bitte gib eine Uhrzeit wie 09:45 an."],
   [/^must be an email address, got/, () => "Bitte gib eine E-Mail-Adresse wie name@beispiel.de an."],
   [/^must be a phone number, got/, () => "Bitte nur Ziffern, Leerzeichen und + / - ( )."],

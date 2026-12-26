@@ -39,7 +39,12 @@ export interface TextField extends Schema.Schema.Type<typeof TextField> {}
 const PlainField = Schema.Struct({ ...common, type: Schema.Literals(["link", "time", "toggle", "tel", "email"]) })
 export interface PlainField extends Schema.Schema.Type<typeof PlainField> {}
 
-const DateField = Schema.Struct({ ...common, type: Schema.Literal("date"), withTime: Schema.optionalKey(Schema.Boolean) })
+const DateField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("date"),
+  /** Whether a value has a time of day: always, or as the person who fills it in decides. Without it, never. */
+  withTime: Schema.optionalKey(Schema.Union([Schema.Literal("optional"), Schema.Boolean])),
+})
 export interface DateField extends Schema.Schema.Type<typeof DateField> {}
 
 const NumberField = Schema.Struct({
@@ -343,9 +348,9 @@ const string = (...checks: ReadonlyArray<ReturnType<typeof check>>) => checks.re
 // The server stores an empty value as null; the Formular turns an emptied input into null.
 const notEmpty = check((text) => text !== "", "Ein leerer Wert wird als null gespeichert.")
 
-const isDate = (text: string, withTime: boolean) => {
-  const match = (withTime ? /^(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):[0-5]\d$/ : /^(\d{4})-(\d\d)-(\d\d)$/).exec(text)
-  if (match === null) return false
+const isDate = (text: string, withTime: DateField["withTime"]) => {
+  const match = /^(\d{4})-(\d\d)-(\d\d)(T([01]\d|2[0-3]):[0-5]\d)?$/.exec(text)
+  if (match === null || (withTime !== "optional" && (match[4] !== undefined) !== (withTime === true))) return false
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
   const date = new Date(Date.UTC(year, month - 1, day))
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
@@ -467,7 +472,7 @@ const valueOf = (field: EditableField, embeds: Embeds, kit: Kit): Schema.Codec<u
     case "link":
       return string(check(Link.isHref, "Erlaubt sind Links mit https://, http://, mailto: oder tel:."))
     case "date":
-      return string(check((text) => isDate(text, field.withTime === true), field.withTime === true ? "Bitte gib Datum und Uhrzeit an." : "Bitte gib ein Datum an."))
+      return string(check((text) => isDate(text, field.withTime), field.withTime === true ? "Bitte gib Datum und Uhrzeit an." : "Bitte gib ein Datum an."))
     case "time":
       return string(check((text) => /^([01]\d|2[0-3]):[0-5]\d$/.test(text), "Bitte gib eine Uhrzeit wie 09:45 an."))
     case "number":

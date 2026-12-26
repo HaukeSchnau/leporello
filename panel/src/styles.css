@@ -594,6 +594,18 @@ input.in[type="time"] {
   min-height: 2.1em;
 }
 
+.day-time {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  /* As high as with the time's box, so ticking it moves nothing. */
+  min-height: 2.6em;
+}
+
+.day-time .in {
+  width: auto;
+}
+
 .unit-wrap {
   display: flex;
   align-items: baseline;

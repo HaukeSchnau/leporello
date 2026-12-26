@@ -22,6 +22,7 @@ const dump = Schema.decodeUnknownSync(Dump.Shape)({
         { name: "anmeldung", type: "link", label: "Anmeldung" },
         { name: "start", type: "date", label: "Beginn", required: true, withTime: true },
         { name: "ende", type: "date", label: "Ende" },
+        { name: "abgabe", type: "date", label: "Abgabe", withTime: "optional" },
         { name: "einlass", type: "time", label: "Einlass" },
         { name: "preis", type: "number", label: "Preis", decimals: 2, unit: "€" },
         { name: "plaetze", type: "number", label: "Plätze" },
@@ -62,6 +63,7 @@ describe("Dump.valueSchema", () => {
       expect(problem("anmeldung", href)).toBeUndefined()
     expect(problem("start", "2028-02-29T23:59")).toBeUndefined()
     expect(problem("ende", "2027-02-14")).toBeUndefined()
+    for (const either of ["2027-02-14", "2027-02-14T09:05"]) expect(problem("abgabe", either)).toBeUndefined()
     expect(problem("einlass", "09:45")).toBeUndefined()
     expect(problem("preis", 49.5)).toBeUndefined()
     expect(problem("plaetze", 12)).toBeUndefined()

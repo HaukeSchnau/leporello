@@ -183,10 +183,13 @@ final class Pages
         return $pages;
     }
 
-    /** What puts dates the newest first when compared byte by byte, and an empty one last: the date with its digits turned round. */
+    /**
+     * What puts dates the newest first when compared byte by byte, and an empty one last: the date with its
+     * digits turned round. A day without a time counts as its midnight, so it follows the times of that day.
+     */
     public static function dateKey(mixed $date): string
     {
-        return is_string($date) ? strtr($date, '0123456789', '9876543210') : '~';
+        return is_string($date) ? strtr(strlen($date) === 10 ? "{$date}T00:00" : $date, '0123456789', '9876543210') : '~';
     }
 
     /**

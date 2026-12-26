@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
-/** A calendar date as `YYYY-MM-DD`, or with a time of day as `YYYY-MM-DDTHH:MM`. */
+/** A calendar date as `YYYY-MM-DD`, or with a time of day as `YYYY-MM-DDTHH:MM`. Each value says itself which of the two it is. */
 final class Date extends Field
 {
-    private bool $withTime = false;
+    private const string DAY = '(\d{4})-(\d\d)-(\d\d)';
+    private const string TIME = 'T([01]\d|2[0-3]):[0-5]\d';
 
-    public function withTime(): static
+    /** @var bool|'optional' whether a value has a time of day: never, always, or as whoever fills it in decides */
+    private bool|string $withTime = false;
+
+    /** Every value needs a time of day, or with $optional may have one, as for events of which some last all day. */
+    public function withTime(bool $optional = false): static
     {
-        $this->withTime = true;
+        $this->withTime = $optional ? 'optional' : true;
 
         return $this;
     }
@@ -20,7 +25,7 @@ final class Date extends Field
     {
         $default = parent::start($now);
 
-        return $default === 'today' ? $now->format($this->withTime ? 'Y-m-d\TH:i' : 'Y-m-d') : $default;
+        return $default === 'today' ? $now->format($this->withTime === true ? 'Y-m-d\TH:i' : 'Y-m-d') : $default;
     }
 
     protected function type(): string
@@ -30,16 +35,20 @@ final class Date extends Field
 
     protected function rules(): array
     {
-        return $this->withTime ? ['withTime' => true] : [];
+        return $this->withTime === false ? [] : ['withTime' => $this->withTime];
     }
 
     protected function valueProblems(mixed $value): array
     {
-        $pattern = $this->withTime ? '/\A(\d{4})-(\d\d)-(\d\d)T([01]\d|2[0-3]):[0-5]\d\z/' : '/\A(\d{4})-(\d\d)-(\d\d)\z/';
-        if (is_string($value) && preg_match($pattern, $value, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
+        [$time, $form] = match ($this->withTime) {
+            false => ['', 'YYYY-MM-DD'],
+            true => [self::TIME, 'YYYY-MM-DDTHH:MM'],
+            'optional' => ['(?:' . self::TIME . ')?', 'YYYY-MM-DD or YYYY-MM-DDTHH:MM'],
+        };
+        if (is_string($value) && preg_match('/\A' . self::DAY . "$time\z/", $value, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])) {
             return [];
         }
 
-        return ['must be a date as ' . ($this->withTime ? 'YYYY-MM-DDTHH:MM' : 'YYYY-MM-DD') . ', got ' . self::show($value)];
+        return ["must be a date as $form, got " . self::show($value)];
     }
 }
