@@ -37,6 +37,10 @@ use Leporello\TestHooks;
  * once when it could tell what is gone: after a redaction (dropPrevious()), and when a Page went offline
  * or was deleted (previous()).
  *
+ * `storage/search/release` names the release that last saw the index up to date with its own Schema. Another release
+ * that goes live brings it up after the answer to its first request (Front). The release before may still be
+ * finishing a Publish then: it leaves the index to the live one, and takes the name away so that one looks again.
+ *
  * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept out of
  * the menus and out of search, unless its Template says `search(unlisted: true)`. Even then the Page that
  * answers paths without one stays out. A PDF, a sound file or a film is searched in a language while a
@@ -86,6 +90,8 @@ final readonly class SearchIndex
             $hides = $hides || self::hidSince($this->site, $manifest['seq'] ?? max(0, ($from ?? 1) - 1), ['draft', 'unlisted']);
         }
         if ($isDone) {
+            $this->markSeen();
+
             return null;
         }
         $update = fn (?\Closure $meanwhile = null) => SiteLock::forSearch($this->site)->hold(fn () => $this->update($seq, $from, $dump, $uses, $schema), $meanwhile);
@@ -95,6 +101,54 @@ final readonly class SearchIndex
         $update($this->keepingSiteLock());
 
         return null;
+    }
+
+    /**
+     * Whether this release has seen the index up to date. A cheap question, for every request.
+     *
+     * @phpstan-impure
+     */
+    public function isSeen(): bool
+    {
+        return @file_get_contents($this->seenFile()) === $this->seen();
+    }
+
+    /** Whether somebody builds an index right now. */
+    public function isBeingBuilt(): bool
+    {
+        return SiteLock::forSearch($this->site)->holdIfFree(static fn (): bool => true) === null;
+    }
+
+    private function markSeen(): void
+    {
+        if (!$this->isSeen()) {
+            $this->site->storage('search');
+            $this->files->replace($this->seenFile(), $this->seen());
+        }
+    }
+
+    private function seenFile(): string
+    {
+        return $this->site->storagePath('search') . '/release';
+    }
+
+    private function seen(): string
+    {
+        return basename($this->site->code) . "\n";
+    }
+
+    /**
+     * Leaves the index to the release that went live meanwhile, whose Schema this one doesn't know. What may still
+     * tell of a Page that is gone from it goes at once, and the search finds nothing until that release has built it.
+     */
+    private function handOver(): void
+    {
+        @unlink($this->seenFile());
+        foreach (glob("$this->folder/*", GLOB_ONLYDIR) ?: [] as $dir) {
+            if (self::hidSince($this->site, self::manifestIn($dir)['seq'] ?? 0, ['draft', 'unlisted'])) {
+                $this->files->removeFolder($dir);
+            }
+        }
     }
 
     /**
@@ -124,12 +178,18 @@ final readonly class SearchIndex
      * Builds what refresh() found to do. The caller holds the search lock, and may have let go of the Site lock.
      * Then a Publish may write Pages meanwhile. Its log entry is there before it writes the first one, so
      * while the head is still $seq, every Page read is as it was then. Otherwise that Publish builds the index.
+     * The same goes for a release that went live meanwhile.
      *
      * @param array<mixed> $dump
      * @param array<string, mixed> $uses where each file is used, by its ID
      */
     private function update(int $seq, ?int $from, array $dump, array $uses, string $schema): void
     {
+        if (!$this->site->isLive()) {
+            $this->handOver();
+
+            return;
+        }
         if ($this->isOvertaken($seq)) {
             return;
         }
@@ -150,6 +210,8 @@ final readonly class SearchIndex
             }
         }
         if ($stale === []) {
+            $this->markSeen();
+
             return;
         }
         try {
@@ -158,12 +220,18 @@ final readonly class SearchIndex
             // A Page moved away while it was read.
             $indexes = $this->isOvertaken($seq) ? [] : throw $e;
         }
+        if (!$this->site->isLive()) {
+            $this->handOver();
+
+            return;
+        }
         if ($this->isOvertaken($seq)) {
             return;
         }
         foreach ($stale as $lang) {
             $this->switchTo($lang, $indexes[$lang], $seq, $schema);
         }
+        $this->markSeen();
     }
 
     /**
@@ -188,8 +256,8 @@ final readonly class SearchIndex
         SiteLock::forSearch($this->site)->hold(function () use ($seq, $dump, $uses, $schema): void {
             $this->update($seq, null, $dump, $uses, $schema);
             foreach (glob("$this->folder/*", GLOB_ONLYDIR) ?: [] as $dir) {
-                if (!in_array(basename($dir), self::languages($dump), true)) {
-                    // The Schema dropped this language, so nothing brings its index up to date.
+                if (!in_array(basename($dir), self::languages($dump), true) || !$this->site->isLive()) {
+                    // The Schema dropped this language, or belongs to a release that is live no more, so nothing here brings its index up to date.
                     $this->files->removeFolder($dir);
                     continue;
                 }

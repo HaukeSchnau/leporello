@@ -151,9 +151,7 @@ final readonly class DeployEndpoint
 
     private function isLive(): bool
     {
-        $webspace = $this->site->webspace;
-
-        return $webspace !== null && SiteFiles::at($webspace)->code === $this->site->code;
+        return $this->site->webspace !== null && $this->site->isLive();
     }
 
     /**
