@@ -99,10 +99,7 @@ final readonly class UrlState
             return $this;
         }
         $side = static fn (FieldChange $change): mixed => $forward ? $change->after : $change->before;
-        $index = [];
-        foreach ($this->pages as $path => $entry) {
-            $index[$entry['id']] ??= (string) $path;
-        }
+        $index = self::index($this->pages);
         $placed = [];
         foreach ($changes as $change) {
             if ($change->field === '$path') {
@@ -133,18 +130,17 @@ final readonly class UrlState
                 $pages[$at] ??= $entry;
             }
         }
+        $index = self::index($pages);
         foreach ($changes as $change) {
             $page = $side($change);
-            $at = $placed[$change->page] ?? null;
+            // Without a `$path` beside it, as `adopt` and a content format step record one, the Page stays where it is.
+            $at = $placed[$change->page] ?? $index[$change->page] ?? null;
             if ($change->field === '$page' && $page !== null && $at !== null) {
                 $pages[$at] = self::entry(Page::fromDecoded($page, "$change->page \$page"));
             }
         }
 
-        $index = [];
-        foreach ($pages as $path => $entry) {
-            $index[$entry['id']] ??= $path;
-        }
+        $index = self::index($pages);
         foreach ($changes as $change) {
             $at = $index[$change->page] ?? null;
             if ($at === null || $change->lang === null || !$change->translates($source)) {
@@ -292,6 +288,20 @@ final readonly class UrlState
         }
 
         return ['id' => $page->id, 'langs' => $langs, 'slugs' => $slugs];
+    }
+
+    /**
+     * @param array<int|string, Entry> $pages
+     * @return array<string, string> each Page's path in `content/`, by its ID
+     */
+    private static function index(array $pages): array
+    {
+        $index = [];
+        foreach ($pages as $path => $entry) {
+            $index[$entry['id']] ??= (string) $path;
+        }
+
+        return $index;
     }
 
     /** A slug Translation's value, when it is one URL segment. */

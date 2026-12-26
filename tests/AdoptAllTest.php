@@ -182,6 +182,23 @@ final class AdoptAllTest extends TestCase
         self::assertSame(['/anfahrt/'], $this->found('Kontakt'));
     }
 
+    public function testAnEnglishSlugChangedByHandRedirectsFromTheOneBefore(): void
+    {
+        $file = 'content/termine/page.json';
+        $page = self::decode($this->read($file));
+        foreach (['events', 'dates'] as $slug) {
+            $page['translations'] = ['en' => ['$slug' => self::translation($slug, 'termine'), 'title' => self::translation('Events', 'Termine')]];
+            file_put_contents("$this->site/$file", json_encode($page, JSON_THROW_ON_ERROR));
+            $this->adoptAll();
+            self::assertSame(200, $this->get("/en/$slug/")['status']);
+        }
+
+        $old = $this->get('/en/events/');
+        self::assertSame([301, '/en/dates/'], [$old['status'], $old['headers']['location'] ?? null]);
+        self::assertSame(0, $this->leporello(['export'])[0]);
+        self::assertStringContainsString("RewriteRule ^en/events/?$ /en/dates/ [R=301,L]\n", $this->read('public/.htaccess'));
+    }
+
     public function testRueckgaengigUndoesALaterEditButNeverTheAdoption(): void
     {
         $this->logInAsAnna();
