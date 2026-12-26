@@ -296,8 +296,9 @@ final readonly class EditingChangeSets
     /**
      * Resolves each Field of $author's editing set for $page that moved on the live Site, under the
      * Site lock: keeping theirs drops the Field from the set, keeping mine takes the live value as its
-     * new `before`. Like an autosave, it moves `rev` on and makes a conflicted set editing again. When a
-     * live value moved again since the person chose, nothing is resolved: the set is `movedAgain`.
+     * new `before`. A set left with no change on $page itself is deleted. Like an autosave, it moves `rev` on
+     * and makes a conflicted set editing again. When a live value moved again since the person chose, nothing
+     * is resolved: the set is `movedAgain`.
      *
      * @param list<Resolution> $resolutions
      * @return array{result: 'saved'|'stale'|'movedAgain', changeSet: ?ChangeSet}
@@ -313,7 +314,8 @@ final readonly class EditingChangeSets
             if ($resolved === null) {
                 return ['result' => 'movedAgain', 'changeSet' => $set];
             }
-            if ($resolved->changes === []) {
+            // A photo's description goes with the photo the person let go of: a Page's set never holds media changes alone.
+            if (!in_array($page, array_column($resolved->changes, 'page'), true)) {
                 $this->delete($set);
 
                 return ['result' => 'saved', 'changeSet' => null];
