@@ -20,6 +20,9 @@ final class OldAddressCheckTest extends TestCase
             '/gut' => self::KONTAKT,
             '/gut/' => self::KONTAKT,
             '/?p=1' => self::KONTAKT,
+            '/liste?a=1&b=2' => self::KONTAKT,
+            '/liste/?b=2&a=1' => '/backstube/',
+            '/liste?a=1' => self::KONTAKT,
             'alt' => self::KONTAKT,
             '/a/../b' => self::KONTAKT,
             '/panel/alt' => self::KONTAKT,
@@ -53,7 +56,8 @@ final class OldAddressCheckTest extends TestCase
         $target = 'must lead to a Page ID, a media ID, a path that starts with a slash or an https URL';
         $address = 'must be an address from its first slash on, without host, space or #, such as /ueber-uns or /?p=1003';
         self::assertSame([
-            ['path' => '/gut/', 'message' => 'is there twice: a slash at the end makes no difference'],
+            ['path' => '/gut/', 'message' => 'is there twice: a slash at the end and the order of the parameters make no difference'],
+            ['path' => '/liste/?b=2&a=1', 'message' => 'is there twice: a slash at the end and the order of the parameters make no difference'],
             ['path' => 'alt', 'message' => $address],
             ['path' => '/a/../b', 'message' => 'has an empty segment, a . or .. segment or a control character'],
             ['path' => '/panel/alt', 'message' => 'is an address Leporello answers itself'],

@@ -459,6 +459,17 @@ final readonly class Renderer
         return $this->address($this->tree(), $path) !== null;
     }
 
+    /** Whether a visitor finds something at the canonical $path, for `check`. A numbered page is rendered to tell; one that throws is there, and `check` names it by itself. */
+    public function serves(string $path): bool
+    {
+        $address = $this->address($this->tree(), $path);
+        try {
+            return $address !== null && ($address->part->number === 1 || $this->render($path) !== null);
+        } catch (\Throwable) {
+            return true;
+        }
+    }
+
     /**
      * The sitemap: every URL that serves a Page, in every language, but not the Page for paths without
      * one, and each filter of its list that a Page chose. The numbered pages stay out: they hold nothing

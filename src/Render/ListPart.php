@@ -43,7 +43,7 @@ final class ListPart
     }
 
     /** What a numbered page is called in a URL. */
-    public static function word(string $lang): string
+    private static function word(string $lang): string
     {
         return $lang === 'de' ? 'seite' : 'page';
     }

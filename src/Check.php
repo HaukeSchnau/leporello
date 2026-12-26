@@ -65,7 +65,7 @@ final readonly class Check
 
     /**
      * Each public Page whose URL is where another Page's list would show the entries of one option: the
-     * Page wins, so nobody could reach that filter. The same goes for a numbered page of the list.
+     * Page wins, so nobody could reach that filter. The same goes for a numbered page of the list or of a filter.
      *
      * @return list<Problem>
      */
@@ -74,30 +74,39 @@ final readonly class Check
         $pages = UrlState::pagesIn($this->content, $this->schema->translationLanguages());
         $urls = $state->urls();
         $at = [];
+        $numbered = [];
         foreach ($urls as $path => $byLang) {
             foreach (($pages[$path] ?? null)?->status === 'draft' ? [] : $byLang as $lang => $url) {
                 $at[$url] = [$path, $lang];
+                $number = ListPart::number(basename($url), $lang);
+                if ($number !== null && $number > 1) {
+                    $numbered[rtrim(dirname($url), '/') . '/'][$number] = $url;
+                }
             }
         }
         $problems = [];
+        $hides = function (string $url, string $what) use (&$problems, $at, $state): void {
+            [$by, $lang] = $at[$url];
+            $problems[] = ['file' => "content/$by/page.json", 'page' => (string) $state->id((string) $by)]
+                + ($lang === $this->schema->sourceLanguage() ? ['field' => '$path'] : ['field' => UrlTree::SLUG, 'lang' => $lang])
+                + ['message' => "its URL $url hides $what"];
+        };
         foreach ($urls as $path => $byLang) {
             $page = $pages[$path] ?? null;
-            foreach ($page !== null && $this->schema->template($page->template)?->pageSize() !== null ? $byLang : [] as $lang => $url) {
-                foreach ($at as $candidate => [$by, $its]) {
-                    if (preg_match('~\A' . preg_quote($url . ListPart::word($lang), '~') . '-([2-9]|[1-9][0-9]+)/\z~', (string) $candidate, $number) === 1) {
-                        $problems[] = ['file' => "content/$by/page.json", 'page' => (string) $state->id((string) $by)]
-                            + ($its === $this->schema->sourceLanguage() ? ['field' => '$path'] : ['field' => UrlTree::SLUG, 'lang' => $its])
-                            + ['message' => "its URL $candidate hides page $number[1] of the list at $url"];
+            $template = $page === null ? null : $this->schema->template($page->template);
+            foreach ($byLang as $url) {
+                $lists = [$url];
+                foreach ($template?->filters($this->schema) ?? [] as $option) {
+                    if (isset($at["$url$option/"])) {
+                        $hides("$url$option/", "the filter $option of the list at $url");
+                    } else {
+                        // What is below a Page at a filter's address is that Page's.
+                        $lists[] = "$url$option/";
                     }
                 }
-            }
-            foreach ($page === null ? [] : $this->schema->template($page->template)?->filters($this->schema) ?? [] as $option) {
-                foreach ($byLang as $lang => $url) {
-                    [$by, $its] = $at["$url$option/"] ?? [null, $lang];
-                    if ($by !== null) {
-                        $problems[] = ['file' => "content/$by/page.json", 'page' => (string) $state->id((string) $by)]
-                            + ($its === $this->schema->sourceLanguage() ? ['field' => '$path'] : ['field' => UrlTree::SLUG, 'lang' => $its])
-                            + ['message' => "its URL $url$option/ hides the filter $option of the list at $url"];
+                foreach ($template?->pageSize() === null ? [] : $lists as $list) {
+                    foreach ($numbered[$list] ?? [] as $number => $candidate) {
+                        $hides($candidate, "page $number of the list at $list");
                     }
                 }
             }
@@ -221,7 +230,7 @@ final readonly class Check
             }
             $id = substr($to, 0, strcspn($to, '?#'));
             $message = match (true) {
-                $query === [] && ($renderer->has($path) || $renderer->has(rtrim($path, '/'))) => 'never redirects, because a Page has this URL',
+                $query === [] && ($renderer->serves($path) || $renderer->serves(rtrim($path, '/'))) => 'never redirects, because a Page has this URL',
                 Ids::isMedia($id) => $library->url($id) === null ? "leads to $id, which the media library does not have" : null,
                 str_starts_with($to, '/') => self::deadEnd($to, $addresses, $renderer),
                 !str_starts_with($id, 'pg_') => null,
@@ -243,13 +252,14 @@ final readonly class Check
         [$path, $query] = explode('?', explode('#', $to)[0], 2) + [1 => ''];
         $parameters = OldAddresses::parameters($query);
         $page = rtrim($path, '/') . '/';
-        $served = $renderer->has($page) || $renderer->has($path);
+        $served = $renderer->serves($page) || $renderer->serves($path);
+        $location = $served ? null : $renderer->redirect($page)[1] ?? null;
 
         return match (true) {
             $parameters !== [] && $addresses->at($path, $parameters) !== null,
             !$served && $addresses->at($path) !== null => "leads to $to, which is an old address itself: name where that one leads",
             $served, str_contains(basename($path), '.'), OldAddresses::isTaken($page) => null,
-            $renderer->redirect($page) === null => "leads to $to, where no Page is",
+            $renderer->redirect($page) === null, $location !== null && $renderer->has($location) && !$renderer->serves($location) => "leads to $to, where no Page is",
             default => null,
         };
     }

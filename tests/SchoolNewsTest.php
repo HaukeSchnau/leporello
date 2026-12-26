@@ -96,6 +96,46 @@ final class SchoolNewsTest extends TestCase
         ], self::decode($this->leporello(['check'])[1])['content'], 'Not the draft, which no URL serves.');
     }
 
+    public function testCheckNamesAPageThatHidesANumberedPageOfAFilter(): void
+    {
+        $id = $this->writePage('aktuelles/oberstufe/seite-2', 'seite', 'listed', ['title' => 'Eine andere Seite']);
+        $file = 'content/aktuelles/oberstufe/seite-2/page.json';
+        self::assertSame([
+            ['file' => $file, 'page' => $id, 'field' => '$path', 'message' => 'its URL /aktuelles/oberstufe/seite-2/ hides page 2 of the list at /aktuelles/oberstufe/'],
+        ], self::decode($this->leporello(['check'])[1])['content']);
+
+        $this->writePage('aktuelles/oberstufe', 'seite', 'listed', ['title' => 'Unsere Oberstufe']);
+        self::assertSame(['its URL /aktuelles/oberstufe/ hides the filter oberstufe of the list at /aktuelles/'], $this->messages('content'), 'What is below it is that Page\'s.');
+    }
+
+    public function testCheckNamesAFilterThatTheNumberedPagesHide(): void
+    {
+        $schema = $this->read('site/schema.php');
+        file_put_contents("$this->site/site/schema.php", str_replace("oberstufe: 'Oberstufe', unterstufe: 'Unterstufe'", "...['seite-2' => 'Zweite Seite', 'page-3' => 'Dritte', 'seite-zwei' => 'Zwei']", $schema));
+
+        $hidden = static fn (string $option): string => "is filtered by stufe of neuigkeit, whose option $option is the address of a numbered page; give the option another name";
+        self::assertSame([$hidden('seite-2'), $hidden('page-3')], $this->messages('schema'));
+    }
+
+    public function testCheckNamesAnOldAddressThatLeadsPastTheLastPageOfAList(): void
+    {
+        $this->publish(self::move($this->pageId('aktuelles'), 'aktuelles', 'neues'));
+        $this->redirectOldAddresses([
+            '/letzte' => '/neues/seite-3/',
+            '/danach' => '/neues/seite-4/',
+            '/oberstufe' => '/neues/oberstufe/seite-3/',
+            '/umgezogen' => '/aktuelles/seite-3/',
+            '/umgezogen-danach' => '/aktuelles/seite-4/',
+            '/neues/seite-9' => '/neues/',
+        ]);
+
+        self::assertSame([
+            ['path' => '/danach', 'message' => 'leads to /neues/seite-4/, where no Page is'],
+            ['path' => '/oberstufe', 'message' => 'leads to /neues/oberstufe/seite-3/, where no Page is'],
+            ['path' => '/umgezogen-danach', 'message' => 'leads to /aktuelles/seite-4/, where no Page is'],
+        ], self::decode($this->leporello(['check'])[1])['redirects']);
+    }
+
     public function testTheExportHoldsTheFeedsAndEveryPartOfTheListAndTheirRedirects(): void
     {
         $this->publish(self::move($this->pageId('aktuelles'), 'aktuelles', 'neues'));
@@ -154,6 +194,15 @@ final class SchoolNewsTest extends TestCase
         self::assertStringContainsString("RewriteRule ^en/aktuelles/oberstufe/page\\-2/?$ /aktuelles/oberstufe/seite-2/ [R=302,L]\n", $this->read('public/.htaccess'));
         self::assertStringContainsString('url=/aktuelles/seite-2/"', $this->read('public/en/aktuelles/page-2/index.html'));
         self::assertDirectoryDoesNotExist("$this->site/public/en/aktuelles/seite-2");
+    }
+
+    /** @return list<mixed> what `check` says under $key */
+    private function messages(string $key): array
+    {
+        $problems = self::decode($this->leporello(['check'])[1])[$key];
+        self::assertIsArray($problems);
+
+        return array_column($problems, 'message');
     }
 
     private function assertNothingIsAPageAndARedirect(): void
