@@ -153,7 +153,7 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
       return <StringInput field={field} path={path} controller={controller} type="time" />
     case "date":
       return field.withTime === "optional" ? (
-        <DayInput field={field} path={path} controller={controller} />
+        <DayInput key={path} field={field} path={path} controller={controller} />
       ) : (
         <StringInput field={field} path={path} controller={controller} type={field.withTime === true ? "datetime-local" : "date"} />
       )

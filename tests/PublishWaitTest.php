@@ -13,6 +13,7 @@ use PHPUnit\Framework\TestCase;
  */
 final class PublishWaitTest extends TestCase
 {
+    use PausedPublish;
     use Webspace;
 
     private const string HOME = 'pg_01JFQ9H0ME0000000000000000';
@@ -31,7 +32,7 @@ final class PublishWaitTest extends TestCase
     public function testAVisitorOfAPageThatIsNotCachedGetsItWhileTheIndexIsStillBuilt(string $mode): void
     {
         $this->chooseLock($mode);
-        $publish = $this->start('indexStarted', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
+        $publish = $this->startPublish('indexStarted', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
 
         $response = $this->get('/');
         $isBuilding = proc_get_status($publish)['running'];
@@ -50,7 +51,7 @@ final class PublishWaitTest extends TestCase
         $this->chooseLock($mode);
         self::assertSame([0, 'live'], $this->publish(self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest'));
         self::assertSame(['/kontakt/'], $this->found('Kontakt'));
-        $publish = $this->start('indexStarted', self::HOME, 'title', 'Sommerfest', 'Herbstmarkt');
+        $publish = $this->startPublish('indexStarted', self::HOME, 'title', 'Sommerfest', 'Herbstmarkt');
 
         self::assertSame([0, 'live'], $this->publish(self::KONTAKT, '$status', 'listed', 'draft'));
 
@@ -68,7 +69,7 @@ final class PublishWaitTest extends TestCase
     public function testAPublishOvertakenBeforeItReadThePagesLeavesTheIndexToTheOther(string $mode): void
     {
         $this->chooseLock($mode);
-        $first = $this->start('search-locked', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest');
+        $first = $this->startPublish('search-locked', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest');
 
         self::assertSame([0, 'live'], $this->publish(self::KONTAKT, 'title', 'Kontakt', 'Anfahrt'));
 
@@ -84,35 +85,14 @@ final class PublishWaitTest extends TestCase
         $lease = ['LEPORELLO_LOCK_LEASE' => '4'];
         self::assertSame([0, 'live'], $this->publish(self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest'));
         // Neither build outlasts the lease, but the second Publish waits for the first one's and then builds its own.
-        $first = $this->start('indexStarted', self::HOME, 'title', 'Sommerfest', 'Herbstmarkt', $lease);
-        $hides = $this->start('indexStarted', self::KONTAKT, '$status', 'listed', 'draft', $lease);
+        $first = $this->startPublish('indexStarted', self::HOME, 'title', 'Sommerfest', 'Herbstmarkt', $lease);
+        $hides = $this->startPublish('indexStarted', self::KONTAKT, '$status', 'listed', 'draft', $lease);
 
         self::assertSame([0, 'live'], $this->publish(self::HOME, 'title', 'Herbstmarkt', 'Wintermarkt', $lease));
 
         self::assertSame([0, 0], [proc_close($first), proc_close($hides)], 'Nobody stole its lock.');
         self::assertSame([], $this->found('Kontakt'));
         self::assertSame(['/'], $this->found('Wintermarkt'));
-    }
-
-    /**
-     * Starts a Publish that sleeps for 3 seconds at the crash point $at, and waits until its Change set is applied.
-     *
-     * @param array<string, string> $env
-     * @return resource
-     */
-    private function start(string $at, string $page, string $field, string $before, string $after, array $env = [])
-    {
-        $id = $this->pending($page, $field, $before, $after);
-        $env += ['LEPORELLO_TEST_PAUSE_AT' => "$at:3"] + getenv();
-        $publish = proc_open([PHP_BINARY, dirname(__DIR__) . '/bin/leporello', 'publish', $id], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $this->site, $env);
-        self::assertIsResource($publish);
-        for ($until = microtime(true) + 10; is_file("$this->site/content/.changes/pending/$id.json") && microtime(true) < $until; clearstatcache()) {
-            usleep(10_000);
-        }
-        // Until it is asleep: the rest of what it does first takes some hundredths of a second.
-        usleep(500_000);
-
-        return $publish;
     }
 
     /**
@@ -124,16 +104,6 @@ final class PublishWaitTest extends TestCase
         [$exitCode, $stdout] = $this->leporello(['publish', $this->pending($page, $field, $before, $after)], $env);
 
         return [$exitCode, self::decode($stdout)['result'] ?? $stdout];
-    }
-
-    private function pending(string $page, string $field, string $before, string $after): string
-    {
-        $id = 'cs_01JFZ' . strtoupper(substr(hash('sha256', "$page$field$after"), 0, 21));
-        @mkdir("$this->site/content/.changes/pending", 0777, true);
-        $change = ['page' => $page, 'field' => $field, 'before' => $before, 'after' => $after] + ($field === 'title' ? ['lang' => 'de'] : []);
-        file_put_contents("$this->site/content/.changes/pending/$id.json", json_encode(['id' => $id, 'status' => 'editing', 'format' => 2, 'author' => 'user:anna', 'changes' => [$change]], JSON_THROW_ON_ERROR));
-
-        return $id;
     }
 
     /** @return list<mixed> the URLs a German search finds */

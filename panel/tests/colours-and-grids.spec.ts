@@ -266,6 +266,32 @@ for (const width of [1440, 390]) {
       expect(await paints(heroes.nth(0)), "Nothing around it did.").toBe(light)
     })
 
+    test("a time typed for one Section is not in the next Section's empty date", async ({ page, site }) => {
+      await release(site, [["Items::make('zeiten', 'Zeiten')->fields(", "Date::make('ab', 'Gilt ab')->withTime(optional: true),\n                Items::make('zeiten', 'Zeiten')->fields("]])
+      await content(site, "backstube", (fields) => {
+        const sections = fields.inhalt as Array<Record<string, unknown>>
+        const hours = sections.find(({ type }) => type === "oeffnungszeiten")
+        if (hours === undefined) throw new Error("The fixture's Sections changed")
+        sections.splice(0, sections.length, { ...hours, id: "se_01JFQA0AB00000000000000001" }, { ...hours, id: "se_01JFQA0AB00000000000000002" })
+      })
+      await logIn(page, site)
+      await open(page, "Über die Backstube")
+      const rail = page.getByRole("navigation", { name: "Abschnitte" })
+      const day = formular(page).getByLabel("Gilt ab", { exact: true })
+      const withTime = formular(page).getByRole("checkbox", { name: "Mit Uhrzeit" })
+      await rail.getByRole("button", { name: /^Abschnitt 1:/ }).click()
+      await day.fill("2027-05-08")
+      await withTime.check()
+      await formular(page).getByRole("group", { name: "Uhrzeit für „Gilt ab“" }).getByLabel("Uhrzeit", { exact: true }).fill("19:30")
+      await day.fill("")
+      await expect(withTime, "A day that is typed anew keeps its time.").toBeChecked()
+
+      await rail.getByRole("button", { name: /^Abschnitt 2:/ }).click()
+
+      await expect(day).toHaveValue("")
+      await expect(withTime).not.toBeChecked()
+    })
+
     test("a date takes a time only when the person wants one", async ({ page, site }) => {
       await release(site, [["Date::make('start', 'Beginn')->required()->withTime()", "Date::make('start', 'Beginn')->required()->withTime(optional: true)"]])
       await logIn(page, site)

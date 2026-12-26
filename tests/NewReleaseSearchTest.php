@@ -83,7 +83,7 @@ final class NewReleaseSearchTest extends TestCase
     public function testAPageTheOlderReleaseTookOfflineIsOutOfTheIndexAtOnce(): void
     {
         self::assertSame(0, $this->publishTitle(self::HOME, self::FIRST_TITLE, 'Sommerfest'));
-        $older = $this->startPublish('locked', self::KONTAKT, '$status', 'listed', 'draft', waits: false);
+        $older = $this->startPublish('locked', self::KONTAKT, '$status', 'listed', 'draft');
         $this->switchTo('next');
 
         self::assertSame(0, proc_close($older));

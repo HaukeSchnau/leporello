@@ -80,6 +80,39 @@ final class LayoutTest extends TestCase
         self::assertStringContainsString('<footer>Backstube Möwe, seit 1921</footer>', $this->get('/kontakt/')['body']);
     }
 
+    public function testARequestOfTheReleaseBeforeThatEndsAfterTheSwitchLeavesTheCacheAndTheRulesToTheNewOne(): void
+    {
+        self::copyTree($this->release(), "$this->site/releases/next");
+        $config = "$this->site/releases/next/site/config.php";
+        file_put_contents($config, str_replace("'hosts' => [", "'hosts' => ['neu.backstube-moewe.test', ", (string) file_get_contents($config), $count));
+        self::assertSame(1, $count);
+        touch("$this->site/pointers/00000002-next");
+        $this->get('/');
+        $rules = $this->read('.htaccess');
+        self::assertStringContainsString('neu', $rules);
+
+        // The new release answered already while a request of the one before still waited for the lock.
+        unlink("$this->site/pointers/00000002-next");
+        $lock = fopen("$this->site/content/.changes/lock", 'c');
+        self::assertIsResource($lock);
+        self::assertTrue(flock($lock, LOCK_EX));
+        $request = stream_socket_client("tcp://$this->address");
+        self::assertIsResource($request);
+        fwrite($request, "GET /kontakt/ HTTP/1.0\r\nHost: " . self::HOST . strrchr($this->address, ':') . "\r\n\r\n");
+        sleep(1);
+        touch("$this->site/pointers/00000002-next");
+        flock($lock, LOCK_UN);
+        $answer = (string) stream_get_contents($request);
+
+        self::assertStringContainsString('X-Leporello-Release: ' . self::RELEASE, $answer);
+        self::assertStringContainsString('>Kontakt</h1>', $answer);
+        self::assertFileDoesNotExist("$this->site/cache/kontakt/index.html");
+        self::assertSame("next\n", $this->read('cache/.release'));
+        self::assertSame($rules, $this->read('.htaccess'));
+        self::assertSame('next', $this->get('/kontakt/')['headers']['x-leporello-release'] ?? null);
+        self::assertFileExists("$this->site/cache/kontakt/index.html");
+    }
+
     /** @param list<array<string, mixed>> $changes */
     private function publish(string $id, array $changes): void
     {

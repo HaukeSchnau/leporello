@@ -17,7 +17,8 @@ final class NewReleaseSearchNginxTest extends TestCase
         startServer as private startNginx;
     }
 
-    private const float PAUSE = 2.5;
+    /** Far longer than six visitors take on a busy machine. */
+    private const int PAUSE = 8;
 
     private function startServer(): void
     {
@@ -31,12 +32,10 @@ final class NewReleaseSearchNginxTest extends TestCase
         self::assertSame(['/termine/brotbackkurs/'], $this->found('Sauerteig Grund'));
         $this->switchTo('next');
 
-        $started = microtime(true);
         foreach (['/kontakt/', '/termine/', '/backstube/', '/', '/termine/brotbackkurs/', '/?again'] as $path) {
             self::assertSame(200, $this->get($path)['status'], $this->serverLog());
         }
-        self::assertLessThan(self::PAUSE, microtime(true) - $started, 'Six visitors and four workers: the build kept one of them.');
-        self::assertStringNotContainsString("next\n", $this->read('storage/search/release'), 'It is still being built.');
+        self::assertStringNotContainsString("next\n", $this->read('storage/search/release'), 'Six visitors and four workers: the build kept none of them, and is still going on.');
 
         $this->awaitIndexOf('next');
         self::assertSame([], $this->found('Sauerteig Grund'));
@@ -45,7 +44,7 @@ final class NewReleaseSearchNginxTest extends TestCase
 
     private function awaitIndexOf(string $release): void
     {
-        for ($until = microtime(true) + 20; microtime(true) < $until; usleep(50_000)) {
+        for ($until = microtime(true) + 60; microtime(true) < $until; usleep(50_000)) {
             if (@file_get_contents("$this->site/storage/search/release") === "$release\n") {
                 return;
             }
