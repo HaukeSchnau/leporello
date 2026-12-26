@@ -18,6 +18,7 @@ final class AdoptAllTest extends TestCase
     use RedirectChanges {
         RedirectChanges::publish as private publishChanges;
     }
+    use SearchPages;
     use SecondFactorLogin;
     use Webspace {
         tearDown as private tearDownWebspace;
@@ -147,6 +148,57 @@ final class AdoptAllTest extends TestCase
         self::assertSame(['result' => 'clean'], $this->adoptAll());
     }
 
+    public function testAfterAContentFormatStepItStillRecordsWhereEachPageLies(): void
+    {
+        $this->migrateFromFormat1();
+        $pages = count($this->pages());
+
+        $answer = $this->adoptAll();
+
+        self::assertSame([2, $pages, 2], [$answer['seq'], $answer['pages'], $answer['media']], 'The step recorded each Page whole, but not its place.');
+        self::assertSame(['result' => 'clean'], $this->adoptAll());
+        self::assertSame(200, $this->get('/kontakt/')['status']);
+        rename("$this->site/content/kontakt", "$this->site/content/anfahrt");
+        self::assertSame([[self::KONTAKT, '$path']], $this->drift());
+        self::assertSame(1, $this->adoptAll()['pages']);
+
+        $old = $this->get('/kontakt/');
+        self::assertSame([301, '/anfahrt/'], [$old['status'], $old['headers']['location'] ?? null]);
+        self::assertSame(['/anfahrt/'], $this->found('Kontakt'));
+        self::assertSame([], $this->drift());
+    }
+
+    public function testAPageMovedByHandSinceAContentFormatStepIsFoundWhereItLiesNow(): void
+    {
+        $this->migrateFromFormat1();
+        self::assertSame(200, $this->get('/kontakt/')['status']);
+        self::assertSame(['/kontakt/'], $this->found('Kontakt'));
+        rename("$this->site/content/kontakt", "$this->site/content/anfahrt");
+
+        $this->adoptAll();
+
+        self::assertFileDoesNotExist("$this->site/cache/kontakt/index.html");
+        self::assertSame([404, 200], [$this->get('/kontakt/')['status'], $this->get('/anfahrt/')['status']], 'No entry knows the address before.');
+        self::assertSame(['/anfahrt/'], $this->found('Kontakt'));
+    }
+
+    public function testAnEnglishSlugChangedByHandRedirectsFromTheOneBefore(): void
+    {
+        $file = 'content/termine/page.json';
+        $page = self::decode($this->read($file));
+        foreach (['events', 'dates'] as $slug) {
+            $page['translations'] = ['en' => ['$slug' => self::translation($slug, 'termine'), 'title' => self::translation('Events', 'Termine')]];
+            file_put_contents("$this->site/$file", json_encode($page, JSON_THROW_ON_ERROR));
+            $this->adoptAll();
+            self::assertSame(200, $this->get("/en/$slug/")['status']);
+        }
+
+        $old = $this->get('/en/events/');
+        self::assertSame([301, '/en/dates/'], [$old['status'], $old['headers']['location'] ?? null]);
+        self::assertSame(0, $this->leporello(['export'])[0]);
+        self::assertStringContainsString("RewriteRule ^en/events/?$ /en/dates/ [R=301,L]\n", $this->read('public/.htaccess'));
+    }
+
     public function testRueckgaengigUndoesALaterEditButNeverTheAdoption(): void
     {
         $this->logInAsAnna();
@@ -214,6 +266,22 @@ final class AdoptAllTest extends TestCase
         self::assertStringNotContainsString('"Kontakt"', $this->read('content/.changes/log/0000/00000001.json'));
         self::assertSame([], $this->drift());
         self::assertSame(['result' => 'clean'], $this->adoptAll());
+    }
+
+    /** A Site from before format 2, whose log then holds the step to it and nothing else. */
+    private function migrateFromFormat1(): void
+    {
+        $this->toFormat1();
+        [$exitCode, $stdout] = $this->leporello(['migrate']);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertSame(2, $this->siteFormat());
+        self::assertStringStartsWith('mg_', self::stringAt($this->logEntry(1) ?? [], 'id'));
+    }
+
+    /** @return list<string> the URLs the search finds for $query */
+    private function found(string $query): array
+    {
+        return array_column($this->search($query)['hits'], 'url');
     }
 
     private function logInAsAnna(): void

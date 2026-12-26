@@ -232,12 +232,14 @@ final readonly class Export
         }
         foreach ($redirects as $from => ['status' => $status, 'location' => $location]) {
             foreach ($below[$location] ?? [] as $url => $address) {
-                $old = $address->under($from);
-                if (!isset($redirects[$old]) && !isset($pages[$old])) {
+                $old = $address->under($from, Renderer::language($from, $source, $translations));
+                if (!isset($redirects[$old])) {
                     $redirects[$old] = ['status' => $status, 'location' => $url];
                 }
             }
         }
+        // Last, so the parts below an address that a list took over still go where its old Page went, as on the webspace.
+        $redirects = array_diff_key($redirects, $pages);
         ksort($redirects, SORT_STRING);
 
         return $redirects;

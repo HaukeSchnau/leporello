@@ -24,8 +24,26 @@ final class ListPart
         return ($this->filter === null ? '' : "$this->filter/") . ($this->number === 1 ? '' : self::word($lang) . "-$this->number/");
     }
 
+    /** The part that $path, what comes after a Page's URL in $lang, names. Whether the Page's list has that filter, only the Schema says. */
+    public static function at(string $path, string $lang): self
+    {
+        $segments = explode('/', rtrim($path, '/'));
+        $number = self::number(end($segments), $lang);
+        if ($number !== null) {
+            array_pop($segments);
+        }
+
+        return new self($segments === [] ? null : implode('/', $segments), $number ?? 1);
+    }
+
+    /** Which page of a list a segment of a URL in $lang means, such as 2 for `seite-2`, or null when it means none. */
+    public static function number(string $segment, string $lang): ?int
+    {
+        return preg_match('/\A' . self::word($lang) . '-([1-9]\d{0,3})\z/', $segment, $match) === 1 ? (int) $match[1] : null;
+    }
+
     /** What a numbered page is called in a URL. */
-    public static function word(string $lang): string
+    private static function word(string $lang): string
     {
         return $lang === 'de' ? 'seite' : 'page';
     }

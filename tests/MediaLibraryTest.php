@@ -194,6 +194,23 @@ final class MediaLibraryTest extends TestCase
         self::assertSame([], $this->pendingFiles());
     }
 
+    public function testKeepingAColleaguesPhotoLetsGoOfTheOwnOneWithItsDescription(): void
+    {
+        [$mine, $theirs] = array_map(fn (int $width): mixed => self::at(self::body($this->upload("$width.jpg", self::photo($width, 400))), 'media', 'id'), [600, 700]);
+        self::assertIsString($mine);
+        $route = 'pages/' . self::KURS . '/change-set';
+        $draft = [['field' => 'bild', 'after' => $mine], ['page' => $mine, 'field' => 'alt', 'after' => 'Ein Brotkorb']];
+        self::assertSame(200, $this->api('PUT', $route, ['rev' => 0, 'changes' => $draft])['status']);
+        $this->publishAsColleague(['bild' => [$this->live('bild'), $theirs]]);
+
+        $resolved = $this->api('POST', "$route/resolve", ['rev' => 1, 'resolutions' => [['field' => 'bild', 'keep' => 'theirs', 'now' => $theirs]]]);
+
+        self::assertSame([200, null], [$resolved['status'], self::body($resolved)['changeSet']], $resolved['body']);
+        self::assertSame([], $this->pendingFiles(), 'No draft of the photo is left that nobody was told of.');
+        self::assertNull(self::body($this->api('GET', "media/$mine"))['changeSet']);
+        self::assertSame($theirs, $this->live('bild'));
+    }
+
     public function testAPhotoAndItsAltTextGoOnlineInOneChangeSetWhereAltTextIsRequired(): void
     {
         $this->requireAltOnTheKurs();

@@ -6,6 +6,7 @@ namespace Leporello\Schema;
 
 use Leporello\Design\Design;
 use Leporello\Media\Library;
+use Leporello\Render\ListPart;
 
 /**
  * The root of a Site's Schema, returned by its `site/schema.php`.
@@ -257,6 +258,12 @@ final class Site
     public function sourceLanguage(): string
     {
         return $this->languages[0] ?? throw new SchemaError('The Schema declares no languages: call languages() on the Site.');
+    }
+
+    /** Whether a segment of a URL in one of the Site's languages means a numbered page of a list, such as `seite-2`. */
+    public function numbersAPage(string $segment): bool
+    {
+        return array_filter($this->languages, static fn (string $lang): bool => ListPart::number($segment, $lang) !== null) !== [];
     }
 
     /** @return list<string> the languages that hold Translations */

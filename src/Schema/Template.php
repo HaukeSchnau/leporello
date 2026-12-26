@@ -252,6 +252,10 @@ final class Template
         if ($this->filter !== null && !$site->template($this->filter[0])?->field($this->filter[1]) instanceof Select) {
             $problems[] = ['path' => $path, 'message' => "is filtered by {$this->filter[1]} of {$this->filter[0]}, which is no select Field of a Template"];
         }
+        [$of, $by] = $this->filter ?? ['', ''];
+        foreach (array_filter($this->filters($site), $site->numbersAPage(...)) as $option) {
+            $problems[] = ['path' => $path, 'message' => "is filtered by $by of $of, whose option $option is the address of a numbered page; give the option another name"];
+        }
         if ($this->tone !== null && !$site->hasTone($this->tone)) {
             $problems[] = ['path' => $path, 'message' => "has the Tone $this->tone, which the Site does not declare"];
         }

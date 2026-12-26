@@ -42,8 +42,8 @@ final readonly class OldAddresses
             $address = self::address($from, $to);
             if (is_array($address)) {
                 foreach ($byPath[$address['path']] ?? [] as $other) {
-                    if ($other['query'] === $address['query']) {
-                        $address = 'is there twice: a slash at the end makes no difference';
+                    if (count($other['query']) === count($address['query']) && array_diff_assoc($other['query'], $address['query']) === []) {
+                        $address = 'is there twice: a slash at the end and the order of the parameters make no difference';
                         break;
                     }
                 }

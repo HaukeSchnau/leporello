@@ -17,9 +17,9 @@ final readonly class Address
         public ?string $format = null,
     ) {}
 
-    /** The URL, when the Page's own is $url. */
-    public function under(string $url): string
+    /** The URL, when the Page's own is $url, which is in the language $lang, by default this address's. */
+    public function under(string $url, ?string $lang = null): string
     {
-        return $this->format === null ? $url . $this->part->path($this->lang) : Feed::at($url, $this->format);
+        return $this->format === null ? $url . $this->part->path($lang ?? $this->lang) : Feed::at($url, $this->format);
     }
 }

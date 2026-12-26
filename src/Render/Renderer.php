@@ -69,10 +69,9 @@ final readonly class Renderer
         $schema = $this->site->schema();
         $lang = self::language($path, $schema->sourceLanguage(), $schema->translationLanguages());
         $segments = explode('/', trim($path, '/'));
-        $number = 1;
+        $number = $found === null ? ListPart::number(end($segments), $lang) : null;
         $filter = null;
-        if ($found === null && preg_match('/\A' . ListPart::word($lang) . '-([1-9]\d{0,3})\z/', end($segments), $match) === 1) {
-            $number = (int) $match[1];
+        if ($number !== null) {
             array_pop($segments);
             $found = $tree->page($base = self::path($segments));
         }
@@ -83,9 +82,9 @@ final readonly class Renderer
         if ($found === null) {
             return null;
         }
-        $address = new Address($found[0], $found[1], new ListPart($filter, $number));
+        $address = new Address($found[0], $found[1], new ListPart($filter, $number ?? 1));
         $template = $schema->template($found[0]->template);
-        $allowed = ($number === 1 || $template?->pageSize() !== null) && ($filter === null || in_array($filter, $template?->filters($schema) ?? [], true));
+        $allowed = ($address->part->number === 1 || $template?->pageSize() !== null) && ($filter === null || in_array($filter, $template?->filters($schema) ?? [], true));
 
         // Written back, so /aktuelles/seite-1/ is no second URL of /aktuelles/.
         return $allowed && $address->under($base) === $path ? $address : null;
@@ -329,13 +328,25 @@ final readonly class Renderer
         foreach ($feed !== null ? [$feed[0]] : [dirname($path) . '/', dirname($path, 2) . '/'] as $base) {
             $to = $this->leaves($tree, $base);
             if ($to !== null && $to[1] !== null) {
-                $url = $feed !== null ? Feed::at($to[1], $feed[1]) : $to[1] . substr($path, strlen($base));
+                // `page-2` in one language is `seite-2` in another, so the part is read in the one and written in the other.
+                $part = $feed !== null ? new ListPart() : ListPart::at(substr($path, strlen($base)), $this->languageOf($path));
+                $url = $feed !== null ? Feed::at($to[1], $feed[1]) : $to[1] . $part->path($this->languageOf($to[1]));
 
-                return $this->address($tree, $url) === null ? null : [$to[0], $url];
+                // Written back, so /aktuelles/seite-1/ stays the 404 it is where the list never moved.
+                $isWritten = $feed !== null || $base . $part->path($this->languageOf($path)) === $path;
+
+                return $isWritten && $this->address($tree, $url)?->part == $part ? [$to[0], $url] : null;
             }
         }
 
         return null;
+    }
+
+    private function languageOf(string $path): string
+    {
+        $schema = $this->site->schema();
+
+        return self::language($path, $schema->sourceLanguage(), $schema->translationLanguages());
     }
 
     /** @return array{301|302, string}|array{410, null}|null where a Page that was at $path is, for redirect() */
@@ -449,6 +460,17 @@ final readonly class Renderer
     public function has(string $path): bool
     {
         return $this->address($this->tree(), $path) !== null;
+    }
+
+    /** Whether a visitor finds something at the canonical $path, for `check`. A numbered page is rendered to tell; one that throws is there, and `check` names it by itself. */
+    public function serves(string $path): bool
+    {
+        $address = $this->address($this->tree(), $path);
+        try {
+            return $address !== null && ($address->part->number === 1 || $this->render($path) !== null);
+        } catch (\Throwable) {
+            return true;
+        }
     }
 
     /**

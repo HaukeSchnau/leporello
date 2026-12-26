@@ -96,6 +96,52 @@ final class SchoolNewsTest extends TestCase
         ], self::decode($this->leporello(['check'])[1])['content'], 'Not the draft, which no URL serves.');
     }
 
+    public function testCheckNamesAPageThatHidesANumberedPageOfAFilter(): void
+    {
+        $id = $this->writePage('aktuelles/oberstufe/seite-2', 'seite', 'listed', ['title' => 'Eine andere Seite']);
+        $file = 'content/aktuelles/oberstufe/seite-2/page.json';
+        self::assertSame([
+            ['file' => $file, 'page' => $id, 'field' => '$path', 'message' => 'its URL /aktuelles/oberstufe/seite-2/ hides page 2 of the list at /aktuelles/oberstufe/'],
+        ], self::decode($this->leporello(['check'])[1])['content']);
+
+        $list = $this->read('content/aktuelles/page.json');
+        file_put_contents("$this->site/content/aktuelles/page.json", str_replace('"status":"listed"', '"status":"draft"', str_replace('"status": "', '"status":"', $list)));
+        self::assertStringContainsString('"status":"draft"', $this->read('content/aktuelles/page.json'));
+        self::assertSame([], $this->messages('content'), 'A list that is a draft has no address to hide.');
+        file_put_contents("$this->site/content/aktuelles/page.json", $list);
+
+        $this->writePage('aktuelles/oberstufe', 'seite', 'listed', ['title' => 'Unsere Oberstufe']);
+        self::assertSame(['its URL /aktuelles/oberstufe/ hides the filter oberstufe of the list at /aktuelles/'], $this->messages('content'), 'What is below it is that Page\'s.');
+    }
+
+    public function testCheckNamesAFilterThatTheNumberedPagesHide(): void
+    {
+        $schema = $this->read('site/schema.php');
+        file_put_contents("$this->site/site/schema.php", str_replace("oberstufe: 'Oberstufe', unterstufe: 'Unterstufe'", "...['seite-2' => 'Zweite Seite', 'page-3' => 'Dritte', 'seite-zwei' => 'Zwei']", $schema));
+
+        $hidden = static fn (string $option): string => "is filtered by stufe of neuigkeit, whose option $option is the address of a numbered page; give the option another name";
+        self::assertSame([$hidden('seite-2'), $hidden('page-3')], $this->messages('schema'));
+    }
+
+    public function testCheckNamesAnOldAddressThatLeadsPastTheLastPageOfAList(): void
+    {
+        $this->publish(self::move($this->pageId('aktuelles'), 'aktuelles', 'neues'));
+        $this->redirectOldAddresses([
+            '/letzte' => '/neues/seite-3/',
+            '/danach' => '/neues/seite-4/',
+            '/oberstufe' => '/neues/oberstufe/seite-3/',
+            '/umgezogen' => '/aktuelles/seite-3/',
+            '/umgezogen-danach' => '/aktuelles/seite-4/',
+            '/neues/seite-9' => '/neues/',
+        ]);
+
+        self::assertSame([
+            ['path' => '/danach', 'message' => 'leads to /neues/seite-4/, where no Page is'],
+            ['path' => '/oberstufe', 'message' => 'leads to /neues/oberstufe/seite-3/, where no Page is'],
+            ['path' => '/umgezogen-danach', 'message' => 'leads to /aktuelles/seite-4/, where no Page is'],
+        ], self::decode($this->leporello(['check'])[1])['redirects']);
+    }
+
     public function testTheExportHoldsTheFeedsAndEveryPartOfTheListAndTheirRedirects(): void
     {
         $this->publish(self::move($this->pageId('aktuelles'), 'aktuelles', 'neues'));
@@ -119,5 +165,57 @@ final class SchoolNewsTest extends TestCase
         }
         self::assertStringContainsString('url=/neues/seite-2/"', $this->read('public/aktuelles/seite-2/index.html'), 'For a host without .htaccess.');
         self::assertSame([], glob("$this->site/public/aktuelles.xml*"), 'A page that sends a browser on is no feed.');
+    }
+
+    public function testAFilterThatWorksAtTheOldAddressOfAPageIsExportedInsteadOfItsRedirect(): void
+    {
+        $moved = $this->writePage('aktuelles/oberstufe', 'seite', 'listed', ['title' => 'Unsere Oberstufe']);
+        $gone = $this->writePage('aktuelles/unterstufe', 'seite', 'listed', ['title' => 'Unsere Unterstufe']);
+        $this->publish([[$gone, '$page', null, json_decode($this->read('content/aktuelles/unterstufe/page.json')), null], [$gone, '$path', null, 'aktuelles/unterstufe', null]]);
+        $this->publish(self::move($moved, 'aktuelles/oberstufe', 'oberstufe'));
+
+        self::assertSame(0, $this->leporello(['export'])[0]);
+
+        self::assertSame(['G', 'E', 'D'], self::entries($this->read('public/aktuelles/oberstufe/index.html')));
+        self::assertStringContainsString('<h1>Aktuelles: Unterstufe</h1>', $this->read('public/aktuelles/unterstufe/index.html'));
+        $this->assertNothingIsAPageAndARedirect();
+        self::assertDoesNotMatchRegularExpression('~\^aktuelles/(ober|unter)stufe/\?~', $this->read('public/.htaccess'));
+    }
+
+    public function testAFilterInEnglishIsExportedWhereAPageHasNoEnglish(): void
+    {
+        $this->publish([[$this->pageId('aktuelles'), 'title', 'en', null, self::translation('News', 'Aktuelles')]]);
+        $this->writePage('aktuelles/oberstufe', 'seite', 'listed', ['title' => 'Unsere Oberstufe']);
+
+        self::assertSame(0, $this->leporello(['export'])[0]);
+
+        self::assertStringContainsString('<h1>News: Oberstufe</h1>', $this->read('public/en/aktuelles/oberstufe/index.html'));
+        $this->assertNothingIsAPageAndARedirect();
+    }
+
+    public function testTheNumberedPagesOfAGermanListAreExportedUnderTheirEnglishAddresses(): void
+    {
+        self::assertSame(0, $this->leporello(['export'])[0]);
+
+        self::assertStringContainsString("RewriteRule ^en/aktuelles/oberstufe/page\\-2/?$ /aktuelles/oberstufe/seite-2/ [R=302,L]\n", $this->read('public/.htaccess'));
+        self::assertStringContainsString('url=/aktuelles/seite-2/"', $this->read('public/en/aktuelles/page-2/index.html'));
+        self::assertDirectoryDoesNotExist("$this->site/public/en/aktuelles/seite-2");
+    }
+
+    /** @return list<mixed> what `check` says under $key */
+    private function messages(string $key): array
+    {
+        $problems = self::decode($this->leporello(['check'])[1])[$key];
+        self::assertIsArray($problems);
+
+        return array_column($problems, 'message');
+    }
+
+    private function assertNothingIsAPageAndARedirect(): void
+    {
+        $manifest = self::decode($this->read('public/.export.json'));
+        self::assertIsArray($manifest['pages']);
+        self::assertIsArray($manifest['redirects']);
+        self::assertSame([], array_values(array_filter(array_keys($manifest['redirects']), static fn (int|string $url): bool => in_array($url, $manifest['pages'], true))));
     }
 }
