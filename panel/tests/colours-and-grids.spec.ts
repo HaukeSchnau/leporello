@@ -224,6 +224,40 @@ for (const width of [1440, 390]) {
       expect(await site.check()).toEqual([])
     })
 
+    test("a Section that takes the Page's Tone leaves the Page's own background in view, and one inside another Tone paints", async ({ page, site }) => {
+      await release(site, [
+        ["->variants(geteilt: 'Bild daneben', schlicht: 'Nur Text')\n            ->tones('hell', 'dunkel')", "->variants(geteilt: 'Bild daneben', schlicht: 'Nur Text')"],
+        ["Items::make('zeiten', 'Zeiten')->fields(", "Sections::make('innen', 'Innen')->allow('hero'),\n                Items::make('zeiten', 'Zeiten')->fields("],
+      ])
+      await site.write("releases/test/site/layout.php", (await site.read("releases/test/site/layout.php")).replace("<nav>", '<body data-tone="<?= $page->tone() ?>">\n<nav>'))
+      await site.write("releases/test/site/theme.css", `${await site.read("releases/test/site/theme.css")}\nbody[data-tone="hell"] {\n\tbackground: linear-gradient(var(--line), var(--bg));\n}\n`)
+      const template = "releases/test/site/templates/abschnitte.php"
+      await site.write(template, `${await site.read(template)}<div id="kasten" data-tone="dunkel"><?= $page->inhalt[0] ?? '' ?></div>\n`)
+      const times = "releases/test/site/sections/oeffnungszeiten.php"
+      await site.write(times, `${await site.read(times)}<?php foreach ($section->innen as $innen): ?><?= $innen ?><?php endforeach ?>\n`)
+      await run(process.env.PHP ?? "php", [leporello, "build"], { cwd: site.root })
+      const inner = { type: "hero", variant: "schlicht", tone: null, fields: { titel: "Innen", bild: null } }
+      await content(site, "backstube", (fields) => {
+        const [hero, hours] = fields.inhalt as Array<{ id: string; tone: string; fields: Record<string, unknown> }>
+        if (hero === undefined || hours === undefined) throw new Error("The fixture's Sections changed")
+        Object.assign(hours, { tone: "dunkel" })
+        Object.assign(hours.fields, { innen: [{ id: "se_01JFQA0HER0000000000000009", ...inner }] })
+      })
+      expect(await site.check()).toEqual([])
+      await page.goto(`${site.url}/backstube/`)
+
+      const paints = (of: Locator) => of.evaluate((element) => getComputedStyle(element).backgroundColor)
+      const [none, dark, light] = ["rgba(0, 0, 0, 0)", "rgb(30, 58, 76)", "rgb(255, 250, 241)"]
+      const heroes = page.locator("section.hero")
+      expect(await page.locator("body").evaluate((element) => getComputedStyle(element).backgroundImage)).toContain("linear-gradient")
+      expect(await paints(heroes.nth(0)), "The Page painted its Tone already.").toBe(none)
+      await expect(heroes.nth(0)).toHaveCSS("color", "rgb(30, 58, 76)")
+      expect(await paints(page.locator("section.oeffnungszeiten")), "Its own Tone.").toBe(dark)
+      expect(await paints(page.locator("section.oeffnungszeiten section.hero")), "The Page's Tone inside a Section with another one.").toBe(light)
+      expect(await paints(page.locator("#kasten section.hero")), "And inside an element of the Template with another one.").toBe(light)
+      await shot(page, "grund-der-seite", width)
+    })
+
     test("a date takes a time only when the person wants one", async ({ page, site }) => {
       await release(site, [["Date::make('start', 'Beginn')->required()->withTime()", "Date::make('start', 'Beginn')->required()->withTime(optional: true)"]])
       await logIn(page, site)
