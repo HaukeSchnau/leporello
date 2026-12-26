@@ -155,7 +155,7 @@ Templates, the layout and parts name all three, and `check` finds a wrong name o
 
 ## The menu
 
-`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Im Menü" in the panel also decides whether lists, cards and the search show a Page, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, and leave out both in the layout:
+`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Öffentlich" in the panel also decides whether lists, cards and the search show a Page, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, and leave out both in the layout:
 
 ```php
 Toggle::make('ohneMenue', 'Nicht im Menü zeigen')->help('Die Seite steht weiter auf Karten, in Listen und in der Suche.')

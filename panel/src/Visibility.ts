@@ -11,7 +11,7 @@ interface Choice {
 }
 
 export const CHOICES: ReadonlyArray<Choice> = [
-  { name: "listed", label: "Im Menü", says: "Die Seite steht im Menü und in Listen, und die Suche findet sie." },
+  { name: "listed", label: "Öffentlich", says: "Die Website kann die Seite im Menü, in Listen und in der Suche zeigen." },
   { name: "unlisted", label: "Nur über Links", says: "Die Seite ist online, fehlt aber im Menü, in Listen und in der Suche: Besucher brauchen einen Link oder die Adresse." },
   { name: "draft", label: "Nicht öffentlich", says: "Besucher sehen die Seite nicht, und ihre Adresse antwortet mit „Seite nicht gefunden“." },
 ]
