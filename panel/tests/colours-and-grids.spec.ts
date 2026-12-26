@@ -256,6 +256,14 @@ for (const width of [1440, 390]) {
       expect(await paints(page.locator("section.oeffnungszeiten section.hero")), "The Page's Tone inside a Section with another one.").toBe(light)
       expect(await paints(page.locator("#kasten section.hero")), "And inside an element of the Template with another one.").toBe(light)
       await shot(page, "grund-der-seite", width)
+
+      // Header and footer in one Tone, and the Page's own on an element between them.
+      await page.evaluate(() => {
+        document.body.dataset.tone = "dunkel"
+        document.querySelector<HTMLElement>("#kasten")!.dataset.tone = "hell"
+      })
+      expect(await paints(page.locator("#kasten section.hero")), "That element painted it already.").toBe(none)
+      expect(await paints(heroes.nth(0)), "Nothing around it did.").toBe(light)
     })
 
     test("a date takes a time only when the person wants one", async ({ page, site }) => {

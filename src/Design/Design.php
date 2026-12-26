@@ -146,8 +146,8 @@ final readonly class Design
      * The Site's named colours, the custom properties each Tone sets, and the background and text colour every Section in a
      * Tone gets from them.
      *
-     * A Section that takes the Page's Tone paints no background where only that Tone is around it, since whatever has the
-     * Tone out there painted it already, perhaps with a gradient of its own. Inside another Tone it still paints.
+     * A Section that takes the Page's Tone paints no background inside an element with that Tone, which painted it already,
+     * perhaps with a gradient of its own. It still paints where another Tone lies between the two, or none is the same.
      *
      * @param array<string, array<string, string>> $tones
      * @param array<string> $colours by name
@@ -172,7 +172,7 @@ final readonly class Design
         }
         if ($takesPages !== []) {
             $sections = 'section:is(.' . implode(', .', $takesPages) . ')';
-            $painted = array_map(static fn (int|string $tone): string => "\t[data-tone=\"$tone\"] {$sections}[data-tone=\"$tone\"]:not([data-tone]:not([data-tone=\"$tone\"]) *)", array_keys($tones));
+            $painted = array_map(static fn (int|string $tone): string => "\t[data-tone=\"$tone\"] {$sections}[data-tone=\"$tone\"]:not([data-tone=\"$tone\"] [data-tone]:not([data-tone=\"$tone\"]) *)", array_keys($tones));
             // :where() keeps the weight of `[data-tone]`, so a background in the Section's own stylesheet still wins.
             $css .= "\n[data-tone]:where(\n" . implode(",\n", $painted) . "\n) {\n\tbackground: none;\n}\n";
         }
