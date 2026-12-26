@@ -65,6 +65,14 @@ abstract class Field
         return $this;
     }
 
+    /** Shows the Field only while $field, a link, an image or a file above it, is filled: the format of a video once there is one. */
+    public function whenFilled(string $field): static
+    {
+        $this->when = new When($field, null);
+
+        return $this;
+    }
+
     public function condition(): ?When
     {
         return $this->when;

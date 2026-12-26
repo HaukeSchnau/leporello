@@ -89,6 +89,42 @@ final class ConditionalFieldsTest extends TestCase
         self::assertSame('live', $this->publishAnswer([[self::KURS, 'ort', 'anderer', 'backstube'], [self::KURS, 'ortsname', 'Rathaus', null]])['result']);
     }
 
+    /** @return iterable<string, array{string, string}> a Field and a value of it */
+    public static function filled(): iterable
+    {
+        yield 'a link' => ["Link::make('video', 'Video')", 'https://video.example/fest'];
+        yield 'an image' => ["Image::make('video', 'Standbild')", 'md_01JFQB00000000000000000000'];
+        yield 'a file' => ["\\Leporello\\Schema\\File::make('video', 'Video')", 'md_01JFQB00000000000000000000'];
+    }
+
+    #[DataProvider('filled')]
+    public function testAFieldShowsOnceAnotherIsFilled(string $video, string $value): void
+    {
+        $release = $this->release();
+        self::replaceIn("$release/site/schema.php", "Template::make('termin', 'Termin')->fields(\n            \$titel(),", "Template::make('termin', 'Termin')->fields(\n            \$titel(), $video, Select::make('format', 'Format des Videos')->options(breit: 'Quer', hoch: 'Hochkant')->required()->whenFilled('video'), Text::make('hinweis', 'Hinweis')->when('format', 'hoch'),");
+        file_put_contents("$release/site/templates/termin.php", '<?php /** @var \Site\TerminPage $page */ ?><p>Format: <?= $page->format?->label() ?>/<?= $page->hinweis ?>.</p>');
+        $this->rebuild();
+        $this->kurs(['video' => null, 'format' => 'hoch', 'hinweis' => 'Am Handy']);
+        self::assertSame([[], []], $this->check());
+        self::assertStringContainsString('<p>Format: /.</p>', $this->get('/termine/brotbackkurs/')['body'], 'What follows a hidden Field is hidden too.');
+
+        $this->publish([[self::KURS, 'video', null, $value]]);
+        self::assertStringContainsString('<p>Format: Hochkant/Am Handy.</p>', $this->get('/termine/brotbackkurs/')['body']);
+
+        $this->publish([[self::KURS, 'video', $value, null], [self::KURS, 'format', 'hoch', null]]);
+        self::assertSame(
+            [['page' => self::KURS, 'field' => 'format', 'message' => 'is required', 'code' => 'invalidValue']],
+            $this->publishAnswer([[self::KURS, 'video', null, $value]])['problems'] ?? null,
+        );
+        $this->connectAssistant('anna@backstube-moewe.test', 'Sauerteig seit 1987');
+        self::assertSame('one of breit (Quer), hoch (Hochkant), required, shown and settable only while video is filled', self::at(array_column(self::array($this->tool('get_page', ['page' => self::KURS])['fields']), 'rules', 'path'), 'format'));
+        self::assertStringContainsString('is hidden', $this->refusal([['op' => 'set', 'page' => self::KURS, 'field' => 'format', 'value' => 'breit']]));
+        $this->tool('propose_change', ['note' => 'Video', 'changes' => [
+            ['op' => 'set', 'page' => self::KURS, 'field' => 'video', 'value' => $value],
+            ['op' => 'set', 'page' => self::KURS, 'field' => 'format', 'value' => 'breit'],
+        ]]);
+    }
+
     public function testAnAssistantIsToldWhenAFieldShowsAndCannotFillAHiddenOne(): void
     {
         $this->kurs(['ort' => 'backstube', 'ortsname' => null]);
@@ -175,6 +211,9 @@ final class ConditionalFieldsTest extends TestCase
         yield 'a text' => ["Text::make('neu', 'Neu')->when('title', 'anderer')", 'shows by title, which is no select and no toggle above it among the same Fields'];
         yield 'a value it never has' => ["Toggle::make('an', 'An'), Text::make('neu', 'Neu')->when('an', 'ja')", 'shows when an is "ja", which it never is'];
         yield 'no value' => ["Toggle::make('an', 'An'), Text::make('neu', 'Neu')->when('an')", "names no value of an to show at, as in when('an', true)"];
+        yield 'a filled Field below it' => ["Text::make('neu', 'Neu')->whenFilled('anmeldung')", 'shows once anmeldung is filled, which is no link, image or file above it among the same Fields'];
+        yield 'a filled text' => ["Text::make('neu', 'Neu')->whenFilled('title')", 'shows once title is filled, which is no link, image or file above it among the same Fields'];
+        yield 'one value of a link' => ["Link::make('video', 'Video'), Text::make('neu', 'Neu')->when('video', 'https://example.org')", 'shows by video, which is no select and no toggle above it among the same Fields'];
         yield 'a stack of Sections' => ["Toggle::make('an', 'An'), Sections::make('neu', 'Neu')->allow('text')->when('an', true)", 'is a sections Field, which always shows: call when() on the Fields of its Section types'];
     }
 

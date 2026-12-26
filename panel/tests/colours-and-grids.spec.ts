@@ -267,6 +267,27 @@ for (const width of [1440, 390]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     })
 
+    test("a Field for the link above it shows once there is one", async ({ page, site }) => {
+      await release(site, [onKurs("Link::make('video', 'Video'), Select::make('format', 'Format des Videos')->options(breit: 'Quer', hoch: 'Hochkant')->required()->whenFilled('video')")])
+      await logIn(page, site)
+      await open(page, "Brotbackkurs")
+      const format = formular(page).getByLabel("Format des Videos (Pflichtfeld)")
+      const video = formular(page).getByRole("group", { name: "Video", exact: true })
+      await expect(video).toBeVisible()
+      await expect(format).toHaveCount(0)
+      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+
+      await video.scrollIntoViewIfNeeded()
+      await shot(page, "video-leer", width)
+      await video.getByLabel("Der Link führt zu").selectOption("Andere Website")
+      await video.getByRole("textbox").fill("https://video.example/fest")
+      await expect(format).toBeVisible()
+      await shot(page, "video-verlinkt", width)
+      await format.selectOption("Hochkant")
+      await publish(page)
+      expect(await fieldsOf(site, "termine/brotbackkurs")).toMatchObject({ video: "https://video.example/fest", format: "hoch" })
+    })
+
     test("fifty pictures are a grid with its buttons above, sorted by mouse and keyboard, and one opens on a click", async ({ page, site }) => {
       await release(site, [onKurs(GALLERY)])
       await content(site, "termine/brotbackkurs", (fields) => Object.assign(fields, { galerie: fifty }))

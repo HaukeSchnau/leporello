@@ -13,9 +13,12 @@ import { ValueShape } from "./ValueShape.ts"
 // The Schema dump from `GET /panel/api/schema`, as far as the panel reads it. Field types the panel
 // cannot edit yet decode as an OtherField, so a new type on the server never breaks the panel.
 
-const When = Schema.Struct({ field: Schema.String, is: Schema.Array(Schema.Union([Schema.String, Schema.Boolean])) })
-/** When a Field shows: while the select or toggle `field` beside it holds one of `is`. */
-export interface When extends Schema.Schema.Type<typeof When> {}
+const When = Schema.Union([
+  Schema.Struct({ field: Schema.String, is: Schema.Array(Schema.Union([Schema.String, Schema.Boolean])) }),
+  Schema.Struct({ field: Schema.String, filled: Schema.Literal(true) }),
+])
+/** When a Field shows: while the select or toggle `field` beside it holds one of `is`, or while the link, image or file `field` is filled. */
+export type When = typeof When.Type
 
 const common = {
   name: Schema.String,
@@ -280,9 +283,10 @@ export const hidden = (fields: ReadonlyArray<Field>, values: Values): ReadonlySe
   const names = new Set<string>()
   for (const { name, when } of fields) {
     if (when === undefined) continue
+    const value = values[when.field] ?? null
     // A toggle nobody touched is off, and a select with several options holds a list.
-    const value = values[when.field] ?? false
-    if (names.has(when.field) || !(Array.isArray(value) ? value : [value]).some((one) => when.is.includes(one))) names.add(name)
+    const holds = "is" in when ? (Array.isArray(value) ? value : [value ?? false]).some((one) => when.is.includes(one)) : value !== null
+    if (names.has(when.field) || !holds) names.add(name)
   }
   return names
 }
