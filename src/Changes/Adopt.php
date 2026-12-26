@@ -17,9 +17,9 @@ use Leporello\TestHooks;
  * Publish: there is nothing to apply and no pending file to delete. It holds the lock through
  * Publish, so a half-applied head is finished first and never mistaken for drift.
  *
- * With `--all` it also records, in the same set, every Page and media file the log does not hold whole, as
- * an importer leaves them: from then on every hand edit and every later import shows as drift. Such a set is
- * an adoption, with an `ad_` ID (ChangeSet::isAdoption()).
+ * With `--all` it also records, in the same set, every Page and media file the log does not hold whole and
+ * every Page's place it does not know, as an importer leaves them: from then on every hand edit and every
+ * later import shows as drift. Such a set is an adoption, with an `ad_` ID (ChangeSet::isAdoption()).
  *
  * @phpstan-type Answer array{result: 'clean'}|array{result: 'live', id: string, seq: int, pages?: int, media?: int}
  */
@@ -61,8 +61,9 @@ final readonly class Adopt
     }
 
     /**
-     * Every Page and media file no entry holds whole, as it is now. A log may know some Fields of a Page
-     * that was there before it: those entries stay, and from here on it knows the rest.
+     * Every Page and media file no entry holds whole, and every Page's place no entry names, as they are now.
+     * A log may know some Fields of a Page that was there before it: those entries stay, and from here on it
+     * knows the rest.
      *
      * @return list<FieldChange>
      */
@@ -82,14 +83,14 @@ final readonly class Adopt
         $pages = new Pages($this->content, $files);
         $unknown = [];
         foreach ($pages->paths() as $id => $path) {
-            if (isset($known[$id]['$page'])) {
-                continue;
-            }
-            // The Site Fields have no address, and a Page that moved has its place in the log.
+            // Each on its own: a content format step records a Page whole and says nothing of its place, a move the
+            // reverse. The Site Fields have no address.
             if ($id !== Page::SITE && !isset($known[$id]['$path'])) {
                 $unknown[] = new FieldChange($id, '$path', null, null, $path);
             }
-            $unknown[] = new FieldChange($id, '$page', null, null, $pages->decoded($id));
+            if (!isset($known[$id]['$page'])) {
+                $unknown[] = new FieldChange($id, '$page', null, null, $pages->decoded($id));
+            }
         }
         $library = new Library(dirname($this->content) . '/media', $files);
         foreach ($library->ids() as $id) {
