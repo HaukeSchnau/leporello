@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # scripts/release-tag.sh: tags the checked-out commit as release v<Cli::VERSION> with the prebuilt panel.
 # main's release step runs it (.calder/ci.ts) once every check passed, with LEPORELLO_PANEL, the
-# bundle Nix built, and LEPORELLO_RELEASE_KEY, the path of a deploy key that may push to the forge.
+# bundle Nix built, and LEPORELLO_RELEASE_KEY, the path of the SSH key of an account that may push to the forge.
 #
 # The tag's commit is the source commit's tree plus panel/dist/ and release.json, the manifest, with the
 # source commit as its parent. Only the tag holds it, so main never holds the bundle. Its dates are the
@@ -14,7 +14,7 @@
 # to try the script against local repositories.
 set -euo pipefail
 
-remote=${LEPORELLO_RELEASE_REMOTE:-ssh://git@git.schnau.dev/schnau/leporello.git}
+remote=${LEPORELLO_RELEASE_REMOTE:-ssh://git@knot.srv1.schnau.dev:2223/schnau.dev/leporello}
 mirror=${LEPORELLO_RELEASE_MIRROR:-https://github.com/HaukeSchnau/leporello.git}
 # The forge pushes to the mirror every 15 minutes.
 wait=${LEPORELLO_RELEASE_MIRROR_WAIT:-1800}
@@ -42,7 +42,7 @@ trap 'rm -rf "$work"' EXIT
 
 if [ -n "${LEPORELLO_RELEASE_KEY:-}" ]; then
   # The host key of the forge's built-in SSH server.
-  echo "git.schnau.dev ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDZi6YZ4S144TkpvfWzWLAvw4kW6turVes7OSUX9hMJnd8u9nCrwsmX6OsZourc0v0jXuH2Ir3fVGg48VlOvxR+rh+uK8zvKRdplfFiLisa6J2FOtxsriO7vjFr0//7N75aK7hq3B0inn97MOIRPhuwg+5014qscob6dl/EMxTsSVLjl30Im8LJgtxBheYQx0ast7BZ9HDrWZ/ZEO6AbKY3WQpe6S8K80LrF6n9mgvigGKprj79xyiWDk/k+BcmtHjWW90D0tu2+UZmjXx3CilvjDMyXis9jT8/0ydWeoWp+8PpnnbYzv3QVMlh2oeQbKvIgW44zwWskWc4BgMr1Pu7f/CF/9XtisAReUCHIXCcGmjO3NtRCj9mRTELdSIaLMRiPFx0+ClePEt55WvvAdpTuz8l1CNk63MrqigVeU6I76OeeykjfIZtBK1C1SHpEaueh1YlURh2Zofbyd31rY62n3X6L5xnxqr45kWDcasFCdcNsRXoHi8igUo39LSG3qYWhOQiDpYHXU+0TeOUzX7hIkhJkjlVaFQvLgyPOOt2kd0c2nIjvcxqpBk6P/SKblIozMHUT7uFs3HBtwqH2GAGCU7vD7YxrVEVq/D5HZKTi0xWx7pvAebVENqhpUK13sbDrvLKyrdYk0XGqiRAFdenO/nff4tt2mNxvQJm6ldjyw==" >"$work/known_hosts"
+  echo "[knot.srv1.schnau.dev]:2223 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBm3j+JvQ7JDc26NSDleM9qoC+MMjVYEbGBFgVamNg68" >"$work/known_hosts"
   export GIT_SSH_COMMAND="ssh -i $LEPORELLO_RELEASE_KEY -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$work/known_hosts"
 fi
 
