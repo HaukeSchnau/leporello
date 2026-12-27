@@ -11,7 +11,7 @@ const panel = Nix.build(flake.packages.panel, { name: "panel" });
 /**
  * Tags v<Cli::VERSION> with the prebuilt panel once every check passed on main, and waits until the
  * GitHub mirror has it (scripts/release-tag.sh). A push that doesn't raise the version is skipped. The
- * deploy key may push to the forge, so only main's runs get it.
+ * key may push to the forge, so only main's runs get it.
  */
 const releaseTag = Task.make("release", {
   shell: flake.devShells.release,
