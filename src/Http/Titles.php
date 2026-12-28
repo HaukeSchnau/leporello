@@ -8,9 +8,11 @@ use Leporello\Changes\History;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
+use Leporello\ContentError;
 use Leporello\Media\Library;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
+use Leporello\SiteFiles;
 
 /** What the Pages and files that a change mentions are called, those that are deleted too. */
 final class Titles
@@ -28,6 +30,21 @@ final class Titles
             UrlTree::MISSING => 'Hinweis bei falscher Adresse',
             default => null,
         };
+    }
+
+    /** What the Site is called: the title of its home Page, without what follows the name there. Brand.tsx reads it the same way. */
+    public static function ofSite(SiteFiles $site): ?string
+    {
+        // Its one file, since a lookup by path reads every Page there is.
+        $json = @file_get_contents("$site->content/home/page.json");
+        try {
+            $title = $json === false ? null : Page::fromJson($json, 'home/page.json')->field('title');
+        } catch (ContentError) {
+            // The panel opens all the same.
+            return null;
+        }
+
+        return is_string($title) ? (preg_split('/\s+[–—|·-]\s+/u', $title) ?: [$title])[0] : null;
     }
 
     public function of(string $record): ?string

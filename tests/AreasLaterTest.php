@@ -59,13 +59,13 @@ final class AreasLaterTest extends TestCase
         $this->publishes('editor', self::KURS, ['bild' => $photo]);
 
         [$entry] = $this->scheduled('editor');
-        self::assertSame(['approved', 'rita'], [$entry['status'], $entry['held'] ?? null], 'It says so before the time comes.');
+        self::assertSame(['approved', 'rita@backstube-moewe.test'], [$entry['status'], $entry['held'] ?? null], 'It says so before the time comes.');
         self::assertSame([], $this->scheduled('areas'));
         if ($late) {
             self::assertStringContainsString('heldBack', $this->comes(self::STARTED));
             self::assertNull($this->says($photo, 'alt'));
             [$entry] = $this->scheduled('editor');
-            self::assertSame(['missed', 'rita'], [$entry['status'], $entry['held'] ?? null]);
+            self::assertSame(['missed', 'rita@backstube-moewe.test'], [$entry['status'], $entry['held'] ?? null]);
         }
 
         $start = $late ? self::END : self::START;
@@ -88,7 +88,7 @@ final class AreasLaterTest extends TestCase
 
         [$mail] = $this->mails(1);
         self::assertSame([self::RITA], $mail['to']);
-        self::assertStringContainsString('frag ben oder anna', $mail['body']);
+        self::assertStringContainsString('frag ben@backstube-moewe.test oder anna@backstube-moewe.test', $mail['body']);
     }
 
     public function testHerPlansStopWhereSomebodyElsesPageBeginsAlsoOnceHerAccountEnded(): void
@@ -121,7 +121,7 @@ final class AreasLaterTest extends TestCase
 
         self::assertSame(['Ofen, wie geplant', 'Entwurf, wie geplant', 'Brotbackkurs'], [$this->titleAt('ofen'), $this->titleAt('entwurf'), $this->live('title')], 'The end of a plan is asked for as well.');
         $held = $this->scheduled('admin');
-        self::assertSame([['change', 'ben'], ['revert', 'ben']], array_map(static fn (array $entry): array => [$entry['kind'], $entry['held'] ?? null], $held));
+        self::assertSame([['change', 'ben@backstube-moewe.test'], ['revert', 'ben@backstube-moewe.test']], array_map(static fn (array $entry): array => [$entry['kind'], $entry['held'] ?? null], $held));
         self::assertSame(200, $this->being('admin', fn (): int => $this->api('PUT', 'scheduled/' . self::text($held[1], 'id'), ['before' => ['start' => null, 'end' => self::END], 'start' => null, 'end' => null])['status']), 'It may stay as it is.');
     }
 
@@ -136,7 +136,7 @@ final class AreasLaterTest extends TestCase
 
         $this->comes(self::STARTED);
 
-        self::assertSame(['Brotbackkurs', 'ben'], [$this->live('title'), $this->scheduled('admin')[0]['held'] ?? null]);
+        self::assertSame(['Brotbackkurs', 'ben@backstube-moewe.test'], [$this->live('title'), $this->scheduled('admin')[0]['held'] ?? null]);
     }
 
     public function testNobodyTakesAwayAPhotoThatAPlannedEndPutsBack(): void
@@ -154,7 +154,7 @@ final class AreasLaterTest extends TestCase
         });
         $this->being('editor', function () use ($photo): void {
             $plan = self::rows([self::body($this->api('POST', 'media/deletion', ['files' => [$photo]]))['plan']])[0];
-            self::assertSame([[], 'planned', 'ben'], [$plan['files'], self::rows($plan['kept'])[0]['why'], self::text(self::rows($plan['kept'])[0], 'who', 'name')]);
+            self::assertSame([[], 'planned', 'ben@backstube-moewe.test'], [$plan['files'], self::rows($plan['kept'])[0]['why'], self::text(self::rows($plan['kept'])[0], 'who', 'name')]);
             // With the last Page that shows it.
             $whole = self::body($this->api('GET', 'pages/' . self::OFEN))['page'];
             $gone = $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 0, 'changes' => [['field' => '$page', 'before' => $whole, 'after' => null], ['field' => '$path', 'before' => 'ofen', 'after' => null], ['page' => $photo, 'field' => '$media', 'before' => self::decode($this->read("media/$photo/media.json")), 'after' => null]]]);

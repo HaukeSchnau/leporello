@@ -97,7 +97,7 @@ for (const width of [1440, 390]) {
     await canvas.locator("footer address").click()
     const note = rita.getByRole("group", { name: "Woher dieser Text kommt" })
     await expect(note).toContainText("Steht in Name und Kontakt, für alle Seiten")
-    await expect(note).toContainText("Ändern kann das anna.")
+    await expect(note).toContainText("Ändern kann das anna@backstube-moewe.test.")
     await expect(note.getByRole("button")).toHaveCount(0)
     await shot(rita, "gehoert-anderen")
 
@@ -112,7 +112,7 @@ for (const width of [1440, 390]) {
     await rita.keyboard.press("Escape")
     const home = await idOf(site, "home")
     await rita.goto(`${site.url}/panel/#/seiten/${home}`)
-    await expect(rita.getByRole("alert")).toHaveText(/Das kannst du nicht ändern\. Frag anna\./)
+    await expect(rita.getByRole("alert")).toHaveText(/Das kannst du nicht ändern\. Frag anna@backstube-moewe\.test\./)
     await shot(rita, "startseite")
     for (const hash of ["seiten", "seiten/neu", "anfragen", "konten", "server"]) {
       await rita.goto(`${site.url}/panel/#/${hash}`)
@@ -219,7 +219,7 @@ for (const width of [1440, 390]) {
     await page.reload()
     const list = page.getByRole("region", { name: "Geplante Änderungen" })
     await expect(list.getByText("Zurückgehalten", { exact: true })).toBeVisible()
-    await expect(list).toContainText(`Soll am 20.12.${year}, 08:00 Uhr online gehen, wird aber zurückgehalten: rita hat das geplant und darf inzwischen nicht mehr alles davon ändern.`)
+    await expect(list).toContainText(`Soll am 20.12.${year}, 08:00 Uhr online gehen, wird aber zurückgehalten: rita@backstube-moewe.test hat das geplant und darf inzwischen nicht mehr alles davon ändern.`)
     await shot(page, "zurueckgehalten")
 
     if (width === 390) {

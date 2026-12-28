@@ -69,8 +69,6 @@ export function Status({ controller, title, page, editing }: { readonly controll
   const saving = useAtomValue(Editor.statusAtom)
   const canUndo = useAtomValue(Editor.canUndoAtom)
   const doing = useAtomValue(Editor.doingAtom)
-  const undescribed = useAtomValue(Editor.undescribedCountAtom)
-  const undescribedAt = useAtomValue(Editor.undescribedPathAtom)
   const obstacle = useAtomValue(Editor.obstacleAtom)
   const wants = useAtomValue(Editor.valueAtom("$status"))
   const deletes = useAtomValue(Editor.pageChangeAtom) === "delete"
@@ -97,20 +95,12 @@ export function Status({ controller, title, page, editing }: { readonly controll
         <div className="bar-status" data-state={mark} role="status">
           <i className="dot" aria-hidden="true" />
           <span>{says}</span>
-          {(count > 0 || coming !== null || undescribed > 0) && (
+          {(count > 0 || coming !== null) && (
             <small>
-              {(count > 0 || coming !== null) && saved}
+              {saved}
               {/* A phone has no room for more than that it is saved. The line about the colleague stands right below. */}
               {counts && <span className="bar-more">{`: ${counted(waiting)}${others.length === 0 ? "" : `, ohne die von ${others.join(" und ")}`}`}</span>}
               {days !== null && days > 0 && count > 0 && ` · ${draftAge(days)}`}
-              {undescribed > 0 && undescribedAt !== null && (
-                <span className="bar-photos">
-                  {(count > 0 || coming !== null) && <span aria-hidden="true">{" · "}</span>}
-                  <button className="chipbtn" type="button" onClick={() => controller.describe(undescribedAt)}>
-                    {undescribed === 1 ? "1 Foto ohne Beschreibung" : `${undescribed} Fotos ohne Beschreibung`}
-                  </button>
-                </span>
-              )}
             </small>
           )}
           {hasDraft && obstacle !== null && (

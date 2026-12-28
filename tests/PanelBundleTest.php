@@ -23,6 +23,21 @@ final class PanelBundleTest extends TestCase
         self::assertSame('/panel/', $response['headers']['location']);
     }
 
+    public function testTheTabSaysWhatTheSiteIsCalledBeforeAnyoneLogsIn(): void
+    {
+        if (!is_file(dirname(__DIR__) . '/panel/dist/index.html')) {
+            self::markTestSkipped('The panel is not built here. The panel-browser check covers it.');
+        }
+        self::assertStringContainsString('<title>Backstube Möwe</title>', $this->get('/panel/')['body']);
+
+        $home = "$this->site/content/home/page.json";
+        file_put_contents($home, str_replace('Backstube Möwe – Brot & Kuchen', 'Möwe <& Co>', (string) file_get_contents($home)));
+        self::assertStringContainsString('<title>Möwe &lt;&amp; Co&gt;</title>', $this->get('/panel/')['body']);
+
+        file_put_contents($home, 'broken');
+        self::assertStringContainsString('<title>backstube-moewe.test</title>', $this->get('/panel/')['body'], 'The panel opens all the same.');
+    }
+
     /** @return iterable<string, array{string}> */
     public static function pathsOutsideTheBundle(): iterable
     {

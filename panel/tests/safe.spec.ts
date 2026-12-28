@@ -14,7 +14,7 @@ const ALBUM = "pg_01JFQ9A1BVM000000000000000"
 const PARTNER = "pg_01JFQ9PARTNER0000000000000"
 
 const status = (page: Page) => page.locator(".bar-status")
-const missing = (page: Page, count: number) => status(page).getByRole("button", { name: count === 1 ? "1 Foto ohne Beschreibung" : `${count} Fotos ohne Beschreibung` })
+const missing = (page: Page, count: number) => page.getByRole("region", { name: "Formular" }).getByRole("button", { name: count === 1 ? "1 Foto beschreiben" : `${count} Fotos beschreiben` })
 const publish = async (page: Page) => {
   await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht.")
@@ -85,8 +85,9 @@ for (const width of [1440, 390]) {
       await expect(list.getByRole("group", { name: /^Eintrag/ })).toHaveCount(2, { timeout: 40_000 })
       await publish(page)
       const first = box(list.getByRole("group", { name: "Eintrag 1" }))
-      const says = (count: number) => (width === 1440 ? expect(missing(page, count)).toBeVisible() : expect(list.getByText("Beschreibung fehlt", { exact: true })).toHaveCount(count))
+      const says = (count: number) => expect(missing(page, count)).toBeVisible()
       await says(2)
+      await expect(status(page), "It is no part of what is saved or online.").not.toContainText("Foto")
 
       // The next change, a Publish of that and opening the Page again leave them without one, and so the count.
       await page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Album vom Fest")
@@ -98,10 +99,8 @@ for (const width of [1440, 390]) {
       await shot(page, "fotos-ohne-beschreibung", width)
 
       // Whoever goes on typing right after the press writes the description.
-      if (width === 1440) {
-        await missing(page, 2).focus()
-        await page.keyboard.press("Enter")
-      } else await first.focus()
+      await missing(page, 2).focus()
+      await page.keyboard.press("Enter")
       await page.keyboard.type("Kinder beim Lauf", { delay: 15 })
       await expect(first).toBeFocused()
       await expect(first).toHaveValue("Kinder beim Lauf")
@@ -122,7 +121,7 @@ for (const width of [1440, 390]) {
       await expect(entry.getByRole("textbox", { name: /^Beschreibung/ })).toHaveCount(0)
       await publish(page)
 
-      await expect(status(page)).not.toContainText("ohne Beschreibung")
+      await expect(page.getByText("Wenn du Zeit hast")).toHaveCount(0)
       expect(await (await page.request.get(`${site.url}/partner/`)).text()).toContain('alt="Mühle am Deich"')
       await shot(page, "partner", width)
       await toLibrary(page, "Fotos")

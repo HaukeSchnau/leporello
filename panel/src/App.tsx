@@ -10,7 +10,7 @@ import { Areas } from "./Areas.ts"
 import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
 import { Bereich, Sides } from "./Bereich.tsx"
-import { Brand, useSiteName } from "./Brand.tsx"
+import { Brand, SERVED, useSiteName } from "./Brand.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
 import { Drafts } from "./Drafts.ts"
@@ -19,6 +19,7 @@ import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
+import { FixedParts } from "./FixedParts.tsx"
 import { Formular } from "./Formular.tsx"
 import { GoneFields } from "./GoneFields.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage } from "./Geplant.tsx"
@@ -69,6 +70,11 @@ import { Zugang } from "./Zugang.tsx"
 export function App() {
   const route = Route.useRoute()
   const auth = useAtomValue(Panel.authAtom)
+  // Whoever logged out leaves no title of a Page behind.
+  const isIn = auth.kind === "in"
+  useEffect(() => {
+    if (!isIn) document.title = SERVED
+  }, [isIn])
   // A password link works whoever is logged in on this device.
   if (route.kind === "welcome" || route.kind === "reset") return <Welcome token={route.token} kind={route.kind} />
   if (route.kind === "forgot") return <Forgot />
@@ -391,11 +397,8 @@ function Workspace(props: {
         docked={!narrow}
         anchored={anchored ? card : undefined}
         onShown={setShown}
-        header={
-          <>
-            <Teilen page={props.page} csrf={props.csrf} />
-          </>
-        }
+        header={<Teilen page={props.page} csrf={props.csrf} />}
+        footer={editing === null ? null : <FixedParts editing={editing} dump={props.dump} pages={props.pages} />}
       />
     </div>
   )

@@ -31,7 +31,7 @@ final class FirstAdminTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         $id = self::accountId($stdout);
         self::assertMatchesRegularExpression('/\Aus_[0-9A-HJKMNP-TV-Z]{26}\z/', $id);
-        self::assertSame(['account' => ['id' => $id, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna']], self::decode($stdout), 'The address is stored normalized.');
+        self::assertSame(['account' => ['id' => $id, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna@backstube-moewe.test']], self::decode($stdout), 'The address is stored normalized.');
 
         [$exitCode, $stdout] = $this->createAdmin('ben@backstube-moewe.test', self::PASSWORD, $secret);
         self::assertSame(1, $exitCode, 'The secret stops working once it was used.');

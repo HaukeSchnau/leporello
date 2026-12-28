@@ -146,9 +146,10 @@ for (const width of [390, 1440]) {
       await page.getByRole("list", { name: "Noch nicht online" }).getByRole("link", { name: /^Neuer Titel/ }).click()
 
       const share = page.getByRole("region", { name: "Jemandem zeigen" })
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
       await share.getByRole("button", { name: "Jemandem zeigen" }).click()
-      await share.getByRole("button", { name: "Vorschau-Link für alle anderen erstellen" }).click()
-      const url = new URL(await share.getByLabel("Vorschau-Link für alle anderen").inputValue())
+      await expect(share).toContainText("Kopiert. Wer den Link hat, liest den Vorschlag ohne Anmeldung")
+      const url = new URL(await page.evaluate(() => navigator.clipboard.readText()))
 
       const visitor = await browser.newContext()
       const tab = await visitor.newPage()

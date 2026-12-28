@@ -786,6 +786,30 @@ button[aria-busy="true"]:has(> .press-r) {
   font-size: calc(12px + var(--up));
 }
 
+/* Who else writes: always one line, however long the names. */
+.card-who,
+.at-work {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.part > .at-work {
+  margin-top: 8px;
+}
+.screen-h + .at-work {
+  margin-bottom: 16px;
+}
+
+/* What is good to know once the form is done. */
+.form-end {
+  margin: 14px 0 0;
+}
+.seite > .form-end {
+  margin: 16px 0;
+  text-align: center;
+}
+
 .fld {
   display: grid;
   gap: 4px;
@@ -2108,12 +2132,13 @@ fieldset.img > legend {
   grid-template-areas: "outline seite card";
 }
 
-/* The rail and the card stay in reach while the page scrolls between them. */
+/* The rail and the card stay in reach while the page scrolls between them, right where they stand before it does: the
+   page follows a press in the form, which must not slide away under the hand. */
 .outline,
 .ws-card {
   position: sticky;
-  top: calc(var(--bar, 0px) + 4px);
-  max-height: calc(100dvh - var(--bar, 0px) - 16px);
+  top: calc(var(--bar, 0px) + 12px);
+  max-height: calc(100dvh - var(--bar, 0px) - 24px);
   overflow: auto;
   /* The wheel over it moves it alone, also at its end. */
   overscroll-behavior: contain;
@@ -2336,8 +2361,7 @@ fieldset.img > legend {
   gap: 6px 12px;
 }
 
-.teilen-new,
-.teilen-link {
+.teilen-new {
   display: grid;
   gap: 8px;
   justify-items: start;
@@ -2345,10 +2369,6 @@ fieldset.img > legend {
 
 .teilen-new p {
   margin: 0;
-}
-
-.teilen-link {
-  width: 100%;
 }
 
 .teilen-new .fld {
@@ -2966,6 +2986,7 @@ video.player {
     margin-bottom: -40px;
   }
   .ws:has(> .ue-bar) > :is(.outline, .ws-card) {
+    top: calc(var(--bar, 0px) + 60px);
     max-height: calc(100dvh - var(--bar, 0px) - 76px);
   }
 }
@@ -4227,10 +4248,6 @@ html {
   }
   .bar-status small {
     font-size: 14px;
-  }
-  /* The bar keeps its height, and the way to the website is worth the room more. Each photo says it itself. */
-  .bar-photos {
-    display: none;
   }
   /* What to do next says more there than how much is saved. */
   .bar-status:has(> .bar-why) > small {
