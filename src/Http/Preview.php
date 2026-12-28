@@ -126,14 +126,21 @@ final readonly class Preview
             . self::BANNER
             . ' <a href="' . self::PREFIX . self::END . '" style="color:inherit">Vorschau beenden</a></div>'
             . '<div aria-hidden="true" style="height:64px"></div>';
+
+        return self::beforeTheEnd($html, $banner);
+    }
+
+    /** $html with $element as the last in its body. */
+    public static function beforeTheEnd(string $html, string $element): string
+    {
         foreach (['</body>', '</html>'] as $end) {
             $at = strripos($html, $end);
             if ($at !== false) {
-                return substr($html, 0, $at) . $banner . substr($html, $at);
+                return substr($html, 0, $at) . $element . substr($html, $at);
             }
         }
 
-        return $html . $banner;
+        return $html . $element;
     }
 
     private static function cookie(string $token, int $maxAge): string

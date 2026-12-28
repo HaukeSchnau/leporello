@@ -221,7 +221,7 @@ final readonly class PanelApi
             ['POST', 'login/totp'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->logInWithCode($request, $account, $id), [Stage::SecondFactor]),
             ['POST', 'login/passkey/options'] => self::json(200, ['publicKey' => Passkeys::of($this->site)->loginOptions()]),
             ['POST', 'login/passkey'] => $this->logInWithPasskey($request),
-            ['GET', 'session'] => $this->withSession($request, false, fn (Account $account, Session $session): array => self::json(200, $this->describe($account, $session)), $any),
+            ['GET', 'session'] => $this->withSession($request, false, fn (Account $account, Session $session, string $id): array => self::json(200, $this->describe($account, $session), $session->stage === Stage::Full && !EditButton::isMarked($request->cookie(EditButton::COOKIE), $id) ? ['Set-Cookie' => EditButton::mark($id, $session->expiresAt)] : []), $any),
             ['POST', 'logout'] => $this->withSession($request, true, $this->logOut(...), $any),
             ['GET', 'security'] => $this->withSession($request, false, fn (Account $account): array => $this->security($account), $enrolling),
             ['POST', 'totp'] => $this->withSession($request, true, fn (Account $account): array => $this->startTotp($account), $enrolling),
@@ -2013,7 +2013,9 @@ final readonly class PanelApi
     {
         [$id, $session] = Sessions::of($this->site)->start($account, $stage);
 
-        return self::json(200, $this->describe($account, $session), ['Set-Cookie' => self::cookie($id, $stage->lifetimeSeconds() + Sessions::KNOWN_SECONDS)]);
+        $mark = $stage === Stage::Full ? EditButton::mark($id, $session->expiresAt) . "\n" : '';
+
+        return self::json(200, $this->describe($account, $session), ['Set-Cookie' => $mark . self::cookie($id, $stage->lifetimeSeconds() + Sessions::KNOWN_SECONDS)]);
     }
 
     /**
@@ -2036,7 +2038,7 @@ final readonly class PanelApi
     {
         Sessions::of($this->site)->end($id);
 
-        return [204, '', ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store', 'Set-Cookie' => self::cookie('', 0)]];
+        return [204, '', ['Content-Type' => 'application/json; charset=utf-8', 'Cache-Control' => 'no-store', 'Set-Cookie' => EditButton::cleared() . "\n" . self::cookie('', 0)]];
     }
 
     /**

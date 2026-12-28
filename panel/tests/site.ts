@@ -157,7 +157,7 @@ const apiClient = (url: string) => {
     })
     const text = await response.text()
     if (!response.ok) throw new Error(`${method} ${route} answered ${response.status}: ${text}`)
-    const cookie = response.headers.getSetCookie()[0]?.split(";")[0]
+    const cookie = response.headers.getSetCookie().find((line) => line.startsWith("leporello_session="))?.split(";")[0]
     if (cookie !== undefined) session = { cookie, csrf: Schema.decodeUnknownSync(SessionAnswer)(text).csrf }
     return text
   }
