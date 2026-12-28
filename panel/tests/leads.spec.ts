@@ -155,6 +155,7 @@ for (const width of [1440, 390]) {
       await go(page, "Termine")
       const search = page.getByRole("searchbox", { name: "Termine durchsuchen" })
       const entries = page.getByRole("main").locator(".row")
+      await expect(entries.first()).toBeVisible()
       const all = await entries.count()
       await search.fill("Hoffest")
       await expect(entries).toHaveCount(1)

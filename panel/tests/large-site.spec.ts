@@ -224,7 +224,8 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("combobox", { name: "Liegt unter" })).toHaveValue("publikationen")
       await page.getByRole("textbox", { name: "Titel" }).fill("Heft 31")
       await page.getByRole("button", { name: "Weiter" }).click()
-      await expect(card(page).getByRole("heading", { name: "Heft 31" })).toBeVisible()
+      // On a phone the new Page opens in its first Section, and the bar alone says what it is called.
+      await expect(page.getByRole("banner")).toContainText("Heft 31")
       await openSettings(page)
       await place.focus()
       await expect(page.getByRole("option", { name: "Oberste Ebene" })).toBeVisible()
