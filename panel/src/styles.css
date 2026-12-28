@@ -4193,6 +4193,14 @@ a.row-a:hover,
 .access-out {
   margin: 20px 0 0;
 }
+.access-out > .ri-out {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  width: auto;
+  min-height: 44px;
+  padding-inline: 0;
+}
 
 .narrows {
   display: flex;
@@ -4325,7 +4333,7 @@ a.row-a:hover,
     min-height: 44px;
     font-size: 16px;
   }
-  .lib .btn-sm {
+  .card:not(.ws .card) .btn-sm {
     display: inline-flex;
     align-items: center;
     min-height: 44px;

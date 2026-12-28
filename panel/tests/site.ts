@@ -578,6 +578,7 @@ export const openPage = async (page: Page, title: string, exact = false) => {
   const row = page.getByRole("main").getByRole("link", { name: title, exact })
   for (const area of ["Termine", "Aktuelles"]) {
     await go(page, area)
+    await expect(page.getByRole("main").getByRole("heading", { level: 1, name: area })).toBeVisible()
     if ((await row.count()) > 0) return row.first().click()
   }
   throw new Error(`No list has the Page ${title}`)

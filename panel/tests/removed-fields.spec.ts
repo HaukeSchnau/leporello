@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { ABLAUF, EMAIL, expect, KONTAKT, KURS, leave, PASSWORD, type Site, test } from "./site.ts"
+import { ABLAUF, EMAIL, expect, go, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
 
 // An update of the Site removes a Field, a Section type or a list's sub-field that a draft on the server, or
 // the live Page, still holds. Nobody is locked out of the Page by it: what was typed there shows to copy, and
@@ -124,8 +124,8 @@ for (const width of [1440, 390]) {
       await publish(page)
       expect((await live(site, "termine/brotbackkurs")).title).toBe("Kurs am Hafen")
 
-      if (width < 900) await leave(page)
-      await page.getByRole("link", { name: /Neuer Raum/ }).click()
+      await go(page, "Start")
+      await page.getByRole("main").getByRole("link", { name: /Neuer Raum/ }).click()
       await expect(page.getByRole("region", { name: "Vorschlag", exact: true })).toContainText("„raum“ gibt es auf der Website nicht mehr. So kann der Vorschlag nicht online gehen")
       await shot(page, "vorschlag-feld-weg")
     })

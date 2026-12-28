@@ -1,5 +1,5 @@
 import type { Browser, BrowserContext, Page } from "@playwright/test"
-import { EMAIL, expect, KURS, leave, openPage, PASSWORD, places, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, logOut, openPage, PASSWORD, places, type Site, test } from "./site.ts"
 
 // Two people on one Page: Anna's tab shows what was live when she opened it, and Jonas publishes in the
 // meantime. Whatever she then edits, moves or deletes, she sees his version beside hers before either
@@ -235,10 +235,9 @@ for (const width of [1440, 390]) {
       // A required title can't be empty, so only the browser has this.
       await titel(page).fill("")
       await expect.poll(kept).toHaveLength(1)
-      await leave(page)
       const logout = "**/panel/api/logout"
       await page.route(logout, (route) => route.abort("failed"))
-      await page.getByRole("button", { name: "Abmelden" }).click()
+      await logOut(page)
       await page.getByRole("button", { name: "Trotzdem abmelden" }).click()
 
       const still = page.getByRole("heading", { name: "Du bist noch angemeldet" })

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, leave, logOut, openSetting, PASSWORD, places, type Site, test, totp } from "./site.ts"
+import { EMAIL, expect, logOut, openSetting, PASSWORD, places, type Site, test, totp } from "./site.ts"
 
 // The second factor in the panel: an admin sets up an authenticator app before anything else and
 // then logs in with password and code; an editor adds a passkey and logs in with it alone.
@@ -70,8 +70,6 @@ for (const width of [1440, 390]) {
       const { credentials } = await cdp.send("WebAuthn.getCredentials", { authenticatorId })
       expect(credentials.map((credential) => [credential.isResidentCredential, credential.rpId])).toEqual([[true, "localhost"]])
 
-      // A phone shows no rail beside a screen, so back goes through the bar.
-      await leave(page)
       await logOut(page)
       await expect(page.getByLabel("Passwort")).toHaveValue("")
       const login = page.waitForRequest((request) => request.url().endsWith("/panel/api/login/passkey"))

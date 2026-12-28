@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page, Route } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, leave, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, logOut, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // "Gespeichert" is true, and the notice that something unsaved is back shows only when something was
 // unsaved. What the server does not hold yet stays in the browser; what it took is dropped there, and
@@ -214,9 +214,7 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("")
 
-      // On a phone the rail with "Abmelden" shows on the start screen.
-      if (width < 900) await leave(page)
-      await page.getByRole("button", { name: "Abmelden" }).click()
+      await logOut(page)
       const asked = page.getByRole("dialog", { name: "Noch nicht alles gespeichert" })
       await expect(asked.getByRole("listitem")).toHaveCount(2)
       await expect(asked).toContainText("Änderungen an Brotbackkurs")
@@ -227,8 +225,7 @@ for (const width of [1440, 390]) {
       await expect(titel(page)).toHaveValue("")
       expect(await kept(page)).toHaveLength(2)
 
-      if (width < 900) await leave(page)
-      await page.getByRole("button", { name: "Abmelden" }).click()
+      await logOut(page)
       await asked.getByRole("button", { name: "Trotzdem abmelden" }).click()
       await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
       expect(await kept(page)).toEqual([])
@@ -636,7 +633,7 @@ test("a session that was ended takes what a tab had not saved with it", async ({
   await expect(titel(page)).toHaveValue("Brotbackkurs")
   const second = await context.newPage()
   await second.goto(`${site.url}/panel/`)
-  await second.getByRole("button", { name: "Abmelden" }).click()
+  await logOut(second)
   await expect(second.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
 
   await titel(page).fill("Brotbackkurs am Hafen")

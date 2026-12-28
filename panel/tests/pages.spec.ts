@@ -12,10 +12,7 @@ const logIn = async (page: Page, site: Site) => {
   await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
 }
 
-/** Opens a Page from the rail, which a narrow screen shows only while no Page is open. */
 const open = async (page: Page, title: string) => {
-  await leave(page)
-  if (title === "Brotbackkurs") await unfold(page)
   await openPage(page, title, true)
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }

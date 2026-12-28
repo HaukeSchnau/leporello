@@ -183,7 +183,7 @@ test.describe("on a phone", () => {
     expect(await smallest()).toBeGreaterThanOrEqual(14)
     await go(page, "Seiten")
     await expect(tree(page).getByText(/nicht übersetzt/)).toHaveCount(0)
-    const translations = tree(page).getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ })
+    const translations = page.getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ })
     await translations.tap()
     await expect(tree(page).getByText(/^\W*\d+ nicht übersetzt$/)).toHaveCount(8)
     await translations.tap()
@@ -200,7 +200,7 @@ test.describe("on a phone", () => {
 test("on a wide screen Publish keeps the page in place too, and the list of Pages is as it was", async ({ page, site }) => {
   await logIn(page, site)
   await go(page, "Seiten")
-  await tree(page).getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ }).click()
+  await page.getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ }).click()
   await expect(tree(page).getByText(/^\W*\d+ nicht übersetzt$/)).toHaveCount(8)
   await openPage(page, "Backstube Möwe")
   await expect(canvas(page).locator("h1").first()).toBeVisible()

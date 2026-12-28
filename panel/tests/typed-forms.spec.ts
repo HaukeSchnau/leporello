@@ -1,7 +1,7 @@
 import { readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, logOut, PASSWORD, type Site, test } from "./site.ts"
 
 // Forms that have no draft on the server, such as "Neue Seite", keep what was typed when the session runs
 // out, until the same person is back. Nobody else sees it, and logging out drops it.
@@ -97,7 +97,7 @@ test("nobody else sees what was typed, and logging out drops it", async ({ page,
 
   await logIn(page, site, BEN)
   await expect(title(page)).toHaveValue("")
-  await page.getByRole("button", { name: "Abmelden" }).click()
+  await logOut(page)
   await logIn(page, site)
   await expect(title(page)).toHaveValue("")
 })
@@ -127,7 +127,7 @@ test("logging out drops a form that closes before the server has answered", asyn
     await held
     await route.fulfill({ status: 200, contentType: "application/json", body: "null" })
   })
-  await page.getByRole("button", { name: "Abmelden" }).click()
+  await logOut(page)
   await create(page).click()
   await expect(ranOut(page)).toBeVisible()
   answer()

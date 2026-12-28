@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test"
-import { EMAIL, expect, leave, logOut, openPage, openSetting, PASSWORD, places, type Site, test } from "./site.ts"
+import { EMAIL, expect, logOut, openPage, openSetting, PASSWORD, places, type Site, test } from "./site.ts"
 
 const NEW_PASSWORD = "Dinkelbrot am Morgen"
 
@@ -76,8 +76,7 @@ for (const width of [390, 1440]) {
       await expect(page.getByRole("status").filter({ hasText: "Dein Passwort ist geändert." })).toBeVisible()
 
       expect((await phone.request.get(`${site.url}/panel/api/session`)).status()).toBe(401)
-      // This device keeps working on its fresh session. A phone shows no rail beside a screen, so back goes through the bar.
-      await leave(page)
+      // This device keeps working on its fresh session.
       await openPage(page, "Brotbackkurs")
       await page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Brotbackkurs am Hafen")
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
