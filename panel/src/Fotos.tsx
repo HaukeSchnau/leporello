@@ -18,7 +18,7 @@ export const viewAtom = Atom.make<View>(START).pipe(Atom.keepAlive)
 const typedAtom = Atom.make<Readonly<Record<string, string>>>({}).pipe(Atom.keepAlive)
 
 const UNDESCRIBED = "undescribed"
-export const isUndescribed = (file: Api.MediaFile) => (file.alt ?? "") === ""
+export const isUndescribed = (file: Api.MediaFile) => (file.alt ?? "") === "" && file.described !== true
 
 /** Every photo, newest first. Those without a description are described one after the other and go online together. */
 export function Fotos({ files, controller }: { readonly files: ReadonlyArray<Api.MediaFile>; readonly controller: Editor.Controller }) {

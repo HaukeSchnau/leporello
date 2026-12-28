@@ -214,6 +214,7 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
 
 const state = (item: Api.Deleted, back: Extract<Api.BroughtBack, { readonly result: "live" | "draft" }>): string => {
   if (back.result === "draft") return "liegt jetzt in deinem Entwurf. Ergänze, was fehlt, und veröffentliche."
-  if (item.record.startsWith("md_")) return "ist wieder in der Mediathek."
+  // Its entries in lists came along, which visitors see at once.
+  if (item.record.startsWith("md_")) return (back.pages ?? 0) > 0 ? "ist wieder da, auch auf der Website." : "ist wieder da."
   return back.status === "draft" ? "ist wieder da. Besucher sehen die Seite nicht, wie vorher." : "ist wieder online."
 }

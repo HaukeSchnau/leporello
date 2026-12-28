@@ -1,10 +1,11 @@
 import { useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { useId } from "react"
+import { useId, useRef } from "react"
 import { AltText } from "./AltText.ts"
 import type { Api } from "./Api.ts"
 import { Editor } from "./Editor.ts"
 import { PhotoPoint } from "./PhotoPoint.tsx"
+import { useFocus } from "./Uebersetzung.tsx"
 
 /** Why a photo has a description, wherever one is asked for. */
 export const WHY = "Für alle, die das Foto nicht sehen können."
@@ -15,7 +16,7 @@ export const EXAMPLE = "Drei Kinder kneten Teig"
  * What belongs to a photo wherever it stands, right where the person meets it on a Page: what of it stays visible,
  * and what it shows, in words. Both are part of the Page's draft and go online with it.
  */
-export function PhotoDetails(props: { readonly file: Api.MediaFile; readonly shapes: ReadonlyArray<string>; readonly required: boolean; readonly controller: Editor.Controller }) {
+export function PhotoDetails(props: { readonly file: Api.MediaFile; /** Of the image Field that holds it. */ readonly path: string; /** Whether a Field beside it says what it shows. */ readonly isDescribed: boolean; readonly shapes: ReadonlyArray<string>; readonly required: boolean; readonly controller: Editor.Controller }) {
   const { file, controller } = props
   const [point, setPoint] = useAtom(Editor.pointAtom(file.id))
   return (
@@ -29,20 +30,22 @@ export function PhotoDetails(props: { readonly file: Api.MediaFile; readonly sha
           controller.schedule()
         }}
       />
-      <Description {...props} />
+      {!props.isDescribed && <Description {...props} />}
     </>
   )
 }
 
 /** The description below a photo in a grid, which says itself that it is missing. */
-export function Caption({ file, controller }: { readonly file: Api.MediaFile; readonly controller: Editor.Controller }) {
+export function Caption({ file, path, controller }: { readonly file: Api.MediaFile; readonly path: string; readonly controller: Editor.Controller }) {
   const id = useId()
+  const box = useRef<HTMLDivElement>(null)
+  useFocus(AltText.at(path), box)
   const [value, setValue] = useAtom(Editor.altAtom(file.id))
   const refused = useAtomValue(Editor.problemAtom(AltText.key(file.id)))
   const text = Predicate.isString(value) ? value : ""
   const others = useOthers(file)
   return (
-    <div className="cap">
+    <div className="cap" ref={box}>
       <label className="fld-l" htmlFor={id}>
         {text === "" ? "Beschreibung fehlt" : "Beschreibung"}
       </label>
@@ -80,16 +83,18 @@ const useOthers = (file: Api.MediaFile) => {
   return (file.uses ?? []).filter((use) => use.page !== record).map((use) => `„${use.title ?? use.path}“`)
 }
 
-function Description(props: { readonly file: Api.MediaFile; readonly required: boolean; readonly controller: Editor.Controller }) {
+function Description(props: { readonly file: Api.MediaFile; readonly path: string; readonly required: boolean; readonly controller: Editor.Controller }) {
   const { file, controller } = props
   const id = useId()
+  const box = useRef<HTMLDivElement>(null)
+  useFocus(AltText.at(props.path), box)
   const [value, setValue] = useAtom(Editor.altAtom(file.id))
   const refused = useAtomValue(Editor.problemAtom(AltText.key(file.id)))
   const text = Predicate.isString(value) ? value : ""
   const others = useOthers(file)
   const problem = props.required && text === "" ? "Bitte beschreib das Foto kurz. Erst dann lässt es sich speichern und veröffentlichen." : refused
   return (
-    <div className="fld alt">
+    <div className="fld alt" ref={box}>
       <label className="fld-l" htmlFor={id}>
         Beschreibung{props.required && <span className="req"> (Pflichtfeld)</span>}
       </label>

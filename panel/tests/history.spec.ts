@@ -98,7 +98,7 @@ for (const width of [1440, 390]) {
 
       await change(page).getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       const dialog = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
-      await expect(dialog.getByRole("listitem")).toHaveText(["Titel: „Brotbackkurs FALSCH“ statt „Brotbackkurs“"])
+      await expect(dialog.getByRole("listitem")).toHaveText(["Titel: „Brotbackkurs“ statt „Brotbackkurs FALSCH“"])
       await dialog.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
       if (width < 900) await page.getByRole("button", { name: "Zurück zum Verlauf" }).click()

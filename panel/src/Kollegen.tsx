@@ -89,7 +89,7 @@ export function Entwurf(props: { readonly draft: Api.TeamDraft; readonly control
                 <ins className="vl-then">Unterstrichen</ins> ist neu, <del className="vl-gone">durchgestrichen</del> fällt weg.
               </p>
             )}
-            <Vergleich key={`${draft.id} ${draft.at}`} src={Api.draftUrl(draft.id, "preview", lang)} online={isNew ? null : Api.draftUrl(draft.id, "online", lang)} only="Neu" title={`Die Seite mit dem Entwurf von ${draft.by}`} />
+            <Vergleich key={`${draft.id} ${draft.at}`} src={Api.draftUrl(draft.id, "preview", lang)} online={isNew ? null : Api.draftUrl(draft.id, "online", lang)} only="Neu" gone="Fällt weg" title={`Die Seite mit dem Entwurf von ${draft.by}`} />
           </>
         )}
       </div>
