@@ -161,7 +161,7 @@ export function PageList(props: Omit<ListProps, "current"> & {
           <>
             <Siblings pages={pages} areas={areas} current={current} folders={folders.filter((folder) => !rare.includes(folder))} depth={0} isOpen={isOpen} isOnTheWay={isOnTheWay} onToggle={toggle} onMove={move} />
             {rare.length > 0 && (
-              <details className="rare">
+              <details className="rare" open={rare.some(({ page }) => page?.id === current)}>
                 <summary>
                   Selten gebraucht <span className="ri-count">{rare.length}</span>
                   {rare.some(({ page }) => page?.draft !== undefined) && (
