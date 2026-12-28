@@ -67,6 +67,69 @@ final class ShownPagesCacheTest extends TestCase
         $this->assertCached($path, sprintf($shows, 'Hoffest'));
     }
 
+    public function testThePagesNamedByACourseAndTheirListsFollowEachOtherInBothLanguages(): void
+    {
+        $course = 'pg_01JFQ9BR0T0000000000000000';
+        $kontakt = 'pg_01JFQ9K0NTAKT0000000000000';
+        $file = 'content/termine/brotbackkurs/page.json';
+        $site = $this->release() . '/site';
+        $schema = "$site/schema.php";
+        $toggle = "Toggle::make('ausgebucht', 'Ausgebucht'),";
+        file_put_contents($schema, str_replace($toggle, "$toggle \\Leporello\\Schema\\Pages::make('ziele', 'Ziele')->of('seite')->when('ausgebucht', false),", (string) file_get_contents($schema)));
+        file_put_contents("$site/templates/seite.php", <<<'PHP'
+            <?php /** @var \Site\SeitePage $page */ /** @var \Leporello\Render\Listing $pages */ ?>
+            <p>Kurse: <?php foreach ($pages->naming(\Site\TerminPage::class, $page, 'ziele') as $kurs): ?><?= $kurs->title ?><?php endforeach ?>.</p>
+            PHP);
+        file_put_contents("$site/templates/termin.php", <<<'PHP'
+            <?php /** @var \Site\TerminPage $page */ ?>
+            <p>Ziele: <?php foreach ($page->ziele as $ziel): ?><?= $ziel->title ?>/<?php endforeach ?>.</p>
+            PHP);
+        [$code, $out, $err] = $this->leporello(['build']);
+        self::assertSame(0, $code, $out . $err);
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y01', [
+            ['page' => $course, 'field' => 'title', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'Baking', 'source' => substr(hash('sha256', '"Brotbackkurs"'), 0, 16)]],
+            ['page' => $kontakt, 'field' => 'title', 'lang' => 'en', 'before' => null, 'after' => ['value' => 'Contact', 'source' => substr(hash('sha256', '"Kontakt"'), 0, 16)]],
+        ]);
+        $lists = function (bool $listed): void {
+            $this->assertCached('/kontakt/', $listed ? 'Kurse: Brotbackkurs.' : 'Kurse: .');
+            $this->assertCached('/en/kontakt/', $listed ? 'Kurse: Baking.' : 'Kurse: .');
+        };
+        $lists(false);
+        $ids = [self::FEST, $kontakt];
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y02', [['page' => $course, 'field' => 'ziele', 'before' => null, 'after' => $ids]]);
+        $lists(true);
+        $this->assertCached('/termine/brotbackkurs/', 'Ziele: Fest/Kontakt/.');
+        $this->assertCached('/en/termine/brotbackkurs/', 'Ziele: Fest/Contact/.');
+
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y03', [['page' => self::FEST, 'field' => 'title', 'before' => 'Fest', 'after' => 'Markt']]);
+        $this->assertCached('/en/termine/brotbackkurs/', 'Ziele: Markt/Contact/.');
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y04', [['page' => self::FEST, 'field' => '$status', 'before' => 'listed', 'after' => 'draft']]);
+        $this->assertCached('/termine/brotbackkurs/', 'Ziele: Kontakt/.');
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y05', [['page' => $course, 'field' => 'ziele', 'before' => $ids, 'after' => [self::FEST]]]);
+        $lists(false);
+        file_put_contents("$this->site/$file", str_replace(self::FEST, $kontakt, $this->read($file)));
+        self::assertSame(0, $this->leporello(['adopt'])[0]);
+        $lists(true);
+        [$exitCode, $stdout] = $this->leporello(['redact', $course, 'ziele', 'Alte Auswahl löschen']);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertStringNotContainsString(self::FEST, $this->read('content/.changes/log/0000/00000002.json'));
+        $lists(true);
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y06', [['page' => $course, 'field' => 'ausgebucht', 'before' => false, 'after' => true]]);
+        $lists(false);
+        $this->assertCached('/termine/brotbackkurs/', 'Ziele: .');
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y07', [['page' => $course, 'field' => 'ausgebucht', 'before' => true, 'after' => false]]);
+        $lists(true);
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y08', [['page' => $course, 'field' => '$status', 'before' => 'listed', 'after' => 'draft']]);
+        $lists(false);
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y09', [['page' => $course, 'field' => '$status', 'before' => 'draft', 'after' => 'listed']]);
+        $lists(true);
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y10', [
+            ['page' => $course, 'field' => '$path', 'before' => 'termine/brotbackkurs', 'after' => null],
+            ['page' => $course, 'field' => '$page', 'before' => json_decode($this->read($file)), 'after' => null],
+        ]);
+        $lists(false);
+    }
+
     public function testACachedPageFollowsTheTitleAndCaptionOfAFileItShows(): void
     {
         $this->linkTheBackstubeTo(self::PDF);

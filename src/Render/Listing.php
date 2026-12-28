@@ -7,6 +7,7 @@ namespace Leporello\Render;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
+use Leporello\Schema\Pages as PagesField;
 use Leporello\Schema\Site;
 
 /**
@@ -64,9 +65,50 @@ final class Listing
      */
     public function of(string $class): array
     {
-        $template = $this->template($class);
+        return $this->matching($class, $this->template($class));
+    }
+
+    /**
+     * The same list as of(), limited to Pages whose Pages Field names $target.
+     *
+     * @template T of PageView
+     * @param class-string<T> $class
+     * @return list<T>
+     */
+    public function naming(string $class, PageView $target, string $field): array
+    {
+        $name = $this->template($class);
+        $template = $this->schema->template($name);
+        $pages = $template?->field($field);
+        if (!$pages instanceof PagesField) {
+            throw new ContentError("$name has no Pages Field $field.");
+        }
+        $id = $target->url()->page;
+        $path = $this->paths[$id] ?? null;
+        if ($path === null || !$pages->allows($this->pages[$path][0]->template)) {
+            return [];
+        }
+
+        return $this->matching($class, $name, static function (Page $page) use ($id, $field, $pages, $template): bool {
+            $ids = $page->field($field);
+
+            return is_array($ids) && in_array($id, $ids, true)
+                && ($pages->condition() === null || !isset($template->hidden((object) $page->fields())[$field]));
+        });
+    }
+
+    /**
+     * @template T of PageView
+     * @param class-string<T> $class
+     * @param ?\Closure(Page): bool $matches
+     * @return list<T>
+     */
+    private function matching(string $class, string $template, ?\Closure $matches = null): array
+    {
         $this->listed[$template] = true;
-        $pages = array_filter($this->pages, fn (array $entry): bool => $entry[0]->template === $template && $this->isListed(...$entry));
+        $pages = array_filter($this->pages, fn (array $entry): bool => $entry[0]->template === $template
+            && $this->isListed(...$entry)
+            && ($matches === null || $matches($entry[0])));
         $dated = $this->schema->template($template)?->dateField();
         if ($dated !== null) {
             uasort($pages, static fn (array $a, array $b): int => strcmp(Pages::dateKey($a[0]->field($dated)), Pages::dateKey($b[0]->field($dated))));
@@ -82,8 +124,30 @@ final class Listing
         return $views;
     }
 
-    /** The public Page a link leads to, listed or not, or null for a draft or a Page that is gone. */
-    public function page(string $id): ?PageView
+    /**
+     * @param list<string> $ids
+     * @param list<string> $templates
+     * @return list<PageView>
+     */
+    public function selected(array $ids, array $templates): array
+    {
+        $views = [];
+        foreach ($ids as $id) {
+            $view = $this->page($id, $templates);
+            if ($view !== null) {
+                $views[] = $view;
+            }
+        }
+
+        return $views;
+    }
+
+    /**
+     * The public Page a link leads to, listed or not, or null for a draft or a Page that is gone.
+     *
+     * @param list<string> $templates allowed Templates, all when empty
+     */
+    public function page(string $id, array $templates = []): ?PageView
     {
         $path = $this->paths[$id] ?? null;
         if ($path === null) {
@@ -92,7 +156,7 @@ final class Listing
         $this->shown["/$path"] = true;
         [$page] = $this->pages[$path];
 
-        return $page->status === 'draft' ? null : $this->view($page);
+        return $page->status === 'draft' || ($templates !== [] && !in_array($page->template, $templates, true)) ? null : $this->view($page);
     }
 
     /** The Page's parent, for PageView::parent(). */
