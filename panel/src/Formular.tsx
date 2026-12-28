@@ -15,6 +15,7 @@ import { ImageDescription } from "./ImageDescription.tsx"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { LinkPicker } from "./LinkPicker.tsx"
+import { PagesInput } from "./PagesInput.tsx"
 import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { Player, Thumb } from "./Player.tsx"
 import { RichText } from "./RichText.ts"
@@ -143,6 +144,8 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
   switch (field.type) {
     case "text":
       return <TextInput field={field} path={path} controller={controller} />
+    case "pages":
+      return <PagesInput field={field} path={path} controller={controller} />
     case "link":
       return <LinkInput field={field} path={path} controller={controller} />
     case "tel":
