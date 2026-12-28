@@ -26,7 +26,7 @@ final class SectionType
 
     private function __construct(
         public readonly string $name,
-        private readonly string $label,
+        public readonly string $label,
     ) {
         $this->fields = Fields::of();
     }

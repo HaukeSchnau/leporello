@@ -32,7 +32,7 @@ abstract class Field
 
     final protected function __construct(
         public readonly string $name,
-        private readonly string $label,
+        public readonly string $label,
     ) {}
 
     public static function make(string $name, string $label): static

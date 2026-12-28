@@ -14,7 +14,7 @@ final readonly class AccountEntry
         public ?string $createdAt,
     ) {}
 
-    /** @return array{id: string, email: string, role: string, status: string, createdAt: ?string} never a hash or a link */
+    /** @return array{id: string, email: string, role: string, name: ?string, displayName: string, status: string, createdAt: ?string} never a hash or a link */
     public function toJson(): array
     {
         return [...$this->account->toJson(), 'status' => $this->status, 'createdAt' => $this->createdAt];

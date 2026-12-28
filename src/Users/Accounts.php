@@ -22,6 +22,8 @@ use Leporello\TestHooks;
  */
 final readonly class Accounts
 {
+    public const int NAME_LENGTH = 80;
+
     private const int MIN_PASSWORD_BYTES = 12;
 
     /** bcrypt reads no further, so a longer password would match on its first 72 bytes alone. */
@@ -95,7 +97,9 @@ final readonly class Accounts
             }
             $account = new Account(Ids::new('us'), $email, 'admin');
             $this->write((object) [
-                ...$account->toJson(),
+                'id' => $account->id,
+                'email' => $email,
+                'role' => $account->role,
                 'passwordHash' => password_hash($password, ...self::algorithm()),
                 'createdAt' => TestHooks::now(),
                 'disabledAt' => null,
@@ -233,21 +237,37 @@ final readonly class Accounts
         });
     }
 
+    /** $name as an account holds it, null when it is empty, or false when it is no name: too long, or with a line break in it. */
+    public static function readName(string $name): string|false|null
+    {
+        $name = trim($name);
+
+        return $name === '' ? null : (mb_strlen($name) <= self::NAME_LENGTH && preg_match('/\A[^\p{C}]+\z/u', $name) === 1 ? $name : false);
+    }
+
+    /** Gives the active account another name, null for none. */
+    public function rename(string $id, ?string $name): ?AccountEntry
+    {
+        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'name' => $name]);
+    }
+
     /**
      * Sets the password of the account whose open link $token is, and voids its links.
      *
+     * @param ?string $name what its person wants to be called, null to leave that as it is
      * @throws AccountError for a password outside the rules
      * @throws LinkInvalid when no open link is $token: unknown, used, expired or voided
      */
-    public function setPassword(string $token, string $password): Account
+    public function setPassword(string $token, string $password, ?string $name = null): Account
     {
         self::refuseBadPassword($password);
         $hash = PasswordLink::hash($token);
 
-        return $this->locked(function () use ($hash, $password): Account {
+        return $this->locked(function () use ($hash, $password, $name): Account {
             foreach ($this->all() as $record) {
                 if ((PasswordLink::opens($record->passwordLink ?? null, $hash) || PasswordLink::opens($record->resetLink ?? null, $hash)) && !is_string($record->disabledAt ?? null)) {
-                    $this->write((object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null, 'resetLink' => null]);
+                    $record = (object) [...(array) $record, 'passwordHash' => password_hash($password, ...self::algorithm()), 'passwordLink' => null, 'resetLink' => null, ...($name === null ? [] : ['name' => $name])];
+                    $this->write($record);
 
                     return self::account($record);
                 }
@@ -544,7 +564,7 @@ final readonly class Accounts
             throw new \RuntimeException('An account file is broken.');
         }
 
-        return new Account($record->id, $record->email, $record->role);
+        return new Account($record->id, $record->email, $record->role, is_string($record->name ?? null) ? $record->name : null);
     }
 
     private function file(string $id): string

@@ -56,7 +56,7 @@ final readonly class Passkeys
     {
         return [
             'rp' => ['name' => $this->hosts[0]],
-            'user' => ['id' => self::base64url($account->id), 'name' => $account->email, 'displayName' => $account->email],
+            'user' => ['id' => self::base64url($account->id), 'name' => $account->email, 'displayName' => $account->displayName()],
             'challenge' => $this->challenge('register', $account->id),
             'pubKeyCredParams' => array_map(static fn (int $alg): array => ['type' => 'public-key', 'alg' => $alg], self::ALGORITHMS),
             'timeout' => self::CHALLENGE_SECONDS * 1000,

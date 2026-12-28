@@ -38,6 +38,31 @@ final class AccountsTest extends TestCase
         $this->anna = $this->logIn(self::EMAIL, self::PASSWORD);
     }
 
+    public function testAPersonSaysWhatTheyAreCalledWithTheirFirstPasswordAndChangesItLater(): void
+    {
+        $created = self::decode($this->api('POST', 'accounts', ['email' => self::BEN])['body']);
+        $token = self::string(self::array($created['link'] ?? null)['token'] ?? null);
+        $set = fn (string $name): array => $this->request('POST', '/panel/api/password', ['Content-Type' => 'application/json'], (string) json_encode(['token' => $token, 'password' => self::BENS_PASSWORD, 'name' => $name]));
+
+        self::assertSame(400, $set("Ben\nOtto")['status'], 'A name is one line.');
+        self::assertSame(400, $set(str_repeat('b', 81))['status']);
+        $welcome = $set('  Ben Otto ');
+
+        self::assertSame(200, $welcome['status'], 'A name that was refused did not use up the link: ' . $welcome['body']);
+        $account = self::array(self::decode($welcome['body'])['account'] ?? null);
+        self::assertSame(['Ben Otto', 'Ben Otto'], [$account['name'], $account['displayName']]);
+        self::assertSame([null, 'Ben Otto'], array_column(self::array(self::decode($this->api('GET', 'accounts')['body'])['accounts'] ?? null), 'name'));
+
+        $ben = $this->logIn(self::BEN, self::BENS_PASSWORD, '127.0.0.2');
+        $renamed = $this->api('PUT', 'account/name', ['name' => 'Ben Krause'], as: $ben);
+        self::assertSame('Ben Krause', self::array(self::decode($renamed['body'])['account'] ?? null)['displayName'] ?? null, $renamed['body']);
+        self::assertSame(200, $this->api('GET', 'session', as: $ben)['status'], 'The session goes on.');
+        self::assertSame(400, $this->api('PUT', 'account/name', ['name' => 7], as: $ben)['status']);
+
+        self::assertSame(200, $this->api('PUT', 'account/name', ['name' => ''], as: $ben)['status']);
+        self::assertSame('ben', self::array(self::decode($this->api('GET', 'session', as: $ben)['body'])['account'] ?? null)['displayName'] ?? null, 'Without a name, what stands before the @.');
+    }
+
     public function testAnAdminCreatesAnEditorWhoSetsTheirOwnPasswordWithAOneTimeLink(): void
     {
         $created = $this->api('POST', 'accounts', ['email' => ' Ben@BACKSTUBE-moewe.test ']);
@@ -48,7 +73,7 @@ final class AccountsTest extends TestCase
         $account = self::array($body['account'] ?? null);
         $id = self::string($account['id'] ?? null);
         self::assertMatchesRegularExpression('/\Aus_[0-9A-Z]{26}\z/', $id);
-        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'status' => 'invited'], array_diff_key($account, ['createdAt' => true]));
+        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'invited'], array_diff_key($account, ['createdAt' => true]));
         $link = self::array($body['link'] ?? null);
         $token = self::string($link['token'] ?? null);
         self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{43}\z/', $token, '256 random bits');
@@ -63,7 +88,7 @@ final class AccountsTest extends TestCase
         $set = $this->setPassword($token, self::BENS_PASSWORD);
 
         self::assertSame(200, $set['status'], $set['body']);
-        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor'], self::decode($set['body'])['account']);
+        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben'], self::decode($set['body'])['account']);
         self::assertMatchesRegularExpression('/\Aleporello_session=[A-Za-z0-9_-]{43}; Path=\/panel\/;/', $set['headers']['set-cookie'], 'The link logs Ben in.');
         self::assertSame(200, $this->logInResponse(self::BEN, self::BENS_PASSWORD)['status']);
         self::assertSame(404, $this->setPassword($token, 'Ein anderes Passwort')['status'], 'The link works once.');
@@ -116,10 +141,10 @@ final class AccountsTest extends TestCase
         self::assertSame(200, $listed['status'], $listed['body']);
         $accounts = array_map(static fn (mixed $account): array => array_diff_key(self::array($account), ['createdAt' => true]), self::array(self::decode($listed['body'])['accounts'] ?? null));
         self::assertSame([
-            ['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'status' => 'active'],
-            ['id' => $ben, 'email' => self::BEN, 'role' => 'editor', 'status' => 'active'],
-            ['id' => $carla, 'email' => 'carla@backstube-moewe.test', 'role' => 'editor', 'status' => 'invited'],
-            ['id' => $dirk, 'email' => 'dirk@backstube-moewe.test', 'role' => 'editor', 'status' => 'disabled'],
+            ['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna', 'status' => 'active'],
+            ['id' => $ben, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'active'],
+            ['id' => $carla, 'email' => 'carla@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'carla', 'status' => 'invited'],
+            ['id' => $dirk, 'email' => 'dirk@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'dirk', 'status' => 'disabled'],
         ], $accounts, 'Oldest first.');
         self::assertStringNotContainsString('passwordHash', $listed['body']);
         self::assertStringNotContainsString('$argon2', $listed['body']);
