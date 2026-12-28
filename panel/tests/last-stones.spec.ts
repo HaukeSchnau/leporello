@@ -190,16 +190,6 @@ test("a sheet nobody has printed or copied asks before it goes, since it shows o
   await expect(page.getByRole("dialog")).toHaveCount(0)
 })
 
-test("who sees a draft without a link is said by name", async ({ page, site }) => {
-  await site.createEditor("ben@backstube-moewe.test", "Roggen und Dinkel 42")
-  await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
-  await card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)" }).fill("Kurs")
-  await expect(status(page)).toContainText("Gespeichert")
-  await page.getByRole("button", { name: "Jemandem zeigen" }).click()
-  await expect(page.getByRole("region", { name: "Jemandem zeigen" })).toContainText("ben@backstube-moewe.test braucht keinen Link: Dein Entwurf steht auf der Startseite unter „Noch nicht online“.")
-})
-
 test("the line about several photos on the start page leads to them", async ({ page, site }) => {
   await logIn(page, site)
   await go(page, "Fotos")

@@ -245,7 +245,7 @@ _Avoid_: blockiert, gesperrt, abgelehnt, since nobody decided against it
 **Fassung**: what a Page or file held at one time, a **Version**.
 _Avoid_: Stand
 
-**Jemandem zeigen**: let someone see a draft: the team on the start page, everyone else by a preview link.
+**Jemandem zeigen**: let someone see a draft: one press copies a preview link, and who is on the team finds it on the start page without one.
 
 **Team**: the accounts. "Team und Zugang" is the place for everything about people and settings, "Dein Zugang" for an editor.
 _Avoid_: Konten, Benutzer, Verwaltung

@@ -2305,8 +2305,7 @@ fieldset.img > legend {
   gap: 6px 12px;
 }
 
-.teilen-new,
-.teilen-link {
+.teilen-new {
   display: grid;
   gap: 8px;
   justify-items: start;
@@ -2314,10 +2313,6 @@ fieldset.img > legend {
 
 .teilen-new p {
   margin: 0;
-}
-
-.teilen-link {
-  width: 100%;
 }
 
 .teilen-new .fld {
