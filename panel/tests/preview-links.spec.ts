@@ -25,7 +25,7 @@ for (const width of [390, 1440]) {
     test("a shared link shows the whole Site with the draft applied, logged out, until it is revoked", async ({ page, site, browser }) => {
       await openKurs(page, site)
       const create = share(page).getByRole("button", { name: "Vorschau-Link erstellen" })
-      await expect(create).toBeDisabled()
+      await expect(share(page), "Without a draft there is nothing to share.").toHaveCount(0)
 
       await page.getByRole("region", { name: "Formular" }).getByLabel("Titel (Pflichtfeld)", { exact: true }).fill("Brotbackkurs am Hafen")
       await expect(status(page)).toContainText("Gespeichert")

@@ -3787,11 +3787,6 @@ fieldset.lk-f {
 .web-a {
   text-decoration: none;
 }
-.web-url {
-  min-width: 0;
-  color: var(--c-mute);
-  overflow-wrap: anywhere;
-}
 .web-see {
   white-space: nowrap;
   text-underline-offset: 3px;
@@ -4695,13 +4690,12 @@ a.row-a:hover,
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  column-gap: 16px;
-}
-.seite-h > .web {
-  flex: 1 1 auto;
+  column-gap: 8px;
 }
 .seite-h > .teilen {
   order: 1;
+}
+.seite-h > .teilen:has(.teilen-new, .teilen-list, .problem) {
   flex: 1 1 100%;
 }
 .seite-h > .view-hint {

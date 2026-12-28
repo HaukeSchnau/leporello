@@ -3,7 +3,7 @@ import { arrayMove, rectSortingStrategy, SortableContext, sortableKeyboardCoordi
 import { CSS } from "@dnd-kit/utilities"
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { type ReactNode, useContext, useEffect, useId, useRef, useState } from "react"
+import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { AddFiles } from "./AddFiles.tsx"
 import { ColourInput } from "./ColourInput.tsx"
@@ -18,6 +18,7 @@ import { LinkPicker } from "./LinkPicker.tsx"
 import { MediaInput } from "./MediaInput.tsx"
 import { Names } from "./Names.ts"
 import { PagesInput } from "./PagesInput.tsx"
+import { Panel } from "./Panel.ts"
 import { Deleting, hasSettings, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
@@ -623,6 +624,17 @@ const useFile = (id: unknown) => {
   return library.kind === "loaded" ? library.files.find((file) => file.id === id) : undefined
 }
 
+/** The titles of the Pages and files, by which an entry that leads to one is called. */
+const useTitles = (): Names.TitleOf => {
+  const registry = useContext(RegistryContext)
+  const auth = useAtomValue(Panel.authAtom)
+  const library = useAtomValue(Library.libraryAtom)
+  useEffect(() => Library.load(registry), [registry])
+  const pages = auth.kind === "in" ? auth.pages : undefined
+  const files = library.kind === "loaded" ? library.files : undefined
+  return useCallback((id) => (id.startsWith("md_") ? files?.find((file) => file.id === id)?.title : pages?.find((page) => page.id === id)?.title) ?? undefined, [pages, files])
+}
+
 /** One entry of a list. One that folds is a line, or in a grid a picture, until it is opened. */
 function ItemCard(props: {
   readonly list: Dump.ListField
@@ -636,7 +648,7 @@ function ItemCard(props: {
   const label = itemLabel(props.position)
   const picture = Dump.pictureOf(props.list)
   const file = useFile(picture === undefined ? null : props.item.fields[picture.name])
-  const name = Names.ofItem(props.list, props.item) ?? file?.title ?? undefined
+  const name = Names.ofItem(props.list, props.item, useTitles()) ?? file?.title ?? undefined
   const inner = props.list.fields.find((sub): sub is Dump.ListField => sub.type === "list")
   const at = FieldPath.item(props.path, props.item.id)
   const selected = useAtomValue(Editor.itemSelectedAtom(at))
@@ -716,7 +728,7 @@ function ItemCard(props: {
 export function ItemName({ list, item, position }: { readonly list: Dump.ListField; readonly item: FieldPath.Item; readonly position: number }) {
   const picture = Dump.pictureOf(list)
   const file = useFile(picture === undefined ? null : item.fields[picture.name])
-  return Names.ofItem(list, item) ?? file?.title ?? itemLabel(position)
+  return Names.ofItem(list, item, useTitles()) ?? file?.title ?? itemLabel(position)
 }
 
 function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextField>) {

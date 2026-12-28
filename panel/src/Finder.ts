@@ -17,6 +17,8 @@ export interface Hit extends Option {
   readonly href: string
   /** The Site Field it is, which `href` alone doesn't open. */
   readonly field?: string
+  /** Each Field of a list's entry, so that the cursor goes to the one the person looked for. */
+  readonly parts?: ReadonlyArray<{ readonly path: string; readonly label: string; readonly text: string }>
   /** It leaves the panel for the website. */
   readonly outside?: boolean
   /** It is the way to the rest of its group, for this query. */
@@ -52,8 +54,11 @@ export const siteHits = (label: string, fields: ReadonlyArray<Dump.Field>, value
     const value = values[field.name]
     if (field.type === "list" && Array.isArray(value))
       return value.filter(isItem).flatMap((item) => {
-        const parts = field.fields.map((sub) => ({ name: sub.name, says: said(sub, item.fields[sub.name]) })).filter(({ says }) => says.length > 0)
-        return parts[0] === undefined ? [] : [hit(`${field.name}/${item.id}/${parts[0].name}`, parts.flatMap(({ says }) => says).join(" · "), field.label)]
+        const parts = field.fields.flatMap((sub) => {
+          const says = said(sub, item.fields[sub.name])
+          return says.length === 0 ? [] : [{ path: `${field.name}/${item.id}/${sub.name}`, label: sub.label, text: says.join(" · ") }]
+        })
+        return parts[0] === undefined ? [] : [{ ...hit(parts[0].path, parts.map(({ text }) => text).join(" · "), field.label), parts }]
       })
     const says = field.type === "select" || field.type === "toggle" || field.type === "colour" ? [] : texts(value)
     return says.length === 0 ? [] : [hit(field.name, says.join(" "), field.label)]
@@ -125,7 +130,15 @@ export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: S
     }
   }
   const inLibrary = Library.search(files)
-  const numbers = site.map((hit) => ({ hit, digits: dialled(hit.title) }))
+  const inSite = (query: string, number: string | null) => {
+    const has = (text: string, ...more: ReadonlyArray<string>) => (number !== null && dialled(text).includes(number)) || PageTree.matches(query, text, ...more)
+    return site
+      .filter((hit) => has(hit.title, hit.detail ?? "", ...(hit.parts ?? []).map(({ label }) => label)))
+      .map((hit): Hit => {
+        const aim = hit.parts?.find(({ text }) => has(text)) ?? hit.parts?.find(({ label }) => PageTree.matches(query, label))
+        return aim === undefined ? hit : { ...hit, field: aim.path }
+      })
+  }
   const isAhead = (page: Api.PageSummary) => (page.entry?.until ?? page.date?.slice(0, 10) ?? today) >= today
 
   /** An Area's Pages as Targets ranks them, but events to come before those that are over, the next one first. */
@@ -151,7 +164,7 @@ export const make = ({ areas, pages, today, files, site, toDo, toGo, recent }: S
       groupOf(toDo.filter(fits), own),
       groupOf(found.filter((page) => !areaOf.has(page.template)), pageHit),
       ...areas.map((area) => inArea(area, found)),
-      groupOf(numbers.filter(({ hit, digits }) => (number !== null && digits.includes(number)) || PageTree.matches(query.trim(), hit.title, hit.detail ?? "")), ({ hit }) => hit),
+      groupOf(inSite(query.trim(), number), own),
       groupOf(inFiles.filter(isDocument), fileHit),
       groupOf(inFiles.filter((file) => !isDocument(file)), fileHit),
       groupOf(toGo.filter(fits), own),

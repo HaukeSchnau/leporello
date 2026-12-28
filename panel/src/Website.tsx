@@ -20,11 +20,7 @@ export function WebsiteLink(props: { readonly page: Api.PageSummary | undefined 
     <p className="web">
       <a className="btn-sm web-a" href={url} target="_blank" rel="noreferrer">
         Seite auf der Website ansehen
-      </a>{" "}
-      <span className="web-url">
-        {window.location.host}
-        {url}
-      </span>
+      </a>
     </p>
   )
 }

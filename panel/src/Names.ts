@@ -1,6 +1,7 @@
 import * as Predicate from "effect/Predicate"
 import { Dump } from "./Dump.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { Link } from "./Link.ts"
 import { RichText } from "./RichText.ts"
 
 // What a Section and a list's entry are called: by what stands in them, never by their number alone.
@@ -18,15 +19,13 @@ const opening = (value: unknown): string | undefined => {
   return short((heading ?? blocks.find((block) => short(block.text) !== undefined))?.text ?? "")
 }
 
+const textOf = (field: Dump.Field, value: unknown): string | undefined => (field.type === "text" && Predicate.isString(value) ? short(value) : field.type === "richtext" ? opening(value) : undefined)
+
 /** The first text in `values`, in the Schema's order. A Field that hides names nothing. */
-export const words = (fields: ReadonlyArray<Dump.Field>, values: Readonly<Record<string, unknown>>): string | undefined => {
-  for (const field of Dump.shown(fields, values)) {
-    const value = values[field.name]
-    const found = field.type === "text" && Predicate.isString(value) ? short(value) : field.type === "richtext" ? opening(value) : undefined
-    if (found !== undefined) return found
-  }
-  return undefined
-}
+export const words = (fields: ReadonlyArray<Dump.Field>, values: Readonly<Record<string, unknown>>): string | undefined =>
+  Dump.shown(fields, values)
+    .map((field) => textOf(field, values[field.name]))
+    .find((text) => text !== undefined)
 
 const day = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "UTC" })
 
@@ -51,7 +50,30 @@ const said = (field: Dump.Field, value: unknown): string | undefined => {
   }
 }
 
-/** What a list's entry is about, or undefined while it says nothing. */
-export const ofItem = (list: Dump.ListField, item: FieldPath.Item): string | undefined => words(list.fields, item.fields) ?? list.fields.map((field) => said(field, item.fields[field.name])).find((text) => text !== undefined)
+/** The title of the Page or file with an ID, as far as the panel knows it. */
+export type TitleOf = (id: string) => string | undefined
+
+/** What the Pages or the file that a Field leads to are called. */
+const leadsTo = (field: Dump.Field, value: unknown, titleOf: TitleOf): string | undefined => {
+  if (field.type !== "link" && field.type !== "pages" && Dump.picks(field) === undefined) return undefined
+  const titles = (Array.isArray(value) ? value : [value]).flatMap((one) => (Predicate.isString(one) ? (titleOf(Link.reference(one) ?? "") ?? []) : []))
+  return titles.length === 0 ? undefined : short(titles.join(", "))
+}
+
+/**
+ * What a list's entry is about, or undefined while it says nothing: its first text Field, which is there to name it,
+ * else what it leads to, else any other text, and at last an option or a date.
+ */
+export const ofItem = (list: Dump.ListField, item: FieldPath.Item, titleOf: TitleOf = () => undefined): string | undefined => {
+  const values = item.fields
+  const fields = Dump.shown(list.fields, values)
+  const name = fields.find((field) => field.type === "text" || field.type === "richtext")
+  return (
+    (name === undefined ? undefined : textOf(name, values[name.name])) ??
+    fields.map((field) => leadsTo(field, values[field.name], titleOf)).find((text) => text !== undefined) ??
+    words(list.fields, values) ??
+    fields.map((field) => said(field, values[field.name])).find((text) => text !== undefined)
+  )
+}
 
 export * as Names from "./Names.ts"

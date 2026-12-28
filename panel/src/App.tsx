@@ -466,6 +466,7 @@ function Discarded(props: { readonly account: string; readonly discarded: Readon
 
 /** What just happened, and after a Page was deleted, the way to take that back. */
 function Notice({ controller }: { readonly controller: Editor.Controller }) {
+  const registry = useContext(RegistryContext)
   const notice = useAtomValue(Editor.noticeAtom)
   const gone = useAtomValue(Editor.goneAtom)
   const discarded = useAtomValue(Editor.discardedAtom)
@@ -487,7 +488,18 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
             Löschen rückgängig machen
           </button>
         </>
-      )}
+      )}{" "}
+      <button
+        className="chipbtn"
+        type="button"
+        aria-label="Meldung schließen"
+        onClick={() => {
+          registry.set(Editor.noticeAtom, null)
+          registry.set(Editor.goneAtom, null)
+        }}
+      >
+        ×
+      </button>
     </p>
   )
 }

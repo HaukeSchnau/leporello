@@ -63,6 +63,13 @@ describe("the one search", () => {
       ["Standort Nord · Sekretariat · +49 4298 / 12 34-0", "Kontakt und Fußzeile › Telefonnummern", "kontakte/it_1/ort"],
     ])
   })
+  it("aims at the Field of an entry that the person looked for, by what it holds or by its name", () => {
+    const field = (query: string) => all(query, NONE).find(({ group }) => group === "Kontakt und Fußzeile")?.field
+    expect(field("12340")).toBe("kontakte/it_1/telefon")
+    expect(field("sekretariat")).toBe("kontakte/it_1/name")
+    expect(field("telefon nord"), "Two words that no one Field holds.").toBe("kontakte/it_1/ort")
+    expect(field("telefon")).toBe("kontakte/it_1/telefon")
+  })
   it("shows the first few of a group and all of one the person opened", () => {
     const many = over({ pages: Array.from({ length: 12 }, (_, i) => page(`n${i}`, `aktuelles/n${i}`, "nachricht", `Meldung ${i}`, { date: `2026-01-${10 + i}` })) })
     expect(grouped(many("meldung", NONE))).toEqual([["Nachrichten", "n11", "n10", "n9", "n8", "n7", "rest Nachrichten"]])
