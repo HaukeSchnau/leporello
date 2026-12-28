@@ -117,7 +117,7 @@ final readonly class NightlyBackup
         if ($sftp->list(['media'])['media'] === null) {
             mkdir($folder);
         } else {
-            $sftp->run(['get -R media ' . Sftp::quote($folder)]);
+            $sftp->run([['get -R', 'media', $folder]]);
         }
         $files = 0;
         $suspects = [];
