@@ -39,6 +39,11 @@ const bringIntoView = (element: Element) => {
   window.scrollBy({ top: top - window.innerHeight * 0.55, behavior: "instant" })
 }
 
+/** The Fields whose value the page shows and only an input of the form can change: a click on one leads into it. */
+const IN_FORM: ReadonlySet<string> = new Set(["date", "time", "number", "select", "toggle", "colour", "custom"])
+/** Those a template mostly prints in words of its own, such as "Do 28 Jan", so its words stand for the value. */
+const REWORDED: ReadonlySet<string> = new Set(["date", "time", "number"])
+
 /** What a link to a place on the same page leads to. */
 const placeOf = (page: Document, link: Element): Element | null => {
   const href = link.getAttribute("href") ?? ""
@@ -276,6 +281,15 @@ export function Seite(props: {
         if (frame.current !== null) show(frame.current, [place])
         return
       }
+      // A click on the empty sheet of a new Page is one to write there.
+      const started = registry.get(Editor.openAtom)
+      const isEmptySpot = link === null && tag === undefined && found?.element !== target && Canvas.sectionAt(target) === null
+      const beginning = isEmptySpot && lang === null && started.kind === "editing" ? Editor.beginningOf(started) : undefined
+      if (beginning !== undefined) {
+        setSession(null)
+        controller.goTo(beginning)
+        return
+      }
       if (found !== null && !isHere) {
         const record = Origin.recordOf(found.path) ?? ""
         setSession(null)
@@ -334,7 +348,7 @@ export function Seite(props: {
         const opened = document.getElementById(target.closest("[aria-controls]")?.getAttribute("aria-controls") ?? "")
         opened?.removeAttribute("hidden")
         chosen.current = opened === null ? at : null
-        controller.goTo(at, found?.words ?? "beside")
+        controller.goTo(at, found?.words ?? (REWORDED.has(definitionOf(at)?.type ?? "") ? null : "beside"))
         return
       }
       if (hit === null || definition === undefined) {

@@ -1,10 +1,13 @@
 import { useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react"
+import * as Atom from "effect/reactivity/Atom"
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { Api } from "./Api.ts"
+import { Card } from "./Card.ts"
 import { ColourInput } from "./ColourInput.tsx"
 import { CustomInput } from "./CustomField.tsx"
 import { DateInput } from "./DateInput.tsx"
+import { useNarrow } from "./Dock.tsx"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
@@ -36,10 +39,8 @@ export function Formular(props: {
 }) {
   const { editing, controller } = props
   const pageChange = useAtomValue(Editor.pageChangeAtom)
-  const selected = useAtomValue(Editor.selectedAtom)
   const lang = useAtomValue(Editor.languageAtom)
   if (lang !== null && pageChange !== "delete") return <TranslationCard editing={editing} controller={controller} lang={lang} title={props.title} />
-  if (selected !== null && pageChange !== "delete") return <SectionCard editing={editing} controller={controller} path={selected} />
   const summary = props.pages.find((page) => page.id === editing.page)
   return (
     <section className="card formular" aria-label="Formular">
@@ -58,9 +59,13 @@ export function Formular(props: {
 
 type Tab = "page" | "settings"
 
+/** The tab the card shows of a record, which stays when the card moves to another place. Every record opens at what it is about. */
+const tabAtom = Atom.make<{ readonly record: string; readonly tab: Tab } | null>(null).pipe(Atom.keepAlive)
+
 /**
  * What the Page is about, and beside it what is about the Page: two tabs, the first with the name of its
- * Template. Whatever leads to a Field, such as the bar or a click on the page, opens the tab it is on.
+ * Template. They stay whatever is selected: a Section's Fields stand in the first one, and a press on it leads to the
+ * Page's own. Whatever leads to a Field, such as the bar or a click on the page, opens the tab it is on.
  */
 function PageFields(props: Parameters<typeof Formular>[0] & { readonly template: Dump.Template | undefined }) {
   const { editing, controller, template } = props
@@ -70,22 +75,31 @@ function PageFields(props: Parameters<typeof Formular>[0] & { readonly template:
   // What the Page is called comes first, wherever the Schema has it.
   const own = fields.filter((field) => field.setting !== true).toSorted((a, b) => Number(b.name === "title") - Number(a.name === "title"))
   const isTabbed = settings.length > 0 || hasSettings(editing)
+  const section = useAtomValue(Editor.selectedAtom)
   const focused = useAtomValue(Editor.focusAtom)
   const selected = useAtomValue(Editor.selectedFieldAtom)
-  const at = focused ?? selected
-  const [tab, setTab] = useState<Tab>("page")
-  const [seen, setSeen] = useState<string | null>(null)
-  if (at !== seen) {
-    setSeen(at)
-    if (at !== null) setTab(at.startsWith("$") || at.endsWith(":$slug") || settings.some((field) => field.name === FieldPath.field(at)) ? "settings" : "page")
-  }
+  const at = focused ?? selected ?? section
+  const [shown, setShown] = useAtom(tabAtom)
+  const tab = shown?.record === editing.page ? shown.tab : "page"
+  const wanted = at === null ? null : at.startsWith("$") || at.endsWith(":$slug") || settings.some((field) => field.name === FieldPath.field(at)) ? "settings" : "page"
+  useLayoutEffect(() => {
+    if (at !== null && wanted !== null) setShown({ record: editing.page, tab: wanted })
+  }, [at, wanted, editing.page, setShown])
+  const narrow = useNarrow()
   const id = useId()
   const buttons = useRef<HTMLDivElement>(null)
-  if (!isTabbed) return <FieldList fields={own} at={(name) => name} controller={controller} />
+  const page = section === null ? <FieldList fields={own} at={(name) => name} controller={controller} /> : <SectionFields editing={editing} controller={controller} path={section} />
+  if (!isTabbed) return page
   const tabs = [
     { name: "page", label: template?.label ?? "Seite" },
     { name: "settings", label: "Einstellungen" },
   ] as const
+  const go = (name: Tab) => {
+    controller.select(null)
+    setShown({ record: editing.page, tab: name })
+    // The card of a Section lies far down the page on a narrow screen, and the Page's own above it.
+    if (section !== null && narrow) requestAnimationFrame(() => afterPress(() => document.querySelector(".ws-card")?.scrollIntoView({ block: "start" })))
+  }
   return (
     <>
       <div
@@ -95,19 +109,19 @@ function PageFields(props: Parameters<typeof Formular>[0] & { readonly template:
         ref={buttons}
         onKeyDown={(event) => {
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
-          setTab(tab === "page" ? "settings" : "page")
+          go(tab === "page" ? "settings" : "page")
           buttons.current?.querySelector<HTMLElement>('[aria-selected="false"]')?.focus()
         }}
       >
         {tabs.map(({ name, label }) => (
-          <button key={name} type="button" role="tab" id={`${id}-${name}`} aria-selected={tab === name} aria-controls={`${id}-panel`} tabIndex={tab === name ? 0 : -1} onClick={() => setTab(name)}>
+          <button key={name} type="button" role="tab" id={`${id}-${name}`} aria-selected={tab === name} aria-controls={`${id}-panel`} tabIndex={tab === name ? 0 : -1} onClick={() => go(name)}>
             {label}
           </button>
         ))}
       </div>
       <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
         {tab === "page" ? (
-          <FieldList fields={own} at={(name) => name} controller={controller} />
+          page
         ) : (
           <PageSettings editing={editing} controller={controller} pages={props.pages} template={template}>
             <FieldList fields={settings} at={(name) => name} controller={controller} />
@@ -139,8 +153,8 @@ export function FieldList(props: { readonly fields: ReadonlyArray<Dump.Field>; /
   )
 }
 
-/** The fields card for one Section: its type, its place, and its Fields at paths through its ID. */
-function SectionCard(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly path: string }) {
+/** The Fields of one Section, at paths through its ID, below its type and its place. */
+function SectionFields(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly path: string }) {
   const field = FieldPath.field(props.path)
   const sections = Sections.of(useAtomValue(Editor.valueAtom(field)))
   const index = sections.findIndex((section) => `${field}/${section.id}` === props.path)
@@ -148,13 +162,13 @@ function SectionCard(props: { readonly editing: Editor.Editing; readonly control
   if (section === undefined) return null
   const type = props.editing.kit[section.type]
   return (
-    <section className="card formular" aria-label="Formular">
-      <header className="card-h">
-        <h1 className="card-t">{type?.label ?? section.type}</h1>
+    <>
+      <div className="card-sec">
+        <h2 className="card-t">{type?.label ?? section.type}</h2>
         <span className="card-sub">
           Abschnitt {index + 1} von {sections.length}
         </span>
-      </header>
+      </div>
       {type === undefined ? (
         <p className="hint">Diesen Abschnitt kennt der Baukasten nicht mehr. Du kannst ihn entfernen.</p>
       ) : (
@@ -163,7 +177,7 @@ function SectionCard(props: { readonly editing: Editor.Editing; readonly control
           <FieldList fields={type.fields} at={(name) => `${props.path}/${name}`} controller={props.controller} />
         </>
       )}
-    </section>
+    </>
   )
 }
 
@@ -184,12 +198,10 @@ export function FieldEditor(props: EditorProps<Dump.Field> & { /** An input of i
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const field = ref.current
-    const card = field?.closest(".ws-card")
     // The person is already in the Field: scrolling now would move a button from under the press that focused it.
-    if (!selected || field === null || card === null || card === undefined || field.contains(document.activeElement)) return
-    const [top, bottom] = [field.getBoundingClientRect().top - card.getBoundingClientRect().top, field.getBoundingClientRect().bottom - card.getBoundingClientRect().bottom]
-    // Only the card scrolls, so the page beside it stays where the person clicked.
-    if (top < 0 || bottom > 0) card.scrollTop += top - 24
+    if (!selected || field === null || field.contains(document.activeElement)) return
+    const card = Card.around(field)
+    if (card !== null) Card.show(card, field.getBoundingClientRect())
   }, [selected])
   // A Translation's own box takes its cursor, with the German below it in view, and the outline that of a sections Field.
   useFocus((FieldPath.translation(path)?.inner ?? "") !== FieldPath.VALUE && props.field.type !== "sections" ? path : null, ref)

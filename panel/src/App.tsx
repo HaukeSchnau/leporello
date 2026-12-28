@@ -12,7 +12,7 @@ import { Brand, useSiteName } from "./Brand.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
 import { Drafts } from "./Drafts.ts"
-import { Dockable, useDock, useNarrow } from "./Dock.tsx"
+import { useNarrow } from "./Dock.tsx"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
@@ -332,8 +332,8 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
 
 /**
  * The open Page's three Surfaces: the outline rail pinned on the left, the page preview in the middle
- * and the fields card docked on the right, or in the flow under its Section. On a narrow screen the
- * card is always in the flow, and the rail is the minimap.
+ * and the fields card on the right. On a narrow screen the card opens in the flow, under its Section, and the
+ * rail is the minimap.
  */
 function Workspace(props: {
   readonly page: string
@@ -353,14 +353,11 @@ function Workspace(props: {
   const { editing } = props
   const fields = editing?.fields ?? Dump.fieldsOf(props.dump, props.summary?.template ?? "") ?? []
   const hasSections = fields.some((field) => field.type === "sections")
-  const dock = useDock()
   const [shown, setShown] = useState<Document | null>(null)
-  const docked = !narrow && (dock.docked || !hasSections)
-  const formular = editing === null ? <ComingCard title={props.title} /> : <Formular editing={editing} controller={props.controller} title={props.title} pages={props.pages} dump={props.dump} />
-  const card = narrow || !hasSections || editing === null ? formular : <Dockable dock={dock}>{formular}</Dockable>
-  const anchored = !docked && selected !== null
+  const card = editing === null ? <ComingCard title={props.title} /> : <Formular editing={editing} controller={props.controller} title={props.title} pages={props.pages} dump={props.dump} />
+  const anchored = narrow && selected !== null
   return (
-    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""} data-view={view} inert={reopening}>
+    <div className="ws" data-outline={hasSections ? "" : undefined} data-view={view} inert={reopening}>
       {editing !== null && <LanguageSwitch editing={editing} />}
       {editing !== null && hasSections && !narrow && <Abschnitte editing={editing} controller={props.controller} />}
       {editing !== null && hasSections && narrow && <Minimap editing={editing} controller={props.controller} page={shown} />}
@@ -369,7 +366,7 @@ function Workspace(props: {
         page={props.page}
         pages={props.pages}
         controller={props.controller}
-        docked={docked}
+        docked={!narrow}
         anchored={anchored ? card : undefined}
         onShown={setShown}
         header={

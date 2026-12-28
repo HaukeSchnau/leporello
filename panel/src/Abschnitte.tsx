@@ -104,7 +104,7 @@ function Row(props: {
   const sortable = useSortable({ id: section.id })
   const type = props.editing.kit[section.type]
   const name = type?.label ?? section.type
-  const variant = section.variant === null ? undefined : type?.variants[section.variant]
+  const variant = type === undefined || section.variant === null || Object.keys(type.variants).length < 2 ? undefined : type.variants[section.variant]
   const label = sectionLabel(props.position)
   const words = type === undefined ? undefined : Names.words(type.fields, section.fields)
   return (

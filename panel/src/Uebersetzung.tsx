@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { type RefObject, useContext, useEffect, useMemo, useRef } from "react"
 import { Api } from "./Api.ts"
+import { Card } from "./Card.ts"
 import { Caret } from "./Caret.ts"
 import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
@@ -408,18 +409,31 @@ export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | nu
   const wanted = useAtomValue(Editor.focusAtom) === path && path !== null
   useEffect(() => {
     if (!wanted) return
-    // On a narrow screen the card shows only once it is placed under its Section.
-    const frame = requestAnimationFrame(() => {
+    let frame = 0
+    const put = () => {
+      // On a narrow screen the card shows only once it is placed under its Section, which waits for the page.
+      if (box.current?.checkVisibility({ visibilityProperty: true }) === false) {
+        frame = requestAnimationFrame(put)
+        return
+      }
       registry.set(Editor.focusAtom, null)
-      box.current?.scrollIntoView({ block: "center" })
-      // A rich text's tools stand before its text, and an empty list or picture has only the button that fills it.
-      const target = [input, "select", "button"].map((selector) => box.current?.querySelector<HTMLElement>(selector)).find((element) => element != null)
+      const card = box.current === null ? null : Card.around(box.current)
+      if (card !== null && box.current !== null) Card.show(card, box.current.getBoundingClientRect())
+      else if (box.current !== null) Card.showInFlow(box.current)
       const clicked = registry.get(Editor.clickedAtom)
+      // A rich text's tools stand before its text, and an empty list or picture has only the button that fills it.
+      const first = [input, "select", "button"].map((selector) => box.current?.querySelector<HTMLElement>(selector)).find((element) => element != null)
+      const target = first instanceof HTMLInputElement && first.type === "checkbox" && box.current !== null ? (Caret.tick(box.current, clicked === null || clicked === "beside" ? null : clicked.shown) ?? first) : first
       registry.set(Editor.clickedAtom, null)
       if (clicked === "beside") return
       target?.focus({ preventScroll: true })
-      if (clicked !== null && target !== undefined) Caret.put(target, clicked)
-    })
+      if (clicked === null || target === undefined) return
+      Caret.put(target, clicked)
+      // In a long text the words that were clicked may lie far below its start.
+      const caret = target?.isContentEditable === true ? document.getSelection()?.getRangeAt(0).getBoundingClientRect() : undefined
+      if (card !== null && caret !== undefined && caret.height > 0) Card.show(card, caret)
+    }
+    frame = requestAnimationFrame(put)
     return () => cancelAnimationFrame(frame)
   }, [wanted, registry, box, input])
 }

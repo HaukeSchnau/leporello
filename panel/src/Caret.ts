@@ -1,7 +1,14 @@
 import { Words } from "./Words.ts"
 
-/** Puts the cursor into a Field of the form at the words someone clicked on the page. */
+/** The tick of several that stands for the words someone clicked on the page, or else the first one set. */
+export const tick = (box: HTMLElement, shown: string | null): HTMLElement | null => {
+  const ticks = [...box.querySelectorAll<HTMLInputElement>("input[type=checkbox], input[type=radio]")]
+  return ticks.find((input) => input.closest("label")?.textContent?.trim() === shown?.trim()) ?? ticks.find((input) => input.checked) ?? null
+}
+
+/** Puts the cursor into a Field of the form at the words someone clicked on the page. A number is there to be written over. */
 export const put = (input: HTMLElement, words: { readonly shown: string; readonly offset: number }) => {
+  if (input instanceof HTMLInputElement && ["numeric", "decimal"].includes(input.inputMode)) return input.select()
   if (input instanceof HTMLTextAreaElement || (input instanceof HTMLInputElement && ["text", "tel", "search", "url"].includes(input.type))) {
     const place = Words.placeIn(input.value, words.shown, words.offset)
     input.setSelectionRange(place, place)

@@ -73,7 +73,7 @@ for (const viewport of [
 
       await select(page, 3)
       await expect(variants(page).locator("label")).toHaveText(["Normal", "Zentriert"])
-      await expect(tones(page).locator("label")).toHaveText(["Hell"])
+      await expect(tones(page), "One Tone is no choice.").toHaveCount(0)
     })
 
     test("switching re-renders the Section, undo reverts it, and Publish writes $variant and $tone", async ({ page, site }) => {

@@ -1086,6 +1086,7 @@ export const make = (options: {
     // Publishing reopens the same record, which keeps what the person worked on.
     if (current()?.page !== page) {
       registry.set(selectionAtom, null)
+      registry.set(fieldAtom, null)
       registry.set(leftFieldsAtom, new Set())
     }
     // What this session has open stays on the screen; what an earlier login left may be another account's.

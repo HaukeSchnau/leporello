@@ -84,7 +84,7 @@ for (const [width, height] of [
       const last = page.getByRole("menu").getByRole("menuitem").last()
       const label = (await last.innerText()).split("\n")[0] ?? ""
       await last.click()
-      await expect(page.getByRole("region", { name: "Formular" }).getByRole("heading", { level: 1 })).toHaveText(label)
+      await expect(page.getByRole("region", { name: "Formular" }).getByRole("heading", { level: 2 }).first()).toHaveText(label)
     })
   })
 }

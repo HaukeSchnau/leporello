@@ -2819,6 +2819,16 @@ video.player {
 .ws[data-outline]:has(> .ue-bar) {
   grid-template-areas: "lang lang lang" "outline seite card";
 }
+/* The languages stand above them until the page scrolls. */
+@media (min-width: 900px) {
+  /* At the end of a page they reach into the margin below it, or their heads would slide under the bar. */
+  .ws > :is(.outline, .ws-card) {
+    margin-bottom: -40px;
+  }
+  .ws:has(> .ue-bar) > :is(.outline, .ws-card) {
+    max-height: calc(100dvh - var(--bar, 0px) - 76px);
+  }
+}
 @media (max-width: 899px) {
   .ws:has(> .ue-bar),
   .ws[data-outline]:has(> .ue-bar) {
@@ -3668,49 +3678,6 @@ dl.vs-times dd {
 
 /* ---------- where the card sits, and the minimap rail on a narrow screen ---------- */
 
-.dock {
-  position: relative;
-}
-.dock-btn {
-  position: absolute;
-  top: 14px;
-  right: 16px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-  font-size: calc(12px + var(--up));
-  color: var(--c-mute);
-}
-.dock-btn:hover {
-  color: var(--c-ink);
-}
-.dock-btn svg {
-  width: 14px;
-  height: 14px;
-}
-.dock .card-h {
-  padding-right: 150px;
-}
-@media (min-width: 900px) {
-  .ws[data-flow],
-  .ws[data-flow]:has(> .ue-bar) {
-    grid-template-columns: 196px minmax(0, 1fr);
-    grid-template-areas: "lang lang" "outline card" "outline seite";
-  }
-  /* In the flow the page scrolls, not the card. */
-  .ws[data-flow] > .ws-card {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    padding: 0;
-    margin: 0;
-  }
-  .ws[data-flow] .dock {
-    max-width: 640px;
-    margin: 0 auto;
-  }
-}
 @media (max-width: 899px) {
   /* The rail takes the mat's margin, so the page keeps its width. */
   .ws[data-outline],
@@ -3881,10 +3848,6 @@ html:has(.mm-outline) {
   .ol-act {
     width: 44px;
     height: 44px;
-  }
-  .dock-btn {
-    top: 4px;
-    min-height: 44px;
   }
   .ol-page,
   .ol-pick {
@@ -4738,6 +4701,29 @@ a.row-a:hover,
   gap: 18px;
   margin: 0 0 16px;
   border-bottom: 1px solid var(--c-line);
+}
+/* Beside the page the card scrolls below them. */
+@media (min-width: 900px) {
+  .ws-card .form-tabs {
+    position: sticky;
+    top: -4px;
+    z-index: 2;
+    background: var(--c-surf);
+  }
+}
+/* Under a Section the card is about that alone. */
+.seite-card .formular:has(.card-sec) > .card-h {
+  display: none;
+}
+/* Below the page it is the last thing there is, and still comes up to the bar. */
+.seite-card[data-below] {
+  padding-bottom: 50dvh;
+}
+.card-sec {
+  margin-bottom: 14px;
+}
+.card-sec .card-t {
+  margin: 0;
 }
 .form-tabs button {
   min-height: 34px;
