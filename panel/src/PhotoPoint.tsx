@@ -62,6 +62,12 @@ const useSurround = (src: string, wanted: boolean): string | null => {
   return made?.src === src ? made.around : null
 }
 
+/** What of a photo stays visible, in words, as where two versions of a Page are compared. */
+export const said = (value: unknown): string => {
+  const point = pointOf(value)
+  return isWhole(value) ? "Das ganze Foto" : point === null ? "Die Mitte" : `Eine Stelle, ${point.x} % von links und ${point.y} % von oben`
+}
+
 const within = (value: number) => Math.min(100, Math.max(0, Math.round(value)))
 
 const ARROWS: Readonly<Record<string, readonly [number, number]>> = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, -STEP], ArrowDown: [0, STEP] }
