@@ -24,14 +24,20 @@ final readonly class ChangeSet
     private const array AFTER_APPLIED = ['publishAt', 'revertAt', 'reverts', 'note'];
     /** Keys only a pending file carries: when an editing set was last saved, the Page it edits when it changes only photos on it, who wrote it when someone took it over from them, and who rejected a set, when and why. */
     private const array PENDING_ONLY = ['updatedAt', 'record', 'writtenBy', 'rejectedBy', 'rejectedAt', 'reason'];
+    /** The key among them that stands for $record. */
+    private const string RECORD = 'record';
     private const array STATUSES = ['editing', 'proposed', 'approved', 'conflicted', 'rejected'];
 
     /** Who discards an editing set left untouched for too long. */
     public const string DISCARD = 'system:discard';
 
+    private ?string $record;
+
     /**
      * @param array<string, string> $meta the optional keys above that are set
      * @param list<FieldChange> $changes
+     * @param ?string $record the Page or media file the set is about, null for that of its first change. It has no
+     *     default: whoever makes a set from another says which it is, so none loses it on the way.
      * @param ?int $rev an editing set's autosave counter
      * @param ?int $baseSeq the head seq an editing set started from
      * @param mixed $conflicts a conflicted set's conflicts, kept as they are
@@ -47,6 +53,7 @@ final readonly class ChangeSet
         public string $author,
         private array $meta,
         public array $changes,
+        ?string $record,
         public ?int $rev = null,
         public ?int $baseSeq = null,
         private mixed $conflicts = null,
@@ -54,7 +61,9 @@ final readonly class ChangeSet
         private array $pending = [],
         private ?\stdClass $redaction = null,
         public ?string $appliedAt = null,
-    ) {}
+    ) {
+        $this->record = $record ?? $changes[0]->page ?? null;
+    }
 
     /** @param string $sourceLanguage a change without `lang` addresses the same value as one in this language */
     public static function fromJson(string $json, string $path, string $sourceLanguage): self
@@ -113,7 +122,7 @@ final readonly class ChangeSet
         }
         $live = self::of($entry, 'live', $path);
 
-        return new self($live->id, 'live', $live->format, $live->author, $live->meta, $live->changes, migration: $live->migration, redaction: $redaction, appliedAt: $entry->appliedAt);
+        return new self($live->id, 'live', $live->format, $live->author, $live->meta, $live->changes, $live->record, migration: $live->migration, redaction: $redaction, appliedAt: $entry->appliedAt);
     }
 
     /**
@@ -161,7 +170,10 @@ final readonly class ChangeSet
             $changes[] = FieldChange::fromJson($change, "$path changes[$i]");
         }
 
-        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $rev, $baseSeq, $conflicts, $migration, $pending);
+        $record = $pending[self::RECORD] ?? null;
+        unset($pending[self::RECORD]);
+
+        return new self($set->id, $status, $set->format, $set->author, $meta, $changes, $record, $rev, $baseSeq, $conflicts, $migration, $pending);
     }
 
     /**
@@ -172,7 +184,7 @@ final readonly class ChangeSet
      */
     public static function editing(string $id, int $format, string $author, string $createdAt, int $baseSeq, array $changes): self
     {
-        return new self($id, 'editing', $format, $author, ['createdAt' => $createdAt], $changes, 1, $baseSeq);
+        return new self($id, 'editing', $format, $author, ['createdAt' => $createdAt], $changes, null, 1, $baseSeq);
     }
 
     /**
@@ -184,7 +196,7 @@ final readonly class ChangeSet
     {
         $meta = array_filter(['createdAt' => $createdAt, 'publishAt' => $publishAt, 'revertAt' => $revertAt, 'note' => $note], is_string(...));
 
-        return new self($id, 'proposed', $format, $author, $meta, $changes);
+        return new self($id, 'proposed', $format, $author, $meta, $changes, null);
     }
 
     /**
@@ -226,7 +238,7 @@ final readonly class ChangeSet
      */
     public static function migration(string $id, string $migration, int $from, int $to, string $createdAt, array $changes): self
     {
-        return new self($id, 'approved', $from, 'system:migrate', ['createdAt' => $createdAt], $changes, migration: [$migration, $to]);
+        return new self($id, 'approved', $from, 'system:migrate', ['createdAt' => $createdAt], $changes, null, migration: [$migration, $to]);
     }
 
     /**
@@ -237,7 +249,7 @@ final readonly class ChangeSet
      */
     public static function redaction(string $id, int $format, array $redaction, string $by = 'system:cli'): self
     {
-        return new self($id, 'approved', $format, $by, [], [], redaction: (object) $redaction);
+        return new self($id, 'approved', $format, $by, [], [], null, redaction: (object) $redaction);
     }
 
     /** The deleted Page or media file that a `redact` erased whole, by the record of it in the log, or null for any other set. */
@@ -263,7 +275,7 @@ final readonly class ChangeSet
     {
         $rev = $this->rev === null ? null : $this->rev + 1;
 
-        return new self($this->id, $this->status, $format, $this->author, $this->meta, $changes, $rev, $this->baseSeq, $this->conflicts, pending: $this->pending);
+        return new self($this->id, $this->status, $format, $this->author, $this->meta, $changes, $this->record, $rev, $this->baseSeq, $this->conflicts, pending: $this->pending);
     }
 
     /**
@@ -273,7 +285,7 @@ final readonly class ChangeSet
      */
     public static function bySync(string $id, int $format, array $changes): self
     {
-        return new self($id, 'approved', $format, 'sync', [], $changes);
+        return new self($id, 'approved', $format, 'sync', [], $changes, null);
     }
 
     /**
@@ -315,7 +327,7 @@ final readonly class ChangeSet
     /** @param list<FieldChange> $changes */
     public function withChanges(array $changes): self
     {
-        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $this->pending, $this->redaction, $this->appliedAt);
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->record, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $this->pending, $this->redaction, $this->appliedAt);
     }
 
     /**
@@ -330,7 +342,7 @@ final readonly class ChangeSet
         $meta = ['createdAt' => $now, 'publishAt' => $this->meta['revertAt'], 'reverts' => $this->id];
         $changes = array_map(static fn (FieldChange $change) => $change->inverse(), $this->changes);
 
-        return new self('rv_' . substr($this->id, 3), 'approved', $this->format, 'schedule', $meta, $changes);
+        return new self('rv_' . substr($this->id, 3), 'approved', $this->format, 'schedule', $meta, $changes, $this->record);
     }
 
     public function createdAt(): ?string
@@ -389,7 +401,7 @@ final readonly class ChangeSet
     {
         $pending = $this->pending + $draft->writer() + ['writtenBy' => $draft->author];
 
-        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $pending);
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $this->changes, $this->record, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $pending);
     }
 
     /** Why a person rejected this Proposal, if they said. */
@@ -416,7 +428,7 @@ final readonly class ChangeSet
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */
     public function conflicted(array $conflicts): self
     {
-        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $conflicts, pending: $this->pending);
+        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->record, $this->rev, $this->baseSeq, $conflicts, pending: $this->pending);
     }
 
     /**
@@ -427,7 +439,7 @@ final readonly class ChangeSet
      */
     public function edited(array $changes, string $now): self
     {
-        return new self($this->id, 'editing', $this->format, $this->author, $this->meta, $changes, ($this->rev ?? 0) + 1, $this->baseSeq, pending: ['updatedAt' => $now] + $this->writer());
+        return new self($this->id, 'editing', $this->format, $this->author, $this->meta, $changes, $this->record, ($this->rev ?? 0) + 1, $this->baseSeq, pending: ['updatedAt' => $now] + $this->writer());
     }
 
     /**
@@ -438,13 +450,13 @@ final readonly class ChangeSet
     {
         $meta = ['createdAt' => $now, 'approvedBy' => $author, 'reverts' => $live->id];
 
-        return new self($id, 'approved', $format, $author, $meta, array_map(static fn (FieldChange $change) => $change->inverse(), $live->changes));
+        return new self($id, 'approved', $format, $author, $meta, array_map(static fn (FieldChange $change) => $change->inverse(), $live->changes), $live->record);
     }
 
     /** This set approved by $by, who the log then names: a Proposal an Assistant publishes, or a set a person resolved. */
     public function approved(string $by): self
     {
-        return new self($this->id, 'approved', $this->format, $this->author, ['approvedBy' => $by] + $this->meta, $this->changes, migration: $this->migration, pending: $this->writer());
+        return new self($this->id, 'approved', $this->format, $this->author, ['approvedBy' => $by] + $this->meta, $this->changes, $this->record, migration: $this->migration, pending: $this->writer());
     }
 
     /** This Proposal rejected by $by, with their reason if they gave one: the record its Assistant reads, until pruning deletes it. */
@@ -452,7 +464,7 @@ final readonly class ChangeSet
     {
         $pending = ['rejectedBy' => $by, 'rejectedAt' => $now] + ($reason === null ? [] : ['reason' => $reason]);
 
-        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, pending: $pending);
+        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->record, pending: $pending);
     }
 
     /**
@@ -463,7 +475,7 @@ final readonly class ChangeSet
      */
     public function proposedAgain(?array $changes = null): self
     {
-        return new self($this->id, 'proposed', $this->format, $this->author, array_diff_key($this->meta, ['approvedBy' => true]), $changes ?? $this->changes);
+        return new self($this->id, 'proposed', $this->format, $this->author, array_diff_key($this->meta, ['approvedBy' => true]), $changes ?? $this->changes, $this->record);
     }
 
     /**
@@ -488,7 +500,7 @@ final readonly class ChangeSet
     {
         $meta = ['approvedBy' => $by, 'publishAt' => $publishAt] + array_filter(['revertAt' => $revertAt], is_string(...)) + array_diff_key($this->meta, ['revertAt' => true]);
 
-        return new self($this->id, 'approved', $this->format, $this->author, $meta, $this->changes, $this->rev, $this->baseSeq, pending: $this->writer());
+        return new self($this->id, 'approved', $this->format, $this->author, $meta, $this->changes, $this->record, $this->rev, $this->baseSeq, pending: $this->writer());
     }
 
     /**
@@ -499,7 +511,7 @@ final readonly class ChangeSet
     {
         $meta = array_diff_key($this->meta, ['approvedBy' => true, 'publishAt' => true, 'revertAt' => true, 'reverts' => true]);
 
-        return new self($id, 'editing', $this->format, $author, $meta, array_values(array_filter($this->changes, static fn (FieldChange $change): bool => $change->field !== Page::SORT)), ($this->rev ?? 0) + 1, $this->baseSeq ?? $head, pending: ['updatedAt' => $now] + $this->writer() + ($this->author === $author || !str_starts_with($this->author, 'user:') ? [] : ['writtenBy' => $this->author]));
+        return new self($id, 'editing', $this->format, $author, $meta, array_values(array_filter($this->changes, static fn (FieldChange $change): bool => $change->field !== Page::SORT)), $this->record, ($this->rev ?? 0) + 1, $this->baseSeq ?? $head, pending: ['updatedAt' => $now] + $this->writer() + ($this->author === $author || !str_starts_with($this->author, 'user:') ? [] : ['writtenBy' => $this->author]));
     }
 
     /** Whether this is the `rv_` set that ends a scheduled change. */
@@ -516,7 +528,7 @@ final readonly class ChangeSet
     {
         $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => self::DISCARD, 'rejectedAt' => $now, 'reason' => 'no one saved it for 90 days'] + $this->writer();
 
-        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, pending: $pending);
+        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->record, pending: $pending);
     }
 
     /** This editing set discarded by its author. It stays in `pending/` like one no one saved, so that they can have it back. */
@@ -524,7 +536,7 @@ final readonly class ChangeSet
     {
         $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => $this->author, 'rejectedAt' => $now] + $this->writer();
 
-        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, pending: $pending);
+        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->record, $this->rev, $this->baseSeq, pending: $pending);
     }
 
     /** This draft in the hands of $by, who took it over at $now: what its author is told, for as long as a discarded one stays. */
@@ -532,15 +544,13 @@ final readonly class ChangeSet
     {
         $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => $by, 'rejectedAt' => $now];
 
-        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, pending: $pending);
+        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->record, $this->rev, $this->baseSeq, pending: $pending);
     }
 
     /** This draft as the draft $id of $author, who took it over. It keeps when it was begun, and the live Site it was begun on. */
     public function handedTo(string $id, string $author, string $now): self
     {
-        $record = array_intersect_key($this->pending, ['record' => true]);
-
-        return new self($id, 'editing', $this->format, $author, $this->meta, $this->changes, 1, $this->baseSeq, pending: ['updatedAt' => $now] + $record + $this->writer() + ['writtenBy' => $this->author]);
+        return new self($id, 'editing', $this->format, $author, $this->meta, $this->changes, $this->record, 1, $this->baseSeq, pending: ['updatedAt' => $now] + $this->writer() + ['writtenBy' => $this->author]);
     }
 
     /**
@@ -550,7 +560,7 @@ final readonly class ChangeSet
      */
     public function leftWith(string $id, array $changes): self
     {
-        return new self($id, 'editing', $this->format, $this->author, $this->meta, $changes, 1, $this->baseSeq, pending: ['updatedAt' => (string) $this->updatedAt()] + $this->writer());
+        return new self($id, 'editing', $this->format, $this->author, $this->meta, $changes, $this->record, 1, $this->baseSeq, pending: ['updatedAt' => (string) $this->updatedAt()] + $this->writer());
     }
 
     /** Whether someone else took this draft over from its author. */
@@ -705,9 +715,8 @@ final readonly class ChangeSet
     }
 
     /**
-     * Whether this set edits the record $record, a Page or a media file: its first change is on it,
-     * and every other is on it or on a media file, such as a file deleted together with the Page that
-     * alone used it.
+     * Whether this set edits the record $record, a Page or a media file: it is about that one, and every
+     * change is on it or on a media file, such as a file deleted together with the Page that alone used it.
      */
     public function edits(string $record): bool
     {
@@ -715,18 +724,19 @@ final readonly class ChangeSet
             && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $record && !MediaChanges::addresses($change)) === [];
     }
 
-    /** The Page or the media file this set edits: that of its first change, or the Page on which it describes photos and changes nothing else. */
+    /**
+     * The Page or the media file this set is about, whatever became of its changes since. It is that of its first
+     * change when nobody said another, such as the Page on which a draft only describes photos.
+     */
     public function record(): ?string
     {
-        return $this->pending['record'] ?? $this->changes[0]->page ?? null;
+        return $this->record;
     }
 
-    /** This editing set as one of the record $record, which it names itself only when its changes don't. */
+    /** This set as one about the record $record. */
     public function on(string $record): self
     {
-        $pending = array_diff_key($this->pending, ['record' => true]) + (($this->changes[0]->page ?? $record) === $record ? [] : ['record' => $record]);
-
-        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $pending);
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $this->changes, $record, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $this->pending, $this->redaction, $this->appliedAt);
     }
 
     /** Whether this set only changes what files of the library say about themselves, as describing the photos of a Page does. */
@@ -776,6 +786,8 @@ final readonly class ChangeSet
             + ['format' => $this->format, 'author' => $this->author]
             + $this->meta(self::BEFORE_APPLIED)
             + $this->pending
+            // A release from before the key reads every set that has no need of it.
+            + ($this->record === ($this->changes[0]->page ?? null) ? [] : [self::RECORD => $this->record])
             + $this->meta(self::AFTER_APPLIED)
             + ($this->conflicts === null ? [] : ['conflicts' => $this->conflicts])
             + $this->migrationJson()

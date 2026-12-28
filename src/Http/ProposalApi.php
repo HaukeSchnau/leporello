@@ -267,7 +267,7 @@ final readonly class ProposalApi
         $labels = array_column(Proposal::ofChangeSet($this->schema, new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp")), $set)->shown(), 'label');
         $moved = [];
         foreach ($open ? $this->sets->moved($set) : [] as $change) {
-            $moved[self::at($change['page'] ?? $set->changes[0]->page, $change['field'], $change['lang'] ?? null)] = $change['now'];
+            $moved[self::at($change['page'] ?? (string) $set->record(), $change['field'], $change['lang'] ?? null)] = $change['now'];
         }
         $changes = [];
         foreach ($set->changes as $i => $change) {

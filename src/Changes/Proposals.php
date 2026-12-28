@@ -40,7 +40,7 @@ final readonly class Proposals
     /** @return list<ChangeSet> the Proposals that are neither live nor rejected, newest first */
     public function open(): array
     {
-        $open = array_filter(iterator_to_array($this->sets->pending(), false), static fn (ChangeSet $set): bool => $set->isOpenProposal());
+        $open = array_filter($this->sets->pending(), static fn (ChangeSet $set): bool => $set->isOpenProposal());
         usort($open, static fn (ChangeSet $a, ChangeSet $b): int => [$b->createdAt(), $b->id] <=> [$a->createdAt(), $a->id]);
 
         return $open;
@@ -53,7 +53,7 @@ final readonly class Proposals
             return null;
         }
         try {
-            $set = $this->pending($id);
+            $set = $this->publish->pending()->get($id);
             $log = new ChangeLog("$this->changes/log", $this->files);
             $seq = $set === null ? $log->seqOf($id) : null;
             $set ??= $seq === null ? null : $log->changeSet($seq);
@@ -68,11 +68,11 @@ final readonly class Proposals
     public function reject(string $id, string $by, ?string $reason): bool
     {
         return $this->publish->hold(function () use ($id, $by, $reason): bool {
-            $set = $this->pending($id);
+            $set = $this->publish->pending()->get($id);
             if ($set?->isOpenProposal() !== true) {
                 return false;
             }
-            $this->write($set->rejected($by, TestHooks::now(), $reason));
+            $this->publish->pending()->put($set->rejected($by, TestHooks::now(), $reason));
 
             return true;
         });
@@ -91,7 +91,7 @@ final readonly class Proposals
     public function resolve(string $id, string $hash, array $resolutions): string
     {
         return $this->publish->hold(function () use ($id, $hash, $resolutions): string {
-            $set = $this->pending($id);
+            $set = $this->publish->pending()->get($id);
             if ($set?->isOpenProposal() !== true) {
                 return 'closed';
             }
@@ -105,21 +105,9 @@ final readonly class Proposals
             if ($resolved->changes === []) {
                 return 'nothing';
             }
-            $this->write($set->proposedAgain($resolved->changes));
+            $this->publish->pending()->put($set->proposedAgain($resolved->changes));
 
             return 'resolved';
         });
-    }
-
-    private function pending(string $id): ?ChangeSet
-    {
-        $json = @file_get_contents("$this->changes/pending/$id.json");
-
-        return $json === false ? null : ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
-    }
-
-    private function write(ChangeSet $set): void
-    {
-        $this->files->replace("$this->changes/pending/$set->id.json", $set->toJson());
     }
 }

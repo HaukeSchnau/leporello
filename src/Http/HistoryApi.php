@@ -39,6 +39,7 @@ use Leporello\Users\People;
  *     GET  pages|media/<id>/history?before=<seq>  the versions of one record, 30 at a time
  *     GET  pages|media/<id>/history/<seq>       what it held after that entry, ready to be brought back
  *     GET  pages/<id>/history/<seq>/preview     the Page as it was then
+ *     GET  pages|media/<id>/revert?id=<cs_>&alone=1  what undoing that entry from there would change online now
  *     GET  trash                                the deleted Pages and files, and the drafts the person discarded
  *     POST trash/<id> {way?, below?}            brings one back
  *     DELETE trash/<id>                         erases one for good, for admins
@@ -100,7 +101,7 @@ final class HistoryApi
         $this->people = People::of($site);
         $this->publish = Publish::of($site, $this->schema, AfterTheAnswer::index(...));
         $this->history = new History($site, $this->publish);
-        $this->words = new ChangeWords($this->schema, (new Titles($this->schema, $this->pages, $this->library, $this->history))->of(...));
+        $this->words = new ChangeWords($this->schema, (new Titles($this->schema, $this->pages, $this->library, $this->history))->of(...), $this->history->bringsBack(...));
         $this->sets = new EditingChangeSets($site->content, $this->schema, $this->publish);
         $this->trash = new Trash($site, $this->publish, $this->history, $this->sets);
     }
@@ -311,7 +312,7 @@ final class HistoryApi
                 $undo = Reverts::offer(Reverts::own($set, $record, $live instanceof Page ? $live : null), $record, $reverts[$set->id] ?? []);
                 $versions[] = ['seq' => $seq, 'id' => $set->id] + $this->by($set) + ['what' => $this->said($seq, $set, $record, $live)]
                     + ($undo === null ? [] : ['undo' => $undo])
-                    + ($set->reverts() === null ? [] : ['undoes' => true]);
+                    + ($set->reverts() === null || $this->history->bringsBack($set) ? [] : ['undoes' => true]);
             }
             // What undid a set is on the same record.
             if ($set->reverts() !== null) {
@@ -328,7 +329,8 @@ final class HistoryApi
     /**
      * What $record held after the entry $seq, without the files that are gone by now, and what the person hears about
      * it: `what` is what bringing it back would change online, a line each, `gone` names what it mentions that is deleted, and `address` and `status` say that these differ from now, since
-     * they stay as they are.
+     * they stay as they are. `photos` counts those on it that were described otherwise then, which stays as well: a
+     * description belongs to the photo.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -366,6 +368,36 @@ final class HistoryApi
             'what' => $this->words->between($this->pages->get($record), $page),
             'address' => $path !== $this->pages->pathOf($record),
             'status' => $page->status !== $this->pages->get($record)->status,
+            'photos' => count(array_filter(array_keys(Uses::inPage($page)), function (string $photo) use ($seq): bool {
+                $now = $this->library->get($photo);
+
+                return $now !== null && $this->history->media($photo, $seq)?->field('alt') !== $now->field('alt');
+            })),
+        ]);
+    }
+
+    /**
+     * What undoing the entry `?id=` from $record would change online now, a line each, worked out as undoing it does:
+     * the question before it says this. `asks` when others changed the same since, so that the person chooses first.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function undo(Request $request, string $record, string $author): array
+    {
+        parse_str($request->query, $query);
+        $id = $query['id'] ?? null;
+        if (!is_string($id) || !Ids::isChangeSet($id)) {
+            return PanelApi::json(400, ['error' => 'id ist die ID einer Änderung.']);
+        }
+        $set = (new Reverts($this->site->content, $this->schema, $this->publish, $this->sets))->would($author, $record, $id, isset($query['alone']));
+        if (!$set instanceof ChangeSet) {
+            return PanelApi::json(200, ['what' => [], 'asks' => false, 'result' => $set['result']]);
+        }
+        $page = Ids::isPage($record) && $this->pages->pathOf($record) !== null ? $this->pages->get($record) : null;
+
+        return PanelApi::json(200, [
+            'what' => $this->words->would($set, $record, $page, fn (): ?Page => $page === null ? null : $this->publish->preview($page, $set->changes)),
+            'asks' => $this->sets->moved($set) !== [],
         ]);
     }
 

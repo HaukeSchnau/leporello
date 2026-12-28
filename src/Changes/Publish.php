@@ -60,6 +60,7 @@ final readonly class Publish
     private Schedule $schedule;
     private MediaChanges $media;
     private Uses $uses;
+    private Pending $pending;
 
     /**
      * @param string $content the Site's `content/` folder
@@ -77,6 +78,7 @@ final readonly class Publish
             }
         }
         $this->log = new ChangeLog("$this->changes/log", $this->files);
+        $this->pending = new Pending($this->changes, $this->files, $this->log, $schema->sourceLanguage());
         $this->schedule = new Schedule("$this->changes/pending", $schema->sourceLanguage());
         $this->media = new MediaChanges(new Library(dirname($content) . '/media', $this->files), $schema);
         $this->uses = new Uses($content, $this->files);
@@ -91,6 +93,12 @@ final readonly class Publish
     public function stampTranslations(): array
     {
         return $this->hold(fn (): array => (new StampTranslations($this->pages, new Library(dirname($this->content) . '/media', $this->files), $this->schema))());
+    }
+
+    /** The Change sets that are not live. */
+    public function pending(): Pending
+    {
+        return $this->pending;
     }
 
     /** The media changes of a Change set, against the library this Publish writes. */
@@ -154,14 +162,9 @@ final readonly class Publish
             if (!$waits && !($proposal->status === 'approved' && $proposal->approvedBy() === $by)) {
                 return ['result' => 'not-proposed', 'id' => $id, 'status' => $proposal->status];
             }
-            $this->files->replace($pending, $proposal->approved($by)->toJson());
             $publishAt = $proposal->publishAt();
-            $answer = $this->locked($id, checkOnly: $publishAt !== null && strtotime($publishAt) > TestHooks::time());
-            if ($answer['result'] === 'invalid' || $answer['result'] === 'format-mismatch') {
-                $this->files->replace($pending, $json);
-            }
 
-            return $answer;
+            return $this->onTheSpot(new Together($proposal->approved($by), was: $proposal), checkOnly: $publishAt !== null && strtotime($publishAt) > TestHooks::time());
         });
     }
 
@@ -176,50 +179,52 @@ final readonly class Publish
     public function now(array $changes, string $author): array
     {
         return $this->hold(function () use ($changes, $author): array {
-            $id = Ids::newChangeSet();
-            $pending = "$this->changes/pending/$id.json";
-            $set = ChangeSet::editing($id, ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
-            try {
-                $this->files->create($pending, $set->toJson());
-                $answer = $this->locked($id);
-            } catch (\Throwable $e) {
-                if ($this->log->seqOf($id) === null) {
-                    @unlink($pending);
-                }
-                throw $e;
-            }
-            if ($answer['result'] !== 'live' && is_file($pending) && !unlink($pending)) {
-                throw new \RuntimeException("Could not delete pending/$id.json.");
-            }
+            $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
 
-            return $answer;
+            return $this->onTheSpot(new Together($set), mayWait: false);
         });
+    }
+
+    /**
+     * Publishes the set of $what, and with it does what else belongs to that. A set that can't go live leaves
+     * everything as it was, also when the process dies on the way (Pending).
+     *
+     * @param bool $mayWait whether a set that conflicts stays pending for a person to resolve
+     * @return ($checkOnly is true ? Answer|array{result: 'approved', id: string} : Answer)
+     */
+    private function onTheSpot(Together $what, bool $mayWait = true, bool $checkOnly = false): array
+    {
+        $this->pending->publishes($what->set, $what->was, $what->put, $what->drop);
+        try {
+            $answer = $this->locked($what->set->id, checkOnly: $checkOnly);
+        } catch (\Throwable $e) {
+            $this->pending->ends(false);
+            throw $e;
+        }
+        $this->pending->ends($answer['result'] === 'approved' || ($mayWait && $answer['result'] === 'conflicted'));
+
+        return $answer;
     }
 
     /**
      * Writes the Change set $make returns to `pending/` and publishes it, in one hold of the Site lock,
      * which $make runs under too. A set that conflicts stays pending as `conflicted`, for a person to
-     * resolve; one that cannot go live for any other reason leaves no pending file behind.
+     * resolve; one that cannot go live for any other reason leaves everything as it was.
      *
      * @template T
-     * @param \Closure(): (ChangeSet|T) $make the set, or what to answer instead of publishing anything
+     * @param \Closure(): (ChangeSet|Together|T) $make the set, alone or with what comes true together with it, or what to answer instead of publishing anything
      * @return Answer|T
      */
     public function write(\Closure $make): mixed
     {
         return $this->hold(function () use ($make): mixed {
-            $set = $make();
-            if (!$set instanceof ChangeSet) {
-                return $set;
-            }
-            $pending = "$this->changes/pending/$set->id.json";
-            $this->files->replace($pending, $set->toJson());
-            $answer = $this->locked($set->id);
-            if (!in_array($answer['result'], ['live', 'conflicted'], true) && is_file($pending) && !unlink($pending)) {
-                throw new \RuntimeException("Could not delete pending/$set->id.json.");
-            }
+            $made = $make();
 
-            return $answer;
+            return match (true) {
+                $made instanceof ChangeSet => $this->onTheSpot(new Together($made)),
+                $made instanceof Together => $this->onTheSpot($made),
+                default => $made,
+            };
         });
     }
 
@@ -604,11 +609,20 @@ final readonly class Publish
     }
 
     /**
-     * Step 2: finish the head if its pending file still exists. Recovery only ever rolls forward.
+     * Step 2: finish the head if its pending file still exists, and then what a dead request began in `pending/`.
+     * The head only ever rolls forward.
      *
-     * @return bool whether there was one to finish
+     * @return bool whether there was a head to finish
      */
     private function recover(): bool
+    {
+        $isUnfinished = $this->finishHead();
+        $this->pending->settle();
+
+        return $isUnfinished;
+    }
+
+    private function finishHead(): bool
     {
         $head = $this->log->head();
         if ($head === 0) {

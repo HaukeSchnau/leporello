@@ -91,6 +91,30 @@ final class History
         return $seq === 0 ? null : $this->log->changeSet($seq);
     }
 
+    /**
+     * Whether $set, in the log, undoes one that itself undid another, so that what that one had put online is there
+     * again. One that undoes this again takes it back once more.
+     */
+    public function bringsBack(ChangeSet $set): bool
+    {
+        $undone = $set->reverts() === null ? null : $this->ofRecord((string) $set->record(), $set->reverts());
+
+        return $undone?->reverts() !== null && !$this->bringsBack($undone);
+    }
+
+    /** The set $id among the entries of $record. */
+    private function ofRecord(string $record, string $id): ?ChangeSet
+    {
+        foreach ($this->of($record) as $seq) {
+            $set = $this->set($seq);
+            if ($set?->id === $id) {
+                return $set;
+            }
+        }
+
+        return null;
+    }
+
     /** Whether the oldest entry of $record leaves open what was there before it, so that this is a version too. */
     public function hasStart(string $record): bool
     {

@@ -9,7 +9,6 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\ChangeWords;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\History;
-use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Takeover;
 use Leporello\Content\Ids;
@@ -118,7 +117,7 @@ final readonly class DraftsApi
             // A photo that waits for the rest of its upload is of use to nobody else.
             $bring($set->author, $set->toJson());
         }
-        $answer = (new Takeover($this->site->content, $this->publish, $this->sets, $this->schema))(PanelApi::author($account), $id);
+        $answer = (new Takeover($this->publish, $this->sets, $this->schema))(PanelApi::author($account), $id);
         if ($answer['result'] !== 'taken') {
             return match ($answer['result']) {
                 'gone' => self::gone(),
@@ -126,7 +125,6 @@ final readonly class DraftsApi
                 'unfit' => PanelApi::json(409, ['error' => 'Eure Änderungen passen so nicht zusammen. Veröffentliche oder verwirf zuerst deine, dann kannst du diese übernehmen.', 'code' => 'unfit']),
             };
         }
-        PreviewLinks::of($this->site)->follow($id, $answer['id']);
         $left = $answer['left'];
 
         return PanelApi::json(200, [
