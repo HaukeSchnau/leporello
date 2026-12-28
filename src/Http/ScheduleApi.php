@@ -6,9 +6,11 @@ namespace Leporello\Http;
 
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
+use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Scheduled;
 use Leporello\Changes\WallClock;
+use Leporello\Content\Page;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\Account;
@@ -132,6 +134,7 @@ final readonly class ScheduleApi
     {
         $author = $this->scheduled->authorOf($set);
         $revert = $set->isScheduledRevert();
+        $offline = array_filter($set->changes, static fn (FieldChange $change): bool => $change->field === Page::STATUS && ($revert ? $change->before : $change->after) === 'draft') !== [];
 
         return [
             'id' => $set->id,
@@ -145,7 +148,7 @@ final readonly class ScheduleApi
             'mine' => $author === PanelApi::author($account),
             'by' => str_starts_with($author, 'mcp:') ? 'assistant' : 'person',
             'name' => People::of($this->site)->who($author)['name'],
-            'record' => $set->changes[0]->page ?? null,
+            'record' => $set->record(),
             'title' => $this->sets->titleOf($set),
             'note' => $set->note(),
             ...$this->scheduled->shownTimes($set),
@@ -153,7 +156,7 @@ final readonly class ScheduleApi
             'moved' => count($this->sets->moved($set)),
             // What an update of the Site removed, which keeps the whole set from going live.
             'lost' => array_column($this->publish->lost($set->changes), 'name'),
-        ];
+        ] + ($offline ? ['offline' => true] : []);
     }
 
     /**

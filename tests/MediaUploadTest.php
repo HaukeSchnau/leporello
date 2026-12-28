@@ -77,7 +77,9 @@ final class MediaUploadTest extends TestCase
 
         $listed = self::decode($this->api('GET', 'media')['body'])['media'];
         self::assertIsArray($listed);
-        self::assertContains($media + ['uses' => []], $listed, 'An image Field offers it at once.');
+        $since = array_column($listed, 'since', 'id')[$id] ?? null;
+        self::assertIsString($since, 'Since when it is online.');
+        self::assertContains($media + ['uses' => [], 'since' => $since], $listed, 'An image Field offers it at once.');
     }
 
     public function testARecordingAFilmAndAGifAreTakenAsTheyAre(): void
@@ -185,7 +187,7 @@ final class MediaUploadTest extends TestCase
         $response = $this->upload('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>');
 
         self::assertSame(422, $response['status'], $response['body']);
-        self::assertSame(['error' => 'SVG-Dateien nimmt die Mediathek nicht, weil in ihnen Programme stecken können. Speichere die Grafik als PNG und lade sie dann hoch.', 'code' => 'svg'], self::decode($response['body']));
+        self::assertSame(['error' => 'SVG-Dateien nimmt Leporello nicht, weil in ihnen Programme stecken können. Speichere die Grafik als PNG und lade sie dann hoch.', 'code' => 'svg'], self::decode($response['body']));
         self::assertFileDoesNotExist("$this->site/content/.changes/log/0000/00000001.json");
     }
 
@@ -193,7 +195,7 @@ final class MediaUploadTest extends TestCase
     public static function refusals(): iterable
     {
         $film = (string) file_get_contents(__DIR__ . '/fixtures/media/film.mp4');
-        yield 'an unknown type' => ['OggS' . str_repeat("\0", 40), 'unknownType', 'Diese Art von Datei nimmt die Mediathek nicht.'];
+        yield 'an unknown type' => ['OggS' . str_repeat("\0", 40), 'unknownType', 'Diese Art von Datei nimmt Leporello nicht.'];
         yield 'a film cut short' => [substr($film, 0, -9), 'damaged', 'Diese Datei ist unvollständig oder beschädigt.'];
         yield 'a film with PHP' => [self::film('<?php '), 'holdsPhp', 'In dieser Datei steckt Programmcode'];
         yield 'a MOV' => [self::film('x', brand: 'qt  '), 'mov', 'Das ist ein MOV-Film, den nicht jeder Browser abspielt. Speichere ihn als MP4 mit H.264'];

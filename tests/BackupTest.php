@@ -188,7 +188,8 @@ final class BackupTest extends TestCase
         self::assertSame([2, []], [self::decode($stdout)['copied'], self::decode($stdout)['damaged']]);
         $new = dirname(self::PDF) . '/ffffffffffffffff.pdf';
         self::assertSame(hash('sha256', 'neu'), $this->mediaFiles($this->repository)[$new]);
-        self::assertSame($media, array_diff_key($this->mediaFiles($this->repository), [$new => true]));
+        // It is no current version, so it is marked as one no visitor gets.
+        self::assertSame($media, array_diff_key($this->mediaFiles($this->repository), [$new => true, str_replace('.pdf', '.old', $new) => true]));
         self::assertSame([], array_diff(scandir("$this->repository/storage/tmp") ?: [], ['.', '..']));
     }
 

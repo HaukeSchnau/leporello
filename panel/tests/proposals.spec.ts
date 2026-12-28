@@ -136,14 +136,14 @@ for (const width of [390, 1440]) {
       expect(await live(site)).toMatchObject({ title: "Brotbackkurs für Kinder", raum: "Pier 3" })
     })
 
-    test("an editor shares a preview link for a Proposal they found in the rail", async ({ page, site, browser }) => {
+    test("an editor shares a preview link for a Proposal they found on the start page", async ({ page, site, browser }) => {
       await propose(site, "Neuer Titel", [{ op: "set", page: KURS, field: "title", value: "Brotbackkurs am Hafen" }])
       await site.createEditor("ben@backstube-moewe.test", "Roggen und Dinkel 42")
       await page.goto(`${site.url}/panel/`)
       await page.getByLabel("E-Mail-Adresse").fill("ben@backstube-moewe.test")
       await page.getByLabel("Passwort").fill("Roggen und Dinkel 42")
       await page.getByRole("button", { name: "Anmelden" }).click()
-      await page.getByRole("link", { name: /^Neuer Titel/ }).click()
+      await page.getByRole("list", { name: "Noch nicht online" }).getByRole("link", { name: /^Neuer Titel/ }).click()
 
       const share = page.getByRole("region", { name: "Vorschau teilen" })
       await share.getByRole("button", { name: "Vorschau-Link erstellen" }).click()

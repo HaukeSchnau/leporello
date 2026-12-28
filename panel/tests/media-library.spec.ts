@@ -1,7 +1,7 @@
 import { access, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KONTAKT, openPage, openSettings, PASSWORD, type Site, test, toLibrary } from "./site.ts"
 
 // The media library in the panel. The fixture's photo "Ein Laib Brot" is the Brotbackkurs's image
 // and the Titelbild of "Über die Backstube"; its "Preisliste" PDF is on no Page. A file opens like a
@@ -20,29 +20,25 @@ const logIn = async (page: Page, site: Site) => {
   await site.secondFactor(page)
 }
 
-const library = (page: Page) => page.getByRole("region", { name: "Mediathek" })
-const fileView = (page: Page) => page.getByRole("region", { name: "Datei" })
+const library = (page: Page) => page.getByRole("region", { name: /^(Fotos|Dokumente)$/ })
+const fileView = (page: Page) => page.getByRole("region", { name: "Datei", exact: true })
 const formular = (page: Page) => page.getByRole("region", { name: "Formular" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 
-const openLibrary = async (page: Page) => {
-  // On a phone the rail hides while something is open; the start screen shows it again.
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Mediathek" }).click()
+const openLibrary = async (page: Page, name: "Fotos" | "Dokumente" = "Fotos") => {
+  await toLibrary(page, name)
   await expect(library(page)).toBeVisible()
 }
 
 const openFile = async (page: Page, name: string) => {
-  await openLibrary(page)
+  await openLibrary(page, name === "Preisliste" ? "Dokumente" : "Fotos")
   await library(page).getByRole("link", { name: new RegExp(`^${name}`) }).click()
   await expect(fileView(page).getByRole("heading", { level: 1 })).toBeVisible()
 }
 
-const openPage = async (page: Page, title: string) => {
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+const open = async (page: Page, title: string) => {
+  await openPage(page, title)
   await expect(formular(page)).toBeVisible()
 }
 
@@ -73,7 +69,7 @@ const requireAltOnTheKurs = async (page: Page, site: Site) => {
   await site.write(schema, php.replace("Image::make('bild', 'Bild')->required(),\n            Link::make('anmeldung'", "Image::make('bild', 'Bild')->required()->requireAlt(),\n            Link::make('anmeldung'"))
   // The panel reads the Schema once, as a new release brings it.
   await page.reload()
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
 }
 
 /** A one-page PDF whose text is `text`, as a word processor writes it. */
@@ -106,16 +102,15 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await openLibrary(page)
 
-      const files = library(page).getByRole("list", { name: "Dateien" }).getByRole("link")
-      await expect(files).toHaveCount(2)
-      await expect(files.filter({ hasText: "Ein Laib Brot" })).toContainText("Auf: Über die Backstube, Brotbackkurs")
-      await expect(files.filter({ hasText: "Preisliste" })).toContainText("Auf keiner Seite")
+      const files = library(page).getByRole("list", { name: "Fotos" }).getByRole("link")
+      await expect(files).toHaveCount(1)
+      await expect(files.filter({ hasText: "Ein Laib Brot" })).toContainText("Steht auf: Über die Backstube, Brotbackkurs")
       // The thumbnail is the photo itself, as the webspace serves it.
       await expect.poll(() => files.filter({ hasText: "Ein Laib Brot" }).locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(12)
       await shot(page, "library", width)
 
       await files.filter({ hasText: "Ein Laib Brot" }).click()
-      const uses = fileView(page).getByRole("list", { name: "Verwendet auf" })
+      const uses = fileView(page).getByRole("list", { name: "Steht auf" })
       await expect(uses.getByRole("link")).toHaveText(["Über die Backstube", "Brotbackkurs"])
       await uses.getByRole("link", { name: "Brotbackkurs" }).click()
       await expect(formular(page).getByRole("heading", { name: "Brotbackkurs" })).toBeVisible()
@@ -131,7 +126,7 @@ for (const width of [1440, 390]) {
       await german.getByLabel("Beschreibung (Pflichtfeld)").fill("Ein Laib Roggenbrot")
       await german.getByLabel("Foto oder Grafik von").fill("Foto: Backstube Möwe")
       await english.getByLabel("Beschreibung (Englisch)").fill("A loaf of rye bread")
-      await expect(status(page)).toContainText("3 Änderungen, nicht veröffentlicht")
+      await expect(status(page)).toContainText("3 Änderungen warten")
       await saved(page)
       expect((await record(site, BROT)).fields.alt).toBe("Ein Laib Brot")
       await shot(page, "metadata", width)
@@ -144,8 +139,8 @@ for (const width of [1440, 390]) {
 
       // The Brotbackkurs requires alt text, so the file can't lose it.
       await german.getByLabel("Beschreibung (Pflichtfeld)").fill("")
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(german.getByRole("alert")).toBeVisible()
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(german.getByLabel("Beschreibung (Pflichtfeld)")).toHaveValue("Ein Laib Roggenbrot")
     })
@@ -153,27 +148,30 @@ for (const width of [1440, 390]) {
     test("deleting a used file is blocked with its Pages, and deleting a Page offers the files only it used", async ({ page, site }) => {
       await logIn(page, site)
       await openFile(page, "Ein Laib Brot")
-      await fileView(page).getByRole("button", { name: "Datei löschen" }).click()
-      await expect(fileView(page).getByRole("alert")).toHaveText("! Diese Datei wird noch verwendet auf: Über die Backstube, Brotbackkurs. Nimm sie dort zuerst heraus, dann kannst du sie löschen.")
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await fileView(page).getByRole("button", { name: "Foto löschen" }).click()
+      const stays = page.getByRole("dialog", { name: "Das bleibt vorerst" })
+      await expect(stays).toContainText("„Ein Laib Brot“ wird im Inhalt gebraucht. Nimm es dort zuerst heraus: Über die Backstube, Brotbackkurs.")
       await shot(page, "delete-blocked", width)
+      await stays.getByRole("button", { name: "Verstanden" }).click()
+      await expect(status(page)).toHaveText("Online")
 
       // The Brotbackkurs gets a photo of its own, which no other Page uses.
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       const bild = formular(page).getByRole("group", { name: "Bild (Pflichtfeld)" })
-      await bild.getByLabel("Bild hochladen").setInputFiles(await site.photo("Kursbild.jpg", 1200, 800))
+      await bild.getByLabel("Foto hochladen").setInputFiles(await site.photo("Kursbild.jpg", 1200, 800))
       await expect(bild).toContainText("Kursbild")
       await publish(page, "Veröffentlicht. Die Seite ist online.")
       const [id] = await uploaded(site)
 
+      await openSettings(page)
       await formular(page).getByRole("button", { name: "Seite löschen" }).click()
       const offer = formular(page).getByRole("group", { name: "Diese Dateien verwendet nur diese Seite. Sollen sie mit gelöscht werden?" })
       await expect(offer.getByRole("checkbox")).toHaveCount(1)
       await offer.getByRole("checkbox", { name: "Kursbild" }).check()
-      await expect(status(page)).toContainText("Wird beim Veröffentlichen gelöscht")
+      await expect(status(page)).toContainText("Online, soll gelöscht werden")
       await shot(page, "delete-page-offer", width)
       await saved(page)
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Seite löschen" }).click()
       await expect(page.getByRole("status").filter({ hasText: "Die Seite ist gelöscht." })).toBeVisible()
       expect(await exists(join(site.root, "content/termine/brotbackkurs/page.json"))).toBe(false)
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(false)
@@ -186,26 +184,20 @@ for (const width of [1440, 390]) {
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(true)
     })
 
-    test("replacing an image and restoring the previous version", async ({ page, site }) => {
+    test("replacing a photo is online at once, and the version before comes back", async ({ page, site }) => {
       await logIn(page, site)
       await openFile(page, "Ein Laib Brot")
       const before = (await record(site, BROT)).file.name
 
-      await fileView(page).getByLabel("Neue Fassung hochladen").setInputFiles(await site.photo("Brot neu.jpg", 1600, 1200))
-      await expect(fileView(page)).toContainText("Diese Fassung ist online, sobald du veröffentlichst.")
-      await expect(fileView(page).getByRole("heading", { level: 1 })).toBeVisible()
+      await fileView(page).getByLabel("Neue Fassung").setInputFiles(await site.photo("Brot neu.jpg", 1600, 1200))
+      await expect(page.getByText("Die neue Fassung ist online, überall, wo die Datei steht.")).toBeVisible()
       await shot(page, "replace", width)
-      expect((await record(site, BROT)).file.name).toBe(before)
-      await publish(page, "Veröffentlicht. Die Datei ist so online.")
       const replaced = (await record(site, BROT)).file.name
       expect(replaced).not.toBe(before)
       expect(await (await fetch(`${site.url}/backstube/`)).text()).toContain(`/media/${BROT}/${replaced.slice(0, 16)}-480`)
 
-      const versions = fileView(page).getByRole("radiogroup", { name: "Fassungen" })
-      await expect(versions.getByRole("radio")).toHaveCount(2)
-      await versions.getByRole("radio", { name: /^Andere Fassung/ }).check()
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
-      await publish(page, "Veröffentlicht. Die Datei ist so online.")
+      await fileView(page).getByRole("list", { name: "Frühere Fassungen" }).getByRole("button", { name: "Zurückholen" }).click()
+      await expect(page.getByText("Die frühere Fassung ist wieder online")).toBeVisible()
       expect((await record(site, BROT)).file.name).toBe(before)
       expect(await (await fetch(`${site.url}/backstube/`)).text()).toContain(`/media/${BROT}/${before}`)
     })
@@ -223,7 +215,7 @@ test("a file that loads slowly does not replace the Page opened after it", async
   await openLibrary(page)
   await library(page).getByRole("link", { name: /^Ein Laib Brot/ }).click()
   await asked.promise
-  await openPage(page, "Kontakt")
+  await open(page, "Kontakt")
   const answered = page.waitForResponse((response) => response.url().endsWith(`/panel/api/media/${BROT}`))
   held.resolve()
   await (await answered).finished()
@@ -235,7 +227,8 @@ test("a file that loads slowly does not replace the Page opened after it", async
   expect((await saving).url()).toContain(`/pages/${KONTAKT}/`)
 })
 
-test("a new version that arrives after the person opened another file stays out of that file's draft", async ({ page, site }) => {
+test("a new version that arrives after the person opened another file goes to its own file", async ({ page, site }) => {
+  const before = (await record(site, BROT)).file.name
   await logIn(page, site)
   await openFile(page, "Ein Laib Brot")
   const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
@@ -244,30 +237,32 @@ test("a new version that arrives after the person opened another file stays out 
     await held.promise
     await route.continue()
   })
-  await fileView(page).getByLabel("Neue Fassung hochladen").setInputFiles(await site.photo("Brot neu.jpg", 1600, 1200))
+  await fileView(page).getByLabel("Neue Fassung").setInputFiles(await site.photo("Brot neu.jpg", 1600, 1200))
   await asked.promise
   await openFile(page, "Preisliste")
   held.resolve()
 
-  await expect(page.getByText("Die neue Fassung ist nicht übernommen, weil du die Datei vorher verlassen hast.")).toBeVisible()
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(page.getByText("Die neue Fassung ist online")).toBeVisible()
+  expect((await record(site, BROT)).file.name).not.toBe(before)
+  await expect(fileView(page).getByRole("heading", { level: 1 })).toHaveText("Preisliste")
+  await expect(status(page)).toHaveText("Online")
 })
 
 test("a PDF uploaded to the library has its text read, and one that can't be read is still added with a note", async ({ page, site }) => {
   const fixtures = join(import.meta.dirname, "../../tests/fixtures")
   await logIn(page, site)
-  await openLibrary(page)
-  await library(page).getByLabel("Dateien hochladen").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: textPdf("Roggenmischbrot 4,80 EUR") })
+  await openLibrary(page, "Dokumente")
+  await library(page).getByLabel("Dokumente hochladen").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: textPdf("Roggenmischbrot 4,80 EUR") })
   await expect(fileView(page).getByRole("heading", { name: "Preise 2027" })).toBeVisible()
   const [id] = await uploaded(site)
   const pdf = (await record(site, id ?? "")).file.name
   expect(await site.read(`media/${id}/${pdf.slice(0, 16)}.txt`)).toBe("Roggenmischbrot 4,80 EUR\n")
 
   // The parser can't read this one: the file is in the library all the same, and the panel says what that means.
-  await openLibrary(page)
+  await openLibrary(page, "Dokumente")
   // With one byte more, since the fixture's library has the flyer as it is.
   const flyer = Buffer.concat([await readFile(join(fixtures, "media/flyer.pdf")), Buffer.from("\n")])
-  await library(page).getByLabel("Dateien hochladen").setInputFiles({ name: "flyer.pdf", mimeType: "application/pdf", buffer: flyer })
+  await library(page).getByLabel("Dokumente hochladen").setInputFiles({ name: "flyer.pdf", mimeType: "application/pdf", buffer: flyer })
   await expect(fileView(page).getByRole("heading", { name: "flyer" })).toBeVisible()
   await expect(page.getByRole("status").filter({ hasText: "Den Text dieser PDF konnte Leporello nicht lesen." })).toBeVisible()
   expect(await uploaded(site)).toHaveLength(2)

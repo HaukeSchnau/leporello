@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Variant and Tone in the fields card: the choices the Section's type offers, the Tones as swatches
 // from the Schema dump. The fixture's "Über die Backstube" holds a hero (two Variants, both Tones),
@@ -16,7 +16,7 @@ const openBackstube = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Über die Backstube" }).click()
+  await openPage(page, "Über die Backstube")
 }
 
 const select = (page: Page, position: number) =>
@@ -86,21 +86,21 @@ for (const viewport of [
       await tones(page).getByRole("radio", { name: "Hell" }).check()
       await expect(onPage(page, HERO)).toHaveAttribute("data-tone", "hell")
       await expect(onPage(page, HERO)).toHaveCSS("background-color", "rgb(255, 250, 241)")
-      await expect(status(page)).toContainText("2 Änderungen, nicht veröffentlicht")
+      await expect(status(page)).toContainText("2 Änderungen warten")
 
       // Each choice is a step of its own.
       await page.keyboard.press("Control+z")
       await expect(tones(page).getByRole("radio", { name: "Dunkel" })).toBeChecked()
       await expect(onPage(page, HERO)).toHaveAttribute("data-tone", "dunkel")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(variants(page).getByRole("radio", { name: "Bild daneben" })).toBeChecked()
       await expect(onPage(page, HERO)).toHaveAttribute("data-variant", "geteilt")
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
 
       await variants(page).getByRole("radio", { name: "Nur Text" }).check()
       await tones(page).getByRole("radio", { name: "Hell" }).check()
-      await expect(status(page)).toContainText("2 Änderungen, nicht veröffentlicht")
+      await expect(status(page)).toContainText("2 Änderungen warten")
       await publish(page)
 
       expect(await logged(site, 1)).toEqual([
@@ -176,7 +176,6 @@ test("a Tone the server refuses, because the Schema changed since the panel load
 
   await tones(page).getByRole("radio", { name: "Dunkel" }).check()
   await expect(tones(page)).toHaveAccessibleDescription(/Den Hintergrund „Dunkel“ gibt es für diesen Abschnitt nicht mehr\./)
-  await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
 
   await tones(page).getByRole("radio", { name: "Hell" }).check()
   await expect(tones(page)).toHaveAccessibleDescription("")

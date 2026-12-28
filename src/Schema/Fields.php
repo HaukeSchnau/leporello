@@ -59,14 +59,54 @@ final readonly class Fields
             $problems = [...$problems, ...match (true) {
                 preg_match(self::NAME, $field->name) !== 1 => [['path' => $path, 'message' => 'is not a valid Field name: use letters and digits, starting with a lower-case letter']],
                 isset($reserved[$field->name]) => [['path' => $path, 'message' => "is the name of {$reserved[$field->name]}; choose another name"]],
+                !$defaults && $field->isSetting() => [['path' => $path, 'message' => 'is a setting, which only a Field of a Template can be: the panel shows it beside the address of a Page']],
+                $field->isSetting() && $field instanceof Sections => [['path' => $path, 'message' => 'is a sections Field, which is the body of the Page and no setting']],
                 !$defaults && $field->start(new \DateTimeImmutable()) !== null => [['path' => $path, 'message' => 'has a default, which only a Field of a Template can have: a new Page starts with it']],
                 isset($seen[$field->name]) => [['path' => $path, 'message' => "is declared twice; each Field of $owner needs its own name"]],
-                default => [...$this->conditionProblems($field, $path, $seen), ...$field->schemaProblems($path, $site)],
+                default => [...$this->conditionProblems($field, $path, $seen), ...$this->startProblems($field, $path, $seen), ...$field->schemaProblems($path, $site)],
             }];
             $seen[$field->name] = true;
         }
 
+        return [...$problems, ...$this->groupProblems($at)];
+    }
+
+    /**
+     * What is wrong with the headings: one that other Fields interrupt would stand twice in the form.
+     *
+     * @return list<SchemaProblem>
+     */
+    private function groupProblems(string $at): array
+    {
+        $problems = [];
+        foreach ([false, true] as $setting) {
+            [$seen, $last] = [[], null];
+            foreach (array_filter($this->fields, static fn (Field $field): bool => $field->isSetting() === $setting) as $field) {
+                $heading = $field->heading();
+                if ($heading !== null && $heading !== $last && isset($seen[$heading])) {
+                    $problems[] = ['path' => "$at/$field->name", 'message' => "is in the group $heading, which other Fields interrupt; put the Fields of a group one after the other"];
+                }
+                $last = $heading;
+                $seen[$heading ?? ''] = true;
+            }
+        }
+
         return $problems;
+    }
+
+    /**
+     * What is wrong with the start that a date is the end of.
+     *
+     * @param array<string, true> $above the names of the Fields above it
+     * @return list<SchemaProblem>
+     */
+    private function startProblems(Field $field, string $path, array $above): array
+    {
+        $start = $field instanceof Date ? $field->startField() : null;
+
+        return $start === null || (isset($above[$start]) && $this->byName[$start] instanceof Date)
+            ? []
+            : [['path' => $path, 'message' => "comes after $start, which is no date above it among the same Fields"]];
     }
 
     /**
@@ -108,10 +148,15 @@ final readonly class Fields
 
     /**
      * @param list<string> $names
-     * @return list<string> $names and every Field that shows or hides by one of them
+     * @return list<string> $names, every Field that shows or hides by one of them, and every end of a start among them
      */
     public function withDependents(array $names): array
     {
+        foreach ($this->byName as $name => $field) {
+            if ($field instanceof Date && in_array($field->startField(), $names, true) && !in_array($name, $names, true)) {
+                $names[] = $name;
+            }
+        }
         foreach ($this->conditions as $name => ['when' => $when]) {
             if ($when !== null && in_array($when['field'], $names, true) && !in_array($name, $names, true)) {
                 $names[] = $name;
@@ -144,8 +189,20 @@ final readonly class Fields
             !isset($this->byName[$name]) => [['field' => $path, 'message' => self::UNKNOWN . " $owner"]],
             isset($this->hidden($values)[$name]) => [],
             // Content written before the Schema gained a Field has no key for it, which is an empty value.
-            default => $this->byName[$name]->problems($values->{$name} ?? null, $path, $site),
+            default => $this->byName[$name]->problems($values->{$name} ?? null, $path, $site) ?: $this->orderProblem($this->byName[$name], $values, $path),
         };
+    }
+
+    /** @return list<Problem> that an end lies before its start */
+    private function orderProblem(Field $field, \stdClass $values, string $path): array
+    {
+        $start = $field instanceof Date ? $field->startField() : null;
+        if (!$field instanceof Date || $start === null || isset($this->hidden($values)[$start])) {
+            return [];
+        }
+        $message = $field->beforeStart($values->{$field->name} ?? null, $values->{$start} ?? null);
+
+        return $message === null ? [] : [['field' => $path, 'message' => $message]];
     }
 
     /**

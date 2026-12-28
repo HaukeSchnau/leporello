@@ -16,7 +16,7 @@ const open = async (page: Page, site: Site, id = BACKSTUBE) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
   await page.goto(`${site.url}/panel/#/seiten/${id}`)
   await expect(canvas(page).locator("h1")).toBeVisible()
 }
@@ -98,7 +98,7 @@ test.describe("on a phone", () => {
     await expect(titel).toBeFocused()
     await titel.fill("Frisch vom Deich")
     await expect(shows(page, `${HERO}/titel`)).toHaveText("Frisch vom Deich")
-    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await expect(status(page)).toContainText("1 Änderung wartet")
     await expect(status(page)).toContainText("Gespeichert")
   })
 
@@ -237,7 +237,7 @@ test.describe("on a phone", () => {
 
     // The image is chosen in the card, so its Field comes there.
     await canvas(page).locator("picture img").tap()
-    await expect(card(page).locator(".fe[data-selected]")).toContainText("Bild hochladen")
+    await expect(card(page).locator(".fe[data-selected]")).toContainText("Foto hochladen")
     await expect(card(page).locator(".fe[data-selected]")).toBeInViewport()
 
     // A text is edited where it stands, so the page stays.

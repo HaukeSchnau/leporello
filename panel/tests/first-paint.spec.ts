@@ -53,7 +53,7 @@ test("the panel's preview shows the page though it never runs its blocking scrip
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
   await page.goto(`${site.url}/panel/#/seiten/${BACKSTUBE}`)
 
   const canvas = page.frameLocator('iframe[title="Vorschau der Seite"]')

@@ -11,10 +11,10 @@ import { dropCursor } from "@tiptap/pm/dropcursor"
 import { GapCursor, gapCursor } from "@tiptap/pm/gapcursor"
 import { Plugin, TextSelection } from "@tiptap/pm/state"
 import { type Editor as TipTap, EditorContent, NodeViewWrapper, type ReactNodeViewProps, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react"
-import * as Predicate from "effect/Predicate"
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
+import { EmbedLine } from "./EmbedLine.tsx"
 import { FieldPath } from "./FieldPath.ts"
 import { Link } from "./Link.ts"
 import { LinkPicker, useTargets } from "./LinkPicker.tsx"
@@ -34,6 +34,16 @@ export interface Hooks {
   readonly editEmbed: (id: string) => void
 }
 
+const SIZES = ["Große Überschrift", "Mittlere Überschrift", "Kleine Überschrift"]
+
+/** What a heading looks like beside the others there are, instead of its number in the outline of the page. */
+const headingName = (level: number, levels: ReadonlyArray<number>): string => {
+  const at = levels.toSorted((a, b) => a - b).indexOf(level)
+  if (levels.length === 1) return "Überschrift"
+  if (levels.length === 2) return at === 0 ? "Große Überschrift" : "Kleine Überschrift"
+  return SIZES[at] ?? "Sehr kleine Überschrift"
+}
+
 const isLevel = (level: number): level is Level => Number.isInteger(level) && level >= 1 && level <= 6
 
 function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: Dump.Embeds; readonly hooks: { readonly current: Hooks } }) {
@@ -41,14 +51,13 @@ function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: 
   if (!FieldPath.isEmbedNode(node)) return null
   const { id, type, fields } = node.attrs
   const embed = props.embeds[type]
-  const summary = embed?.fields.map((sub) => fields[sub.name]).find(Predicate.isString)
   const incomplete = Dump.shown(embed?.fields ?? [], fields).some((sub) =>
     Dump.isEditable(sub) ? Dump.problem(Dump.valueSchema(sub, props.embeds), fields[sub.name] ?? null) !== undefined : sub.required === true && (fields[sub.name] ?? null) === null,
   )
   return (
     <NodeViewWrapper className={props.view.selected ? "embed sel" : "embed"} role="group" aria-label={embed?.label ?? type} data-drag-handle="">
       <span className="embed-l">{embed?.label ?? type}</span>
-      <span className="embed-s">{summary ?? ""}</span>
+      <EmbedLine embed={embed} values={fields} />
       {incomplete && (
         <span className="problem">
           <span className="problem-mk" aria-hidden="true">!</span> Bitte ergänzen
@@ -425,7 +434,7 @@ export function RichTextTools(
             <option value="p">Absatz</option>
             {levels.map((level) => (
               <option key={level} value={String(level)}>
-                Überschrift {level}
+                {headingName(level, levels)}
               </option>
             ))}
           </select>

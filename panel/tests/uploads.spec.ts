@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Uploads: the browser shrinks a photo, fixes its orientation and drops its metadata before the
 // server makes the library's master from it. The fixture's "Über die Backstube" starts with a
@@ -22,11 +22,6 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-}
-
-const openPage = async (page: Page, title: string) => {
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
 }
 
 /** The Backstube page's Titelbild, selected, with its fields in the card. */
@@ -100,7 +95,7 @@ for (const width of [1440, 390]) {
         if (route.request().method() === "PUT") sent(route.request().postDataBuffer())
         return route.continue()
       })
-      await field.getByLabel("Bild hochladen").setInputFiles(photo)
+      await field.getByLabel("Foto hochladen").setInputFiles(photo)
       const body = await request
       await expect(field).toContainText("Hafen")
       await expect(status(page)).toContainText("1 Änderung")
@@ -127,7 +122,7 @@ for (const width of [1440, 390]) {
     test("an image Field picks an uploaded file, and the published page carries its srcset", async ({ page, site }) => {
       const photo = await site.photo("Brotkorb.jpg", 1600, 1200)
       const field = await openHero(page, site)
-      await field.getByLabel("Bild hochladen").setInputFiles(photo)
+      await field.getByLabel("Foto hochladen").setInputFiles(photo)
       await expect(field).toContainText("Brotkorb")
       await expect(page.getByText("Gespeichert")).toBeVisible()
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
@@ -141,12 +136,11 @@ for (const width of [1440, 390]) {
       expect(live).toContain(`src="/media/${id}/${stem}-960.jpg"`)
 
       // The Brotbackkurs's image picks the same file from the library.
-      await page.getByRole("link", { name: "Leporello" }).click()
       await openPage(page, "Brotbackkurs")
       const bild = page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Bild (Pflichtfeld)" })
       await expect(bild).toContainText("Ein Laib Brot")
-      await bild.getByRole("button", { name: "Aus der Mediathek" }).click()
-      await bild.getByRole("radiogroup", { name: "Mediathek" }).getByRole("radio", { name: "Brotkorb" }).click()
+      await bild.getByRole("button", { name: "Aus den Fotos wählen" }).click()
+      await bild.getByRole("radiogroup", { name: "Fotos" }).getByRole("radio", { name: "Brotkorb" }).click()
       await expect(bild).toContainText("Brotkorb")
       await expect(page.getByText("Gespeichert")).toBeVisible()
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
@@ -165,7 +159,7 @@ test.describe("on a host with 64 MB", () => {
       await page.setViewportSize({ width, height: 900 })
       const photo = await site.photo("Gross.jpg", 4000, 3000)
       const field = await openHero(page, site)
-      await field.getByLabel("Bild hochladen").setInputFiles(photo)
+      await field.getByLabel("Foto hochladen").setInputFiles(photo)
 
       await expect(field.getByRole("alert")).toHaveText("! Das Bild ist zu groß für diesen Server. Er nimmt Bilder bis 5 Megapixel.")
       await expect(field).toContainText("Ein Laib Brot")
@@ -196,7 +190,7 @@ test("an image that arrives after the person opened another Page stays out of th
     await held.promise
     await route.continue()
   })
-  await image.getByLabel("Bild hochladen").setInputFiles(await site.photo("Brotkorb.jpg", 1600, 1200))
+  await image.getByLabel("Foto hochladen").setInputFiles(await site.photo("Brotkorb.jpg", 1600, 1200))
   await asked.promise
   await page.evaluate((id) => {
     window.location.hash = `#/seiten/${id}`
@@ -204,8 +198,8 @@ test("an image that arrives after the person opened another Page stays out of th
   await expect(page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })).toHaveValue("Osterbacken")
   held.resolve()
 
-  await expect(page.getByText("Die Datei ist hochgeladen. Du findest sie in der Mediathek.")).toBeVisible()
-  await expect(image).toContainText("Kein Bild")
+  await expect(page.getByText("Die Datei ist hochgeladen. Du findest sie bei den Fotos oder Dokumenten.")).toBeVisible()
+  await expect(image).toContainText("Kein Foto")
   expect(await uploaded(site)).toHaveLength(1)
   await page.evaluate((id) => {
     window.location.hash = `#/seiten/${id}`

@@ -61,7 +61,7 @@ final readonly class Preview
         $live = UrlState::pagesIn($site->content, $schema->translationLanguages());
         $publish = Publish::of($site, $schema);
         $tree = UrlTree::of($site, $publish->previewAll($live, $set->changes), array_map(static fn (FieldChange $change): string => $change->page, $set->changes));
-        $page = $set->changes[0]->page ?? null;
+        $page = $set->record();
 
         return new self($link, new Renderer($site, $tree, $publish->media()->library($set->changes)), $page === null ? null : $tree->href($page, $schema->sourceLanguage()));
     }
@@ -126,14 +126,21 @@ final readonly class Preview
             . self::BANNER
             . ' <a href="' . self::PREFIX . self::END . '" style="color:inherit">Vorschau beenden</a></div>'
             . '<div aria-hidden="true" style="height:64px"></div>';
+
+        return self::beforeTheEnd($html, $banner);
+    }
+
+    /** $html with $element as the last in its body. */
+    public static function beforeTheEnd(string $html, string $element): string
+    {
         foreach (['</body>', '</html>'] as $end) {
             $at = strripos($html, $end);
             if ($at !== false) {
-                return substr($html, 0, $at) . $banner . substr($html, $at);
+                return substr($html, 0, $at) . $element . substr($html, $at);
             }
         }
 
-        return $html . $banner;
+        return $html . $element;
     }
 
     private static function cookie(string $token, int $maxAge): string

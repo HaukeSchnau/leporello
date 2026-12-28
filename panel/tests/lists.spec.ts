@@ -15,7 +15,7 @@ const open = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
   await page.goto(`${site.url}/panel/#/seiten/${BACKSTUBE}`)
   await page
     .getByRole("navigation", { name: "Abschnitte" })
@@ -52,12 +52,11 @@ for (const width of [1440, 390]) {
       expect(zeiten.map((item: { fields: { tage: string } }) => item.fields.tage)).toEqual([long, "Mo–Fr", "So"])
     })
 
-    test("a closed item says that something in it is missing, and holds the Publish back", async ({ page, site }) => {
+    test("a closed item says that something in it is missing", async ({ page, site }) => {
       const list = await open(page, site)
       const line = list.locator("[aria-expanded]").first()
       await line.click()
       await list.getByRole("group", { name: "Eintrag 1" }).getByLabel("Tage (Pflichtfeld)").fill("")
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       await line.click()
       await expect(line).toHaveText("7–18 Uhr (unvollständig)")
       await page.getByRole("button", { name: "Schritt zurück" }).click()

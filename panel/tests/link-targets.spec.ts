@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { chooseTarget, targetOf, EMAIL, expect, KONTAKT, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Link Fields show where they lead in a person's words, never an ID: a Page and a file by name, an
 // email address, a phone number or a website. The rich text's dialog shares the picker
@@ -16,13 +16,11 @@ const logIn = async (page: Page, site: Site) => {
 }
 
 const anmeldung = (page: Page) => page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Anmeldung", exact: true })
-const kind = (page: Page) => anmeldung(page).getByRole("combobox", { name: "Der Link führt zu" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 
 const openKurs = async (page: Page, site: Site) => {
   await logIn(page, site)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
+  await openPage(page, "Brotbackkurs")
   await expect(anmeldung(page)).toBeVisible()
 }
 
@@ -55,42 +53,40 @@ for (const width of [1440, 390]) {
     test("a link Field shows its Page by name and takes a Page, a file, an email address, a phone number or a website", async ({ page, site }) => {
       await setLive(site, KONTAKT)
       await openKurs(page, site)
-      const target = anmeldung(page).getByRole("combobox", { name: "Seite", exact: true })
-      await expect(kind(page).locator("option:checked")).toHaveText("Seite dieser Website")
-      await expect(target.locator("option:checked")).toHaveText("Kontakt")
+      const target = anmeldung(page)
+      await expect(targetOf(target)).toContainText("Kontakt/kontakt/")
       await expect(page.getByRole("region", { name: "Formular" })).not.toContainText("pg_")
       await shot(page, "link-page", width)
 
-      await target.selectOption({ label: "Über die Backstube" })
+      await chooseTarget(target, "backstube", /^Über die Backstube/)
       await expect.poll(() => drafted(page)).toBe("pg_01JFQ9ABSCHN1TTE0000000000")
-
-      await kind(page).selectOption("Datei, zum Beispiel eine PDF")
-      await anmeldung(page).getByRole("combobox", { name: "Datei", exact: true }).selectOption({ label: "Preisliste" })
+      await chooseTarget(target, "preis", /^Preisliste/, "Dokumente")
       await expect.poll(() => drafted(page)).toBe(PREISLISTE)
-
-      await kind(page).selectOption("Telefonnummer")
-      await anmeldung(page).getByRole("textbox", { name: "Telefonnummer" }).fill("+49 (0)4651 / 123 45")
+      await chooseTarget(target, "+49 (0)4651 / 123 45", /Anrufen/)
       await expect.poll(() => drafted(page)).toBe("tel:+49465112345")
-
-      await kind(page).selectOption("E-Mail-Adresse")
-      const email = anmeldung(page).getByRole("textbox", { name: "E-Mail-Adresse" })
-      await email.fill("anna")
-      await expect(anmeldung(page).getByRole("alert")).toContainText("Bitte gib eine E-Mail-Adresse wie name@beispiel.de ein.")
-      await shot(page, "link-problem", width)
-      await email.fill("anna@example.org")
+      await chooseTarget(target, "anna@example.org", /E-Mail schreiben/)
       await expect.poll(() => drafted(page)).toBe("mailto:anna@example.org")
 
-      await kind(page).selectOption("Andere Website")
-      const web = anmeldung(page).getByRole("textbox", { name: "Andere Website" })
-      await web.fill("www.example.org/kurse")
-      await expect.poll(() => drafted(page)).toBe("https://www.example.org/kurse")
-      await expect(web, "What was typed stays as it was typed.").toHaveValue("www.example.org/kurse")
+      // Half an address is none, and leaving the search keeps what was there.
+      await target.getByRole("button", { name: "Anderes Ziel wählen" }).click()
+      await target.getByRole("combobox").fill("anna@")
+      await expect(target.getByText("Nichts passt dazu.")).toBeVisible()
+      await shot(page, "link-problem", width)
+      await page.keyboard.press("Escape")
+      await expect(targetOf(target)).toContainText("anna@example.org")
 
-      await kind(page).selectOption("Kein Link")
+      // A press elsewhere takes the address that was typed, and still counts.
+      await target.getByRole("button", { name: "Anderes Ziel wählen" }).click()
+      await target.getByRole("combobox").fill("www.example.org/kurse")
+      await page.getByRole("region", { name: "Formular" }).getByLabel("Raum").click()
+      await expect.poll(() => drafted(page)).toBe("https://www.example.org/kurse")
+      await expect(page.getByRole("region", { name: "Formular" }).getByLabel("Raum")).toBeFocused()
+
+      await target.getByRole("button", { name: "Entfernen" }).click()
       await expect.poll(() => drafted(page)).toBeNull()
       // Each choice is a step.
       await page.getByRole("button", { name: "Schritt zurück" }).click()
-      await expect(web).toHaveValue("https://www.example.org/kurse")
+      await expect(targetOf(target)).toContainText("https://www.example.org/kurse")
       await expect(status(page)).toContainText("Gespeichert")
     })
 
@@ -100,12 +96,12 @@ for (const width of [1440, 390]) {
       await expect(anmeldung(page).getByRole("alert")).toContainText("Die Seite, zu der dieser Link führte, gibt es nicht mehr. Wähl eine andere.")
       await expect(anmeldung(page)).not.toContainText("pg_")
       await shot(page, "link-gone", width)
-      await anmeldung(page).getByRole("combobox", { name: "Seite", exact: true }).selectOption({ label: "Kontakt" })
+      await chooseTarget(anmeldung(page), "kontakt", /^Kontakt/)
       await expect(anmeldung(page).getByRole("alert")).toHaveCount(0)
 
       await expect.poll(() => drafted(page)).toBe(KONTAKT)
       await page.getByRole("button", { name: "Schritt zurück" }).click()
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
       await expect.poll(() => drafted(page)).toBeUndefined()
       await setLive(site, "md_01JFQ9WEG00000000000000000")
       await page.reload()
@@ -117,8 +113,7 @@ for (const width of [1440, 390]) {
 test("an email link keeps its subject and a Page link its place on the Page", async ({ page, site }) => {
   await setLive(site, "mailto:anna@example.org?subject=Kurs")
   await openKurs(page, site)
-  const email = anmeldung(page).getByRole("textbox", { name: "E-Mail-Adresse" })
-  await expect(email).toHaveValue("anna@example.org")
-  await email.fill("ben@example.org")
+  await expect(targetOf(anmeldung(page))).toContainText("anna@example.org")
+  await chooseTarget(anmeldung(page), "ben@example.org", /E-Mail schreiben/)
   await expect.poll(() => drafted(page)).toBe("mailto:ben@example.org?subject=Kurs")
 })

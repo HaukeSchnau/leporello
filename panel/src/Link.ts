@@ -66,7 +66,7 @@ export const NOT_A_TARGET: Readonly<Record<"email" | "tel" | "web", string>> = {
 }
 
 /** How the panel names a file: by its title, else its alt text. */
-export const fileName = (file: Api.MediaFile): string => file.title ?? file.alt ?? "Datei ohne Titel"
+export const fileName = (file: Pick<Api.MediaFile, "title" | "alt">): string => file.title ?? file.alt ?? "Datei ohne Titel"
 
 /** The words for a link set where no text is selected. `section` names the Section it leads to, if any. */
 export const wordsFor = (href: string, pages: ReadonlyArray<Api.PageSummary>, files: ReadonlyArray<Api.MediaFile>, section: string | undefined): string => {

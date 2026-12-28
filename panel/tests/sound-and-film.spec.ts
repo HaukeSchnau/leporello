@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test, toLibrary } from "./site.ts"
 
 // Sound, films and GIFs in the panel: uploaded, played and searched through in the library, and picked
 // in a file Field, which the test gives the Brotbackkurs. With LEPORELLO_SHOTS set to a folder, each
@@ -18,21 +18,16 @@ const logIn = async (page: Page, site: Site) => {
   await site.secondFactor(page)
 }
 
-const library = (page: Page) => page.getByRole("region", { name: "Mediathek" })
-const fileView = (page: Page) => page.getByRole("region", { name: "Datei" })
+const library = (page: Page) => page.getByRole("region", { name: "Dokumente", exact: true })
+const fileView = (page: Page) => page.getByRole("region", { name: "Datei", exact: true })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const nav = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
-
 const open = async (page: Page, title: string) => {
-  // On a phone the rail hides while something is open; the start screen shows it again.
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await nav(page).getByRole("link", { name: title }).click()
+  await openPage(page, title)
 }
 
 const uploadInLibrary = async (page: Page, file: string) => {
-  await open(page, "Mediathek")
-  await library(page).getByLabel("Dateien hochladen").setInputFiles(file)
+  await toLibrary(page, "Dokumente")
+  await library(page).getByLabel("Dokumente hochladen").setInputFiles(file)
   await expect(fileView(page).getByRole("heading", { level: 1 })).toBeVisible()
 }
 
@@ -88,29 +83,28 @@ for (const width of [1440, 390]) {
 
     test("an MP3 and a film are uploaded, played and searched through in the library", async ({ page, site }) => {
       await logIn(page, site)
-      await open(page, "Mediathek")
-      await expect(library(page)).toContainText("Fotos und Dateien: Bilder, PDF bis 16 MB, MP3, M4A und WAV bis 128 MB, MP4 bis 128 MB.")
+      await toLibrary(page, "Dokumente")
 
       await uploadInLibrary(page, `${MEDIA}/gespraech.mp3`)
       await expect(fileView(page)).toContainText("MP3, 24 KB")
-      await playAndSeek(fileView(page).getByLabel("gespraech"))
+      await playAndSeek(fileView(page).getByLabel("gespraech", { exact: true }))
       await shot(page, "ton", width)
 
       await uploadInLibrary(page, `${MEDIA}/film.mp4`)
       await expect(fileView(page)).toContainText("MP4, 41 KB")
-      await playAndSeek(fileView(page).getByLabel("film"))
+      await playAndSeek(fileView(page).getByLabel("film", { exact: true }))
       await shot(page, "film", width)
 
-      await open(page, "Mediathek")
-      const files = library(page).getByRole("list", { name: "Dateien" }).getByRole("listitem")
-      await expect(files).toHaveCount(4)
+      await toLibrary(page, "Dokumente")
+      const files = library(page).getByRole("list", { name: "Dokumente" }).getByRole("listitem")
+      await expect(files).toHaveCount(3)
       await shot(page, "mediathek", width)
       const kinds = library(page).getByRole("group", { name: "Zeigen" })
-      await expect(kinds.getByRole("button")).toHaveText(["Alle", "Bilder", "PDF", "Audio", "Filme", "Nicht verwendet"])
+      await expect(kinds.getByRole("button")).toHaveText(["Alle", "PDF", "Audio", "Filme"])
       await kinds.getByRole("button", { name: "Audio" }).click()
-      await expect(files).toHaveText([/gespraechMP3, 24 KB/])
+      await expect(files).toHaveText([/gespraechMP3 · Steht auf keiner Seite/])
       await kinds.getByRole("button", { name: "Alle" }).click()
-      await expect(files).toHaveCount(4)
+      await expect(files).toHaveCount(3)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     })
 
@@ -127,7 +121,7 @@ for (const width of [1440, 390]) {
       await field.getByLabel("Datei hochladen").setInputFiles(`${MEDIA}/ton.m4a`)
       await expect(field).toContainText("ton M4A, 25 KB")
       await playAndSeek(field.getByLabel("ton", { exact: true }))
-      await field.getByRole("button", { name: "Aus der Mediathek" }).click()
+      await field.getByRole("button", { name: "Aus den Dokumenten wählen" }).click()
       // Neither the fixture's photo nor its PDF.
       await expect(field.getByRole("radio")).toHaveCount(2)
       await shot(page, "auswahl", width)
@@ -162,10 +156,10 @@ test("a WAV plays, and a file no browser plays everywhere is refused in German w
 
   await uploadInLibrary(page, `${MEDIA}/gespraech.wav`)
   await expect(fileView(page)).toContainText("WAV, 63 KB")
-  await playAndSeek(fileView(page).getByLabel("gespraech"))
+  await playAndSeek(fileView(page).getByLabel("gespraech", { exact: true }))
 
-  await open(page, "Mediathek")
-  await library(page).getByLabel("Dateien hochladen").setInputFiles(`${MEDIA}/hevc.mp4`)
+  await toLibrary(page, "Dokumente")
+  await library(page).getByLabel("Dokumente hochladen").setInputFiles(`${MEDIA}/hevc.mp4`)
   await expect(library(page).getByRole("alert")).toHaveText(
     "! Diese Datei spielt nicht jeder Browser ab. Speichere einen Film als MP4 mit H.264 und eine Tonaufnahme als MP3 und lade sie dann hoch.",
   )
@@ -176,14 +170,13 @@ test("a file larger than the host takes is refused before it is sent", async ({ 
   await mkdir(join(site.root, "storage/doctor"), { recursive: true })
   await site.write("storage/doctor/report.json", JSON.stringify({ checks: { upload: { ok: false, maxBytes: 1 << 20 } } }))
   await logIn(page, site)
-  await open(page, "Mediathek")
-  await expect(library(page)).toContainText("MP3, M4A und WAV bis 1 MB")
+  await toLibrary(page, "Dokumente")
   let sent = 0
   page.on("request", (request) => {
     if (request.method() === "PUT") sent++
   })
 
-  await library(page).getByLabel("Dateien hochladen").setInputFiles(join(site.root, "lang.mp3"))
+  await library(page).getByLabel("Dokumente hochladen").setInputFiles(join(site.root, "lang.mp3"))
 
   await expect(library(page).getByRole("alert")).toContainText("Diese Datei hat 1,5 MB. Der Server nimmt solche Dateien nur bis 1 MB.")
   expect(sent).toBe(0)

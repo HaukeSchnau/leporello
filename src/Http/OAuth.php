@@ -151,7 +151,7 @@ final readonly class OAuth
 
         return match (SecondFactor::of($this->site)->afterPassword($account)) {
             Stage::Full => $back(['code' => Grants::of($this->site)->issueCode($client, $p['redirect_uri'], $p['code_challenge'], $account)]),
-            Stage::Enrol => $this->consentPage(403, $client, $p, 'Als Admin brauchst du einen zweiten Faktor. Richte ihn bitte zuerst im Panel ein.'),
+            Stage::Enrol => $this->consentPage(403, $client, $p, 'Du verwaltest Zugänge. Richte dafür bitte zuerst im Panel deinen zweiten Nachweis ein.'),
             Stage::SecondFactor => $this->factorPage(200, $client, $p, Sessions::of($this->site)->start($account, Stage::SecondFactor)[0], $account),
         };
     }

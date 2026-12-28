@@ -1,27 +1,39 @@
 import { RegistryContext } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
-import { type FormEvent, useContext, useEffect, useState } from "react"
+import { type FormEvent, type ReactNode, useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
-import { OwnName } from "./OwnName.tsx"
+import { Own } from "./Own.tsx"
 import { Panel } from "./Panel.ts"
 import { Passkey } from "./Passkey.ts"
+import { Problem } from "./Problem.tsx"
 import { TotpSetup } from "./TotpSetup.tsx"
 
-/** Registers a passkey on this device for whoever is logged in. */
-export const addPasskey = (csrf: string) =>
+// What someone proves themselves with besides the password. The panel names what a person sees of it, their
+// face, fingerprint or an app, and calls it "zweiter Nachweis" where it needs one word.
+
+/** Registers a passkey for whoever is logged in. */
+const addPasskey = (csrf: string) =>
   Api.passkeyRegistrationOptions(csrf).pipe(
     Effect.flatMap(Passkey.create),
     Effect.flatMap((credential) => Api.addPasskey({ csrf, credential })),
   )
 
-function Problem({ problem }: { readonly problem: string | null }) {
+/** Whether this device can do it, or null until the browser said. */
+const useOnThisDevice = (): boolean | null => {
+  const [can, setCan] = useState<boolean | null>(null)
+  useEffect(() => void Passkey.onThisDevice().then(setCan), [])
+  return can
+}
+
+const NOT_HERE = "Dieses Gerät kann das nicht: Es hat keine Gesichtserkennung, keinen Fingerabdruck und keine PIN eingerichtet, oder der Browser ist zu alt."
+
+function Lost({ question, children }: { readonly question: string; readonly children: ReactNode }) {
   return (
-    problem !== null && (
-      <p className="problem" role="alert">
-        <span className="problem-mk" aria-hidden="true">!</span> {problem}
-      </p>
-    )
+    <details className="lost">
+      <summary>{question}</summary>
+      {children}
+    </details>
   )
 }
 
@@ -63,17 +75,27 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
             </button>
           </form>
         )}
-        {methods.includes("passkey") && Passkey.supported() && (
-          <button
-            className="btn-sec"
-            type="button"
-            disabled={busy}
-            onClick={() => void run(Api.passkeyLoginOptions.pipe(Effect.flatMap(Passkey.get), Effect.flatMap(Api.logInWithPasskey)))}
-          >
-            Mit Passkey bestätigen
-          </button>
-        )}
+        {methods.includes("passkey") &&
+          (Passkey.supported() ? (
+            <>
+              <button
+                className={methods.includes("totp") ? "btn-sec" : "btn-pri"}
+                type="button"
+                disabled={busy}
+                onClick={() => void run(Api.passkeyLoginOptions.pipe(Effect.flatMap(Passkey.get), Effect.flatMap(Api.logInWithPasskey)))}
+              >
+                {Passkey.CONFIRM}
+              </button>
+              <p className="hint login-pk">Hast du es am Handy eingerichtet, wähl gleich „Smartphone“ und halte es bereit.</p>
+            </>
+          ) : (
+            <p className="card-lead">Du hast ein anderes Gerät dafür eingerichtet, und dieser Browser ist zu alt dafür. Melde dich dort an.</p>
+          ))}
         <Problem problem={problem} />
+        <Lost question="Handy verloren oder App gelöscht?">
+          <p>Bitte jemanden, der bei euch die Zugänge verwaltet: Im Team neben deinem Namen auf „Handy verloren“ drücken. Du bekommst ein Blatt, mit dem du wieder hineinkommst.</p>
+          <p>Verwaltest nur du die Zugänge, frag, wer eure Website betreut.</p>
+        </Lost>
         <button className="login-x" type="button" onClick={() => void Panel.logOut(registry, session.csrf)}>
           Abbrechen
         </button>
@@ -82,9 +104,10 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
   )
 }
 
-/** An admin's first login: no privilege until a second factor is set up. */
+/** An admin's first login: no privilege until a second factor is set up. The device's own way comes first, since it takes one press. */
 export function Enrol({ session }: { readonly session: Api.Session }) {
   const registry = useContext(RegistryContext)
+  const here = useOnThisDevice()
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const done = (full: Api.Session) => Panel.entered(registry, full)
@@ -92,22 +115,35 @@ export function Enrol({ session }: { readonly session: Api.Session }) {
 
   const passkey = async () => {
     setBusy(true)
+    setProblem(null)
     await Attempt.run(addPasskey(session.csrf), done, (shown) => (typeof shown === "string" ? setProblem(shown) : signedOut(shown)))
     setBusy(false)
   }
 
   return (
     <main className="mat mat-login">
-      <div className="card login">
-        <h1 className="card-t">Zweiten Faktor einrichten</h1>
-        <p className="card-lead">Als Admin meldest du dich mit deinem Passwort und einem zweiten Faktor an. Richte jetzt einen ein, danach geht es weiter.</p>
-        <TotpSetup csrf={session.csrf} onDone={done} onSignedOut={signedOut} />
-        {Passkey.supported() && (
-          <button className="btn-sec" type="button" disabled={busy} onClick={() => void passkey()}>
-            Passkey hinzufügen
-          </button>
+      <div className="card login enrol">
+        <h1 className="card-t">Noch ein Schritt, dann bist du drin</h1>
+        <p className="card-lead">Du verwaltest Zugänge, deshalb weist du dich außer mit dem Passwort mit etwas aus, das nur du hast. So kommt niemand hinein, der bloß dein Passwort kennt.</p>
+        {here === true && (
+          <section>
+            <button className="btn-pri" type="button" disabled={busy} onClick={() => void passkey()}>
+              Dieses Gerät verwenden
+            </button>
+            <p className="hint">Am einfachsten: mit Face ID, Fingerabdruck, Windows Hello oder PIN. Dein Gerät nennt das vielleicht „Passkey“.</p>
+          </section>
+        )}
+        {here === false && <p className="card-lead">{NOT_HERE} Nimm die App.</p>}
+        {here !== null && (
+          <section>
+            <TotpSetup csrf={session.csrf} first={!here} onDone={done} onSignedOut={signedOut} />
+            <p className="hint">Eine App auf deinem Handy zeigt dir jedes Mal einen Code. Gut, wenn du dich an mehreren Geräten anmeldest.</p>
+          </section>
         )}
         <Problem problem={problem} />
+        <Lost question="Was, wenn ich mein Handy verliere?">
+          <p>Dann gibt dir jemand anderes, der Zugänge verwaltet, ein neues Blatt, und du richtest alles neu ein. Seid ihr noch nicht zu zweit, lade bald jemanden dazu ein.</p>
+        </Lost>
         <button className="login-x" type="button" onClick={() => void Panel.logOut(registry, session.csrf)}>
           Abmelden
         </button>
@@ -116,11 +152,19 @@ export function Enrol({ session }: { readonly session: Api.Session }) {
   )
 }
 
-const day = (iso: string | null) => (iso === null ? "noch nie" : new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" }))
+const day = (iso: string) => new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })
 
-/** The Anmeldung screen: passkeys and the authenticator app of whoever is logged in. */
-export function Security({ session }: { readonly session: Api.Session }) {
+const summaryOf = (security: Api.Security | null): string => {
+  if (security === null) return "Wird geladen …"
+  const devices = security.passkeys.length
+  const ways = [...(devices === 0 ? [] : [devices === 1 ? "1 Gerät" : `${devices} Geräte`]), ...(security.totp ? ["die App"] : [])]
+  return ways.length === 0 ? "Noch nicht eingerichtet" : `Eingerichtet: ${ways.join(" und ")}`
+}
+
+/** The person's own second factors, on the page of their own things. */
+export function OwnFactor({ session, open }: { readonly session: Api.Session; readonly open: boolean }) {
   const registry = useContext(RegistryContext)
+  const here = useOnThisDevice()
   const [security, setSecurity] = useState<Api.Security | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -140,55 +184,57 @@ export function Security({ session }: { readonly session: Api.Session }) {
     setBusy(false)
   }
   const reload = () => run(Api.security, setSecurity)
-
   // The list loads once, when the screen opens; each change answers with the new one.
   useEffect(() => void reload(), [])
 
+  const ways = security === null ? 0 : security.passkeys.length + (security.totp ? 1 : 0)
   return (
-    <section className="card" aria-labelledby="anmeldung-h">
-      <header className="card-h">
-        <h1 className="card-t" id="anmeldung-h">
-          Anmeldung
-        </h1>
-        <span className="card-sub">{session.account.email}</span>
-      </header>
-      <OwnName session={session} />
-      <h2 className="card-t">Passkeys</h2>
-      <p className="card-lead">Mit einem Passkey meldest du dich ohne Passwort an, mit Fingerabdruck, Gesicht oder der PIN deines Geräts.</p>
+    <Own icon="key" title="Gesicht, Fingerabdruck und App" detail={summaryOf(security)} open={open}>
+      {session.account.role === "admin" && ways === 1 && (
+        <p className="card-lead">
+          Du hast erst einen Weg eingerichtet. Mit einem zweiten kommst du auch dann hinein, wenn dieses Gerät weg ist.
+        </p>
+      )}
+      <h3>Dein Gerät</h3>
+      <p className="card-lead">Du meldest dich ohne Passwort an, mit Gesicht, Fingerabdruck oder PIN. Dein Gerät nennt das vielleicht „Passkey“.</p>
       {security !== null && security.passkeys.length > 0 && (
-        <ul className="acc-list" aria-label="Passkeys">
+        <ul className="own-l" aria-label="Deine Geräte">
           {security.passkeys.map((passkey) => (
-            <li className="acc" key={passkey.id}>
-              <span className="acc-mail">Passkey für {passkey.host}</span>
-              <span className="acc-meta">
-                Hinzugefügt am {day(passkey.createdAt)}, zuletzt benutzt: {day(passkey.lastUsedAt)}
+            <li key={passkey.id}>
+              <span>
+                Eingerichtet am {day(passkey.createdAt)}
+                <small>{passkey.lastUsedAt === null ? "Noch nicht benutzt" : `Zuletzt benutzt am ${day(passkey.lastUsedAt)}`}</small>
               </span>
-              <span className="acc-acts">
-                <button className="btn-sm" type="button" disabled={busy} onClick={() => void run(Api.removePasskey({ csrf, id: passkey.id }), setSecurity)}>
-                  Entfernen
-                </button>
-              </span>
+              <button className="btn-sm" type="button" disabled={busy} onClick={() => void run(Api.removePasskey({ csrf, id: passkey.id }), setSecurity)}>
+                Entfernen
+              </button>
             </li>
           ))}
         </ul>
       )}
-      {Passkey.supported() && (
+      {here === false && <p className="card-lead">{NOT_HERE}</p>}
+      {here !== null && Passkey.supported() && (
         <button className="btn-sec" type="button" disabled={busy} onClick={() => void run(addPasskey(csrf), reload)}>
-          Passkey hinzufügen
+          {here ? "Dieses Gerät einrichten" : "Handy oder Sicherheitsschlüssel einrichten"}
         </button>
       )}
-      <h2 className="card-t">Authenticator-App</h2>
+      <h3>Authenticator-App</h3>
       {security?.totp === true ? (
-        <p className="card-lead">
-          Eingerichtet. Nach dem Passwort fragt die Anmeldung nach einem Code aus der App.{" "}
+        <>
+          <p className="card-lead">Eingerichtet. Nach dem Passwort fragt die Anmeldung nach einem Code aus der App.</p>
           <button className="btn-sm" type="button" disabled={busy} onClick={() => void run(Api.removeTotp(csrf), setSecurity)}>
-            Entfernen
+            App entfernen
           </button>
-        </p>
+        </>
       ) : (
-        security !== null && <TotpSetup csrf={csrf} onDone={() => void reload()} onSignedOut={signedOut} />
+        security !== null && (
+          <>
+            <p className="card-lead">Eine App auf dem Handy zeigt dir einen Code, den du nach dem Passwort eingibst.</p>
+            <TotpSetup csrf={csrf} onDone={() => void reload()} onSignedOut={signedOut} />
+          </>
+        )
       )}
       <Problem problem={problem} />
-    </section>
+    </Own>
   )
 }

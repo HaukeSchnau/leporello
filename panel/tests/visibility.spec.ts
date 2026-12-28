@@ -1,14 +1,16 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { chooseKind, EMAIL, expect, go, KONTAKT, leave, newPage, openPage, openSettings, PASSWORD, places, type Site, test, tree } from "./site.ts"
 
-// Who sees a Page, what a new one starts with, and the way to what keeps a draft from going online.
+// Whether visitors see a Page, the one button that changes it, and the way to what keeps a draft from going online:
+// the states and transitions of docs/spec.md, "What is online".
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
-const row = (page: Page, title: string) => rail(page).getByRole("link", { name: title })
+const row = (page: Page, title: string) => tree(page).getByRole("link", { name: title })
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const visibility = (page: Page) => card(page).getByRole("radiogroup", { name: "Sichtbarkeit" })
-const publish = (page: Page) => page.getByRole("button", { name: "Veröffentlichen" })
+const visibility = (page: Page) => card(page).getByRole("radiogroup", { name: "Wer sieht die Seite?" })
+const act = (page: Page, name: string) => page.locator(".bar").getByRole("button", { name, exact: true })
+const publish = (page: Page) => act(page, "Veröffentlichen")
+const title = (page: Page) => card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -16,111 +18,191 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(rail(page)).toBeVisible()
+  await expect(places(page)).toBeVisible()
 }
 
-const home = (page: Page) => page.getByRole("link", { name: "Leporello" }).click()
+const home = leave
 const answers = async (page: Page, site: Site, path: string) => (await page.request.get(`${site.url}${path}`, { maxRedirects: 0 })).status()
+const takeOffline = async (page: Page) => {
+  await openSettings(page)
+  await card(page).getByRole("button", { name: "Von der Website nehmen" }).click()
+  await page.getByRole("dialog", { name: "Von der Website nehmen?" }).getByRole("button", { name: "Jetzt von der Website nehmen" }).click()
+  await expect(status(page)).toContainText("Nicht mehr online. Besucher sehen die Seite nicht.")
+}
 
 for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } })
 
-    test("an editor takes a Page out of the menu, then offline, and back again", async ({ page, site }) => {
+    test("a new Page is a draft, has nothing to switch, and is online once it is published", async ({ page, site }) => {
       await logIn(page, site)
-      await row(page, "Kontakt").click()
-      await expect(visibility(page).getByRole("radio", { name: "Öffentlich", exact: true })).toBeChecked()
-      await expect(visibility(page)).toContainText("Die Website kann die Seite im Menü, in Listen und in der Suche zeigen.")
+      await newPage(page)
+      await chooseKind(page, "Seite")
+      await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
+      await page.getByRole("button", { name: "Weiter" }).click()
+      await expect(status(page)).toContainText("Entwurf, noch nicht online")
+      await openSettings(page)
+      await expect(visibility(page).getByRole("radio")).toHaveCount(2)
+      await expect(card(page)).not.toContainText("ffentlich")
+      expect(await answers(page, site, "/anfahrt/")).toBe(404)
 
-      await visibility(page).getByRole("radio", { name: "Nur über Links" }).check()
-      await expect(visibility(page)).toContainText("Besucher brauchen einen Link oder die Adresse.")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await publish(page).click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      expect(await answers(page, site, "/anfahrt/")).toBe(200)
+    })
+
+    test("a Page goes offline at once while its draft waits, and Veröffentlichen brings both back", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Kontakt")
+      await expect(status(page)).toHaveText("Online")
+      await title(page).fill("Anfahrt")
+      await expect(status(page)).toContainText("Online. 1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert")
+
+      await takeOffline(page)
+      expect(await answers(page, site, "/kontakt/")).toBe(404)
+      await page.getByRole("tab", { name: "Seite", exact: true }).click()
+      await expect(title(page)).toHaveValue("Anfahrt")
+
+      await page.reload()
+      await expect(status(page)).toContainText("Nicht online. 1 Änderung wartet")
+      await publish(page).click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      expect(await (await page.request.get(`${site.url}/kontakt/`)).text()).toContain("Anfahrt")
+    })
+
+    test("Rückgängig right after puts it back as it was", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Kontakt")
+      await takeOffline(page)
+      await act(page, "Rückgängig machen").click()
+      await expect(status(page)).toContainText("Rückgängig gemacht.")
+      expect(await answers(page, site, "/kontakt/")).toBe(200)
+    })
+
+    test("a Page only a link leads to comes back as one", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Kontakt")
+      await openSettings(page)
+      await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
+      await expect(visibility(page)).toContainText("Sie fehlt im Menü, in Listen und in der Suche.")
+      await expect(status(page)).toContainText("Online. 1 Änderung wartet")
+      await publish(page).click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      expect(await (await page.request.get(`${site.url}/`)).text()).not.toContain('href="/kontakt/"')
+
+      await takeOffline(page)
+      await page.reload()
+      await openSettings(page)
+      await expect(visibility(page).getByRole("radio", { name: "Nur mit Link" })).toBeChecked()
       await publish(page).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       expect(await answers(page, site, "/kontakt/")).toBe(200)
       expect(await (await page.request.get(`${site.url}/`)).text()).not.toContain('href="/kontakt/"')
-
-      await visibility(page).getByRole("radio", { name: "Nur über Links" }).focus()
-      await page.keyboard.press("ArrowRight")
-      await expect(visibility(page).getByRole("radio", { name: "Nicht öffentlich" })).toBeChecked()
-      await publish(page).click()
-      await expect(status(page)).toContainText("Veröffentlicht. Besucher sehen die Seite nicht.")
-      expect(await answers(page, site, "/kontakt/")).toBe(404)
-
-      await page.getByRole("button", { name: "1 Änderung rückgängig machen" }).click()
-      const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
-      await expect(asks.getByRole("listitem")).toHaveText(["Sichtbarkeit"])
-      await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
-      await expect(status(page)).toContainText("Rückgängig gemacht.")
-      expect(await answers(page, site, "/kontakt/")).toBe(200)
       await home(page)
-      await expect(row(page, "Kontakt")).toContainText("Nur über Links")
+      await expect(row(page, "Kontakt")).toContainText("Nur mit Link")
+    })
+
+    test("a Page goes offline at a time, and giving that up leaves no trace", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Kontakt")
+      await openSettings(page)
+      const later = async () => {
+        await card(page).getByRole("button", { name: "Von der Website nehmen" }).click()
+        await page.getByRole("dialog").getByRole("button", { name: "Später" }).click()
+      }
+      const planning = page.getByRole("region", { name: "Einplanen" })
+      await later()
+      await expect(planning).toContainText("Wann soll die Seite von der Website?")
+      await expect(status(page)).toContainText("Online, soll von der Website")
+      await expect(act(page, "Von der Website nehmen")).toBeEnabled()
+      await planning.getByRole("button", { name: "Abbrechen" }).click()
+      await expect(status(page)).toHaveText("Online")
+
+      await later()
+      await planning.getByLabel("Nicht mehr online ab").fill("2030-01-01T08:00")
+      await planning.getByRole("button", { name: "Einplanen" }).click()
+      await expect(status(page)).toContainText("Online. Eine Änderung ist geplant")
+      await expect(page.getByRole("region", { name: "Auf dieser Seite geplant" })).toContainText("nicht mehr online")
+      await site.wakeUpAt("2030-01-01T07:00:01Z")
+      expect(await answers(page, site, "/kontakt/")).toBe(404)
     })
 
     test("where the Template lets the search find unlisted Pages, the choice says so", async ({ page, site }) => {
       const schema = "releases/test/site/schema.php"
       await site.write(schema, (await site.read(schema)).replace("Template::make('termin', 'Termin')->", "Template::make('termin', 'Termin')->search(unlisted: true)->"))
       await logIn(page, site)
-      await unfold(page)
-      await row(page, "Brotbackkurs").click()
-      await visibility(page).getByRole("radio", { name: "Nur über Links" }).check()
-      await expect(visibility(page)).toContainText("Die Seite ist online und die Suche findet sie, sie fehlt aber im Menü und in Listen.")
-
-      await home(page)
-      await row(page, "Kontakt").click()
-      await visibility(page).getByRole("radio", { name: "Nur über Links" }).check()
-      await expect(visibility(page)).toContainText("fehlt aber im Menü, in Listen und in der Suche")
+      await openPage(page, "Brotbackkurs")
+      await openSettings(page)
+      await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
+      await expect(visibility(page)).toContainText("Sie fehlt im Menü und in Listen. Die Suche findet sie.")
     })
 
-    test("the panel says that the Pages below stay online, and the start page has no choice", async ({ page, site }) => {
+    test("a Site's own menu switch and who sees the Page are one question", async ({ page, site }) => {
+      const schema = "releases/test/site/schema.php"
+      await site.write(
+        schema,
+        (await site.read(schema)).replace("Template::make('termin', 'Termin')->fields(", "Template::make('termin', 'Termin')->menuField('nurListe', hides: true)->fields(Toggle::make('nurListe', 'Nur in Listen, nicht im Menü'),"),
+      )
       await logIn(page, site)
-      await row(page, "Termine").click()
-      await visibility(page).getByRole("radio", { name: "Nicht öffentlich" }).check()
-      await expect(visibility(page)).toContainText("Die Seite darunter bleibt online.")
+      await openPage(page, "Brotbackkurs")
+      await expect(card(page).getByRole("switch", { name: "Nur in Listen, nicht im Menü" })).toHaveCount(0)
+      await openSettings(page)
+      await expect(visibility(page).getByRole("radio", { name: "Alle, auch im Menü" })).toBeChecked()
+      await visibility(page).getByRole("radio", { name: "Alle, aber nicht im Menü" }).check()
       await publish(page).click()
-      await expect(status(page)).toContainText("Besucher sehen die Seite nicht.")
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      const stored = JSON.parse(await site.read("content/termine/brotbackkurs/page.json")) as { status: string; fields: Record<string, unknown> }
+      expect([stored.status, stored.fields.nurListe]).toEqual(["listed", true])
+      await expect(visibility(page).getByRole("radio", { name: "Alle, aber nicht im Menü" })).toBeChecked()
+    })
+
+    test("the panel says that the Pages below stay online, and the start page has nothing to settle", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Termine")
+      await openSettings(page)
+      await card(page).getByRole("button", { name: "Von der Website nehmen" }).click()
+      await expect(page.getByRole("dialog")).toContainText("Die Seite darunter bleibt online.")
+      await page.getByRole("dialog").getByRole("button", { name: "Jetzt von der Website nehmen" }).click()
+      await expect(status(page)).toContainText("Nicht mehr online.")
       expect([await answers(page, site, "/termine/"), await answers(page, site, "/termine/brotbackkurs/")]).toEqual([404, 200])
       await home(page)
-      await expect(row(page, "Termine")).toContainText("Nicht öffentlich")
+      await expect(row(page, "Termine")).toContainText("Nicht online")
 
-      await row(page, "Backstube Möwe").click()
+      await openPage(page, "Startseite")
       await expect(card(page)).toBeVisible()
-      await expect(visibility(page)).toHaveCount(0)
+      await expect(card(page).getByRole("tab")).toHaveCount(0)
     })
 
-    test("a colleague's other choice shows both by name", async ({ page, site }) => {
+    test("what is missing is said once someone has left it or wants to publish, and a press goes there", async ({ page, site }) => {
       await logIn(page, site)
-      await row(page, "Kontakt").click()
-      await visibility(page).getByRole("radio", { name: "Nicht öffentlich" }).check()
-      await expect(status(page)).toContainText("Gespeichert")
-      await site.publishAsColleague(KONTAKT, { $status: ["listed", "unlisted"] })
-      await publish(page).click()
-
-      const asks = page.getByRole("region", { name: "Inzwischen online geändert" })
-      await expect(asks.getByRole("radiogroup", { name: "Sichtbarkeit" })).toContainText("Nur über Links")
-      await expect(asks.getByRole("radiogroup", { name: "Sichtbarkeit" })).toContainText("Nicht öffentlich")
-    })
-
-    test("what is missing is named in the bar, and a press goes there, into a folded list entry too", async ({ page, site }) => {
-      await logIn(page, site)
-      await unfold(page)
-      await row(page, "Brotbackkurs").click()
+      await openPage(page, "Brotbackkurs")
       const ablauf = card(page).getByRole("group", { name: "Ablauf" })
       const step = ablauf.getByRole("textbox", { name: "Schritt (Pflichtfeld)" }).nth(1)
       await step.fill("")
-      await expect(publish(page)).toBeDisabled()
+      await expect(ablauf.getByRole("alert")).toHaveCount(0)
       await page.evaluate(() => window.scrollTo(0, 0))
-      await card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).focus()
+      // Leaving the Field says so in the bar, too, and nothing there moves from under the press that left it.
+      const at = await publish(page).boundingBox()
+      await title(page).focus()
+      await expect(ablauf.getByRole("alert")).toHaveCount(1)
+      await expect(page.locator(".bar-why")).toBeVisible()
+      if (width === 1440) expect(await publish(page).boundingBox()).toEqual(at)
 
       await page.getByRole("button", { name: "„Ablauf, Eintrag 2: Schritt“ fehlt noch" }).click()
       await expect(step).toBeFocused()
       await expect(step).toBeInViewport({ ratio: 1 })
       await page.keyboard.type("Brote backen")
-      await expect(publish(page)).toBeEnabled({ timeout: 10_000 })
+      await expect(page.locator(".bar-why")).toHaveCount(0)
 
-      await card(page).getByRole("textbox", { name: "Adresse", exact: true }).fill("Brot kurs")
-      await page.getByRole("button", { name: "„Adresse“ stimmt noch nicht" }).click()
-      await expect(card(page).getByRole("textbox", { name: "Adresse", exact: true })).toBeFocused()
+      await openSettings(page)
+      const address = card(page).getByRole("textbox", { name: "Adresse", exact: true })
+      await address.fill("Brot kurs")
+      await page.getByRole("tab", { name: "Termin", exact: true }).click()
+      await publish(page).click()
+      await expect(address).toBeFocused()
+      await expect(card(page).getByRole("alert")).toContainText("Eine Adresse besteht aus Kleinbuchstaben")
+      expect(await answers(page, site, "/termine/brotbackkurs/")).toBe(200)
     })
   })
 
@@ -129,13 +211,10 @@ for (const width of [1440, 390]) {
 
     test("a new piece of news lies where news lie and starts with today", async ({ page, site }) => {
       await logIn(page, site)
-      await page.getByRole("link", { name: "+ Neue Seite" }).click()
-      const template = page.getByRole("combobox", { name: "Vorlage" })
-      await expect(template.getByRole("option")).toHaveText(["Seite", "Termin", "Neuigkeit"])
-      await template.selectOption({ label: "Neuigkeit" })
-      await expect(page.getByRole("textbox", { name: "Liegt unter" })).toHaveValue("Aktuelles")
+      await go(page, "Start")
+      await page.getByRole("list", { name: "Was steht an?" }).getByRole("link", { name: "Neuigkeit schreiben" }).click()
       await page.getByRole("textbox", { name: "Titel" }).fill("Hoffest")
-      await page.getByRole("button", { name: "Anlegen" }).click()
+      await page.getByRole("button", { name: "Weiter" }).click()
       const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date())
       await expect(card(page).getByLabel("Datum (Pflichtfeld)")).toHaveValue(today)
       await publish(page).click()
@@ -145,16 +224,22 @@ for (const width of [1440, 390]) {
 
     test("a new Page without Sections is sent to where the first one is added", async ({ page, site }) => {
       await logIn(page, site)
-      await page.getByRole("link", { name: "+ Neue Seite" }).click()
+      await newPage(page)
       await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
-      await page.getByRole("button", { name: "Anlegen" }).click()
-      await page.getByRole("button", { name: "„Inhalt“ fehlt noch" }).click()
-      await expect(page.getByRole("button", { name: "Abschnitt hinzufügen" })).toBeFocused()
+      await page.getByRole("button", { name: "Weiter" }).click()
+      await expect(status(page)).toContainText("Entwurf, noch nicht online")
+      await expect(page.locator(".bar-why")).toHaveCount(0)
+      await publish(page).click()
+      const add = page.getByRole("button", { name: "Abschnitt hinzufügen" })
+      await expect(add).toBeFocused()
+      await expect(add).toHaveAccessibleDescription("Hier fehlt noch der erste Abschnitt.")
       await page.keyboard.press("Enter")
       await page.getByRole("menuitem", { name: /^Text/ }).click()
+      await expect(card(page).getByRole("alert")).toHaveCount(0)
       // The new Section's own required text is next.
-      await page.getByRole("button", { name: /Text“ fehlt noch$/ }).click()
+      await publish(page).click()
       await expect(card(page).locator('[contenteditable="true"]')).toBeFocused()
+      await expect(card(page).getByRole("alert")).toContainText("Bitte füll dieses Feld aus.")
     })
   })
 }
@@ -164,21 +249,22 @@ test.describe("on the starter Site", () => {
 
   test("a new Page keeps its Sections when it is left, opened again, changed and published", async ({ page, site }) => {
     await logIn(page, site)
-    await page.getByRole("link", { name: "+ Neue Seite" }).click()
+    await newPage(page)
     await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
-    await page.getByRole("button", { name: "Anlegen" }).click()
-    await visibility(page).getByRole("radio", { name: "Nicht öffentlich" }).check()
+    await page.getByRole("button", { name: "Weiter" }).click()
+    await openSettings(page)
+    await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
     await page.getByRole("button", { name: "Abschnitt hinzufügen" }).click()
     await page.getByRole("menuitem", { name: /^Text/ }).click()
     await card(page).locator('[contenteditable="true"]').fill("Mit dem Bus bis zum Hafen.")
     await expect(status(page)).toContainText("Gespeichert")
 
     await home(page)
-    await row(page, "Aktuelles").click()
-    await expect(card(page).getByRole("heading", { name: "Aktuelles" })).toBeVisible()
-    await home(page)
-    await row(page, "Anfahrt").click()
-    await visibility(page).getByRole("radio", { name: "Öffentlich", exact: true }).check()
+    await openPage(page, "Startseite")
+    await expect(card(page).getByRole("heading", { name: "Backstube Möwe" })).toBeVisible()
+    await openPage(page, "Anfahrt")
+    await openSettings(page)
+    await visibility(page).getByRole("radio", { name: "Alle" }).check()
     await expect(status(page)).toContainText("Gespeichert")
     await expect(page.frameLocator("iframe").first().getByText("Mit dem Bus bis zum Hafen.")).toBeVisible()
     await publish(page).click()
@@ -186,4 +272,45 @@ test.describe("on the starter Site", () => {
     await expect(status(page)).toContainText("Die Seite ist online.")
     expect(await (await page.request.get(`${site.url}/anfahrt/`)).text()).toContain("Mit dem Bus bis zum Hafen.")
   })
+})
+
+test("a colleague's other choice shows both by name", async ({ page, site }) => {
+  await logIn(page, site)
+  await openPage(page, "Kontakt")
+  await openSettings(page)
+  await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
+  await expect(status(page)).toContainText("Gespeichert")
+  await site.publishAsColleague(KONTAKT, { $status: ["listed", "draft"] })
+  await publish(page).click()
+
+  const asks = page.getByRole("region", { name: "Inzwischen online geändert" })
+  await expect(asks.getByRole("radiogroup", { name: "Wer sieht die Seite?" })).toContainText("Nur mit Link")
+  await expect(asks.getByRole("radiogroup", { name: "Wer sieht die Seite?" })).toContainText("Nur das Team")
+})
+
+test("both wanting the same is nothing to decide", async ({ page, site }) => {
+  await logIn(page, site)
+  await openPage(page, "Kontakt")
+  await title(page).fill("Anfahrt")
+  await openSettings(page)
+  await visibility(page).getByRole("radio", { name: "Nur mit Link" }).check()
+  await expect(status(page)).toContainText("Gespeichert")
+  await site.publishAsColleague(KONTAKT, { $status: ["listed", "unlisted"] })
+  await publish(page).click()
+  await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+})
+
+test("a Page a colleague took offline does not come back unasked", async ({ page, site }) => {
+  await logIn(page, site)
+  await openPage(page, "Kontakt")
+  await title(page).fill("Anfahrt")
+  await expect(status(page)).toContainText("Gespeichert")
+  await site.publishAsColleague(KONTAKT, { $status: ["listed", "draft"] })
+  await publish(page).click()
+  await expect(page.getByText("Jemand hat die Seite inzwischen von der Website genommen.")).toBeVisible()
+  await expect(status(page)).toContainText("Nicht online. 1 Änderung wartet")
+  expect(await answers(page, site, "/kontakt/")).toBe(404)
+  await publish(page).click()
+  await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+  expect(await answers(page, site, "/kontakt/")).toBe(200)
 })

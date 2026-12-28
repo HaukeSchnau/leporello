@@ -108,19 +108,21 @@ const told = (files: ReadonlyArray<LeftFile>): ReadonlyArray<string> => {
     ...(missing.length === 0 ? [] : [`Als deine Sitzung endete, ${missing.length === 1 ? "war 1 Datei" : `waren ${missing.length} Dateien`} noch nicht hochgeladen: ${names(missing)}.`]),
     ...[...new Set(listed.map(({ title }) => title))].map((title) => {
       const some = listed.filter((file) => file.title === title)
-      return `${countOf(some, ["ist", "sind"])} in der Mediathek, aber noch nicht auf der Seite „${title}“: ${names(some)}.`
+      return `${countOf(some, ["ist", "sind"])} hochgeladen, aber noch nicht auf der Seite „${title}“: ${names(some)}.`
     }),
-    ...(loose.length === 0 ? [] : [`${countOf(loose, ["ist", "sind"])} in der Mediathek, aber noch nicht eingesetzt: ${names(loose)}.`]),
-    ...(unsure.length === 0 ? [] : [`Ob ${names(unsure)} noch hochgeladen ${unsure.length === 1 ? "wurde" : "wurden"}, lässt sich nicht mehr sagen. Schau bitte in der Mediathek nach.`]),
-    ...versions.map(({ name }) => `Die neue Fassung aus „${name}“ ist nicht übernommen. Lade sie bei der Datei bitte noch einmal hoch.`),
+    ...(loose.length === 0 ? [] : [`${countOf(loose, ["ist", "sind"])} hochgeladen, aber noch nicht eingesetzt: ${names(loose)}.`]),
+    ...(unsure.length === 0 ? [] : [`Ob ${names(unsure)} noch hochgeladen ${unsure.length === 1 ? "wurde" : "wurden"}, lässt sich nicht mehr sagen. Schau bitte bei den Fotos und Dokumenten nach.`]),
+    ...versions.map(({ name, fate }) =>
+      fate === "unsure" ? `Ob die neue Fassung aus „${name}“ noch online gegangen ist, siehst du bei der Datei.` : `Die neue Fassung aus „${name}“ ist nicht online. Lade sie bei der Datei bitte noch einmal hoch.`,
+    ),
   ]
 }
 
-/** What the person is told when the library has the file already. */
-export const KNOWN = "Diese Datei gibt es schon."
+/** What the library's list says of a file it has already. A Field simply takes that one. */
+export const KNOWN = "Schon da"
 
 /** What the person is told about a PDF whose text Leporello could not read. */
-export const PDF_UNREAD = "Den Text dieser PDF konnte Leporello nicht lesen. Die Suche findet sie über ihren Titel und ihre Beschreibung."
+export const PDF_UNREAD = "Den Text dieser PDF konnte Leporello nicht lesen. Die Suche findet sie über ihren Titel."
 
 /** A file larger than the host takes, which is not sent. */
 class TooLarge extends Data.TaggedError("Uploads.TooLarge")<{ readonly bytes: number; readonly most: number; readonly wav: boolean }> {}
@@ -406,7 +408,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
         (answer, index, id) => {
           if (answer.waits === true) waits()
           Library.added(registry, answer.media, answer.known === true)
-          const note = answer.known === true ? KNOWN : answer.text === false ? PDF_UNREAD : null
+          const note = answer.known === true ? (from.place === LIBRARY ? KNOWN : null) : answer.text === false ? PDF_UNREAD : null
           const take = () => from.done(answer.media, note, index) !== false
           if (take()) return { kind: "done", file: answer.media.id, note }
           takers.set(id, take)
@@ -428,7 +430,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       goOnline()
       return left.filter(isPending).length
     },
-    /** Stores a new version of the file `id`, of the kind it is, live nowhere yet. */
+    /** Puts a new version of the file `id` online, of the kind it is. */
     toVersion: (file: File, id: string, place: string, done: (stored: Api.NewVersion) => void) =>
       add([file], place, Kind.ALL, (ready, onProgress) => Api.newVersion({ csrf, id, file: ready, onProgress }), (answer) => {
         done(answer)

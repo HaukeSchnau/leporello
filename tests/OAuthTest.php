@@ -354,7 +354,7 @@ final class OAuthTest extends TestCase
         $unenrolled = $this->allow($this->authorization() + ['email' => self::EMAIL, 'password' => self::PASSWORD]);
         self::assertSame(403, $unenrolled['status'], $unenrolled['body']);
         self::assertArrayNotHasKey('location', $unenrolled['headers']);
-        self::assertStringContainsString('Als Admin brauchst du einen zweiten Faktor.', $unenrolled['body']);
+        self::assertStringContainsString('Richte dafür bitte zuerst im Panel deinen zweiten Nachweis ein.', $unenrolled['body']);
 
         $this->logInAnna();
         $password = $this->allow($this->authorization() + ['email' => self::EMAIL, 'password' => self::PASSWORD]);

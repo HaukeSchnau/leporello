@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { chooseTarget, EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // The Formular's colour Field, several options, Fields that show by another's value, a Section that takes the
 // Page's Tone, and a list of pictures as a grid. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -26,8 +26,7 @@ const language = (page: Page) => page.getByRole("region", { name: "Sprache", exa
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 
 const open = async (page: Page, title: string) => {
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+  await openPage(page, title)
   await expect(formular(page)).toBeVisible()
 }
 
@@ -127,6 +126,8 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await open(page, "Brotbackkurs")
       const tage = formular(page).getByRole("group", { name: "Tage (Pflichtfeld)" })
+      await tage.getByRole("checkbox", { name: "Montag" }).focus()
+      await tage.getByRole("checkbox", { name: "Montag" }).blur()
       await expect(tage).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
 
       await tage.getByRole("checkbox", { name: "Freitag" }).focus()
@@ -151,11 +152,13 @@ for (const width of [1440, 390]) {
       const name = formular(page).getByLabel("Name des Ortes (Pflichtfeld)")
       await expect(ort).toBeVisible()
       await expect(name).toHaveCount(0)
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
 
       await ort.selectOption("Anderer Ort")
       await expect(name).toBeVisible()
       const missing = page.getByRole("button", { name: "„Name des Ortes“ fehlt noch" })
+      await expect(missing, "What just appeared is no mistake yet.").toHaveCount(0)
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(missing).toBeVisible()
       await shot(page, "feld-erscheint", width)
       await missing.press("Enter")
@@ -166,6 +169,7 @@ for (const width of [1440, 390]) {
       expect(await fieldsOf(site, "termine/brotbackkurs")).toMatchObject({ ort: "anderer", ortsname: "Rathaus" })
 
       await name.fill("")
+      await name.blur()
       await expect(missing).toBeVisible()
       await ort.selectOption("Backstube")
       await expect(name).toHaveCount(0)
@@ -284,6 +288,7 @@ for (const width of [1440, 390]) {
       await withTime.check()
       await formular(page).getByRole("group", { name: "Uhrzeit für „Gilt ab“" }).getByLabel("Uhrzeit", { exact: true }).fill("19:30")
       await day.fill("")
+      await day.blur()
       await expect(withTime, "A day that is typed anew keeps its time.").toBeChecked()
 
       await rail.getByRole("button", { name: /^Abschnitt 2:/ }).click()
@@ -317,11 +322,12 @@ for (const width of [1440, 390]) {
       await expect(wants).not.toBeChecked()
 
       await wants.check()
-      await expect(status(page), "An empty time is no change.").toContainText("Alles ist veröffentlicht")
+      await expect(status(page), "An empty time is no change.").toHaveText("Online")
       await page.keyboard.press("Tab")
       await expect(time).toBeFocused()
       await time.fill("18:30")
       await day.fill("")
+      await day.blur()
       await expect(day).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
       await day.fill("2027-02-15")
       await expect(time, "A day typed anew keeps the time.").toHaveValue("18:30")
@@ -343,12 +349,11 @@ for (const width of [1440, 390]) {
       const video = formular(page).getByRole("group", { name: "Video", exact: true })
       await expect(video).toBeVisible()
       await expect(format).toHaveCount(0)
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
 
       await video.scrollIntoViewIfNeeded()
       await shot(page, "video-leer", width)
-      await video.getByLabel("Der Link führt zu").selectOption("Andere Website")
-      await video.getByRole("textbox").fill("https://video.example/fest")
+      await chooseTarget(video, "https://video.example/fest", /Andere Website/)
       await expect(format).toBeVisible()
       await shot(page, "video-verlinkt", width)
       await format.selectOption("Hochkant")
@@ -369,7 +374,7 @@ for (const width of [1440, 390]) {
       await expect(gallery.locator(".li-fs")).toHaveCount(0)
 
       const box = await gallery.boundingBox()
-      const add = await gallery.locator(".img-up", { hasText: "Mehrere hinzufügen" }).boundingBox()
+      const add = await gallery.locator(".img-up", { hasText: "Fotos hinzufügen" }).boundingBox()
       expect((add?.y ?? Infinity) - (box?.y ?? 0)).toBeLessThan(60)
       expect(box?.height ?? Infinity).toBeLessThan(3500)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
@@ -424,7 +429,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
-      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles([await site.photo("Eins.jpg", 600, 400), await site.photo("Zwei.jpg", 400, 600)])
+      await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Eins.jpg", 600, 400), await site.photo("Zwei.jpg", 400, 600)])
 
       await expect(gallery.locator(".li-name")).toHaveText(["Eins", "Zwei"])
       await expect(gallery.locator(".li-t")).toHaveText([/Eins.*unvollständig/, /Zwei.*unvollständig/])

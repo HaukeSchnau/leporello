@@ -13,22 +13,25 @@ import { useShowWhyNot } from "./Scroll.ts"
 import { Sections } from "./Sections.ts"
 import { labelAt } from "./Uebersetzung.tsx"
 import { choiceAt } from "./VariantAndTone.tsx"
+import { Visibility } from "./Visibility.ts"
 
 // "Rückgängig" after a Publish says on its face how much it takes back, by the count the bar showed
 // before, and once pressed the Page, when it went online and which Fields changed.
 
 type Published = Extract<Editor.Outcome, { readonly kind: "published" }>
 
-const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $status: "Sichtbarkeit", $file: "Fassung der Datei" }
+const RECORD_KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $slug: "Adresse", $file: "Fassung der Datei", focus: "Was sichtbar bleibt" }
 
 /** A Field change in a person's words, such as "Abschnitt 1: Titelbild, Überschrift". */
-const describe = (editing: Editor.Editing, change: Draft.Sent, files: ReadonlyArray<Api.MediaFile>): string => {
+export const describe = (editing: Editor.Editing, change: Draft.Sent, files: ReadonlyArray<Api.MediaFile>): string => {
   if (change.page !== undefined) {
     const file = files.find((candidate) => candidate.id === change.page)
     const name = file === undefined ? "" : ` „${Link.fileName(file)}“`
-    return AltText.isKey(Draft.keyOf(change)) ? `Beschreibung des Bildes${name}` : `Datei${name}`
+    const key = Draft.keyOf(change)
+    return AltText.isKey(key) ? `Beschreibung des Bildes${name}` : AltText.isPoint(key) ? `Was vom Bild${name} sichtbar bleibt` : `Datei${name}`
   }
   const lang = change.lang === undefined ? "" : ` (${Language.name(change.lang)})`
+  if (change.field === "$status") return change.after === "draft" ? "Von der Website genommen" : change.before === "draft" ? "Wieder online" : `Wer die Seite sieht: ${Visibility.label(change.after)}`
   const own = RECORD_KEYS[change.field]
   if (own !== undefined) return `${own}${lang}`
   const [stack = "", id, rest] = change.field.split("/")

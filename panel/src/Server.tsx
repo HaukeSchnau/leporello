@@ -77,7 +77,7 @@ export function Server({ session }: { readonly session: Api.Session }) {
     <section className="card server" aria-labelledby="server-h">
       <header className="card-h">
         <h1 className="card-t" id="server-h">
-          Server
+          Technik
         </h1>
         <span className="card-sub">Was der Server dieser Website kann</span>
       </header>

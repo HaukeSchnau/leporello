@@ -134,7 +134,7 @@ final class Proposal
             }, null];
         }
         if ($change->field === Page::STATUS) {
-            return ['Sichtbarkeit', null];
+            return ['Wer sieht die Seite?', null];
         }
         $sections = $template->field($segments[0]);
         if (count($segments) === 2 && $segments[1] === '$order') {

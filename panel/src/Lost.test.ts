@@ -23,6 +23,16 @@ const sort = (entries: Readonly<Record<string, unknown>>, values: Readonly<Recor
 }
 
 describe("Lost.sort", () => {
+  it("keeps the point of a photo, which no Schema names, on the photo and on a Page that shows it", () => {
+    const point = { x: 30, y: 20 }
+    const file = "md_01JFQA0F0T0000000000000000"
+    const onPhoto = Lost.sort({ ...known, fields: [text("title")] }, { title: "Lauf", focus: null, $media: {} }, { focus: point }, [{ path: "focus", value: point }])
+    expect(onPhoto).toEqual({ kept: [{ path: "focus", value: point }], lost: [] })
+    const onPage = Lost.sort(known, { ...live, foto: file }, live, [{ path: "raum", value: "Speicher" }, { path: `${file}/focus`, value: point }])
+    expect(onPage.kept).toEqual([{ path: `${file}/focus`, value: point }])
+    expect(sort({ focus: "Mitte" }).lost, "A Field of that name that is gone from a Page is told all the same.").toEqual([["focus", "focus", "Mitte"]])
+  })
+
   it("takes out a Field that is gone, and leaves the rest", () => {
     expect(sort({ title: "Neu", raum: "Speicher" })).toEqual({ kept: { title: "Neu" }, lost: [["raum", "raum", "Speicher"]] })
     expect(sort({ raum: null }), "Emptied, there is nothing to tell.").toEqual({ kept: {}, lost: [] })
@@ -73,9 +83,14 @@ describe("Lost.sort", () => {
     expect(sort({ inhalt: "Alles neu" }).lost).toEqual([["inhalt", "Inhalt", "Alles neu"]])
   })
 
-  it("takes a photo's description along with the Field that showed it, or the last change beside it", () => {
+  it("takes a photo's description along with the Field that showed it, though the live Page still holds the photo", () => {
     const file = "md_01JFQB00000000000000000000"
     expect(sort({ titelbild: file, [`${file}/alt`]: "Der Hafen" }).lost.map(([, name]) => name)).toEqual(["titelbild", "Beschreibung des Bildes"])
     expect(sort({ raum: "Speicher", foto: file, [`${file}/alt`]: "Der Hafen" }).kept).toEqual({ foto: file, [`${file}/alt`]: "Der Hafen" })
+    const alone = (online: Readonly<Record<string, unknown>>) => Lost.sort(known, { ...live, ...online }, live, [{ path: `${file}/alt`, value: "Der Hafen" }])
+    expect(alone({ foto: file }).lost).toEqual([])
+    expect(alone({ titelbild: file }).lost.map(({ name }) => name)).toEqual(["Beschreibung des Bildes"])
+    expect(alone({ inhalt: [section(TEXT, "text", { text: "Hallo", bild: file })] }).lost, "In a Section too.").toHaveLength(1)
+    expect(alone({}).lost, "The person took the photo off the Page.").toEqual([])
   })
 })

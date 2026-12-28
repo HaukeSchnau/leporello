@@ -13,18 +13,16 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
 }
 
-/** Creates a Page of the Template under the Page `under` and leaves it open in the Formular. */
-const create = async (page: Page, template: string, title: string, under: string) => {
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await page.getByRole("link", { name: "+ Neue Seite" }).click()
-  await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: template })
+/** Starts an entry with the start page's large button and leaves it open in the Formular. */
+const create = async (page: Page, button: string, title: string) => {
+  await page.getByRole("list", { name: "Was steht an?" }).getByRole("link", { name: button }).click()
   await page.getByRole("textbox", { name: "Titel" }).fill(title)
-  // The Template says where its Pages lie, so there is nothing to choose.
-  await expect(page.getByRole("textbox", { name: "Liegt unter" })).toHaveValue(under)
-  await page.getByRole("button", { name: "Anlegen" }).click()
+  // Its Area says what it is and where it lies, so there is nothing else to ask.
+  await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(1)
+  await page.getByRole("button", { name: "Weiter" }).click()
   const formular = page.getByRole("region", { name: "Formular" })
   await expect(formular.getByRole("heading", { name: title })).toBeVisible()
   return formular
@@ -58,9 +56,9 @@ for (const width of [1440, 390]) {
       const dates = `${first.printed}, 15:00 Uhr bis ${last.printed}`
       await logIn(page, site)
 
-      const formular = await create(page, "Termin", "Plätzchen backen für Kinder", "Termine")
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
+      const formular = await create(page, "Neuer Termin", "Plätzchen backen für Kinder")
       await formular.getByLabel("Beginn (Pflichtfeld)").fill(`${first.value}T15:00`)
+      await formular.getByRole("button", { name: "Dauert mehrere Tage" }).click()
       await formular.getByLabel("Letzter Tag").fill(last.value)
       await formular.getByLabel("Kurztext").fill("Mit Ausstechern, Zuckerguss und viel Mehl.")
       await shoot(page, `termin-panel-${width}`)
@@ -80,7 +78,7 @@ for (const width of [1440, 390]) {
       const today = day(0)
       await logIn(page, site)
 
-      const formular = await create(page, "Neuigkeit", "Der Ofen ist repariert", "Aktuelles")
+      const formular = await create(page, "Neuigkeit schreiben", "Der Ofen ist repariert")
       await formular.getByLabel("Datum (Pflichtfeld)").fill(today.value)
       await shoot(page, `neuigkeit-panel-${width}`)
       await publish(page)

@@ -5,7 +5,7 @@ import { covered } from "./Bar.tsx"
 import { Canvas } from "./Canvas.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
-import { useAfterPress } from "./Scroll.ts"
+import { afterPress } from "./Scroll.ts"
 import { Sections } from "./Sections.ts"
 
 // The outline rail on a narrow screen: one block per Section, as tall as the Section is on the page at
@@ -85,7 +85,6 @@ export function Minimap(props: {
 
   // The Page's card opens above the page, which may be many screens up.
   const nav = useRef<HTMLElement>(null)
-  const afterPress = useAfterPress()
   const showPage = () => {
     controller.select(null)
     requestAnimationFrame(() => afterPress(() => nav.current?.closest(".ws")?.scrollIntoView({ block: "start" })))

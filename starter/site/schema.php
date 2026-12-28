@@ -204,6 +204,7 @@ return Site::make()
             ->translate('en', labels: ['name' => 'Name', 'email' => 'Email', 'telefon' => 'Phone', 'nachricht' => 'Message'], help: ['email' => 'We reply to this address.']),
     )
     // What every Page shows and none owns. A template reads it as $site->telefon.
+    ->siteLabel('Name und Kontakt')
     ->site(
         Text::make('name', 'Name')->required()->maxLength(60)->translatable(false)->help('Steht oben neben dem Menü und unten beim ©.'),
         Tel::make('telefon', 'Telefon'),
@@ -219,16 +220,16 @@ return Site::make()
         Template::make('seite', 'Seite')->paged(10)->fields($titel(), $inhalt()),
         // The Page of the events, which visitors subscribe to at /termine.ics (termine.ics.php).
         Template::make('termine', 'Terminkalender')->once()->fields($titel(), $inhalt()),
-        Template::make('termin', 'Termin')->under('termine')->newestFirst('start')->fields(
+        Template::make('termin', 'Termin')->area('Termine', new: 'Neuer Termin', icon: 'calendar')->under('termine')->newestFirst('start')->fields(
             $titel(),
             Date::make('start', 'Beginn')->required()->withTime(),
-            Date::make('ende', 'Letzter Tag')->help('Nur wenn der Termin mehrere Tage dauert. Danach verschwindet er aus der Liste.'),
+            Date::make('ende', 'Letzter Tag')->after('start')->help('Nur wenn der Termin mehrere Tage dauert. Danach verschwindet er aus der Liste.'),
             $kurztext(),
             Select::make('kategorie', 'Kategorie')->options(kurs: 'Kurs', fest: 'Fest', markt: 'Markt'),
             Toggle::make('ausgebucht', 'Ausgebucht'),
             Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq'),
         ),
-        Template::make('neuigkeit', 'Neuigkeit')->under('aktuelles')->newestFirst('datum')->fields(
+        Template::make('neuigkeit', 'Neuigkeit')->area('Aktuelles', new: 'Neuigkeit schreiben', icon: 'news')->under('aktuelles')->newestFirst('datum')->fields(
             $titel(),
             Date::make('datum', 'Datum')->required()->default('today'),
             Date::make('bis', 'Zeigen bis')->help('Nach diesem Tag verschwindet die Neuigkeit aus der Liste. Leer heißt, sie bleibt.'),

@@ -3,119 +3,121 @@ import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import { type FormEvent, type ReactNode, useContext, useId, useState } from "react"
 import { Api } from "./Api.ts"
+import { Areas } from "./Areas.ts"
+import { Beginning } from "./Beginning.ts"
 import type { Dump } from "./Dump.ts"
-import { PagePicker } from "./PagePicker.tsx"
+import { Editor } from "./Editor.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
 import { Typed } from "./Typed.ts"
 import { Worded } from "./Worded.tsx"
 
-/** Where a problem shows: at the Template, the title, the address, or above the buttons. */
-type Place = "template" | "title" | "path" | "form"
-
-const placeOf = (problem: Api.Problem): Place => (problem.field === "template" ? "template" : problem.field === "title" ? "title" : problem.field === "$path" ? "path" : "form")
+/** Says a refusal that is about the address, which the panel makes itself and so tries another. */
+const isTaken = (problem: Api.Problem) => problem.field === "$path" && problem.code !== "wrongPlace"
 
 /**
- * A new Page from a Template: its title, where it sits and its address. Creating it starts the
- * editor's editing Change set, and the Page goes live with its first Publish.
+ * A new Page: a title, and one is writing. It starts as an entry of its Area, or where the person was, `under`, as the kind of Page
+ * there is there, and its address makes itself. Creating it starts the editor's editing Change set, and the Page goes live
+ * with its first Publish.
  */
-export function NewPage(props: { readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary> }) {
+export function NewPage(props: { readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary>; readonly area: Areas.Area | undefined; /** The path of the Page or folder the person starts it from. */ readonly under: string | null }) {
+  const { dump, pages, area, under: at } = props
   const registry = useContext(RegistryContext)
   const id = useId()
-  const templates = Object.entries(props.dump.templates).filter(([name, entry]) => entry.once !== true || !props.pages.some((page) => page.template === name))
-  const [wanted, setTemplate] = Typed.useTyped("neue-seite vorlage", "")
+  const start = area === undefined ? Beginning.beside(dump, pages, at) : { template: area.name, under: Beginning.placeOf(dump, pages, area.name, null) }
+  const templates = area === undefined ? Beginning.templates(dump, pages, start?.template) : []
+  const form = area?.name ?? `neue-seite ${at ?? ""}`
+  const [wanted, setTemplate] = Typed.useTyped(`${form} vorlage`, "")
   // An update may have removed the one chosen before the login.
-  const template = templates.some(([name]) => name === wanted) ? wanted : (templates[0]?.[0] ?? "")
-  const [title, setTitle] = Typed.useTyped("neue-seite titel", "")
-  const [chosen, setChosen] = Typed.useTyped<string | null>("neue-seite ort", null)
-  const places = PageTree.places(props.pages, props.dump.templates[template]?.under)
-  // A place another Template doesn't have gives way to its first.
-  const under = places.some((place) => place.path === chosen) ? chosen : (places[0]?.path ?? null)
-  const [typed, setTyped] = Typed.useTyped<string | null>("neue-seite adresse", null)
-  const [problems, setProblems] = useState<ReadonlyArray<Api.Problem>>([])
+  const template = templates.some(([name]) => name === wanted) ? wanted : (start?.template ?? "")
+  const under = template === start?.template ? start.under : Beginning.placeOf(dump, pages, template, start?.under ?? null)
+  const [title, setTitle] = Typed.useTyped(`${form} titel`, "")
+  const [problem, setProblem] = useState<{ readonly at: "title" | "form"; readonly text: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const showing = Route.useShowing()
-  // The address follows the title until the person types one of their own.
-  const slug = typed ?? PageTree.slugFor(title)
-  const hasTitle = props.dump.templates[template]?.fields.some((field) => field.name === "title") ?? false
+  const kind = dump.templates[template]
+  const hasTitle = kind?.fields.some((field) => field.name === "title") ?? false
 
-  const problemAt = (place: Place) => {
-    const found = problems.filter((problem) => placeOf(problem) === place)
-    return found.length === 0 ? undefined : found.map((problem) => Api.problemText(problem)).join(" ")
-  }
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    const own: Array<Api.Problem> = []
-    if (hasTitle && title.trim() === "") own.push({ field: "title", code: "title", message: "Bitte gib der Seite einen Titel." })
-    if (!PageTree.isSlug(slug)) own.push({ field: "$path", code: "slug", message: PageTree.NOT_A_SLUG })
-    setProblems(own)
-    if (own.length > 0) return
-    setBusy(true)
+  const create = async (slug: string, tries: number): Promise<void> => {
     const result = await Effect.runPromise(
       Effect.result(Api.createPage({ csrf: props.session.csrf, template, path: PageTree.join(under, slug), fields: hasTitle ? { title: title.trim() } : {} })),
     )
-    setBusy(false)
     if (Result.isSuccess(result)) {
       await Panel.refreshPages(registry)
-      if (showing.current) window.location.hash = `#/seiten/${result.success}`
+      if (!showing.current) return
+      const first = Beginning.firstField(kind)
+      if (first !== undefined) registry.set(Editor.focusAtom, first)
+      window.location.hash = `#/seiten/${result.success}`
       return
     }
     switch (result.failure._tag) {
       case "Api.Unauthorized":
         return Panel.signedOut(registry, result.failure)
-      case "Api.Invalid":
-        return setProblems(result.failure.problems)
+      case "Api.Invalid": {
+        const { problems } = result.failure
+        // A colleague's Page may have the address since the list was read.
+        if (tries > 0 && problems.length > 0 && problems.every(isTaken)) return create(PageTree.nextSlug(slug), tries - 1)
+        const text = problems.map((found) => Api.problemText(found)).join(" ")
+        return setProblem({ at: problems.every((found) => found.field === "title") ? "title" : "form", text })
+      }
       case "Api.Refused":
-        return setProblems([{ field: "form", code: "refused", message: result.failure.message }])
+        return setProblem({ at: "form", text: result.failure.message })
       case "Api.Stale":
       case "Api.Conflicted":
       case "Api.Offline":
-        return setProblems([{ field: "form", code: "offline", message: "Das Anlegen hat nicht geklappt. Versuch es gleich noch einmal." }])
+        return setProblem({ at: "form", text: "Das hat nicht geklappt. Versuch es gleich noch einmal." })
     }
+  }
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (hasTitle && title.trim() === "") return setProblem({ at: "title", text: "Schreib hier, wie sie heißen soll." })
+    setProblem(null)
+    setBusy(true)
+    const made = PageTree.slugFor(hasTitle ? title : (kind?.label ?? ""))
+    await create(PageTree.freeSlug(pages, under, made === "" ? "seite" : made), 50)
+    setBusy(false)
   }
 
   return (
-    <section className="card formular" aria-label="Neue Seite">
+    <section className="card formular" aria-label={area?.start ?? "Neue Seite"}>
       <header className="card-h">
-        <h1 className="card-t">Neue Seite</h1>
+        <h1 className="card-t">{area?.start ?? "Neue Seite"}</h1>
       </header>
-      <p className="card-lead">Die Seite geht online, sobald du sie veröffentlichst.</p>
       <form onSubmit={(event) => void submit(event)} noValidate>
-        <Choice id={`${id}-template`} label="Vorlage" problem={problemAt("template")}>
-          <select id={`${id}-template`} className="in" value={template} onChange={(event) => setTemplate(event.currentTarget.value)} aria-describedby={`${id}-template-about`}>
-            {templates.map(([name, entry]) => (
-              <option key={name} value={name}>
-                {entry.label}
-              </option>
-            ))}
-          </select>
-        </Choice>
+        {templates.length > 1 && (
+          <fieldset className="vt" role="radiogroup" aria-labelledby={`${id}-template`}>
+            <legend className="fld-l" id={`${id}-template`}>
+              Was wird es?
+            </legend>
+            <div className="vt-opts">
+              {templates.map(([name, entry]) => (
+                <label className="vt-opt" key={name}>
+                  <input type="radio" name={`${id}-template`} checked={name === template} onChange={() => setTemplate(name)} />
+                  <span className="vt-name">{entry.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
         {hasTitle && (
-          <Choice id={`${id}-title`} label="Titel" problem={problemAt("title")}>
-            <input id={`${id}-title`} className="in" type="text" value={title} onChange={(event) => setTitle(event.currentTarget.value)} aria-describedby={`${id}-title-about`} />
+          <Choice id={`${id}-title`} label="Titel" problem={problem?.at === "title" ? problem.text : undefined}>
+            <input id={`${id}-title`} className="in in-title" type="text" autoFocus value={title} onChange={(event) => setTitle(event.currentTarget.value)} aria-describedby={`${id}-title-about`} />
           </Choice>
         )}
-        <Choice id={`${id}-under`} label="Liegt unter">
-          <PagePicker id={`${id}-under`} places={places} value={under} onChange={setChosen} />
-        </Choice>
-        <Choice id={`${id}-slug`} label="Adresse" problem={problemAt("path")}>
-          <span className="addr">
-            <span className="addr-pre">/{under === null ? "" : `${under}/`}</span>
-            <input id={`${id}-slug`} className="in" type="text" value={slug} onChange={(event) => setTyped(event.currentTarget.value)} aria-describedby={`${id}-slug-about`} />
-          </span>
-        </Choice>
-        {problemAt("form") !== undefined && (
+        <p className="card-lead">
+          {area !== undefined ? "" : under === null ? "Liegt auf der obersten Ebene. " : `Liegt unter „${PageTree.nameAt(pages, under)}“. `}Das ist erst ein Entwurf. Online geht er, wenn du ihn veröffentlichst.
+        </p>
+        {problem?.at === "form" && (
           <p className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> <Worded text={problemAt("form") ?? ""} />
+            <span className="problem-mk" aria-hidden="true">!</span> <Worded text={problem.text} />
           </p>
         )}
         <div className="form-acts">
           <button className="btn-pri" type="submit" disabled={busy}>
-            Anlegen
+            Weiter
           </button>
-          <a className="btn-sec" href="#/">
+          <a className="btn-sec" href={area === undefined ? "#/seiten" : Areas.href(area)}>
             Abbrechen
           </a>
         </div>

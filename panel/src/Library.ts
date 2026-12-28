@@ -55,6 +55,19 @@ export const added = (registry: AtomRegistry.AtomRegistry, file: Api.MediaFile, 
 /** A file's live alt text, or null when it has none or the library is not read yet. */
 export const alt = (library: Library, file: string): string | null => (library.kind === "loaded" ? (library.files.find((candidate) => candidate.id === file)?.alt ?? null) : null)
 
+/** The point of a photo that stays visible as it is live, or null when it has none or the library is not read yet. */
+export const point = (library: Library, file: string): unknown => (library.kind === "loaded" ? (library.files.find((candidate) => candidate.id === file)?.record.fields["focus"] ?? null) : null)
+
+/** A photo whose point just went live, before the library is read again. */
+export const pointed = (registry: AtomRegistry.AtomRegistry, file: string, point: unknown) =>
+  registry.update(
+    libraryAtom,
+    (library): Library =>
+      library.kind === "loaded"
+        ? { ...library, files: library.files.map((entry) => (entry.id === file ? { ...entry, record: { ...entry.record, fields: { ...entry.record.fields, focus: point } } } : entry)) }
+        : library,
+  )
+
 /** A file whose alt text just went live, before the library is read again. */
 export const described = (registry: AtomRegistry.AtomRegistry, file: string, alt: unknown) =>
   registry.update(

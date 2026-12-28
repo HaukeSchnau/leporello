@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
-import { expect, test } from "./site.ts"
+import { expect, go, test } from "./site.ts"
 
-// The Nachrichten screen of the starter Site, as the client's editor uses it: a message a visitor
+// The screen Anfragen of the starter Site, as the client's editor uses it: a message a visitor
 // just sent, and an older one whose notification never went out. With LEPORELLO_SHOTS set to a
 // folder, each run also saves the screen there.
 
@@ -43,7 +43,7 @@ for (const width of [1440, 390]) {
       await page.getByLabel("E-Mail-Adresse").fill(BEN)
       await page.getByLabel("Passwort").fill(BENS_PASSWORD)
       await page.getByRole("button", { name: "Anmelden" }).click()
-      await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Nachrichten" }).click()
+      await go(page, "Anfragen")
 
       const form = page.getByRole("region", { name: "Kontaktformular" })
       const entries = form.getByRole("listitem")
@@ -52,7 +52,7 @@ for (const width of [1440, 390]) {
       await expect(joerg).toContainText("Jörg Müller")
       await expect(joerg).not.toContainText("Nicht per Mail gesendet")
       await expect(greta).toContainText("Nicht per Mail gesendet")
-      await expect(form).toContainText("1 Nachricht kam nicht per Mail bei dir an.")
+      await expect(form).toContainText("1 Anfrage kam nicht per Mail bei dir an.")
       await greta.getByText("Greta Lund").first().click()
       await expect(greta).toContainText("Sonntag offen?")
       await expect(greta.getByRole("link", { name: "greta@example.org" })).toHaveAttribute("href", "mailto:greta@example.org")
@@ -73,11 +73,11 @@ for (const width of [1440, 390]) {
       await expect(days).toHaveValue("30")
       await days.fill("7")
       await form.getByRole("button", { name: "Speichern" }).click()
-      await expect(form.getByRole("alert")).toContainText("1 Nachricht ist schon älter und wird sofort gelöscht.")
+      await expect(form.getByRole("alert")).toContainText("1 Anfrage ist schon älter und wird sofort gelöscht.")
       await expect(entries).toHaveCount(2)
       if (shots !== undefined) await page.screenshot({ path: `${shots}/nachrichten-frist-${width}.png`, fullPage: true })
       await form.getByRole("button", { name: "Speichern und löschen" }).click()
-      await expect(page.getByRole("status").filter({ hasText: "Leporello bewahrt Nachrichten jetzt 7 Tage auf." })).toBeVisible()
+      await expect(page.getByRole("status").filter({ hasText: "Leporello bewahrt Anfragen jetzt 7 Tage auf." })).toBeVisible()
       await expect(entries).toHaveCount(1)
 
       await joerg.getByText("Jörg Müller").first().click()
@@ -86,9 +86,9 @@ for (const width of [1440, 390]) {
       await expect(entries).toHaveCount(1)
       await joerg.getByRole("button", { name: "Löschen" }).click()
       await joerg.getByRole("button", { name: "Endgültig löschen" }).click()
-      await expect(form).toContainText("Noch keine Nachricht")
+      await expect(form).toContainText("Noch keine Anfrage")
       await page.reload()
-      await expect(form).toContainText("Noch keine Nachricht")
+      await expect(form).toContainText("Noch keine Anfrage")
       await expect(days).toHaveValue("7")
     })
   })

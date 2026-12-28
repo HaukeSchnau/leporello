@@ -11,12 +11,18 @@ use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Schema\Site;
 use Leporello\SiteFiles;
+use Leporello\TestHooks;
 
 /**
  * The media library: `media/<md_ ID>/` per file, holding the bytes of every version it has had, the
  * text read from each PDF version (PdfText), and the `media.json` that names the current one. Bytes
  * are only ever added. A file is in the library while its `media.json` exists; deleting it removes
  * the record and keeps the bytes for history.
+ *
+ * Only the current version is public. Beside the bytes of every other one lies an empty file `<hash>.old`, which
+ * makes the web server hand the request to PHP (Http\Htaccess), and that leads to the current version. The bytes
+ * stay where they are, so everything that finds them by name goes on, an older release after a rollback too. The
+ * marks follow from the record (settle()), so whoever finds them missing or wrong writes them again.
  *
  * @phpstan-import-type Version from Upload
  * @phpstan-type Problem array{file: string, page: string, field?: string, lang?: string, message: string}
@@ -28,8 +34,87 @@ final readonly class Library
      * @param string $folder the Site's `media/` folder
      * @param array<string, ?MediaFile> $records records as a Change set would leave them, read in place of
      *     those on disk, null for a file it deletes: what a preview or a check before Publish sees
+     * @param bool $forPanel whether bytes that no visitor gets have the address that needs a session: see forPanel()
      */
-    public function __construct(private string $folder, private AtomicFiles $files, private array $records = []) {}
+    public function __construct(private string $folder, private AtomicFiles $files, private array $records = [], private bool $forPanel = false) {}
+
+    /**
+     * The library as the panel shows it: bytes no visitor gets, such as those of a deleted file, have the address
+     * that only someone who is logged in gets an answer at. The web server serves none of them itself.
+     */
+    public function forPanel(): self
+    {
+        return new self($this->folder, $this->files, $this->records, true);
+    }
+
+    /** The bytes of a file by the name they were stored under, a version or one of its widths, or null when there are none. */
+    public function stored(string $id, string $name): ?string
+    {
+        $path = "$this->folder/$id/$name";
+
+        return Ids::isMedia($id) && preg_match(self::BYTES, $name) === 1 && !str_ends_with($name, '.txt') && is_file($path) ? $path : null;
+    }
+
+    /** Whether the bytes of $file, a path in the media library, belong to a version that was replaced or never went live. */
+    public static function isOld(string $file): bool
+    {
+        return is_file(dirname($file) . '/' . self::stem($file) . '.old');
+    }
+
+    /**
+     * Marks every version of the file but the current one as old. Safe to repeat. Before the record names another
+     * version, write() takes the mark off that one, so the live version is never without an answer.
+     */
+    public function settle(string $id): void
+    {
+        $json = @file_get_contents($this->record($id));
+        if ($json === false) {
+            // Without its record the web server refuses the whole folder.
+            return;
+        }
+        $current = self::stem(MediaFile::fromJson($json, "media/$id/media.json")->file()['name']);
+        foreach (array_unique($this->bytes($id)) as $stem) {
+            $stem === $current ? $this->unmark($id, $stem) : $this->mark($id, $stem);
+        }
+    }
+
+    /** settle() for every file: once after an update from a release that marked none, and after a restore. */
+    public function settleAll(): void
+    {
+        foreach ($this->ids() as $id) {
+            try {
+                $this->settle($id);
+            } catch (ContentError) {
+                // `check` reports a record that does not read, and it keeps no other file public.
+                continue;
+            }
+        }
+    }
+
+    private function mark(string $id, string $stem): void
+    {
+        if (!is_file("$this->folder/$id/$stem.old") && !touch("$this->folder/$id/$stem.old")) {
+            throw new \RuntimeException("Could not mark media/$id/$stem as an old version.");
+        }
+    }
+
+    private function unmark(string $id, string $stem): void
+    {
+        if (is_file("$this->folder/$id/$stem.old") && !unlink("$this->folder/$id/$stem.old")) {
+            throw new \RuntimeException("Could not make media/$id/$stem public.");
+        }
+    }
+
+    /** What the names of a version's files start with. */
+    private static function stem(string $name): string
+    {
+        return substr(basename($name), 0, 16);
+    }
+
+    private function address(string $id, string $name): string
+    {
+        return $this->forPanel && (!is_file($this->record($id)) || self::isOld("$this->folder/$id/$name")) ? "/panel/api/media/$id/file?name=$name" : "/media/$id/$name";
+    }
 
     public static function of(SiteFiles $site): self
     {
@@ -44,7 +129,7 @@ final readonly class Library
      */
     public function with(array $records): self
     {
-        return new self($this->folder, $this->files, $records + $this->records);
+        return new self($this->folder, $this->files, $records + $this->records, $this->forPanel);
     }
 
     public function get(string $id): ?MediaFile
@@ -66,6 +151,26 @@ final readonly class Library
         return array_values(array_filter($ids, Ids::isMedia(...)));
     }
 
+    /**
+     * Where the current version of the file is, for a visitor who asks for an old one by $name: at the width they
+     * asked for, or the next wider one there is, or whole. Null when $name is of the current version, or the file is gone.
+     */
+    public function insteadOf(string $id, string $name): ?string
+    {
+        $version = $this->get($id)?->file();
+        if ($version === null || self::stem($version['name']) === self::stem($name)) {
+            return null;
+        }
+        $width = preg_match('/\A[0-9a-f]{16}-(\d+)\.(\w+)\z/', $name, $match) === 1 ? (int) $match[1] : null;
+        foreach ($width === null || !isset($version['width']) ? [] : $this->sources($id, $version)[pathinfo($name, PATHINFO_EXTENSION)] ?? [] as [$url, $wide]) {
+            if ($wide >= $width) {
+                return $url;
+            }
+        }
+
+        return $this->address($id, $version['name']);
+    }
+
     /** Whether a file with the ID is in the library: its record exists, whatever it holds. */
     public function holds(string $id): bool
     {
@@ -81,7 +186,7 @@ final readonly class Library
     {
         $file = $this->get($id)?->file();
 
-        return $file === null ? null : "/media/$id/{$file['name']}";
+        return $file === null ? null : $this->address($id, $file['name']);
     }
 
     /**
@@ -98,7 +203,7 @@ final readonly class Library
         $sources = $this->sources($id, $version);
         $alt = $file->fieldIn('alt', $lang);
 
-        return new Picture("/media/$id/{$version['name']}", $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
+        return new Picture($this->address($id, $version['name']), $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])], Focus::position($file->field(Focus::NAME)));
     }
 
     /** The narrowest width that is sharp as the panel's thumbnail, also on a screen with two pixels to one. */
@@ -113,7 +218,7 @@ final readonly class Library
      */
     public function urls(string $id, array $version): array
     {
-        $url = "/media/$id/{$version['name']}";
+        $url = $this->address($id, $version['name']);
         if (!isset($version['width'])) {
             return ['url' => $url, 'thumbnail' => $url];
         }
@@ -139,7 +244,7 @@ final readonly class Library
             foreach (ImagePipeline::widths(max(1, $version['width'] ?? 1)) as $width) {
                 $name = ImagePipeline::derivedName($version['name'], $width, $extension);
                 if (is_file("$this->folder/$id/$name")) {
-                    $sources[$extension][] = ["/media/$id/$name", $width];
+                    $sources[$extension][] = [$this->address($id, $name), $width];
                 }
             }
         }
@@ -224,6 +329,10 @@ final readonly class Library
      */
     public function keep(string $id, string $path, array $version, array $files): void
     {
+        if (is_file($this->record($id)) && $this->currentStem($id) !== self::stem($version['name'])) {
+            // First: a version someone tries in a draft is public at no moment.
+            $this->mark($id, self::stem($version['name']));
+        }
         $this->store($id, $files);
         if ($files === []) {
             $this->files->move($path, $this->path($id, $version));
@@ -318,7 +427,17 @@ final readonly class Library
         if (!is_dir("$this->folder/$file->id")) {
             throw new \LogicException("$file->id has no folder: its bytes are stored before its record.");
         }
+        $this->unmark($file->id, self::stem($file->file()['name']));
         $this->files->replace($this->record($file->id), $file->toJson());
+        TestHooks::crashPoint('mediaWritten');
+        $this->settle($file->id);
+    }
+
+    private function currentStem(string $id): ?string
+    {
+        $json = @file_get_contents($this->record($id));
+
+        return $json === false ? null : self::stem(MediaFile::fromJson($json, "media/$id/media.json")->file()['name']);
     }
 
     /** Takes the file out of the library. Its bytes stay. */
@@ -373,6 +492,10 @@ final readonly class Library
      */
     public function deleteBytes(string $id, array $files): array
     {
+        if (!Ids::isMedia($id)) {
+            // A `redact` of a Page has no bytes to delete.
+            return $files === [] ? [] : throw new \LogicException("$id is not a media ID.");
+        }
         $deleted = [];
         foreach ($files as $file) {
             if (preg_match(self::BYTES, $file) !== 1) {
@@ -384,6 +507,9 @@ final readonly class Library
             $deleted[] = "media/$id/$file";
         }
         $folder = "$this->folder/$id";
+        foreach (array_diff(array_unique(array_map(self::stem(...), $files)), $this->bytes($id)) as $stem) {
+            $this->unmark($id, $stem);
+        }
         if (is_dir($folder) && array_diff(scandir($folder) ?: [], ['.', '..']) === []) {
             rmdir($folder);
         }
@@ -460,7 +586,7 @@ final readonly class Library
         $fields = MediaFile::fields();
         $problems = [];
         foreach ($file->storedFields() as $name => $value) {
-            $field = $fields[$name] ?? null;
+            $field = $name === Focus::NAME ? Focus::field() : $fields[$name] ?? null;
             $found = $field === null ? [['field' => $name, 'message' => self::notAField($name)]] : $field->problems($value, $name, $site);
             array_push($problems, ...$found);
         }

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, leave, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -11,8 +11,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const openKurs = async (page: Page, site: Site) => {
   await logIn(page, site)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
+  await openPage(page, "Brotbackkurs")
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
 
@@ -41,12 +40,10 @@ for (const width of [1440, 390]) {
         await held.promise
         await route.continue()
       })
-      const rail = page.getByRole("navigation", { name: "Seiten" })
-      await unfold(page)
-      await rail.getByRole("link", { name: "Brotbackkurs" }).click()
+      await openPage(page, "Brotbackkurs")
       await asked.promise
-      await page.getByRole("link", { name: "Leporello" }).click()
-      await rail.getByRole("link", { name: "Kontakt" }).click()
+      await leave(page)
+      await openPage(page, "Kontakt")
       await expect(titel(page)).toHaveValue("Kontakt")
       const answered = page.waitForResponse((response) => response.url().endsWith(`/panel/api/pages/${KURS}`))
       held.resolve()
@@ -64,11 +61,11 @@ for (const width of [1440, 390]) {
       await page.clock.install()
       await openKurs(page, site)
       await titel(page).fill("Brotbackkurs am Hafen")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
 
       await page.reload()
       await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
 
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
@@ -86,18 +83,18 @@ test("edits count per Field, and undo steps back until a Field drops out at its 
   await titel(page).blur()
   await titel(page).fill("Brotbackkurs am Deich")
   await raum(page).fill("Hafenspeicher")
-  await expect(status(page)).toContainText("2 Änderungen, nicht veröffentlicht")
+  await expect(status(page)).toContainText("2 Änderungen warten")
 
   const undo = page.getByRole("button", { name: "Schritt zurück" })
   await undo.click()
   await expect(raum(page)).toHaveValue("Backstube")
-  await expect(status(page)).toContainText("1 Änderung,")
+  await expect(status(page)).toContainText("1 Änderung wartet")
   await undo.click()
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
-  await expect(status(page)).toContainText("1 Änderung,")
+  await expect(status(page)).toContainText("1 Änderung wartet")
   await undo.click()
   await expect(titel(page)).toHaveValue("Brotbackkurs")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
   await expect(undo).toBeDisabled()
   await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
   // The set is empty again, so the server deleted it.
@@ -166,7 +163,8 @@ test("the panel never autosaves a value its own schema rejects", async ({ page, 
   await raum(page).blur()
   await expect(status(page)).toContainText("Noch nicht alles gespeichert")
 
-  await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
+  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await expect(titel(page), "The press leads to what is wrong.").toBeFocused()
   expect((await changeSet(page))?.changes).toEqual([{ field: "raum", before: "Backstube", after: "Keller" }])
   expect(sent.length).toBeGreaterThan(0)
   expect(sent.filter((body) => body.includes("x".repeat(71)))).toEqual([])

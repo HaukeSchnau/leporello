@@ -11,6 +11,18 @@ export class Cancelled extends Data.TaggedError("Passkey.Cancelled")<{ readonly 
 /** Browsers since 2025 read WebAuthn's JSON options; an older one offers no passkey. */
 export const supported = () => "PublicKeyCredential" in window && "parseRequestOptionsFromJSON" in PublicKeyCredential
 
+/** Whether this device itself can stand in for its person, by face, fingerprint or PIN. */
+export const onThisDevice = async (): Promise<boolean> => {
+  try {
+    return supported() && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())
+  } catch {
+    return false
+  }
+}
+
+/** The word on a button that asks for a passkey, which hardly anyone knows by that name. */
+export const CONFIRM = "Mit Gesicht, Fingerabdruck oder PIN"
+
 const answer = (credential: Credential | null) =>
   credential instanceof PublicKeyCredential ? Effect.succeed<unknown>(credential.toJSON()) : Effect.fail(new Cancelled({ cause: credential }))
 

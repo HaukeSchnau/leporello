@@ -1,5 +1,7 @@
 import "@fontsource-variable/instrument-sans/index.css"
 import "./styles.css"
+import "./files.css"
+import "./people.css"
 import { RegistryContext, scheduleTask } from "@effect/atom-react"
 import * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import { StrictMode } from "react"

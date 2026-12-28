@@ -42,7 +42,21 @@ final readonly class Sessions
 
     public function find(string $id): ?Session
     {
-        $session = $this->read($id);
+        $session = $this->byId($id);
+
+        return $session === null || $session->expiresAt <= time() ? null : $session;
+    }
+
+    /** What names the session $id without opening it: the name of its file. */
+    public static function mark(string $id): string
+    {
+        return hash('sha256', $id);
+    }
+
+    /** The session whose mark is $mark, while it lasts. */
+    public function marked(string $mark): ?Session
+    {
+        $session = preg_match('/\A[0-9a-f]{64}\z/', $mark) === 1 ? self::read("$this->folder/$mark.json") : null;
 
         return $session === null || $session->expiresAt <= time() ? null : $session;
     }
@@ -50,17 +64,19 @@ final readonly class Sessions
     /** Whether $id is a session that ran out, rather than one that was ended or never was. Only its holder can ask. */
     public function ranOut(string $id): bool
     {
-        $session = $this->read($id);
+        $session = $this->byId($id);
 
         return $session !== null && $session->expiresAt <= time();
     }
 
-    private function read(string $id): ?Session
+    private function byId(string $id): ?Session
     {
-        if (preg_match('/\A[A-Za-z0-9_-]{43}\z/', $id) !== 1) {
-            return null;
-        }
-        $bytes = @file_get_contents($this->file($id));
+        return preg_match('/\A[A-Za-z0-9_-]{43}\z/', $id) === 1 ? self::read($this->file($id)) : null;
+    }
+
+    private static function read(string $file): ?Session
+    {
+        $bytes = @file_get_contents($file);
         $record = is_string($bytes) ? json_decode($bytes) : null;
         $stage = $record instanceof \stdClass && is_string($record->stage ?? null) ? Stage::tryFrom($record->stage) : null;
         if (!$record instanceof \stdClass || !is_string($record->account ?? null) || !is_string($record->csrf ?? null) || !is_int($record->expiresAt ?? null) || $stage === null) {
@@ -101,7 +117,7 @@ final readonly class Sessions
 
     private function file(string $id): string
     {
-        return "$this->folder/" . hash('sha256', $id) . '.json';
+        return "$this->folder/" . self::mark($id) . '.json';
     }
 
     /** 256 random bits in URL-safe base64, 43 characters. */

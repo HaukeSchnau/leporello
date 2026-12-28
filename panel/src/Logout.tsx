@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useState } from "react"
 import { Api } from "./Api.ts"
 import type { Editor } from "./Editor.ts"
+import { Icon } from "./Icon.tsx"
 import { Library } from "./Library.ts"
 import { Panel } from "./Panel.ts"
 import { Modal } from "./RichTextInput.tsx"
@@ -31,7 +32,7 @@ export function Logout(props: { readonly csrf: string; readonly pages: ReadonlyA
   }
   /** Where a record opens and what it is called in the list of Pages, or as far as the panel knows it. */
   const known = ({ page, title }: Editor.Unsaved): { readonly href?: string; readonly name: string } => {
-    if (page.startsWith("md_")) return { href: `#/medien/${page}`, name: title ?? (library.kind === "loaded" ? library.files.find((file) => file.id === page)?.title : null) ?? "Eine Datei in der Mediathek" }
+    if (page.startsWith("md_")) return { href: `#/medien/${page}`, name: title ?? (library.kind === "loaded" ? library.files.find((file) => file.id === page)?.title : null) ?? "Eine Datei" }
     const summary = props.pages.find((candidate) => candidate.id === page)
     if (summary === undefined && page !== Api.SITE) return { name: title ?? "Eine Seite, die es nicht mehr gibt" }
     return { href: `#/seiten/${page}`, name: summary?.title ?? title ?? "Auf allen Seiten" }
@@ -39,8 +40,9 @@ export function Logout(props: { readonly csrf: string; readonly pages: ReadonlyA
 
   return (
     <>
-      <button className="ri ri-out" type="button" disabled={busy} onClick={() => void ask()}>
-        {busy ? "Wird gespeichert …" : "Abmelden"}
+      <button className="ri ri-out" type="button" title="Abmelden" disabled={busy} onClick={() => void ask()}>
+        <Icon name="leave" />
+        <span className="ri-l">{busy ? "Wird gespeichert …" : "Abmelden"}</span>
       </button>
       {lost !== null && (
         <Modal title="Noch nicht alles gespeichert" onClose={() => setLost(null)}>

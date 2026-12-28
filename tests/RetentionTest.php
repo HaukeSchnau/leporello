@@ -58,6 +58,7 @@ final class RetentionTest extends TestCase
         // The first version's bytes were named only by pruned entries. The second is the `before` of a
         // kept entry, which backward replay needs, and the third is current.
         self::assertSame($firstFiles, $answer['purged']);
+        self::assertSame([], glob("$this->site/media/$id/" . pathinfo($first, PATHINFO_FILENAME) . '*'), 'The mark of an old version goes with its bytes.');
         foreach ($firstFiles as $file) {
             self::assertFileDoesNotExist("$this->site/$file");
         }
@@ -478,12 +479,12 @@ final class RetentionTest extends TestCase
         return $record['file']['name'];
     }
 
-    /** @return list<string> the master and the derived files of a version, as paths in the Site, sorted */
+    /** @return list<string> the master and the derived files of a version, as paths in the Site, sorted, without its `.old` mark */
     private function versionFiles(string $id, string $name): array
     {
         $files = array_map(
             fn (string $path) => substr($path, strlen($this->site) + 1),
-            glob("$this->site/media/$id/" . pathinfo($name, PATHINFO_FILENAME) . '*') ?: [],
+            glob("$this->site/media/$id/" . pathinfo($name, PATHINFO_FILENAME) . '*[!d]') ?: [],
         );
         self::assertNotEmpty($files, "$name has files");
         sort($files);

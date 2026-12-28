@@ -1,0 +1,367 @@
+import { execFile } from "node:child_process"
+import { mkdir } from "node:fs/promises"
+import { join, resolve } from "node:path"
+import { promisify } from "node:util"
+import type { Page } from "@playwright/test"
+import { chooseKind, EMAIL, expect, newPage, openPage, openSettings, PASSWORD, places, type Site, test } from "./site.ts"
+
+// Writing a Page without a wrong step: what the form asks first, dates, entries by name, starting, letting go of a
+// draft, and the page as on a phone. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
+
+const run = promisify(execFile)
+const leporello = resolve(import.meta.dirname, "../../bin/leporello")
+const HOFFEST = "pg_01MAEM9P07YGBKZN6527ZPZJY1"
+
+const card = (page: Page) => page.getByRole("region", { name: "Formular" })
+const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
+const act = (page: Page, name: string) => page.locator(".bar").getByRole("button", { name, exact: true })
+const canvas = (page: Page) => page.frameLocator("iframe")
+const title = (page: Page) => card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
+
+const logIn = async (page: Page, site: Site) => {
+  await page.goto(`${site.url}/panel/`)
+  await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
+  await page.getByLabel("Passwort").fill(PASSWORD)
+  await page.getByRole("button", { name: "Anmelden" }).click()
+  await site.secondFactor(page)
+  await expect(places(page)).toBeVisible()
+}
+
+/** Changes the Schema as a new release brings it. */
+const release = async (site: Site, changes: ReadonlyArray<readonly [string, string]>) => {
+  const schema = "releases/test/site/schema.php"
+  let php = await site.read(schema)
+  for (const [before, after] of changes) {
+    expect(php.split(before)).toHaveLength(2)
+    php = php.replace(before, () => after)
+  }
+  await site.write(schema, php)
+  await run(process.env.PHP ?? "php", [leporello, "build"], { cwd: site.root })
+}
+
+const shot = async (page: Page, name: string) => {
+  const shots = process.env.LEPORELLO_SHOTS
+  if (shots === undefined) return
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme })
+    await page.waitForTimeout(250)
+    await page.screenshot({ path: join(shots, `${name}-${page.viewportSize()?.width}-${colorScheme}.png`) })
+  }
+  await page.emulateMedia({ colorScheme: null })
+}
+
+/** An event that may have a time, and an end that hangs on its start. */
+const EVENT = [
+  ["Date::make('start', 'Beginn')->required()->withTime()", "Date::make('start', 'Beginn')->required()->withTime(optional: true)"],
+  ["Date::make('ende', 'Letzter Tag')->after('start')->help('Nur wenn der Termin mehrere Tage dauert. Danach verschwindet er aus der Liste.')", "Date::make('ende', 'Ende')->withTime(optional: true)->after('start')"],
+] as const
+
+const TEAM = [
+  "Template::make('seite', 'Seite')->paged(10)->fields($titel(), $inhalt()),",
+  "Template::make('seite', 'Seite')->paged(10)->fields($titel(), $inhalt()),\n        Template::make('team', 'Team')->fields($titel(), Items::make('gruppen', 'Gruppen')->fields(Text::make('name', 'Name')->required(), Items::make('leute', 'Leute')->fields(Text::make('name', 'Name')->required(), Text::make('aufgabe', 'Aufgabe'), Tel::make('telefon', 'Telefon')))),",
+] as const
+const item = (n: number, fields: Record<string, unknown>) => ({ id: `it_01JFQATEAM${String(n).padStart(16, "0")}`, fields })
+const TEAM_PAGE = {
+  format: 2,
+  id: "pg_01JFQATEAM0000000000000000",
+  template: "team",
+  status: "listed",
+  fields: {
+    title: "Team",
+    gruppen: [
+      item(1, { name: "Backstube", leute: [item(2, { name: "Ines", aufgabe: "Sauerteig", telefon: null }), item(3, { name: "Ole", aufgabe: "Kuchen", telefon: null })] }),
+      item(4, { name: "Verkauf", leute: [item(5, { name: "Meike", aufgabe: "Theke", telefon: null })] }),
+    ],
+  },
+}
+const team = async (site: Site) => {
+  await release(site, [TEAM])
+  await site.write(
+    "releases/test/site/templates/team.php",
+    `<?php /** @var \\Site\\TeamPage $page */ ?><h1><?= $page->title ?></h1><?php foreach ($page->gruppen as $gruppe): ?><h2><?= $gruppe->name ?></h2><ul><?php foreach ($gruppe->leute as $person): ?><li><?= $person->name ?>, <?= $person->aufgabe ?></li><?php endforeach ?></ul><?php endforeach ?>`,
+  )
+  await mkdir(join(site.root, "content/team"))
+  await site.write("content/team/page.json", `${JSON.stringify(TEAM_PAGE, null, 4)}\n`)
+}
+
+for (const width of [1440, 390]) {
+  test.describe(`at ${width} px`, () => {
+    test.use({ viewport: { width, height: 900 }, fixture: "starter" })
+
+    test("the form starts with what the Page is about, in groups, and keeps the rest under Einstellungen", async ({ page, site }) => {
+      await release(site, [
+        ["Select::make('kategorie', 'Kategorie')->options(kurs: 'Kurs', fest: 'Fest', markt: 'Markt'),\n            Toggle::make('ausgebucht', 'Ausgebucht')", "Select::make('kategorie', 'Kategorie')->options(kurs: 'Kurs', fest: 'Fest', markt: 'Markt')->group('Einordnung'),\n            Toggle::make('ausgebucht', 'Ausgebucht')->group('Einordnung'),\n            Text::make('suchtext', 'Text für Suchmaschinen')->setting()"],
+      ])
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/${HOFFEST}`)
+      await expect(card(page).getByRole("tab")).toHaveText(["Termin", "Einstellungen"])
+      await expect(card(page).getByRole("textbox").first()).toHaveValue("Hoffest zum Frühlingsanfang")
+      await expect(card(page).getByRole("group", { name: "Einordnung" }).getByRole("switch", { name: "Ausgebucht" })).toBeVisible()
+      await expect(card(page).getByLabel("Adresse", { exact: true })).toHaveCount(0)
+      await expect(card(page).getByLabel("Text für Suchmaschinen")).toHaveCount(0)
+      await shot(page, "form")
+
+      await card(page).getByRole("tab", { name: "Termin" }).focus()
+      await page.keyboard.press("ArrowRight")
+      await expect(card(page).getByRole("tab", { name: "Einstellungen" })).toBeFocused()
+      await expect(card(page).getByLabel("Adresse", { exact: true })).toHaveValue("hoffest")
+      await card(page).getByLabel("Text für Suchmaschinen").fill("Fest am Hafen")
+      await expect(card(page).getByRole("button", { name: "Seite löschen" })).toBeVisible()
+      await shot(page, "settings")
+      await act(page, "Veröffentlichen").click()
+      await expect(status(page)).toContainText("Veröffentlicht.")
+    })
+
+    test("an event of an afternoon needs one day and two times, and never ends before it starts", async ({ page, site }) => {
+      await release(site, EVENT)
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/neu/termine`)
+      await page.getByRole("textbox", { name: "Titel" }).fill("Backtag")
+      await page.keyboard.press("Enter")
+      const start = card(page).getByLabel("Beginn (Pflichtfeld)")
+      const end = card(page).getByLabel("Ende", { exact: true })
+      const startTime = card(page).getByRole("group", { name: "Uhrzeit für „Beginn“" })
+      // Typed as on a keyboard, digit by digit: no year on the way to 2027 is meant.
+      await expect(start).toBeFocused()
+      await page.keyboard.type("11022027", { delay: 60 })
+      await expect(canvas(page).getByText("11. Februar 2027")).toBeVisible()
+      await startTime.getByLabel("Mit Uhrzeit").check()
+      await startTime.getByLabel("Uhrzeit", { exact: true }).fill("14:00")
+      await end.fill("18:00")
+      await expect(status(page)).toContainText("Gespeichert")
+      await expect(canvas(page).getByText("18:00 Uhr")).toBeVisible()
+      await shot(page, "dates")
+
+      // The day moves, and the end with it.
+      await start.fill("2027-03-04")
+      await expect(end).toHaveValue("18:00")
+      await expect(canvas(page).getByText("4. März 2027, 18:00 Uhr")).toBeVisible()
+
+      await end.fill("12:00")
+      await title(page).focus()
+      await expect(card(page).getByRole("alert")).toContainText("Das liegt vor „Beginn“.")
+      await act(page, "Veröffentlichen").click()
+      await expect(end).toBeFocused()
+
+      // Another day starts from the event's own.
+      await card(page).getByRole("button", { name: "An einem anderen Tag" }).click()
+      await expect(end).toHaveValue("2027-03-04")
+      await end.fill("2027-03-05")
+      await expect(card(page).getByRole("alert")).toHaveCount(0)
+      await start.fill("2027-04-01")
+      await expect(end).toHaveValue("2027-04-02")
+      await act(page, "Veröffentlichen").click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      const stored = JSON.parse(await site.read("content/termine/backtag/page.json")) as { fields: Record<string, unknown> }
+      expect([stored.fields.start, stored.fields.ende]).toEqual(["2027-04-01T14:00", "2027-04-02T12:00"])
+    })
+
+    test("a Section and an entry are called by what is in them, and a group takes another one unopened", async ({ page, site }) => {
+      await team(site)
+      await logIn(page, site)
+      if (width === 1440) {
+        const home = JSON.parse(await site.read("content/home/page.json")) as { id: string }
+        await page.goto(`${site.url}/panel/#/seiten/${home.id}`)
+        const outline = page.getByRole("navigation", { name: "Abschnitte" })
+        await expect(outline.getByRole("button", { name: "Abschnitt 1: Titelbild" })).toContainText("Brot wie früher, frisch vom Hafen")
+        await shot(page, "outline")
+      }
+      await page.goto(`${site.url}/panel/#/seiten/${TEAM_PAGE.id}`)
+      const groups = card(page).getByRole("group", { name: "Gruppen", exact: true })
+      await expect(groups.locator(".li-t .li-name")).toHaveText(["Backstube", "Verkauf"])
+      await groups.getByRole("button", { name: "Eintrag zu „Leute“ in „Verkauf“ hinzufügen" }).click()
+      const people = groups.getByRole("group", { name: "Leute", exact: true })
+      await expect(people.locator(".li-name")).toHaveText(["Meike", "Eintrag 2"])
+      const name = people.getByRole("textbox", { name: "Name (Pflichtfeld)" })
+      await expect(name).toBeFocused()
+      await expect(card(page).getByRole("alert"), "What someone is about to write is no mistake.").toHaveCount(0)
+      await page.keyboard.type("Jorid")
+      await expect(people.locator(".li-name")).toHaveText(["Meike", "Jorid"])
+      await expect(status(page)).toContainText("Gespeichert")
+      await expect(canvas(page).getByText("Jorid,")).toBeVisible()
+      await shot(page, "entries")
+
+      // On the page: a click on the group, and the next entry goes under it.
+      await canvas(page).getByRole("heading", { name: "Backstube" }).click()
+      await page.getByRole("button", { name: "Eintrag zu „Leute“ hinzufügen" }).click()
+      await expect(card(page).locator(":focus"), "The cursor is in the new entry.").toHaveValue("")
+      await page.keyboard.type("Fiete")
+      await expect(status(page)).toContainText("Gespeichert")
+      await act(page, "Veröffentlichen").click()
+      await expect(status(page)).toContainText("Veröffentlicht.")
+      const stored = JSON.parse(await site.read("content/team/page.json")) as typeof TEAM_PAGE
+      expect(stored.fields.gruppen.map((group) => (group.fields as { leute: ReadonlyArray<{ fields: { name: string } }> }).leute.map((person) => person.fields.name))).toEqual([
+        ["Ines", "Ole", "Fiete"],
+        ["Meike", "Jorid"],
+      ])
+    })
+
+    test("a new Page starts in the section one is in, and an address makes itself, also when last year's has it", async ({ page, site }) => {
+      await logIn(page, site)
+          // The list links here from a Page and from a folder.
+      await page.goto(`${site.url}/panel/#/seiten/neu/termine/hoffest`)
+      await expect(page.getByRole("radio", { name: "Termin", exact: true })).toBeChecked()
+      await expect(page.getByText("Liegt unter „Termine“.")).toBeVisible()
+      await expect(page.getByRole("region", { name: "Neue Seite" })).not.toContainText("Adresse")
+      await shot(page, "start")
+      await page.getByRole("textbox", { name: "Titel" }).fill("Hoffest")
+      await page.keyboard.press("Enter")
+      await openSettings(page)
+      const address = card(page).getByLabel("Adresse", { exact: true })
+      await expect(address).toHaveValue("hoffest-2")
+
+      // It follows the title, and gives way to a colleague's Page nobody here knew of.
+      await card(page).getByRole("tab", { name: "Termin" }).click()
+      await title(page).fill("Sommerfest")
+      await expect(status(page)).toContainText("Gespeichert")
+      await mkdir(join(site.root, "content/termine/sommerfest"))
+      await site.write("content/termine/sommerfest/page.json", (await site.read("content/termine/hoffest/page.json")).replace(HOFFEST, "pg_01JFQAS0MMER00000000000000"))
+      await card(page).getByLabel("Beginn (Pflichtfeld)").fill("2027-07-03T15:00")
+      await act(page, "Veröffentlichen").click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      expect((JSON.parse(await site.read("content/termine/sommerfest-2/page.json")) as { fields: { title: string } }).fields.title).toBe("Sommerfest")
+      await expect(page.getByText("liegt schon eine Seite")).toHaveCount(0)
+    })
+
+    test("an address someone wrote stays when the title changes", async ({ page, site }) => {
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/neu`)
+      await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
+      await page.keyboard.press("Enter")
+      await openSettings(page)
+      const address = card(page).getByLabel("Adresse", { exact: true })
+      await address.fill("so-kommst-du-her")
+      await card(page).getByRole("tab", { name: "Seite" }).click()
+      await title(page).fill("Der Weg zu uns")
+      await openSettings(page)
+      await expect(address).toHaveValue("so-kommst-du-her")
+    })
+
+    test("a draft can be thrown away days later, with one question and a way back", async ({ page, site }) => {
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/${HOFFEST}`)
+      await title(page).fill("Hoffest im Regen")
+      await expect(status(page)).toContainText("Online. 1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert")
+      await page.reload()
+      await expect(act(page, "Schritt zurück")).toBeDisabled()
+
+      // What the server never took comes back too.
+      await card(page).getByLabel("Beginn (Pflichtfeld)").fill("")
+      await act(page, "Entwurf verwerfen").click()
+      const asks = page.getByRole("dialog", { name: "Entwurf verwerfen?" })
+      await expect(asks).toContainText("Online bleibt alles so, wie es ist.")
+      await shot(page, "discard")
+      await asks.getByRole("button", { name: "Verwerfen", exact: true }).click()
+      await expect(status(page)).toHaveText("Online")
+      await expect(title(page)).toHaveValue("Hoffest zum Frühlingsanfang")
+      await expect(act(page, "Entwurf verwerfen")).toHaveCount(0)
+
+      await page.getByRole("status").filter({ hasText: "Der Entwurf ist verworfen." }).getByRole("button", { name: "Rückgängig" }).click()
+      await expect(title(page)).toHaveValue("Hoffest im Regen")
+      await expect(card(page).getByLabel("Beginn (Pflichtfeld)")).toHaveValue("")
+    })
+
+    test("a new Page thrown away comes back whole", async ({ page, site }) => {
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/neu/termine`)
+      await page.getByRole("textbox", { name: "Titel" }).fill("Backtag")
+      await page.keyboard.press("Enter")
+      await card(page).getByLabel("Kurztext").fill("Mit eigenem Mehl.")
+      await expect(status(page)).toContainText("Gespeichert")
+      await act(page, "Entwurf verwerfen").click()
+      await page.getByRole("dialog").getByRole("button", { name: "Verwerfen", exact: true }).click()
+      await expect(page.getByText("Der Entwurf ist verworfen.")).toBeVisible()
+      await expect(card(page)).toHaveCount(0)
+      await page.getByRole("button", { name: "Rückgängig", exact: true }).click()
+      await expect(title(page)).toHaveValue("Backtag")
+      await expect(card(page).getByLabel("Kurztext")).toHaveValue("Mit eigenem Mehl.")
+      await expect(status(page)).toContainText("Entwurf, noch nicht online")
+    })
+
+    test("a long line shows whole while it is written, and Enter does not break it", async ({ page, site }) => {
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/${HOFFEST}`)
+      await title(page).fill("Hoffest zum Frühlingsanfang mit Brot, Butterkuchen und Musik im Hof")
+      await title(page).press("Enter")
+      await expect(title(page)).toHaveValue("Hoffest zum Frühlingsanfang mit Brot, Butterkuchen und Musik im Hof")
+      expect(await title(page).evaluate((box) => box.scrollHeight <= box.clientHeight && box.scrollWidth <= box.clientWidth)).toBe(true)
+    })
+
+    test("a photo put into a text is not missed before anyone could choose it", async ({ page, site }) => {
+      await release(site, [["RichText::make('text', 'Text')->required()", "RichText::make('text', 'Text')->embeds('foto')->required()"], ["    ->templates(", "    ->embeds(\\Leporello\\Schema\\Embed::make('foto', 'Foto')->fields(Image::make('bild', 'Bild')->required()))\n    ->templates("]])
+      await mkdir(join(site.root, "releases/test/site/embeds"), { recursive: true })
+      await site.write("releases/test/site/embeds/foto.php", `<?php /** @var \\Site\\FotoEmbed $embed */ ?><img src="<?= $embed->bild?->url() ?>" alt="">`)
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/${HOFFEST}`)
+      await expect(title(page)).toBeVisible()
+      if (width === 390) await page.getByRole("button", { name: "Alle Abschnitte" }).click()
+      await page.getByRole("button", { name: "Abschnitt hinzufügen" }).click()
+      await page.getByRole("menuitem", { name: /^Text/ }).click()
+      await card(page).getByRole("button", { name: "Einfügen" }).click()
+      await page.getByRole("menuitem", { name: "Foto" }).click()
+      const dialog = page.getByRole("dialog", { name: "Foto" })
+      await expect(dialog.getByRole("alert")).toHaveCount(0)
+      await dialog.getByRole("button", { name: "Aus den Fotos wählen" }).click()
+      await dialog.getByRole("radio").first().click()
+      await dialog.getByRole("button", { name: "Fertig" }).click()
+      await expect(card(page).getByRole("group", { name: "Foto" })).toBeVisible()
+      await expect(card(page).getByRole("alert")).toHaveCount(0)
+    })
+  })
+}
+
+test("one press shows the page as on a phone and one as on a computer", async ({ page, site }) => {
+  await logIn(page, site)
+  await openPage(page, "Startseite")
+  const inner = () => page.locator("iframe").evaluate((frame) => (frame as HTMLIFrameElement).contentWindow?.innerWidth)
+  await expect(canvas(page).locator("body")).toBeVisible()
+  await page.getByRole("button", { name: "Am Handy" }).click()
+  await expect.poll(inner).toBe(390)
+  await shot(page, "as-phone")
+  await page.getByRole("button", { name: "Am Computer" }).click()
+  await expect.poll(async () => (await inner()) ?? 0).toBeGreaterThanOrEqual(1200)
+  await expect(card(page)).toBeHidden()
+  await shot(page, "as-computer")
+
+  // A look, and back to work with a click on what is to change.
+  await canvas(page).getByRole("heading", { level: 1 }).click()
+  await expect(card(page)).toBeVisible()
+  await expect(page.getByRole("button", { name: "Am Computer" })).toHaveAttribute("aria-pressed", "false")
+})
+
+test("on a phone the form and the page are one press apart", async ({ page, site }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await logIn(page, site)
+  await openPage(page, "Kontakt")
+  await expect(title(page)).toBeInViewport()
+  await expect(page.locator("iframe"), "Form and page fit on the screen together.").toBeInViewport({ ratio: 0.9 })
+  await expect(page.getByRole("button", { name: "Seite ansehen" })).toHaveCount(0)
+
+  await openPage(page, "Über die Backstube")
+  await expect(title(page)).toBeInViewport()
+  await page.getByRole("button", { name: "Seite ansehen" }).click()
+  await expect(page.locator("iframe")).toBeInViewport({ ratio: 0.3 })
+  await page.getByRole("button", { name: "Zum Formular" }).click()
+  await expect(title(page)).toBeInViewport()
+})
+
+test("the page says once that one can write on it", async ({ page, site }) => {
+  await logIn(page, site)
+  await openPage(page, "Brotbackkurs")
+  const hint = page.getByText("Klick in einen Text auf der Seite, dann schreibst du gleich dort.")
+  await expect(hint).toBeVisible()
+  await canvas(page).getByRole("heading", { level: 1 }).click()
+  await expect(canvas(page).getByRole("textbox")).toBeFocused()
+  await openPage(page, "Kontakt")
+  await expect(canvas(page).locator("body")).toBeVisible()
+  await expect(hint).toHaveCount(0)
+})
+
+test("a kind of Page chosen by hand lies where its Template says", async ({ page, site }) => {
+  await logIn(page, site)
+  await newPage(page)
+  await chooseKind(page, "Artikel")
+  await page.getByRole("button", { name: "Weiter" }).click()
+  await expect(page.getByRole("alert")).toContainText("Schreib hier, wie sie heißen soll.")
+})
