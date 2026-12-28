@@ -959,7 +959,7 @@ export const make = (options: {
     const held = (changeSet?.changes ?? []).filter((change) => change.lang !== undefined && change.page === undefined).map(Draft.keyOf)
     const others = (changeSet?.changes ?? []).filter((change) => change.page !== undefined)
     const live = {
-      ...content.fields,
+      ...(created ? Object.fromEntries(Object.keys(content.fields).map((name) => [name, null])) : content.fields),
       ...slugs,
       ...(created ? {} : Object.fromEntries(english)),
       $path: created ? null : path,

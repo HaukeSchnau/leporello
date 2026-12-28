@@ -71,6 +71,34 @@ final class TemplateTypesTest extends TestCase
 
         PHP;
 
+    public function testThePagesInBothDirectionsHaveTheirTemplatesFields(): void
+    {
+        $schema = $this->read('site/schema.php');
+        $field = "\\Leporello\\Schema\\Pages::make('kurse', 'Kurse')->of('termin')";
+        file_put_contents("$this->site/site/schema.php", str_replace("Template::make('seite', 'Seite')->fields(", "Template::make('seite', 'Seite')->fields($field,", $schema));
+        file_put_contents("$this->site/site/templates/seite.php", <<<'PHP'
+            <?php /** @var \Site\SeitePage $page */ ?>
+            <?php foreach ($page->kurse as $kurs): ?><?= $kurs->start->format('Y') ?><?php endforeach ?>
+            PHP);
+        file_put_contents("$this->site/site/templates/termin.php", <<<'PHP'
+            <?php /** @var \Site\TerminPage $page */ /** @var \Leporello\Render\Listing $pages */ ?>
+            <?php foreach ($pages->naming(\Site\SeitePage::class, $page, 'kurse') as $ort): ?><?= $ort->title ?><?php endforeach ?>
+            PHP);
+
+        [$exitCode, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
+        self::assertSame(0, $exitCode, $stdout);
+        foreach (['seite', 'termin'] as $name) {
+            $file = "site/templates/$name.php";
+            file_put_contents("$this->site/$file", str_replace(['->start', '->title'], '->typo', $this->read($file)));
+        }
+        [, $stdout] = $this->leporello(['check'], self::REAL_PHPSTAN);
+        $problems = self::decode($stdout)['phpstan'];
+        self::assertIsArray($problems);
+        $messages = array_column($problems, 'message');
+        self::assertContains('Access to an undefined property Site\TerminPage::$typo.', $messages);
+        self::assertContains('Access to an undefined property Site\SeitePage::$typo.', $messages);
+    }
+
     public function testAPartReadsAFieldOfEveryTemplateThatHasItWithoutNamingThem(): void
     {
         mkdir("$this->site/site/parts");

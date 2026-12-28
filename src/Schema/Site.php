@@ -63,6 +63,9 @@ final class Site
 
     private ?Library $library = null;
 
+    /** @var ?\Closure(string, string): ?string */
+    private ?\Closure $pageTemplate = null;
+
     private function __construct() {}
 
     public static function make(): self
@@ -210,6 +213,20 @@ final class Site
     public function library(): ?Library
     {
         return $this->library;
+    }
+
+    /** @param \Closure(string, string): ?string $lookup Template of a newly chosen Page by Field path and ID */
+    public function withPageLookup(\Closure $lookup): self
+    {
+        $site = clone $this;
+        $site->pageTemplate = $lookup;
+
+        return $site;
+    }
+
+    public function chosenTemplate(string $path, string $id): ?string
+    {
+        return $this->pageTemplate === null ? null : ($this->pageTemplate)($path, $id);
     }
 
     /** @return list<string> */

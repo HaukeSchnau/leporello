@@ -17,7 +17,7 @@ const When = Schema.Union([
   Schema.Struct({ field: Schema.String, is: Schema.Array(Schema.Union([Schema.String, Schema.Boolean])) }),
   Schema.Struct({ field: Schema.String, filled: Schema.Literal(true) }),
 ])
-/** When a Field shows: while the select or toggle `field` beside it holds one of `is`, or while the link, image or file `field` is filled. */
+/** When a Field shows: while the select or toggle `field` beside it holds one of `is`, or while the link, pages, image or file `field` is filled. */
 export type When = typeof When.Type
 
 const common = {
@@ -41,6 +41,14 @@ export interface TextField extends Schema.Schema.Type<typeof TextField> {}
 /** The types whose rules are their type alone. */
 const PlainField = Schema.Struct({ ...common, type: Schema.Literals(["link", "time", "toggle", "tel", "email"]) })
 export interface PlainField extends Schema.Schema.Type<typeof PlainField> {}
+
+const PagesField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("pages"),
+  of: Schema.optionalKey(Schema.Array(Schema.String)),
+  max: Schema.optionalKey(Schema.Number),
+})
+export interface PagesField extends Schema.Schema.Type<typeof PagesField> {}
 
 const DateField = Schema.Struct({
   ...common,
@@ -154,7 +162,7 @@ export interface CustomField {
   readonly editor?: string
 }
 
-export type Field = TextField | PlainField | DateField | NumberField | SelectField | ColourField | RichTextField | ListField | SectionsField | CustomField | OtherField
+export type Field = TextField | PlainField | PagesField | DateField | NumberField | SelectField | ColourField | RichTextField | ListField | SectionsField | CustomField | OtherField
 export type EditableField = Exclude<Field, OtherField>
 
 const otherCommon = {
@@ -181,6 +189,7 @@ const OtherField = Schema.Struct({ ...otherCommon, type: Schema.String }).pipe(
 const Field: Schema.Codec<Field, unknown> = Schema.Union([
   TextField,
   PlainField,
+  PagesField,
   DateField,
   NumberField,
   SelectField,
@@ -505,6 +514,13 @@ const valueOf = (field: EditableField, embeds: Embeds, kit: Kit): Schema.Codec<u
   switch (field.type) {
     case "text":
       return textValue(field)
+    case "pages":
+      return Schema.Array(Schema.String).check(
+        Schema.makeFilter((ids) =>
+          (ids.length > 0 && (field.max === undefined || ids.length <= field.max) && new Set(ids).size === ids.length &&
+            ids.every((id) => id.startsWith("pg_") && Link.reference(id) === id)) || mismatch(field),
+        ),
+      )
     case "link":
       return string(check(Link.isHref, "Erlaubt sind Links mit https://, http://, mailto: oder tel:."))
     case "date":

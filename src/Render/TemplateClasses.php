@@ -243,6 +243,9 @@ final class TemplateClasses
             $type = match ($fieldType) {
                 'select' => ($field['multiple'] ?? false) === true ? "list<{$nested}Option>" : "?{$nested}Option",
                 'list' => "list<{$nested}Item>",
+                'pages' => 'list<' . (isset($field['of'])
+                    ? implode('|', array_map(static fn (mixed $name): string => self::studly(self::string($name)) . 'Page', self::list($field['of'])))
+                    : '\\' . PageView::class) . '>',
                 'sections' => 'list<' . implode('|', array_map(static fn (mixed $type): string => self::studly(self::string($type)) . 'Section', self::list($field['allow']))) . '>',
                 default => self::TYPES[$fieldType] ?? self::studly($fieldType) . 'Value',
             };

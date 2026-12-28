@@ -15,6 +15,7 @@ import { parseNumber, showNumber } from "./GermanNumber.ts"
 import { Library } from "./Library.ts"
 import { LinkPicker } from "./LinkPicker.tsx"
 import { MediaInput } from "./MediaInput.tsx"
+import { PagesInput } from "./PagesInput.tsx"
 import { Deleting, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
@@ -141,6 +142,8 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
   switch (field.type) {
     case "text":
       return <TextInput field={field} path={path} controller={controller} />
+    case "pages":
+      return <PagesInput field={field} path={path} controller={controller} />
     case "link":
       return <LinkInput field={field} path={path} controller={controller} />
     case "tel":

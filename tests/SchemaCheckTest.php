@@ -31,6 +31,13 @@ final class SchemaCheckTest extends TestCase
             ["->allow('hero', 'oeffnungszeiten', 'text')" => "->allow('hero', 'oeffnungszeiten', 'text', 'faq')"],
             [['path' => 'templates/abschnitte/inhalt', 'message' => 'allows the Section type faq, which the Kit does not have']],
         ];
+        yield 'Pages with a zero limit and an unknown Template' => [
+            ["Link::make('anmeldung', 'Anmeldung')" => "\\Leporello\\Schema\\Pages::make('ziele', 'Ziele')->of('fehlt')->max(0)"],
+            [
+                ['path' => 'templates/termin/ziele', 'message' => 'max() needs a positive number of Pages'],
+                ['path' => 'templates/termin/ziele', 'message' => 'of() names no such Template: fehlt'],
+            ],
+        ];
         yield 'a Field name that cannot be a property of its typed class' => [
             ["Text::make('raum', 'Raum')" => "Text::make('raum-nr', 'Raum')"],
             [['path' => 'templates/termin/raum-nr', 'message' => 'is not a valid Field name: use letters and digits, starting with a lower-case letter']],
