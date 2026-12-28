@@ -73,6 +73,17 @@ The host needs an SFTP account and nothing else. CI needs PHP, Composer, git and
 | `LEPORELLO_ADMIN_PASSWORD_FILE` | the first admin's password, for the first deploy |
 | `LEPORELLO_SMTP_PASSWORD_FILE` | the password of the mailbox `site/config.php` names, for the first deploy |
 
+### A server without SFTP
+
+Some servers let nobody in over SFTP, only through a web console such as Webmin's. There a Deploy is one file and one command:
+
+```sh
+composer install --no-dev --classmap-authoritative --no-interaction
+LEPORELLO_ADMIN_EMAIL=anna@example.org vendor/bin/leporello deploy --archive site.tar.gz /var/www/site --first
+```
+
+Upload `site.tar.gz` to the server and run the printed `command` in the folder it is in, as root or as the user the docroot belongs to. It installs the Site as a Deploy over SFTP does and prints a link, by which the first admin chooses their password. The docroot must exist and belong to the user PHP runs as, such as `www-data`. For every later Deploy, leave out `--first` and the address: the archive then holds the code alone, a few megabytes. Running a command twice does no harm, and the printed `rollback` goes back to the release before.
+
 ## Versions and support
 
 Leporello follows strict [SemVer](https://semver.org):
