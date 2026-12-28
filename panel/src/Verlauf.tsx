@@ -63,7 +63,8 @@ export function Verlauf({ editing, controller, at }: { readonly editing: Editor.
         // Until then, the entry it knew stays the one to compare with: the outcome may be heard of after the entry.
         if (known.current === null || isNewer) known.current = answer.newest ?? 0
         if (isNewer) heading.current?.scrollIntoView({ block: "nearest" })
-        if (!narrow || start !== undefined || isNewer) setPicked((now) => (isNewer ? null : now) ?? start ?? answer.versions[0] ?? null)
+        // Whoever went back to the list on a phone meanwhile stays there.
+        setPicked((now) => (narrow && now === null ? (start ?? null) : ((isNewer ? null : now) ?? start ?? answer.versions[0] ?? null)))
       },
       failed,
     )

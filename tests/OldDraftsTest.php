@@ -57,6 +57,7 @@ final class OldDraftsTest extends TestCase
             'changes' => 1,
             'updatedAt' => self::SAVED,
             'discardedAt' => '2027-04-01T10:00:00Z',
+            'by' => null,
         ]], $pages['discarded'], 'Its author is told.');
         $record = $this->pending($kurs);
         self::assertSame(['rejected', 'system:discard', '2027-04-01T10:00:00Z'], [$record['status'], $record['rejectedBy'], $record['rejectedAt']]);
