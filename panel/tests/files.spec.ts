@@ -337,6 +337,29 @@ for (const width of [1440, 390]) {
       expect(await gone.evaluate(({ count }) => count)).toBe(0)
     })
 
+    test("a photo just chosen is never called missing from a page that is about to show it", async ({ page, site }) => {
+      await withDownloads(site)
+      await writePage(site, "album", "pg_01JFQ9A1BVM000000000000000", "fotos", { title: "Album", bilder: [item(1, { bild: BROT })] })
+      await logIn(page, site)
+      await openPage(page, "Album")
+      const entry = page.getByRole("group", { name: "Eintrag 1", exact: true })
+      await entry.getByRole("button", { expanded: false }).click()
+      await expect(entry.getByLabel("Beschreibung")).toHaveValue("Ein Laib Brot")
+      const word = "Auf dieser Seite selbst ist das Foto nicht zu sehen"
+      const said = await page.evaluateHandle((word) => {
+        const times = { count: 0 }
+        new MutationObserver(() => void (document.body.textContent.includes(word) && times.count++)).observe(document.body, { subtree: true, childList: true, characterData: true })
+        return times
+      }, word)
+      await entry.locator("input[type=file]").setInputFiles(await site.photo("Lauf.jpg", 900, 600))
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung", { timeout: 40_000 })
+      const src = await entry.locator(".pt-photo img").getAttribute("src")
+      const id = src?.match(/md_\w{26}/)?.[0]
+      if (id === undefined) throw new Error(`The entry shows ${src}`)
+      await expect(page.locator("iframe").contentFrame().locator(`img[src*="${id}"]`)).toHaveCount(1)
+      expect(await said.evaluate(({ count }) => count)).toBe(0)
+    })
+
     test("three photos are described one after the other and go online together", async ({ page, site }) => {
       await logIn(page, site)
       await toLibrary(page, "Fotos")
