@@ -240,14 +240,14 @@ export const valueAtom = Atom.family((path: string) =>
   ),
 )
 
-/** The date that the one at a path is the end of, or null while there is none. */
+/** The date that the one at a path is the end of, "" while that is empty, or null for a date that ends none. */
 export const startAtom = Atom.family((path: string) =>
   Atom.make((get): string | null => {
     const open = editing(get(openAtom))
     const field = open === undefined || FieldPath.translation(path) !== undefined ? undefined : fieldOf(open, path)
     if (open === undefined || field?.type !== "date" || field.after === undefined || isHidden(open, siblingOf(path, field.after))) return null
     const start = valueAt(open, siblingOf(path, field.after))
-    return Predicate.isString(start) ? start : null
+    return Predicate.isString(start) ? start : ""
   }),
 )
 
@@ -1748,7 +1748,7 @@ export const make = (options: {
       const key = FieldPath.field(path)
       const ends = (beside?.fields ?? []).flatMap((field) => {
         const end = beside?.values[field.name]
-        const moved = field.type === "date" && field.after === name && value !== null && Predicate.isString(was) && Predicate.isString(end) ? movedBy(end, was, value) : undefined
+        const moved = field.type === "date" && field.after === name && value !== null && Predicate.isString(end) ? endFor(end, was, value) : undefined
         return moved === undefined ? [] : [{ path: siblingOf(path, field.name), moved }]
       })
       const values = ends.reduce<Readonly<Record<string, unknown>>>((all, end) => {
@@ -2235,6 +2235,13 @@ const keep = (draft: Draft) =>
         .map((key) => [key, draft.before[key]]),
     ),
   )
+
+/** The end that goes with the start `now`, or undefined when it stays: a time typed before the start had a day is on that day. */
+const endFor = (end: string, was: unknown, now: string): string | undefined => {
+  if (now.startsWith("T")) return undefined
+  if (end.startsWith("T")) return `${now.slice(0, 10)}${end}`
+  return Predicate.isString(was) ? movedBy(end, was, now) : undefined
+}
 
 /** The date `end` as many days on as `now` is from `was`, or undefined when they are on one day. */
 const movedBy = (end: string, was: string, now: string): string | undefined => {

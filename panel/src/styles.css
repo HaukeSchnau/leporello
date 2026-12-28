@@ -809,14 +809,12 @@ input.in[type="time"] {
 
 .day-time {
   display: flex;
-  align-items: center;
   gap: 14px;
-  /* As high as with the time's box, so ticking it moves nothing. */
-  min-height: 2.6em;
 }
 
-.day-time .in {
-  width: auto;
+.in.time {
+  flex: none;
+  width: 5.5em;
 }
 
 .unit-wrap {
@@ -4824,12 +4822,6 @@ a.row-a:hover,
   align-items: center;
   gap: 4px 14px;
   min-height: 2.4em;
-}
-.end .end-time {
-  width: auto;
-}
-.end-day {
-  justify-self: start;
 }
 .li-name {
   overflow: hidden;

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { mkdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { chooseKind, EMAIL, expect, newPage, openPage, openSettings, PASSWORD, places, type Site, test } from "./site.ts"
 
 // Writing a Page without a wrong step: what the form asks first, dates, entries by name, starting, letting go of a
@@ -119,17 +119,31 @@ for (const width of [1440, 390]) {
       await page.getByRole("textbox", { name: "Titel" }).fill("Backtag")
       await page.keyboard.press("Enter")
       const start = card(page).getByLabel("Beginn (Pflichtfeld)")
+      const startTime = card(page).getByLabel("Uhrzeit für „Beginn“")
       const end = card(page).getByLabel("Ende", { exact: true })
-      const startTime = card(page).getByRole("group", { name: "Uhrzeit für „Beginn“" })
+      const elsewhere = card(page).getByRole("checkbox", { name: "An einem anderen Tag" })
+      const endDay = card(page).getByLabel("Tag für „Ende“")
+      /** Where the Field below the dates stands. */
+      const below = async () => (await card(page).getByText("Kurztext", { exact: true }).boundingBox())?.y
+      const tabTo = async (box: Locator) => {
+        while (!(await box.evaluate((element) => element === document.activeElement))) await page.keyboard.press("Tab")
+      }
       // Typed as on a keyboard, digit by digit: no year on the way to 2027 is meant.
       await expect(start).toBeFocused()
+      await expect(end).toBeVisible()
+      const before = await below()
       await page.keyboard.type("11022027", { delay: 60 })
       await expect(canvas(page).getByText("11. Februar 2027")).toBeVisible()
-      await startTime.getByLabel("Mit Uhrzeit").check()
-      await startTime.getByLabel("Uhrzeit", { exact: true }).fill("14:00")
-      await end.fill("18:00")
+      await tabTo(startTime)
+      await page.keyboard.type("14")
+      await tabTo(end)
+      await page.keyboard.type("18")
       await expect(status(page)).toContainText("Gespeichert")
       await expect(canvas(page).getByText("18:00 Uhr")).toBeVisible()
+      await page.keyboard.press("Tab")
+      await expect(startTime).toHaveValue("14:00")
+      await expect(end).toHaveValue("18:00")
+      expect(await below(), "Nothing moved while all of it was typed.").toBe(before)
       await shot(page, "dates")
 
       // The day moves, and the end with it.
@@ -144,16 +158,81 @@ for (const width of [1440, 390]) {
       await expect(end).toBeFocused()
 
       // Another day starts from the event's own.
-      await card(page).getByRole("button", { name: "An einem anderen Tag" }).click()
-      await expect(end).toHaveValue("2027-03-04")
-      await end.fill("2027-03-05")
+      await elsewhere.check()
+      await expect(endDay).toBeFocused()
+      await expect(endDay).toHaveValue("2027-03-04")
+      await endDay.fill("2027-03-05")
       await expect(card(page).getByRole("alert")).toHaveCount(0)
       await start.fill("2027-04-01")
-      await expect(end).toHaveValue("2027-04-02")
+      await expect(endDay).toHaveValue("2027-04-02")
+      await shot(page, "dates-two-days")
       await act(page, "Veröffentlichen").click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
-      const stored = JSON.parse(await site.read("content/termine/backtag/page.json")) as { fields: Record<string, unknown> }
-      expect([stored.fields.start, stored.fields.ende]).toEqual(["2027-04-01T14:00", "2027-04-02T12:00"])
+      const stored = async () => {
+        const { fields } = JSON.parse(await site.read("content/termine/backtag/page.json")) as { fields: Record<string, unknown> }
+        return [fields.start, fields.ende]
+      }
+      expect(await stored()).toEqual(["2027-04-01T14:00", "2027-04-02T12:00"])
+
+      // Whole days, and then none but the first.
+      await startTime.fill("")
+      await end.fill("")
+      await expect(status(page)).toContainText("Gespeichert")
+      await act(page, "Veröffentlichen").click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      expect(await stored()).toEqual(["2027-04-01", "2027-04-02"])
+      await elsewhere.uncheck()
+      await expect(endDay).toHaveCount(0)
+      await expect(status(page)).toContainText("Gespeichert")
+      await act(page, "Veröffentlichen").click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      expect(await stored()).toEqual(["2027-04-01", null])
+    })
+
+    test("the times of an event may be typed before its day, and what is no time says so", async ({ page, site }) => {
+      await release(site, EVENT)
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/neu/termine`)
+      await page.getByRole("textbox", { name: "Titel" }).fill("Backtag")
+      await page.keyboard.press("Enter")
+      const startTime = card(page).getByLabel("Uhrzeit für „Beginn“")
+      const end = card(page).getByLabel("Ende", { exact: true })
+      await startTime.fill("9.30 Uhr")
+      await end.fill("1115")
+      await end.blur()
+      await expect(startTime).toHaveValue("09:30")
+      await expect(end).toHaveValue("11:15")
+      await card(page).getByLabel("Beginn (Pflichtfeld)").fill("2027-02-11")
+      await expect(status(page)).toContainText("Gespeichert")
+
+      await end.fill("abends")
+      await end.blur()
+      await expect(end).toHaveValue("abends")
+      await expect(end).toHaveAccessibleDescription(/Bitte gib die Uhrzeit wie 14:30 an\./)
+      await act(page, "Veröffentlichen").click()
+      await expect(end).toBeFocused()
+      await end.fill("12")
+      await act(page, "Veröffentlichen").click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      const { fields } = JSON.parse(await site.read("content/termine/backtag/page.json")) as { fields: Record<string, unknown> }
+      expect([fields.start, fields.ende]).toEqual(["2027-02-11T09:30", "2027-02-11T12:00"])
+    })
+
+    test("an end without a time is a tick for more days, and the box for the last one", async ({ page, site }) => {
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/${HOFFEST}`)
+      const last = card(page).getByRole("checkbox", { name: "Dauert mehrere Tage" })
+      const day = card(page).getByLabel("Letzter Tag", { exact: true }).and(page.locator("[type=date]"))
+      await expect(last).not.toBeChecked()
+      await expect(day).toHaveCount(0)
+      const start = (await card(page).getByLabel("Beginn (Pflichtfeld)").inputValue()).slice(0, 10)
+      await last.check()
+      await expect(day).toHaveValue(start)
+      await day.fill(`${Number(start.slice(0, 4)) + 1}-01-02`)
+      await expect(status(page)).toContainText("Gespeichert")
+      await last.uncheck()
+      await expect(day).toHaveCount(0)
+      await expect(status(page)).toHaveText("Online")
     })
 
     test("a Section and an entry are called by what is in them, and a group takes another one unopened", async ({ page, site }) => {

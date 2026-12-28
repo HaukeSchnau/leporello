@@ -426,6 +426,14 @@ const isDate = (text: string, withTime: DateField["withTime"]) => {
   return year > 999 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
+/** What is wrong with a date that is none: its time, its day, or both. */
+const dateProblem = (text: string, field: DateField) => {
+  const [day = "", time] = text.split(/T(.*)/s)
+  if (time !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return "Bitte gib die Uhrzeit wie 14:30 an."
+  if (field.withTime === true) return "Bitte gib Datum und Uhrzeit an."
+  return time === undefined || day !== "" ? "Bitte gib ein Datum an." : field.after === undefined ? "Bitte gib auch den Tag an." : "Dazu fehlt noch der Tag, an dem es beginnt."
+}
+
 const textValue = (field: TextField) => {
   const max = field.maxLength
   return string(
@@ -558,7 +566,7 @@ const valueOf = (field: EditableField, embeds: Embeds, kit: Kit): Schema.Codec<u
     case "link":
       return string(check(Link.isHref, "Erlaubt sind Links mit https://, http://, mailto: oder tel:."))
     case "date":
-      return string(check((text) => isDate(text, field.withTime), field.withTime === true ? "Bitte gib Datum und Uhrzeit an." : "Bitte gib ein Datum an."))
+      return string(Schema.makeFilter((text: string) => isDate(text, field.withTime) || dateProblem(text, field)))
     case "time":
       return string(check((text) => /^([01]\d|2[0-3]):[0-5]\d$/.test(text), "Bitte gib eine Uhrzeit wie 09:45 an."))
     case "number":

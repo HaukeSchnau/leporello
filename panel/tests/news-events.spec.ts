@@ -58,7 +58,7 @@ for (const width of [1440, 390]) {
 
       const formular = await create(page, "Neuer Termin", "Plätzchen backen für Kinder")
       await formular.getByLabel("Beginn (Pflichtfeld)").fill(`${first.value}T15:00`)
-      await formular.getByRole("button", { name: "Dauert mehrere Tage" }).click()
+      await formular.getByRole("checkbox", { name: "Dauert mehrere Tage" }).check()
       await formular.getByLabel("Letzter Tag").fill(last.value)
       await formular.getByLabel("Kurztext").fill("Mit Ausstechern, Zuckerguss und viel Mehl.")
       await shoot(page, `termin-panel-${width}`)
