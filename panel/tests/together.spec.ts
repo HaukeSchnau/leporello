@@ -74,7 +74,7 @@ for (const width of [1440, 390]) {
       await expect(line(page, "ben schreibt gerade hier.")).toBeVisible()
       await shot(page, "beside")
       await page.goto(`${site.url}/panel/#/seiten`)
-      await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: /^Brotbackkurs/ })).toContainText("Entwurf von ben")
+      await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: /^Brotbackkurs/ })).toContainText("Geändert von ben, noch nicht online")
       await open(page, site)
 
       await line(page, "ben schreibt").getByRole("button", { name: "Ansehen" }).click()
@@ -198,7 +198,7 @@ test("a colleague's new Page opens as their draft, and is taken over from there"
   await publish(page)
 
   // Nothing anyone wrote is at stake once it is online either.
-  await expect(page.locator(".bar")).not.toContainText("Veröffentlichung zurücknehmen")
+  await expect(page.locator(".bar")).not.toContainText("zurücknehmen")
   await page.locator(".bar").getByRole("button", { name: "Von der Website nehmen" }).click()
   await page.getByRole("button", { name: "Jetzt von der Website nehmen" }).click()
   await expect(status(page)).toContainText("Nicht mehr online.")

@@ -21,11 +21,14 @@ export const of = (type: string): Kind => ALL.find((kind) => type.startsWith(`${
 /** What people call a type that has no picture. */
 export const short = (type: string): string => SHORT[type] ?? "Bild"
 
-/** A size as people read it. */
-export const size = (bytes: number): string =>
-  bytes < 1024 * 1000
-    ? `${Math.max(1, Math.round(bytes / 1024)).toLocaleString("de-DE")} KB`
-    : `${(bytes / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`
+/** A size as people read it, in the thousands the website counts in (src/Render/File.php), so that one file has one size. */
+export const size = (bytes: number): string => {
+  const kilobytes = Math.max(1, Math.round(bytes / 1000))
+  return kilobytes < 1000 ? `${kilobytes} KB` : `${(bytes / 1_000_000).toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
+}
+
+/** The most a host takes, in the units its settings are written in. */
+export const limit = (bytes: number): string => `${(bytes / 1024 / 1024).toLocaleString("de-DE", { maximumFractionDigits: 1 })} MB`
 
 /** What to do about a WAV, which has about ten times the size of an MP3 of the same sound. */
 export const WAV_IS_LARGE = "Als MP3 ist dieselbe Aufnahme etwa zehnmal kleiner und spielt bei Besuchern schneller los."
@@ -39,7 +42,7 @@ export const measures = (version: Api.Version): string =>
 
 /** What a Field or the library takes, and how large it may be on this host. A photo has no limit to name, since the browser shrinks it. */
 export const limits = (kinds: ReadonlyArray<Kind>, maxBytes: Readonly<Record<Kind, number>>): string =>
-  kinds.map((kind) => (kind === "image" ? "Bilder" : `${{ pdf: "PDF", audio: "MP3, M4A und WAV", video: "MP4" }[kind]} bis ${size(maxBytes[kind])}`)).join(", ")
+  kinds.map((kind) => (kind === "image" ? "Bilder" : `${{ pdf: "PDF", audio: "MP3, M4A und WAV", video: "MP4" }[kind]} bis ${limit(maxBytes[kind])}`)).join(", ")
 
 /**
  * The kind of a file that goes to the server as it is, by its first bytes, or null for one the browser

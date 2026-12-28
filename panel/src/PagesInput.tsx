@@ -21,6 +21,13 @@ export function PagesInput({ field, path, controller }: { readonly field: Dump.P
   const offline = (page: Api.PageSummary) => page.status === "draft" || page.created === true
   const full = field.max !== undefined && ids.length >= field.max
   const [open, setOpen] = useState(false)
+  const marked = useRef<string | undefined>(undefined)
+  const take = (id: string) => {
+    change([...ids, id])
+    if (ids.length + 1 !== field.max) return
+    setOpen(false)
+    requestAnimationFrame(() => tokens.current?.querySelector<HTMLButtonElement>(".pg-token:last-of-type button")?.focus())
+  }
   const add = useRef<HTMLButtonElement>(null)
   const tokens = useRef<HTMLDivElement>(null)
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }))
@@ -71,7 +78,10 @@ export function PagesInput({ field, path, controller }: { readonly field: Dump.P
           </SortableContext>
         </DndContext>
         {!full && (
-          <button ref={add} type="button" className="btn-sm" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button ref={add} type="button" className="btn-sm" aria-expanded={open} onClick={() => {
+              if (open && marked.current !== undefined) take(marked.current)
+              setOpen(!open)
+            }}>
             {open ? "Fertig" : "+ Seite hinzufügen"}
           </button>
         )}
@@ -80,13 +90,8 @@ export function PagesInput({ field, path, controller }: { readonly field: Dump.P
         <Search
           pages={pages.filter((page) => allowed(page) && !offline(page) && !ids.includes(page.id))}
           onClose={close}
-          onChoose={(id) => {
-            change([...ids, id])
-            if (ids.length + 1 === field.max) {
-              setOpen(false)
-              requestAnimationFrame(() => tokens.current?.querySelector<HTMLButtonElement>(".pg-token:last-of-type button")?.focus())
-            }
-          }}
+          onChoose={take}
+          marked={marked}
         />
       )}
       <About id={props.id} field={field} path={path} />
@@ -128,13 +133,20 @@ function Token(props: {
   )
 }
 
-function Search(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonly onChoose: (id: string) => void; readonly onClose: () => void }) {
+function Search(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonly onChoose: (id: string) => void; /** The Page the search has marked, which "Fertig" takes too. */ readonly marked: { current: string | undefined }; readonly onClose: () => void }) {
   const id = useId()
   const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState("")
   const [index, setIndex] = useState(0)
   const results = PageTree.search(props.pages, query)
-  const active = results[index]
+  const [moved, setMoved] = useState(false)
+  // Nothing is marked before the person has said what they look for.
+  const active = query.trim() === "" && !moved ? undefined : results[index]
+  const { marked } = props
+  useEffect(() => {
+    marked.current = active?.id
+    return () => void (marked.current = undefined)
+  }, [marked, active?.id])
   useEffect(() => {
     input.current?.parentElement?.scrollIntoView({ block: "nearest" })
   }, [props.pages.length])
@@ -145,6 +157,7 @@ function Search(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonl
     props.onChoose(page.id)
     setQuery("")
     setIndex(0)
+    setMoved(false)
     input.current?.focus()
   }
   return (
@@ -167,8 +180,10 @@ function Search(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonl
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return
-          if (event.key === "ArrowDown") setIndex(Math.min(index + 1, Math.max(0, results.length - 1)))
-          else if (event.key === "ArrowUp") setIndex(Math.max(0, index - 1))
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            setMoved(true)
+            if (active !== undefined) setIndex(event.key === "ArrowDown" ? Math.min(index + 1, results.length - 1) : Math.max(0, index - 1))
+          }
           else if (event.key === "Enter" && active !== undefined) choose(active)
           else if (event.key === "Escape") props.onClose()
           else return
@@ -184,7 +199,7 @@ function Search(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonl
             role="option"
             type="button"
             tabIndex={-1}
-            aria-selected={i === index}
+            aria-selected={page === active}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => choose(page)}
           >

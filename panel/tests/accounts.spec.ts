@@ -38,6 +38,13 @@ const shot = async (page: Page, name: string) => {
 /** The day `days` from now, as the panel writes it. */
 const inDays = (days: number) => new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" }).format(Date.now() + days * 86_400_000)
 const dialog = (page: Page) => page.getByRole("dialog")
+
+/** Prints the sheet and closes it: one that was neither printed nor copied asks first. */
+const closeSheet = async (page: Page) => {
+  await page.evaluate(() => void (window.print = () => {}))
+  await dialog(page).getByRole("button", { name: "Drucken" }).click()
+  await dialog(page).getByRole("button", { name: "Fertig" }).click()
+}
 const row = (page: Page, who: string) => page.getByRole("listitem").filter({ hasText: who })
 const titel = (page: Page) => page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
 
@@ -60,7 +67,7 @@ const invite = async (page: Page, name: string, email: string, admin = false) =>
   await dialog(page).getByRole("button", { name: "Einladung erstellen" }).click()
   await expect(dialog(page).getByRole("article")).toBeVisible()
   const link = await linkOnSheet(page)
-  await dialog(page).getByRole("button", { name: "Fertig" }).click()
+  await closeSheet(page)
   return link
 }
 
@@ -95,7 +102,7 @@ for (const width of [1440, 390]) {
       const link = await linkOnSheet(page)
       expect(link).toMatch(new RegExp(`^${site.url}/panel/#/willkommen/[A-Za-z0-9_-]{43}$`))
       await shot(page, "blatt")
-      await dialog(page).getByRole("button", { name: "Fertig" }).click()
+      await closeSheet(page)
       await expect(row(page, BEN)).toContainText(`Eingeladen, war noch nicht hier. Das Blatt gilt bis ${inDays(30)}.`)
       await shot(page, "team-eingeladen")
 
@@ -145,7 +152,7 @@ for (const width of [1440, 390]) {
       await shot(page, "passwort-zuruecksetzen")
       await dialog(page).getByRole("button", { name: "Blatt erstellen" }).click()
       const link = await linkOnSheet(page)
-      await dialog(page).getByRole("button", { name: "Fertig" }).click()
+      await closeSheet(page)
       await expect(row(page, BEN)).toContainText(`Ein neues Passwort wartet. Das Blatt gilt bis ${inDays(14)}.`)
       await shot(page, "team-neues-passwort")
 
@@ -173,7 +180,7 @@ for (const width of [1440, 390]) {
       await row(page, BEN).getByRole("button", { name: "Passwort zurücksetzen" }).click()
       await dialog(page).getByRole("button", { name: "Blatt erstellen" }).click()
       const link = await linkOnSheet(page)
-      await dialog(page).getByRole("button", { name: "Fertig" }).click()
+      await closeSheet(page)
       await row(page, BEN).getByRole("button", { name: "Ungültig machen" }).click()
       await expect(row(page, BEN)).not.toContainText("wartet")
 
@@ -201,13 +208,13 @@ for (const width of [1440, 390]) {
       await shot(page, "team-abgelaufen")
       await row(page, BEN).getByRole("button", { name: "Neues Blatt" }).click()
       await expect(dialog(page).getByRole("article", { name: "Blatt für Ben Otto" })).toBeVisible()
-      await dialog(page).getByRole("button", { name: "Fertig" }).click()
+      await closeSheet(page)
       await expect(row(page, BEN)).toContainText(`Das Blatt gilt bis ${inDays(30)}.`)
 
       await row(page, BEN).getByRole("button", { name: "Einladung zurückziehen" }).click()
       await expect(dialog(page)).toContainText("Das Blatt gilt dann nicht mehr, und Ben kommt nicht hinein.")
       await dialog(page).getByRole("button", { name: "Einladung zurückziehen" }).click()
-      await expect(page.getByRole("list", { name: "Nicht mehr dabei" })).toContainText("Ben Otto")
+      await expect(page.getByRole("list", { name: "Ohne Zugang" })).toContainText("Einladung zurückgezogen, war nie hier")
     })
 
     test("ending someone's access logs them out at once and says what stays, and it can be given back", async ({ browser, page, site }) => {
@@ -224,7 +231,7 @@ for (const width of [1440, 390]) {
       await shot(page, "zugang-beenden")
       expect((await ben.request.get(`${site.url}/panel/api/session`)).status(), "Asking ends nothing yet.").toBe(200)
       await dialog(page).getByRole("button", { name: "Zugang beenden" }).click()
-      await expect(page.getByRole("list", { name: "Nicht mehr dabei" })).toContainText("Ben Otto")
+      await expect(page.getByRole("list", { name: "Ohne Zugang" })).toContainText("Ben Otto")
       await shot(page, "team")
 
       expect((await ben.request.get(`${site.url}/panel/api/session`)).status()).toBe(401)

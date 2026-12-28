@@ -8,7 +8,7 @@ import { Api } from "./Api.ts"
 import { Areas } from "./Areas.ts"
 import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
-import { Bereich } from "./Bereich.tsx"
+import { Bereich, Sides } from "./Bereich.tsx"
 import { Brand, useSiteName } from "./Brand.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
@@ -58,7 +58,6 @@ import { Verlauf } from "./Verlauf.tsx"
 import { Versions } from "./Versions.ts"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { viewAtom } from "./View.tsx"
-import { WebsiteLink } from "./Website.tsx"
 import type { Context } from "./Wert.tsx"
 import { Welcome } from "./Welcome.tsx"
 import { Worded } from "./Worded.tsx"
@@ -93,6 +92,10 @@ const usePlaces = (route: Route.Route) => {
     const note = () => void places.current.set(window.location.hash, { y: window.scrollY })
     // Lines out of sight have an assumed height, so the entry someone opened tells the place better than a number of pixels.
     const press = (event: MouseEvent) => {
+      // Only the way back keeps the place in a list. Whoever goes there anew starts at its top.
+      const to = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#/"]:not(.bar-back)') : null
+      if (to !== null) places.current.delete(to.hash)
+      if (to !== null && to.hash === window.location.hash) window.scrollTo({ top: 0, behavior: "instant" })
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('main a[href^="#/"]') : null
       if (link !== null) places.current.set(window.location.hash, { y: window.scrollY, opened: { href: link.getAttribute("href") ?? "", top: link.getBoundingClientRect().top } })
     }
@@ -159,7 +162,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
         },
         onGone: (notice, record) => {
           window.location.hash = record.startsWith("md_") ? "#/medien" : "#/"
-          registry.set(Editor.noticeAtom, notice)
+          if (notice !== null) registry.set(Editor.noticeAtom, notice)
         },
       }),
     [registry, session.csrf, session.account.id, dump],
@@ -214,6 +217,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const place = Nav.placeOf(route, summary, nav, fileType, Api.SITE)
   const item = nav.work.find((candidate) => candidate.key === place)
   // The Site Fields are in no list, so the way back from them leads to the start.
+  const shows = page === null ? undefined : nav.shows.get(page)
   const back = item === undefined || page === Api.SITE ? nav.start : item
   const area = route.kind === "area" || route.kind === "new" ? nav.areas.find((candidate) => candidate.name === (route.kind === "area" ? route.name : route.template)) : undefined
   const here = title ?? item?.label
@@ -227,7 +231,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const screen = ((): ReactNode => {
     switch (route.kind) {
       case "area":
-        return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={pages} drafts={drafts} today={today} />
+        return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={pages} drafts={drafts} today={today} controller={controller} />
       case "pages":
         return <Seiten pages={pages} areas={nav.areas} drafts={drafts} csrf={session.csrf} account={session.account.id} />
       case "library":
@@ -278,7 +282,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             <a className="bar-back" href={back.href}>
               {back.label}
             </a>
-            {title !== null && page !== Api.SITE && <span className="bar-page">{summary === undefined ? title : PageTree.called(summary)}</span>}
+            {title !== null && page !== Api.SITE && <span className="bar-page">{shows !== undefined ? Areas.FOR_VISITORS : summary === undefined ? title : PageTree.called(summary)}</span>}
             {page === Api.SITE && <span className="bar-page">{item?.label}</span>}
             <UploadSign />
             {open.kind === "editing" && <Status controller={controller} title={title} page={summary} editing={open} />}
@@ -314,6 +318,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             {open.kind === "editing" && entwurf === null && verlauf && <Verlauf key={open.page} editing={open} controller={controller} at={seq} />}
             {open.kind === "editing" && open.media !== null && entwurf === null && !verlauf && <MediaWorkspace key={open.page} editing={open} pages={pages} controller={controller} />}
             {/* The page is asked for beside its record, so its frame is there before the form and stays when that comes. */}
+            {shows !== undefined && summary !== undefined && entwurf === null && !verlauf && <Sides area={shows} above={summary} at="page" />}
             {(isComing || (open.kind === "editing" && open.media === null)) && entwurf === null && !verlauf && (
               <Workspace
                 key={open.page}
@@ -378,16 +383,6 @@ function Workspace(props: {
         onShown={setShown}
         header={
           <>
-            <WebsiteLink page={props.summary} />
-            {Areas.all(props.dump)
-              .filter((area) => props.page === Areas.above(area, props.dump, props.pages)?.id)
-              .map((area) => (
-                <p className="web" key={area.name}>
-                  <a className="btn-sm web-a" href={Areas.href(area)}>
-                    Zur Liste „{area.label}“
-                  </a>
-                </p>
-              ))}
             <Teilen page={props.page} csrf={props.csrf} />
           </>
         }
@@ -475,7 +470,7 @@ function Offered({ editing, copy, controller, context }: { readonly editing: Edi
   )
 }
 
-/** A "Veröffentlichung zurücknehmen" that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
+/** A Publish taken back that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
 function RevertConflict({ editing, controller, context }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly context: Context }) {
   const revert = editing.revert
   if (revert === null) return null
@@ -563,11 +558,10 @@ const Close = (props: { readonly onClick: () => void }) => (
   </button>
 )
 
-/** What just happened, and after a Page was deleted, the way to take that back. */
+/** What just happened, and after a draft was discarded, the way to take that back. */
 function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const registry = useContext(RegistryContext)
   const notice = useAtomValue(Editor.noticeAtom)
-  const gone = useAtomValue(Editor.goneAtom)
   const discarded = useAtomValue(Editor.discardedAtom)
   // It is about what the person sees now, and would seem to be about whatever they open next.
   useEffect(() => {
@@ -576,7 +570,6 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
     const moved = () => {
       if (window.location.hash === at || registry.get(Editor.noticeAtom) !== notice) return
       registry.set(Editor.noticeAtom, null)
-      registry.set(Editor.goneAtom, null)
     }
     window.addEventListener("hashchange", moved)
     return () => window.removeEventListener("hashchange", moved)
@@ -591,21 +584,8 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
             Rückgängig
           </Press>
         </>
-      )}
-      {gone !== null && discarded?.notice !== notice && (
-        <>
-          {" "}
-          <Press className="chipbtn" onPress={() => controller.revertGone()}>
-            Rückgängig
-          </Press>
-        </>
       )}{" "}
-      <Close
-        onClick={() => {
-          registry.set(Editor.noticeAtom, null)
-          registry.set(Editor.goneAtom, null)
-        }}
-      />
+      <Close onClick={() => registry.set(Editor.noticeAtom, null)} />
     </p>
   )
 }

@@ -48,13 +48,13 @@ function Sheet({ handed, siteName }: { readonly handed: Handed; readonly siteNam
   )
 }
 
-export function HandOver({ handed, siteName, onDone }: { readonly handed: Handed; readonly siteName: string; readonly onDone: () => void }) {
+export function HandOver({ handed, siteName, onUse, onDone }: { readonly handed: Handed; readonly siteName: string; /** The person printed it or has its link. */ readonly onUse: () => void; readonly onDone: () => void }) {
   const [copied, setCopied] = useState<"no" | "yes" | "failed">("no")
   const url = urlOf(handed)
   const name = People.called(handed.account.displayName)
   const copy = () =>
     navigator.clipboard.writeText(url).then(
-      () => setCopied("yes"),
+      () => (onUse(), setCopied("yes")),
       () => setCopied("failed"),
     )
   return (
@@ -64,11 +64,11 @@ export function HandOver({ handed, siteName, onDone }: { readonly handed: Handed
       {copied === "failed" && (
         <label className="fld">
           <span className="fld-l">Der Browser lässt das Kopieren nicht zu. Kopier den Link von hier:</span>
-          <input className="in" readOnly value={url} onFocus={(event) => event.currentTarget.select()} />
+          <input className="in" readOnly value={url} onFocus={(event) => event.currentTarget.select()} onCopy={onUse} />
         </label>
       )}
       <div className="dlg-b">
-        <button className="btn-pri" type="button" onClick={() => window.print()}>
+        <button className="btn-pri" type="button" onClick={() => (onUse(), window.print())}>
           Drucken
         </button>
         <button className="btn-sec" type="button" onClick={() => void copy()}>

@@ -147,12 +147,12 @@ test.describe("on a phone", () => {
     await button(page, "Veröffentlichen").tap()
     await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
     await expect(status(page)).toBeInViewport({ ratio: 1 })
-    await expect(button(page, "Veröffentlichung zurücknehmen")).toBeInViewport({ ratio: 1 })
+    await expect(button(page, "Letzte Änderung zurücknehmen")).toBeInViewport({ ratio: 1 })
     expect(await moved).toBeLessThanOrEqual(2)
     await expect(block(page, 5)).toHaveAttribute("aria-current", "true")
 
     // Taking it back shows the old page again, in the same place.
-    await button(page, "Veröffentlichung zurücknehmen").tap()
+    await button(page, "Letzte Änderung zurücknehmen").tap()
     await page.getByRole("button", { name: "Ja, zurücknehmen" }).tap()
     await expect(status(page)).toContainText("Zurückgenommen.")
     await expect(canvas(page).locator("section.hero")).toContainText("Brot wie früher, frisch vom Hafen")
@@ -212,6 +212,6 @@ test("on a wide screen Publish keeps the page in place too, and the list of Page
   await editHero(page)
   await canvas(page).locator("html").evaluate((root) => Object.assign(root.ownerDocument, { stays: true }))
   await button(page, "Veröffentlichen").click()
-  await expect(button(page, "Veröffentlichung zurücknehmen")).toBeVisible()
+  await expect(button(page, "Letzte Änderung zurücknehmen")).toBeVisible()
   expect(await canvas(page).locator("html").evaluate((root) => "stays" in root.ownerDocument), "The preview is not loaded again.").toBe(true)
 })

@@ -235,6 +235,7 @@ function RichTextOnPage(props: RichTextProps<Dump.RichTextField>) {
       embeds={embeds}
       value={value}
       onSettle={controller.settle}
+      onUndoTo={controller.undoTo}
       editsEmbeds
       embedFields={(embed, definition) =>
         definition?.fields.map((sub) => <FieldEditor key={sub.name} field={sub} path={FieldPath.join(session.path, embed, sub.name)} controller={controller} />)

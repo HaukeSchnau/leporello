@@ -191,6 +191,17 @@ final class HistoryApi
         return $set->author !== 'sync' ? [] : array_column(array_filter($set->changes, static fn (FieldChange $change): bool => in_array($change->field, ['$page', '$media'], true) && $change->after !== null), 'page');
     }
 
+    /**
+     * @param list<string> $files
+     * @return array{library?: 'image'|'document'} among which files of the library those that are still there show
+     */
+    private function inLibrary(array $files): array
+    {
+        $file = array_values(array_filter(array_map(Library::of($this->site)->get(...), $files)))[0] ?? null;
+
+        return $file === null ? [] : ['library' => Upload::kind($file->file()['type']) === 'image' ? 'image' : 'document'];
+    }
+
     /** @return list<Entry> */
     private function entries(int $seq, ChangeSet $set): array
     {
@@ -214,7 +225,7 @@ final class HistoryApi
                 default => 'Geändert',
             };
 
-            return [['seq' => $seq, 'record' => null, 'kind' => 'several', 'title' => count($about) . ($pages !== [] ? ' Seiten' : ($describes ? ' Fotos' : ' Dateien'))] + $by + ['what' => [$what]]];
+            return [['seq' => $seq, 'record' => null, 'kind' => 'several', 'title' => count($about) . ($pages !== [] ? ' Seiten' : ($describes ? ' Fotos' : ' Dateien'))] + $by + ['what' => [$what]] + $this->inLibrary($pages === [] ? $records : [])];
         }
 
         return array_map(function (string $record) use ($seq, $set, $by): array {

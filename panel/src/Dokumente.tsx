@@ -33,7 +33,7 @@ const NAMED = 4
 
 export const standsOn = (uses: ReadonlyArray<Api.UsedOn>): string => {
   if (uses.length === 0) return "Steht auf keiner Seite"
-  const names = uses.slice(0, NAMED).map((use) => use.title ?? PageTree.url(use.path))
+  const names = uses.slice(0, NAMED).map(PageTree.called)
   return `Steht auf: ${names.join(", ")}${uses.length > NAMED ? ` und ${uses.length - NAMED} weiteren` : ""}`
 }
 

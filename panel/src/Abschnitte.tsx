@@ -2,7 +2,7 @@ import { closestCenter, DndContext, type DndContextProps, type DragEndEvent, Key
 import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { useAtomValue } from "@effect/atom-react"
-import { useId, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Lost } from "./Lost.ts"
@@ -104,6 +104,14 @@ function Row(props: {
   const auth = useAtomValue(Panel.authAtom)
   const titleOf = (id: string) => (auth.kind === "in" ? (auth.pages.find((page) => page.id === id)?.title ?? undefined) : undefined)
   const words = type === undefined ? undefined : Names.ofSection(type.fields, section.fields, titleOf)
+  const pick = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    // Within the rail alone: the page beside it has its own way to the Section.
+    const [button, rail] = [pick.current, pick.current?.closest(".outline")]
+    if (!selected || button === null || rail == null) return
+    const [box, frame] = [button.getBoundingClientRect(), rail.getBoundingClientRect()]
+    if (box.top < frame.top || box.bottom > frame.bottom) rail.scrollBy({ top: box.top - frame.top - (frame.height - box.height) / 2, behavior: "instant" })
+  }, [selected])
   return (
     <li
       ref={sortable.setNodeRef}
@@ -114,6 +122,7 @@ function Row(props: {
         <Grip />
       </button>
       <button
+        ref={pick}
         className="ol-pick"
         type="button"
         aria-label={`${label}: ${name}${variant === undefined ? "" : `, ${variant}`}${words === undefined ? "" : `, „${words}“`}`}

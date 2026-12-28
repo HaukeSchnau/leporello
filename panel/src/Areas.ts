@@ -39,6 +39,9 @@ export const above = (area: Area, dump: Dump.Shape, pages: ReadonlyArray<Api.Pag
   return pages.find((page) => page.path === folder)
 }
 
+/** What the panel calls that Page beside its entries: a second "Termine" in another place read like another thing. */
+export const FOR_VISITORS = "Seite für Besucher"
+
 export const href = (area: Area): string => `#/bereich/${area.name}`
 export const startHref = (area: Area): string => `#/neu/${area.name}`
 
@@ -58,7 +61,7 @@ export const stateOf = (page: Api.PageSummary, waiting: Waiting): State => {
   if (page.created === true) return { kind: "draft", text: "Entwurf" }
   if (page.draft !== undefined) return { kind: "changed", text: "Geändert, noch nicht online" }
   const other = waiting.drafts.find((draft) => draft.record === page.id && !draft.mine)
-  if (other !== undefined) return { kind: "changed", text: `Entwurf von ${other.by}` }
+  if (other !== undefined) return { kind: "changed", text: `Geändert von ${other.by}, noch nicht online` }
   const start = waiting.scheduled.find((entry) => entry.record === page.id && entry.kind === "change")?.start
   if (start != null) return { kind: "planned", text: `Geplant für ${Schedule.shown(start)}` }
   if (page.status === "listed") return { kind: "online", text: "Online" }

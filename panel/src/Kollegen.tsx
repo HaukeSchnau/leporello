@@ -69,7 +69,9 @@ export function Entwurf(props: { readonly draft: Api.TeamDraft; readonly control
           <div className="vl-acts">
             {/* While its author is at it, taking it over is the last thing to press. */}
             <Take draft={draft} controller={controller} className={draft.writing ? "btn-sec" : "btn-pri"} />
-            <p className="hint">Danach ist es dein Entwurf: Du schreibst ihn fertig und veröffentlichst ihn. {draft.by} erfährt davon.</p>
+            <p className="hint">
+              Danach ist es dein Entwurf: Du schreibst ihn fertig und veröffentlichst ihn. {draft.by} erfährt davon{draft.writing ? " und kann hier dann nicht weiterschreiben. Frag am besten kurz nach" : ""}.
+            </p>
           </div>
         </section>
       </div>

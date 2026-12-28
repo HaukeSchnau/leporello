@@ -395,7 +395,7 @@ for (const width of [1440, 390]) {
       await expect(gallery.locator(".li-fs")).toHaveCount(0)
 
       const box = await gallery.boundingBox()
-      const add = await gallery.locator(".img-up", { hasText: "Fotos hinzufügen" }).boundingBox()
+      const add = await gallery.locator(".img-up", { hasText: "Fotos hochladen" }).boundingBox()
       expect((add?.y ?? Infinity) - (box?.y ?? 0)).toBeLessThan(60)
       expect(box?.height ?? Infinity).toBeLessThan(5000)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
@@ -450,7 +450,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
-      await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Eins.jpg", 600, 400), await site.photo("Zwei.jpg", 400, 600)])
+      await gallery.getByLabel("Fotos hochladen").setInputFiles([await site.photo("Eins.jpg", 600, 400), await site.photo("Zwei.jpg", 400, 600)])
 
       await expect(gallery.locator(".li-name")).toHaveText(["Eins", "Zwei"])
       await expect(gallery.locator(".li-fs")).toHaveCount(0)

@@ -96,8 +96,8 @@ for (const width of [1440, 390]) {
       await entry(page, "FALSCH").click()
       await expect(then(page).getByRole("heading", { level: 1 })).toHaveText("Brotbackkurs FALSCH")
 
-      await change(page).getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
-      const dialog = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
+      await change(page).getByRole("button", { name: "Diese Änderung zurücknehmen" }).click()
+      const dialog = page.getByRole("dialog", { name: "Diese Änderung zurücknehmen?" })
       await expect(dialog.getByRole("listitem")).toHaveText(["Titel: „Brotbackkurs FALSCH“ statt „Brotbackkurs“"])
       await dialog.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
@@ -115,8 +115,8 @@ for (const width of [1440, 390]) {
       await open(page, site, KONTAKT)
       await openSettings(page)
       await page.getByRole("button", { name: "Seite löschen" }).click()
-      await expect(page.getByText("Danach liegt sie im Papierkorb.")).toBeVisible()
-      await page.getByRole("button", { name: "Seite löschen" }).click()
+      await expect(page.getByRole("dialog", { name: "Seite „Kontakt“ löschen?" })).toContainText("Es liegt danach im Papierkorb, und du kannst es zurückholen.")
+      await page.getByRole("dialog").getByRole("button", { name: "Seite löschen" }).click()
       await expect(page.getByText("„Kontakt“ ist gelöscht und liegt im Papierkorb.")).toBeVisible()
       expect((await page.request.get(`${site.url}/kontakt/`)).status()).toBe(410)
 
@@ -196,7 +196,7 @@ test("a page whose page above is gone too says so, and comes back with it", asyn
     await open(page, site, id)
     await openSettings(page)
     await page.getByRole("button", { name: "Seite löschen" }).click()
-    await page.locator(".bar").getByRole("button", { name: "Seite löschen" }).click()
+    await page.getByRole("dialog").getByRole("button", { name: "Seite löschen" }).click()
     await expect(page.getByText("ist gelöscht und liegt im Papierkorb.")).toBeVisible()
   }
   await page.goto(`${site.url}/panel/#/papierkorb`)
@@ -215,7 +215,7 @@ test("an admin deletes something for good after one question, and an editor can'
   await open(page, site, KONTAKT)
   await openSettings(page)
   await page.getByRole("button", { name: "Seite löschen" }).click()
-  await page.locator(".bar").getByRole("button", { name: "Seite löschen" }).click()
+  await page.getByRole("dialog").getByRole("button", { name: "Seite löschen" }).click()
   await expect(page.getByText("ist gelöscht und liegt im Papierkorb.")).toBeVisible()
   await site.createEditor("ben@backstube-moewe.test", "Roggen und Dinkel 42")
   const ben = await (await browser.newContext({ locale: "de-DE" })).newPage()

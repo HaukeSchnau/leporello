@@ -385,7 +385,7 @@ for (const width of [1440, 390]) {
       await openPage(page, "Album")
       const list = page.getByRole("group", { name: "Bilder", exact: true })
       await expect(list.getByRole("button", { name: "Zu „Bilder“ hinzufügen" })).toHaveCount(0)
-      await list.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Lauf.jpg", 900, 600), await site.photo("Chor.jpg", 600, 900)])
+      await list.getByLabel("Fotos hochladen").setInputFiles([await site.photo("Lauf.jpg", 900, 600), await site.photo("Chor.jpg", 600, 900)])
       await expect(list.getByRole("group", { name: /^Eintrag/ })).toHaveCount(3, { timeout: 40_000 })
 
       await list.getByRole("group", { name: "Eintrag 1" }).getByRole("button", { expanded: false }).click()

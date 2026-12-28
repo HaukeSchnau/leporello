@@ -94,6 +94,8 @@ const AccountEntry = Schema.Struct({
   linkExpiresAt: Schema.NullOr(Schema.String),
   /** Whether an admin has a password and still has to set up a second factor. */
   enrolling: Schema.Boolean,
+  /** Whether the person ever set a password. */
+  wasIn: Schema.Boolean,
   /** When an admin last let the person back in after a lost phone, and that admin's name. */
   recovered: Schema.optionalKey(Schema.Struct({ at: Schema.String, by: Schema.String })),
   ...Named,
@@ -777,6 +779,8 @@ const HistoryEntry = Schema.Struct({
   helped: Schema.optionalKey(Schema.Boolean),
   /** Nothing opens the record any more. */
   deleted: Schema.optionalKey(Schema.Boolean),
+  /** Where several files are that came at once: among the photos or the documents. */
+  library: Schema.optionalKey(Schema.Literals(["image", "document"])),
 })
 /** What someone changed on the live Site. */
 export interface HistoryEntry extends Schema.Schema.Type<typeof HistoryEntry> {}
@@ -821,14 +825,13 @@ export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatM
 const PreviewLink = Schema.Struct({ id: Schema.String, createdAt: Schema.String, expiresAt: Schema.String, url: Schema.NullOr(Schema.String) })
 /** A living link that shows the whole Site with the editor's draft applied. One from a release that kept no address has none. */
 export interface PreviewLink extends Schema.Schema.Type<typeof PreviewLink> {}
-const PreviewLinks = Schema.Struct({ links: Schema.Array(PreviewLink) })
+/** The links to a draft, and the names of everyone else who sees it without one. */
+const PreviewLinks = Schema.Struct({ links: Schema.Array(PreviewLink), team: Schema.optionalKey(Schema.Array(Schema.String)) })
+export interface PreviewLinks extends Schema.Schema.Type<typeof PreviewLinks> {}
 const NewPreviewLink = Schema.Struct({ link: PreviewLink })
 
 export const previewLinks = (page: string) =>
-  send("GET", `${at(page)}/preview-links`).pipe(
-    Effect.flatMap(decode(PreviewLinks)),
-    Effect.map((answer) => answer.links),
-  )
+  send("GET", `${at(page)}/preview-links`).pipe(Effect.flatMap(decode(PreviewLinks)))
 
 export const createPreviewLink = (options: { readonly csrf: string; readonly page: string }) =>
   send("POST", `${at(options.page)}/preview-links`, { csrf: options.csrf }).pipe(
@@ -912,6 +915,13 @@ export const takeOffline = (options: { readonly csrf: string; readonly page: str
   send("POST", `pages/${options.page}/offline`, { csrf: options.csrf, body: {} }).pipe(
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "unchanged"]), id: Schema.optionalKey(Schema.String) }))),
     Effect.map((answer) => answer.id ?? null),
+  )
+
+/** Deletes a Page at once, with the files named. The answer is the ID of the person's draft that went with it, or null when there was none. */
+export const deletePage = (options: { readonly csrf: string; readonly page: string; readonly files: ReadonlyArray<string> }) =>
+  send("POST", `pages/${options.page}/delete`, { csrf: options.csrf, body: { files: options.files } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("live"), draft: Schema.optionalKey(Schema.String) }))),
+    Effect.map((answer) => answer.draft ?? null),
   )
 
 /** Discards the editing Change set. Its ID brings it back. */

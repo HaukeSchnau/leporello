@@ -208,7 +208,7 @@ for (const width of [1440, 390]) {
       await title.fill("Der Hafen")
       await expect(status(page)).toContainText("Gespeichert")
       await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
-      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
+      await page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ }).click()
       await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
       await expect(status(page)).toContainText("Zurückgenommen.")
       expect(await titles(site)).toEqual(["Eins", "Zwei"])
@@ -294,7 +294,7 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("fehlt noch")
       await removeEntry(gallery, "Eintrag 1")
 
-      await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Eins.jpg", 1200, 800)])
+      await gallery.getByLabel("Fotos hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800)])
 
       await expect(gallery.locator(".li .li-name")).toHaveText(["Eins"])
       await expect(status(page)).toContainText("Gespeichert")
@@ -310,7 +310,7 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
 
-      await gallery.getByLabel("Fotos hinzufügen").setInputFiles(photos)
+      await gallery.getByLabel("Fotos hochladen").setInputFiles(photos)
 
       await expect(gallery.getByRole("status").filter({ hasText: "2 von 3 Dateien hochgeladen, 1 nicht" })).toBeVisible()
       await expect(gallery.locator(".li")).toHaveCount(2)
@@ -341,7 +341,7 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
       const names = gallery.locator(".li .li-name")
-      await gallery.getByLabel("Fotos hinzufügen").setInputFiles(photos)
+      await gallery.getByLabel("Fotos hochladen").setInputFiles(photos)
       await expect(status(page)).toContainText("Noch 4 Dateien unterwegs")
       arrive("Eins.jpg")
       await expect(names).toHaveText(["Eins"])
@@ -387,7 +387,7 @@ for (const width of [1440, 390]) {
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
       const names = gallery.locator(".li .li-name")
       const undo = page.getByRole("button", { name: "Schritt zurück" })
-      await gallery.getByLabel("Fotos hinzufügen").setInputFiles(photos)
+      await gallery.getByLabel("Fotos hochladen").setInputFiles(photos)
       arrive("Eins.jpg")
       await expect(names).toHaveText(["Eins"])
       await gallery.locator(".li-t").first().click()
@@ -419,7 +419,7 @@ for (const width of [1440, 390]) {
       const { arrive } = await holdBack(page)
       await open(page, "Brotbackkurs")
       const eins = page.waitForRequest((request) => request.method() === "PUT" && request.url().endsWith("/panel/api/media"))
-      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Fotos hinzufügen").setInputFiles(photos.slice(0, 3))
+      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Fotos hochladen").setInputFiles(photos.slice(0, 3))
       await eins
       await open(page, "Kontakt")
       await expect(formular(page).getByRole("heading", { name: "Kontakt" })).toBeVisible()
@@ -543,7 +543,7 @@ test.describe("when the session ends in the middle of an upload", () => {
       await ending(page, { "Eins.jpg": eins, "Zwei.jpg": "sessionOver" })
       const { arrive } = await holdBack(page)
       await open(page, "Brotbackkurs")
-      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Fotos hinzufügen").setInputFiles(photos)
+      await formular(page).getByRole("group", { name: "Galerie" }).getByLabel("Fotos hochladen").setInputFiles(photos)
       await open(page, "Kontakt")
       await expect(formular(page).getByRole("heading", { name: "Kontakt" })).toBeVisible()
       arrive("Eins.jpg")

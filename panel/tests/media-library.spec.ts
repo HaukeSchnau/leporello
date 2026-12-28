@@ -165,13 +165,12 @@ for (const width of [1440, 390]) {
 
       await openSettings(page)
       await formular(page).getByRole("button", { name: "Seite löschen" }).click()
-      const offer = formular(page).getByRole("group", { name: "Diese Dateien verwendet nur diese Seite. Sollen sie mit gelöscht werden?" })
+      const question = page.getByRole("dialog", { name: "Seite „Brotbackkurs“ löschen?" })
+      const offer = question.getByRole("group", { name: "Diese Datei steht nur hier. Auch löschen?" })
       await expect(offer.getByRole("checkbox")).toHaveCount(1)
       await offer.getByRole("checkbox", { name: "Kursbild" }).check()
-      await expect(status(page)).toContainText("Online, soll gelöscht werden")
       await shot(page, "delete-page-offer", width)
-      await saved(page)
-      await page.getByRole("button", { name: "Seite löschen" }).click()
+      await question.getByRole("button", { name: "Seite löschen" }).click()
       await expect(page.getByRole("status").filter({ hasText: "ist gelöscht und liegt im Papierkorb." })).toBeVisible()
       expect(await exists(join(site.root, "content/termine/brotbackkurs/page.json"))).toBe(false)
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(false)
@@ -179,7 +178,7 @@ for (const width of [1440, 390]) {
 
       // Rückgängig brings the Page and its photo back together.
       await page.getByRole("button", { name: "Rückgängig" }).click()
-      await expect(page.getByRole("status").filter({ hasText: "Die Seite ist wieder da." })).toBeVisible()
+      await expect(page.getByRole("status").filter({ hasText: "„Brotbackkurs“ ist wieder da." })).toBeVisible()
       expect(await exists(join(site.root, "content/termine/brotbackkurs/page.json"))).toBe(true)
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(true)
     })

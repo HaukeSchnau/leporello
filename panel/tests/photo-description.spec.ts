@@ -86,8 +86,8 @@ for (const width of [1440, 390]) {
       // Once online, it stands where it can be changed.
       await expect(description(page)).toHaveValue(DESCRIPTION)
 
-      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
-      const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
+      await page.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ }).click()
+      const asks = page.getByRole("dialog", { name: /^Letzte Änderung(en)? zurücknehmen\?$/ })
       await expect(asks.getByRole("listitem")).toHaveText([/^Bild im Abschnitt „.+“: „dinkelbrot“ statt Foto ohne Titel$/, `Beschreibung beim Foto „dinkelbrot“: „${DESCRIPTION}“, vorher leer`])
       await shot(page, "revert-asks", width)
       await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()

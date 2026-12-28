@@ -11,6 +11,7 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\History;
+use Leporello\Changes\PageDeletion;
 use Leporello\Changes\PageOffline;
 use Leporello\Changes\PageOrder;
 use Leporello\Changes\PreviewLink;
@@ -355,6 +356,7 @@ final readonly class PanelApi
             ['POST', 'pages/{page}/change-set/discard'] => $write(fn (Account $account): array => $this->discard($request, $account, (string) $page)),
             ['POST', 'pages/{page}/change-set/restore'] => $write(fn (Account $account): array => $this->restore($request, $account, (string) $page)),
             ['POST', 'pages/{page}/offline'] => $write(fn (Account $account): array => $this->takeOffline($account, (string) $page)),
+            ['POST', 'pages/{page}/delete'] => $write(fn (Account $account): array => $this->deletePage($request, $account, (string) $page)),
             ['POST', 'pages/{page}/revert'] => $write(fn (Account $account): array => $this->revert($request, $account, (string) $page)),
             ['POST', 'pages/{page}/revert/cancel'] => $write(fn (Account $account): array => $this->cancelRevert($request, $account, (string) $page)),
             ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map($this->describeEntry(...), Accounts::of($this->site)->list())]))),
@@ -1111,7 +1113,17 @@ final readonly class PanelApi
     {
         $set = $this->editingSets()->of(self::author($account), $page);
 
-        return self::json(200, ['links' => $set === null ? [] : array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id))]);
+        return self::json(200, ['links' => $set === null ? [] : array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id)), 'team' => $this->team($account)]);
+    }
+
+    /** @return list<string> the names of everyone else who can log in and sees every draft on the start page */
+    private function team(Account $account): array
+    {
+        $others = array_filter(Accounts::of($this->site)->list(), static fn (AccountEntry $entry): bool => $entry->status === 'active' && $entry->account->id !== $account->id);
+        $names = array_values(array_map(static fn (AccountEntry $entry): string => $entry->account->displayName(), $others));
+        sort($names, SORT_LOCALE_STRING);
+
+        return $names;
     }
 
     /**
@@ -1713,6 +1725,30 @@ final readonly class PanelApi
             'unknown' => self::json(404, ['error' => 'Diese Seite gibt es nicht.']),
             'unchanged' => self::json(200, $answer),
             default => self::published($answer),
+        };
+    }
+
+    /**
+     * Deletes a Page at once, with those of `{files: [<media ID>]}` that no other Page uses. The answer names the
+     * person's `draft` that went with it, for `restore` once the Page is back.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function deletePage(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $files = array_values(array_filter(is_array($input->files ?? null) ? $input->files : [], static fn (mixed $id): bool => is_string($id) && Ids::isMedia($id)));
+        $publish = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...));
+        [$answer, $draft] = (new PageDeletion($this->site->content, $publish, new EditingChangeSets($this->site->content, $this->site->schema(), $publish)))(self::author($account), $page, $files);
+
+        return match ($answer['result']) {
+            'unknown' => self::json(404, ['error' => 'Diese Seite gibt es nicht mehr. Vielleicht hat sie schon jemand gelöscht.']),
+            'stays' => self::json(409, ['error' => 'Ohne diese Seite geht die Website nicht. Sie bleibt.', 'code' => 'stays']),
+            'hasChildren' => self::json(409, ['error' => self::GERMAN['hasChildren'], 'code' => 'hasChildren']),
+            default => self::published($answer + ($draft === null ? [] : ['draft' => $draft])),
         };
     }
 

@@ -77,6 +77,8 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
   const next = media.next !== null && Predicate.hasProperty(drafted, "name") && drafted.name === media.next.version.name ? media.next : null
   const earlier = media.versions.filter((entry) => entry !== current && entry.version.name !== next?.version.name)
   const exchanged = { file, title: name }
+  const arriving = useAtomValue(Uploads.exchangingAtom(file))
+  const [before] = earlier
   // The day a version went is always known, and the day it came is not when the file was there before the history.
   const onlineUntil = (entry: (typeof media.versions)[number]) => {
     const end = media.versions[media.versions.indexOf(entry) - 1]?.at ?? null
@@ -100,12 +102,20 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
         </div>
       ) : (
         <>
-          {next === null ? (
+          {next === null && !arriving ? (
             current !== undefined && (
               <div className="media-view">
                 {kind === "image" ? <Point file={media.media} shapes={media.shapes} controller={controller} /> : <Look version={current} name={name} />}
                 <About version={current} />
                 <p className="hint">{current.at === null ? "Online" : `Online seit ${since(current)}`}</p>
+                {before !== undefined && media.media.url !== null && (
+                  <p className="hint">
+                    Wer noch einen alten Link hat, bekommt jetzt auch diese Fassung.{" "}
+                    <a href={oldUrl(file, before.version)} target={OneTab.WEBSITE}>
+                      Alten Link öffnen
+                    </a>
+                  </p>
+                )}
               </div>
             )
           ) : (
@@ -120,16 +130,16 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
                   </div>
                 </figure>
               )}
-              <figure aria-label="Neue Fassung" data-next="">
-                <figcaption>Neue Fassung, noch nicht online</figcaption>
-                <div>
+              <figure aria-label="Neue Fassung" data-next="" aria-busy={arriving}>
+                <figcaption>{arriving || next === null ? "Neue Fassung, wird hochgeladen …" : "Neue Fassung, noch nicht online"}</figcaption>
+                {!arriving && next !== null && <div>
                   {kind === "image" ? (
                     <Point file={{ ...media.media, url: next.url, thumbnail: next.thumbnail }} shapes={media.shapes} controller={controller} />
                   ) : (
                     <Look version={next} name={`${name}, neue Fassung`} />
                   )}
                   <About version={next} />
-                </div>
+                </div>}
               </figure>
             </div>
           )}
@@ -194,7 +204,7 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
 /** A Page the file stands on: the way to where visitors see it, what is written beside it there, and the way to change that. */
 function Use({ use, page, controller }: { readonly use: Api.FileUse; readonly page: Api.PageSummary | undefined; readonly controller: Editor.Controller }) {
   const url = useWebsiteUrl(page)
-  const name = use.title ?? PageTree.url(use.path)
+  const name = PageTree.called(use)
   const edit = (field: string | null) => controller.openAt(use.page, field, null, null)
   return (
     <li>
@@ -249,6 +259,9 @@ function About({ version }: { readonly version: Api.NextVersion }) {
     </>
   )
 }
+
+/** The address a version had while it was online. The server leads from there to the one online now (src/Http/Front.php). */
+const oldUrl = (file: string, { name }: Api.Version) => (name.endsWith(".pdf") ? `/media/${file}/${name.slice(0, 16)}/Dokument.pdf` : `/media/${file}/${name}`)
 
 const since = ({ at, who }: Api.MediaDetail["versions"][number]) => `${at === null ? "" : When.said(at)}${who === null || who.id === null ? "" : `, ${who.name}`}`
 

@@ -9,7 +9,7 @@ import type { Uploads } from "./Uploads.ts"
 
 // What a person does to files of the library outside a form. Another version is their draft of the file, which the
 // bar puts online like any other. Several deleted or described are online at once, and a message says so with
-// "Rückgängig" beside it.
+// "Rückgängig" beside it. A deleted Page has the same message (Editor.ts).
 
 export interface Done {
   /** It names what it is about, since it may stand under something else. */
@@ -95,6 +95,8 @@ export const make = (options: {
   }
 
   return {
+    say,
+    why,
     start: () => void options.uploads.resume(arrived, options.onChanged),
     /** Uploads a new version and shows the file, where it stands beside the one online until the person publishes it. */
     replace: (upload: File, exchanged: Uploads.Exchanged) => {

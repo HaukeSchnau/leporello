@@ -566,6 +566,22 @@ final readonly class EditingChangeSets
     }
 
     /**
+     * Discards $author's draft on $page, as the Page is deleted, so that restore() brings it back once the Page is
+     * there again. Call it under the Site lock.
+     *
+     * @return ?string its ID, or null when there was none
+     */
+    public function goesWithItsPage(string $author, string $page): ?string
+    {
+        $set = $this->of($author, $page);
+        if ($set !== null) {
+            $this->files->replace("$this->changes/pending/$set->id.json", $set->droppedByAuthor(TestHooks::now())->toJson());
+        }
+
+        return $set?->id;
+    }
+
+    /**
      * The records of $author's drafts that ended without them in the last 30 days: no one saved one, or a colleague took it over.
      *
      * @return list<ChangeSet>

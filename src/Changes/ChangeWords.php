@@ -71,6 +71,8 @@ final readonly class ChangeWords
         }
         $lines = [];
         $moves = in_array('$path', array_column($own, 'field'), true);
+        // A list has room for one line, and another file or a Page that went offline matters more than its title.
+        usort($own, static fn (FieldChange $a, FieldChange $b): int => self::weight($a) <=> self::weight($b));
         foreach ($own as $change) {
             // Publish ends the place of a Page that moves, which nobody asked for.
             array_push($lines, ...($change->field === Page::SORT && $moves ? [] : $this->change($change, $own, [static fn (): ?Page => $page, $then ?? static fn (): ?Page => null])));
@@ -91,6 +93,15 @@ final readonly class ChangeWords
         }
 
         return $lines ?: ['Geändert'];
+    }
+
+    private static function weight(FieldChange $change): int
+    {
+        return match ($change->field) {
+            '$file' => 0,
+            Page::STATUS => 1,
+            default => 2,
+        };
     }
 
     /**

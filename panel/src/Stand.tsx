@@ -88,31 +88,34 @@ export function Status({ controller, title, page, editing }: { readonly controll
 
   return (
     <>
-      <div className="bar-status" data-state={mark} role="status">
-        <i className="dot" aria-hidden="true" />
-        <span>{says}</span>
-        {doing === null && done?.kind === "published" && !media && <SeeOnline page={page} />}
-        {(count > 0 || coming !== null || undescribed > 0) && (
-          <small>
-            {(count > 0 || coming !== null) && saved}
-            {/* A phone has no room for more than that it is saved. The line about the colleague stands right below. */}
-            {counts && <span className="bar-more">{`: ${counted(waiting)}${others.length === 0 ? "" : `, ohne die von ${others.join(" und ")}`}`}</span>}
-            {days !== null && days > 0 && count > 0 && ` · ${draftAge(days)}`}
-            {undescribed > 0 && undescribedAt !== null && (
-              <span className="bar-photos">
-                {(count > 0 || coming !== null) && <span aria-hidden="true">{" · "}</span>}
-                <button className="chipbtn" type="button" onClick={() => controller.goTo(undescribedAt)}>
-                  {undescribed === 1 ? "1 Foto ohne Beschreibung" : `${undescribed} Fotos ohne Beschreibung`}
-                </button>
-              </span>
-            )}
-          </small>
-        )}
-        {hasDraft && obstacle !== null && (
-          <button className="bar-why chipbtn" type="button" onClick={() => controller.goTo(obstacle.path)}>
-            „{obstacleLabel(editing, obstacle.path)}“ {obstacle.missing ? "fehlt noch" : "stimmt noch nicht"}
-          </button>
-        )}
+      <div className="bar-says">
+        <div className="bar-status" data-state={mark} role="status">
+          <i className="dot" aria-hidden="true" />
+          <span>{says}</span>
+          {(count > 0 || coming !== null || undescribed > 0) && (
+            <small>
+              {(count > 0 || coming !== null) && saved}
+              {/* A phone has no room for more than that it is saved. The line about the colleague stands right below. */}
+              {counts && <span className="bar-more">{`: ${counted(waiting)}${others.length === 0 ? "" : `, ohne die von ${others.join(" und ")}`}`}</span>}
+              {days !== null && days > 0 && count > 0 && ` · ${draftAge(days)}`}
+              {undescribed > 0 && undescribedAt !== null && (
+                <span className="bar-photos">
+                  {(count > 0 || coming !== null) && <span aria-hidden="true">{" · "}</span>}
+                  <button className="chipbtn" type="button" onClick={() => controller.goTo(undescribedAt)}>
+                    {undescribed === 1 ? "1 Foto ohne Beschreibung" : `${undescribed} Fotos ohne Beschreibung`}
+                  </button>
+                </span>
+              )}
+            </small>
+          )}
+          {hasDraft && obstacle !== null && (
+            <button className="bar-why chipbtn" type="button" onClick={() => controller.goTo(obstacle.path)}>
+              „{obstacleLabel(editing, obstacle.path)}“ {obstacle.missing ? "fehlt noch" : "stimmt noch nicht"}
+            </button>
+          )}
+        </div>
+        {/* On the line that says what is saved, once nothing waits: it is there before a Publish, and comes with none. */}
+        {!media && editing.page !== Api.SITE && count === 0 && coming === null && <SeeOnline page={page} path={editing.path} live={editing.live} />}
       </div>
       <div className="bar-acts">
         {/* First of all, so that it comes and goes without moving the others. Before it is online, the draft is dropped
@@ -145,7 +148,7 @@ const DISCARD = "Änderungen verwerfen"
 /** Drops the draft, wherever one is and however old it is, with one question. */
 function Discard({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
   const [asking, setAsking] = useState(false)
-  const waiting = useAtomValue(Editor.countAtom)
+  const waiting = Math.max(1, useAtomValue(Editor.waitingAtom))
   // On a Page that is online, "Entwurf" sounded like the whole of it.
   const what = editing.created ? "Entwurf verwerfen" : waiting === 1 ? "Änderung verwerfen" : DISCARD
   return (
@@ -163,8 +166,8 @@ function Discard({ editing, controller }: { readonly editing: Editor.Editing; re
         <Modal title={`${what}?`} onClose={() => setAsking(false)}>
           <p className="rg-p">
             {editing.created
-              ? "Was du hier geschrieben hast, verschwindet. Online war es noch nicht."
-              : `${waiting === 1 ? "Deine Änderung verschwindet" : `Deine ${waiting} Änderungen verschwinden`}. Online bleibt alles so, wie es ist.`}
+              ? "Was du hier geschrieben hast, kommt in den Papierkorb. Online war es noch nicht."
+              : `${waiting === 1 ? "Deine Änderung kommt" : `Deine ${waiting} Änderungen kommen`} in den Papierkorb. Online bleibt alles so, wie es ist.`}
           </p>
           <div className="dlg-b">
             <button

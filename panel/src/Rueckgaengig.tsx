@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react"
 import { useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
+import { Draft } from "./Draft.ts"
 import type { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { Lines } from "./Kollegen.tsx"
@@ -11,8 +12,9 @@ import { Modal } from "./RichTextInput.tsx"
 import { useShowWhyNot } from "./Scroll.ts"
 import { When } from "./When.ts"
 
-// "Veröffentlichung zurücknehmen", right after a Publish and at each entry of the history: it acts online at once, so
-// it never looks like a step back in the draft. Pressed, it says what went online when, in the words of the history.
+// "Letzte Änderung zurücknehmen", right after a Publish: it acts online at once, so it never looks like a step back in
+// the draft. Pressed, it says what went online when, in the words of the history. "Veröffentlichung zurücknehmen" read
+// as if the whole Page went offline.
 
 type Published = Extract<Editor.Outcome, { readonly kind: "published" }>
 
@@ -38,6 +40,9 @@ const useLines = (published: Published): ReadonlyArray<string> | null => {
   return lines
 }
 
+/** What the last Publish put online, one change or several, so that nobody takes three for the third. */
+const nameOf = ({ draft }: Published) => (Draft.count(draft.draft) === 1 ? "Letzte Änderung zurücknehmen" : "Letzte Änderungen zurücknehmen")
+
 function Question(props: { readonly published: Published; readonly title: string | null; readonly controller: Editor.Controller; readonly onClose: () => void }) {
   const showWhyNot = useShowWhyNot()
   const lines = useLines(props.published)
@@ -50,7 +55,7 @@ function Question(props: { readonly published: Published; readonly title: string
     showWhyNot()
   }
   return (
-    <Modal title="Veröffentlichung zurücknehmen?" onClose={props.onClose}>
+    <Modal title={`${nameOf(props.published)}?`} onClose={props.onClose}>
       <p className="rg-p">
         Du hast {editing.media !== null ? "die Datei " : editing.page === Api.SITE ? "" : "die Seite "}
         {name} {When.said(new Date(at).toISOString())} veröffentlicht. Das nimmst du zurück:
@@ -74,7 +79,7 @@ export function RevertButton(props: { readonly published: Published; readonly ti
   return (
     <>
       <button className="btn-sec" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)}>
-        Veröffentlichung zurücknehmen
+        {nameOf(props.published)}
       </button>
       {asking && <Question {...props} onClose={() => setAsking(false)} />}
     </>

@@ -13,9 +13,9 @@ import { Said } from "./Said.ts"
 
 // Who changed what on the whole website, the newest first: by person and by Page, thirty at a time.
 
-/** Where the record of an entry opens, or null for one that is gone or about several. */
+/** Where the record of an entry opens, or null for one that is gone or about several Pages. Several files are at the top of the photos or the documents. */
 export const recordHref = (entry: Api.HistoryEntry): string | null =>
-  entry.record === null || entry.deleted === true ? null : entry.record.startsWith("md_") ? `#/medien/${entry.record}` : `#/seiten/${entry.record}`
+  entry.library !== undefined ? (entry.library === "image" ? "#/fotos" : "#/dokumente") : entry.record === null || entry.deleted === true ? null : entry.record.startsWith("md_") ? `#/medien/${entry.record}` : `#/seiten/${entry.record}`
 
 export function ChangeRow({ entry, me, href }: { readonly entry: Api.HistoryEntry; readonly me: string; readonly href: string | null }) {
   return (
@@ -96,7 +96,7 @@ export function Aenderungen(props: { readonly me: string; readonly pages: Readon
         <ul className="rows" aria-label="Alle Änderungen">
           {entries.map((entry) => {
             const href = recordHref(entry)
-            return <ChangeRow key={`${entry.seq} ${entry.record}`} entry={entry} me={props.me} href={href === null ? null : `${href}/verlauf/${entry.seq}`} />
+            return <ChangeRow key={`${entry.seq} ${entry.record}`} entry={entry} me={props.me} href={href === null || entry.record === null ? href : `${href}/verlauf/${entry.seq}`} />
           })}
         </ul>
       )}

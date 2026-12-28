@@ -114,7 +114,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await go(page, "Seiten")
       await page.getByRole("main").getByRole("link", { name: "Neue Seite", exact: true }).click()
-      await expect(under(page)).toHaveValue("Oberste Ebene")
+      await expect(under(page)).toHaveValue("Ganz oben")
       await page.getByRole("link", { name: "Abbrechen" }).click()
       await unfold(page)
       await page.getByRole("main").getByRole("link", { name: "Neue Seite", exact: true }).click()

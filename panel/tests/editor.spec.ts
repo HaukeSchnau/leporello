@@ -106,7 +106,7 @@ for (const width of [1440, 390]) {
       await expect(card(page).getByRole("tab", { name: "Einstellungen" })).toBeFocused()
       await expect(card(page).getByLabel("Adresse", { exact: true })).toHaveValue("hoffest")
       await card(page).getByLabel("Text für Suchmaschinen").fill("Fest am Hafen")
-      await expect(card(page).getByRole("button", { name: "Seite löschen" })).toBeVisible()
+      await expect(card(page).getByRole("button", { name: "Termin löschen" })).toBeVisible()
       await shot(page, "settings")
       await act(page, "Veröffentlichen").click()
       await expect(status(page)).toContainText("Veröffentlicht.")
