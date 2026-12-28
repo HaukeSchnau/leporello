@@ -100,6 +100,30 @@ final class HistoryApiTest extends TestCase
         self::assertSame([null, 'several', 'Seiten', 'umsortiert'], [$history[0]['record'], $history[0]['kind'], $history[0]['title'], $history[0]['what']]);
     }
 
+    public function testAPageThatAdoptTookIntoTheLogWholeIsNobodysNewsAndAHandEditOfAFieldIsOne(): void
+    {
+        $id = 'pg_01JFQ9ANFAHRT0000000000000';
+        $this->publishSet('user:x', [
+            [$id, '$page', null, ['format' => 2, 'id' => $id, 'template' => 'seite', 'status' => 'listed', 'fields' => ['title' => 'Anfahrt']]],
+            [$id, '$path', null, 'anfahrt'],
+        ]);
+        $this->publishAsAnna(['raum' => 'Keller']);
+        $before = array_column($this->history(), 'what');
+
+        $this->editByHand('content/anfahrt/page.json', 'Anfahrt', 'So kommst du her');
+        $this->editByHand(self::KURS_FILE, 'Keller', 'Dachboden');
+
+        self::assertSame(['Raum geändert', ...$before], array_column($this->history(), 'what'), 'The log knows the Kurs Field by Field, so what changed there has a name.');
+    }
+
+    /** Someone changes a file on the server and records it, as an agent does. */
+    private function editByHand(string $file, string $from, string $to): void
+    {
+        file_put_contents("$this->site/$file", str_replace("\"$from\"", "\"$to\"", (string) file_get_contents("$this->site/$file"), $count));
+        self::assertSame(1, $count);
+        self::assertSame(0, $this->leporello(['adopt'])[0]);
+    }
+
     public function testAnImportAndTheRecordOfARedactionAreNobodysChange(): void
     {
         self::assertSame(0, $this->leporello(['adopt', '--all'])[0]);
