@@ -97,6 +97,7 @@
               ./bin
               ./js
               ./migrations
+              ./scripts/phpunit.sh
               ./skeleton
               ./src
               ./starter
@@ -186,7 +187,7 @@
             export LEPORELLO_TEST_PHP_NO_INTL=${phpNoIntl}/bin/php
             # StaticHostTest serves the Export from Python's file server, which runs no PHP.
             export LEPORELLO_TEST_PYTHON=${pkgs.python3}/bin/python3
-            php vendor/phpunit/phpunit/phpunit --exclude-group apache --exclude-group nginx --exclude-group release
+            PHPUNIT_JOBS=$NIX_BUILD_CORES bash scripts/phpunit.sh --exclude-group apache --exclude-group nginx --exclude-group release
           '';
 
           # The tests save thousands of small files with fsync, as a live Site must. On disk that makes every
@@ -241,7 +242,7 @@
             export PATH=${sshd}/bin:${pkgs.git}/bin:${pkgs.restic}/bin:$PATH
             # The sandbox has no zoneinfo, and without it glibc runs Apache in UTC whatever TZ says.
             export TZDIR=${pkgs.tzdata}/share/zoneinfo
-            php vendor/phpunit/phpunit/phpunit --group apache --group nginx --fail-on-skipped
+            PHPUNIT_JOBS=$NIX_BUILD_CORES bash scripts/phpunit.sh --group apache --group nginx --fail-on-skipped
           '';
           # The same on a stand-in for a shared host whose rules run through suexec (tests/ApacheWebspace.php).
           phpunit-apache-suexec = phpunit-apache.overrideAttrs {
