@@ -1,0 +1,394 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Seam 2: what the panel does to files of the library in one press. A new version is online wherever the file
+ * stands, several files go together with the entries that only list them, photos are described together, and a
+ * photo's point reaches the page.
+ */
+final class FilesApiTest extends TestCase
+{
+    use Editors;
+    use FirstAdmin;
+    use SecondFactorLogin;
+    use TestImages;
+    use TestPdfs;
+    use PanelClient;
+    use Webspace {
+        setUp as private setUpWebspace;
+        startServer as private startWebspace;
+    }
+
+    private const string BROT = 'md_01JFQB00000000000000000000';
+    private const string PREISLISTE = 'md_01JFQD00000000000000000000';
+    private const string DOWNLOADS = 'pg_01JFQ9D0WN10ADS00000000000';
+    private const string NEWS = 'pg_01JFQ9NEWS0000000000000000';
+    private const string DOWNLOADS_FILE = 'content/downloads/page.json';
+    private const string NEWS_FILE = 'content/neues/page.json';
+
+    /** A list of documents, one that needs an entry, and cards that are more than a document's name; and a shape for photos. */
+    private const string SCHEMA = <<<'PHP'
+                Template::make('downloads', 'Downloads')->fields(
+                    $titel(),
+                    Items::make('gruppen', 'Gruppen')->fields(
+                        Text::make('name', 'Name')->required(),
+                        Items::make('eintraege', 'Einträge')->fields(
+                            Link::make('datei', 'Dokument')->required(), Text::make('name', 'Name'), Date::make('stand', 'Stand'),
+                        ),
+                    ),
+                    Items::make('karten', 'Karten')->fields(Link::make('ziel', 'Führt zu')->required(), Image::make('foto', 'Foto')),
+                    Items::make('pflicht', 'Pflicht')->required()->fields(Link::make('datei', 'Dokument')->required()),
+                ),
+                Template::make('seite', 'Seite')->fields(
+        PHP;
+
+    protected function setUp(): void
+    {
+        $this->setUpWebspace();
+        $this->createFirstAdmin(self::EMAIL, self::PASSWORD);
+        $this->anna = $this->logIn();
+    }
+
+    private function startServer(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        self::replaceIn($schema, "        Template::make('seite', 'Seite')->fields(", self::SCHEMA);
+        self::replaceIn($schema, '    ->kit(', "    ->crops(\\Leporello\\Schema\\Crop::make('karte', 'Karte', 3, 2)->onPhones('Karte am Handy', 1, 1))\n    ->kit(");
+        self::replaceIn($this->release() . '/site/sections/hero.php', "->img('(min-width: 60rem) 50vw, 100vw')", "->img('(min-width: 60rem) 50vw, 100vw', crop: \\Site\\Crop::Karte)");
+        copy($this->release() . '/site/templates/seite.php', $this->release() . '/site/templates/downloads.php');
+        [$exit, $out, $error] = $this->leporello(['build']);
+        self::assertSame(0, $exit, $out . $error);
+        $this->startWebspace();
+    }
+
+    public function testANewVersionIsOnlineAtOnceEverywhereAndRückgängigBringsTheOldOneBack(): void
+    {
+        $old = $this->record(self::BROT)['file'];
+        $stored = $this->newVersion(self::BROT, 'Brot neu.jpg', self::photo(1200, 800));
+
+        self::assertSame(201, $stored['status'], $stored['body']);
+        $answer = self::body($stored);
+        self::assertSame('live', $answer['result']);
+        self::assertSame($answer['version'], $this->record(self::BROT)['file']);
+        $name = self::at($answer, 'version', 'name');
+        self::assertIsString($name);
+        self::assertStringContainsString(self::BROT . '/' . substr($name, 0, 16) . '-480.webp', $this->get('/backstube/')['body']);
+        self::assertSame([], $this->pendingFiles());
+
+        $versions = self::list(self::body($this->api('GET', 'media/' . self::BROT))['versions']);
+        self::assertSame([[$answer['version'], true], [$old, false]], array_map(static fn (array $entry): array => [$entry['version'], $entry['current']], $versions));
+        self::assertSame('anna', self::at($versions, 0, 'who', 'name'));
+        self::assertIsString(self::at($versions, 0, 'at'));
+
+        self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => $answer['id']])['status']);
+        self::assertSame($old, $this->record(self::BROT)['file']);
+
+        // An earlier version comes back by its name, and that is one press too.
+        $again = $this->api('POST', 'media/' . self::BROT . '/version', ['name' => $name]);
+        self::assertSame([200, 'live'], [$again['status'], self::body($again)['result']], $again['body']);
+        self::assertSame($answer['version'], $this->record(self::BROT)['file']);
+        self::assertSame(404, $this->api('POST', 'media/' . self::BROT . '/version', ['name' => '0123456789abcdef.jpg'])['status']);
+    }
+
+    public function testTheSameBytesAgainAreSaidToBeTheSameAndChangeNothing(): void
+    {
+        $pdf = self::textPdf(['Roggenbrot 4,20 €']);
+        self::assertSame('live', self::body($this->newVersion(self::PREISLISTE, 'Preise.pdf', $pdf))['result']);
+        $entries = $this->entries();
+
+        $same = $this->newVersion(self::PREISLISTE, 'Preise 2027.pdf', $pdf);
+
+        self::assertSame([200, 'same'], [$same['status'], self::body($same)['result']], $same['body']);
+        self::assertSame($entries, $this->entries());
+    }
+
+    public function testADocumentsFormAsksForATitleAndNothingAboutPictures(): void
+    {
+        $names = fn (string $file): array => array_column(self::list(self::body($this->api('GET', "media/$file"))['fields']), 'name');
+
+        self::assertSame(['title'], $names(self::PREISLISTE));
+        self::assertSame(['title', 'alt', 'caption', 'credit'], $names(self::BROT));
+    }
+
+    public function testDeletingSeveralTakesTheEntriesThatOnlyListThemAlongAndKeepsWhatATextNeeds(): void
+    {
+        [$a, $b, $linked, $carded, $needed] = $this->documents(5);
+        $this->writeDownloads([$a, $b, $linked], $carded, $needed);
+        $this->writeNews($linked, $b);
+        $before = [$this->read(self::DOWNLOADS_FILE), $this->read(self::NEWS_FILE)];
+
+        $plan = $this->plan([$a, $b, $linked, $carded, $needed]);
+
+        self::assertSame([$a, $b], $plan['files']);
+        self::assertSame(['Downloads', 'Neues'], array_column(self::list($plan['pages']), 'title'));
+        $kept = array_column(self::list($plan['kept']), null, 'file');
+        self::assertSame(['Neues'], array_column(self::list(self::at($kept, $linked, 'pages')), 'title'), 'A link inside a sentence keeps its document.');
+        self::assertSame(['Downloads'], array_column(self::list(self::at($kept, $carded, 'pages')), 'title'), 'A card with a photo is more than a list entry.');
+        self::assertSame(['Downloads'], array_column(self::list(self::at($kept, $needed, 'pages')), 'title'), 'A list that needs an entry keeps its last one.');
+
+        $deleted = $this->api('POST', 'media/deletion', ['files' => [$a, $b, $linked, $carded, $needed], 'agreed' => $plan['hash']]);
+
+        self::assertSame(200, $deleted['status'], $deleted['body']);
+        self::assertSame([$linked], $this->listed());
+        self::assertStringNotContainsString($b, $this->read(self::NEWS_FILE), 'The Embed that only offered the document is gone.');
+        self::assertStringContainsString($linked, $this->read(self::NEWS_FILE));
+        self::assertFileDoesNotExist("$this->site/media/$a/media.json");
+        self::assertFileExists("$this->site/media/$linked/media.json");
+        self::assertStringNotContainsString($a, $this->leporello(['check'])[1], 'Nothing on the Site names it any more.');
+
+        // One of them comes back with its own entries, and the rest of that press with theirs.
+        self::assertSame(200, $this->api('POST', "trash/$b", ['below' => false])['status']);
+        self::assertSame([$b, $linked], $this->listed());
+        $undone = $this->api('POST', "trash/$a", ['below' => true]);
+        self::assertSame(200, $undone['status'], $undone['body']);
+        self::assertSame($before, [$this->read(self::DOWNLOADS_FILE), $this->read(self::NEWS_FILE)]);
+        self::assertFileExists("$this->site/media/$a/media.json");
+    }
+
+    public function testTheUndoOfADeletionLeavesWhatAColleagueAddedSince(): void
+    {
+        [$a, $b, $c, $new] = $this->documents(4);
+        $this->writeDownloads([$a, $b, $c], $c, $c);
+        $this->deleted([$b]);
+        $this->writeDownloads([0 => $a, 2 => $c, 7 => $new], $c, $c);
+
+        self::assertSame(200, $this->api('POST', "trash/$b", ['below' => true])['status']);
+
+        self::assertSame([$a, $b, $c, $new], $this->listed());
+    }
+
+    public function testADocumentAColleagueWorksOnStays(): void
+    {
+        $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 7');
+        [$a, $b] = $this->documents(2);
+        $anna = $this->anna;
+        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => 'ben@backstube-moewe.test', 'password' => 'Roggen und Dinkel 7']));
+        self::assertSame(1, preg_match('/\Aleporello_session=([^;]*)/', $login['headers']['set-cookie'], $match), $login['body']);
+        $csrf = self::decode($login['body'])['csrf'];
+        self::assertIsString($csrf);
+        $this->anna = ['cookie' => 'leporello_session=' . ($match[1] ?? ''), 'csrf' => $csrf];
+        self::assertSame(200, $this->api('PUT', "media/$a/change-set", ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Merkblatt 2027']]])['status']);
+        $this->anna = $anna;
+
+        $plan = $this->plan([$a, $b]);
+
+        self::assertSame([$b], $plan['files']);
+        self::assertSame([$a, 'draft', 'ben'], [self::at($plan, 'kept', 0, 'file'), self::at($plan, 'kept', 0, 'why'), self::at($plan, 'kept', 0, 'who', 'name')]);
+    }
+
+    public function testADeletionThatIsNoLongerWhatThePersonSawAsksAgain(): void
+    {
+        [$a] = $this->documents(1);
+        $plan = $this->plan([$a]);
+        $this->writeNews($a, $a);
+
+        $answer = $this->api('POST', 'media/deletion', ['files' => [$a], 'agreed' => $plan['hash']]);
+
+        self::assertSame([409, 'planChanged'], [$answer['status'], self::body($answer)['code'] ?? null], $answer['body']);
+        self::assertSame([], self::at(self::body($answer), 'plan', 'files'));
+        self::assertFileExists("$this->site/media/$a/media.json");
+    }
+
+    public function testSeveralPhotosAreDescribedInOneChangeSet(): void
+    {
+        $second = self::at(self::body($this->request('PUT', '/panel/api/media', $this->fileHeaders('Ofen.jpg'), self::photo(600, 400))), 'media', 'id');
+        $entries = $this->entries();
+
+        $answer = $this->api('POST', 'media/details', ['changes' => [
+            ['file' => self::BROT, 'field' => 'alt', 'before' => 'Ein Laib Brot', 'after' => 'Ein dunkler Laib'],
+            ['file' => $second, 'field' => 'alt', 'before' => null, 'after' => 'Der Ofen am Morgen'],
+        ]]);
+
+        self::assertSame(200, $answer['status'], $answer['body']);
+        self::assertSame($entries + 1, $this->entries());
+        self::assertSame('Ein dunkler Laib', self::at($this->record(self::BROT), 'fields', 'alt'));
+        self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => self::body($answer)['id']])['status']);
+        self::assertSame('Ein Laib Brot', self::at($this->record(self::BROT), 'fields', 'alt'));
+
+        // Someone was faster: nothing is overwritten, and no draft is left behind.
+        $late = $this->api('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'alt', 'before' => 'Ein alter Text', 'after' => 'x']]]);
+        self::assertSame([409, 'photosMoved'], [$late['status'], self::body($late)['code']]);
+        self::assertSame([], $this->pendingFiles());
+    }
+
+    public function testThePointOfAPhotoReachesEveryPlaceAndSurvivesAVersionOfTheSameShape(): void
+    {
+        self::assertStringNotContainsString('object-position', $this->get('/backstube/')['body']);
+        self::assertSame(201, $this->newVersion(self::BROT, 'Brot.jpg', self::photo(1200, 800))['status']);
+        $this->point(null, ['x' => 20, 'y' => 35]);
+
+        self::assertMatchesRegularExpression('~<img [^>]*data-crop="karte" style="object-position: 20% 35%"~', $this->get('/backstube/')['body']);
+
+        self::assertSame(201, $this->newVersion(self::BROT, 'Brot kleiner.jpg', self::photo(900, 600))['status']);
+        self::assertStringContainsString('object-position: 20% 35%', $this->get('/backstube/')['body'], 'The same shape, so the same spot.');
+
+        $upright = self::body($this->newVersion(self::BROT, 'Brot hoch.jpg', self::photo(600, 900)));
+        self::assertStringNotContainsString('object-position', $this->get('/backstube/')['body'], 'On another shape the point would lie elsewhere.');
+        self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => $upright['id']])['status']);
+        self::assertStringContainsString('object-position: 20% 35%', $this->get('/backstube/')['body']);
+
+        $refused = $this->api('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'focus', 'before' => ['x' => 20, 'y' => 35], 'after' => ['x' => 120, 'y' => 0]]]]);
+        self::assertSame(422, $refused['status'], $refused['body']);
+    }
+
+    public function testTheSchemaNamesTheShapesOnceForThePanelAndForTheCss(): void
+    {
+        self::assertSame(['karte' => ['label' => 'Karte', 'ratio' => [3, 2], 'phone' => ['label' => 'Karte am Handy', 'ratio' => [1, 1]]]], self::body($this->api('GET', 'schema'))['crops']);
+
+        preg_match('~href="(/assets/[^"]+\.css)"~', $this->get('/backstube/')['body'], $css);
+        $bundle = $this->get($css[1] ?? '')['body'];
+        self::assertStringContainsString(":where(img[data-crop=\"karte\"]) {\n\twidth: 100%;\n\theight: auto;\n\taspect-ratio: 3 / 2;\n\tobject-fit: cover;\n}", $bundle);
+        self::assertStringContainsString('aspect-ratio: 1 / 1', $bundle);
+    }
+
+    public function testAPageDescribesAPhotoItShowsInItsOwnDraft(): void
+    {
+        $route = 'pages/' . self::KURS . '/change-set';
+        $saved = $this->api('PUT', $route, ['rev' => 0, 'changes' => [
+            ['page' => self::BROT, 'field' => 'alt', 'after' => 'Ein dunkler Laib'],
+            ['page' => self::BROT, 'field' => 'focus', 'after' => ['x' => 10, 'y' => 90]],
+        ]]);
+
+        self::assertSame(200, $saved['status'], $saved['body']);
+        self::assertSame([self::BROT, self::BROT], array_column(self::list(self::at(self::body($this->api('GET', 'pages/' . self::KURS)), 'changeSet', 'changes')), 'page'), "It is the Page's draft, on another record.");
+        self::assertNull(self::body($this->api('GET', 'media/' . self::BROT))['changeSet']);
+
+        $published = $this->api('POST', "$route/publish", ['rev' => 1]);
+        self::assertSame(200, $published['status'], $published['body']);
+        self::assertSame('Ein dunkler Laib', self::at($this->record(self::BROT), 'fields', 'alt'));
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => self::body($published)['id']])['status']);
+        self::assertSame('Ein Laib Brot', self::at($this->record(self::BROT), 'fields', 'alt'));
+
+        $elsewhere = $this->api('PUT', $route, ['rev' => 0, 'changes' => [['page' => self::PREISLISTE, 'field' => 'title', 'after' => 'Preise']]]);
+        self::assertSame('mediaAlone', self::at(self::body($elsewhere), 'problems', 0, 'code'), 'A file the Page does not show has nothing to do with it.');
+    }
+
+    /** @return list<string> the IDs of $count new PDFs */
+    private function documents(int $count): array
+    {
+        return array_map(function (int $i): string {
+            $id = self::at(self::body($this->request('PUT', '/panel/api/media', $this->fileHeaders("Lehrplan $i.pdf"), self::textPdf(["Lehrplan $i"]))), 'media', 'id');
+            self::assertIsString($id);
+
+            return $id;
+        }, range(1, $count));
+    }
+
+    /** @param array<int, string> $listed */
+    private function writeDownloads(array $listed, string $carded, string $needed): void
+    {
+        $entry = static fn (string $file, int $i): array => ['id' => "it_01JFQ9ENTRY00000000000000$i", 'fields' => ['datei' => $file, 'name' => "Nummer $i", 'stand' => '2026-08-01']];
+        $this->writePage('downloads', self::DOWNLOADS, 'downloads', [
+            'title' => 'Downloads',
+            'gruppen' => [['id' => 'it_01JFQ9GR0VP000000000000001', 'fields' => ['name' => 'Lehrpläne', 'eintraege' => array_map($entry, $listed, array_keys($listed))]]],
+            'karten' => [['id' => 'it_01JFQ9KARTE000000000000001', 'fields' => ['ziel' => $carded, 'foto' => self::BROT]]],
+            'pflicht' => [['id' => 'it_01JFQ9NEED0000000000000001', 'fields' => ['datei' => $needed]]],
+        ]);
+    }
+
+    /** A text that links $linked in a sentence and offers $offered as a download. */
+    private function writeNews(string $linked, string $offered): void
+    {
+        $this->writePage('neues', self::NEWS, 'artikel', ['title' => 'Neues', 'text' => ['type' => 'doc', 'content' => [
+            ['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => 'Mehr im '], ['type' => 'text', 'text' => 'Merkblatt', 'marks' => [['type' => 'link', 'attrs' => ['href' => $linked]]]]]],
+            ['type' => 'embed', 'attrs' => ['id' => 'em_01JFQ9EMBED000000000000001', 'type' => 'download', 'fields' => ['text' => 'Zum Ausdrucken', 'datei' => $offered]]],
+        ]]]);
+    }
+
+    /** @param array<string, mixed> $fields */
+    private function writePage(string $path, string $id, string $template, array $fields): void
+    {
+        is_dir("$this->site/content/$path") || mkdir("$this->site/content/$path");
+        file_put_contents("$this->site/content/$path/page.json", json_encode(['format' => 2, 'id' => $id, 'template' => $template, 'status' => 'listed', 'fields' => $fields], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n");
+    }
+
+    /**
+     * @param list<string> $files
+     * @return array<mixed>
+     */
+    private function plan(array $files): array
+    {
+        $answer = $this->api('POST', 'media/deletion', ['files' => $files]);
+        self::assertSame(200, $answer['status'], $answer['body']);
+        $plan = self::body($answer)['plan'];
+        self::assertIsArray($plan);
+
+        return $plan;
+    }
+
+    /** @param list<string> $files */
+    private function deleted(array $files): void
+    {
+        $answer = $this->api('POST', 'media/deletion', ['files' => $files, 'agreed' => $this->plan($files)['hash']]);
+        self::assertSame(200, $answer['status'], $answer['body']);
+    }
+
+    /** @param ?array{x: int, y: int} $before */
+    private function point(?array $before, mixed $after): void
+    {
+        $answer = $this->api('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'focus', 'before' => $before, 'after' => $after]]]);
+        self::assertSame(200, $answer['status'], $answer['body']);
+    }
+
+    /** @return array<mixed> */
+    private function record(string $id): array
+    {
+        return self::decode($this->read("media/$id/media.json"));
+    }
+
+    /** @return list<mixed> the documents the first group of the Downloads lists */
+    private function listed(): array
+    {
+        $entries = self::at(self::decode($this->read(self::DOWNLOADS_FILE)), 'fields', 'gruppen', 0, 'fields', 'eintraege');
+
+        return array_map(static fn (array $entry): mixed => self::at($entry, 'fields', 'datei'), self::list($entries));
+    }
+
+    private static function replaceIn(string $file, string $before, string $after): void
+    {
+        $text = (string) file_get_contents($file);
+        self::assertSame(1, substr_count($text, $before), "$before in $file");
+        file_put_contents($file, str_replace($before, $after, $text));
+    }
+
+    /** @return list<array<mixed>> */
+    private static function list(mixed $value): array
+    {
+        self::assertIsArray($value);
+
+        return array_values(array_filter($value, is_array(...)));
+    }
+
+    private static function at(mixed $value, string|int ...$keys): mixed
+    {
+        foreach ($keys as $key) {
+            self::assertIsArray($value);
+            self::assertArrayHasKey($key, $value);
+            $value = $value[$key];
+        }
+
+        return $value;
+    }
+
+    private function entries(): int
+    {
+        return count(glob("$this->site/content/.changes/log/*/*.json") ?: []);
+    }
+
+    /** @return array{status: int, headers: array<string, string>, body: string} */
+    private function newVersion(string $id, string $name, string $bytes): array
+    {
+        return $this->request('PUT', "/panel/api/media/$id/file", $this->fileHeaders($name), $bytes);
+    }
+
+    /** @return array<string, string> */
+    private function fileHeaders(string $name): array
+    {
+        return ['Cookie' => $this->anna['cookie'], 'X-Leporello-Csrf' => $this->anna['csrf'], 'Content-Type' => 'application/octet-stream', 'X-Leporello-File-Name' => rawurlencode($name)];
+    }
+}

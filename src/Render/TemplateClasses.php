@@ -63,6 +63,9 @@ final class TemplateClasses
     {
         $classes = new self();
         $classes->enum('Tone', array_map(static fn (mixed $tone): string => self::string(self::map($tone)['label']), self::map($dump['tones'])));
+        if (isset($dump['crops'])) {
+            $classes->enum('Crop', array_map(static fn (mixed $crop): string => self::string(self::map($crop)['label']), self::map($dump['crops'])));
+        }
         foreach (self::map($dump['fieldTypes']) as $name => $fieldType) {
             $classes->customType($name, self::map(self::map($fieldType)['shape']));
         }

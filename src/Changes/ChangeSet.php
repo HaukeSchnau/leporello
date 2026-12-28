@@ -22,8 +22,8 @@ final readonly class ChangeSet
     /** Optional keys a Change set carries through to its log entry, in file order around `appliedAt`. */
     private const array BEFORE_APPLIED = ['createdAt', 'approvedBy'];
     private const array AFTER_APPLIED = ['publishAt', 'revertAt', 'reverts', 'note'];
-    /** Keys only a pending file carries, which never reach the log: when an editing set was last saved, and who rejected a set, when and why. */
-    private const array PENDING_ONLY = ['updatedAt', 'rejectedBy', 'rejectedAt', 'reason'];
+    /** Keys only a pending file carries, which never reach the log: when an editing set was last saved, the Page it edits when it changes only photos on it, and who rejected a set, when and why. */
+    private const array PENDING_ONLY = ['updatedAt', 'record', 'rejectedBy', 'rejectedAt', 'reason'];
     private const array STATUSES = ['editing', 'proposed', 'approved', 'conflicted', 'rejected'];
 
     /** Who discards an editing set left untouched for too long. */
@@ -507,7 +507,7 @@ final readonly class ChangeSet
      */
     public function resolved(array $moved, array $resolutions, string $sourceLanguage): ?self
     {
-        $record = $this->changes[0]->page ?? null;
+        $record = $this->record();
         $key = static fn (?string $page, string $field, ?string $lang): string => ($page ?? $record) . ' ' . ($lang ?? $sourceLanguage) . " $field";
         $now = [];
         foreach ($moved as $change) {
@@ -631,8 +631,36 @@ final readonly class ChangeSet
      */
     public function edits(string $record): bool
     {
-        return ($this->changes[0]->page ?? null) === $record
+        return $this->record() === $record
             && array_filter($this->changes, static fn (FieldChange $change) => $change->page !== $record && !MediaChanges::addresses($change)) === [];
+    }
+
+    /** The Page or the media file this set edits: that of its first change, or the Page on which it describes photos and changes nothing else. */
+    public function record(): ?string
+    {
+        return $this->pending['record'] ?? $this->changes[0]->page ?? null;
+    }
+
+    /** This editing set as one of the record $record, which it names itself only when its changes don't. */
+    public function on(string $record): self
+    {
+        $pending = array_diff_key($this->pending, ['record' => true]) + (($this->changes[0]->page ?? $record) === $record ? [] : ['record' => $record]);
+
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $pending);
+    }
+
+    /** Whether this set only changes what files of the library say about themselves, as describing the photos of a Page does. */
+    public function describesFiles(): bool
+    {
+        return $this->changes !== [] && array_filter($this->changes, static fn (FieldChange $change): bool => !MediaChanges::addresses($change) || $change->field === '$media') === [];
+    }
+
+    /** Whether this set deletes files of the library, with the entries that list them (FileDeletion). */
+    public function deletesFiles(): bool
+    {
+        $first = $this->changes[0] ?? null;
+
+        return $first !== null && $first->field === '$media' && $first->after === null && $first->before !== null;
     }
 
     /** Whether this set gives Pages their places among their siblings and does nothing else, as PageOrder's do. */

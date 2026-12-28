@@ -39,6 +39,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 ## Rules
 
 - **Colours come only from `site/schema.php`,** from the Tones, through `var(--bg)`, `var(--fg)`, `var(--muted)`, `var(--accent)`, `var(--on-accent)` and `var(--line)`. `build` refuses a colour literal and any Tone below WCAG AA. To change the colours of an element with `data-tone`, give it another Tone, not a `background` or `color` in CSS, which would win over half of the Tone where the contrast check can't see it.
+- **Name each shape you cut photos to:** `->crops(Crop::make('karte', 'Karte', 3, 2)->onPhones('Karte am Handy', 1, 1))` on the Site, and `crop: \Site\Crop::Karte` in `img()`. The build writes the CSS, so leave `aspect-ratio` and `object-fit` out of your stylesheet. The client then sees every shape beside each photo and says with one press what must stay visible. The labels are theirs to read: name the place, as in "Karte" or "Titelbild".
 - **When six roles are too few, name more colours:** `->colours(blau: '#1e3a4c', himmel: 'linear-gradient(135deg, var(--blau), #3b566a)')` on the Site gives every stylesheet `var(--blau)` and `var(--himmel)`. Set `color` and `background` in one rule, both to a named colour, and `build` holds the pair to WCAG AA. It can't see a pair split over two rules or inherited, a Tone's role beside a named colour, transparency, pictures or a `style` in a template: check those yourself.
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
@@ -107,6 +108,8 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | A recording, a film or a PDF | `File::make('ton', 'Aufnahme')->types('audio')` in the Schema, of `audio`, `video`, `pdf` and `image`. Its value is `null` or a file: `<?php if ($section->ton !== null): ?><audio controls src="<?= $section->ton->url() ?>"></audio>` |
 | What a file Field's file is | `->title()`, `->caption()`, `->type()` as `MP3`, `->mime()` as `audio/mpeg`, `->size()` |
 | An image's caption and credit | `$section->bild->caption()`, `$section->bild->credit()` |
+| A photo cut to a shape of the design, which the Schema declares with `crops()` | `$section->bild->img('20rem', crop: \Site\Crop::Karte)` |
+| A photo as a CSS background | `style="background-image: url(<?= $page->foto ?>); background-position: <?= $page->foto->position() ?>"` |
 | An image with a class, loaded first | `$section->bild->img('100vw', class: 'gross', fetchpriority: 'high')` |
 | A language switch | `foreach ($page->languages() as $language)`, then `$language->lang`, `$language->url`, `$language->isCurrent()`. The layout has one, on Pages that exist in more than one language. Nothing sends a visitor to their browser's language by itself |
 | A date in your own format | `$page->start->format('D, d.m.Y')`, with day and month names in the Page's language |

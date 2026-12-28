@@ -105,7 +105,7 @@ final readonly class ChangeLog
      * nothing about when the Page or the file changed. The hand edits in the same entry count: a Field, and a Page
      * or a file the log knows as deleted and someone put back.
      *
-     * @return \Generator<int, array{string, string, \stdClass, string}> `appliedAt`, the ID of the Page or file, the change, and that of its Change set
+     * @return \Generator<int, array{string, string, \stdClass, string, string}> `appliedAt`, the ID of the Page or file, the change, that of its Change set, and who put it online
      */
     public function dated(): \Generator
     {
@@ -116,6 +116,7 @@ final readonly class ChangeLog
                 continue;
             }
             $id = is_string($entry->id ?? null) ? $entry->id : '';
+            $by = $entry->approvedBy ?? $entry->author ?? null;
             foreach ($entry->changes as $change) {
                 if (!$change instanceof \stdClass || !is_string($change->page ?? null)) {
                     continue;
@@ -124,7 +125,7 @@ final readonly class ChangeLog
                 $isAdopted = ChangeSet::isAdoption($id) && in_array($field, ['$page', '$path', '$media'], true)
                     && ($change->before ?? null) === null && !isset($deleted[$change->page]);
                 if (!$isAdopted) {
-                    yield [$at, $change->page, $change, $id];
+                    yield [$at, $change->page, $change, $id, is_string($by) ? $by : ''];
                 }
                 if ($field === '$page' || $field === '$media') {
                     $deleted[$change->page] = ($change->after ?? null) === null ? true : null;

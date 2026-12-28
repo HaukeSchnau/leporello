@@ -22,7 +22,7 @@ use Leporello\TestHooks;
  * `redact` take it away.
  *
  * What comes back goes online at once, as it was and where it was, in a Change set that `reverts` the one that
- * deleted it. A Page brings the deleted files it shows along. When it can't be that way, the answer says why, and
+ * deleted it. A Page brings the deleted files it shows along, and a file the list entries that went with it. When it can't be that way, the answer says why, and
  * offers the ways that work.
  *
  * @phpstan-type Item array{record: string, seq: int, set: ChangeSet, page: ?Page, path: ?string, file: ?MediaFile}
@@ -103,7 +103,7 @@ final readonly class Trash
      * Brings $record back for $author.
      *
      * @param ?Way $way one of those the answer before offered
-     * @param bool $withBelow whether the deleted Pages below it come back too
+     * @param bool $withBelow whether the deleted Pages below it come back too, or the files deleted together with a file
      * @return Back|Refused|array{result: 'gone'}
      */
     public function bringBack(string $author, string $record, ?string $way, bool $withBelow): array
@@ -115,9 +115,18 @@ final readonly class Trash
                 return ['result' => 'gone'];
             }
             if ($item['file'] !== null) {
-                $back = ['result' => 'live', 'record' => $record, 'path' => null, 'status' => null, 'gone' => [], 'count' => 1];
+                $files = [$record => $item['file']];
+                foreach ($withBelow ? $item['set']->changes : [] as $change) {
+                    $other = $change->field === '$media' && $change->after === null ? $this->item($change->page) : null;
+                    $files += $other === null || $other['file'] === null || $other['seq'] !== $item['seq'] ? [] : [$change->page => $other['file']];
+                }
+                $back = ['result' => 'live', 'record' => $record, 'path' => null, 'status' => null, 'gone' => [], 'count' => count($files)];
+                // The entries that went with them, unless an update changed since how Content is written.
+                $entries = $item['set']->deletesFiles() && $item['set']->format === ChangeSet::siteFormat("{$this->site->content}/.changes")
+                    ? FileDeletion::entriesBack($item['set'], array_keys($files), $this->pages, $this->schema->sourceLanguage())
+                    : [];
 
-                return $this->reverting($item, [self::file($item['file'])], $author);
+                return $this->reverting($item, [...array_values(array_map(self::file(...), $files)), ...$entries], $author);
             }
             $page = $item['page'];
             $path = $item['path'];

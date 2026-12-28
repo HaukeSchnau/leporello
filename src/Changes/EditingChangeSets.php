@@ -13,6 +13,7 @@ use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
 use Leporello\Media\MediaFile;
+use Leporello\Media\Uses;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
@@ -39,7 +40,8 @@ use Leporello\TestHooks;
  * a new version (`$file`), or its deletion (`$media` to null). A Page's set may also change media
  * files, which its edits name in `page`, such as deleting the files only that Page used together
  * with it. The record a set edits is that of its first change, so its own changes come first, and a
- * Page's set never holds media changes alone.
+ * Page's set holds media changes alone only while they say something about files the Page shows, such as the
+ * description of a photo in its gallery; then it names its Page itself (ChangeSet::on()).
  *
  * Every autosave names what it builds on: the set's ID and `rev`, or none and 0 when it starts a set.
  * Anything else is stale, so a second tab never overwrites what the first saved since, not even in a
@@ -267,7 +269,7 @@ final readonly class EditingChangeSets
     public function moved(ChangeSet $set): array
     {
         $pages = $this->pages();
-        $record = $set->changes[0]->page ?? null;
+        $record = $set->record();
         $moved = [];
         foreach ($set->changes as $change) {
             try {
@@ -314,13 +316,13 @@ final readonly class EditingChangeSets
             if ($resolved === null) {
                 return ['result' => 'movedAgain', 'changeSet' => $set];
             }
-            // A photo's description goes with the photo the person let go of: a Page's set never holds media changes alone.
-            if (!in_array($page, array_column($resolved->changes, 'page'), true)) {
+            // A photo's description goes with the photo the person let go of.
+            if (!in_array($page, array_column($resolved->changes, 'page'), true) && !$this->describesPhotosOn($page, $resolved->changes)) {
                 $this->delete($set);
 
                 return ['result' => 'saved', 'changeSet' => null];
             }
-            $next = $set->edited($resolved->changes, TestHooks::now());
+            $next = $set->edited($resolved->changes, TestHooks::now())->on($page);
             $this->files->replace("$this->changes/pending/$next->id.json", $next->toJson());
 
             return ['result' => 'saved', 'changeSet' => $next];
@@ -336,7 +338,7 @@ final readonly class EditingChangeSets
     {
         $drafts = [];
         foreach ($this->pending() as $set) {
-            $page = $set->changes[0]->page ?? null;
+            $page = $set->record();
             if ($page !== null && $set->isEditingOf($author, $page)) {
                 $drafts[$page] = $set;
             }
@@ -652,7 +654,7 @@ final readonly class EditingChangeSets
         [$changes, $problems] = $new === null ? $this->stamped($page, $held, $edits) : $this->folded($page, $new, $held, $edits);
         // The set's own record comes first: it names the record the set edits.
         usort($changes, static fn (FieldChange $a, FieldChange $b): int => ($a->page !== $page) <=> ($b->page !== $page));
-        if ($problems === [] && $changes !== [] && $changes[0]->page !== $page) {
+        if ($problems === [] && $changes !== [] && $changes[0]->page !== $page && !$this->describesPhotosOn($page, $changes)) {
             $problems[] = ['code' => 'mediaAlone', 'message' => 'changes media files without changing the Page; a file is edited in its own Change set'];
         }
         if ($problems === []) {
@@ -698,9 +700,26 @@ final readonly class EditingChangeSets
             $this->log()->head(),
             $changes,
         );
+        $next = $next->on($page);
         $this->files->replace("$this->changes/pending/$next->id.json", $next->toJson());
 
         return ['result' => 'saved', 'changeSet' => $next];
+    }
+
+    /**
+     * Whether $changes only say something about files that the live Page $page shows, such as the description of a
+     * photo in its gallery. The person did that on the Page, so it is part of their draft of it.
+     *
+     * @param list<FieldChange> $changes
+     */
+    private function describesPhotosOn(string $page, array $changes): bool
+    {
+        $pages = $this->pages();
+        if ($changes === [] || $pages->pathOf($page) === null || in_array('$media', array_column($changes, 'field'), true)) {
+            return false;
+        }
+
+        return array_diff(array_column($changes, 'page'), array_keys(Uses::inPage($pages->get($page)))) === [];
     }
 
     /**

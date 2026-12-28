@@ -121,7 +121,7 @@ final readonly class Library
         $sources = $this->sources($id, $version);
         $alt = $file->fieldIn('alt', $lang);
 
-        return new Picture($this->address($id, $version['name']), $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])]);
+        return new Picture($this->address($id, $version['name']), $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])], Focus::position($file->field(Focus::NAME)));
     }
 
     /** The narrowest width that is sharp as the panel's thumbnail, also on a screen with two pixels to one. */
@@ -483,7 +483,7 @@ final readonly class Library
         $fields = MediaFile::fields();
         $problems = [];
         foreach ($file->storedFields() as $name => $value) {
-            $field = $fields[$name] ?? null;
+            $field = $name === Focus::NAME ? Focus::field() : $fields[$name] ?? null;
             $found = $field === null ? [['field' => $name, 'message' => self::notAField($name)]] : $field->problems($value, $name, $site);
             array_push($problems, ...$found);
         }

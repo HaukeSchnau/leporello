@@ -69,7 +69,7 @@ The kind of value a **Field** holds. Sites use a fixed core set, plus custom typ
 _Avoid_: input type, control
 
 **Media library**:
-Every file of a **Site** that its **Content** refers to by ID: images, PDFs, sound and films, each with a title, a caption and other **Fields** of its own. The same bytes are in it once.
+Every file of a **Site** that its **Content** refers to by ID: images, PDFs, sound and films, each with a title, a caption and other **Fields** of its own. The same bytes are in it once. The panel shows it as two lists, "Fotos" and "Dokumente", and never says Mediathek.
 _Avoid_: assets, uploads folder, gallery
 
 **Kind**:
@@ -83,6 +83,18 @@ _Avoid_: library, component set, Baukasten (in code)
 **Part**:
 A function that several templates of a **Site** share, with the styles of what it prints. It sees only what its caller passes, and clients never see it in the panel.
 _Avoid_: component, partial, snippet, block
+
+**Crop**:
+A shape the **Site**'s design cuts photos to, such as 3:2 on its cards. The **Schema** declares it once, with another shape for phones if need be; templates name it, and the panel shows it beside each photo.
+_Avoid_: thumbnail, format, aspect ratio (as a noun for it)
+
+**Focus**:
+The point of a photo that stays visible wherever it is cut. It belongs to the photo, not to a place that shows it. The panel asks "Was immer zu sehen sein soll".
+_Avoid_: focal point, hotspot, anchor
+
+**Entry**:
+A list item or an **Embed** that only lists a file of the **Media library**: a **Field** it requires leads to the file, and besides it holds only short values such as a name. Deleting the file takes it along.
+_Avoid_: reference, usage
 
 **Asset**:
 A file of a **Site**'s design that ships with its code, such as a font, an icon or a logo. A photo or a PDF that a client may replace is Content and lives in the media library.

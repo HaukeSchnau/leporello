@@ -319,7 +319,7 @@ final readonly class Redact
     private static function checkAddress(string $record, string $field): void
     {
         if (Ids::isMedia($record)) {
-            if ($field !== '$file' && !isset(MediaFile::fields()[$field])) {
+            if ($field !== '$file' && !MediaFile::hasField($field)) {
                 throw new ContentError(Library::notAField($field) . ', or $file for its bytes.');
             }
 

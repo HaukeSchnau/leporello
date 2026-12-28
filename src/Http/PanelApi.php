@@ -37,6 +37,7 @@ use Leporello\OAuth\Grants;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\Kit;
 use Leporello\Render\Renderer;
+use Leporello\Render\Replacements;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
@@ -114,8 +115,8 @@ final readonly class PanelApi
         'homeStatus' => 'Die Startseite ist immer für alle da.',
         'altRequired' => 'Beschreib bitte, was zu sehen ist. Eine Seite zeigt diese Datei an einer Stelle, die eine Beschreibung braucht.',
         'stillUsed' => 'Diese Datei wird noch verwendet. Nimm sie zuerst überall heraus.',
-        'wrongKind' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus der Mediathek oder lade eine hoch.',
-        'missingMedia' => 'Diese Datei ist nicht mehr in der Mediathek.',
+        'wrongKind' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus oder lade eine hoch.',
+        'missingMedia' => 'Diese Datei gibt es nicht mehr.',
     ];
 
     public function __construct(private SiteFiles $site) {}
@@ -162,7 +163,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Das ist keine Seiten-ID.']);
         }
         // A media file is edited through the same routes as a Page, under media/ and by its ID.
-        $media = $parts[0] === 'media' && !in_array($route, ['media/publish', 'media/received', 'media/lost'], true) ? $parts[1] ?? null : null;
+        $media = $parts[0] === 'media' && !in_array($route, ['media/publish', 'media/received', 'media/lost', ...FilesApi::ROUTES], true) ? $parts[1] ?? null : null;
         if ($media !== null && !Ids::isMedia($media)) {
             return self::json(400, ['error' => 'Das ist keine Datei-ID.']);
         }
@@ -214,7 +215,7 @@ final readonly class PanelApi
         }
         if ($media !== null) {
             // A file has its editing set and its versions, but no preview of its own and no preview links.
-            if (preg_match('~\Ahistory(?:/\d+)?\z~', implode('/', array_slice($parts, 2))) !== 1 && !in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/schedule', 'change-set/resolve', 'revert', 'revert/cancel', 'file'], true)) {
+            if (preg_match('~\Ahistory(?:/\d+)?\z~', implode('/', array_slice($parts, 2))) !== 1 && !in_array(implode('/', array_slice($parts, 2)), ['', 'change-set', 'change-set/publish', 'change-set/schedule', 'change-set/resolve', 'revert', 'revert/cancel', 'file', 'version'], true)) {
                 return self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']);
             }
             $shape[0] = 'pages';
@@ -302,8 +303,19 @@ final readonly class PanelApi
             ['POST', 'media/publish'] => $write(fn (Account $account): array => $this->publishArriving($account)),
             ['POST', 'media/lost'] => $write(fn (Account $account): array => $this->forgetLost($request, $account)),
             ['POST', 'media/received'] => $write(fn (Account $account): array => $this->receivedFiles($request, $account)),
+            ['POST', 'media/deletion'] => $write(function (Account $account) use ($request): array {
+                $this->bring($account, (string) $request->body);
+
+                return (new FilesApi($this->site, self::author($account)))->delete($request);
+            }),
+            ['POST', 'media/details'] => $write(function (Account $account) use ($request): array {
+                $this->bring($account, (string) $request->body);
+
+                return (new FilesApi($this->site, self::author($account)))->describe($request);
+            }),
+            ['POST', 'pages/{page}/version'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => (new FilesApi($this->site, self::author($account)))->bringBack($request, $media)),
             ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
-            ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $media)),
+            ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $account, $media)),
             ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => $this->preview($request, $account, (string) $page)),
             ['GET', 'pages/{page}/preview-links'] => $read(fn (Account $account): array => $this->previewLinks($account, (string) $page)),
             ['POST', 'pages/{page}/preview-links'] => $write(fn (Account $account): array => $this->createPreviewLink($account, (string) $page)),
@@ -892,7 +904,7 @@ final readonly class PanelApi
         }
         $discarded = array_map(fn (ChangeSet $set): array => [
             'id' => $set->id,
-            'page' => $set->changes[0]->page ?? null,
+            'page' => $set->record(),
             'title' => $sets->titleOf($set),
             'changes' => count($sets->shown($set)),
             'updatedAt' => $set->updatedAt(),
@@ -1110,7 +1122,7 @@ final readonly class PanelApi
 
     /**
      * The library's files, newest first, for an image Field to pick from and for the library to list: each with the
-     * Pages that use it, and the editor's draft of it if there is one. `maxBytes` says how large an
+     * Pages that use it, since when its version is online (null when nothing says), and the editor's draft of it if there is one. `maxBytes` says how large an
      * upload of each kind may be, so the panel tells the person before it sends one.
      *
      * @return array{int, string, array<string, string>}
@@ -1124,11 +1136,12 @@ final readonly class PanelApi
         $arriving = $sets->arriving(self::author($account));
         $library = Publish::of($this->site, $this->site->schema())->media()->library($arriving);
         $pages = $this->livePages()->all($this->site->schema());
+        $since = new Replacements($this->site);
         $media = [];
         foreach (array_reverse(array_unique([...$library->ids(), ...array_column($arriving, 'page')])) as $id) {
             $file = $library->get($id);
             if ($file !== null) {
-                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? [])] + $this->draft($sets, $drafts[$id] ?? null);
+                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null);
             }
         }
 
@@ -1162,7 +1175,7 @@ final readonly class PanelApi
         ) !== [];
         $fields = array_map(
             static fn (Field $field): array => $field->toDump() + ($requireAlt && $field->name === 'alt' ? ['required' => true] : []),
-            array_values(MediaFile::fields()),
+            array_values(MediaFile::fieldsOf($file)),
         );
 
         return self::json(200, [
@@ -1170,7 +1183,7 @@ final readonly class PanelApi
             'record' => $file->decoded(),
             'fields' => $fields,
             'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
-            'versions' => $this->versions($library, $file),
+            'versions' => array_map(static fn (array $entry): array => $entry + $library->forPanel()->urls($id, $entry['version']), (new FilesApi($this->site, self::author($account)))->versions($id)),
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
         ]);
@@ -1210,65 +1223,31 @@ final readonly class PanelApi
     }
 
     /**
-     * Every version of the file whose bytes are still kept, newest first: those the log names, and
-     * the current one.
-     *
-     * @return list<array<string, mixed>>
-     */
-    private function versions(Library $library, MediaFile $file): array
-    {
-        $log = new ChangeLog("{$this->site->content}/.changes/log", new AtomicFiles("{$this->site->content}/.changes/tmp"));
-        $versions = [];
-        foreach ($log->entries() as [, , $changes]) {
-            foreach ($changes as $change) {
-                foreach ($change->page === $file->id ? [$change->before, $change->after] : [] as $value) {
-                    $named = match ($change->field) {
-                        '$file' => $value,
-                        '$media' => $value instanceof \stdClass ? $value->file ?? null : null,
-                        default => null,
-                    };
-                    try {
-                        $version = $named === null ? null : MediaFile::version($named, "$file->id \$file");
-                    } catch (ContentError) {
-                        continue;
-                    }
-                    if ($version !== null) {
-                        $versions[$version['name']] = $version;
-                    }
-                }
-            }
-        }
-        $versions[$file->file()['name']] = $file->file();
-        $kept = array_filter($versions, static fn (array $version): bool => $library->has($file->id, $version));
-
-        return array_values(array_map(
-            static fn (array $version): array => ['version' => $version] + $library->urls($file->id, $version) + ['current' => $version['name'] === $file->file()['name']],
-            array_reverse($kept),
-        ));
-    }
-
-    /**
-     * Stores the body as a new version of the file, which its editing set then makes current: the
-     * bytes are checked and resized as an upload's, and nothing goes live. A replacement keeps the
-     * file's kind. A PDF's text is read once its bytes are stored.
+     * Stores the body as a new version of the file and puts it online, wherever the file stands: the bytes are
+     * checked and resized as an upload's. A replacement keeps the file's kind. When they are the ones online now, the
+     * answer is `same`. A PDF's text is read once its bytes are live.
      *
      * @return array{int, string, array<string, string>}
      */
-    private function newVersion(Request $request, string $id): array
+    private function newVersion(Request $request, Account $account, string $id): array
     {
+        $this->bring($account, $id);
         $library = Library::of($this->site);
         $current = $library->get($id)?->file();
         if ($current === null) {
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
         }
 
-        return $this->received($request, function (string $path, string $name) use ($library, $id, $current): array {
+        return $this->received($request, function (string $path, string $name) use ($account, $library, $id, $current): array {
             $upload = Upload::check($path, $name);
             if (MediaFile::replacementProblem($current, $upload) !== null) {
                 return self::json(422, ['error' => 'Eine Datei ersetzt du nur durch eine Datei derselben Art.', 'code' => 'kind']);
             }
             $version = $library->add($id, $path, $upload, $name);
-            $answer = ['version' => $version] + $library->urls($id, $version);
+            $answer = (new FilesApi($this->site, self::author($account)))->useVersion($id, $version) + ['version' => $version] + $library->urls($id, $version);
+            if ($answer['result'] === 'same') {
+                return self::json(200, $answer);
+            }
 
             return self::json(201, $answer + $this->text($library, $id, $version, $answer));
         });
@@ -1319,6 +1298,7 @@ final readonly class PanelApi
     /**
      * Reads a PDF version's text, so search finds what it says. A PDF that runs PHP out of memory
      * ends the request, so its 201, which says the text was not read, goes out from the shutdown.
+     * The file is live by then and a Page may use it, so the search index is brought up to it.
      *
      * @param array{name: string, type: string, size: int, width?: int, height?: int} $version
      * @param array<string, mixed> $answer what the request answers besides
@@ -1331,7 +1311,7 @@ final readonly class PanelApi
         }
         [, $body, $headers] = self::json(201, $answer + ['text' => false]);
 
-        return ['text' => PdfText::store($library, $id, $version, static function () use ($body, $headers): void {
+        $read = PdfText::store($library, $id, $version, static function () use ($body, $headers): void {
             if (!headers_sent()) {
                 // PHP's fatal error set a 500 status line, which only another status line replaces.
                 header('HTTP/1.1 201 Created');
@@ -1340,7 +1320,12 @@ final readonly class PanelApi
                 }
             }
             echo $body;
-        })];
+        });
+        if ($read) {
+            Publish::of($this->site, $this->site->schema())->hold(static fn () => null);
+        }
+
+        return ['text' => $read];
     }
 
     /** The client's file name from X-Leporello-File-Name, or null when it is none a file can have. */
@@ -1500,13 +1485,8 @@ final readonly class PanelApi
             return self::json(200, $entry + ['known' => true]);
         }
         $entry += $answer['result'] === 'waits' ? ['waits' => true] : [];
-        $text = $this->text($library, $file->id, $file->file(), $entry);
-        if ($text['text'] ?? false) {
-            // A Page may use the file by now, and its Publish indexed it without the text.
-            Publish::of($this->site, $this->site->schema())->hold(static fn () => null);
-        }
 
-        return self::json(201, $entry + $text);
+        return self::json(201, $entry + $this->text($library, $file->id, $file->file(), $entry));
     }
 
     /**
@@ -1824,7 +1804,7 @@ final readonly class PanelApi
         return [
             'id' => $revert->id,
             'reverts' => $revert->reverts(),
-            'changes' => self::shownChanges($revert->changes, $revert->changes),
+            'changes' => self::shownChanges($revert, $revert->changes),
             'conflicts' => $sets->moved($revert),
         ];
     }
@@ -1851,9 +1831,9 @@ final readonly class PanelApi
             'baseSeq' => $set->baseSeq,
             'head' => $sets->head(),
             'days' => EditingChangeSets::days($set->updatedAt()),
-            'changes' => self::shownChanges($sets->shown($set), $set->changes),
+            'changes' => self::shownChanges($set, $sets->shown($set)),
             'moved' => $moved,
-            'movedBy' => $moved === [] ? null : (new HistoryApi($this->site))->lastOn($set->changes[0]->page ?? '', $set->baseSeq ?? 0),
+            'movedBy' => $moved === [] ? null : (new HistoryApi($this->site))->lastOn($set->record() ?? '', $set->baseSeq ?? 0),
         ];
     }
 
@@ -1862,12 +1842,11 @@ final readonly class PanelApi
      * media file the set changes besides with it.
      *
      * @param list<FieldChange> $shown
-     * @param list<FieldChange> $changes the set's changes, whose first names its record
      * @return list<array<string, mixed>>
      */
-    private static function shownChanges(array $shown, array $changes): array
+    private static function shownChanges(ChangeSet $set, array $shown): array
     {
-        $record = $changes[0]->page ?? null;
+        $record = $set->record();
 
         return array_map(static fn (FieldChange $change): array => $change->page === $record ? array_diff_key($change->toJson(), ['page' => true]) : $change->toJson(), $shown);
     }

@@ -172,7 +172,7 @@ final readonly class Scheduled
                 // The end of a file's deletion. Its draft would be one of a file that is not there, and look like an upload that waits.
                 return ['result' => 'deletedFile', 'id' => $id];
             }
-            $record = $set->changes[0]->page ?? null;
+            $record = $set->record();
             if ($record === null || !$set->edits($record)) {
                 return ['result' => 'manyRecords', 'id' => $id];
             }

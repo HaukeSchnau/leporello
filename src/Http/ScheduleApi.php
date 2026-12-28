@@ -145,7 +145,7 @@ final readonly class ScheduleApi
             'mine' => $author === PanelApi::author($account),
             'by' => str_starts_with($author, 'mcp:') ? 'assistant' : 'person',
             'name' => People::of($this->site)->who($author)['name'],
-            'record' => $set->changes[0]->page ?? null,
+            'record' => $set->record(),
             'title' => $this->sets->titleOf($set),
             'note' => $set->note(),
             ...$this->scheduled->shownTimes($set),

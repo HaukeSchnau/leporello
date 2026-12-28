@@ -86,6 +86,12 @@ final readonly class Image implements \Stringable
         return $this->picture?->height;
     }
 
+    /** The point that stays visible, as CSS says a position: `30% 20%`. For a `background-position` of the template's own; img() has it already. */
+    public function position(): string
+    {
+        return $this->picture->focus ?? '50% 50%';
+    }
+
     /**
      * The image as `<picture>`: WebP for browsers that read it, the JPEG (or PNG) for the rest, and the
      * file's alt text in the page's language. The bundle's first rule (Design::IMAGES) gives the `<picture>` no box, so CSS lays the `<img>` out as
@@ -97,8 +103,9 @@ final readonly class Image implements \Stringable
      * @param ?string $class the `<img>`'s class
      * @param 'lazy'|'eager'|null $loading lazy unless $fetchpriority is high
      * @param 'high'|'low'|'auto'|null $fetchpriority `high` for the one large image a visitor sees first
+     * @param ?\BackedEnum $crop the shape to cut it to, one of `\Site\Crop`, which the Schema declares with crops()
      */
-    public function img(string $sizes = '100vw', Text|string|null $alt = null, ?string $class = null, ?string $loading = null, ?string $fetchpriority = null): string
+    public function img(string $sizes = '100vw', Text|string|null $alt = null, ?string $class = null, ?string $loading = null, ?string $fetchpriority = null, ?\BackedEnum $crop = null): string
     {
         $picture = $this->picture;
         if ($picture === null) {
@@ -112,7 +119,7 @@ final readonly class Image implements \Stringable
             }
         }
 
-        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority];
+        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority, 'data-crop' => $crop?->value, 'style' => $picture->focus === null ? null : "object-position: $picture->focus"];
         $more = '';
         foreach (array_filter($attributes, is_string(...)) as $name => $value) {
             $more .= " $name=\"" . self::escaped($value) . '"';

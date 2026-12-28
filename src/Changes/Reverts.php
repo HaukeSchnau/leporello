@@ -138,7 +138,7 @@ final readonly class Reverts
         }
         // A set that created, moved or deleted the Page reverts like any other: its inverse puts the Page
         // back, with the files the set deleted along with it.
-        if ($live->migratesTo() !== null || ChangeSet::isAdoption($id) || !($live->edits($page) || $live->ordersPages())) {
+        if ($live->migratesTo() !== null || ChangeSet::isAdoption($id) || !($live->edits($page) || $live->ordersPages() || $live->describesFiles())) {
             return ['result' => 'cannot', 'id' => $id];
         }
         $folder = $live->ordersPages() ? $this->folderOf($live) : null;
