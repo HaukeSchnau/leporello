@@ -134,14 +134,15 @@ final readonly class PanelApi
     }
 
     /**
-     * The file that `GET media/<id>/file?name=<stored name>` asks for, which no visitor gets: a deleted one or an old
-     * version, while its bytes are kept. It is for whoever is logged in. Every other request is answer()'s.
+     * The file that `GET media/<id>/file?name=<stored name>` asks for, also one no visitor gets, such as a deleted one or
+     * an old version, while its bytes are kept. A document's address has a readable name after `file/`, which only the
+     * browser reads. It is for whoever is logged in. Every other request is answer()'s.
      *
      * @return string|array{int, string, array<string, string>}|null its path, the answer that refuses it, or null for another request
      */
     public function file(Request $request): string|array|null
     {
-        if (preg_match('~\A' . self::PREFIX . 'media/([^/]+)/file\z~', $request->path, $match) !== 1 || !in_array($request->method, ['GET', 'HEAD'], true)) {
+        if (preg_match('~\A' . self::PREFIX . 'media/([^/]+)/file(?:/[^/]+\.pdf)?\z~', $request->path, $match) !== 1 || !in_array($request->method, ['GET', 'HEAD'], true)) {
             return null;
         }
         $refused = $this->withSession($request, write: false, then: static fn (): array => [200, '', []]);

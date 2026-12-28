@@ -36,7 +36,8 @@ final class PdfSearchApacheTest extends TestCase
         self::assertSame(0, $exitCode, $stdout);
         $id = self::decode($stdout)['media'];
         self::assertIsString($id);
-        $name = substr(hash('sha256', $bytes), 0, 16) . '.pdf';
+        $stem = substr(hash('sha256', $bytes), 0, 16);
+        [$name, $url] = ["$stem.pdf", "/media/$id/$stem/Preisliste.pdf"];
         $this->publish([
             ['page' => $id, 'field' => 'title', 'lang' => 'de', 'before' => basename($this->site), 'after' => 'Preisliste'],
             ['page' => self::HOME, 'field' => 'inhalt/' . self::HERO . '/ziel', 'before' => 'pg_01MAC74CGM9KQD1MBMR9VNNMZP', 'after' => $id],
@@ -48,7 +49,7 @@ final class PdfSearchApacheTest extends TestCase
         self::assertIsArray($hits);
         self::assertCount(1, $hits);
         self::assertIsArray($hits[0]);
-        self::assertSame(["/media/$id/$name", 'Preisliste'], [$hits[0]['url'], $hits[0]['title']]);
+        self::assertSame([$url, 'Preisliste'], [$hits[0]['url'], $hits[0]['title']]);
 
         $manifest = self::decode($this->served('/search/de/manifest.json', 'application/json'));
         $version = $manifest['version'];
@@ -58,13 +59,13 @@ final class PdfSearchApacheTest extends TestCase
         $doc = null;
         for ($n = 0; $doc === null && $n * $bucket < $manifest['n']; $n++) {
             foreach (self::decode((string) gzdecode($this->served("/search/de/$version/m/$n.gz", 'application/gzip'))) as $i => $row) {
-                $doc = $row === ["/media/$id/$name", 'Preisliste'] ? $n * $bucket + $i : $doc;
+                $doc = $row === [$url, 'Preisliste'] ? $n * $bucket + $i : $doc;
             }
         }
         self::assertIsInt($doc, 'The PDF has its row in the metadata: its URL and title.');
         self::assertSame("Preisliste der Backstube Möwe\nRoggenmischbrot 4,20 €\nKürbiskernbrot 4,80 €", gzdecode($this->served("/search/de/$version/f/$doc.gz", 'application/gzip')), 'Its fragment holds the text an excerpt is cut from.');
 
-        $pdf = $this->get("/media/$id/$name");
+        $pdf = $this->get($url);
         self::assertSame(200, $pdf['status'], $this->serverLog());
         self::assertSame("media/$id/$name", $this->lastServed(), 'Apache serves the file itself, not PHP.');
         self::assertSame($bytes, $pdf['body']);
@@ -72,7 +73,7 @@ final class PdfSearchApacheTest extends TestCase
         self::assertSame('attachment', $pdf['headers']['content-disposition'] ?? null);
         self::assertSame('nosniff', $pdf['headers']['x-content-type-options'] ?? null);
 
-        $text = '/media/' . $id . '/' . substr($name, 0, 16) . '.txt';
+        $text = '/media/' . $id . '/' . $stem . '.txt';
         self::assertFileExists($this->site . $text);
         self::assertContains($this->get($text)['status'], [403, 404], 'The kept text is only for the index.');
     }

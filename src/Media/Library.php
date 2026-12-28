@@ -24,6 +24,9 @@ use Leporello\TestHooks;
  * stay where they are, so everything that finds them by name goes on, an older release after a rollback too. The
  * marks follow from the record (settle()), so whoever finds them missing or wrong writes them again.
  *
+ * What someone called a PDF on their own device lies beside its bytes too, as `<hash>.name`: it says which year's form
+ * it is. It goes with the bytes, and a version without one is called by the file's title.
+ *
  * @phpstan-import-type Version from Upload
  * @phpstan-type Problem array{file: string, page: string, field?: string, lang?: string, message: string}
  * @phpstan-type Stale array{file: string, page: string, lang: string, field: string}
@@ -111,9 +114,35 @@ final readonly class Library
         return substr(basename($name), 0, 16);
     }
 
+    /**
+     * Where the bytes are. A document's address ends in a name people can read, since a browser shows it in the tab and
+     * saves the file under it: the file's title for a visitor, and in the panel what the version itself was called.
+     */
     private function address(string $id, string $name): string
     {
-        return $this->forPanel && (!is_file($this->record($id)) || self::isOld("$this->folder/$id/$name")) ? "/panel/api/media/$id/file?name=$name" : "/media/$id/$name";
+        $isDocument = str_ends_with($name, '.pdf');
+        if ($this->forPanel && ($isDocument || !is_file($this->record($id)) || self::isOld("$this->folder/$id/$name"))) {
+            return "/panel/api/media/$id/file" . ($isDocument ? '/' . $this->readable($id, $this->nameOf($id, $name)) : '') . "?name=$name";
+        }
+
+        return $isDocument ? "/media/$id/" . self::stem($name) . '/' . $this->readable($id) : "/media/$id/$name";
+    }
+
+    /** A document's name as the end of an address: words with a hyphen between them, which no mail program breaks. */
+    private function readable(string $id, ?string $name = null): string
+    {
+        $title = $name ?? $this->get($id)?->field('title');
+        $words = trim((string) preg_replace('/[^\p{L}\p{M}\p{N}]+/u', '-', (string) preg_replace('/\.pdf\z/i', '', is_string($title) ? $title : '')), '-');
+
+        return rawurlencode($words === '' ? 'Dokument' : mb_substr($words, 0, 80)) . '.pdf';
+    }
+
+    /** What the version $version was called on the device it came from, or null when nobody knows. */
+    public function nameOf(string $id, string $version): ?string
+    {
+        $name = @file_get_contents("$this->folder/$id/" . self::stem($version) . '.name');
+
+        return $name === false ? null : $name;
     }
 
     public static function of(SiteFiles $site): self
@@ -316,7 +345,7 @@ final readonly class Library
     public function add(string $id, string $path, array $upload, string $name): array
     {
         [$version, $files] = ImagePipeline::files($path, $upload, $name);
-        $this->keep($id, $path, $version, $files);
+        $this->keep($id, $path, $version, $files, $name);
 
         return $version;
     }
@@ -326,8 +355,9 @@ final readonly class Library
      *
      * @param Version $version
      * @param array<string, string> $files the bytes by name
+     * @param string $name the client's file name
      */
-    public function keep(string $id, string $path, array $version, array $files): void
+    public function keep(string $id, string $path, array $version, array $files, string $name): void
     {
         if (is_file($this->record($id)) && $this->currentStem($id) !== self::stem($version['name'])) {
             // First: a version someone tries in a draft is public at no moment.
@@ -336,6 +366,10 @@ final readonly class Library
         $this->store($id, $files);
         if ($files === []) {
             $this->files->move($path, $this->path($id, $version));
+        }
+        if ($version['type'] === 'application/pdf') {
+            // The same bytes may come again under another name, and the last one is what the person looks for.
+            $this->files->replace("$this->folder/$id/" . self::stem($version['name']) . '.name', $name);
         }
     }
 
@@ -509,6 +543,7 @@ final readonly class Library
         $folder = "$this->folder/$id";
         foreach (array_diff(array_unique(array_map(self::stem(...), $files)), $this->bytes($id)) as $stem) {
             $this->unmark($id, $stem);
+            @unlink("$this->folder/$id/$stem.name");
         }
         if (is_dir($folder) && array_diff(scandir($folder) ?: [], ['.', '..']) === []) {
             rmdir($folder);

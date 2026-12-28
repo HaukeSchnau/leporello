@@ -99,6 +99,10 @@ final readonly class Htaccess
             RewriteCond %{ENV:REDIRECT_REDIRECT_LEP_CACHE} =1
             RewriteRule ^index\\.php$ - [E=$cacheGone:1]
 
+            # A document's address ends in a name people can read, under which the browser saves it. The
+            # second pass finds it by the name it was stored under.
+            RewriteRule ^media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16})/[^/]+\\.pdf$ media/$1/$2.pdf [L]
+
             # A media file of the library, or one of the widths written beside an image, by the name it
             # was stored under, while its record exists beside it and no mark says that the version is an old
             # one. PHP leads whoever asks for an old one to the current one.
