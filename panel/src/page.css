@@ -1,0 +1,27 @@
+/* ---------- on a phone: at the form or at the page ---------- */
+
+.bar-jump {
+  order: 6;
+  flex: 1 1 100%;
+  margin: 6px -8px -6px;
+}
+.bar-jump:empty {
+  display: none;
+}
+.jump {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--c-line);
+}
+.jump > button {
+  min-height: 44px;
+  text-align: center;
+  color: var(--c-mute);
+  font-size: 15px;
+  border-bottom: 2px solid transparent;
+}
+.jump > button[aria-pressed="true"] {
+  color: var(--c-ink);
+  font-weight: 600;
+  border-bottom-color: var(--c-ink);
+}

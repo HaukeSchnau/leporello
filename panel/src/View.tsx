@@ -1,6 +1,8 @@
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Atom from "effect/reactivity/Atom"
 import { type RefObject, useContext, useEffect, useLayoutEffect, useState } from "react"
+import { createPortal } from "react-dom"
+import { covered, jumpSlotAtom } from "./Bar.tsx"
 import { useNarrow } from "./Dock.tsx"
 import { Editor } from "./Editor.ts"
 
@@ -61,20 +63,23 @@ export const useDesk = (view: View, frame: RefObject<HTMLIFrameElement | null>, 
   }, [view, frame, document, fit])
 }
 
-/** On a phone: from the form to the page and back, in one press from wherever someone is. */
+/** On a phone the form and the page stand below each other: the bar says at which of the two someone is, and one press leads to the other. */
 export function Jump(props: { readonly frame: RefObject<HTMLIFrameElement | null> }) {
   const { frame } = props
   const narrow = useNarrow()
+  const slot = useAtomValue(jumpSlotAtom)
   const selected = useAtomValue(Editor.selectedAtom)
   const [isAtPage, setIsAtPage] = useState(false)
-  const [fits, setFits] = useState(false)
   useEffect(() => {
     if (!narrow) return
     const look = () => {
-      setFits(document.documentElement.scrollHeight <= window.innerHeight + 2)
+      // The card of a Section opens in the middle of the page.
+      const card = document.querySelector(".seite-card")?.getBoundingClientRect()
+      const middle = window.innerHeight / 2
+      const isAtCard = card !== undefined && card.top < middle && card.bottom > middle
       // A short page never comes up that far, but the screen ends with it.
       const isAtEnd = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2
-      setIsAtPage(isAtEnd || (frame.current?.getBoundingClientRect().top ?? 0) < window.innerHeight / 2)
+      setIsAtPage(!isAtCard && (isAtEnd || (frame.current?.getBoundingClientRect().top ?? 0) < middle))
     }
     look()
     window.addEventListener("scroll", look, { passive: true })
@@ -87,16 +92,23 @@ export function Jump(props: { readonly frame: RefObject<HTMLIFrameElement | null
       window.removeEventListener("resize", look)
     }
   }, [narrow, frame])
-  // What fits on the screen beside its form has nowhere to jump.
-  if (!narrow || fits) return null
-  const jump = () => {
-    const card = document.querySelector(selected === null ? ".ws-card" : ".seite-card") ?? document.querySelector(".ws-card")
-    ;(isAtPage ? card : frame.current)?.scrollIntoView({ block: "start", behavior: "instant" })
+  if (!narrow || slot === null) return null
+  const form = () => document.querySelector(selected === null ? ".ws-card" : ".seite-card") ?? document.querySelector(".ws-card")
+  const show = (element: Element | null) => {
+    if (element === null) return
+    // The bar stays over what it leads to.
+    window.scrollBy({ top: element.getBoundingClientRect().top - covered() - 8, behavior: "instant" })
   }
-  return (
-    <button className="jump" type="button" onClick={jump}>
-      {isAtPage ? "Zum Formular" : "Seite ansehen"}
-    </button>
+  return createPortal(
+    <div className="jump" role="group" aria-label="Formular oder Seite">
+      <button type="button" aria-pressed={!isAtPage} onClick={() => show(form())}>
+        Formular
+      </button>
+      <button type="button" aria-pressed={isAtPage} onClick={() => show(frame.current)}>
+        Seite ansehen
+      </button>
+    </div>,
+    slot,
   )
 }
 

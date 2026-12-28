@@ -333,16 +333,17 @@ test("one press shows the page as on a phone and one as on a computer", async ({
 test("on a phone the form and the page are one press apart", async ({ page, site }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await logIn(page, site)
-  await openPage(page, "Kontakt")
-  await expect(title(page)).toBeInViewport()
-  await expect(page.locator("iframe"), "Form and page fit on the screen together.").toBeInViewport({ ratio: 0.9 })
-  await expect(page.getByRole("button", { name: "Seite ansehen" })).toHaveCount(0)
-
   await openPage(page, "Über die Backstube")
   await expect(title(page)).toBeInViewport()
-  await page.getByRole("button", { name: "Seite ansehen" }).click()
+  const [form, look] = [page.getByRole("button", { name: "Formular" }), page.getByRole("button", { name: "Seite ansehen" })]
+  await expect(form).toHaveAttribute("aria-pressed", "true")
+  await look.click()
   await expect(page.locator("iframe")).toBeInViewport({ ratio: 0.3 })
-  await page.getByRole("button", { name: "Zum Formular" }).click()
+  await expect(look).toHaveAttribute("aria-pressed", "true")
+  // They are part of the bar, so they never lie on the form or the page.
+  const [bar, button] = [await page.getByRole("banner").boundingBox(), await look.boundingBox()]
+  expect((button?.y ?? 0) + (button?.height ?? 0)).toBeLessThanOrEqual((bar?.y ?? 0) + (bar?.height ?? 0))
+  await form.click()
   await expect(title(page)).toBeInViewport()
 })
 
