@@ -10,6 +10,7 @@ import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
 import { useNarrow } from "./Dock.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
+import { Shown } from "./Shown.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { useAboveKeyboard } from "./Keyboard.ts"
 import { ListAdd } from "./ListAdd.tsx"
@@ -80,12 +81,13 @@ export function Seite(props: {
       const parsed = frame.current?.contentDocument
       if (parsed !== null && parsed !== undefined && parsed.readyState !== "loading" && parsed.URL.endsWith(src) && parsed.head !== null) {
         Canvas.dress(parsed)
+        Shown.note(registry, page, parsed, registry.get(Editor.savesAtom))
         setDocument(parsed)
       } else next = requestAnimationFrame(look)
     }
     look()
     return () => cancelAnimationFrame(next)
-  }, [src])
+  }, [src, page, registry])
 
   useEffect(() => {
     onShown(document)
@@ -99,6 +101,7 @@ export function Seite(props: {
   const refresh = useCallback(async () => {
     if (document === null) return
     const ask = ++asked.current
+    const at = registry.get(Editor.savesAtom)
     stale.current = false
     const result = await Effect.runPromise(Effect.result(Api.preview(page, lang)))
     if (ask !== asked.current || Result.isFailure(result) || result.success === null) return
@@ -109,6 +112,7 @@ export function Seite(props: {
     const active = host.current
     const rendered = Canvas.patch(document, result.success, active)
     if (rendered === null) return
+    Shown.note(registry, page, document, at)
     const path = active?.getAttribute(Canvas.FIELD)
     const now = path === null || path === undefined ? undefined : Canvas.fieldElements(rendered, path)[0]
     setRender({ embeds: now === undefined ? NO_EMBEDS : Canvas.embedsIn(now) })

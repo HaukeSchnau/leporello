@@ -87,7 +87,7 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
         <>
           <div className="media-view">
             {kind === "image" ? (
-              <Point file={media.media} controller={controller} />
+              <Point file={media.media} shapes={media.shapes} controller={controller} />
             ) : kind === "pdf" || shown === undefined ? null : (
               <Player type={shown.version.type} url={shown.url} name={name} />
             )}
@@ -163,11 +163,12 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
 
 const since = ({ at, who }: Api.MediaDetail["versions"][number]) => `${at === null ? "" : When.said(at)}${who === null || who.id === null ? "" : `, ${who.name}`}`
 
-function Point({ file, controller }: { readonly file: Api.MediaFile; readonly controller: Editor.Controller }) {
+function Point({ file, shapes, controller }: { readonly file: Api.MediaFile; readonly shapes: ReadonlyArray<string>; readonly controller: Editor.Controller }) {
   const [point, setPoint] = useAtom(Editor.valueAtom("focus"))
   return (
     <PhotoPoint
       file={file}
+      shapes={shapes}
       value={point}
       onChange={(next) => {
         setPoint(next)

@@ -33,7 +33,7 @@ const withDownloads = async (site: Site) => {
     ->templates(
         Template::make('downloads', 'Downloads')->fields($titel(), Items::make('eintraege', 'Einträge')->fields(Link::make('datei', 'Dokument')->required(), Text::make('name', 'Name'))),
         Template::make('bericht', 'Bericht')->newestFirst('datum')->fields($titel(), Date::make('datum', 'Datum')->required()),
-        Template::make('fotos', 'Fotoseite')->fields($titel(), Items::make('bilder', 'Bilder')->fields(Image::make('bild', 'Bild')->required())),
+        Template::make('fotos', 'Fotoseite')->fields($titel(), Items::make('bilder', 'Bilder')->fields(Image::make('bild', 'Bild')->required()->crops('karte'))),
 `),
   )
   const template = await site.read("releases/test/site/templates/seite.php")
@@ -176,7 +176,7 @@ for (const width of [1440, 390]) {
       await library(page, "Fotos").getByRole("link", { name: /^Ein Laib Brot/ }).click()
       const file = page.getByRole("region", { name: "Datei" })
       const cuts = file.getByRole("list", { name: "So schneidet die Website zu" })
-      await expect(cuts.getByRole("listitem")).toHaveText(["Karte", "Karte am Handy", "Titelbild"])
+      await expect(cuts.getByRole("listitem")).toHaveText(["Karte", "Karte am Handy"])
 
       const photo = file.getByRole("button", { name: /^Was immer zu sehen sein soll/ })
       const box = await photo.boundingBox()

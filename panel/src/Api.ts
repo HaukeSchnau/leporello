@@ -632,6 +632,8 @@ const MediaDetail = Schema.Struct({
   uses: Schema.Array(UsedOn),
   /** Every version whose bytes are kept, newest first. */
   versions: Schema.Array(StoredVersionOf),
+  /** The shapes the Site cuts the photo to on the Pages that use it. */
+  shapes: Schema.Array(Schema.String),
   changeSet: Schema.NullOr(ChangeSet),
   revert: Schema.NullOr(Revert),
 })

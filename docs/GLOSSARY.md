@@ -85,7 +85,7 @@ A function that several templates of a **Site** share, with the styles of what i
 _Avoid_: component, partial, snippet, block
 
 **Crop**:
-A shape the **Site**'s design cuts photos to, such as 3:2 on its cards. The **Schema** declares it once, with another shape for phones if need be; templates name it, and the panel shows it beside each photo.
+A shape the **Site**'s design cuts photos to, such as 3:2 on its cards. The **Schema** declares it once, with another shape for phones if need be; an image Field says which ones its photo is cut to, templates name it, and the panel shows those beside the photo.
 _Avoid_: thumbnail, format, aspect ratio (as a noun for it)
 
 **Focus**:

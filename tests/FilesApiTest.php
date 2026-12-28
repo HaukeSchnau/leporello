@@ -59,6 +59,7 @@ final class FilesApiTest extends TestCase
         $schema = $this->release() . '/site/schema.php';
         self::replaceIn($schema, "        Template::make('seite', 'Seite')->fields(", self::SCHEMA);
         self::replaceIn($schema, '    ->kit(', "    ->crops(\\Leporello\\Schema\\Crop::make('karte', 'Karte', 3, 2)->onPhones('Karte am Handy', 1, 1))\n    ->kit(");
+        self::replaceIn($schema, "Image::make('bild', 'Bild'),", "Image::make('bild', 'Bild')->crops('karte'),");
         self::replaceIn($this->release() . '/site/sections/hero.php', "->img('(min-width: 60rem) 50vw, 100vw')", "->img('(min-width: 60rem) 50vw, 100vw', crop: \\Site\\Crop::Karte)");
         copy($this->release() . '/site/templates/seite.php', $this->release() . '/site/templates/downloads.php');
         [$exit, $out, $error] = $this->leporello(['build']);
@@ -93,6 +94,26 @@ final class FilesApiTest extends TestCase
         self::assertSame([200, 'live'], [$again['status'], self::body($again)['result']], $again['body']);
         self::assertSame($answer['version'], $this->record(self::BROT)['file']);
         self::assertSame(404, $this->api('POST', 'media/' . self::BROT . '/version', ['name' => '0123456789abcdef.jpg'])['status']);
+    }
+
+    public function testAPhotoShowsTheShapesOfTheFieldsThatHoldIt(): void
+    {
+        self::assertSame(['karte'], self::body($this->api('GET', 'media/' . self::BROT))['shapes']);
+        self::assertSame([], self::body($this->api('GET', 'media/' . self::PREISLISTE))['shapes']);
+    }
+
+    public function testCheckNamesAFieldThatDoesNotSayHowItsPhotoIsCut(): void
+    {
+        $cut = fn (): array => array_values(array_filter(self::list(self::decode($this->leporello(['check'])[1])['render']), static fn (array $problem): bool => str_contains(self::string($problem['message']), 'cuts the photo')));
+        self::assertSame([], $cut());
+        self::replaceIn($this->release() . '/site/schema.php', "->crops('karte')", '');
+
+        $problems = $cut();
+
+        self::assertCount(1, $problems);
+        self::assertStringContainsString("add ->crops('karte')", self::string(self::at($problems, 0, 'message')));
+        self::replaceIn($this->release() . '/site/schema.php', "Image::make('bild', 'Bild'),", "Image::make('bild', 'Bild')->crops('kreis'),");
+        self::assertStringContainsString('is cut to kreis, which is no shape of the Site', $this->leporello(['check'])[1]);
     }
 
     public function testTheSameBytesAgainAreSaidToBeTheSameAndChangeNothing(): void
@@ -378,6 +399,13 @@ final class FilesApiTest extends TestCase
     private function entries(): int
     {
         return count(glob("$this->site/content/.changes/log/*/*.json") ?: []);
+    }
+
+    private static function string(mixed $value): string
+    {
+        self::assertIsString($value);
+
+        return $value;
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */

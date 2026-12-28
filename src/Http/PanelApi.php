@@ -34,6 +34,7 @@ use Leporello\Media\MediaFile;
 use Leporello\Media\PdfText;
 use Leporello\Media\Receipts;
 use Leporello\Media\Refused;
+use Leporello\Media\Shapes;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
 use Leporello\OAuth\Grants;
@@ -1289,10 +1290,20 @@ final readonly class PanelApi
             'record' => $file->decoded(),
             'fields' => $fields,
             'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
+            'shapes' => $this->shapes($id),
             'versions' => array_map(static fn (array $entry): array => $entry + $library->forPanel()->urls($id, $entry['version']), (new FilesApi($this->site, self::author($account)))->versions($id)),
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
         ]);
+    }
+
+    /** @return list<string> the shapes the Site cuts the photo to on the Pages that use it, by name */
+    private function shapes(string $id): array
+    {
+        $pages = $this->livePages();
+        $on = array_unique(array_column($this->uses()[$id] ?? [], 'page'));
+
+        return (new Shapes(Renderer::dump($this->site->schema())))->of($id, array_map($pages->get(...), array_values(array_filter($on, static fn (string $page): bool => $pages->pathOf($page) !== null))));
     }
 
     /**

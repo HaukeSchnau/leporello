@@ -5,8 +5,8 @@ import type { Api } from "./Api.ts"
 import { Dump } from "./Dump.ts"
 import { Panel } from "./Panel.ts"
 
-// What of a photo must stay visible: one press on it, and beside it every shape the Site cuts photos to, as they
-// come out with that point. The website's CSS cuts by the same object-position (src/Media/Focus.php).
+// What of a photo must stay visible: one press on it, and beside it the shapes the Site cuts it to, as they come
+// out with that point. A photo that is cut nowhere has nothing to choose. The website's CSS cuts by the same object-position (src/Media/Focus.php).
 
 interface Point {
   readonly x: number
@@ -26,9 +26,9 @@ const within = (value: number) => Math.min(100, Math.max(0, Math.round(value)))
 
 const ARROWS: Readonly<Record<string, readonly [number, number]>> = { ArrowLeft: [-STEP, 0], ArrowRight: [STEP, 0], ArrowUp: [0, -STEP], ArrowDown: [0, STEP] }
 
-export function PhotoPoint(props: { readonly file: Api.MediaFile; readonly value: unknown; readonly onChange: (point: Point | null) => void }) {
+export function PhotoPoint(props: { readonly file: Api.MediaFile; readonly shapes: ReadonlyArray<string>; readonly value: unknown; readonly onChange: (point: Point | null) => void }) {
   const auth = useAtomValue(Panel.authAtom)
-  const cuts = auth.kind === "in" ? Dump.cuts(auth.dump) : []
+  const cuts = auth.kind === "in" ? Dump.cuts(auth.dump, props.shapes) : []
   const { file } = props
   const set = pointOf(props.value)
   const point = set ?? MIDDLE
@@ -40,6 +40,12 @@ export function PhotoPoint(props: { readonly file: Api.MediaFile; readonly value
     event.preventDefault()
     change(point.x + by[0], point.y + by[1])
   }
+  if (cuts.length === 0 && set === null)
+    return (
+      <div className="pt">
+        <img className="nv-photo" src={src} alt="" />
+      </div>
+    )
   return (
     <div className="pt">
       <button

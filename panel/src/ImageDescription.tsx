@@ -13,13 +13,14 @@ export const WHY = "Für alle, die das Foto nicht sehen können."
  * What belongs to a photo wherever it stands, right where the person meets it on a Page: what of it stays visible,
  * and what it shows, in words. Both are part of the Page's draft and go online with it.
  */
-export function PhotoDetails(props: { readonly file: Api.MediaFile; readonly required: boolean; readonly controller: Editor.Controller }) {
+export function PhotoDetails(props: { readonly file: Api.MediaFile; readonly shapes: ReadonlyArray<string>; readonly required: boolean; readonly controller: Editor.Controller }) {
   const { file, controller } = props
   const [point, setPoint] = useAtom(Editor.pointAtom(file.id))
   return (
     <>
       <PhotoPoint
         file={file}
+        shapes={props.shapes}
         value={point}
         onChange={(next) => {
           setPoint(next)
@@ -45,22 +46,24 @@ function Description(props: { readonly file: Api.MediaFile; readonly required: b
       <label className="fld-l" htmlFor={id}>
         Beschreibung{props.required && <span className="req"> (Pflichtfeld)</span>}
       </label>
-      <textarea
-        id={id}
-        className={problem === undefined ? "in" : "in bad"}
-        rows={2}
-        placeholder="Zum Beispiel: Drei runde Brote auf einem Holzbrett"
-        aria-invalid={problem !== undefined}
-        aria-describedby={`${id}-about`}
-        value={text}
-        onChange={(event) => {
-          // A description is one line; the box only wraps it.
-          const next = event.currentTarget.value.replace(/[\r\n]+/g, " ")
-          setValue(next === "" ? null : next)
-          controller.schedule()
-        }}
-        onBlur={controller.settle}
-      />
+      <span className="grow" data-text={text} data-lines="">
+        <textarea
+          id={id}
+          className={problem === undefined ? "in" : "in bad"}
+          rows={1}
+          placeholder="Zum Beispiel: Drei runde Brote auf einem Holzbrett"
+          aria-invalid={problem !== undefined}
+          aria-describedby={`${id}-about`}
+          value={text}
+          onChange={(event) => {
+            // A description is one line; the box only wraps it.
+            const next = event.currentTarget.value.replace(/[\r\n]+/g, " ")
+            setValue(next === "" ? null : next)
+            controller.schedule()
+          }}
+          onBlur={controller.settle}
+        />
+      </span>
       <div className="fld-about alt-about" id={`${id}-about`}>
         {problem !== undefined && (
           <span className="problem" role="alert">
