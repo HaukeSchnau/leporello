@@ -1085,6 +1085,9 @@ const Cannot = Schema.Struct({ error: Schema.String, code: Schema.String, offers
 /** What became of bringing something back: it is there, or why not and what works instead. */
 export type BroughtBack = typeof Back.Type | ({ readonly result: "cannot" } & typeof Cannot.Type)
 
+/** Erases a deleted Page or file for good, which only an admin may. */
+export const erase = (options: { readonly csrf: string; readonly record: string }) => send("DELETE", `trash/${options.record}`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("erased") }))), Effect.asVoid)
+
 /** Brings a deleted Page or file back: as it was, or in a way the server offered. `below` brings those below a Page too, or the files deleted together with one. */
 export const bringBack = (options: { readonly csrf: string; readonly record: string; readonly way?: Offer["way"]; readonly below?: boolean }) =>
   send("POST", `trash/${options.record}`, { csrf: options.csrf, body: { ...(options.way === undefined ? {} : { way: options.way }), below: options.below ?? false } }).pipe(

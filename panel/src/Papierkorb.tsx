@@ -38,7 +38,8 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
   const registry = useContext(RegistryContext)
   const [items, setItems] = useState<ReadonlyArray<Api.Deleted> | null>(null)
   const [asked, setAsked] = useState<Asked | null>(null)
-  const [done, setDone] = useState<{ readonly text: string; readonly record: string } | null>(null)
+  const [erasing, setErasing] = useState<Api.Deleted | null>(null)
+  const [done, setDone] = useState<{ readonly text: string; readonly record: string | null } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const failed = useCallback((shown: string | Api.Unauthorized) => (typeof shown === "string" ? setProblem(shown) : Panel.signedOut(registry, shown)), [registry])
@@ -75,6 +76,16 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
     setBusy(false)
   }
 
+  const erase = async (item: Api.Deleted) => {
+    setBusy(true)
+    setProblem(null)
+    setDone(null)
+    await Attempt.run(Api.erase({ csrf: session.csrf, record: item.record }), () => setDone({ record: null, text: `„${item.title}“ ist endgültig gelöscht.` }), failed)
+    setErasing(null)
+    await load()
+    setBusy(false)
+  }
+
   return (
     <section className="card pk" aria-labelledby="papierkorb-h">
       <header className="card-h">
@@ -84,7 +95,7 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
       </header>
       {done !== null && (
         <p className="notice notice-now" role="status">
-          {done.text} <a href={done.record.startsWith("md_") ? `#/medien/${done.record}` : `#/seiten/${done.record}`}>{done.record.startsWith("md_") ? "Datei öffnen" : "Seite öffnen"}</a>
+          {done.text} {done.record !== null && <a href={done.record.startsWith("md_") ? `#/medien/${done.record}` : `#/seiten/${done.record}`}>{done.record.startsWith("md_") ? "Datei öffnen" : "Seite öffnen"}</a>}
         </p>
       )}
       {problem !== null && (
@@ -108,9 +119,27 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
             <button className="btn-sec" type="button" disabled={busy} aria-label={`„${item.title}“ zurückholen`} onClick={() => ((item.below ?? 0) > 0 ? setAsked({ item, why: null, offers: [] }) : void bringBack(item))}>
               Zurückholen
             </button>
+            {session.account.role === "admin" && (
+              <button className="chipbtn" type="button" disabled={busy} aria-label={`„${item.title}“ endgültig löschen`} onClick={() => setErasing(item)}>
+                Endgültig löschen
+              </button>
+            )}
           </li>
         ))}
       </ul>
+      {erasing !== null && (
+        <Modal title={`„${erasing.title}“ endgültig löschen?`} onClose={() => setErasing(null)}>
+          <p className="rg-p">Das kann niemand zurücknehmen. In Sicherungskopien, bei Suchmaschinen und in Browsern kann noch eine Weile etwas davon liegen{erasing.kind === "page" ? "" : ", und was auf Seiten über die Datei stand, bleibt in deren Verlauf"}.</p>
+          <div className="dlg-b">
+            <button className="btn-pri" type="button" disabled={busy} onClick={() => void erase(erasing)}>
+              Endgültig löschen
+            </button>
+            <button className="btn-sm" type="button" onClick={() => setErasing(null)}>
+              Abbrechen
+            </button>
+          </div>
+        </Modal>
+      )}
       {asked !== null && (
         <Modal title={`„${asked.item.title}“ zurückholen`} onClose={() => setAsked(null)}>
           {asked.why === null ? (

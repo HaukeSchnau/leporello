@@ -57,8 +57,8 @@ trait PastPictures
             self::assertSame(302, $visitor['status'], $name);
             $to = self::string($visitor['headers']['location'] ?? null);
             self::assertContains(basename($to), $new);
-            if (preg_match('/-(\d+)\.(\w+)\z/', $name, $width) === 1) {
-                self::assertMatchesRegularExpression('/-\d+\.' . $width[2] . '\z/', $to, "$name has a width, and so has what stands for it.");
+            if (str_contains($name, '-')) {
+                self::assertMatchesRegularExpression('/-\d+\.' . pathinfo($name, PATHINFO_EXTENSION) . '\z/', $to, "$name has a width, and so has what stands for it.");
             }
             $this->assertOnlyForThePanel("/panel/api/media/$photo/file?name=$name");
         }
@@ -132,7 +132,9 @@ trait PastPictures
         $old = $this->publicFiles($photo);
         file_put_contents("$this->site/neu.jpg", self::photo(1600, 900));
         [, , $trace] = $this->leporello(['media:replace', $photo, 'neu.jpg'], ['LEPORELLO_TEST_TRACE' => '1']);
-        self::assertSame(1, preg_match('/crash point (\d+) mediaWritten /', $trace, $point), $trace);
+        if (preg_match('/crash point (\d+) mediaWritten /', $trace, $point) !== 1) {
+            self::fail($trace);
+        }
         $other = $this->importPhoto('andere', 1100);
         $before = $this->publicFiles($other);
 

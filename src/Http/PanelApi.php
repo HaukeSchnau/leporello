@@ -292,6 +292,7 @@ final readonly class PanelApi
             ['GET', 'pages/{page}/history/{seq}'] => $read(fn (): array => (new HistoryApi($this->site))->version((string) $page, (int) $version)),
             ['GET', 'pages/{page}/history/{seq}/preview'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->preview($request, $account, (string) $page, (int) $version)),
             ['GET', 'trash'] => $read(fn (): array => (new HistoryApi($this->site))->trash()),
+            ['DELETE', 'trash/{record}'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => (new HistoryApi($this->site))->erase((string) $deleted, self::author($account)))),
             ['POST', 'trash/{record}'] => $write(fn (Account $account): array => (new HistoryApi($this->site))->bringBack($request, (string) $deleted, self::author($account))),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),

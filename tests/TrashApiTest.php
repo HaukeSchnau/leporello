@@ -9,6 +9,7 @@ use PHPUnit\Framework\TestCase;
 /** Seam 2: what is deleted lies in the trash, and comes back where it was, or says why not and what works. */
 final class TrashApiTest extends TestCase
 {
+    use Editors;
     use FirstAdmin;
     use PanelClient;
     use PublishedSets;
@@ -158,6 +159,109 @@ final class TrashApiTest extends TestCase
         self::assertIsArray($page);
         self::assertIsArray($page['fields']);
         self::assertSame([null, $plan], [$page['fields']['bild'], $page['fields']['anmeldung']]);
+    }
+
+    public function testAnAdminErasesADeletedPhotoForGood(): void
+    {
+        $photo = $this->import('klassenfoto', 60);
+        $this->publishSet('user:x', [[$photo, 'alt', null, 'Mia und Jonas am Ofen']]);
+        $this->publishSet('user:x', [[$photo, 'credit', null, 'Familie Otto']]);
+        self::assertSame(0, $this->leporello(['media:delete', $photo])[0]);
+        $deletion = self::string($this->logEntry(count(glob("$this->site/content/.changes/log/*/*.json") ?: []))['id'] ?? null);
+
+        $erased = $this->api('DELETE', "trash/$photo");
+
+        self::assertSame([200, 'erased'], [$erased['status'], self::body($erased)['result'] ?? null], $erased['body']);
+        self::assertSame([], $this->trash());
+        self::assertDirectoryDoesNotExist("$this->site/media/$photo");
+        $this->assertNowhere(['klassenfoto', 'Mia und Jonas', 'Familie Otto']);
+        self::assertSame(422, $this->api('POST', "media/$photo/revert", ['id' => $deletion])['status'], '"Rückgängig" brings nothing back either.');
+        self::assertSame(404, $this->bringBack($photo)['status']);
+        self::assertSame(404, $this->api('DELETE', "trash/$photo")['status'], 'Once is enough.');
+        self::assertStringNotContainsString('drift": [{', (string) preg_replace('/\[\s+\{/', '[{', $this->leporello(['check'])[1]), 'The log still says what is there.');
+    }
+
+    public function testOneOfSeveralFilesDeletedTogetherCanBeErasedAndTheOthersStillComeBack(): void
+    {
+        [$one, $two] = [$this->import('klassenfoto', 60), $this->import('hafen', 50)];
+        $id = $this->publishSet('user:x', array_map(fn (string $file): array => [$file, '$media', $this->pageAsJson("media/$file/media.json"), null], [$one, $two]));
+
+        self::assertSame(200, $this->api('DELETE', "trash/$one")['status']);
+
+        self::assertSame(422, $this->api('POST', "media/$two/revert", ['id' => $id])['status'], 'All of it can\'t come back any more.');
+        self::assertSame([$two], array_column($this->trash(), 'record'));
+        self::assertSame('live', $this->bringBack($two, ['below' => true])['body']['result']);
+        self::assertFileExists("$this->site/media/$two/media.json");
+        self::assertFileDoesNotExist("$this->site/media/$one/media.json");
+        $this->assertNowhere(['klassenfoto']);
+    }
+
+    public function testAnErasureCutShortStaysInTheTrashUntilItIsDone(): void
+    {
+        $photo = $this->import('klassenfoto', 60);
+        self::assertSame(0, $this->leporello(['media:delete', $photo])[0]);
+        $seq = count(glob("$this->site/content/.changes/log/*/*.json") ?: []);
+        $entries = fn (): array => array_map(file_get_contents(...), array_slice(glob("$this->site/content/.changes/log/*/*.json") ?: [], 0, $seq));
+        $whole = $entries();
+        $points = $this->leporello(['redact', $photo, '$media', 'Test'], ['LEPORELLO_TEST_TRACE' => '1', 'LEPORELLO_TEST_CRASH_AT' => '4'])[2];
+        self::assertStringContainsString('crash point 4 redactionRecorded', $points);
+        self::assertSame($whole, $entries(), 'It stopped before it erased anything.');
+        self::assertSame([$photo], array_column($this->trash(), 'record'));
+
+        self::assertSame(200, $this->api('DELETE', "trash/$photo")['status']);
+
+        self::assertSame([], $this->trash());
+        $this->assertNowhere(['klassenfoto']);
+    }
+
+    public function testAnErasedPageLeavesOnlyItsAddress(): void
+    {
+        $this->publishSet('user:x', [[self::KURS, 'untertitel', $this->live('untertitel'), 'Mit Frau Geheimnis'], [self::KURS, 'title', 'Brotbackkurs', 'Kurs Geheimtitel'], [self::KURS, 'title', null, (object) ['value' => 'Secret class', 'source' => 'x'], 'en']]);
+        $this->delete(self::KURS, 'termine/brotbackkurs');
+
+        self::assertSame(200, $this->api('DELETE', 'trash/' . self::KURS)['status']);
+
+        $this->assertNowhere(['Geheim', 'Secret class', 'Sauerteig von Grund auf']);
+        self::assertSame([], $this->trash());
+        self::assertSame(410, $this->get('/termine/brotbackkurs/')['status'], 'Its address still says that it is gone.');
+        self::assertStringNotContainsString('Geheim', $this->api('GET', 'history')['body']);
+    }
+
+    public function testOnlyAnAdminErasesAndNothingThatIsOnTheSiteOrInADraft(): void
+    {
+        self::assertSame(404, $this->api('DELETE', 'trash/' . self::KURS)['status'], 'It is not deleted.');
+        $photo = $this->photoOnKurs();
+        $this->publishSet('user:x', [...$this->deletion(self::KURS, 'termine/brotbackkurs'), [$photo, '$media', $this->pageAsJson("media/$photo/media.json"), null]]);
+        self::assertSame(0, $this->leporello(['redact', $photo, '$file', 'Anfrage'])[0]);
+        self::assertSame('draft', $this->bringBack(self::KURS, ['way' => 'draft'])['body']['result']);
+        self::assertSame([409, 'inDraft'], [$this->api('DELETE', 'trash/' . self::KURS)['status'], self::body($this->api('DELETE', 'trash/' . self::KURS))['code'] ?? null]);
+
+        $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => 'ben@backstube-moewe.test', 'password' => 'Roggen und Dinkel 42']));
+        $this->anna = ['cookie' => explode(';', $login['headers']['set-cookie'])[0], 'csrf' => self::string(self::body($login)['csrf'] ?? null)];
+        self::assertSame(403, $this->api('DELETE', 'trash/' . self::KURS)['status']);
+    }
+
+    /** @param list<string> $texts that no file of the Site holds any more */
+    private function assertNowhere(array $texts): void
+    {
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($this->site, \FilesystemIterator::SKIP_DOTS)) as $file) {
+            self::assertInstanceOf(\SplFileInfo::class, $file);
+            if (str_contains($file->getPathname(), '/releases/') || str_ends_with($file->getFilename(), '.jpg')) {
+                continue;
+            }
+            $bytes = (string) file_get_contents($file->getPathname());
+            foreach ($texts as $text) {
+                self::assertStringNotContainsString($text, str_ends_with($file->getFilename(), '.gz') ? (string) gzdecode($bytes) : $bytes, $file->getPathname());
+            }
+        }
+    }
+
+    private static function string(mixed $value): string
+    {
+        self::assertIsString($value);
+
+        return $value;
     }
 
     private function delete(string $page, string $path): void

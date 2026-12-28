@@ -14,6 +14,7 @@ use Leporello\Changes\History;
 use Leporello\Changes\MediaChanges;
 use Leporello\Changes\Mentions;
 use Leporello\Changes\Publish;
+use Leporello\Changes\Redact;
 use Leporello\Changes\Trash;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
@@ -36,6 +37,7 @@ use Leporello\Users\People;
  *     GET  pages/<id>/history/<seq>/preview     the Page as it was then
  *     GET  trash                                the deleted Pages and files
  *     POST trash/<id> {way?, below?}            brings one back
+ *     DELETE trash/<id>                         erases one for good, for admins
  *
  * An entry is `{record, kind, title, who: {id, name}, at, what}`, with `deleted` when the record is not on the
  * Site any more. `record` is the Page or media file, and null for an entry about several (`kind` `several`).
@@ -67,6 +69,7 @@ final readonly class HistoryApi
     private History $history;
     private Publish $publish;
     private Trash $trash;
+    private EditingChangeSets $sets;
     private ChangeLog $log;
     private Pages $pages;
     private Library $library;
@@ -84,7 +87,8 @@ final readonly class HistoryApi
         $this->people = People::of($site);
         $this->publish = Publish::of($site, $this->schema);
         $this->history = new History($site, $this->publish);
-        $this->trash = new Trash($site, $this->publish, $this->history, new EditingChangeSets($site->content, $this->schema, $this->publish));
+        $this->sets = new EditingChangeSets($site->content, $this->schema, $this->publish);
+        $this->trash = new Trash($site, $this->publish, $this->history, $this->sets);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -272,6 +276,29 @@ final readonly class HistoryApi
             'cannot' => PanelApi::json(409, ['error' => self::CANNOT[$answer['code']] ?? self::CANNOT['invalid'], 'code' => $answer['code'], 'offers' => $answer['offers']]),
             default => PanelApi::json(200, ['gone' => count($answer['gone'])] + $answer),
         };
+    }
+
+    /**
+     * Erases a deleted Page or file as `redact` does: its values in the whole log, a file's bytes, and every copy
+     * on the webspace. What it can't reach, the panel says where it asks.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function erase(string $record, string $author): array
+    {
+        if (!isset($this->history->deleted()[$record])) {
+            return PanelApi::json(404, ['error' => 'Das liegt nicht mehr im Papierkorb.', 'code' => 'gone']);
+        }
+        foreach ($this->sets->pending() as $set) {
+            if ($set->status !== 'rejected' && in_array($record, array_column($set->changes, 'page'), true)) {
+                return PanelApi::json(409, ['error' => 'Das liegt gerade in einem Entwurf. Verwerft ihn oder veröffentlicht ihn, dann geht es.', 'code' => 'inDraft']);
+            }
+        }
+        // It reads and may rewrite the whole log, which takes a while on a Site with a long one.
+        set_time_limit(300);
+        (new Redact($this->site, $this->schema->sourceLanguage(), $this->publish, $record, Ids::isMedia($record) ? '$media' : '$page', $author))('Im Papierkorb endgültig gelöscht');
+
+        return PanelApi::json(200, ['result' => 'erased']);
     }
 
     private function live(string $record): Page|MediaFile|null

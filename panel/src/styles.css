@@ -658,6 +658,7 @@ a {
 
 .pk-e {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   padding: 10px 0;
@@ -673,7 +674,7 @@ a {
 }
 
 .pk-text {
-  flex: 1 1 0;
+  flex: 1 1 180px;
   min-width: 0;
   display: grid;
   gap: 2px;

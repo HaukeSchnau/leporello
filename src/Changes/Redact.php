@@ -48,6 +48,10 @@ use Leporello\TestHooks;
  * an older one, which it would take instead, is gone too. A rejected Change set that holds an old
  * value goes, and so does the note on an entry that did. `left` names what is out of reach.
  *
+ * With `$page` or `$media` for a Field, it erases a deleted Page or file whole: every value in every entry,
+ * and all bytes of a file. The entries stay, with the Page's addresses, which its redirects need, and the trash
+ * no longer has it.
+ *
  * Its record goes to the log first, as an entry with no changes and a `redaction` that names the
  * Field, the reason, the entries it rewrites and the files it deletes, never a value. The log's
  * old entries are rewritten last, after every copy is gone. So a run cut short finds old values
@@ -60,13 +64,15 @@ final readonly class Redact
     /** How long another process may take to use a temp file it wrote, in seconds. */
     private const int TEMP_LIFETIME = 600;
 
+    private bool $isWhole;
     private ChangeLog $log;
     private Pages $pages;
     private Library $library;
 
     /**
      * @param string $record a Page's or a media file's ID
-     * @param string $field a Field path, a media file's Field, or `$file` for its bytes
+     * @param string $field a Field path, a media file's Field, `$file` for its bytes, or `$page` or `$media` for all of a deleted record
+     * @param string $by who the log names
      */
     public function __construct(
         private SiteFiles $site,
@@ -74,8 +80,12 @@ final readonly class Redact
         private Publish $publish,
         private string $record,
         private string $field,
+        private string $by = 'system:cli',
     ) {
-        self::checkAddress($record, $field);
+        $this->isWhole = $field === (Ids::isMedia($record) ? '$media' : '$page');
+        if (!$this->isWhole) {
+            self::checkAddress($record, $field);
+        }
         $files = new AtomicFiles("$site->content/.changes/tmp");
         $this->log = new ChangeLog("$site->content/.changes/log", $files);
         $this->pages = new Pages($site->content, $files);
@@ -92,10 +102,16 @@ final readonly class Redact
         $warnings = [];
         $answer = $this->publish->hold(function () use ($reason, &$warnings): ?array {
             [$record, $field] = [$this->record, $this->field];
+            if ($this->isWhole && ($this->library->holds($record) || (Ids::isPage($record) && $this->pages->pathOf($record) !== null))) {
+                throw new ContentError("$record is on the Site, so redact takes one Field of it. Only what is deleted can be erased whole.");
+            }
             $rejected = $this->rejectedOrRefuse();
-            [$names, $warnings] = $this->olderNames();
+            [$names, $warnings] = $this->isWhole ? [[], []] : $this->olderNames();
             $rewritten = [];
             foreach ($this->log->stored() as $seq => $entry) {
+                if ($this->isWhole && !$this->isAbout($entry)) {
+                    continue;
+                }
                 $redacted = $this->redactedEntry($seq, $entry, $names);
                 if (Json::encode($redacted) !== Json::encode($entry)) {
                     // What the author wrote about these changes may quote the value.
@@ -103,8 +119,8 @@ final readonly class Redact
                     $rewritten[$seq] = $redacted;
                 }
             }
-            $purge = $field === '$file' ? $this->library->oldBytes($record) : [];
-            if ($rewritten === [] && $purge === [] && $rejected === []) {
+            $purge = $field === '$file' || $field === '$media' ? $this->library->oldBytes($record) : [];
+            if ($rewritten === [] && $purge === [] && $rejected === [] && (!$this->isWhole || $this->isErased())) {
                 return null;
             }
 
@@ -112,7 +128,7 @@ final readonly class Redact
             $purged = array_map(static fn (string $file) => "media/$record/$file", $purge);
             $changeSet = ChangeSet::redaction(Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), [
                 'page' => $record, 'field' => $field, 'reason' => $reason, 'seqs' => $seqs, 'purged' => $purged,
-            ]);
+            ], $this->by);
             $seq = $this->log->head() + 1;
             if (!$this->log->commit($seq, $changeSet->toLogEntry($seq, TestHooks::now()))) {
                 throw new \RuntimeException("The log already has seq $seq, though the Site lock is held.");
@@ -376,6 +392,9 @@ final readonly class Redact
 
     private function holdsOldValue(\stdClass $change): bool
     {
+        if ($this->isWhole) {
+            return ($change->page ?? null) === $this->record;
+        }
         if ($this->field === '$file') {
             return ($change->page ?? null) === $this->record && in_array($change->field ?? null, ['$file', '$media'], true);
         }
@@ -445,12 +464,51 @@ final readonly class Redact
      */
     private function redactedChange(\stdClass $change, array $before, array $after): \stdClass
     {
+        if ($this->isWhole && ($change->page ?? null) === $this->record) {
+            return self::blank($change);
+        }
         if (($change->page ?? null) === $this->record && is_string($change->field ?? null) && $this->field !== '$file') {
             foreach ($before as $name) {
                 $change->before = $this->redactedSide($change->before ?? null, $change->field, $change->lang ?? null, $name);
             }
             foreach ($after as $name) {
                 $change->after = $this->redactedSide($change->after ?? null, $change->field, $change->lang ?? null, $name);
+            }
+        }
+
+        return $change;
+    }
+
+    /** Whether the record is erased already, or was never there. */
+    private function isErased(): bool
+    {
+        return !isset((new History($this->site, $this->publish))->deleted()[$this->record]);
+    }
+
+    private function isAbout(\stdClass $entry): bool
+    {
+        return array_filter(is_array($entry->changes ?? null) ? $entry->changes : [], fn (mixed $change): bool => $change instanceof \stdClass && ($change->page ?? null) === $this->record) !== [];
+    }
+
+    /**
+     * A change on the erased record without any value: a whole record keeps the names of its Fields, and a change of one
+     * Field changes nothing any more, so it goes. Where a Page lay, who saw it and which version a file had stay.
+     */
+    private static function blank(\stdClass $change): \stdClass
+    {
+        $field = is_string($change->field ?? null) ? $change->field : '';
+        if (in_array($field, ['$path', UrlTree::SLUG, '$file', ...Page::OWN], true)) {
+            return $change;
+        }
+        foreach (['before', 'after'] as $side) {
+            $record = $change->{$side} ?? null;
+            if (in_array($field, ['$page', '$media'], true) && $record instanceof \stdClass) {
+                foreach (array_keys(get_object_vars($record->fields instanceof \stdClass ? $record->fields : new \stdClass())) as $name) {
+                    $record->fields->{$name} = null;
+                }
+                unset($record->translations);
+            } else {
+                $change->{$side} = null;
             }
         }
 

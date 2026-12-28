@@ -20,7 +20,7 @@ export const doneAtom = Atom.make<Done | null>(null).pipe(Atom.keepAlive)
 type Failure = Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline
 
 const SAME = "Das ist dieselbe Datei wie die, die schon online ist."
-const EVERYWHERE = "Die neue Fassung ist online, überall, wo die Datei steht."
+const EVERYWHERE = "Die neue Fassung ist online, überall, wo die Datei steht. Alte Links führen ab jetzt zur neuen Datei."
 
 export const make = (options: {
   readonly registry: AtomRegistry.AtomRegistry
