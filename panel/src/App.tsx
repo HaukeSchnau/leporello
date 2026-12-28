@@ -37,6 +37,7 @@ import { Papierkorb } from "./Papierkorb.tsx"
 import { Leftovers } from "./Leftovers.tsx"
 import { Library } from "./Library.ts"
 import { MediaWorkspace } from "./Datei.tsx"
+import { IsNewer } from "./Dokumente.tsx"
 import { Mediathek } from "./Mediathek.tsx"
 import { Press } from "./Press.tsx"
 import { Rail, Tabs } from "./Rail.tsx"
@@ -54,6 +55,7 @@ import { Teilen } from "./Teilen.tsx"
 import { Toast } from "./Toast.tsx"
 import { LanguageSwitch } from "./Uebersetzung.tsx"
 import { UploadsLeft, UploadSign } from "./UploadList.tsx"
+import { Uploads } from "./Uploads.ts"
 import { Unbroken } from "./Unbroken.tsx"
 import { Verlauf } from "./Verlauf.tsx"
 import { Versions } from "./Versions.ts"
@@ -143,6 +145,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const admin = session.account.role === "admin"
   const open = useAtomValue(Editor.openAtom)
   const isComing = open.kind === "loading" && !open.page.startsWith("md_")
+  const arriving = useAtomValue(Uploads.uploadsAtom).find((upload) => upload.exchanges?.file === page && Uploads.isActive(upload))
   const verlauf = useAtomValue(Versions.shownAtom)
   const entwurf = useAtomValue(Drafts.shownAtom)
   const narrow = useNarrow()
@@ -233,7 +236,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
 
   const brand = <Brand name={siteName} />
   const logout = <Logout csrf={session.csrf} pages={pages} controller={controller} />
-  const start = <Start dump={dump} session={session} pages={own} site={site} today={today} nav={nav} drafts={drafts} narrow={narrow} brand={brand} logout={logout} />
+  const start = <Start dump={dump} session={session} pages={own} site={site} today={today} documents={props.documents} nav={nav} drafts={drafts} narrow={narrow} brand={brand} logout={logout} />
   const screen = ((): ReactNode => {
     switch (route.kind) {
       case "area":
@@ -304,7 +307,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             {screen}
             {open.kind === "loading" && (
               <p className={isComing ? "mat-empty mat-comes" : "mat-empty"} aria-busy="true">
-                {open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
+                {arriving !== undefined ? `„${arriving.name}“ wird hochgeladen …` : open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
               </p>
             )}
             {theirs !== undefined && <Entwurf draft={theirs} controller={controller} onClose={null} />}
@@ -344,6 +347,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
       </div>
       {narrow && page === null && <Tabs nav={nav} place={place} />}
       <Suche dump={dump} session={session} pages={own} site={site} today={today} nav={nav} controller={controller} />
+      <IsNewer controller={controller} />
     </div>
   )
 }

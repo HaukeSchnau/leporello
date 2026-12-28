@@ -15,6 +15,7 @@ import { Schedule } from "./Schedule.ts"
 import { useShowWhyNot } from "./Scroll.ts"
 import { labelAt, spokenAt } from "./Uebersetzung.tsx"
 import { useComing } from "./UploadList.tsx"
+import { Uploads } from "./Uploads.ts"
 import { choiceAt } from "./VariantAndTone.tsx"
 import { VerlaufButton } from "./Verlauf.tsx"
 import { Visibility } from "./Visibility.ts"
@@ -37,7 +38,7 @@ const happened = (outcome: Editor.Outcome, page: Api.PageSummary | undefined, me
     case "published":
       return outcome.draft.draft.values["$status"] === "draft"
         ? "Nicht mehr online. Besucher sehen die Seite nicht."
-        : `Veröffentlicht. ${exchangesIn(outcome.draft) ? "Die neue Fassung ist online." : media ? "Die Datei ist so online." : site ? "Alle Seiten zeigen es so." : "Die Seite ist online."}`
+        : `Veröffentlicht. ${outcome.draft.media?.uses.length === 0 ? "Die Datei steht noch auf keiner Seite." : exchangesIn(outcome.draft) ? "Die neue Fassung ist online." : media ? "Die Datei ist so online." : site ? "Alle Seiten zeigen es so." : "Die Seite ist online."}`
     case "offline":
       return "Nicht mehr online. Besucher sehen die Seite nicht."
     case "reverted":
@@ -76,10 +77,12 @@ export function Status({ controller, title, page, editing }: { readonly controll
   const media = editing.media !== null
   const scheduled = useAtomValue(Schedule.onOpenAtom).length > 0
   const showWhyNot = useShowWhyNot()
-  const stand = Online.of({ live: editing.live, wants, waiting, deletes, moved: moved.length > 0, scheduled })
+  // A new version on its way. What the draft held before must not go online in its place.
+  const arriving = useAtomValue(Uploads.exchangingAtom(editing.page))
+  const stand = Online.of({ live: editing.live, wants, waiting, deletes, moved: moved.length > 0, scheduled, unused: editing.media?.uses.length === 0 })
   // A draft that waits is none of what taking the Page offline did, so that stays on offer beside it.
   const done = revert === null && (count === 0 || outcome?.kind === "offline") ? outcome : null
-  const [mark, says] = doing !== null ? ["edit", DOING[doing]] : revert !== null ? ["conf", `${revert.again ? "Veröffentlichen" : "Zurücknehmen"} wartet auf deine Entscheidung`] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
+  const [mark, says] = doing !== null ? ["edit", DOING[doing]] : arriving && editing.media?.uses.length !== 0 ? ["edit", Online.STILL_THE_OLD] : revert !== null ? ["conf", `${revert.again ? "Veröffentlichen" : "Zurücknehmen"} wartet auf deine Entscheidung`] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
   const coming = useComing(useAtomValue(Editor.recordAtom))
   // What is saved and what visitors see are two things, so the count stands with what is saved.
   // A colleague's draft does not go along, which the person hears before they publish.
@@ -136,8 +139,8 @@ export function Status({ controller, title, page, editing }: { readonly controll
           </button>
         )}
         <VerlaufButton editing={editing} />
-        <PlanButton disabled={!stand.ready || moved.length > 0} isReady={() => !controller.showObstacles()} />
-        <Press className="btn-pub" running={doing === "publish"} onPress={() => void controller.publish().then(showWhyNot)} disabled={!stand.ready}>
+        <PlanButton disabled={!stand.ready || arriving || moved.length > 0} isReady={() => !controller.showObstacles()} />
+        <Press className="btn-pub" running={doing === "publish"} onPress={() => void controller.publish().then(showWhyNot)} disabled={!stand.ready || arriving}>
           {media && stand.act === "delete" ? "Datei löschen" : Online.LABELS[stand.act]}
         </Press>
       </div>

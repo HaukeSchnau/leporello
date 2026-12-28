@@ -802,6 +802,20 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
     }),
   )
 
+/** The file as it is once `draft` is online, before it is read again: the version that waited is the one online now. */
+const exchangedIn = (media: Api.MediaDetail | null, draft: Draft): Api.MediaDetail | null => {
+  const next = media?.next ?? null
+  const file = draft.values["$file"]
+  if (media === null || next === null || !Predicate.hasProperty(file, "name") || file.name !== next.version.name) return media
+  return {
+    ...media,
+    media: { ...media.media, url: next.url, thumbnail: next.thumbnail },
+    record: { ...media.record, file: next.version },
+    versions: [{ ...next, current: true, at: new Date().toISOString(), who: null }, ...media.versions.filter(({ version }) => version.name !== next.version.name).map((entry) => ({ ...entry, current: false }))],
+    next: null,
+  }
+}
+
 /** Someone published over a conflict while the person decided it. */
 const MOVED_AGAIN = "Online hat sich inzwischen noch einmal etwas geändert. Schau dir die neue Fassung an und entscheide noch einmal."
 
@@ -1641,7 +1655,7 @@ export const make = (options: {
       registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => {
         const draft = onLive(editing.draft)
         // Reading the record again forgets its steps too, unless the person has typed on.
-        return { ...editing, draft: Draft.count(draft) === 0 ? Draft.withoutSteps(draft) : draft, outcome: target.created ? null : published }
+        return { ...editing, draft: Draft.count(draft) === 0 ? Draft.withoutSteps(draft) : draft, media: exchangedIn(editing.media, target.draft), outcome: target.created ? null : published }
       }))
       if (!target.created) registry.set(doingAtom, null)
       updateLeft(target.page, onLive)
@@ -2278,10 +2292,13 @@ export const make = (options: {
     csrf,
     uploads,
     onUnauthorized: unauthorized,
-    onChanged: (file) => {
-      options.onPublished()
+    onChanged: async (file) => {
       registry.update(savesAtom, (saves) => saves + 1)
-      if (current()?.page === file) void open(file)
+      const now = registry.get(openAtom)
+      // One still being read was asked for before the change, and its answer would show the file as it was. The person
+      // waits for this one, so the lists come after it.
+      if ((now.kind === "editing" || now.kind === "loading") && now.page === file) await open(file)
+      options.onPublished()
     },
   })
 

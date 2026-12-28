@@ -129,6 +129,17 @@ final class FilesApiTest extends TestCase
         self::assertSame(1, $found('Kürbiskernbrot'));
     }
 
+    public function testTheListOfPagesSaysWhetherThereIsADocument(): void
+    {
+        self::assertTrue(self::body($this->api('GET', 'pages'))['documents']);
+
+        $plan = self::body($this->api('POST', 'media/deletion', ['files' => [self::PREISLISTE]]));
+        $deleted = $this->api('POST', 'media/deletion', ['files' => [self::PREISLISTE], 'agreed' => self::at($plan, 'plan', 'hash')]);
+
+        self::assertSame(200, $deleted['status'], $deleted['body']);
+        self::assertFalse(self::body($this->api('GET', 'pages'))['documents']);
+    }
+
     public function testANewVersionJoinsWhatTheDraftSaysAlreadyAndTakesThePlaceOfTheOneChosenBefore(): void
     {
         self::assertSame(200, $this->api('PUT', 'media/' . self::PREISLISTE . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Preise 2027']]])['status']);

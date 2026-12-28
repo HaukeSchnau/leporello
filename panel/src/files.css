@@ -75,6 +75,10 @@
   font-size: calc(12px + var(--up));
 }
 
+.media .img-acts + .hint {
+  margin-top: 6px;
+}
+
 /* The list of documents. */
 .dk-all {
   display: flex;
@@ -400,6 +404,10 @@
   border-radius: 4px;
 }
 
+.lk-room {
+  visibility: hidden;
+}
+
 .lk-t {
   display: grid;
   min-width: 0;
@@ -505,7 +513,7 @@
     grid-template-columns: auto minmax(0, 1fr);
   }
 
-  .dk-new {
+  .dk-row > .dk-new {
     grid-column: 2;
     justify-self: start;
     margin-top: 4px;

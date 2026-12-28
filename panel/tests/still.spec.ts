@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { mkdir } from "node:fs/promises"
+import { mkdir, readFile, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Locator, Page } from "@playwright/test"
@@ -11,6 +11,7 @@ import { movedBy, settle, watch } from "./still.ts"
 
 const ALLES = "pg_01JFQ9A11ES000000000000000"
 const BROT = "md_01JFQB00000000000000000000"
+const PREISLISTE = "md_01JFQD00000000000000000000"
 const LONG = "Ein Satz, der über den Rand seiner Zeile hinausgeht und deshalb noch eine zweite und eine dritte braucht, bis er zu Ende ist. "
 
 /** A Template with every kind of Field, each with a help and a neighbour below it. */
@@ -294,6 +295,40 @@ for (const width of [1440, 390]) {
       await settle(page)
       await type("a new Page's title", title, "Hoffest zum Frühlingsanfang mit Brot, Butterkuchen und Musik im Hof")
       await press("another Template", page.getByRole("radio", { name: "Artikel" }))
+    })
+    test("a document's new version, asked about and offered at a link", async ({ page, site }) => {
+      const id = "pg_01JFQ9B1ATT000000000000000"
+      await mkdir(join(site.root, "content/blatt"), { recursive: true })
+      await site.write("content/blatt/page.json", `${JSON.stringify({ format: 2, id, template: "alles", status: "listed", fields: { title: "Blatt", mail: "a@example.org", beginn: "2027-03-01", ziel: PREISLISTE } }, null, 4)}\n`)
+      await rm(join(site.root, "storage/state/media-uses.json"), { force: true })
+      const { act } = measuring(page)
+
+      const answer = Promise.withResolvers<void>()
+      await page.route((url) => url.pathname === "/panel/api/media", async (route) => {
+        await answer.promise
+        await route.continue()
+      })
+      // The library is read once, so a new visit asks for it again.
+      await page.goto(`${site.url}/panel/#/seiten/${id}`)
+      await page.reload()
+      const link = page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Führt zu" }).first()
+      await expect(link).toBeVisible()
+      await act("the library arrives", link, async () => {
+        answer.resolve()
+        await expect(page.getByLabel("Neue Fassung für Preisliste")).toBeAttached()
+      })
+
+      await page.goto(`${site.url}/panel/#/dokumente`)
+      const documents = page.getByRole("region", { name: "Dokumente", exact: true })
+      await expect(documents.getByRole("listitem")).toHaveCount(1)
+      await settle(page)
+      const question = page.getByRole("dialog", { name: "Ist das die neue Fassung von „Preisliste“?" })
+      await act("a likely new version", documents, async () => {
+        await documents.getByLabel("Dokumente hochladen").setInputFiles({ name: "Preisliste_2027.pdf", mimeType: "application/pdf", buffer: await readFile(resolve(import.meta.dirname, "../../tests/fixtures/media/flyer.pdf")) })
+        await expect(question).toBeVisible()
+        await page.keyboard.press("Escape")
+        await expect(question).toHaveCount(0)
+      })
     })
   })
 }

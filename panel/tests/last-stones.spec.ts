@@ -128,7 +128,7 @@ for (const width of [1440, 390]) {
       await page.goto(`${site.url}/panel/#/`)
       await expect(page.getByRole("list", { name: "Noch nicht online" }).getByRole("listitem")).toContainText("Neue Fassung der Datei · 1 weitere Änderung")
       await page.goto(`${site.url}/panel/#/medien/${PREISLISTE}`)
-      await publish(page, "Die neue Fassung ist online.")
+      await publish(page, "Die Datei steht noch auf keiner Seite.")
       await expect(file).toContainText("Wer noch einen alten Link hat, bekommt jetzt auch diese Fassung.")
       const link = await file.getByRole("link", { name: "Alten Link öffnen" }).getAttribute("href")
       expect(link).toContain(stored.slice(0, 16))

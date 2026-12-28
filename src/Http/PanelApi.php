@@ -1112,6 +1112,7 @@ final readonly class PanelApi
             'discarded' => $discarded,
             'drafts' => (new DraftsApi($this->site))->all($account),
             'today' => $this->site->now()->format('Y-m-d'),
+            'documents' => $this->hasDocuments(),
         ]);
     }
 
@@ -1269,6 +1270,19 @@ final readonly class PanelApi
         return self::json(201, ['id' => $set->record(), 'changeSet' => $this->changeSet($sets, $set)]);
     }
 
+    /** Whether the library holds a PDF, so that the start page has all its tasks at once and not after the whole library. */
+    private function hasDocuments(): bool
+    {
+        $library = Library::of($this->site);
+        foreach ($library->ids() as $id) {
+            if ($library->get($id)?->file()['type'] === 'application/pdf') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * The library's files, newest first, for an image Field to pick from and for the library to list: each with the
      * Pages that use it, since when its version is online (null when nothing says), and the editor's draft of it if there is one. `maxBytes` says how large an
@@ -1326,7 +1340,9 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $sets->discardOld();
         $revert = array_values(array_filter($this->reverts($sets)->on(self::author($account), $id), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))[0] ?? null;
-        $requireAlt = array_filter(
+        // Only a photo has a description and shapes, and both ask the whole Site.
+        $isImage = Upload::kind($file->file()['type']) === 'image';
+        $requireAlt = $isImage && array_filter(
             Publish::of($this->site, $this->site->schema())->problemsOf([new FieldChange($id, 'alt', null, $file->field('alt'), null)]),
             static fn (array $problem): bool => $problem['code'] === 'altRequired',
         ) !== [];
@@ -1345,7 +1361,7 @@ final readonly class PanelApi
             'fields' => $fields,
             'uses' => $this->usedWith($id),
             'versions' => array_map(static fn (array $entry): array => $entry + $library->urls($id, $entry['version']), $files->versions($id)),
-            'shapes' => $this->shapes($id),
+            'shapes' => $isImage ? $this->shapes($id) : [],
             'next' => $next === null ? null : ['version' => $next, 'called' => $library->nameOf($id, $next['name'])] + $library->urls($id, $next),
             'changeSet' => $this->changeSet($sets, $set),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),

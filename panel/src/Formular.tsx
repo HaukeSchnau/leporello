@@ -440,6 +440,7 @@ function LinkInput({ field, path, controller }: EditorProps<Dump.LinkField>) {
         none={field.required === true ? undefined : "Kein Link"}
         problem={problem}
         help={field.help}
+        controller={controller}
         onChange={(next) => {
           setValue(next)
           controller.schedule()

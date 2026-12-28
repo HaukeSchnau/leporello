@@ -73,6 +73,8 @@ function Few(props: { readonly label: string; readonly most: number; readonly ch
 export function Start(props: Nav.Loaded & {
   readonly nav: Nav.Nav
   readonly drafts: ReadonlyArray<Api.TeamDraft>
+  /** Whether there is a document to exchange. */
+  readonly documents: boolean
   /** Whether the start page is also the way to every place the tabs lack. */
   readonly narrow: boolean
   readonly brand: ReactNode
@@ -80,7 +82,6 @@ export function Start(props: Nav.Loaded & {
 }) {
   const { nav, pages, today, session } = props
   const registry = useContext(RegistryContext)
-  const library = useAtomValue(Library.libraryAtom)
   const recent = useAtomValue(recentAtom)
   useEffect(() => {
     Library.load(registry)
@@ -89,7 +90,6 @@ export function Start(props: Nav.Loaded & {
   }, [registry])
   const waiting = useWaiting(props.drafts)
   const [hour] = useState(() => new Date().getHours())
-  const hasDocuments = library.kind === "loaded" && library.files.some((file) => Kind.of(file.type) === "pdf") && session.ask === undefined
   const home = pages.find((page) => page.path === "home")
   const events = nav.areas.find((area) => area.looksAhead)
   const next = useMemo(() => (events === undefined ? [] : Areas.split(Areas.rows(events, pages, waiting), today).ahead.filter((row) => row.date !== null).slice(0, 4)), [events, pages, waiting, today])
@@ -140,7 +140,7 @@ export function Start(props: Nav.Loaded & {
             </button>
           </li>
         )}
-        {hasDocuments && (
+        {props.documents && session.ask === undefined && (
           <Task href="#/dokumente" icon="swap">
             Dokument austauschen
           </Task>

@@ -2,7 +2,6 @@ import { useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { useState } from "react"
 import { Api } from "./Api.ts"
-import { NewVersion } from "./Dokumente.tsx"
 import { useDrop } from "./Drop.ts"
 import { Editor } from "./Editor.ts"
 import { FieldEditor } from "./Formular.tsx"
@@ -11,6 +10,7 @@ import { Kind } from "./Kind.ts"
 import { Language } from "./Language.ts"
 import { Link } from "./Link.ts"
 import { Deletion } from "./Loeschen.tsx"
+import { NewVersion, WHAT_IT_DOES } from "./NewVersion.tsx"
 import { OneTab } from "./OneTab.ts"
 import { PageTree } from "./PageTree.ts"
 import { PdfPage } from "./PdfPage.tsx"
@@ -69,6 +69,7 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
   const file = media.media.id
   const type = media.record.file.type
   const kind = Kind.of(type)
+  const isUnused = media.uses.length === 0
   const title = editing.draft.values["title"]
   const name = Link.fileName({ ...media.media, title: Predicate.isString(title) ? title : null })
   const current = media.versions.find((entry) => entry.current)
@@ -107,7 +108,8 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
               <div className="media-view">
                 {kind === "image" ? <Point file={media.media} shapes={media.shapes} controller={controller} /> : <Look version={current} name={name} />}
                 <About version={current} />
-                <p className="hint">{current.at === null ? "Online" : `Online seit ${since(current)}`}</p>
+                {/* The address answers all the same, and nobody who looks for it on the website finds it. */}
+                {(current.at !== null || !isUnused) && <p className="hint">{isUnused ? `Hochgeladen ${since(current)}` : current.at === null ? "Online" : `Online seit ${since(current)}`}</p>}
                 {before !== undefined && media.media.url !== null && (
                   <p className="hint">
                     Wer noch einen alten Link hat, bekommt jetzt auch diese Fassung.{" "}
@@ -151,11 +153,12 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
               </a>
             )}
           </div>
+          {!isUnused && next === null && !arriving && kind !== "image" && <p className="hint">{WHAT_IT_DOES}</p>}
           <UploadList uploads={controller.uploads} place={Uploads.at(file, "$file")} />
         </>
       )}
-      <h2 className="fld-l media-h">{next === null || media.uses.length === 0 ? "Steht auf" : "Wird mit „Veröffentlichen“ ausgetauscht auf"}</h2>
-      {media.uses.length === 0 ? (
+      <h2 className="fld-l media-h">{next === null || isUnused ? "Steht auf" : "Wird mit „Veröffentlichen“ ausgetauscht auf"}</h2>
+      {isUnused ? (
         <p className="hint">Auf keiner Seite. Wer die Adresse der Datei kennt, kann sie trotzdem öffnen.</p>
       ) : (
         <ul className="media-uses" aria-label="Steht auf">

@@ -11,6 +11,7 @@ import { FieldPath } from "./FieldPath.ts"
 import { Kept } from "./Kept.ts"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
+import { Newer } from "./Newer.ts"
 
 // The files on their way to the server, from the library and from every Field. They go up one after the
 // other, the next while the server resizes the last, and go on wherever the person works in the panel. One
@@ -19,6 +20,8 @@ import { Library } from "./Library.ts"
 
 export type State =
   | { readonly kind: "waiting" }
+  /** Nothing is sent before the person has said whether it is the new version of `older`, which the website has. */
+  | { readonly kind: "asking"; readonly upload: File; readonly older: Api.MediaFile }
   /** The browser shrinks a photo. */
   | { readonly kind: "preparing" }
   | { readonly kind: "sending"; readonly percent: number }
@@ -50,6 +53,9 @@ export interface Exchanged {
   readonly title: string
 }
 
+/** What follows once the server has a new version, until the person sees it. */
+type Arrived = (stored: Api.NewVersion) => Promise<void>
+
 interface List {
   readonly record: string
   /** What the Page is called. */
@@ -69,13 +75,13 @@ export const at = (record: string | null, path: string) => `${record} ${path}`
 export const recordOf = (upload: Upload): string | null => (upload.place === LIBRARY ? null : (upload.place.split(" ")[0] ?? null))
 
 /** Whether the file still goes up. */
-export const isActive = (upload: Upload) => upload.state.kind !== "done" && upload.state.kind !== "failed" && upload.state.kind !== "held"
+export const isActive = ({ state }: Upload) => state.kind !== "done" && state.kind !== "failed" && state.kind !== "held" && state.kind !== "asking"
 
 /** Whether a new version of the file goes up. */
 export const exchangingAtom = Atom.family((file: string) => Atom.make((get) => get(uploadsAtom).some((upload) => upload.exchanges?.file === file && isActive(upload))))
 
-/** Whether something still happens to the file by itself. */
-export const isPending = (upload: Upload) => isActive(upload) || upload.state.kind === "held"
+/** Whether something still happens to the file, by itself or once the person has answered. */
+export const isPending = (upload: Upload) => isActive(upload) || upload.state.kind === "held" || upload.state.kind === "asking"
 
 /** Whether files are stored that go online with the rest of their upload. */
 export const waitingAtom = Atom.make(false).pipe(Atom.keepAlive)
@@ -376,8 +382,8 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     place: string,
     kinds: ReadonlyArray<Kind.Kind>,
     transmit: Transmit<A>,
-    done: (answer: A, index: number, id: number) => State,
-    more: { readonly list?: List | undefined; readonly exchanges?: Exchanged; readonly key?: string },
+    done: (answer: A, index: number, id: number) => State | Promise<State>,
+    more: { readonly list?: List | undefined; readonly exchanges?: Exchanged; readonly key?: string; readonly older?: (file: File) => Api.MediaFile | null },
   ) => {
     clear(place)
     const added = files.map((file, index): Upload => {
@@ -409,23 +415,26 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
         if (failure._tag === "Api.Unauthorized") options.onUnauthorized(failure)
         return failed(failure)
       })
-      return { id, key, name: file.name, place, list: more.list, exchanges: more.exchanges, state: { kind: "waiting" } }
+      const older = more.older?.(file) ?? null
+      return { id, key, name: file.name, place, list: more.list, exchanges: more.exchanges, state: older === null ? { kind: "waiting" } : { kind: "asking", upload: file, older } }
     })
     registry.update(uploadsAtom, (uploads) => [...uploads, ...added])
     work()
     return added
   }
 
-  const toVersion = (file: File, exchanges: Exchanged, done: (stored: Api.NewVersion) => void, key?: string) =>
-    add([file], at(exchanges.file, "$file"), Kind.ALL, (ready, onProgress, key) => Effect.promise(options.save).pipe(Effect.andThen(Api.newVersion({ csrf, id: exchanges.file, file: ready, onProgress, key }))), (answer) => {
-      done(answer)
+  // It is on its way until the file shows it, so that the old version stands nowhere as if nothing had happened.
+  const toVersion = (file: File, exchanges: Exchanged, done: Arrived, key?: string) =>
+    add([file], at(exchanges.file, "$file"), Kind.ALL, (ready, onProgress, key) => Effect.promise(options.save).pipe(Effect.andThen(Api.newVersion({ csrf, id: exchanges.file, file: ready, onProgress, key }))), async (answer) => {
+      await done(answer)
       return { kind: "done", file: exchanges.file, note: answer.text === false ? PDF_UNREAD : null }
     }, { exchanges, ...(key === undefined ? {} : { key }) })
 
   return {
     /**
      * Adds files to the library, which go online together. For one the library has, `done` gets that one. For the
-     * files of a list it says whether the list took it, and gets the file again once deliver() is called.
+     * files of a list it says whether the list took it, and gets the file again once deliver() is called. One that is
+     * likely the new version of a document on the website waits for the person to say so (answer()).
      */
     toLibrary: (
       files: ReadonlyArray<File>,
@@ -450,8 +459,19 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
           takers.set(id, take)
           return { kind: "held", file: answer.media.id, note }
         },
-        { list: from.list },
+        {
+          list: from.list,
+          older: (file) => {
+            const library = registry.get(Library.libraryAtom)
+            return library.kind === "loaded" ? Newer.olderOf(file, library.files) : null
+          },
+        },
       ),
+    /** The person wants both, so the file they were asked about goes up as one of its own. */
+    keepBoth: (id: number) => {
+      change(id, { kind: "waiting" })
+      work()
+    },
     /** A Page opened: its lists take the files that waited for it, in the order chosen. */
     deliver: () => {
       for (const { id, state } of registry.get(uploadsAtom)) if (state.kind === "held" && takers.get(id)?.() === true) change(id, { ...state, kind: "done" })
@@ -467,7 +487,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
       return left.filter(isPending).length
     },
     /** Puts a new version of a file into the person's draft of it, of the kind it is. */
-    toVersion: (file: File, exchanges: Exchanged, done: (stored: Api.NewVersion) => void) => {
+    toVersion: (file: File, exchanges: Exchanged, done: Arrived) => {
       // One dropped while another is still on its way takes its place.
       const before = registry.get(uploadsAtom).filter((upload) => upload.exchanges?.file === exchanges.file && isActive(upload))
       breakOff((id) => before.some((upload) => upload.id === id))
@@ -481,7 +501,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
      * Goes on with the new versions that a closed tab left on their way. `arrived` hears of one the server had whole
      * already as the tab closed: it is in the draft.
      */
-    resume: async (done: (exchanged: Exchanged) => (stored: Api.NewVersion) => void, arrived: (file: string) => void) => {
+    resume: async (done: (exchanged: Exchanged) => Arrived, arrived: (file: string) => void) => {
       const here = new Set(registry.get(uploadsAtom).map(({ key }) => key))
       const left = (await Kept.of(options.account)).filter(({ key }) => !here.has(key))
       if (isOver) return

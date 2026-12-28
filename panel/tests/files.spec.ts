@@ -193,6 +193,148 @@ for (const width of [1440, 390]) {
       expect(await fileOf(site, PREISLISTE)).toBe(before)
     })
 
+    test("a document that is likely the new version of one on the website is asked about once, before it is sent", async ({ page, site }) => {
+      await withDownloads(site)
+      await writePage(site, "downloads", "pg_01JFQ9D0WN10ADS00000000000", "downloads", { title: "Downloads", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
+      await writePage(site, "verein", "pg_01JFQ9VERE1N00000000000000", "downloads", { title: "Förderverein", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
+      await logIn(page, site)
+      await toLibrary(page, "Dokumente")
+      const documents = library(page, "Dokumente")
+      await expect(documents).toContainText("Mit einer neuen Fassung bleiben Adresse und Seiten gleich. Online geht sie mit „Veröffentlichen“.")
+      const lines = documents.getByRole("list", { name: "Dokumente" }).getByRole("listitem")
+      await expect(lines).toHaveCount(1)
+      const before = await logged(site)
+      const choose = async () => documents.getByLabel("Dokumente hochladen").setInputFiles({ name: "Preisliste_2027.pdf", mimeType: "application/pdf", buffer: await pdf(3) })
+      const question = page.getByRole("dialog", { name: "Ist das die neue Fassung von „Preisliste“?" })
+
+      // Closed without an answer, nothing was sent.
+      await choose()
+      await expect(question).toContainText("Du hast „Preisliste_2027.pdf“ gewählt. Die bisherige Fassung steht auf Downloads und Förderverein.")
+      await shot(page, "neue-fassung-frage", width)
+      await page.keyboard.press("Escape")
+      await expect(question).toHaveCount(0)
+      await expect(lines).toHaveCount(1)
+      expect(await logged(site)).toBe(before)
+
+      // Nor does it get lost in silence when the telephone rings.
+      await choose()
+      await expect(question).toBeVisible()
+      page.once("dialog", (dialog) => void dialog.accept())
+      const again = await reopened(page, site)
+      await expect(again.getByText("Beim letzten Mal war 1 Datei noch nicht hochgeladen: „Preisliste_2027.pdf“.")).toBeVisible()
+      await toLibrary(again, "Dokumente")
+      await library(again, "Dokumente").getByLabel("Dokumente hochladen").setInputFiles({ name: "Preisliste_2027.pdf", mimeType: "application/pdf", buffer: await pdf(3) })
+      await again.getByRole("button", { name: "Ja, austauschen" }).click()
+      await expect(again.getByRole("figure", { name: "Neue Fassung" })).toContainText("Preisliste_2027.pdf")
+      await again.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(status(again)).toContainText("Veröffentlicht. Die neue Fassung ist online.")
+      expect((await site.read(`media/${PREISLISTE}/${(await fileOf(site, PREISLISTE)).slice(0, 16)}.name`)).trim()).toBe("Preisliste_2027.pdf")
+      await toLibrary(again, "Dokumente")
+      await expect(library(again, "Dokumente").getByRole("list", { name: "Dokumente" }).getByRole("listitem")).toHaveCount(1)
+    })
+
+    test("a document kept beside the other stands on no page, and nothing calls it online", async ({ page, site }) => {
+      await withDownloads(site)
+      await writePage(site, "downloads", "pg_01JFQ9D0WN10ADS00000000000", "downloads", { title: "Downloads", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
+      await logIn(page, site)
+      await toLibrary(page, "Dokumente")
+      await library(page, "Dokumente").getByLabel("Dokumente hochladen").setInputFiles({ name: "Preisliste_2027.pdf", mimeType: "application/pdf", buffer: await pdf(3) })
+      await page.getByRole("button", { name: "Nein, beide behalten" }).click()
+
+      const file = page.getByRole("region", { name: "Datei" })
+      await expect(file.getByRole("heading", { level: 1 })).toHaveText("Preisliste_2027")
+      await expect(status(page)).toHaveText("Auf keiner Seite")
+      await expect(file).toContainText(/Hochgeladen heute, \d\d:\d\d, anna/)
+      await expect(file).not.toContainText("Online")
+      await shot(page, "auf-keiner-seite", width)
+      await page.getByLabel("Titel", { exact: true }).fill("Preise für Vereine")
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(status(page)).toHaveText("Veröffentlicht. Die Datei steht noch auf keiner Seite.")
+      await toLibrary(page, "Dokumente")
+      await expect(library(page, "Dokumente").getByRole("list", { name: "Dokumente" }).getByRole("listitem")).toHaveCount(2)
+    })
+
+    test("the place of the new version says what happens at every moment, however the answers come", async ({ page, site }) => {
+      await withDownloads(site)
+      await writePage(site, "downloads", "pg_01JFQ9D0WN10ADS00000000000", "downloads", { title: "Downloads", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
+      await logIn(page, site)
+      await toLibrary(page, "Dokumente")
+      const file = page.getByRole("region", { name: "Datei" })
+      const next = file.getByRole("figure", { name: "Neue Fassung" })
+      const record = (url: URL) => url.pathname === `/panel/api/media/${PREISLISTE}`
+
+      // The file is read before the server has the new version, and that answer comes after it: it would show the old one alone.
+      const [stored, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+      let reads = 0
+      await page.route(record, async (route) => {
+        const response = await route.fetch()
+        if (++reads === 1) {
+          held.resolve()
+          await stored.promise
+        }
+        await route.fulfill({ response })
+      })
+      await page.route(`**/panel/api/media/${PREISLISTE}/file`, async (route) => {
+        await held.promise
+        const response = await route.fetch()
+        await route.fulfill({ response })
+        stored.resolve()
+      })
+      await library(page, "Dokumente").getByLabel("Neue Fassung für Preisliste").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: await pdf(3) })
+      await expect(page.getByRole("main")).toContainText("„Preise 2027.pdf“ wird hochgeladen …")
+      await expect(next).toContainText("Preise 2027.pdf")
+      await page.unroute(record)
+      await page.unroute(`**/panel/api/media/${PREISLISTE}/file`)
+
+      // The server has the next one, and until the file is read again it is still on its way.
+      const read = Promise.withResolvers<void>()
+      await page.route(record, async (route) => {
+        await read.promise
+        await route.continue()
+      })
+      const sent = page.waitForResponse(`**/panel/api/media/${PREISLISTE}/file`)
+      await file.getByLabel("Neue Fassung für Preisliste").setInputFiles({ name: "Preise 2027 richtig.pdf", mimeType: "application/pdf", buffer: await pdf(5) })
+      await sent
+      await expect(next).toHaveText("Neue Fassung, wird hochgeladen …")
+      await expect(status(page)).toContainText("Online ist noch die bisherige Fassung")
+      await expect(page.getByRole("button", { name: "Veröffentlichen", exact: true })).toBeDisabled()
+      read.resolve()
+      await expect(next).toContainText("Preise 2027 richtig.pdf")
+      await page.unroute(record)
+
+      // What is above and what is below say the same as soon as it is online, before the file is read again.
+      const after = Promise.withResolvers<void>()
+      await page.route(record, async (route) => {
+        await after.promise
+        await route.continue()
+      })
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die neue Fassung ist online.")
+      await expect(next).toHaveCount(0)
+      await expect(file).toContainText("Preise 2027 richtig.pdf")
+      await expect(file).toContainText(/Online seit heute, \d\d:\d\d/)
+      after.resolve()
+      await expect(file).toContainText(/Online seit heute, \d\d:\d\d, anna/)
+    })
+
+    test("a link to a document exchanges it from the Page it stands on", async ({ page, site }) => {
+      await withDownloads(site)
+      const id = "pg_01JFQ9D0WN10ADS00000000000"
+      await writePage(site, "downloads", id, "downloads", { title: "Downloads", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/${id}`)
+      const link = page.getByRole("group", { name: "Dokument", exact: false }).filter({ has: page.getByRole("button", { name: "Anderes Ziel wählen" }) }).last()
+      await expect(link).toContainText("Mit einer neuen Fassung bleiben Adresse und Seiten gleich.")
+      await link.getByLabel("Neue Fassung für Preisliste").setInputFiles({ name: "Preise 2027.pdf", mimeType: "application/pdf", buffer: await pdf(3) })
+      await expect(page.getByRole("figure", { name: "Neue Fassung" })).toContainText("Preise 2027.pdf")
+    })
+
+    test("the start page has all its tasks at once, before the library is read", async ({ page, site }) => {
+      await page.route((url) => url.pathname === "/panel/api/media", () => undefined)
+      await logIn(page, site)
+      await expect(page.getByRole("list", { name: "Was steht an?" })).toContainText("Dokument austauschen")
+    })
+
     test("a file dropped on a document's line is a new version of it, and one dropped beside it is not", async ({ page, site }) => {
       await logIn(page, site)
       await toLibrary(page, "Dokumente")
@@ -213,7 +355,7 @@ for (const width of [1440, 390]) {
 
       await page.getByRole("button", { name: "Änderung verwerfen" }).click()
       await page.getByRole("dialog").getByRole("button", { name: "Verwerfen" }).click()
-      await expect(status(page)).toHaveText("Online")
+      await expect(status(page)).toHaveText("Auf keiner Seite")
       await toLibrary(page, "Dokumente")
       await drop(".lib-h", "Merkblatt.pdf")
       await expect(page.getByRole("region", { name: "Datei" }).getByRole("heading", { level: 1 })).toHaveText("Merkblatt")

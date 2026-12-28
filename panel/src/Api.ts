@@ -213,6 +213,8 @@ const Pages = Schema.Struct({
   drafts: Schema.Array(TeamDraft),
   /** The day on the Site's clock. */
   today: Schema.String,
+  /** Whether the library holds a PDF. */
+  documents: Schema.Boolean,
 })
 export interface Pages extends Schema.Schema.Type<typeof Pages> {}
 
