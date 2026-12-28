@@ -184,6 +184,7 @@ for (const width of [1440, 390]) {
       // On the page: a click on the group, and the next entry goes under it.
       await canvas(page).getByRole("heading", { name: "Backstube" }).click()
       await page.getByRole("button", { name: "Eintrag zu „Leute“ hinzufügen" }).click()
+      await expect(card(page).locator(":focus"), "The cursor is in the new entry.").toHaveValue("")
       await page.keyboard.type("Fiete")
       await expect(status(page)).toContainText("Gespeichert")
       await act(page, "Veröffentlichen").click()

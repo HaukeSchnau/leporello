@@ -123,6 +123,8 @@ test("the history works by keyboard alone", async ({ page, site }) => {
   await page.getByRole("button", { name: "Verlauf" }).focus()
   await page.keyboard.press("Enter")
   await expect(page.getByRole("heading", { name: "Verlauf" })).toBeFocused()
+  // The versions arrive after the heading has the focus.
+  await expect(entry(page, "Ältester Stand")).toBeVisible()
   for (let i = 0; i < 3; i++) await page.keyboard.press("Tab")
   await expect(entry(page, "Ältester Stand")).toBeFocused()
   await page.keyboard.press("Enter")
@@ -133,6 +135,7 @@ test("the history works by keyboard alone", async ({ page, site }) => {
 
   await page.getByRole("button", { name: "Verlauf" }).focus()
   await page.keyboard.press("Enter")
+  await expect(page.getByRole("heading", { name: "Verlauf" })).toBeFocused()
   await page.keyboard.press("Tab")
   await page.keyboard.press("Enter")
   await expect(page.getByRole("button", { name: "Verlauf" })).toBeFocused()

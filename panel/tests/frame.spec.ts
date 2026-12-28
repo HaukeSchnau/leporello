@@ -84,6 +84,7 @@ for (const width of [1440, 390]) {
       test("the same event next year gets an address of its own, and nobody is asked for one", async ({ page, site }) => {
         await logIn(page, site)
         await list(page, "Was steht an?").getByRole("link", { name: "Neuer Termin" }).click()
+        await expect(page.getByRole("textbox", { name: "Titel" })).toBeFocused()
         await page.keyboard.type("Hoffest")
         await page.keyboard.press("Enter")
         await expect(card(page).getByRole("heading", { name: "Hoffest" })).toBeVisible()
@@ -114,6 +115,7 @@ for (const width of [1440, 390]) {
         await logIn(ben, site, BEN, BENS_PASSWORD)
         await go(ben, "Aktuelles")
         await main(ben).getByRole("link", { name: "Neuigkeit schreiben" }).click()
+        await expect(ben.getByRole("textbox", { name: "Titel" })).toBeFocused()
         await ben.keyboard.type("Bens Neuigkeit")
         await ben.keyboard.press("Enter")
         await expect(card(ben)).toBeVisible()
