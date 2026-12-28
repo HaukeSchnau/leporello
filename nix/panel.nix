@@ -36,7 +36,7 @@ let
     # Every platform's optional builds, so every system shares one hash.
     os = "*";
     cpu = "*";
-    hash = "sha256-+gOIz4PX7QlMPxglnwmMPt5WtybpQAHSjcvSPzHIsDs=";
+    hash = "sha256-mLLzxJ3PrzFE0O5Ar42k2EpMVY7Wt2jeva1alohbu/I=";
   };
 
   # Runs `script` in the panel's sources with node_modules installed.
