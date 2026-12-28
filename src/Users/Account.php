@@ -14,6 +14,12 @@ final readonly class Account
         public string $role,
     ) {}
 
+    /** What colleagues see of the person: the part of the address before the @. */
+    public function displayName(): string
+    {
+        return explode('@', $this->email, 2)[0];
+    }
+
     /** @return array{id: string, email: string, role: string} what the API and the CLI show; never the hash */
     public function toJson(): array
     {

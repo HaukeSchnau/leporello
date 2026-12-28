@@ -38,6 +38,7 @@ final readonly class ChangeSet
      * @param ?array{string, int} $migration a content format step's migration and the format it goes to
      * @param array<string, string> $pending the PENDING_ONLY keys that are set
      * @param ?\stdClass $redaction what a `redact` did, on the log entry that records it
+     * @param ?string $appliedAt when a set in the log went live
      */
     private function __construct(
         public string $id,
@@ -52,6 +53,7 @@ final readonly class ChangeSet
         private ?array $migration = null,
         private array $pending = [],
         private ?\stdClass $redaction = null,
+        public ?string $appliedAt = null,
     ) {}
 
     /** @param string $sourceLanguage a change without `lang` addresses the same value as one in this language */
@@ -111,7 +113,7 @@ final readonly class ChangeSet
         }
         $live = self::of($entry, 'live', $path);
 
-        return $redaction === null ? $live : new self($live->id, 'live', $live->format, $live->author, $live->meta, $live->changes, redaction: $redaction);
+        return new self($live->id, 'live', $live->format, $live->author, $live->meta, $live->changes, migration: $live->migration, redaction: $redaction, appliedAt: $entry->appliedAt);
     }
 
     /**
@@ -273,6 +275,12 @@ final readonly class ChangeSet
     public static function isAdoption(string $id): bool
     {
         return str_starts_with($id, 'ad_');
+    }
+
+    /** Whether this set in the log changed something someone sees, rather than how or since when the log holds it: a content format step, an adoption or the record of a `redact`. */
+    public function isShownInHistory(): bool
+    {
+        return $this->migration === null && $this->redaction === null && !self::isAdoption($this->id) && $this->changes !== [];
     }
 
     /**

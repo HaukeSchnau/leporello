@@ -242,6 +242,7 @@ final readonly class PanelApi
                 then: fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request))),
                 stages: Doctor::report($this->site) === null ? $enrolling : [Stage::Full],
             ),
+            ['GET', 'history'] => $read(fn (): array => (new HistoryApi($this->site))->recent($request)),
             ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
             ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
             ['POST', 'pages/order'] => $write(fn (Account $account): array => $this->orderPages($request, $account)),
