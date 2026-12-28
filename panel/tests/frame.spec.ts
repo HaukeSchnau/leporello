@@ -68,7 +68,8 @@ for (const width of [1440, 390]) {
         await page.keyboard.type("Der Ofen ist repariert")
         await shot(page, "neue-neuigkeit")
         await page.keyboard.press("Enter")
-        await expect(card(page).getByRole("heading", { name: "Der Ofen ist repariert" })).toBeVisible()
+        // On a phone the new Page opens in its first Section, and the bar alone says what it is called.
+        await expect(page.getByRole("banner")).toContainText("Der Ofen ist repariert")
 
         // It is in its list, and on the start page of whoever comes back later.
         await leave(page)
