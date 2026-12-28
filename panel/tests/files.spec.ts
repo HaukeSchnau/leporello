@@ -298,6 +298,23 @@ for (const width of [1440, 390]) {
       await expect(photo).toHaveAccessibleName(/50 % von links, 50 % von oben/)
     })
 
+    test("the word on a photo the page doesn't show stays while one types, so nothing below it moves", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      const word = "Auf dieser Seite selbst ist das Foto nicht zu sehen"
+      await expect(page.getByText(word)).toBeVisible()
+      const gone = await page.evaluateHandle((word) => {
+        const times = { count: 0 }
+        new MutationObserver(() => void (document.body.textContent.includes(word) || times.count++)).observe(document.body, { subtree: true, childList: true, characterData: true })
+        return times
+      }, word)
+      await page.getByRole("region", { name: "Formular" }).getByLabel("Titel").first().fill("Brotbackkurs am Abend")
+      await expect(status(page)).toContainText("Gespeichert")
+      await expect(page.locator("iframe").contentFrame().getByRole("heading", { level: 1 })).toHaveText("Brotbackkurs am Abend")
+      await expect(page.getByText(word)).toBeVisible()
+      expect(await gone.evaluate(({ count }) => count)).toBe(0)
+    })
+
     test("three photos are described one after the other and go online together", async ({ page, site }) => {
       await logIn(page, site)
       await toLibrary(page, "Fotos")
