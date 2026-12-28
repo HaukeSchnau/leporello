@@ -340,15 +340,21 @@ for (const width of [1440, 390]) {
       await toLibrary(page, "Dokumente")
       const before = await fileOf(site, PREISLISTE)
       const bytes = [...(await pdf(4))]
+      // A browser lets go of a file only where the page has taken the drag, so not before the list listens.
       const drop = (target: string, name: string) =>
-        page.locator(target).first().evaluate(
-          (element, [data, called]) => {
-            const transfer = new DataTransfer()
-            transfer.items.add(new File([new Uint8Array(data)], called, { type: "application/pdf" }))
-            element.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }))
-          },
-          [bytes, name] as const,
-        )
+        expect
+          .poll(() =>
+            page.locator(target).first().evaluate(
+              (element, [data, called]) => {
+                const transfer = new DataTransfer()
+                transfer.items.add(new File([new Uint8Array(data)], called, { type: "application/pdf" }))
+                const isTaken = (type: string) => !element.dispatchEvent(new DragEvent(type, { dataTransfer: transfer, bubbles: true, cancelable: true }))
+                return isTaken("dragover") && isTaken("drop")
+              },
+              [bytes, name] as const,
+            ),
+          )
+          .toBe(true)
       await drop(`[data-file="${PREISLISTE}"] a`, "Preise 2027.pdf")
       await expect(page.getByRole("figure", { name: "Neue Fassung" })).toContainText("Preise 2027.pdf")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
