@@ -12,6 +12,7 @@ use Leporello\Changes\WallClock;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\Account;
+use Leporello\Users\People;
 
 /**
  * The panel's routes for scheduled changes. Times go in and come out on the Site's wall clock, as
@@ -123,7 +124,7 @@ final readonly class ScheduleApi
 
     /**
      * What the panel shows of a scheduled set. It says whether the set is the account's own or an
-     * Assistant's, and never whose else: an editor does not see the other accounts.
+     * Assistant's, and whose by name: an editor sees no colleague's address, unless they never gave a name.
      *
      * @return array<string, mixed>
      */
@@ -143,6 +144,7 @@ final readonly class ScheduleApi
             },
             'mine' => $author === PanelApi::author($account),
             'by' => str_starts_with($author, 'mcp:') ? 'assistant' : 'person',
+            'name' => People::of($this->site)->who($author)['name'],
             'record' => $set->changes[0]->page ?? null,
             'title' => $this->sets->titleOf($set),
             'note' => $set->note(),

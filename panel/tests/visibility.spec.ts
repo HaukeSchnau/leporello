@@ -158,3 +158,32 @@ for (const width of [1440, 390]) {
     })
   })
 }
+
+test.describe("on the starter Site", () => {
+  test.use({ fixture: "starter" })
+
+  test("a new Page keeps its Sections when it is left, opened again, changed and published", async ({ page, site }) => {
+    await logIn(page, site)
+    await page.getByRole("link", { name: "+ Neue Seite" }).click()
+    await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
+    await page.getByRole("button", { name: "Anlegen" }).click()
+    await visibility(page).getByRole("radio", { name: "Nicht öffentlich" }).check()
+    await page.getByRole("button", { name: "Abschnitt hinzufügen" }).click()
+    await page.getByRole("menuitem", { name: /^Text/ }).click()
+    await card(page).locator('[contenteditable="true"]').fill("Mit dem Bus bis zum Hafen.")
+    await expect(status(page)).toContainText("Gespeichert")
+
+    await home(page)
+    await row(page, "Aktuelles").click()
+    await expect(card(page).getByRole("heading", { name: "Aktuelles" })).toBeVisible()
+    await home(page)
+    await row(page, "Anfahrt").click()
+    await visibility(page).getByRole("radio", { name: "Öffentlich", exact: true }).check()
+    await expect(status(page)).toContainText("Gespeichert")
+    await expect(page.frameLocator("iframe").first().getByText("Mit dem Bus bis zum Hafen.")).toBeVisible()
+    await publish(page).click()
+
+    await expect(status(page)).toContainText("Die Seite ist online.")
+    expect(await (await page.request.get(`${site.url}/anfahrt/`)).text()).toContain("Mit dem Bus bis zum Hafen.")
+  })
+})

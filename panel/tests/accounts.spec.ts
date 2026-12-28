@@ -74,6 +74,26 @@ for (const width of [1440, 390]) {
       await ben.context().close()
     })
 
+    test("a person says what they are called with their first password, and changes it later", async ({ browser, page, site }) => {
+      await logIn(page, site, EMAIL, PASSWORD)
+      await openAccounts(page)
+      const ben = await device(browser, width)
+      await ben.goto(await invite(page, BEN))
+      await ben.getByLabel("Dein Name").fill("Ben Otto")
+      await ben.getByLabel("Neues Passwort").fill(BENS_PASSWORD)
+      await ben.getByRole("button", { name: "Passwort speichern" }).click()
+      await ben.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Anmeldung" }).click()
+      await expect(ben.getByLabel("Dein Name")).toHaveValue("Ben Otto")
+
+      await ben.getByLabel("Dein Name").fill("Ben Krause")
+      await ben.keyboard.press("Enter")
+      await expect(ben.getByRole("status").filter({ hasText: "Du heißt hier jetzt „Ben Krause“." })).toBeVisible()
+
+      await page.reload()
+      await expect(row(page, BEN)).toContainText("Ben Krause")
+      await ben.context().close()
+    })
+
     test("disabling an account ends its open sessions at once", async ({ browser, page, site }) => {
       await logIn(page, site, EMAIL, PASSWORD)
       await openAccounts(page)

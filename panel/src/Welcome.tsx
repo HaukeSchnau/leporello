@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import { type FormEvent, useContext, useState } from "react"
 import { Api } from "./Api.ts"
+import { NameField } from "./OwnName.tsx"
 import { Panel } from "./Panel.ts"
 
 const wording = {
@@ -18,9 +19,11 @@ export function Welcome({ token, kind }: { readonly token: string; readonly kind
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const password = String(new FormData(event.currentTarget).get("password"))
+    const form = new FormData(event.currentTarget)
+    const password = String(form.get("password"))
+    const name = String(form.get("name") ?? "")
     setBusy(true)
-    const result = await Effect.runPromise(Effect.result(Api.setPassword({ token, password })))
+    const result = await Effect.runPromise(Effect.result(Api.setPassword({ token, password, name })))
     setBusy(false)
     if (Result.isSuccess(result)) {
       await Panel.entered(registry, result.success)
@@ -43,6 +46,7 @@ export function Welcome({ token, kind }: { readonly token: string; readonly kind
     <main className="mat mat-login">
       <form className="card login" onSubmit={submit}>
         <h1 className="card-t">{wording[kind].title}</h1>
+        {kind === "welcome" && <NameField />}
         <p className="card-lead">{wording[kind].lead}</p>
         <label className="fld">
           <span className="fld-l">Neues Passwort</span>

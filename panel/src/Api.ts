@@ -39,8 +39,11 @@ export interface Revert extends Schema.Schema.Type<typeof Revert> {}
 
 const Method = Schema.Literals(["totp", "passkey"])
 
+// `name` is what the person calls themselves, and `displayName` what to show for them, which is never empty.
+const Named = { name: Schema.NullOr(Schema.String), displayName: Schema.String }
+
 const Session = Schema.Struct({
-  account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String }),
+  account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String, ...Named }),
   csrf: Schema.String,
   /** When the session runs out, unless something ends it first. */
   /** How far the login got. Only a full session reaches anything besides finishing it. */
@@ -85,6 +88,7 @@ const AccountEntry = Schema.Struct({
   role: Schema.Literals(["admin", "editor"]),
   status: Schema.Literals(["invited", "active", "disabled"]),
   createdAt: Schema.NullOr(Schema.String),
+  ...Named,
 })
 /** An account as the admin's Konten screen shows it. */
 export interface AccountEntry extends Schema.Schema.Type<typeof AccountEntry> {}
@@ -389,9 +393,13 @@ export const addPasskey = (options: { readonly csrf: string; readonly credential
 export const removePasskey = (options: { readonly csrf: string; readonly id: string }) =>
   send("DELETE", `passkeys/${options.id}`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(Security)))
 
-/** Sets the password with a one-time link's token, which also logs its person in. */
-export const setPassword = (body: { readonly token: string; readonly password: string }) =>
+/** Sets the password with a one-time link's token, which also logs its person in. An empty name leaves the one they have. */
+export const setPassword = (body: { readonly token: string; readonly password: string; readonly name?: string }) =>
   send("POST", "password", { body }).pipe(Effect.flatMap(decode(Session)))
+
+/** Gives whoever is logged in another name, which colleagues see, or none when it is empty. */
+export const rename = (options: { readonly csrf: string; readonly name: string }) =>
+  send("PUT", "account/name", { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(Session)))
 
 /** Asks for a reset mail. The answer is the same whether an account has the address or not. */
 export const requestReset = (email: string) => send("POST", "password/reset", { body: { email } }).pipe(Effect.flatMap(decode(Schema.Null)), Effect.asVoid)
@@ -812,6 +820,8 @@ const Scheduled = Schema.Struct({
   status: Schema.Literals(["approved", "conflicted", "overdue", "missed"]),
   mine: Schema.Boolean,
   by: Schema.Literals(["person", "assistant"]),
+  /** Whose it is, or for an Assistant's, whom it works for. */
+  name: Schema.String,
   /** The Page or media file it changes. */
   record: Schema.String,
   title: Schema.NullOr(Schema.String),

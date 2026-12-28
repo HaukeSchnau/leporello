@@ -11,11 +11,12 @@ declare(strict_types=1);
 // <folder>/address. It writes <folder>/cert.pem, a self-signed certificate for the allowlisted hosts that the Site's PHP
 // trusts through LEPORELLO_TEST_OUTBOUND_CA, then serves <folder>/documents.json, a map from URL to document,
 // read afresh on every request. Each connection appends a line to <folder>/connections.log as soon
-// as it is accepted, before TLS, so a test sees any attempt to fetch, whatever host it was for.
+// as it is accepted, before TLS, so a test sees any attempt to fetch, whatever host it was for. A POST gets a 200, and
+// <folder>/posts.jsonl a line with its URL and body.
 [, $folder] = $argv;
 
 $config = "$folder/openssl.cnf";
-file_put_contents($config, "[req]\ndistinguished_name = dn\n[dn]\n[ext]\nsubjectAltName = DNS:claude.ai, DNS:chatgpt.com\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,digitalSignature,keyCertSign\nextendedKeyUsage = serverAuth\n");
+file_put_contents($config, "[req]\ndistinguished_name = dn\n[dn]\n[ext]\nsubjectAltName = DNS:claude.ai, DNS:chatgpt.com, DNS:api.indexnow.org\nbasicConstraints = critical,CA:TRUE\nkeyUsage = critical,digitalSignature,keyCertSign\nextendedKeyUsage = serverAuth\n");
 $options = ['config' => $config, 'private_key_type' => OPENSSL_KEYTYPE_RSA, 'private_key_bits' => 2048, 'digest_alg' => 'sha256', 'x509_extensions' => 'ext'];
 $key = openssl_pkey_new($options);
 // openssl_csr_new() takes the key by reference.
@@ -56,6 +57,13 @@ for (;;) {
         $head .= $line;
     }
     $host = preg_match('/^Host: *([^\r\n]+)/mi', $head, $match) === 1 ? $match[1] : '';
+    if (preg_match('~\APOST (\S+) HTTP/1\.[01]\r\n~', $head, $match) === 1) {
+        $body = stream_get_contents($client, preg_match('/^Content-Length: *(\d+)/mi', $head, $length) === 1 ? (int) $length[1] : 0);
+        file_put_contents("$folder/posts.jsonl", json_encode(['url' => "https://$host$match[1]", 'body' => json_decode((string) $body, true)], JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND);
+        fwrite($client, "HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n");
+        fclose($client);
+        continue;
+    }
     $path = preg_match('~\AGET (\S+) HTTP/1\.[01]\r\n~', $head, $match) === 1 ? $match[1] : '';
     $documents = json_decode((string) @file_get_contents("$folder/documents.json"), true);
     $document = is_array($documents) ? $documents["https://$host$path"] ?? null : null;

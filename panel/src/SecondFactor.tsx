@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import { type FormEvent, useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
+import { OwnName } from "./OwnName.tsx"
 import { Panel } from "./Panel.ts"
 import { Passkey } from "./Passkey.ts"
 import { TotpSetup } from "./TotpSetup.tsx"
@@ -151,6 +152,7 @@ export function Security({ session }: { readonly session: Api.Session }) {
         </h1>
         <span className="card-sub">{session.account.email}</span>
       </header>
+      <OwnName session={session} />
       <h2 className="card-t">Passkeys</h2>
       <p className="card-lead">Mit einem Passkey meldest du dich ohne Passwort an, mit Fingerabdruck, Gesicht oder der PIN deines Geräts.</p>
       {security !== null && security.passkeys.length > 0 && (

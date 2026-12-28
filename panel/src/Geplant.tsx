@@ -160,7 +160,7 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
       )}
       <p className="gpl-what">{sentence(entry)}</p>
       <p className="gpl-hint">
-        {entry.changes === 1 ? "1 Änderung" : `${entry.changes} Änderungen`} {entry.by === "assistant" ? "von einem Assistenten" : entry.mine ? "von dir" : "von jemand anderem"}
+        {entry.changes === 1 ? "1 Änderung" : `${entry.changes} Änderungen`} {entry.by === "assistant" ? "von einem Assistenten" : entry.mine ? "von dir" : `von ${entry.name}`}
         {entry.note === null ? "" : `: ${entry.note}`}
       </p>
       {problem !== null && !editing && (

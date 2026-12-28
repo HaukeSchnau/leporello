@@ -14,22 +14,29 @@ final class SiteRequest
      * Follows no redirect, so a token in $headers goes nowhere but the Site.
      *
      * @param list<string> $headers
+     * @param bool $here whether the Site runs on this machine. Then the request goes to the web server here,
+     *     which also works before the domain leads to it, and to the origin when nothing listens here.
      * @return array{int, array<string, string>, string} status, headers by lower-case name, body; status 0 when the Site could not be reached
      */
-    public static function send(SiteFiles $site, string $method, string $path, array $headers = [], string $body = ''): array
+    public static function send(SiteFiles $site, string $method, string $path, array $headers = [], string $body = '', bool $here = false): array
     {
         $config = $site->config();
         $host = $config->hosts[0];
         $address = TestHooks::siteAddress();
-        $context = stream_context_create(['http' => [
+        $http = ['http' => [
             'method' => $method,
             'header' => [...$headers, "Host: $host", 'Content-Length: ' . strlen($body)],
             'content' => $body,
             'ignore_errors' => true,
             'follow_location' => 0,
             'timeout' => 30,
-        ]]);
-        $stream = @fopen($address === null ? $config->origin() . $path : "http://$address$path", 'r', false, $context);
+        ]];
+        $stream = false;
+        if ($address === null && $here) {
+            // The certificate may still be the old server's to renew, and nobody sits between this machine and itself.
+            $stream = @fopen("https://127.0.0.1$path", 'r', false, stream_context_create($http + ['ssl' => ['peer_name' => $host, 'verify_peer' => false, 'verify_peer_name' => false]]));
+        }
+        $stream = $stream ?: @fopen($address === null ? $config->origin() . $path : "http://$address$path", 'r', false, stream_context_create($http));
         if ($stream === false) {
             return [0, [], ''];
         }

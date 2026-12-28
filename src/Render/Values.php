@@ -179,7 +179,7 @@ final readonly class Values
         $stored = $hidden ? null : $stored;
         $type = is_string($field['type'] ?? null) ? $field['type'] : '';
         // A list may have a Translation from when each language had its own, which counts only while the Schema says so.
-        $untranslated = $hidden || $this->inOwnList || ($type === 'list' && ($field['translatable'] ?? false) !== true);
+        $untranslated = $hidden || $type === 'pages' || $this->inOwnList || ($type === 'list' && ($field['translatable'] ?? false) !== true);
         $translation = $untranslated || $this->translation === null ? null : $this->page->translation($this->translation, $path);
         $isTranslated = $translation instanceof \stdClass && property_exists($translation, 'value');
         $value = $isTranslated ? $translation->value : $stored;
@@ -190,6 +190,7 @@ final readonly class Values
             in_array($type, ['text', 'tel', 'email', 'time'], true) && ($value === null || is_string($value)) => new Text($id, $path, $value, $this->tags),
             $type === 'date' && ($value === null || (is_string($value) && preg_match(Date::STORED, $value) === 1)) => new Date($id, $path, $value, $this->lang(), $this->tags),
             $type === 'richtext' && ($value === null || $value instanceof \stdClass) => new RichText($id, $path, $value, $this, $this->tags),
+            $type === 'pages' && ($value === null || is_array($value)) => $this->pages->selected(self::strings($value), self::strings($field['of'] ?? [])),
             $type === 'link' && ($value === null || is_string($value)) => new Link($id, $path, $this->links->href($value), $this->pages->origin, fn (): PageView|File|null => $this->target($value)),
             $type === 'image' && ($value === null || is_string($value)) => is_string($value)
                 ? new Image($id, $path, $value, new Url($id, $path, $this->links->media($value), $this->pages->origin), $this->links->picture($value), $this->links->file($value), $this->tags)

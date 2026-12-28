@@ -17,7 +17,7 @@ const stateLabel = { active: "Aktiv", blocked: "Gesperrt", expired: "Abgelaufen"
 /** An account's tokens. The own account comes first. */
 interface Owned {
   readonly account: string
-  readonly email: string
+  readonly owner: string
   readonly tokens: ReadonlyArray<Api.AssistantToken>
 }
 
@@ -26,14 +26,14 @@ const date = new Intl.DateTimeFormat("de-DE", { dateStyle: "long" })
 const usedAt = (token: Api.AssistantToken) => (token.lastUsedAt === null ? "Noch nie benutzt" : `Zuletzt benutzt am ${time.format(new Date(token.lastUsedAt))}`)
 
 const load = (session: Api.Session): Effect.Effect<ReadonlyArray<Owned>, Attempt.Failure> => {
-  const own = { id: session.account.id, email: session.account.email }
+  const own = session.account
   const others =
     session.account.role === "admin"
       ? Api.accounts.pipe(Effect.map((accounts) => accounts.filter((account) => account.id !== own.id && account.status !== "invited")))
       : Effect.succeed([])
   return others.pipe(
     Effect.flatMap((accounts) =>
-      Effect.forEach([own, ...accounts], ({ id, email }) => Api.assistantTokens(id).pipe(Effect.map((tokens) => ({ account: id, email, tokens }))), { concurrency: 4 }),
+      Effect.forEach([own, ...accounts], ({ id, name, email }) => Api.assistantTokens(id).pipe(Effect.map((tokens) => ({ account: id, owner: name ?? email, tokens }))), { concurrency: 4 }),
     ),
   )
 }
@@ -100,10 +100,10 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
       replace(account, token)
     })
 
-  const list = ({ account, email, tokens }: Owned) => {
+  const list = ({ account, owner, tokens }: Owned) => {
     const mine = account === session.account.id
     return (
-      <ul className="ast-list" aria-label={mine ? "Deine Zugänge" : `Zugänge von ${email}`}>
+      <ul className="ast-list" aria-label={mine ? "Deine Zugänge" : `Zugänge von ${owner}`}>
         {tokens
           .filter((token) => token.state !== "revoked")
           .map((token) => (
@@ -156,8 +156,8 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
 
   const own = owned?.[0]
   const others = (owned ?? []).slice(1).filter(({ tokens }) => tokens.some((token) => token.state !== "revoked"))
-  const revoked = (owned ?? []).flatMap(({ account, email, tokens }) =>
-    tokens.filter((token) => token.state === "revoked").map((token) => ({ token, email: account === session.account.id ? null : email })),
+  const revoked = (owned ?? []).flatMap(({ account, owner, tokens }) =>
+    tokens.filter((token) => token.state === "revoked").map((token) => ({ token, owner: account === session.account.id ? null : owner })),
   )
 
   return (
@@ -212,7 +212,7 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
           <p className="card-lead">Du kannst sie widerrufen und ihnen das Veröffentlichen nehmen. Erlauben kann es nur die Person selbst.</p>
           {others.map((owner) => (
             <div key={owner.account}>
-              <h3 className="ast-owner">{owner.email}</h3>
+              <h3 className="ast-owner">{owner.owner}</h3>
               {list(owner)}
             </div>
           ))}
@@ -223,9 +223,9 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
         <details className="ast-gone">
           <summary>Widerrufene Zugänge ({revoked.length})</summary>
           <ul className="ast-list" aria-label="Widerrufene Zugänge">
-            {revoked.map(({ token, email }) => (
+            {revoked.map(({ token, owner }) => (
               <li className="ast" key={token.id}>
-                <Entry token={token} owner={email} />
+                <Entry token={token} owner={owner} />
               </li>
             ))}
           </ul>

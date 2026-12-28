@@ -1,0 +1,86 @@
+.pg-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pg-token {
+  position: relative;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  background: color-mix(in srgb, var(--c-ink) 7%, var(--c-surf));
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.pg-token > span:first-child {
+  padding-left: 10px;
+}
+
+.pg-token button {
+  flex: none;
+  text-align: center;
+  width: 30px;
+  height: 32px;
+  font-size: 18px;
+}
+
+.pg-token button:focus-visible {
+  outline-offset: -2px;
+  border-radius: 6px;
+}
+
+.pg-token .pg-move {
+  color: var(--c-mute);
+  font-size: 15px;
+  cursor: grab;
+  touch-action: none;
+}
+
+.pg-token small,
+.pg-search small {
+  color: var(--c-mute);
+  font-size: calc(12px + var(--up));
+}
+
+.pg-search {
+  scroll-margin-block: 16px;
+  margin-top: 4px;
+  border: 1px solid var(--c-line);
+  border-radius: 8px;
+  padding: 4px 8px;
+  min-width: 0;
+}
+
+.pg-search [role="listbox"] {
+  overflow-y: auto;
+  max-height: min(32dvh, 244px);
+  overscroll-behavior: contain;
+}
+
+.pg-search [role="option"] {
+  display: grid;
+  width: 100%;
+  padding: 7px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+}
+
+.pg-search [aria-selected="true"] {
+  box-shadow: inset 3px 0 var(--c-ink);
+}
+
+.pg-search [role="option"]:hover {
+  background: color-mix(in srgb, var(--c-ink) 8%, transparent);
+}
+
+@media (max-width: 899px) {
+  .pg-token button,
+  .pg-tokens > button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

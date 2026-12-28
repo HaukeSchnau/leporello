@@ -18,7 +18,7 @@ final readonly class Config
     /** A host name: lower-case labels of letters, digits and inner hyphens, joined by dots. */
     private const string HOST = '/\A[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\z/';
 
-    private const array KEYS = ['hosts', 'zone', 'smtp', 'trustedProxies', 'limits'];
+    private const array KEYS = ['hosts', 'zone', 'smtp', 'trustedProxies', 'limits', 'indexNow'];
     private const array SMTP_KEYS = ['host', 'port', 'user', 'from', 'encryption'];
 
     /**
@@ -30,6 +30,7 @@ final readonly class Config
     /**
      * @param non-empty-list<string> $hosts the host names the Site answers on, the canonical one first
      * @param list<string> $trustedProxies the IP addresses whose forwarded headers name the client
+     * @param ?string $indexNow the key by which search engines know the Site's messages; it is public
      */
     private function __construct(
         public array $hosts,
@@ -37,6 +38,7 @@ final readonly class Config
         public ?Smtp $smtp,
         public array $trustedProxies,
         public int $mailsPerHour,
+        public ?string $indexNow,
     ) {}
 
     /**
@@ -51,7 +53,7 @@ final readonly class Config
         }
         $problems = [];
         foreach (array_diff(array_keys($config), self::KEYS) as $key) {
-            $problems[] = ['path' => (string) $key, 'message' => 'is not a setting; the settings are hosts, zone, smtp, trustedProxies and limits'];
+            $problems[] = ['path' => (string) $key, 'message' => 'is not a setting; the settings are hosts, zone, smtp, trustedProxies, limits and indexNow'];
         }
 
         $hosts = [];
@@ -104,8 +106,14 @@ final readonly class Config
             $mailsPerHour = null;
         }
 
+        $indexNow = $config['indexNow'] ?? null;
+        if ($indexNow !== null && (!is_string($indexNow) || preg_match('/\A[a-zA-Z0-9-]{8,128}\z/', $indexNow) !== 1)) {
+            $problems[] = ['path' => 'indexNow', 'message' => 'must be a key of 8 to 128 letters, digits and hyphens'];
+            $indexNow = null;
+        }
+
         return $problems === [] && $hosts !== [] && $zone !== null && $mailsPerHour !== null
-            ? new self($hosts, new \DateTimeZone($zone), $smtp, $proxies, $mailsPerHour)
+            ? new self($hosts, new \DateTimeZone($zone), $smtp, $proxies, $mailsPerHour, $indexNow)
             : $problems;
     }
 

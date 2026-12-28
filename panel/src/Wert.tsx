@@ -31,6 +31,12 @@ export function Wert(props: { readonly field: Dump.Field | undefined; readonly v
   if (value === null || value === undefined || value === "") return <Leer />
   if (isDoc(value)) return <Text doc={value} context={context} />
   switch (field?.type) {
+    case "pages":
+      if (!Array.isArray(value)) return <Plain value={value} />
+      return value.map((id) => {
+        const page = context.pages.find((candidate) => candidate.id === id)
+        return page?.title ?? page?.path ?? "Seite gelöscht"
+      }).join(", ")
     case "list":
       return (
         <ol className="wt-list">

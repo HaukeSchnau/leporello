@@ -21,8 +21,10 @@ use Leporello\Changes\Redact;
 use Leporello\Changes\Schedule;
 use Leporello\Content\Ids;
 use Leporello\Content\Unreadable;
+use Leporello\Deploy\Archive;
 use Leporello\Deploy\Deploy;
 use Leporello\Deploy\DeployError;
+use Leporello\Deploy\LocalDocroot;
 use Leporello\Deploy\Preflight;
 use Leporello\Deploy\Sftp;
 use Leporello\Design\Design;
@@ -119,12 +121,20 @@ final class Cli
                          LEPORELLO_SFTP_KNOWN_HOSTS_FILE name, the deploy secret from
                          LEPORELLO_DEPLOY_SECRET_FILE, and on the first Deploy
                          LEPORELLO_ADMIN_EMAIL and LEPORELLO_ADMIN_PASSWORD_FILE
+          deploy --archive <file> <docroot> [--first]
+                         the same for a server without SFTP: write the release to <file>, a .tar.gz to
+                         upload there, and print the command to run there as root or as the owner of
+                         <docroot>; --first also takes the repository's Content and media for an empty
+                         <docroot>, and makes LEPORELLO_ADMIN_EMAIL the first admin
+          deploy         on a webspace, as that command runs it
           rollback <sftp-url> [--to <release>]
                          point the webspace at sftp://user@host/path back at the last release before
                          the live one that was live and passed its health check, or at <release>; when
                          that release reads an older content format, the live release first migrates
                          the Content down, or restores the snapshot taken before a step that cannot be
                          reversed; reads the credentials as deploy does
+          rollback [--to <release>]
+                         the same on the webspace, for a server without SFTP
           preflight      on a webspace, as php releases/<ID>/vendor/bin/leporello preflight: check
                          that release <ID> can take over, as a Deploy does before its switch
           pull <url>     replace this repository's Content and media records with the Site's at <url>;
@@ -177,7 +187,11 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:create' => self::createSnapshotToken($site, $arguments[1]),
                 $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
+                $arguments === ['deploy'] => self::onServer('deploy', static fn (Deploy $deploy, string $id): array => $deploy($id)),
+                in_array(count($arguments), [4, 5], true) && array_slice($arguments, 0, 2) === ['deploy', '--archive'] && ($arguments[4] ?? '--first') === '--first' => self::archive($site, $arguments[2], $arguments[3], isset($arguments[4])),
                 count($arguments) === 2 && $arguments[0] === 'deploy' => self::deploy($site, $arguments[1]),
+                $arguments === ['rollback'] => self::onServer('rollback', static fn (Deploy $deploy): array => $deploy->rollback()),
+                count($arguments) === 3 && array_slice($arguments, 0, 2) === ['rollback', '--to'] => self::onServer('rollback', static fn (Deploy $deploy): array => $deploy->rollback($arguments[2])),
                 count($arguments) === 2 && $arguments[0] === 'rollback' => self::rollback($site, $arguments[1], null),
                 count($arguments) === 4 && $arguments[0] === 'rollback' && $arguments[2] === '--to' => self::rollback($site, $arguments[1], $arguments[3]),
                 $arguments === ['preflight'] => self::preflight($site),
@@ -514,8 +528,30 @@ final class Cli
      */
     private static function deploy(SiteFiles $site, string $url): array
     {
+        return self::release($site, static fn (string $id, string $scratch): array => (new Deploy($site, Sftp::open($url, $scratch), dirname(__DIR__), $scratch))($id));
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function archive(SiteFiles $site, string $file, string $docroot, bool $first): array
+    {
+        $admin = $first ? (string) getenv('LEPORELLO_ADMIN_EMAIL') : null;
+        if ($admin === '') {
+            throw new DeployError('A first Deploy makes the first admin. Set LEPORELLO_ADMIN_EMAIL to their address.');
+        }
+
+        return self::release($site, static fn (string $id, string $scratch): array => Archive::write($site, $id, dirname(__DIR__), $scratch, $file, rtrim($docroot, '/'), $admin));
+    }
+
+    /**
+     * Builds the release, renders every Page, and hands it over once both pass.
+     *
+     * @param \Closure(string, string): array<string, mixed> $deliver gets the release's ID and a private folder
+     * @return array{int, array<string, mixed>}
+     */
+    private static function release(SiteFiles $site, \Closure $deliver): array
+    {
         if ($site->webspace !== null) {
-            throw new DeployError('deploy runs in the Site\'s repository, not on a webspace.');
+            throw new DeployError('This deploy runs in the Site\'s repository, not on a webspace.');
         }
         self::requireReleaseVendor($site->code);
         [$exitCode, $built] = self::build($site);
@@ -531,10 +567,43 @@ final class Cli
         $scratch = sys_get_temp_dir() . '/leporello-deploy-' . bin2hex(random_bytes(8));
         mkdir($scratch, 0700);
         try {
-            return [0, (new Deploy($site, Sftp::open($url, $scratch), dirname(__DIR__), $scratch))($id)];
+            return [0, $deliver($id, $scratch)];
         } finally {
             self::removeTree($scratch);
         }
+    }
+
+    /**
+     * Runs a Deploy or a rollback on the server, in the release this command belongs to.
+     *
+     * @param \Closure(Deploy, string): array<string, mixed> $run gets the release's ID too
+     * @return array{int, array<string, mixed>}
+     */
+    private static function onServer(string $command, \Closure $run): array
+    {
+        [$docroot, $release] = [(string) getcwd(), self::ownRelease()];
+        if (dirname($release) !== realpath("$docroot/releases")) {
+            throw new DeployError("$command without a target runs on the server, from the docroot, as php releases/<ID>/vendor/bin/leporello $command. In the Site's repository, name the target.");
+        }
+        $owner = fileowner($docroot);
+        if (function_exists('posix_geteuid') && ($owner === 0 || posix_geteuid() !== $owner)) {
+            throw new DeployError($owner === 0
+                ? "The docroot belongs to root, but the web server's PHP must write into it. Give it to that user with everything in it, as chown -R www-data: $docroot does on Ubuntu, then run the command again."
+                : 'This runs as the user the docroot belongs to, so that the web server\'s PHP can change what it writes. The command deploy --archive prints does that.');
+        }
+        $scratch = sys_get_temp_dir() . "/leporello-$command-" . bin2hex(random_bytes(8));
+        mkdir($scratch, 0700);
+        try {
+            return [0, $run(new Deploy(SiteFiles::release($docroot, $release), new LocalDocroot($docroot), dirname(__DIR__), $scratch), basename($release))];
+        } finally {
+            self::removeTree($scratch);
+        }
+    }
+
+    /** The release this package sits in, as `<release>/vendor/leporello/cms/`. */
+    private static function ownRelease(): string
+    {
+        return dirname(__DIR__, 4);
     }
 
     /**
@@ -608,8 +677,7 @@ final class Cli
      */
     private static function preflight(SiteFiles $site): array
     {
-        // This package sits in <release>/vendor/leporello/cms/.
-        $release = dirname(__DIR__, 4);
+        $release = self::ownRelease();
         if ($site->webspace === null || dirname($release) !== realpath("$site->webspace/releases")) {
             throw new DeployError('preflight runs on the webspace, from its docroot, as php releases/<ID>/vendor/bin/leporello preflight for the release it checks.');
         }

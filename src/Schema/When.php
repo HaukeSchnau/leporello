@@ -6,7 +6,7 @@ namespace Leporello\Schema;
 
 /**
  * When a Field shows: while a select or a toggle above it, among the same Fields, holds one of some values, or
- * while a link, an image or a file above it is filled.
+ * while a link, pages, an image or a file above it is filled.
  *
  * While it doesn't, the Field is hidden: it keeps its value, but nothing checks it, asks for it, wants it
  * translated or shows it, until it shows again. `Fields` and everything that reads the dump ask

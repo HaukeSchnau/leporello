@@ -17,6 +17,7 @@ use Leporello\Render\HtmlCache;
 use Leporello\Render\OldAddresses;
 use Leporello\Render\Rendered;
 use Leporello\Render\Renderer;
+use Leporello\Search\IndexNow;
 use Leporello\Search\SearchIndex;
 use Leporello\Serve;
 use Leporello\SiteFiles;
@@ -93,6 +94,14 @@ final class Front
             return $answer === null
                 ? [404, self::statusPage('Not Found'), []]
                 : [200, json_encode($answer, JSON_THROW_ON_ERROR), ['Content-Type' => 'application/json', 'Cache-Control' => 'no-store']];
+        }
+        $indexNow = $site->config()->indexNow;
+        if ($indexNow !== null && $path === "/$indexNow.txt") {
+            return [200, $indexNow, ['Content-Type' => 'text/plain; charset=utf-8']];
+        }
+        if (!Serve::takes(self::host())) {
+            // Before the tick and the wake-up below, since what they publish counts too.
+            IndexNow::afterTheAnswer($site);
         }
         $cache = HtmlCache::of($site);
         $zone = $cache?->zoneLearnedFrom($apacheTime);

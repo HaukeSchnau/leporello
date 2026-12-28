@@ -426,7 +426,7 @@ final class DeployTest extends TestCase
         self::assertStringContainsString('"format": 2', (string) file_get_contents("$this->site/content/home/page.json"));
 
         // In that order. The endpoint migrates only on the live release, so the switch came before it.
-        self::assertSame(['POST /_leporello/deploy/preflight 200', 'POST /_leporello/deploy/snapshot 200', 'POST /_leporello/deploy/migrate 200'], $this->deploySteps());
+        self::assertSame(['POST /_leporello/deploy/doctor 200', 'POST /_leporello/deploy/preflight 200', 'POST /_leporello/deploy/snapshot 200', 'POST /_leporello/deploy/migrate 200'], $this->deploySteps());
     }
 
     public function testRollbackPointsTheSiteAtTheReleaseBefore(): void
@@ -880,6 +880,172 @@ final class DeployTest extends TestCase
         self::assertSame(['ok' => true, 'steps' => []], $report['checks']['migrations']);
     }
 
+    public function testAnArchiveAndItsCommandInstallTheSiteOnAServerWithoutSftp(): void
+    {
+        $archive = $this->archive(first: true);
+        self::assertSame(0600, fileperms($archive['archive']) & 0777);
+        $this->assertNoSecretIn($archive['command']);
+
+        [$exitCode, $stdout, $stderr] = $this->onTheServer($archive['command']);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr . $this->serverLog());
+        $result = self::decode($stdout);
+        $id = $archive['release'];
+        self::assertSame([$id, "00000001-$id", true, self::ADMIN], [$result['release'], $result['pointer'], $result['installed'], $result['firstAdmin']]);
+        $this->assertServes($id, 'Ausgabe 1');
+        self::assertSame(404, $this->get('/content/home/page.json')['status']);
+        self::assertSame($this->tree("$this->repo/content"), $this->tree("$this->site/content"));
+        self::assertSame($this->tree("$this->repo/media"), $this->tree("$this->site/media"));
+        self::assertDirectoryDoesNotExist("$this->site/releases/$id/content");
+        self::assertContains(self::at($result, 'doctor', 'lock'), ['flock', 'mkdir']);
+        // Its secret opened the deploy endpoints for this run alone.
+        self::assertFileDoesNotExist("$this->site/storage/deploy.json");
+
+        // The first admin chooses the password through the link, which a second run replaces while nobody has one.
+        $old = self::at($result, 'firstAdminLink', 'url');
+        [$exitCode, $stdout] = $this->onTheServer($archive['command']);
+        self::assertSame(0, $exitCode, $stdout);
+        $again = self::decode($stdout);
+        self::assertSame(["00000001-$id", false], [$again['pointer'], $again['installed']]);
+        $new = self::at($again, 'firstAdminLink', 'url');
+        self::assertIsString($new);
+        self::assertStringStartsWith('https://backstube-moewe.test/panel/#/willkommen/', $new);
+        self::assertSame(404, $this->choosePassword($old));
+        self::assertSame(200, $this->choosePassword($new));
+        $login = $this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], json_encode(['email' => self::ADMIN, 'password' => self::ADMIN_PASSWORD], JSON_THROW_ON_ERROR));
+        self::assertSame(200, $login['status'], $login['body']);
+        self::assertNull(self::decode($this->onTheServer($archive['command'])[1])['firstAdminLink']);
+    }
+
+    public function testAnArchiveUpdatesTheSiteAsADeployOverSftpDoes(): void
+    {
+        $first = $this->deployRelease();
+        $this->publishOnTheWebspace();
+        $home = (string) file_get_contents("$this->site/content/home/page.json");
+        $this->nextEdition();
+        $this->shipMigrations('identity');
+        // Written for a first Deploy by mistake: the Content of the webspace stays.
+        $archive = $this->archive(first: true);
+        $id = $archive['release'];
+
+        [$exitCode, $stdout, $stderr] = $this->onTheServer($archive['command']);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $result = self::decode($stdout);
+        self::assertSame(["00000002-$id", false, null, null], [$result['pointer'], $result['installed'], $result['firstAdmin'], $result['firstAdminLink']]);
+        self::assertSame(['POST /_leporello/deploy/preflight 200', 'POST /_leporello/deploy/snapshot 200', 'POST /_leporello/deploy/migrate 200'], array_slice($this->deploySteps(), -3));
+        $zip = new \ZipArchive();
+        self::assertTrue($zip->open("$this->site/storage/snapshots/$id.zip"));
+        self::assertSame($home, $zip->getFromName('content/home/page.json'));
+        $zip->close();
+        self::assertStringContainsString('Live geändert', (string) file_get_contents("$this->site/content/home/page.json"));
+        self::assertDirectoryDoesNotExist("$this->site/releases/$id/content");
+        $this->assertServes($id, 'Ausgabe 2');
+
+        [$exitCode, $stdout, $stderr] = $this->onTheServer($archive['rollback']);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        self::assertSame([$first, $id, 1], [self::decode($stdout)['release'], self::decode($stdout)['from'], self::at(self::decode($stdout), 'migration', 'format')]);
+        $this->assertServes($first, 'Ausgabe 1');
+        self::assertFileDoesNotExist("$this->site/storage/deploy.json");
+    }
+
+    public function testAnArchiveThatArrivedInPartChangesNothing(): void
+    {
+        $first = $this->deployRelease();
+        $this->nextEdition();
+        $archive = $this->archive();
+        $bytes = (string) file_get_contents($archive['archive']);
+        file_put_contents($archive['archive'], substr($bytes, 0, intdiv(strlen($bytes), 2)));
+
+        [$exitCode, $stdout, $stderr] = $this->onTheServer($archive['command']);
+
+        self::assertNotSame(0, $exitCode, $stdout . $stderr);
+        self::assertDirectoryDoesNotExist("$this->site/releases/{$archive['release']}");
+        self::assertSame(["00000001-$first"], self::names("$this->site/pointers"));
+
+        file_put_contents($archive['archive'], $bytes);
+        [$exitCode, $stdout, $stderr] = $this->onTheServer($archive['command']);
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        self::assertSame([$first, $archive['release']], self::names("$this->site/releases"));
+        $this->assertServes($archive['release'], 'Ausgabe 2');
+    }
+
+    public function testTheCommandFinishesAnInstallThatWasCutShortBehindTheSwitch(): void
+    {
+        $archive = $this->archive(first: true);
+        self::assertSame(0, $this->onTheServer($archive['command'])[0]);
+        $id = $archive['release'];
+        // As a run left it that ended once the pointer was written.
+        foreach (['index.php', '.htaccess', "releases/$id/.healthy", 'storage/doctor/report.json', ...array_map(static fn (string $name): string => "storage/accounts/$name", self::names("$this->site/storage/accounts"))] as $file) {
+            is_file("$this->site/$file") && unlink("$this->site/$file");
+        }
+
+        [$exitCode, $stdout, $stderr] = $this->onTheServer($archive['command']);
+
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $result = self::decode($stdout);
+        self::assertSame(["00000001-$id", true], [$result['pointer'], $result['installed']]);
+        self::assertIsString(self::at($result, 'firstAdminLink', 'url'));
+        self::assertFileExists("$this->site/releases/$id/.healthy");
+        self::assertFileExists("$this->site/storage/doctor/report.json");
+        $this->assertServes($id, 'Ausgabe 1');
+    }
+
+    public function testAnArchiveWhoseReleaseFailsOnTheServerGoesBackToTheOneBefore(): void
+    {
+        $first = $this->deployRelease();
+        $this->breakOnTheHost();
+        $this->nextEdition();
+
+        [$exitCode, $stdout] = $this->onTheServer($this->archive()['command']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString("back on release $first", self::error($stdout));
+        $this->assertServes($first, 'Ausgabe 1');
+    }
+
+    public function testAHealthyReleaseStaysLiveWhenItsCommandRunsAgainWhileTheSiteFails(): void
+    {
+        $this->deployRelease();
+        $this->nextEdition();
+        $archive = $this->archive();
+        self::assertSame(0, $this->onTheServer($archive['command'])[0]);
+        // A failure the release before would have too.
+        chmod("$this->site/content/home/page.json", 0);
+
+        [$exitCode, $stdout] = $this->onTheServer($archive['command']);
+
+        chmod("$this->site/content/home/page.json", 0644);
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('so it stays live', self::error($stdout));
+        self::assertSame(["00000002-{$archive['release']}"], self::names("$this->site/pointers"));
+    }
+
+    public function testAnOldArchiveNeverReplacesANewerRelease(): void
+    {
+        $old = $this->archive(first: true);
+        $this->nextEdition();
+        $new = $this->archive(first: true, file: 'neu.tar.gz');
+        self::assertSame(0, $this->onTheServer($new['command'])[0]);
+
+        [$exitCode, $stdout] = $this->onTheServer($old['command']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString("Release {$new['release']} is live and newer", self::error($stdout));
+        $this->assertServes($new['release'], 'Ausgabe 2');
+    }
+
+    public function testAnArchiveWithoutTheContentSaysWhatAnEmptyDocrootNeeds(): void
+    {
+        [$exitCode, $stdout] = $this->onTheServer($this->archive()['command']);
+
+        self::assertSame(1, $exitCode, $stdout);
+        self::assertStringContainsString('--first', self::error($stdout));
+        self::assertSame(['releases'], array_values(array_diff(self::names($this->site), ['storage'])));
+        self::assertSame(404, $this->get('/')['status']);
+    }
+
     public function testATemplateThatThrowsIsRefusedBeforeAnyUpload(): void
     {
         $this->edit('site/layout.php', '<main>', '<main><?php throw new \RuntimeException("Kaputt") ?>');
@@ -977,6 +1143,45 @@ final class DeployTest extends TestCase
     private function rollback(?string $to = null): array
     {
         return self::finish($this->startDeploy([], 'rollback', $to === null ? [] : ['--to', $to]));
+    }
+
+    /** @return array{release: string, archive: string, command: string, rollback: string} what `deploy --archive` wrote for this webspace, as if uploaded to the server */
+    private function archive(bool $first = false, string $file = 'website.tar.gz'): array
+    {
+        $process = proc_open([PHP_BINARY, "$this->repo/vendor/bin/leporello", 'deploy', '--archive', "$this->secrets/$file", $this->site, ...($first ? ['--first'] : [])], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->repo, ['LEPORELLO_ADMIN_EMAIL' => self::ADMIN] + getenv());
+        self::assertIsResource($process);
+        [$exitCode, $stdout, $stderr] = self::finish(['process' => $process, 'pipes' => $pipes]);
+        self::assertSame(0, $exitCode, $stdout . $stderr);
+        $answer = self::decode($stdout);
+        self::assertSame(hash_file('sha256', "$this->secrets/$file"), $answer['sha256']);
+        self::assertIsString($answer['release']);
+        self::assertIsString($answer['archive']);
+        self::assertIsString($answer['command']);
+        self::assertIsString($answer['rollback']);
+
+        return ['release' => $answer['release'], 'archive' => $answer['archive'], 'command' => $answer['command'], 'rollback' => $answer['rollback']];
+    }
+
+    /**
+     * Runs a printed command in the folder the archive was uploaded to, as somebody pastes it into a console.
+     *
+     * @return array{int, string, string}
+     */
+    private function onTheServer(string $command): array
+    {
+        $mailbox = str_contains($command, ' rollback') ? [] : ['LEPORELLO_SMTP_PASSWORD_FILE' => "$this->secrets/smtp-password"];
+        $process = proc_open(['sh', '-c', $command], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $this->secrets, $mailbox + ['LEPORELLO_TEST_SITE_ADDRESS' => $this->address, 'PATH' => dirname(PHP_BINARY) . ':' . getenv('PATH')] + getenv());
+        self::assertIsResource($process);
+
+        return self::finish(['process' => $process, 'pipes' => $pipes]);
+    }
+
+    /** @return int the status of choosing the admin's password through $link */
+    private function choosePassword(mixed $link): int
+    {
+        self::assertIsString($link);
+
+        return $this->request('POST', '/panel/api/password', ['Content-Type' => 'application/json'], json_encode(['token' => basename($link), 'password' => self::ADMIN_PASSWORD], JSON_THROW_ON_ERROR))['status'];
     }
 
     /** @return string the release of a Deploy that must succeed */
