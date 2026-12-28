@@ -5,6 +5,7 @@ export default defineConfig({
   // The Site serves the bundle under /panel/ (src/Http/PanelBundle.php).
   base: "/panel/",
   plugins: [react()],
+  worker: { format: "es" },
   build: {
     target: "es2023",
     outDir: "dist",

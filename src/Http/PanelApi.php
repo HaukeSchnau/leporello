@@ -1028,7 +1028,7 @@ final readonly class PanelApi
      * Everyone's drafts, the one saved last first: of which Page, media file or the Site Fields, and whose. A
      * Page that a draft creates is in no list but its author's, so it brings its Template along.
      *
-     * @return list<array{record: string, title: ?string, by: string, mine: bool, changes: int, days: ?int, created?: string}>
+     * @return list<array{record: string, title: ?string, by: string, mine: bool, changes: int, days: ?int, created?: string, exchanges?: true}>
      */
     private function teamDrafts(Account $account, EditingChangeSets $sets): array
     {
@@ -1045,7 +1045,7 @@ final readonly class PanelApi
                 'mine' => $set->author === self::author($account),
                 'changes' => count($sets->shown($set)),
                 'days' => EditingChangeSets::days($set->updatedAt()),
-            ] + ($new === null ? [] : ['created' => $new[1]->template]);
+            ] + ($new === null ? [] : ['created' => $new[1]->template]) + ($sets->exchanges($set) === null ? [] : ['exchanges' => true]);
         }, $sets->allDrafts());
     }
 
@@ -1285,14 +1285,19 @@ final readonly class PanelApi
             array_values(MediaFile::fieldsOf($file)),
         );
 
+        $set = $sets->of(self::author($account), $id);
+        $next = $set === null ? null : $sets->exchanges($set);
+        $files = new FilesApi($this->site, self::author($account));
+
         return self::json(200, [
             'media' => self::mediaEntry($library, $file),
             'record' => $file->decoded(),
             'fields' => $fields,
             'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
+            'versions' => array_map(static fn (array $entry): array => $entry + $library->urls($id, $entry['version']), $files->versions($id)),
             'shapes' => $this->shapes($id),
-            'versions' => array_map(static fn (array $entry): array => $entry + $library->forPanel()->urls($id, $entry['version']), (new FilesApi($this->site, self::author($account)))->versions($id)),
-            'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
+            'next' => $next === null ? null : ['version' => $next, 'called' => $library->nameOf($id, $next['name'])] + $library->urls($id, $next),
+            'changeSet' => $this->changeSet($sets, $set),
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
         ]);
     }
@@ -1340,9 +1345,9 @@ final readonly class PanelApi
     }
 
     /**
-     * Stores the body as a new version of the file and puts it online, wherever the file stands: the bytes are
-     * checked and resized as an upload's. A replacement keeps the file's kind. When they are the ones online now, the
-     * answer is `same`. A PDF's text is read once its bytes are live.
+     * Stores the body as a new version of the file and has the person's draft of it exchange the current one for that:
+     * the bytes are checked and resized as an upload's. A replacement keeps the file's kind. When they are the ones
+     * online now, the answer is `same`. The draft is written here and not by the panel, whose tab may be closed by now.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -1355,19 +1360,41 @@ final readonly class PanelApi
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
         }
 
-        return $this->received($request, function (string $path, string $name) use ($account, $library, $id, $current): array {
+        return $this->withReceipt($request, $account, fn (): array => $this->received($request, function (string $path, string $name) use ($account, $library, $id, $current): array {
             $upload = Upload::check($path, $name);
             if (MediaFile::replacementProblem($current, $upload) !== null) {
                 return self::json(422, ['error' => 'Eine Datei ersetzt du nur durch eine Datei derselben Art.', 'code' => 'kind']);
             }
             $version = $library->add($id, $path, $upload, $name);
-            $answer = (new FilesApi($this->site, self::author($account)))->useVersion($id, $version) + ['version' => $version] + $library->urls($id, $version);
-            if ($answer['result'] === 'same') {
-                return self::json(200, $answer);
-            }
+            $answer = ['result' => $this->editingSets()->exchange(self::author($account), $id, $version)];
 
-            return self::json(201, $answer + $this->text($library, $id, $version, $answer));
-        });
+            return match ($answer['result']) {
+                'gone' => self::json(404, ['error' => 'Diese Datei gibt es nicht mehr.']),
+                'same' => self::json(200, $answer),
+                'draft' => self::json(201, $answer + $this->text($library, $id, $version, $answer)),
+            };
+        }));
+    }
+
+    /**
+     * Answers an upload under the receipt that `X-Leporello-Upload` names, if any, so that receivedFiles() can say
+     * what became of it.
+     *
+     * @param \Closure(?\Closure(string): void, ?Receipts): array{int, string, array<string, string>} $answer
+     * @return array{int, string, array<string, string>}
+     */
+    private function withReceipt(Request $request, Account $account, \Closure $answer): array
+    {
+        $key = $request->header('X-Leporello-Upload');
+        if ($key === '') {
+            return $answer(null, null);
+        }
+        if (!Receipts::isKey($key)) {
+            return self::json(400, ['error' => 'X-Leporello-Upload ist eine ULID.']);
+        }
+        $receipts = new Receipts($this->site, self::author($account));
+
+        return $receipts->during($key, static fn (\Closure $note): array => $answer($note, $receipts));
     }
 
     /**
@@ -1415,7 +1442,7 @@ final readonly class PanelApi
     /**
      * Reads a PDF version's text, so search finds what it says. A PDF that runs PHP out of memory
      * ends the request, so its 201, which says the text was not read, goes out from the shutdown.
-     * The file is live by then and a Page may use it, so the search index is brought up to it.
+     * A new file is live by then and a Page may use it, so the search index is brought up to it.
      *
      * @param array{name: string, type: string, size: int, width?: int, height?: int} $version
      * @param array<string, mixed> $answer what the request answers besides
@@ -1465,25 +1492,17 @@ final readonly class PanelApi
      */
     private function upload(Request $request, Account $account): array
     {
-        $key = $request->header('X-Leporello-Upload');
-        if ($key !== '' && !Receipts::isKey($key)) {
-            return self::json(400, ['error' => 'X-Leporello-Upload ist eine ULID.']);
-        }
-
-        $receipts = new Receipts($this->site, self::author($account));
-        $answer = fn (?\Closure $note = null): array => $this->received($request, function (string $path, string $name) use ($request, $account, $key, $receipts, $note): array {
+        return $this->withReceipt($request, $account, fn (?\Closure $note, ?Receipts $receipts): array => $this->received($request, function (string $path, string $name) use ($request, $account, $receipts, $note): array {
             $waits = $request->header('X-Leporello-More') !== '';
             [$file, $answer] = (new Import($this->site, self::author($account)))->file($path, $name, $waits, $note);
-            $isAlone = $answer['result'] === 'waits' && $key !== '' && $receipts->isAlone($key);
+            $isAlone = $answer['result'] === 'waits' && $receipts?->isAlone($request->header('X-Leporello-Upload')) === true;
             // The same file may wait from an upload before, and this one asks for it online.
             if ($isAlone || (!$waits && $answer['result'] === 'known' && in_array($file->id, array_column($this->editingSets()->arriving(self::author($account)), 'page'), true))) {
                 $this->publishWaiting($account);
             }
 
             return $this->imported($file, $answer);
-        });
-
-        return $key === '' ? $answer() : $receipts->during($key, $answer);
+        }));
     }
 
     /**

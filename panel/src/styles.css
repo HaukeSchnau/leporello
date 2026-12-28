@@ -3876,14 +3876,29 @@ html {
   .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-page {
     display: none;
   }
+  /* With a draft there are three buttons, and no room for a name beside them. */
+  .bar:has(.btn-names ~ .btn-names ~ .btn-names) > .bar-page {
+    display: none;
+  }
+  .bar:has(.btn-names ~ .btn-names ~ .btn-names):has(.up-sign) > .bar-back,
   .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-back {
     font-size: 0;
     min-width: 32px;
     text-decoration: none;
   }
+  .bar:has(.btn-names ~ .btn-names ~ .btn-names):has(.up-sign) > .bar-back::before,
   .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-back::before {
     content: "‹";
     font-size: 26px;
+  }
+  /* What an upload says takes the place of the name, so the row never wraps and the buttons stay where they are. */
+  .bar:has(.bar-acts) > .up-sign:not([data-waits]) {
+    flex: 1 1 0;
+    min-width: 0;
+    height: var(--names);
+  }
+  .bar:has(.bar-acts):has(.up-sign) > .bar-page {
+    display: none;
   }
   /* The message is gone with the last file, and the history is there again. */
   .bar:has(.up-sign[data-waits]) #verlauf-button {

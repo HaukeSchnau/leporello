@@ -6,7 +6,6 @@ namespace Leporello\Http;
 
 use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeLog;
-use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\FileDeletion;
@@ -15,19 +14,17 @@ use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
-use Leporello\Media\Focus;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
 use Leporello\SiteFiles;
-use Leporello\TestHooks;
 use Leporello\Users\People;
 
 /**
- * What the panel does to files of the library in one press, live at once and with "Rückgängig" beside it: another
- * version in place of the current one, several files deleted with the entries that list them, and several photos
- * described together. Each is one Change set.
+ * What the panel does to files of the library outside a record's form. Another version in place of the current one is
+ * the person's draft of the file, like any other change. Several files deleted with the entries that list them, and
+ * several photos described together, are live at once with "Rückgängig" beside it, each as one Change set.
  *
  * @phpstan-import-type Version from \Leporello\Media\Upload
  * @phpstan-import-type Plan from FileDeletion
@@ -51,37 +48,7 @@ final readonly class FilesApi
     }
 
     /**
-     * Makes $version, whose bytes are in the file's folder, the current one. The photo's point stays while both have
-     * the same proportions; on another shape it would point somewhere else, so it goes.
-     *
-     * @param Version $version
-     * @return array{result: 'live'|'same', id?: string} what became of it, or why it could not go live
-     */
-    public function useVersion(string $file, array $version): array
-    {
-        $answer = $this->publish->write(function () use ($file, $version): ChangeSet|array {
-            $now = Library::of($this->site)->get($file);
-            if ($now === null || $now->file()['name'] === $version['name']) {
-                return ['result' => 'same'];
-            }
-            $focus = $now->field(Focus::NAME);
-            $changes = [new FieldChange($file, '$file', null, (object) $now->file(), (object) $version)];
-            if ($focus !== null && !Focus::survives($now->file(), $version)) {
-                $changes[] = new FieldChange($file, Focus::NAME, null, $focus, null);
-            }
-
-            return $this->set($changes);
-        });
-
-        return match ($answer['result']) {
-            'same' => ['result' => 'same'],
-            'live' => ['result' => 'live', 'id' => $answer['id']],
-            default => throw new \LogicException("Publishing a version of $file answered {$answer['result']}."),
-        };
-    }
-
-    /**
-     * An earlier version is current again, from `{name}`.
+     * An earlier version is what the person's draft exchanges the current one for, from `{name}`.
      *
      * @return Response
      */
@@ -93,7 +60,7 @@ final readonly class FilesApi
         }
         foreach ($this->versions($file) as $entry) {
             if ($entry['version']['name'] === ($input->name ?? null)) {
-                return PanelApi::json(200, $this->useVersion($file, $entry['version']));
+                return PanelApi::json(200, ['result' => $this->sets()->exchange($this->author, $file, $entry['version'])]);
             }
         }
 
@@ -104,7 +71,7 @@ final readonly class FilesApi
      * Every version of the file whose bytes are still kept, the current one first and the others newest first, with
      * when each went online last and who did that. Neither is known of one that an import brought.
      *
-     * @return list<array{version: Version, current: bool, at: ?string, who: ?array{id: ?string, name: string}}>
+     * @return list<array{version: Version, called: ?string, current: bool, at: ?string, who: ?array{id: ?string, name: string}}>
      */
     public function versions(string $id): array
     {
@@ -137,7 +104,7 @@ final readonly class FilesApi
         }
 
         return array_values(array_map(
-            fn (array $entry): array => ['version' => $entry['version'], 'current' => $entry['version']['name'] === ($current['name'] ?? null), 'at' => $entry['at'], 'who' => $entry['author'] === null ? null : $this->people->who($entry['author'])],
+            fn (array $entry): array => ['version' => $entry['version'], 'called' => $library->nameOf($id, $entry['version']['name']), 'current' => $entry['version']['name'] === ($current['name'] ?? null), 'at' => $entry['at'], 'who' => $entry['author'] === null ? null : $this->people->who($entry['author'])],
             array_filter(array_reverse($versions), static fn (array $entry): bool => $library->has($id, $entry['version'])),
         ));
     }
@@ -225,14 +192,11 @@ final readonly class FilesApi
 
     private function deletion(): FileDeletion
     {
-        return new FileDeletion($this->site, $this->schema, $this->publish, new EditingChangeSets($this->site->content, $this->schema, $this->publish));
+        return new FileDeletion($this->site, $this->schema, $this->publish, $this->sets());
     }
 
-    /** @param list<FieldChange> $changes */
-    private function set(array $changes): ChangeSet
+    private function sets(): EditingChangeSets
     {
-        $folder = "{$this->site->content}/.changes";
-
-        return ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat($folder), $this->author, TestHooks::now(), (new ChangeLog("$folder/log", new AtomicFiles("$folder/tmp")))->head(), $changes);
+        return new EditingChangeSets($this->site->content, $this->schema, $this->publish);
     }
 }

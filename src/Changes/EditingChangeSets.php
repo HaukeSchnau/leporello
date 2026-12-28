@@ -12,6 +12,7 @@ use Leporello\Content\Pages;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Media\Focus;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Uses;
 use Leporello\Render\UrlState;
@@ -58,6 +59,7 @@ use Leporello\TestHooks;
  * @phpstan-type Edit array{page?: ?string, field: string, lang: ?string, before: mixed, after: mixed}
  * @phpstan-type Resolution array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}
  * @phpstan-import-type Use from \Leporello\Media\Uses
+ * @phpstan-import-type Version from \Leporello\Media\Upload
  * @phpstan-type Problem array{page?: string, field?: string, lang?: string, code: string, message: string, uses?: list<Use>}
  * @phpstan-type Saved array{result: 'saved', changeSet: ?ChangeSet}
  *     |array{result: 'stale', changeSet: ?ChangeSet}
@@ -702,6 +704,18 @@ final readonly class EditingChangeSets
         return null;
     }
 
+    /** @return Version|null the version $set exchanges its file's current one for, when it is a draft of a file that does */
+    public function exchanges(ChangeSet $set): ?array
+    {
+        foreach ($set->changes as $change) {
+            if ($change->field === '$file' && $change->page === $set->record()) {
+                return MediaFile::version($change->after, "$change->page \$file");
+            }
+        }
+
+        return null;
+    }
+
     /** The newest seq in the Change log. */
     public function head(): int
     {
@@ -753,12 +767,22 @@ final readonly class EditingChangeSets
             return ['result' => 'invalid', 'problems' => $problems];
         }
 
+        return ['result' => 'saved', 'changeSet' => $this->write($author, $page, $set, $changes)];
+    }
+
+    /**
+     * Writes $author's set for the record $page with $changes in place of its own, or deletes it when there are none.
+     *
+     * @param list<FieldChange> $changes
+     */
+    private function write(string $author, string $page, ?ChangeSet $set, array $changes): ?ChangeSet
+    {
         if ($changes === []) {
             if ($set !== null) {
                 $this->delete($set);
             }
 
-            return ['result' => 'saved', 'changeSet' => null];
+            return null;
         }
         $next = $set?->edited($changes, TestHooks::now()) ?? ChangeSet::editing(
             Ids::newChangeSet(),
@@ -771,7 +795,40 @@ final readonly class EditingChangeSets
         $next = $next->on($page);
         $this->files->replace("$this->changes/pending/$next->id.json", $next->toJson());
 
-        return ['result' => 'saved', 'changeSet' => $next];
+        return $next;
+    }
+
+    /**
+     * Has $author's draft of the file $id exchange its current version for $version, whose bytes are in its folder. It
+     * takes the place of one they chose before, and what else the draft says stays. The version online now is no
+     * change, so choosing that one leaves the draft without an exchange.
+     *
+     * The photo's point stays while both versions have the same proportions; on another shape it would point somewhere else, so it goes.
+     *
+     * @param Version $version
+     * @return 'draft'|'same'|'gone' `same`: the version is online; `gone`: the file was deleted meanwhile
+     */
+    public function exchange(string $author, string $id, array $version): string
+    {
+        return $this->publish->hold(function () use ($author, $id, $version): string {
+            $live = $this->publish->media()->library([])->get($id);
+            if ($live === null) {
+                return 'gone';
+            }
+            $set = $this->of($author, $id);
+            $changes = array_values(array_filter($set->changes ?? [], static fn (FieldChange $change): bool => !in_array($change->field, ['$file', '$media', Focus::NAME], true)));
+            $isOnline = $live->file()['name'] === $version['name'];
+            if (!$isOnline) {
+                $changes[] = new FieldChange($id, '$file', null, (object) $live->file(), (object) $version);
+                $focus = $live->field(Focus::NAME);
+                if ($focus !== null && !Focus::survives($live->file(), $version)) {
+                    $changes[] = new FieldChange($id, Focus::NAME, null, $focus, null);
+                }
+            }
+            $this->write($author, $id, $set, $changes);
+
+            return $isOnline ? 'same' : 'draft';
+        });
     }
 
     /**

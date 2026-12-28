@@ -155,7 +155,7 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("Online, soll gelöscht werden")
       const before = await site.read("content/kontakt/page.json")
       await page.getByRole("button", { name: "Seite löschen" }).click()
-      const notice = page.getByRole("status").filter({ hasText: "Die Seite ist gelöscht." })
+      const notice = page.getByRole("status").filter({ hasText: "ist gelöscht und liegt im Papierkorb." })
       await expect(notice).toBeVisible()
       expect((await fetch(`${site.url}/kontakt/`)).status).toBe(410)
 

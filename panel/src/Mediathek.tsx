@@ -1,49 +1,19 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useMemo } from "react"
 import type { Api } from "./Api.ts"
 import { Dokumente } from "./Dokumente.tsx"
+import { useDrop } from "./Drop.ts"
 import { Editor } from "./Editor.ts"
 import { Fotos } from "./Fotos.tsx"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
+import { Link } from "./Link.ts"
 import { Route } from "./Route.ts"
 import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
 
 // The media library in two lists: the photos, and everything a person calls a document, with sound and films.
 // One file opens in the Editor like a Page (Datei.tsx).
-
-/** Files dropped anywhere on the window go to `send`. The answer is whether some are held over it now. */
-const useDrop = (send: (files: ReadonlyArray<File>) => void): boolean => {
-  const [over, setOver] = useState(false)
-  const latest = useRef(send)
-  useEffect(() => {
-    latest.current = send
-  })
-  useEffect(() => {
-    // A picture dragged out of the panel itself counts as a file too.
-    let own = false
-    const holds = (event: DragEvent) => !own && event.dataTransfer?.types.includes("Files") === true
-    const stop = new AbortController()
-    const on = <K extends keyof WindowEventMap>(type: K, listener: (event: WindowEventMap[K]) => void) => window.addEventListener(type, listener, { signal: stop.signal })
-    on("dragstart", () => void (own = true))
-    on("dragend", () => void (own = false))
-    on("dragover", (event) => {
-      if (!holds(event)) return
-      event.preventDefault()
-      setOver(true)
-    })
-    on("dragleave", (event) => event.relatedTarget === null && setOver(false))
-    on("drop", (event) => {
-      if (!holds(event)) return
-      event.preventDefault()
-      setOver(false)
-      latest.current([...(event.dataTransfer?.files ?? [])])
-    })
-    return () => stop.abort()
-  }, [])
-  return over
-}
 
 const PLACES = {
   image: { title: "Fotos", one: "1 Foto", many: "Fotos", upload: "Fotos hochladen", kinds: ["image"] },
@@ -75,7 +45,13 @@ export function Mediathek({ controller, only }: { readonly controller: Editor.Co
       },
     })
   }
-  const over = useDrop(send)
+  // One dropped on a document's own line is meant for that document.
+  const over = useDrop((dropped, on) => {
+    const target = files.find((file) => file.id === on?.closest("[data-file]")?.getAttribute("data-file"))
+    const [first] = dropped
+    if (target === undefined || first === undefined || dropped.length > 1) return send(dropped)
+    controller.files.replace(first, { file: target.id, title: Link.fileName(target) })
+  })
 
   return (
     <section className="card lib" aria-label={place.title} data-over={over ? "" : undefined}>

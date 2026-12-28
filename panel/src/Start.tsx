@@ -16,6 +16,7 @@ import { People } from "./People.ts"
 import { tabsOf } from "./Rail.tsx"
 import { Picture, Row } from "./Row.tsx"
 import { Schedule } from "./Schedule.ts"
+import { Uploads } from "./Uploads.ts"
 import { openAtom as proposalsAtom, refreshOpen } from "./Vorschlag.tsx"
 
 // The start page: what people come to do, what is not online yet and whose it is, who changed what last, and
@@ -200,6 +201,10 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
   const { pages, dump, nav } = props
   const library = useAtomValue(Library.libraryAtom)
   const proposals = useAtomValue(proposalsAtom)
+  const uploads = useAtomValue(Uploads.uploadsAtom)
+  const elsewhere = useAtomValue(Uploads.elsewhereAtom)
+  const isKnown = useAtomValue(Uploads.knownAtom)
+  const left = useAtomValue(Uploads.leftAtom)
   const about = (record: string, created?: string) => {
     if (record === Api.SITE) return { href: `#/seiten/${record}`, lead: <Picture src={null} icon="contact" /> }
     if (record.startsWith("md_")) {
@@ -211,10 +216,22 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
     return { href: page === undefined ? null : `#/seiten/${record}`, lead: <Picture src={page?.entry?.thumbnail} icon={area?.icon ?? "page"} /> }
   }
   const rows = [
+    // What never arrived comes first: nobody else will tell.
+    ...uploads.filter((upload) => Uploads.isPending(upload) || upload.state.kind === "failed").map((upload) => (
+      <Row
+        key={upload.key}
+        href={Uploads.hrefOf(upload)}
+        lead={<Picture src={null} icon={upload.exchanges === undefined ? "photo" : "document"} />}
+        title={upload.exchanges?.title ?? upload.name}
+        detail={`${upload.exchanges === undefined ? "Datei" : `Neue Fassung „${upload.name}“`}, ${upload.state.kind === "failed" ? "nicht hochgeladen" : "wird hochgeladen …"}`}
+        state={upload.state.kind === "failed" ? { kind: "changed", text: "Braucht dich" } : { kind: "draft", text: "Unterwegs" }}
+      />
+    )),
+    ...elsewhere.map(({ key, file, title }) => <Row key={key} href={`#/medien/${file}`} lead={<Picture src={null} icon="document" />} title={title} detail="Neue Fassung" state={{ kind: "draft", text: "Unterwegs" }} />),
     ...proposals.map((proposal) => <Row key={proposal.id} href={`#/vorschlaege/${proposal.id}`} lead={<Picture src={null} icon="star" />} title={proposal.note ?? "Vorschlag"} detail={`Vorschlag${proposal.assistant === null ? "" : ` von ${proposal.assistant}`}, wartet auf eine Entscheidung`} state={{ kind: "changed", text: "Vorschlag" }} />),
-    ...props.drafts.map((draft) => {
+    ...props.drafts.filter((draft) => !draft.mine || !uploads.some((upload) => upload.exchanges?.file === draft.record && Uploads.isActive(upload))).map((draft) => {
       const { href, lead } = about(draft.record, draft.created)
-      const kind = draft.created === undefined ? (draft.changes === 1 ? "1 Änderung" : `${draft.changes} Änderungen`) : (dump.templates[draft.created]?.label ?? "Neue Seite")
+      const kind = draft.exchanges === true ? "Neue Fassung" : draft.created === undefined ? (draft.changes === 1 ? "1 Änderung" : `${draft.changes} Änderungen`) : (dump.templates[draft.created]?.label ?? "Neue Seite")
       const age = draft.days === null || draft.days === 0 ? "heute" : draft.days === 1 ? "gestern" : `vor ${draft.days} Tagen`
       return <Row key={`${draft.record} ${draft.by}`} href={href} lead={lead} title={draft.title ?? "Ohne Titel"} detail={`${kind}, ${draft.mine ? "von dir" : `von ${draft.by}`}, ${age}`} state={draft.created === undefined ? { kind: "changed", text: "Geändert" } : { kind: "draft", text: "Entwurf" }} />
     }),
@@ -227,7 +244,7 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
   ]
   return (
     <Part title="Noch nicht online">
-      {rows.length === 0 ? <p className="nothing">Alles ist online.</p> : <Few label="Noch nicht online" most={6}>{rows}</Few>}
+      {rows.length === 0 ? <p className="nothing">{isKnown && left.length === 0 ? "Alles ist online." : "\u00a0"}</p> : <Few label="Noch nicht online" most={6}>{rows}</Few>}
     </Part>
   )
 }

@@ -21,6 +21,8 @@ let
     ];
   };
 
+  # package.json overrides @napi-rs/canvas with a tiny package: pdfjs-dist wants it for Node alone, and it is
+  # 30 MB for each of a dozen platforms.
   bunDeps = fetchBunDeps {
     pname = "leporello-panel";
     version = "0.0.0";
@@ -36,7 +38,7 @@ let
     # Every platform's optional builds, so every system shares one hash.
     os = "*";
     cpu = "*";
-    hash = "sha256-mLLzxJ3PrzFE0O5Ar42k2EpMVY7Wt2jeva1alohbu/I=";
+    hash = "sha256-43LjOVvnKsQETLn24YvpfiV0KN+diZ8x+9A53PLftRI=";
   };
 
   # Runs `script` in the panel's sources with node_modules installed.

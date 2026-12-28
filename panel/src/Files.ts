@@ -3,24 +3,29 @@ import * as Result from "effect/Result"
 import * as Atom from "effect/reactivity/Atom"
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import { Api } from "./Api.ts"
+import { Library } from "./Library.ts"
+import { Link } from "./Link.ts"
 import type { Uploads } from "./Uploads.ts"
 
-// What a person does to files of the library in one press: another version, several deleted, several
-// described. Each is online at once, and a message says so with "Rückgängig" beside it.
+// What a person does to files of the library outside a form. Another version is their draft of the file, which the
+// bar puts online like any other. Several deleted or described are online at once, and a message says so with
+// "Rückgängig" beside it.
 
 export interface Done {
+  /** It names what it is about, since it may stand under something else. */
   readonly text: string
+  /** Where what it is about is, when that is elsewhere. */
+  readonly href?: string
+  /** The address it was said at: it goes as the person moves on. */
+  readonly at: string
   /** Takes it back, or null when nothing happened that could be. */
   readonly undo: (() => Promise<void>) | null
 }
 
-/** What the last press did, until the person closes it or does something else. */
+/** What the last press did, until the person closes it, does something else or goes elsewhere. */
 export const doneAtom = Atom.make<Done | null>(null).pipe(Atom.keepAlive)
 
 type Failure = Api.Unauthorized | Api.Refused | Api.Invalid | Api.Stale | Api.Conflicted | Api.Offline
-
-const SAME = "Das ist dieselbe Datei wie die, die schon online ist."
-const EVERYWHERE = "Die neue Fassung ist online, überall, wo die Datei steht. Alte Links führen ab jetzt zur neuen Datei."
 
 export const make = (options: {
   readonly registry: AtomRegistry.AtomRegistry
@@ -31,7 +36,14 @@ export const make = (options: {
   readonly onChanged: (file: string | null) => void
 }) => {
   const { registry, csrf } = options
-  const say = (text: string, undo: Done["undo"] = null) => registry.set(doneAtom, { text, undo })
+  const say = (text: string, undo: Done["undo"] = null, href?: string) => registry.set(doneAtom, { text, undo, at: window.location.hash, ...(href === undefined ? {} : { href }) })
+
+  /** What a file is called, in quotes. */
+  const named = (id: string | undefined): string => {
+    const library = registry.get(Library.libraryAtom)
+    const file = library.kind === "loaded" ? library.files.find((candidate) => candidate.id === id) : undefined
+    return file === undefined ? "Die Datei" : `„${Link.fileName(file)}“`
+  }
 
   /** What went wrong, in the person's words, or null when the login says it. */
   const why = (failure: Failure): string | null => {
@@ -64,7 +76,7 @@ export const make = (options: {
   const back = (file: string, id: string) => async () => {
     const answer = await Effect.runPromise(Effect.result(Api.revert({ csrf, page: file, id })))
     if (Result.isSuccess(answer)) {
-      say("Rückgängig gemacht. Es ist wieder wie vorher.")
+      say(`Rückgängig gemacht. ${named(file)} ist wieder wie vorher.`)
       return options.onChanged(file)
     }
     // Nobody resolves it here, so the newer state stays and nothing waits.
@@ -73,31 +85,40 @@ export const make = (options: {
     if (said !== null) say(said)
   }
 
-  const versioned = (file: string, answer: { readonly result: "live" | "same"; readonly id?: string }, text: string) => {
-    if (answer.result === "same" || answer.id === undefined) return say(SAME)
-    say(text, back(file, answer.id))
+  /** A new version is in the person's draft, and the file shows it beside the one online. */
+  const arrived = ({ file, title }: Uploads.Exchanged) => (answer: Api.NewVersion) => {
+    const href = `#/medien/${file}`
+    const isElsewhere = window.location.hash !== href
+    if (answer.result === "same") say(`Das ist genau die Datei, die bei „${title}“ schon online ist.`)
+    else if (isElsewhere) say(`Die neue Fassung von „${title}“ ist hochgeladen, aber noch nicht online.`, null, href)
     options.onChanged(file)
   }
 
   return {
-    /** Puts a new version online, wherever the file stands, once it is there. */
-    replace: (upload: File, file: string, place: string) => {
+    start: () => void options.uploads.resume(arrived, options.onChanged),
+    /** Uploads a new version and shows the file, where it stands beside the one online until the person publishes it. */
+    replace: (upload: File, exchanged: Uploads.Exchanged) => {
       registry.set(doneAtom, null)
-      options.uploads.toVersion(upload, file, place, (answer) => versioned(file, answer, EVERYWHERE))
+      window.location.hash = `#/medien/${exchanged.file}`
+      options.uploads.toVersion(upload, exchanged, arrived(exchanged))
     },
-    /** Puts an earlier version online again. */
-    bringBack: async (file: string, version: Api.Version) => {
-      const answer = await run(Api.useVersion({ csrf, id: file, name: version.name }))
-      if (answer !== null) versioned(file, answer, "Die frühere Fassung ist wieder online, überall, wo die Datei steht.")
+    /** Has the person's draft bring an earlier version back. */
+    bringBack: async (exchanged: Uploads.Exchanged, version: Api.Version) => {
+      const answer = await run(Api.useVersion({ csrf, id: exchanged.file, name: version.name }))
+      if (answer !== null) arrived(exchanged)(answer)
     },
     plan: (files: ReadonlyArray<string>) => run(Api.planDeletion({ csrf, files })),
-    /** Deletes what the person agreed to. The answer is the plan as it is now when that changed, or whether it is done. */
-    remove: async (plan: Api.Plan, asked: ReadonlyArray<string>): Promise<Api.Plan | boolean> => {
+    /**
+     * Deletes what the person agreed to, and goes on to `next` when that was the open file. The answer is the plan as
+     * it is now when that changed, or whether it is done.
+     */
+    remove: async (plan: Api.Plan, asked: ReadonlyArray<string>, next?: string): Promise<Api.Plan | boolean> => {
       const answer = await run(Api.deleteFiles({ csrf, files: asked, agreed: plan.hash }))
       if (answer === null) return false
       if ("plan" in answer) return answer.plan
       const [first] = plan.files
-      say(plan.files.length === 1 ? "Gelöscht. Es liegt im Papierkorb." : `${plan.files.length} Dateien gelöscht. Sie liegen im Papierkorb.`, async () => {
+      if (next !== undefined) window.location.hash = next
+      say(plan.files.length === 1 ? `${named(first)} ist gelöscht und liegt im Papierkorb.` : `${plan.files.length} Dateien gelöscht. Sie liegen im Papierkorb.`, async () => {
         const back = first === undefined ? null : await run(Api.bringBack({ csrf, record: first, below: true }))
         if (back === null) return
         say(back.result === "cannot" ? back.error : "Rückgängig gemacht. Alles steht wieder da, wo es war.")
@@ -112,7 +133,7 @@ export const make = (options: {
       if (first === undefined) return false
       const id = await run(Api.describeFiles({ csrf, changes }))
       if (id === null) return false
-      say(changes.length === 1 ? "Die Beschreibung ist online." : `${changes.length} Beschreibungen sind online.`, back(first.file, id))
+      say(changes.length === 1 ? `Die Beschreibung von ${named(first.file)} ist online.` : `${changes.length} Beschreibungen sind online.`, back(first.file, id))
       options.onChanged(first.file)
       return true
     },

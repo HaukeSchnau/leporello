@@ -258,12 +258,90 @@
   display: grid;
 }
 
+/* A new version beside the one online. */
+.nv {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 320px));
+  gap: 4px 24px;
+  margin-bottom: 12px;
+}
+
+/* Their captions share a row, so the two pictures start at one height however long a caption is. */
+.nv figure {
+  display: grid;
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  align-items: start;
+  min-width: 0;
+  margin: 0;
+}
+
+.nv .pt {
+  margin-top: 0;
+}
+
+.nv figcaption {
+  font-weight: 600;
+}
+
+.nv [data-next] figcaption {
+  color: var(--c-edit);
+}
+
+.nv-about {
+  display: grid;
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.nv-about > span {
+  color: var(--c-mute);
+}
+
 .nv-photo {
   display: block;
   width: auto;
   max-width: 100%;
   max-height: 60dvh;
   border-radius: 4px;
+}
+
+.media-view > .pdf-a {
+  width: min(320px, 100%);
+}
+
+.pdf-a {
+  display: block;
+  text-decoration: none;
+  border-radius: 4px;
+}
+
+/* As high as a sheet of paper before it is drawn, so nothing below it moves. */
+.pdf-1 {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--c-mute);
+  background: var(--c-bg);
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px var(--c-line);
+}
+
+.pdf-1:not([data-shown]) {
+  aspect-ratio: 210 / 297;
+}
+
+.pdf-1 > canvas {
+  display: block;
+  width: 100%;
+}
+
+.pdf-1:not([data-shown]) > canvas {
+  display: none;
+}
+
+.formular[inert] {
+  opacity: 0.55;
 }
 
 /* What the last press did. */
@@ -294,6 +372,12 @@
   padding: 0 8px;
   font-weight: 600;
   border-radius: 6px;
+}
+
+.ts a.ts-b {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
 }
 
 .ts-b:not([aria-label]) {
@@ -403,6 +487,10 @@
   .ws-media .img-acts .btn-sm,
   .fv .chipbtn {
     min-height: 44px;
+  }
+
+  .nv {
+    column-gap: 12px;
   }
 
   .fv .chipbtn {

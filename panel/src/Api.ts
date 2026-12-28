@@ -170,6 +170,8 @@ const TeamDraft = Schema.Struct({
   days: Schema.NullOr(Schema.Number),
   /** The Template of the Page it creates, which only its author can open. */
   created: Schema.optionalKey(Schema.String),
+  /** It exchanges a file's version for another. */
+  exchanges: Schema.optionalKey(Schema.Boolean),
 })
 /** A draft of anyone on the team, as everyone sees it. */
 export interface TeamDraft extends Schema.Schema.Type<typeof TeamDraft> {}
@@ -611,7 +613,13 @@ export const forgetLost = (options: { readonly csrf: string; readonly files: Rea
     Effect.asVoid,
   )
 
-const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
+const StoredVersion = Schema.Struct({
+  version: Version,
+  /** What it was called on the device it came from; null when nobody knows. */
+  called: Schema.NullOr(Schema.String),
+  url: Schema.String,
+  thumbnail: Schema.String,
+})
 const Who = Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })
 const StoredVersionOf = Schema.Struct({
   ...StoredVersion.fields,
@@ -622,6 +630,9 @@ const StoredVersionOf = Schema.Struct({
 })
 /** A version whose bytes the library keeps, with where to see it. */
 export interface StoredVersion extends Schema.Schema.Type<typeof StoredVersion> {}
+
+/** A version that waits in the person's draft. */
+export interface NextVersion extends Schema.Schema.Type<typeof StoredVersion> {}
 
 const MediaDetail = Schema.Struct({
   media: MediaFile,
@@ -634,6 +645,8 @@ const MediaDetail = Schema.Struct({
   versions: Schema.Array(StoredVersionOf),
   /** The shapes the Site cuts the photo to on the Pages that use it. */
   shapes: Schema.Array(Schema.String),
+  /** The version the person's draft exchanges the current one for, or null. */
+  next: Schema.NullOr(StoredVersion),
   changeSet: Schema.NullOr(ChangeSet),
   revert: Schema.NullOr(Revert),
 })
@@ -642,17 +655,16 @@ export interface MediaDetail extends Schema.Schema.Type<typeof MediaDetail> {}
 
 export const mediaFile = (id: string) => send("GET", `media/${id}`).pipe(Effect.flatMap(decode(MediaDetail)))
 
-/** `same`: the bytes were online already. `id` is the Change set that put another version online. */
-const Versioned = { result: Schema.Literals(["live", "same"]), id: Schema.optionalKey(Schema.String) }
-const NewVersion = Schema.Struct({ ...StoredVersion.fields, ...Versioned, text: Schema.optionalKey(Schema.Boolean) })
+/** `draft`: the person's draft of the file exchanges its version for this one. `same`: that is the one online. */
+const NewVersion = Schema.Struct({ result: Schema.Literals(["draft", "same"]), text: Schema.optionalKey(Schema.Boolean) })
 export interface NewVersion extends Schema.Schema.Type<typeof NewVersion> {}
 
-/** Stores a new version of a file and puts it online, wherever the file stands. */
+/** Stores a new version of a file and puts it into the person's draft of that. */
 export const newVersion = (options: FileToSend & { readonly id: string }) => sendFile(`media/${options.id}/file`, options).pipe(Effect.flatMap(decode(NewVersion)))
 
-/** Puts an earlier version of a file online again. */
+/** Puts an earlier version of a file into the person's draft of that. */
 export const useVersion = (options: { readonly csrf: string; readonly id: string; readonly name: string }) =>
-  send("POST", `media/${options.id}/version`, { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(Schema.Struct(Versioned))))
+  send("POST", `media/${options.id}/version`, { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(NewVersion)))
 
 const Plan = Schema.Struct({
   /** The files that go. */

@@ -426,7 +426,7 @@ for (const width of [1440, 390]) {
 
       await logIn(page, site)
 
-      const left = page.getByRole("status").filter({ hasText: "Als deine Sitzung endete" })
+      const left = page.getByRole("status").filter({ hasText: "Beim letzten Mal" })
       await expect(left).toContainText("waren 2 Dateien noch nicht hochgeladen: „Zwei.jpg“, „Drei.jpg“.")
       await expect(left).toContainText("1 Datei ist hochgeladen, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“.")
       await shot(page, "sitzung", width)
@@ -548,7 +548,7 @@ test.describe("when the session ends in the middle of an upload", () => {
 
       await logIn(page, site)
 
-      const left = page.getByRole("status").filter({ hasText: "Als deine Sitzung endete" })
+      const left = page.getByRole("status").filter({ hasText: "Beim letzten Mal" })
       for (const sentence of says) await expect(left).toContainText(sentence)
       for (const sentence of not) await expect(left).not.toContainText(sentence)
       expect(await titles(site)).toEqual(eins === "neverArrives" ? [] : ["Eins"])
@@ -580,21 +580,25 @@ test.describe("when the session ends in the middle of an upload", () => {
     await expect(files(page)).toHaveCount(2)
     await expect(left).toHaveCount(0)
     isBroken = false
-    await expect(left).toHaveText("Als deine Sitzung endete, war 1 Datei noch nicht hochgeladen: „Zwei.jpg“.")
+    await expect(left).toHaveText("Beim letzten Mal war 1 Datei noch nicht hochgeladen: „Zwei.jpg“.")
   })
 
-  test("a new version that was not taken over says so, whether the server has it or not", async ({ page, site }) => {
+  test("a new version that was not taken over goes up after the next login, and stays a draft", async ({ page, site }) => {
     await logIn(page, site)
     await page.goto(`${site.url}/panel/#/medien/${FIXTURE_MEDIA[0]}`)
     const photo = await site.photo("Neu.jpg", 1200, 800)
-    await page.route("**/panel/api/media/*/file", (route) => route.fulfill({ status: 401, json: { error: "Bitte melde dich an." } }))
-    await page.getByLabel(/ersetzen|Neue Fassung/i).setInputFiles(photo)
+    await page.route("**/panel/api/media/*/file", (route) => route.fulfill({ status: 401, json: { error: "Bitte melde dich an.", code: "sessionRanOut" } }))
+    await page.getByLabel(/Neue Fassung/).setInputFiles(photo)
     await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
     await page.context().clearCookies()
+    await page.unroute("**/panel/api/media/*/file")
 
     await logIn(page, site)
 
-    await expect(page.getByText("Die neue Fassung aus „Neu.jpg“ ist nicht online. Lade sie bei der Datei bitte noch einmal hoch.")).toBeVisible()
+    await expect(page.getByText(/^Die neue Fassung von .* ist hochgeladen, aber noch nicht online\.$/)).toBeVisible({ timeout: 40_000 })
+    await page.getByRole("link", { name: "Ansehen", exact: true }).click()
+    await expect(page.getByRole("figure", { name: "Neue Fassung" })).toBeVisible()
+    await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Online ist noch die bisherige Fassung")
   })
 })
 

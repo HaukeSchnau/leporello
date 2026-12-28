@@ -490,6 +490,18 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const notice = useAtomValue(Editor.noticeAtom)
   const gone = useAtomValue(Editor.goneAtom)
   const discarded = useAtomValue(Editor.discardedAtom)
+  // It is about what the person sees now, and would seem to be about whatever they open next.
+  useEffect(() => {
+    if (notice === null) return
+    const at = window.location.hash
+    const moved = () => {
+      if (window.location.hash === at || registry.get(Editor.noticeAtom) !== notice) return
+      registry.set(Editor.noticeAtom, null)
+      registry.set(Editor.goneAtom, null)
+    }
+    window.addEventListener("hashchange", moved)
+    return () => window.removeEventListener("hashchange", moved)
+  }, [registry, notice])
   return notice === null ? null : (
     <p className="notice notice-now" role="status">
       <Worded text={notice} />

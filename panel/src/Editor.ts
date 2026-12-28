@@ -882,6 +882,7 @@ export const make = (options: {
     } catch {
       // Nothing was stored.
     }
+    uploads.forget()
   }
 
   /**
@@ -1425,7 +1426,7 @@ export const make = (options: {
     if (Result.isSuccess(result) && Draft.deletes(target.draft)) {
       gone(
         here(),
-        target.media === null ? "Die Seite ist gelöscht. Sie liegt im Papierkorb." : "Die Datei ist gelöscht. Sie liegt im Papierkorb.",
+        `„${titleOf(target)}“ ist gelöscht und liegt im Papierkorb.`,
         target.page,
       )
       return registry.set(goneAtom, { page: target.page, id: result.success })
@@ -1641,7 +1642,7 @@ export const make = (options: {
     noLonger.delete(gone.page)
     options.onPublished()
     const media = gone.page.startsWith("md_")
-    const notice = media ? "Rückgängig gemacht. Die Datei ist wieder da." : "Rückgängig gemacht. Die Seite ist wieder da."
+    const notice = `Rückgängig gemacht. ${media ? "Die Datei" : "Die Seite"} ist wieder da.`
     if (!here()) return registry.set(noticeAtom, notice)
     // The route opens the record; the notice waits for it.
     arriving = notice
@@ -1918,6 +1919,7 @@ export const make = (options: {
     const interval = setInterval(() => registry.get(countAtom) > 0 && onFocus(), RECHECK_MS)
     window.addEventListener("focus", onFocus)
     uploads.start()
+    files.start()
     return () => {
       ended = true
       unsubscribe()
@@ -1936,7 +1938,7 @@ export const make = (options: {
     arriving = notice
   }
 
-  const uploads = Uploads.make({ registry, csrf, account: options.account, onUnauthorized: unauthorized })
+  const uploads = Uploads.make({ registry, csrf, account: options.account, onUnauthorized: unauthorized, save: () => flush() })
   const files = Files.make({
     registry,
     csrf,
@@ -2023,7 +2025,7 @@ export const make = (options: {
   const titleOf = (open: Editing): string => {
     if (open.page === Api.SITE) return options.dump.site?.label ?? "Website"
     const title = open.draft.values.title
-    return Predicate.isString(title) && title !== "" ? title : PageTree.url(open.path)
+    return Predicate.isString(title) && title !== "" ? title : open.media === null ? PageTree.url(open.path) : "Datei ohne Titel"
   }
 
   return {
