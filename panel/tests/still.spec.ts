@@ -76,11 +76,20 @@ const logIn = async (page: Page, site: Site) => {
  */
 type May = "nothing" | "below" | "above" | "all"
 
+/** Uploads into the first box for files, until each has arrived and its line is gone, which is part of the act. */
+const upload = async (within: Locator, files: string | ReadonlyArray<string>, arrived: Locator, count = 1) => {
+  await within.locator("input[type=file]").first().setInputFiles(typeof files === "string" ? files : [...files])
+  await expect(arrived).toHaveCount(count)
+  await expect(within.getByRole("list", { name: "Hochladen" })).toHaveCount(0)
+}
+
 /** Measures act after act. What moved is told and the test goes on, so that one run tells everything there is to mend. */
 const measuring = (page: Page) => {
   const act = async (name: string, on: Locator, how: (on: Locator) => Promise<unknown>, may: May = "nothing") => {
     await on.evaluate((element) => {
       const box = element.getBoundingClientRect()
+      // On a phone a row of the bar goes with the page, and one scrolls up to it.
+      if (element.closest(".bar") !== null) return void (box.top < 0 && scrollTo({ top: 0, behavior: "instant" }))
       if (box.top < 160 || box.bottom > innerHeight - 160) element.scrollIntoView({ block: "center" })
     })
     const moved = await movedBy(page, () => how(on))
@@ -209,7 +218,7 @@ for (const width of [1440, 390]) {
       const { act, press, type } = measuring(page)
       const [lauf, chor] = [await site.photo("Lauf.jpg", 900, 300), await site.photo("Chor.jpg", 600, 900)]
       const photo = form.getByRole("group", { name: "Großes Foto", exact: true })
-      await act("upload a photo", photo.locator("label:has(input[type=file])"), () => photo.locator("input[type=file]").setInputFiles(lauf), "below")
+      await act("upload a photo", photo.locator("label:has(input[type=file])"), () => upload(photo, lauf, photo.getByLabel("Beschreibung")), "below")
       await press("a spot of the photo", photo.getByRole("button", { name: /^Was immer/ }))
       await press("the whole photo", photo.getByRole("button", { name: "Ganzes Foto zeigen" }))
       await press("a spot again", photo.getByRole("button", { name: /^Was immer/ }))
@@ -232,7 +241,7 @@ for (const width of [1440, 390]) {
       const added = people.getByRole("group", { name: "Person 3" })
       await type("the name", added.getByLabel("Name (Pflichtfeld)"), "Ines Wolter")
       await type("the subject", added.getByLabel("Fach"), "Biologie")
-      await act("upload a portrait", added.locator("label:has(input[type=file])"), () => added.locator("input[type=file]").setInputFiles(chor), "below")
+      await act("upload a portrait", added.locator("label:has(input[type=file])"), () => upload(added, chor, added.getByLabel("Beschreibung")), "below")
       await act("empty the name", added.getByLabel("Name (Pflichtfeld)"), (it) => it.fill(""))
       await press("the subject after it", added.getByLabel("Fach"))
       await act("the name again", added.getByLabel("Name (Pflichtfeld)"), (it) => it.fill("Ines"))
@@ -244,7 +253,7 @@ for (const width of [1440, 390]) {
       await type("a text", text, "Hier.")
       await press("insert", form.getByRole("button", { name: "Einfügen" }))
       await press("a gallery", form.getByRole("menuitem", { name: "Bildergalerie" }))
-      await act("photos for the gallery", window.locator("label:has(input[type=file])").first(), () => window.locator("input[type=file]").first().setInputFiles([lauf, chor]), "below")
+      await act("photos for the gallery", window.locator("label:has(input[type=file])").first(), () => upload(window, [lauf, chor], window.locator(".cap"), 2), "below")
       await type("the first caption", window.getByRole("textbox").first(), LONG)
       await type("the second caption", window.getByRole("textbox").nth(1), "Der Chor", "above")
       await press("the gallery is done", window.getByRole("button", { name: "Fertig" }))
