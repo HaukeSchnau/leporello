@@ -961,6 +961,24 @@ Decided by Hauke on 19 Dec (fu-bc84bbf2): direction A, **Passepartout**, in both
 - **Motion respects `prefers-reduced-motion`.**
 - **Not shown in the prototype:** undo after Publish, and adding Sonderzeiten by hand. Phase 3 designs these in the same language.
 
+### "Seite bearbeiten" on the website
+
+- **Whoever is logged in to the panel** sees a small button on every public Page of their website. It opens that Page in the panel, from a part of its list too. A redirect, a 404, a Feed and a preview have none.
+- **The mark:** the session's own cookie stays with `/panel/`, so a full login sets a second one for the whole Site, `leporello_edit`. It holds the hash under which `storage/sessions/` keeps the session, which opens nothing: it says only which session to look for. The button shows while that session lasts and its account is active, so a logout, a new password and a disabled account end it. A logout takes the cookie back, and PHP takes back one whose session has ended. `GET /panel/api/session` gives it to a login that has none, such as one from before an update.
+- **No visitor gets it.** The HTML cache serves and stores only requests without any cookie, so a marked browser gets each Page from PHP, as `private, no-store`, and nothing the cache holds has the button. The static Export and a cache in front of PHP that ignores cookies simply have none.
+- **It leaves the Page alone:** no script and no inline style, so a policy that allows the Site's own files allows it. It lies outside the Page's flow, a shadow root keeps the Site's styles out, and its own stylesheet touches nothing but itself. Where that doesn't load, the button stays hidden. It comes last in the Page, so the keyboard reaches it after everything else.
+- **"Für heute ausblenden"** puts it away in this browser until midnight in the Site's zone. The cookie carries that time, and the server keeps nothing.
+
+### Cookies
+
+A visitor gets none. Each of these is needed for what a person asked for, is Secure, HttpOnly and SameSite=Lax, and goes to no one else:
+
+| Cookie | Who gets it | What it holds | Until |
+|---|---|---|---|
+| `leporello_session` | whoever logs in to the panel, for `/panel/` alone | a random session ID | 7 days, or the logout; its ID is known for 90 days more (see Users, roles and login) |
+| `leporello_edit` | the same people, for the whole Site | the hash of that ID, and, once the button was put away, until when | 7 days, or the logout |
+| `leporello_preview` | whoever opens a preview link | the link's token | the link ends, or the preview is left |
+
 ### Preview links
 
 From fu-df657344:

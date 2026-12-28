@@ -68,7 +68,10 @@ final class Front
         // A Deploy's health check reads which release answered.
         header('X-Leporello-Release: ' . basename($release));
         foreach ($headers as $name => $value) {
-            header("$name: $value");
+            // Only Set-Cookie may have more than one value, each on a line of its own.
+            foreach (explode("\n", $value) as $i => $line) {
+                header("$name: $line", replace: $i === 0);
+            }
         }
         echo $body;
     }
@@ -166,6 +169,10 @@ final class Front
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
             return PanelBundle::packaged()->answer($path, strtolower(self::server('HTTP_HOST')));
         }
+        $editCookie = self::cookie(EditButton::COOKIE);
+        if (str_starts_with($path, EditButton::PREFIX)) {
+            return (new EditButton($site))->answer(self::server('REQUEST_METHOD'), $path, $editCookie, $_POST['zurueck'] ?? null);
+        }
         $previewCookie = self::cookie(Preview::COOKIE);
         if ($path === Server::PATH) {
             if ($previewCookie !== '') {
@@ -189,7 +196,9 @@ final class Front
                 ? Inbox::of($site)->receive($_POST, Request::fromGlobals($path, $site->config()->trustedProxies)->address, $path)
                 : null;
 
-            return $page($renderer, $outcome);
+            $answer = $page($renderer, $outcome);
+
+            return $editCookie === '' ? $answer : (new EditButton($site))->on($answer, self::server('REQUEST_METHOD'), $path, $editCookie, $renderer);
         }
         $preview = Preview::open($site, $previewCookie);
         if ($preview === null) {

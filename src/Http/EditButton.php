@@ -1,0 +1,144 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Http;
+
+use Leporello\Render\Renderer;
+use Leporello\SiteFiles;
+use Leporello\TestHooks;
+use Leporello\Users\Accounts;
+use Leporello\Users\Sessions;
+use Leporello\Users\Stage;
+
+/**
+ * "Seite bearbeiten" on every public Page, for a browser that is logged in to the panel. It opens that
+ * Page in the panel.
+ *
+ * The session's own cookie stays with `/panel/`. A login sets a second one for the whole Site, the
+ * mark: the hash under which the server keeps the session. It opens nothing, and says only which session to
+ * look for, so the button ends with it. A request with a cookie never gets a Page from the HTML cache nor
+ * stores one, so no visitor's Page holds the button.
+ *
+ * It must not disturb the Page. It has no script and no inline style, which the Site's
+ * Content-Security-Policy may refuse, it lies outside the Page's flow, and its shadow root keeps the
+ * Site's styles out. Without its stylesheet it stays hidden.
+ */
+final readonly class EditButton
+{
+    public const string PREFIX = '/_leporello/bearbeiten/';
+    public const string COOKIE = 'leporello_edit';
+
+    /** The path after PREFIX that puts the button away for the day. */
+    private const string AWAY = 'weg';
+
+    /** The Page loads it as well, where the rules that start with `:host` match nothing. */
+    private const string STYLES = <<<'CSS'
+        leporello-edit{position:fixed!important;left:0;bottom:0;z-index:2147483646;margin:0!important}
+        :host .bar[hidden]{position:fixed;left:max(16px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));display:flex;align-items:stretch;border-radius:999px;background:#18191b;color:#fff;font:500 15px/20px system-ui,sans-serif;box-shadow:0 0 0 1px rgb(255 255 255/.35),0 2px 10px rgb(0 0 0/.25)}
+        :host a,:host button{display:flex;align-items:center;min-height:44px;box-sizing:border-box;color:inherit;font:inherit;text-decoration:none;cursor:pointer}
+        :host a{gap:8px;padding:0 6px 0 16px;border-radius:999px 0 0 999px}
+        :host form{display:flex;margin:0}
+        :host button{justify-content:center;width:44px;padding:0;border:0;border-radius:0 999px 999px 0;background:none}
+        :host a:hover,:host button:hover{background:#3a3c40}
+        :host a:focus-visible,:host button:focus-visible{outline:2px solid #fff;outline-offset:-4px}
+        :host svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+        @media print{leporello-edit,:host .bar{display:none!important}}
+        CSS;
+
+    public function __construct(private SiteFiles $site) {}
+
+    /** The Set-Cookie value that marks this browser until the session $id ends by itself. */
+    public static function mark(string $id, int $expiresAt): string
+    {
+        return self::cookie(Sessions::mark($id), $expiresAt - time());
+    }
+
+    /** The Set-Cookie value that takes the mark back. */
+    public static function cleared(): string
+    {
+        return self::cookie('', 0);
+    }
+
+    /** Whether the browser that sent $cookie has the mark of the session $id. */
+    public static function isMarked(string $cookie, string $id): bool
+    {
+        return explode('.', $cookie)[0] === Sessions::mark($id);
+    }
+
+    /**
+     * The button's stylesheet, or its own form's post, which puts it away until midnight.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function answer(string $method, string $path, string $cookie, mixed $back): array
+    {
+        $file = substr($path, strlen(self::PREFIX));
+        if ($file === self::stylesheet() && $method === 'GET') {
+            return [200, self::STYLES, ['Content-Type' => 'text/css; charset=utf-8', 'Cache-Control' => 'public, max-age=31536000, immutable']];
+        }
+        if ($file !== self::AWAY || $method !== 'POST') {
+            return [404, '', ['Cache-Control' => 'no-store']];
+        }
+        $mark = explode('.', $cookie)[0];
+        $session = Sessions::of($this->site)->marked($mark);
+
+        return [303, '', [
+            // Only a path of this Site: after `//` or `/\` a browser reads a host.
+            'Location' => is_string($back) && preg_match('~\A/(?![/\\\\])[^\x00-\x20\x7f\\\\]*\z~', $back) === 1 ? $back : '/',
+            'Set-Cookie' => $session === null ? self::cleared() : self::cookie("$mark.{$this->site->now()->modify('tomorrow')->getTimestamp()}", $session->expiresAt - time()),
+            'Cache-Control' => 'no-store',
+        ]];
+    }
+
+    /**
+     * $answer, Front's for $path, with the button when it is a Page and $cookie marks a login that still counts.
+     *
+     * @param array{int, string, array<string, string>} $answer
+     * @return array{int, string, array<string, string>}
+     */
+    public function on(array $answer, string $method, string $path, string $cookie, Renderer $renderer): array
+    {
+        [$status, $body, $headers] = $answer;
+        [$mark, $away] = explode('.', $cookie, 2) + [1 => '0'];
+        $session = Sessions::of($this->site)->marked($mark);
+        if ($session === null || $session->stage !== Stage::Full || Accounts::of($this->site)->find($session->accountId) === null) {
+            return [$status, $body, $headers + ['Set-Cookie' => self::cleared()]];
+        }
+        $page = $status === 200 && $method === 'GET' && !isset($headers['Content-Type']) && (int) $away <= TestHooks::time() ? $renderer->pageAt($path) : null;
+        if ($page === null) {
+            return $answer;
+        }
+
+        return [$status, self::placed($body, $page, $path), ['Cache-Control' => 'private, no-store'] + $headers];
+    }
+
+    private static function placed(string $html, string $page, string $path): string
+    {
+        $styles = '<link rel="stylesheet" href="' . self::PREFIX . self::stylesheet() . '">';
+        $back = htmlspecialchars($path, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5);
+        $button = "<leporello-edit lang=\"de\"><template shadowrootmode=\"open\">$styles<div class=\"bar\" role=\"group\" aria-label=\"Leporello\" hidden>"
+            . "<a href=\"/panel/#/seiten/$page\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z\"/></svg>Seite bearbeiten</a>"
+            . '<form method="post" action="' . self::PREFIX . self::AWAY . "\"><input type=\"hidden\" name=\"zurueck\" value=\"$back\">"
+            . '<button aria-label="Für heute ausblenden" title="Für heute ausblenden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></form>'
+            . '</div></template></leporello-edit>';
+        // In the head too, so the browser waits for it and the empty element never takes room in the Page.
+        $head = stripos($html, '</head>');
+        if ($head !== false) {
+            $html = substr($html, 0, $head) . $styles . substr($html, $head);
+        }
+
+        return Preview::beforeTheEnd($html, $button);
+    }
+
+    /** Its name holds the hash of its bytes, so a browser keeps it until a release changes it. */
+    private static function stylesheet(): string
+    {
+        return substr(hash('sha256', self::STYLES), 0, 16) . '.css';
+    }
+
+    private static function cookie(string $value, int $maxAge): string
+    {
+        return self::COOKIE . "=$value; Path=/; Max-Age=" . max(0, $maxAge) . '; Secure; HttpOnly; SameSite=Lax';
+    }
+}
