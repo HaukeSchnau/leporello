@@ -331,7 +331,7 @@ final class FilesApiTest extends TestCase
         self::assertSame(1, preg_match($style, $this->get('/backstube/')['body'], $around), 'It is made from the master then.');
         $colours = imagecreatefromstring((string) base64_decode($around[1] ?? '', true));
         self::assertInstanceOf(\GdImage::class, $colours);
-        self::assertSame([3, 3], [imagesx($colours), imagesy($colours)]);
+        self::assertSame([15, 15], [imagesx($colours), imagesy($colours)]);
 
         $refused = $this->api('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'focus', 'before' => ['whole' => true], 'after' => ['whole' => false]]]]);
         self::assertSame(422, $refused['status'], $refused['body']);

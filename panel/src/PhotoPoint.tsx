@@ -30,8 +30,9 @@ const STEP = 5
 const pointOf = (value: unknown): Point | null =>
   Predicate.hasProperty(value, "x") && Predicate.hasProperty(value, "y") && Predicate.isNumber(value.x) && Predicate.isNumber(value.y) ? { x: value.x, y: value.y } : null
 
-/** How much of the photo counts as its edge, as in src/Media/Surround.php. */
+/** How much of the photo counts as its edge, and the size of the image made of its colours, as in src/Media/Surround.php. */
 const EDGE = 0.04
+const SIZE = 15
 
 /** The colours of a photo's edges going on, as the website puts them around one that shows whole, or null for a photo that lets through what is behind it. */
 const surround = async (src: string): Promise<string | null> => {
@@ -47,7 +48,10 @@ const surround = async (src: string): Promise<string | null> => {
   const { naturalWidth: width, naturalHeight: height } = photo
   parts.forEach(([left, across], x) => parts.forEach(([top, down], y) => context.drawImage(photo, left * width, top * height, across * width, down * height, x, y, 1, 1)))
   const isClear = context.getImageData(0, 0, 3, 3).data.some((value, i) => i % 4 === 3 && value < 255)
-  return isClear ? null : canvas.toDataURL()
+  const smooth = document.createElement("canvas")
+  smooth.width = smooth.height = SIZE
+  smooth.getContext("2d")?.drawImage(canvas, 0, 0, SIZE, SIZE)
+  return isClear ? null : smooth.toDataURL()
 }
 
 const useSurround = (src: string, wanted: boolean): string | null => {
