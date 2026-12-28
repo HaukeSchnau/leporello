@@ -307,7 +307,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={session.csrf} />}
             {open.kind === "editing" && entwurf !== null && <Entwurf key={entwurf.id} draft={entwurf} controller={controller} onClose={() => registry.set(Drafts.shownAtom, null)} />}
             {open.kind === "editing" && entwurf === null && verlauf && <Verlauf key={open.page} editing={open} controller={controller} at={seq} />}
-            {open.kind === "editing" && open.media !== null && entwurf === null && !verlauf && <MediaWorkspace key={open.page} editing={open} controller={controller} />}
+            {open.kind === "editing" && open.media !== null && entwurf === null && !verlauf && <MediaWorkspace key={open.page} editing={open} pages={pages} controller={controller} />}
             {/* The page is asked for beside its record, so its frame is there before the form and stays when that comes. */}
             {(isComing || (open.kind === "editing" && open.media === null)) && entwurf === null && !verlauf && (
               <Workspace

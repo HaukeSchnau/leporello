@@ -112,7 +112,7 @@ for (const width of [1440, 390]) {
       await files.filter({ hasText: "Ein Laib Brot" }).click()
       const uses = fileView(page).getByRole("list", { name: "Steht auf" })
       await expect(uses.getByRole("link")).toHaveText(["Über die Backstube", "Brotbackkurs"])
-      await uses.getByRole("link", { name: "Brotbackkurs" }).click()
+      await uses.getByRole("button", { name: "„Brotbackkurs“ bearbeiten" }).click()
       await expect(formular(page).getByRole("heading", { name: "Brotbackkurs" })).toBeVisible()
     })
 

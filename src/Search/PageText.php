@@ -28,9 +28,10 @@ use Leporello\Schema\When;
  * For the team (`$forTeam`) nothing is left out that someone typed: what `search: false` keeps from visitors,
  * hidden Sections, phone numbers and email addresses are there too.
  *
- * A line is its text with the path of the Field that holds it before it, and after it the path it is edited at and its kind.
+ * A line is its text with the path of the Field that holds it before it, and after it the path it is edited at, its kind
+ * and its own Field's path. One of the kind `file` has a media ID for its text, and one of a rich text lies below its Field.
  *
- * @phpstan-type Line array{string, string, string, 'text'|'value'|'name'}
+ * @phpstan-type Line array{string, string, string, 'text'|'value'|'name'|'file', string}
  */
 final readonly class PageText
 {
@@ -119,10 +120,32 @@ final readonly class PageText
         [$title, $lines] = $this->read($page, $translation, values: true) ?? ['', []];
         $all = $title === '' ? [] : [['path' => 'title', 'text' => $title, 'kind' => 'text']];
         foreach ($lines as [, $text, $path, $kind]) {
-            $all[] = ['path' => $path, 'text' => $text, 'kind' => $kind];
+            if ($kind !== 'file') {
+                $all[] = ['path' => $path, 'text' => $text, 'kind' => $kind];
+            }
         }
 
         return $all;
+    }
+
+    /**
+     * What the Page says beside a file, in the entry, the Section or the Embed that shows or links it, such as the
+     * line below a form. A rich text around it is no word about the file.
+     *
+     * @return list<array{field: string, text: string}> each with the Field its first text is edited in
+     */
+    public function beside(Page $page, string $media): array
+    {
+        $lines = $this->read($page, null, values: true)[1] ?? [];
+        $says = [];
+        foreach ($lines as [, $id, , $kind, $path]) {
+            $texts = $kind !== 'file' || $id !== $media || !str_contains($path, '/') ? [] : array_filter($lines, static fn (array $line): bool => in_array($line[3], ['text', 'name'], true) && dirname($line[4]) === dirname($path) && trim($line[1]) !== '');
+            if ($texts !== []) {
+                $says[] = ['field' => $texts[array_key_first($texts)][2], 'text' => implode(' · ', array_map(static fn (array $line): string => (string) preg_replace('/\s*\n\s*/u', ', ', trim($line[1])), $texts))];
+            }
+        }
+
+        return array_values(array_unique($says, SORT_REGULAR));
     }
 
     /**
@@ -146,7 +169,7 @@ final readonly class PageText
             }
         }
 
-        return [$title, $values ? $lines : array_values(array_filter($lines, static fn (array $line): bool => $line[3] !== 'value')), $media];
+        return [$title, $values ? $lines : array_values(array_filter($lines, static fn (array $line): bool => !in_array($line[3], ['value', 'file'], true))), $media];
     }
 
     /**
@@ -162,11 +185,12 @@ final readonly class PageText
             return;
         }
         match ($field['type'] ?? null) {
-            'text' => is_string($value) ? $lines[] = [$owner, $value, $input, isset($field['names']) ? 'name' : 'text'] : null,
-            'date', 'time' => is_string($value) ? $lines[] = [$owner, $value, $input, 'value'] : null,
-            'number' => (is_int($value) || is_float($value)) && is_string($field['unit'] ?? null) ? $lines[] = [$owner, number_format($value, 2, ',', '') . " $field[unit]", $input, 'value'] : null,
-            'tel', 'email' => $this->forTeam && is_string($value) ? $lines[] = [$owner, $value, $input, 'text'] : null,
-            'link', 'file' => self::link($value, $media),
+            'text' => is_string($value) ? $lines[] = [$owner, $value, $input, isset($field['names']) ? 'name' : 'text', $path] : null,
+            'date', 'time' => is_string($value) ? $lines[] = [$owner, $value, $input, 'value', $path] : null,
+            'number' => (is_int($value) || is_float($value)) && is_string($field['unit'] ?? null) ? $lines[] = [$owner, number_format($value, 2, ',', '') . " $field[unit]", $input, 'value', $path] : null,
+            'tel', 'email' => $this->forTeam && is_string($value) ? $lines[] = [$owner, $value, $input, 'text', $path] : null,
+            'image' => is_string($value) ? $lines[] = [$owner, $value, $input, 'file', $path] : null,
+            'link', 'file' => self::link($value, $media, $lines, [$owner, $input, $path]),
             'richtext' => $value instanceof \stdClass && is_array($value->content ?? null) ? $this->richText($value->content, $path, $owner, $input, $page, $translation, $lines, $media) : null,
             'list' => is_array($value) ? $this->inside($value, 'it', Values::fields($field), $path, $owner, $input, $page, $translation, $lines, $media) : null,
             'sections' => is_array($value) ? $this->sections($value, $field, $path, $page, $translation, $lines, $media) : null,
@@ -174,12 +198,19 @@ final readonly class PageText
         };
     }
 
-    /** @param list<string> $media */
-    private static function link(mixed $href, array &$media): void
+    /**
+     * @param list<string> $media
+     * @param list<Line> $lines
+     * @param ?array{string, string, string} $at the paths of the Field it is the value of, null for a link in a rich text
+     */
+    private static function link(mixed $href, array &$media, array &$lines = [], ?array $at = null): void
     {
         $reference = is_string($href) ? Link::reference($href) : null;
         if ($reference !== null && Ids::isMedia($reference[0])) {
             $media[] = $reference[0];
+            if ($at !== null) {
+                $lines[] = [$at[0], $reference[0], $at[1], 'file', $at[2]];
+            }
         }
     }
 
@@ -246,9 +277,9 @@ final readonly class PageText
     private function richText(array $nodes, string $path, string $owner, string $input, Page $page, ?string $translation, array &$lines, array &$media): void
     {
         $line = '';
-        $flush = static function () use (&$line, &$lines, $owner, $input): void {
+        $flush = static function () use (&$line, &$lines, $path, $owner, $input): void {
             if (trim($line) !== '') {
-                $lines[] = [$owner, $line, $input, 'text'];
+                $lines[] = [$owner, $line, $input, 'text', "$path/"];
             }
             $line = '';
         };

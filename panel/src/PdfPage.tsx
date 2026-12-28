@@ -14,10 +14,11 @@ let loaded: ReturnType<typeof load> | undefined
 
 export function PdfPage({ url }: { readonly url: string }) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const [shown, setShown] = useState(false)
+  const [state, setState] = useState<"coming" | "shown" | "failed">("coming")
   useEffect(() => {
     let end: (() => void) | undefined
     let here = true
+    setState("coming")
     const draw = async () => {
       const { getDocument, worker } = await (loaded ??= load())
       // The panel's policy lets nothing compile, so no WebAssembly, and it draws in the page itself.
@@ -29,18 +30,18 @@ export function PdfPage({ url }: { readonly url: string }) {
       canvas.current.width = viewport.width
       canvas.current.height = viewport.height
       await page.render({ canvas: canvas.current, viewport }).promise
-      if (here) setShown(true)
+      if (here) setState("shown")
     }
-    draw().catch(() => undefined)
+    draw().catch(() => here && setState("failed"))
     return () => {
       here = false
       end?.()
     }
   }, [url])
   return (
-    <span className="pdf-1" data-shown={shown ? "" : undefined} aria-hidden="true">
+    <span className="pdf-1" data-shown={state === "shown" ? "" : undefined} aria-hidden="true">
       <canvas ref={canvas} />
-      {!shown && <span>PDF</span>}
+      {state !== "shown" && <span>{state === "coming" ? "Wird geladen …" : "PDF"}</span>}
     </span>
   )
 }

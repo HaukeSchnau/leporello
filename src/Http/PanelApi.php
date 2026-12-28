@@ -46,6 +46,7 @@ use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
 use Leporello\Schema\Template;
+use Leporello\Search\PageText;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\Account;
@@ -1248,7 +1249,7 @@ final readonly class PanelApi
             'media' => self::mediaEntry($library, $file),
             'record' => $file->decoded(),
             'fields' => $fields,
-            'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
+            'uses' => $this->usedWith($id),
             'versions' => array_map(static fn (array $entry): array => $entry + $library->urls($id, $entry['version']), $files->versions($id)),
             'shapes' => $this->shapes($id),
             'next' => $next === null ? null : ['version' => $next, 'called' => $library->nameOf($id, $next['name'])] + $library->urls($id, $next),
@@ -1256,6 +1257,18 @@ final readonly class PanelApi
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
             ...$this->beside($account, $id),
         ]);
+    }
+
+    /** @return list<array{page: string, path: string, title: ?string, says: list<array{field: string, text: string}>}> the Pages the file is on, each with what it says beside it */
+    private function usedWith(string $id): array
+    {
+        $pages = $this->livePages();
+        $text = new PageText(Renderer::dump($this->site->schema()), forTeam: true);
+
+        return array_map(
+            static fn (array $use): array => $use + ['says' => $text->beside($pages->get($use['page']), $id)],
+            $this->usedOn($pages->all($this->site->schema()), $this->uses()[$id] ?? []),
+        );
     }
 
     /** @return list<string> the shapes the Site cuts the photo to on the Pages that use it, by name */
