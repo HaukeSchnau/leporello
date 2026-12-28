@@ -346,6 +346,25 @@ final readonly class EditingChangeSets
     }
 
     /**
+     * Everyone's drafts, the one saved last first.
+     *
+     * @return list<ChangeSet>
+     */
+    public function allDrafts(): array
+    {
+        $drafts = [];
+        foreach ($this->pending() as $set) {
+            $page = $set->changes[0]->page ?? null;
+            if ($page !== null && str_starts_with($set->author, 'user:') && $set->isEditingOf($set->author, $page)) {
+                $drafts[] = $set;
+            }
+        }
+        usort($drafts, static fn (ChangeSet $a, ChangeSet $b): int => [self::time($b->updatedAt()), $b->id] <=> [self::time($a->updatedAt()), $a->id]);
+
+        return $drafts;
+    }
+
+    /**
      * The files $author is sending, each stored already, until the last is there and all go live as one. The
      * person's drafts may use them meanwhile. One that lost its bytes is of no use to them, and is not among them.
      *
@@ -1040,7 +1059,7 @@ final readonly class EditingChangeSets
      *
      * @return ?array{string, Page}
      */
-    private static function newPage(ChangeSet $set, string $page): ?array
+    public static function newPage(ChangeSet $set, string $page): ?array
     {
         $new = self::newPageIn($set->changes, $page);
         if ($new === null) {

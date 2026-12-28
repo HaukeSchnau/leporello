@@ -54,6 +54,15 @@ final class SchemaCheckTest extends TestCase
                 ['path' => 'templates/seite', 'message' => 'is listed by title, which is not one of its date Fields'],
             ],
         ];
+        yield 'an area with an icon the panel lacks, of a Page the Site has once' => [
+            ["Template::make('angebot', 'Angebot')" => "Template::make('angebot', 'Angebot')->once()->area('Seiten', new: ' ', icon: 'rocket')"],
+            [
+                ['path' => 'templates/angebot', 'message' => "is an area without a name or without one for its button, as in area('Nachrichten', new: 'Neue Nachricht')"],
+                ['path' => 'templates/angebot', 'message' => 'has the area icon rocket, but the panel draws news, calendar, people, book, star, tag, place, list'],
+                ['path' => 'templates/angebot', 'message' => 'is an area, whose list goes by a date: call newestFirst() with one of its date Fields'],
+                ['path' => 'templates/angebot', 'message' => 'is an area, a list of many Pages, but the Site has one of it at most'],
+            ],
+        ];
         yield 'an invalid preset, used in every Template' => [
             ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],
             [

@@ -56,6 +56,8 @@ final class Site
 
     private ?Template $siteFields = null;
 
+    private string $siteLabel = 'Auf allen Seiten';
+
     private ?Library $library = null;
 
     private function __construct() {}
@@ -134,9 +136,17 @@ final class Site
      */
     public function site(Field ...$fields): self
     {
-        $this->siteFields = Template::make(Template::SITE, 'Auf allen Seiten')->fields(...$fields);
+        $this->siteFields = Template::make(Template::SITE, $this->siteLabel)->fields(...$fields);
 
         return $this;
+    }
+
+    /** What the panel calls the Site Fields, by what is in them, such as "Kontakt und Fußzeile". */
+    public function siteLabel(string $label): self
+    {
+        $this->siteLabel = $label;
+
+        return $this->siteFields === null ? $this : $this->site(...$this->siteFields->allFields());
     }
 
     /** The Template of the Site Fields, or null for a Site that declares none. */
@@ -264,6 +274,19 @@ final class Site
     public function numbersAPage(string $segment): bool
     {
         return array_filter($this->languages, static fn (string $lang): bool => ListPart::number($segment, $lang) !== null) !== [];
+    }
+
+    /** The select Field that a list of the Pages of $template is filtered by, or null when none is. */
+    public function filterOf(string $template): ?string
+    {
+        foreach ($this->templates as $list) {
+            [$of, $field] = $list->filter() ?? [null, null];
+            if ($of === $template) {
+                return $field;
+            }
+        }
+
+        return null;
     }
 
     /** @return list<string> the languages that hold Translations */

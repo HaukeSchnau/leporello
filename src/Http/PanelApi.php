@@ -53,6 +53,7 @@ use Leporello\Users\PasswordLink;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
 use Leporello\Users\Passkeys;
+use Leporello\Users\People;
 use Leporello\Users\SecondFactor;
 use Leporello\Users\Session;
 use Leporello\Users\Sessions;
@@ -795,8 +796,9 @@ final readonly class PanelApi
     /**
      * The live Pages, and among them the Pages the editor creates, which are not live yet, in order:
      * Pages::inOrder(). The Page of the Site Fields comes apart from them, as `site`. Each carries the
-     * editor's draft of it if there is one. The editor's drafts that were discarded lately come along, so
-     * the panel tells them.
+     * editor's draft of it if there is one, and one of an Area what its list shows. The editor's drafts that
+     * were discarded lately come along, so the panel tells them, and so do everyone's drafts (teamDrafts()).
+     * `today` is the day on the Site's clock, which tells what is still to come.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -807,13 +809,14 @@ final readonly class PanelApi
         $drafts = $sets->drafts(self::author($account));
         $pages = $this->livePages();
         $schema = $this->site->schema();
-        $summary = static function (string $id, string $path, Page $page) use ($schema): array {
+        $entries = new AreaEntries($schema, Library::of($this->site));
+        $summary = static function (string $id, string $path, Page $page) use ($schema, $entries): array {
             $title = $page->field('title');
             // What its Template lists it by, null while it is empty. Only such a Page has the key.
             $listedBy = $schema->template($page->template)?->dateField();
             $date = $listedBy === null ? [] : ['date' => $page->field($listedBy)];
 
-            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + $date + ['sections' => LinkableSections::of($page, $schema)];
+            return ['id' => $id, 'path' => $path, 'template' => $page->template, 'status' => $page->status, 'title' => is_string($title) ? $title : null] + $date + $entries->of($page) + ['sections' => LinkableSections::of($page, $schema)];
         };
         // How much there is to translate on each Page, once the editor's draft of it is published.
         $translations = static fn (Page $page, ?ChangeSet $set = null): array => ['translations' => (object) Translations::counts($sets->translationStates($page, $set))];
@@ -851,7 +854,38 @@ final readonly class PanelApi
             'discardedAt' => $set->rejectedAt(),
         ], $sets->discarded(self::author($account)));
 
-        return self::json(200, ['pages' => $list, 'site' => $siteFields, 'discarded' => $discarded]);
+        return self::json(200, [
+            'pages' => $list,
+            'site' => $siteFields,
+            'discarded' => $discarded,
+            'drafts' => $this->teamDrafts($account, $sets),
+            'today' => $this->site->now()->format('Y-m-d'),
+        ]);
+    }
+
+    /**
+     * Everyone's drafts, the one saved last first: of which Page, media file or the Site Fields, and whose. A
+     * Page that a draft creates is in no list but its author's, so it brings its Template along.
+     *
+     * @return list<array{record: string, title: ?string, by: string, mine: bool, changes: int, days: ?int, created?: string}>
+     */
+    private function teamDrafts(Account $account, EditingChangeSets $sets): array
+    {
+        $people = People::of($this->site);
+
+        return array_map(static function (ChangeSet $set) use ($account, $people, $sets): array {
+            $record = $set->changes[0]->page;
+            $new = EditingChangeSets::newPage($set, $record);
+
+            return [
+                'record' => $record,
+                'title' => $sets->titleOf($set),
+                'by' => $people->who($set->author)['name'],
+                'mine' => $set->author === self::author($account),
+                'changes' => count($sets->shown($set)),
+                'days' => EditingChangeSets::days($set->updatedAt()),
+            ] + ($new === null ? [] : ['created' => $new[1]->template]);
+        }, $sets->allDrafts());
     }
 
     /** @return array{int, string, array<string, string>} */
