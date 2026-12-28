@@ -83,14 +83,9 @@ describe("Lost.sort", () => {
     expect(sort({ inhalt: "Alles neu" }).lost).toEqual([["inhalt", "Inhalt", "Alles neu"]])
   })
 
-  it("takes a photo's description along with the Field that showed it, though the live Page still holds the photo", () => {
+  it("leaves a photo's description when the Field that showed the photo is gone: it is the draft of the photo", () => {
     const file = "md_01JFQB00000000000000000000"
-    expect(sort({ titelbild: file, [`${file}/alt`]: "Der Hafen" }).lost.map(([, name]) => name)).toEqual(["titelbild", "Beschreibung des Bildes"])
+    expect(sort({ titelbild: file, [`${file}/alt`]: "Der Hafen" })).toEqual({ kept: { [`${file}/alt`]: "Der Hafen" }, lost: [["titelbild", "titelbild", file]] })
     expect(sort({ raum: "Speicher", foto: file, [`${file}/alt`]: "Der Hafen" }).kept).toEqual({ foto: file, [`${file}/alt`]: "Der Hafen" })
-    const alone = (online: Readonly<Record<string, unknown>>) => Lost.sort(known, { ...live, ...online }, live, [{ path: `${file}/alt`, value: "Der Hafen" }])
-    expect(alone({ foto: file }).lost).toEqual([])
-    expect(alone({ titelbild: file }).lost.map(({ name }) => name)).toEqual(["Beschreibung des Bildes"])
-    expect(alone({ inhalt: [section(TEXT, "text", { text: "Hallo", bild: file })] }).lost, "In a Section too.").toHaveLength(1)
-    expect(alone({}).lost, "The person took the photo off the Page.").toEqual([])
   })
 })

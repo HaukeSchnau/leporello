@@ -170,13 +170,14 @@ final readonly class FilesApi
         }
         $answer = $this->publish->now($changes, $this->author);
         if ($answer['result'] === 'conflicted') {
-            $library = Library::of($this->site);
-            $isThere = array_filter($changes, static fn (FieldChange $change): bool => !Json::equal($library->get($change->page)?->field($change->field), $change->after)) === [];
+            // Asked again after a lost answer: the entry in which this person made exactly these changes says so, whatever happened to the photos since.
             $history = new History($this->site, $this->publish);
-            $last = $isThere ? $history->set($history->of($changes[0]->page)[0] ?? 0) : null;
-            if ($last !== null) {
-                // Asked again after a lost answer.
-                return PanelApi::json(200, ['result' => 'already', 'id' => $last->id]);
+            $asked = array_map(static fn (FieldChange $change): array => $change->toJson(), $changes);
+            foreach ($history->of($changes[0]->page) as $seq) {
+                $before = $history->set($seq);
+                if ($before !== null && $before->answersFor() === $this->author && Json::equal(array_map(static fn (FieldChange $change): array => $change->toJson(), $before->changes), $asked)) {
+                    return PanelApi::json(200, ['result' => 'already', 'id' => $before->id, 'seq' => $seq]);
+                }
             }
         }
 

@@ -37,15 +37,23 @@ use Leporello\TestHooks;
  * Page fold into that change's `after`: from outside, every Field of a new Page changes from nothing.
  *
  * A media file has editing sets too, by its `md_` ID: its metadata Fields and their Translations,
- * a new version (`$file`), or its deletion (`$media` to null). A Page's set may also change media
- * files, which its edits name in `page`, such as deleting the files only that Page used together
- * with it. Which record a set edits is said when it begins (ChangeSet::record()) and stays, whatever is left of its
- * changes: a Page's set may come to hold nothing but the description of a photo in its gallery. A set is
- * deleted when it holds no change any more, and for no other reason but its author's.
+ * a new version (`$file`), or its deletion (`$media` to null).
+ *
+ * **A draft changes one record,** and a person has one of each. What they write on a Page about a file it shows, such
+ * as the description of a photo in its gallery, goes into their draft of that file, the one the library shows as
+ * well. So there is one place for it, whatever becomes of the Page's draft, and what no step here thinks of stays a
+ * draft of the file: neither lost nor online. The one thing a Page's set says about files is that those which only it
+ * used go together with it when it is deleted.
+ *
+ * The panel sees a Page's draft together with those of the files it shows (of()), while they change nothing but
+ * Fields: a new version goes online at the file, where it shows on which Pages. Three steps take a draft out of the
+ * person's hands, and all three take the whole of it as one set: publishing, scheduling and discarding. Two bring a
+ * set back, taking it back from the schedule and restoring it, and both give each record its draft again (apart()).
  *
  * Every autosave names what it builds on: the set's ID and `rev`, or none and 0 when it starts a set.
  * Anything else is stale, so a second tab never overwrites what the first saved since, not even in a
- * new set after the first tab published the one both had open.
+ * new set after the first tab published the one both had open. What a Page's autosave says about a file is set in the
+ * draft of the file and leaves the rest of it: the panel sends what the person changed there since it last heard.
  *
  * An upload of several files has a set of its own, which adds each to the library (arriving()). It is no
  * draft of any record, and goes live by itself with the last file.
@@ -56,7 +64,8 @@ use Leporello\TestHooks;
  * A resolution's `now` is the live value the person chose against.
  *
  * @phpstan-type Edit array{page?: ?string, field: string, lang: ?string, before: mixed, after: mixed}
- * @phpstan-type Resolution array{page?: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}
+ * @phpstan-type Resolution array{page: string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}
+ * @phpstan-type Moved array{page: string, field: string, lang?: string, now: mixed}
  * @phpstan-import-type Use from \Leporello\Media\Uses
  * @phpstan-import-type Version from \Leporello\Media\Upload
  * @phpstan-type Problem array{page?: string, field?: string, lang?: string, code: string, message: string, uses?: list<Use>}
@@ -84,16 +93,96 @@ final readonly class EditingChangeSets
         $this->files = new AtomicFiles("$this->changes/tmp");
     }
 
-    /** $author's editing Change set for the record $page, a Page or a media file, if there is one. */
-    public function of(string $author, string $page): ?ChangeSet
+    /** $author's draft of the record $record alone, a Page or a media file, if there is one. */
+    public function own(string $author, string $record): ?ChangeSet
     {
-        foreach ($this->pending() as $set) {
-            if ($set->isEditingOf($author, $page)) {
+        return self::among($this->pending(), $author, $record);
+    }
+
+    /**
+     * $author's draft of $record as the panel shows it, under the ID and `rev` of the first of its parts(): for a Page,
+     * also what they have open about the files it shows.
+     */
+    public function of(string $author, string $record): ?ChangeSet
+    {
+        return self::whole($this->parts($author, $record));
+    }
+
+    /**
+     * The drafts of $author's that make up their draft of $record: that of the record, and for a Page those of the
+     * files it shows as that draft has it (goesWithAPage()). A file that a colleague took off the Page is not among
+     * them any more, and neither is one whose new version waits.
+     *
+     * @return list<ChangeSet> that of the record first, then by the files' IDs
+     */
+    private function parts(string $author, string $record): array
+    {
+        $sets = $this->pending();
+        $own = self::among($sets, $author, $record);
+        $parts = $own === null ? [] : [$own];
+        foreach ($this->shownBy($record, $own->changes ?? []) as $file) {
+            $ofFile = self::among($sets, $author, $file);
+            if ($ofFile !== null && $this->goesWithAPage($ofFile)) {
+                $parts[] = $ofFile;
+            }
+        }
+
+        return $parts;
+    }
+
+    /**
+     * Whether a draft of a file is part of the draft of a Page that shows the file: while it changes nothing but
+     * Fields, and holds nothing that an update of the Site removed. Anything else is settled at the file, where the
+     * person sees all of it, and until then no Page says anything about the file.
+     */
+    private function goesWithAPage(ChangeSet $ofFile): bool
+    {
+        return $ofFile->changesFieldsOnly() && $this->publish->lost($ofFile->changes) === [];
+    }
+
+    /** @param list<ChangeSet> $sets */
+    private static function among(array $sets, string $author, string $record): ?ChangeSet
+    {
+        foreach ($sets as $set) {
+            if ($set->isEditingOf($author, $record)) {
                 return $set;
             }
         }
 
         return null;
+    }
+
+    private static function recordOf(ChangeSet $set): string
+    {
+        return (string) $set->record();
+    }
+
+    /** @param list<ChangeSet> $parts */
+    private static function whole(array $parts): ?ChangeSet
+    {
+        return $parts === [] ? null : $parts[0]->withChanges(array_merge(...array_map(static fn (ChangeSet $part): array => $part->changes, $parts)));
+    }
+
+    /**
+     * The files the Page $page shows once $changes of a draft of it apply, by their IDs. A Page that goes shows none.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<string>
+     */
+    private function shownBy(string $page, array $changes): array
+    {
+        $pages = $this->pages();
+        $goes = array_filter($changes, static fn (FieldChange $change): bool => $change->page === $page && $change->field === '$page' && $change->after === null) !== [];
+        $shown = match (true) {
+            Ids::isMedia($page) || $goes => null,
+            self::newPageIn($changes, $page) !== null => self::newPageIn($changes, $page),
+            $pages->pathOf($page) === null => null,
+            default => $this->publish->preview($pages->get($page), $changes),
+        };
+        $files = $shown === null ? [] : array_map(strval(...), array_keys(Uses::inPage($shown)));
+        sort($files);
+
+        return $files;
     }
 
     /**
@@ -103,7 +192,7 @@ final readonly class EditingChangeSets
      */
     public function preview(string $author, string $page): ?Page
     {
-        $set = $this->of($author, $page);
+        $set = $this->own($author, $page);
         $new = $set === null ? null : self::newPageIn($set->changes, $page);
         if ($new !== null) {
             return $new;
@@ -201,7 +290,7 @@ final readonly class EditingChangeSets
             $edits[] = ['field' => (string) $field, 'lang' => null, 'before' => null, 'after' => $after];
         }
 
-        return $this->publish->hold(fn (): array => $this->saved($author, $page, null, [$start], $edits));
+        return $this->publish->hold(fn (): array => $this->saved($author, $page, $edits, [$start]));
     }
 
     /**
@@ -221,14 +310,14 @@ final readonly class EditingChangeSets
     public function save(string $author, string $page, ?string $id, int $rev, array $edits, ?array $inFlight = null): array
     {
         return $this->publish->hold(function () use ($author, $page, $id, $rev, $edits, $inFlight): array {
-            $set = $this->of($author, $page);
+            $seen = $this->of($author, $page);
             // The autosave in flight edits the set at hand, empties it, or starts one the tab has no ID of yet.
-            $canHoldIt = $inFlight !== null && ($set === null || $id === null || $set->id === $id);
-            if (!ChangeSet::isAsSeen($set, $id, $rev) && !($canHoldIt && $this->holds($page, $set, $inFlight))) {
-                return ['result' => 'stale', 'changeSet' => $set];
+            $canHoldIt = $inFlight !== null && ($seen === null || $id === null || $seen->id === $id);
+            if (!ChangeSet::isAsSeen($seen, $id, $rev) && !($canHoldIt && $this->holds($author, $page, $inFlight))) {
+                return ['result' => 'stale', 'changeSet' => $seen];
             }
 
-            return $this->saved($author, $page, $set, $set->changes ?? [], $edits);
+            return $this->saved($author, $page, $edits);
         });
     }
 
@@ -270,12 +359,11 @@ final readonly class EditingChangeSets
      * The Field changes of $set whose live value is no longer their `before`: the ones a Publish
      * would find conflicted, because the live Site moved under the set or someone edited it by hand.
      *
-     * @return list<array{page?: string, field: string, lang?: string, now: mixed}> each names its `page` when it is not the set's own record
+     * @return list<Moved>
      */
     public function moved(ChangeSet $set): array
     {
         $pages = $this->pages();
-        $record = $set->record();
         $moved = [];
         foreach ($set->changes as $change) {
             try {
@@ -284,7 +372,7 @@ final readonly class EditingChangeSets
                 [$there, $now] = [false, null];
             }
             if (!$there || !Json::equal($now, $change->before)) {
-                $moved[] = ($change->page === $record ? [] : ['page' => $change->page]) + ['field' => $change->field] + ($change->lang === null ? [] : ['lang' => $change->lang]) + ['now' => $now];
+                $moved[] = ['page' => $change->page, 'field' => $change->field] + ($change->lang === null ? [] : ['lang' => $change->lang]) + ['now' => $now];
             }
         }
 
@@ -302,14 +390,14 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * Resolves each Field of $author's editing set for $page that moved on the live Site, under the
-     * Site lock: keeping theirs drops the Field from the set, keeping mine takes the live value as its
+     * Resolves each Field of $author's draft of $page that moved on the live Site, under the
+     * Site lock: keeping theirs drops the Field from the draft, keeping mine takes the live value as its
      * new `before`. A set left with no change is deleted. Like an autosave, it moves `rev` on
      * and makes a conflicted set editing again. When a live value moved again since the person chose, nothing
      * is resolved: the set is `movedAgain`.
      *
-     * Who lets go of their photo for a colleague's keeps what they wrote about theirs: when nothing else is left of the
-     * draft, that becomes their draft of the file, which the Page has no place for any more. `aside` names those files.
+     * Who lets go of their photo for a colleague's keeps what they wrote about theirs, where it always was: in their
+     * draft of that file, which the Page shows no more. `aside` names those files.
      *
      * @param list<Resolution> $resolutions
      * @return array{result: 'saved'|'stale'|'movedAgain', changeSet: ?ChangeSet, aside?: list<string>}
@@ -317,32 +405,35 @@ final readonly class EditingChangeSets
     public function resolve(string $author, string $page, ?string $id, int $rev, array $resolutions): array
     {
         return $this->publish->hold(function () use ($author, $page, $id, $rev, $resolutions): array {
-            $set = $this->of($author, $page);
-            if ($set === null || !ChangeSet::isAsSeen($set, $id, $rev)) {
-                return ['result' => 'stale', 'changeSet' => $set];
+            $parts = $this->parts($author, $page);
+            $seen = self::whole($parts);
+            if ($seen === null || !ChangeSet::isAsSeen($seen, $id, $rev)) {
+                return ['result' => 'stale', 'changeSet' => $seen];
             }
-            $resolved = $set->resolved($this->moved($set), $resolutions, $this->schema->sourceLanguage());
-            if ($resolved === null) {
-                return ['result' => 'movedAgain', 'changeSet' => $set];
+            [$put, $drop, $answered] = [[], [], 0];
+            foreach ($parts as $i => $part) {
+                $about = array_values(array_filter($resolutions, static fn (array $resolution): bool => in_array($resolution['page'], array_column($part->changes, 'page'), true)));
+                $resolved = $part->resolved($this->moved($part), $about, $this->schema->sourceLanguage());
+                if ($resolved === null) {
+                    return ['result' => 'movedAgain', 'changeSet' => $seen];
+                }
+                $answered += count($about);
+                if ($resolved->changes === []) {
+                    $drop[] = $part->id;
+                } elseif ($i === 0 || $about !== []) {
+                    $put[] = $part->edited($resolved->changes, TestHooks::now());
+                }
             }
-            $this->publish->demand($resolved->changes);
-            $byFile = [];
-            foreach ($resolved->changes as $change) {
-                $byFile[$change->page][] = $change;
+            if ($answered < count($resolutions)) {
+                // One is about a file the draft holds no more.
+                return ['result' => 'movedAgain', 'changeSet' => $seen];
             }
-            if ($byFile === [] || isset($byFile[$page]) || $this->describesPhotosOn($page, $resolved->changes, []) || in_array('$media', array_column($resolved->changes, 'field'), true)) {
-                return ['result' => 'saved', 'changeSet' => $this->write($author, $page, $set, $resolved->changes)];
-            }
-            $aside = [];
-            foreach ($byFile as $file => $changes) {
-                $own = $this->of($author, $file);
-                $has = array_column($own->changes ?? [], 'field');
-                $more = array_values(array_filter($changes, static fn (FieldChange $change): bool => !in_array($change->field, $has, true)));
-                $aside[] = $this->setWith($author, $own, [...$own->changes ?? [], ...$more]);
-            }
-            $this->pending->together($aside, [$set->id]);
+            $this->puts($put, $drop);
+            $after = $this->parts($author, $page);
+            $kept = array_filter($parts, static fn (ChangeSet $part): bool => !in_array($part->id, $drop, true));
+            $aside = array_values(array_diff(array_map(self::recordOf(...), $kept), array_map(self::recordOf(...), $after), [$page]));
 
-            return ['result' => 'saved', 'changeSet' => null, 'aside' => array_keys($byFile)];
+            return ['result' => 'saved', 'changeSet' => self::whole($after)] + ($aside === [] ? [] : ['aside' => $aside]);
         });
     }
 
@@ -399,13 +490,12 @@ final readonly class EditingChangeSets
         return $set !== null && $set->author === $author && $set->wasTaken() ? $set->rejectedBy() : null;
     }
 
-    /** @return ?array{string, ChangeSet} who wrote the draft $id that $by took over, and $by's own draft it went into, while that is one */
-    public function takenBefore(string $id, string $by): ?array
+    /** The record of the draft $id that $by took over from a colleague, which stays for RECORD_DAYS. */
+    public function taken(string $id, string $by): ?ChangeSet
     {
         $set = $this->pendingSet($id);
-        $own = $set !== null && $set->wasTaken() && $set->rejectedBy() === $by ? $this->of($by, (string) $set->record()) : null;
 
-        return $set === null || $own === null ? null : [$set->author, $own];
+        return $set !== null && $set->wasTaken() && $set->rejectedBy() === $by ? $set : null;
     }
 
     private function pendingSet(string $id): ?ChangeSet
@@ -525,8 +615,8 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * Discards $author's draft on $record as they saw it. Its record stays for RECORD_DAYS, and restore() brings
-     * it back whole, a new Page and what conflicts in it included. Asked again after a lost answer, it says the same.
+     * Discards $author's draft of $record as they saw it, as one set. Its record stays for RECORD_DAYS, and restore()
+     * brings it back whole, a new Page and what conflicts in it included. Asked again after a lost answer, it says the same.
      *
      * @return array{result: 'discarded', id: string}|array{result: 'stale', changeSet: ?ChangeSet}
      */
@@ -537,40 +627,91 @@ final readonly class EditingChangeSets
             if ($set === null || !ChangeSet::isAsSeen($set, $id, $rev)) {
                 $seen = $id === null ? null : $this->pendingSet($id);
 
-                return $seen !== null && $seen->isDroppedBy($author, $record) && $seen->rev === $rev
+                return $seen !== null && $seen->isDroppedBy($author) && $seen->rev === $rev
                     ? ['result' => 'discarded', 'id' => $seen->id]
                     : ['result' => 'stale', 'changeSet' => $set];
             }
-            $this->pending->put($set->droppedByAuthor(TestHooks::now()));
+            $this->leaves($author, $record, $set->droppedByAuthor(TestHooks::now()));
 
             return ['result' => 'discarded', 'id' => $set->id];
         });
     }
 
     /**
-     * Makes the draft $id that $author discarded their draft on $record again. When it is that already, all is well.
+     * Makes the set $id that $author discarded their drafts again. When it is one already, all is well.
      *
+     * @param ?int $rev the `rev` it was discarded at, as the person saw it: one that came back and was discarded again
+     *     since is another, which a request from before does not bring back
      * @return array{result: 'restored'|'unknown'|'draftExists'}
      */
-    public function restore(string $author, string $record, string $id): array
+    public function restore(string $author, string $id, ?int $rev = null): array
     {
-        return $this->publish->hold(function () use ($author, $record, $id): array {
-            $now = $this->of($author, $record);
-            if ($now?->id === $id) {
+        return $this->publish->hold(function () use ($author, $id, $rev): array {
+            $set = $this->pendingSet($id);
+            if ($set !== null && $set->isEditingOf($author, (string) $set->record())) {
                 return ['result' => 'restored'];
             }
-            $set = $this->pending->get($id);
-            if ($set === null || !$set->isDroppedBy($author, $record)) {
+            if ($set === null || !$set->isDroppedBy($author) || ($rev !== null && $set->rev !== $rev)) {
                 return ['result' => 'unknown'];
             }
-            if ($now !== null) {
+            $drafts = $this->apart($set->edited($set->changes, TestHooks::now()));
+            if ($drafts === null) {
                 return ['result' => 'draftExists'];
             }
-            $this->publish->demand($set->changes);
-            $this->pending->put($set->edited($set->changes, TestHooks::now()));
+            $this->puts($drafts);
 
             return ['result' => 'restored'];
         });
+    }
+
+    /**
+     * Takes $author's draft of $record out of their hands as $as, which it is from now on: scheduled or discarded. What
+     * they have open about the files a Page shows is part of it (of()), so those drafts go in the same step. Call it
+     * under the Site lock.
+     */
+    public function leaves(string $author, string $record, ChangeSet $as): void
+    {
+        $this->puts([$as], array_values(array_diff(array_column($this->parts($author, $record), 'id'), [$as->id])));
+    }
+
+    /**
+     * $author's draft of $record to put online as one entry of the Change log, as they saw it. When it can't go
+     * online, every draft is as it was.
+     *
+     * @return Together|array{result: 'missing', id: string}|array{result: 'stale', id: string, rev: ?int}
+     */
+    public function toPublish(string $author, string $record, ?string $id, int $rev): Together|array
+    {
+        $parts = $this->parts($author, $record);
+        $set = self::whole($parts);
+        if ($set === null) {
+            return ['result' => 'missing', 'id' => (string) $id];
+        }
+        if (!ChangeSet::isAsSeen($set, $id, $rev)) {
+            return ['result' => 'stale', 'id' => $set->id, 'rev' => $set->rev];
+        }
+
+        // What an earlier Publish found conflicted is asked for again now, and held against the Site as it is now.
+        return new Together($set->status === 'conflicted' ? $set->edited($set->changes, TestHooks::now()) : $set, was: $parts[0], drop: array_column(array_slice($parts, 1), 'id'), mayWait: false);
+    }
+
+    /**
+     * $set, which is to be its author's draft again, as a draft of each record it changes: that of its own record
+     * under its ID, so whoever asks again finds it.
+     *
+     * @return ?list<ChangeSet> null when its author has a draft of one of them already, which neither takes the place of
+     */
+    public function apart(ChangeSet $set): ?array
+    {
+        $drafts = [];
+        foreach ($set->byRecord() as $record => $changes) {
+            if ($this->own($set->author, (string) $record) !== null) {
+                return null;
+            }
+            $drafts[] = $drafts === [] ? $set->withChanges($changes) : $set->leftWith(Ids::newChangeSet(), $changes);
+        }
+
+        return $drafts;
     }
 
     /**
@@ -580,7 +721,7 @@ final readonly class EditingChangeSets
      */
     public function withOffline(ChangeSet $offline, string $author, string $page): Together
     {
-        $set = $this->of($author, $page);
+        $set = $this->own($author, $page);
         if ($set === null || !in_array(Page::STATUS, array_column($set->changes, 'field'), true)) {
             return new Together($offline);
         }
@@ -594,22 +735,6 @@ final readonly class EditingChangeSets
         }
 
         return $changes === [] ? new Together($offline, drop: [$set->id]) : new Together($offline, put: [$set->edited($changes, TestHooks::now())]);
-    }
-
-    /**
-     * Discards $author's draft on $page, as the Page is deleted, so that restore() brings it back once the Page is
-     * there again. Call it under the Site lock.
-     *
-     * @return ?string its ID, or null when there was none
-     */
-    public function goesWithItsPage(string $author, string $page): ?string
-    {
-        $set = $this->of($author, $page);
-        if ($set !== null) {
-            $this->files->replace("$this->changes/pending/$set->id.json", $set->droppedByAuthor(TestHooks::now())->toJson());
-        }
-
-        return $set?->id;
     }
 
     /**
@@ -629,7 +754,7 @@ final readonly class EditingChangeSets
      */
     public function dropped(string $author): array
     {
-        return $this->ended(static fn (ChangeSet $set): bool => $set->isDroppedBy($author, (string) $set->record()));
+        return $this->ended(static fn (ChangeSet $set): bool => $set->isDroppedBy($author));
     }
 
     /**
@@ -728,22 +853,22 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * Whether $set is what saving $inFlight on top of it leaves, so the autosave in flight already
-     * arrived: every Field it sends is held with that value, and the set holds no other. A set it
+     * Whether $author's drafts are what saving $inFlight on top of them leaves, so the autosave in flight already
+     * arrived: every Field it sends is held with that value, and the draft of the record holds no other. A set it
      * emptied is gone.
      *
      * @param list<Edit> $inFlight
      */
-    private function holds(string $page, ?ChangeSet $set, array $inFlight): bool
+    private function holds(string $author, string $page, array $inFlight): bool
     {
-        $held = $set->changes ?? [];
-        $new = self::newPageIn($held, $page);
-        [$changes, $problems] = $new === null ? $this->stamped($page, $held, $inFlight) : $this->folded($page, $new, $held, $inFlight);
-        if ($set === null || $problems !== []) {
-            return $set === null && $changes === [];
+        [$drafts, $problems] = $this->planned($author, $page, $inFlight, $this->own($author, $page)->changes ?? []);
+        foreach ($problems === [] ? $drafts : [] as [$set, $changes]) {
+            if (!Json::equal($this->byAddress($changes), $this->byAddress($set->changes ?? []))) {
+                return false;
+            }
         }
 
-        return Json::equal($this->byAddress($changes), $this->byAddress($set->changes));
+        return $problems === [];
     }
 
     /**
@@ -803,30 +928,75 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * Writes $set with $edits in place of its changes, or deletes it when none are left, once they are
-     * sound. Runs under the Site lock.
+     * What $edits make of $author's drafts: of the record $page, whose changes they take the place of, and of each file
+     * a Page's autosave names besides, where they are set and the rest of that draft stays.
      *
-     * @param list<FieldChange> $held the set's changes so far, or the start of a new Page's
      * @param list<Edit> $edits
+     * @param list<FieldChange> $start the start of a new Page's set
+     * @return array{array<string, array{?ChangeSet, list<FieldChange>}>, list<Problem>} by record: the draft now, and the changes it is to hold
+     */
+    private function planned(string $author, string $page, array $edits, array $start): array
+    {
+        $sets = $this->pending();
+        $source = $this->schema->sourceLanguage();
+        $set = self::among($sets, $author, $page);
+        $held = $set->changes ?? $start;
+        $goes = array_filter($edits, static fn (array $edit): bool => ($edit['page'] ?? $page) === $page && $edit['field'] === '$page' && $edit['after'] === null) !== [];
+        $byRecord = [$page => []];
+        foreach ($edits as $edit) {
+            $on = $edit['page'] ?? $page;
+            // A Page that goes takes the files along that only it used, as one decision.
+            $byRecord[$on === $page || Ids::isMedia($page) || !Ids::isMedia($on) || ($goes && $edit['field'] === '$media') ? $page : $on][] = $edit;
+        }
+        $new = self::newPageIn($held, $page);
+        [$changes, $problems] = $new === null ? $this->stamped($page, $held, $byRecord[$page]) : $this->folded($page, $new, $byRecord[$page]);
+        usort($changes, static fn (FieldChange $a, FieldChange $b): int => ($a->page !== $page) <=> ($b->page !== $page));
+        $drafts = [$page => [$set, $changes]];
+        foreach (array_diff_key($byRecord, [$page => true]) as $file => $onFile) {
+            $ofFile = self::among($sets, $author, (string) $file);
+            $sent = array_map(static fn (array $edit): string => self::key((string) $file, $edit['field'], $edit['lang'], $source), $onFile);
+            $stays = array_values(array_filter($ofFile->changes ?? [], static fn (FieldChange $change): bool => !in_array(self::key($change->page, $change->field, $change->lang, $source), $sent, true)));
+            [$said, $more] = match (true) {
+                array_filter($onFile, static fn (array $edit): bool => str_starts_with($edit['field'], '$')) !== [] => [[], [['field' => '$file', 'code' => 'otherRecord', 'message' => 'is replaced or deleted in its own Change set, or deleted together with the Page that alone used it']]],
+                $ofFile !== null && !$this->goesWithAPage($ofFile) => [[], [['field' => $onFile[0]['field'], 'code' => 'fileWaits', 'message' => 'is of a file whose own draft is settled first, where the file is: it holds a new version, or what an update removed']]],
+                default => $this->stamped((string) $file, $ofFile->changes ?? [], array_map(static fn (array $edit): array => ['page' => null] + $edit, $onFile)),
+            };
+            array_push($problems, ...array_map(static fn (array $problem): array => ['page' => (string) $file] + $problem, $more));
+            $drafts[(string) $file] = [$ofFile, [...$stays, ...$said]];
+        }
+
+        return [$drafts, $problems];
+    }
+
+    /**
+     * Writes what $edits make of $author's drafts (planned()), once they are sound. Runs under the Site lock.
+     *
+     * @param list<Edit> $edits
+     * @param list<FieldChange> $start the start of a new Page's set
      * @return Saved
      */
-    private function saved(string $author, string $page, ?ChangeSet $set, array $held, array $edits): array
+    private function saved(string $author, string $page, array $edits, array $start = []): array
     {
-        $new = self::newPageIn($held, $page);
-        [$changes, $problems] = $new === null ? $this->stamped($page, $held, $edits) : $this->folded($page, $new, $held, $edits);
-        usort($changes, static fn (FieldChange $a, FieldChange $b): int => ($a->page !== $page) <=> ($b->page !== $page));
-        if ($problems === [] && $changes !== [] && $changes[0]->page !== $page && !$this->describesPhotosOn($page, $changes, $held)) {
-            $problems[] = ['code' => 'mediaAlone', 'message' => 'changes media files without changing the Page; a file is edited in its own Change set'];
-        }
+        [$drafts, $problems] = $this->planned($author, $page, $edits, $start);
+        $held = array_merge($start, ...array_map(static fn (array $draft): array => $draft[0]->changes ?? [], array_values($drafts)));
+        $changes = $drafts[$page][1];
+        $isNew = self::newPageIn($changes, $page) !== null;
         if ($problems === []) {
             $problems = $this->treeProblems($changes);
         }
         if ($problems === []) {
-            $own = array_column($changes, 'page');
+            // What the Page goes online with: the files it then shows, as their drafts are once this is saved.
+            $with = [];
+            foreach ($this->shownBy($page, $changes) as $file) {
+                $with[$file] = $drafts[$file][1] ?? $this->own($author, $file)->changes ?? [];
+            }
+            $all = array_merge($changes, ...array_values(array_map(static fn (array $draft): array => $draft[1], array_diff_key($drafts, [$page => true])) + $with));
+            // What is wrong with a draft this autosave doesn't write is told where that is written.
+            $own = array_map(strval(...), array_keys($drafts));
             // What someone typed in a Field an update removed or changed since never goes live. The set keeps it all the
             // same, for a browser that can keep nothing itself, until the person has read it, and the rest is saved.
             $known = null;
-            foreach ($this->publish->problemsOf([...$changes, ...$this->arriving($author)]) as $problem) {
+            foreach ($this->publish->problemsOf([...$all, ...$this->arriving($author)]) as $problem) {
                 if (!in_array($problem['page'], $own, true)) {
                     continue;
                 }
@@ -834,7 +1004,7 @@ final readonly class EditingChangeSets
                     continue;
                 }
                 // A new Page fills up over many autosaves. Publish still refuses it while a required Field is empty.
-                if ($new === null || $problem['message'] !== Field::REQUIRED) {
+                if (!$isNew || $problem['message'] !== Field::REQUIRED) {
                     if ($problem['page'] === $page) {
                         unset($problem['page']);
                     }
@@ -845,37 +1015,51 @@ final readonly class EditingChangeSets
         if ($problems !== []) {
             return ['result' => 'invalid', 'problems' => $problems];
         }
+        [$put, $drop] = [[], []];
+        foreach ($drafts as $record => [$set, $next]) {
+            // What a Page's autosave says again about a file leaves that draft as it is, for a tab that is open on it.
+            if ($record !== $page && Json::equal($this->byAddress($next), $this->byAddress($set->changes ?? []))) {
+                continue;
+            }
+            if ($next !== []) {
+                $put[] = $this->setWith($author, $set, $next);
+            } elseif ($set !== null) {
+                $drop[] = $set->id;
+            }
+        }
+        $this->puts($put, $drop);
 
-        return ['result' => 'saved', 'changeSet' => $this->write($author, $page, $set, $changes)];
+        return ['result' => 'saved', 'changeSet' => $this->of($author, $page)];
     }
 
     /**
-     * Writes $author's set for the record $page with $changes in place of its own, or deletes it when there are none.
+     * Writes $author's draft $set with $changes in place of its own, or a fresh one, or deletes it when there are none.
      *
      * @param list<FieldChange> $changes
+     * @param ?array{string, string} $done the upload that this is the end of (Pending::together())
      */
-    private function write(string $author, string $page, ?ChangeSet $set, array $changes): ?ChangeSet
+    private function write(string $author, ?ChangeSet $set, array $changes, ?array $done = null): void
     {
-        $this->publish->demand($changes);
-        if ($changes === []) {
-            if ($set !== null) {
-                $this->pending->drop($set->id);
+        $this->puts($changes === [] ? [] : [$this->setWith($author, $set, $changes)], $changes === [] && $set !== null ? [$set->id] : [], $done);
+    }
+
+    /**
+     * The one way what a person does to their drafts is written, as one step: first it asks whether they may change
+     * what each set holds that is theirs from then on (Publish::demand()), so no step here can forget to. A set
+     * they give up asks nothing.
+     *
+     * @param list<ChangeSet> $put
+     * @param list<string> $drop IDs
+     * @param ?array{string, string} $done the upload that this is the end of (Pending::together())
+     */
+    private function puts(array $put, array $drop = [], ?array $done = null): void
+    {
+        foreach ($put as $set) {
+            if ($set->status !== 'rejected') {
+                $this->publish->demand($set->changes);
             }
-
-            return null;
         }
-        $next = $set?->edited($changes, TestHooks::now()) ?? ChangeSet::editing(
-            Ids::newChangeSet(),
-            ChangeSet::siteFormat($this->changes),
-            $author,
-            TestHooks::now(),
-            $this->log()->head(),
-            $changes,
-        );
-        $next = $next->on($page);
-        $this->pending->put($next);
-
-        return $next;
+        $this->pending->together($put, $drop, done: $done);
     }
 
     /**
@@ -887,16 +1071,17 @@ final readonly class EditingChangeSets
      * and for one the draft chose on the version it shows.
      *
      * @param Version $version
+     * @param ?string $upload the key of the upload that brought it, which is done with this and never chooses again (Receipts)
      * @return 'draft'|'same'|'gone' `same`: the version is online; `gone`: the file was deleted meanwhile
      */
-    public function exchange(string $author, string $id, array $version): string
+    public function exchange(string $author, string $id, array $version, ?string $upload = null): string
     {
-        return $this->publish->hold(function () use ($author, $id, $version): string {
+        return $this->publish->hold(function () use ($author, $id, $version, $upload): string {
             $live = $this->publish->media()->library([])->get($id);
             if ($live === null) {
                 return 'gone';
             }
-            $set = $this->of($author, $id);
+            $set = $this->own($author, $id);
             $changes = array_values(array_filter($set->changes ?? [], static fn (FieldChange $change): bool => !in_array($change->field, ['$file', '$media', Focus::NAME], true)));
             $isOnline = $live->file()['name'] === $version['name'];
             if (!$isOnline) {
@@ -912,28 +1097,10 @@ final readonly class EditingChangeSets
             } elseif ($online !== null && !Focus::survives($online, $live->file(), $version)) {
                 $changes[] = new FieldChange($id, Focus::NAME, null, $online, null);
             }
-            $this->write($author, $id, $set, $changes);
+            $this->write($author, $set, $changes, $upload === null ? null : [$upload, $author]);
 
             return $isOnline ? 'same' : 'draft';
         });
-    }
-
-    /**
-     * Whether $changes only say something about files that the live Page $page shows, such as the description of a
-     * photo in its gallery. The person did that on the Page, so it is part of their draft of it. One that $held says
-     * something about already was shown there, in the draft or before a colleague took it off, and what is typed stays.
-     *
-     * @param list<FieldChange> $changes
-     * @param list<FieldChange> $held
-     */
-    private function describesPhotosOn(string $page, array $changes, array $held): bool
-    {
-        $pages = $this->pages();
-        if ($changes === [] || $pages->pathOf($page) === null || in_array('$media', array_column($changes, 'field'), true)) {
-            return false;
-        }
-
-        return array_diff(array_column($changes, 'page'), array_keys(Uses::inPage($pages->get($page))), array_column($held, 'page')) === [];
     }
 
     /**
@@ -963,7 +1130,7 @@ final readonly class EditingChangeSets
             $on = $edit['page'] ?? $record;
             $at = ($on === $record ? [] : ['page' => $on]) + ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]);
             $refusal = match (true) {
-                $on !== $record && ($media || !Ids::isMedia($on)) => ['otherRecord', 'is on another record; a Change set edits one Page or file, and a Page\'s set the media files it uses'],
+                $on !== $record && ($media || !Ids::isMedia($on)) => ['otherRecord', 'is on another record; a Change set edits one Page or file'],
                 Ids::isMedia($on) => $this->mediaRefusal($on === $record ? $deletes : false, $field, $after),
                 $field === '$page' && $after !== null => ['notAField', 'is set to null to delete the Page; a new Page is created with POST pages'],
                 $field === UrlTree::SLUG && ($lang === null || $lang === $source) => ['slug', "is a slug in another language; the $source slug is the last segment of \$path"],
@@ -1079,13 +1246,11 @@ final readonly class EditingChangeSets
     /**
      * $edits on a Page the set creates, folded into its `$page` change: each Field and Translation is
      * set on the Page with every Field empty, `$path` places it and `$status` says who sees it. No edits left discard the new Page.
-     * An edit of a media file, such as its alt text, stays a change of its own.
      *
-     * @param list<FieldChange> $held
      * @param list<Edit> $edits
      * @return array{list<FieldChange>, list<Problem>}
      */
-    private function folded(string $page, Page $new, array $held, array $edits): array
+    private function folded(string $page, Page $new, array $edits): array
     {
         if ($edits === []) {
             return [[], []];
@@ -1098,13 +1263,12 @@ final readonly class EditingChangeSets
         }
         $translations = new \stdClass();
         [$path, $status, $problems] = [null, self::PLAIN_STATUS, self::twice($page, $edits, $source)];
-        [$translated, $onFiles] = [[], []];
+        $translated = [];
         foreach ($problems === [] ? $edits : [] as $edit) {
             ['field' => $field, 'lang' => $lang, 'after' => $after] = $edit;
             $at = ['field' => $field] + ($lang === null ? [] : ['lang' => $lang]);
-            $on = $edit['page'] ?? $page;
-            if ($on !== $page) {
-                $onFiles[] = $edit;
+            if (($edit['page'] ?? $page) !== $page) {
+                $problems[] = ['page' => (string) ($edit['page'] ?? $page)] + $at + ['code' => 'otherRecord', 'message' => 'is on another record; a Change set edits one Page or file'];
                 continue;
             }
             if ($field === '$path' && $lang === null) {
@@ -1153,8 +1317,6 @@ final readonly class EditingChangeSets
             $translations->{$lang} ??= new \stdClass();
             $translations->{$lang}->{$field} = $field === UrlTree::SLUG ? self::slugWithSource($after, null, $slug) : $after;
         }
-        [$fileChanges, $fileProblems] = $this->stamped($page, $held, $onFiles);
-        array_push($problems, ...$fileProblems);
         if ($problems !== []) {
             return [[], $problems];
         }
@@ -1171,7 +1333,7 @@ final readonly class EditingChangeSets
             $after->translations = $translations;
         }
 
-        return [[new FieldChange($page, '$page', null, null, $after), new FieldChange($page, '$path', null, null, $path), ...$fileChanges], []];
+        return [[new FieldChange($page, '$page', null, null, $after), new FieldChange($page, '$path', null, null, $path)], []];
     }
 
     /**

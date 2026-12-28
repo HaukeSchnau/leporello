@@ -115,10 +115,15 @@ final readonly class ScheduleApi
         };
     }
 
-    /** @return array{int, string, array<string, string>} */
-    public function takeBack(Account $account, string $id): array
+    /**
+     * Takes a scheduled set back into a draft, from `{rev?}`, the `rev` it was listed with.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function takeBack(Request $request, Account $account, string $id): array
     {
-        $answer = $this->scheduled->takeBack(PanelApi::author($account), $id);
+        $input = PanelApi::input($request);
+        $answer = $this->scheduled->takeBack(PanelApi::author($account), $id, $input instanceof \stdClass && is_int($input->rev ?? null) ? $input->rev : null);
 
         return match ($answer['result']) {
             'draft', 'proposed' => PanelApi::json(200, $answer),
@@ -144,6 +149,7 @@ final readonly class ScheduleApi
 
         return [
             'id' => $set->id,
+            'rev' => $set->rev,
             'kind' => $revert ? 'revert' : 'change',
             // `due` ran before this request, so a set it left behind is one it cannot publish.
             'status' => match (true) {
@@ -183,7 +189,7 @@ final readonly class ScheduleApi
      * @param key-of<self::TIMES> $code
      * @return array{int, string, array<string, string>}
      */
-    private static function badTime(string $code): array
+    public static function badTime(string $code): array
     {
         return PanelApi::json(422, ['error' => self::TIMES[$code], 'code' => $code]);
     }

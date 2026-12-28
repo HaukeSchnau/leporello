@@ -75,6 +75,40 @@ describe("Draft", () => {
     ])
   })
 
+  it("sends of a photo's words only what the person changed since the server last answered", () => {
+    const PHOTO = "md_01JFQB00000000000000000000"
+    const alt = Draft.otherKey(PHOTO, "alt")
+    const held = [
+      { page: PHOTO, field: "alt", before: "Ein Laib Brot", after: "Ein dunkler Laib" },
+      { page: PHOTO, field: "caption", before: null, after: "Frisch aus dem Ofen" },
+    ]
+    let draft = Draft.make({ keys: ["title", "bild", alt], live: { title: "Brotbackkurs", bild: PHOTO, [alt]: "Ein Laib Brot" }, changeSet: { id: SET, rev: 2, changes: held } })
+    expect(Draft.count(draft)).toBe(2)
+    expect(Draft.request(draft, valid)).toBeNull()
+
+    // Another tab may have written about the photo since, so what this one never touched stays unsaid.
+    draft = Draft.settle(Draft.edit(draft, "title", "Kurs am Deich"))
+    expect(Draft.request(draft, valid)?.changes).toEqual([{ field: "title", before: "Brotbackkurs", after: "Kurs am Deich" }])
+
+    draft = Draft.settle(Draft.edit(draft, alt, "Ein heller Laib"))
+    expect(Draft.request(draft, valid)?.changes.filter((change) => change.page === PHOTO)).toEqual([{ page: PHOTO, field: "alt", before: "Ein Laib Brot", after: "Ein heller Laib" }])
+
+    // Typed back to what is online, it goes out once more, which takes it out of the draft of the photo.
+    draft = Draft.settle(Draft.edit(draft, alt, "Ein Laib Brot"))
+    expect(Draft.request(draft, valid)?.changes.filter((change) => change.page === PHOTO)).toEqual([{ page: PHOTO, field: "alt", before: "Ein Laib Brot", after: "Ein Laib Brot" }])
+    expect(Draft.count(draft)).toBe(2)
+
+    // What an autosave still on its way said goes out again as it is now.
+    draft = Draft.settle(Draft.edit(draft, alt, "Ein dunkler Laib"))
+    const unheard = [{ page: PHOTO, field: "alt", before: "Ein Laib Brot", after: "Ein heller Laib" }]
+    expect(Draft.request(draft, valid, unheard)?.changes.filter((change) => change.page === PHOTO)).toEqual([{ page: PHOTO, field: "alt", before: "Ein Laib Brot", after: "Ein dunkler Laib" }])
+
+    // A photo the Page shows no more is none of its business.
+    draft = Draft.settle(Draft.edit(Draft.edit(draft, alt, "Ein heller Laib"), "bild", null))
+    expect(Draft.request(draft, valid)?.changes.some((change) => change.page === PHOTO)).toBe(false)
+    expect(Object.keys(Draft.unsaved(draft).values), "Nor is it missed: the draft of the photo keeps it.").toEqual(["title", "bild"])
+  })
+
   it("opens a saved set with its values and sends back the changes it doesn't edit", () => {
     const changeSet = {
       id: SET,

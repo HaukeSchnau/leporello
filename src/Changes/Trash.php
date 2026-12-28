@@ -156,7 +156,7 @@ final readonly class Trash
             $set = $this->reverting($item, $changes, $author);
             $back = ['result' => 'live', 'record' => $record, 'path' => $target, 'status' => $page->status, 'gone' => $gone, 'count' => count($placed)];
             if ($way === 'draft') {
-                if ($this->sets->of($author, $page->id) !== null) {
+                if ($this->sets->own($author, $page->id) !== null) {
                     return ['result' => 'cannot', 'code' => 'draftExists', 'offers' => []];
                 }
                 $draft = $this->draftOf($author, array_values(array_filter($changes, static fn (FieldChange $change): bool => $change->page === $page->id)));

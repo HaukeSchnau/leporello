@@ -158,28 +158,15 @@ const stays = (known: Known, live: Values, values: Values, { path, value }: Entr
   return type.fields.some(({ name }) => name === part) ? { path, value: kept[part] } : undefined
 }
 
-/** What is online in the Fields the Site still has. What an update left behind in the others shows nowhere. */
-const shownOnline = (known: Known, live: Values): ReadonlyArray<unknown> => [
-  ...known.fields.flatMap((field) =>
-    field.type === "sections" ? Sections.of(live[field.name]).map((section) => inCopy(known, section)) : [inValue(field, live[field.name], null, field.name, known, [])],
-  ),
-  ...Object.entries(live).flatMap(([key, value]) => (key.includes(":") ? [value] : [])),
-]
-
 /**
  * Takes out of `entries` what the Schema has no place for any more. `live` holds the live values by Draft key,
- * and `values` the record with the entries in it, which says of what type each Section is. The description of
- * a photo goes with the Field that showed the photo.
+ * and `values` the record with the entries in it, which says of what type each Section is. What is said about a
+ * photo stays whatever became of the Field that showed it: it is the draft of the photo.
  */
 export const sort = (known: Known, live: Values, values: Values, entries: ReadonlyArray<Entry>): { readonly kept: ReadonlyArray<Entry>; readonly lost: ReadonlyArray<Lost> } => {
   const lost: Array<Lost> = []
   const kept = entries.flatMap((entry) => stays(known, live, values, entry, lost) ?? [])
-  const shown = [...kept.filter(({ path }) => !path.startsWith("md_")).map(({ value }) => value), ...shownOnline(known, live)]
-  const isIn = (all: ReadonlyArray<unknown>, { path }: Entry) => all.some((value) => Draft.shows(value, path.slice(0, path.indexOf("/"))))
-  const isAlong = (entry: Entry) => !entry.path.startsWith("md_") || entry.path.includes("/$") || isIn(shown, entry)
-  // A photo that the draft itself took off the Page is no work of an update.
-  if (kept.length === entries.length && lost.length === 0 && !kept.some((entry) => !isAlong(entry) && isIn(Object.values(live), entry))) return { kept, lost }
-  return { kept: kept.filter(isAlong), lost: [...lost, ...kept.filter((entry) => !isAlong(entry) && !entry.path.endsWith("/focus")).map((entry) => ({ ...entry, name: "Beschreibung des Bildes" }))] }
+  return { kept, lost }
 }
 
 export * as Lost from "./Lost.ts"

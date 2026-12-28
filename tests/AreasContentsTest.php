@@ -105,8 +105,10 @@ final class AreasContentsTest extends TestCase
         foreach (['', '/change-set'] as $route) {
             self::assertStringNotContainsString('Krause', $this->api('GET', 'pages/' . self::OFEN . $route)['body'], $route);
         }
-        self::assertNotTheirs($this->api('POST', 'pages/' . self::OFEN . '/change-set/publish', ['rev' => 1]));
-        self::assertSame(200, $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 1, 'changes' => [['field' => 'title', 'after' => 'Ofen']]])['status'], 'Without the photo it goes on.');
+        // What she wrote about the photo is her draft of the photo, which her Page shows no more, so the Page goes online without it.
+        self::assertSame(200, $this->api('POST', 'pages/' . self::OFEN . '/change-set/publish', ['rev' => 1])['status']);
+        self::assertSame('Beweisfoto Krause', $this->says($photo, 'caption'), 'Nothing of hers went onto the photo that is elsewhere now.');
+        self::assertNotTheirs($this->api('POST', "media/$photo/change-set/publish", ['rev' => 1]), 'And it never will.');
     }
 
     public function testAnAddressAnotherPageOnceHadIsTakenForHer(): void

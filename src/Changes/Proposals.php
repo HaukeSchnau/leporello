@@ -86,7 +86,7 @@ final readonly class Proposals
      * nothing is resolved.
      *
      * @param string $hash of the Proposal the person saw
-     * @param list<Resolution> $resolutions
+     * @param list<array{page: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}> $resolutions each names its `page`, unless it is the Proposal's first
      * @return 'resolved'|'revised'|'closed'|'movedAgain'|'nothing' `nothing` when no change would be left, and then it stays as it was
      */
     public function resolve(string $id, string $hash, array $resolutions): string
@@ -100,7 +100,7 @@ final readonly class Proposals
                 return 'revised';
             }
             $this->publish->demand($set->changes);
-            $resolved = $set->resolved($this->sets->moved($set), $resolutions, $this->schema->sourceLanguage());
+            $resolved = $set->resolved($this->sets->moved($set), array_map(static fn (array $resolution): array => ['page' => $resolution['page'] ?? (string) $set->record()] + $resolution, $resolutions), $this->schema->sourceLanguage());
             if ($resolved === null) {
                 return 'movedAgain';
             }

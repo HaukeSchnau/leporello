@@ -421,7 +421,7 @@ test("a Page with a Section whose type is gone is edited and published as ever",
   expect((await live(site, "backstube")).inhalt).toHaveLength(2)
 })
 
-test("a photo's description shows to copy when the Field that showed the photo is gone", async ({ page, site }) => {
+test("a photo's description is not lost when the Field that showed the photo is gone", async ({ page, site }) => {
   await logIn(page, site, KURS)
   const file = "md_01JFQB00000000000000000000"
   const { bild } = await live(site, "termine/brotbackkurs")
@@ -434,9 +434,14 @@ test("a photo's description shows to copy when the Field that showed the photo i
 
   await update(page, site, { [RAUM]: "", "            Image::make('bild', 'Bild')->required(),\n            Link::make('anmeldung'": "            Link::make('anmeldung'" })
 
-  await expect(gone(page).getByRole("group", { name: "Beschreibung des Bildes" })).toContainText("Der Laib im Hafenspeicher")
+  await expect(gone(page)).toContainText("Hafenspeicher")
+  await expect(gone(page).getByRole("group", { name: "Beschreibung des Bildes" })).toHaveCount(0)
   await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
   await publish(page)
+  // It was the draft of the photo all along: online with the Page that still holds the photo, or waiting at the photo.
+  const online = JSON.parse(await site.read(`media/${file}/media.json`)).fields.alt
+  const waits = await page.evaluate(async (id) => JSON.stringify((await (await fetch(`/panel/api/media/${id}`)).json()).changeSet), file)
+  expect(`${online} ${waits}`).toContain("Der Laib im Hafenspeicher")
 })
 
 test("a new Page that was never online goes on without the Field", async ({ page, site }) => {

@@ -18,6 +18,9 @@ use Leporello\Changes\PreviewLink;
 use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Reverts;
+use Leporello\Changes\Scheduled;
+use Leporello\Changes\Together;
+use Leporello\Changes\WallClock;
 use Leporello\Check;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
@@ -127,6 +130,7 @@ final readonly class PanelApi
         'stillUsed' => 'Diese Datei wird noch verwendet. Nimm sie zuerst überall heraus.',
         'wrongKind' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus oder lade eine hoch.',
         'missingMedia' => 'Diese Datei gibt es nicht mehr.',
+        'fileWaits' => 'Für diese Datei wartet noch etwas, das du bei der Datei selbst abschließt, etwa eine neue Fassung. Öffne sie in der Bibliothek.',
     ];
 
     public function __construct(private SiteFiles $site) {}
@@ -330,15 +334,15 @@ final readonly class PanelApi
             'POST pages/{record}/change-set/schedule' => $api->schedule($request, $account, $page),
             'GET scheduled' => (new ScheduleApi($site))->list($account),
             'PUT scheduled/{set}' => (new ScheduleApi($site))->move($request, $account, $set),
-            'POST scheduled/{set}/draft' => (new ScheduleApi($site))->takeBack($account, $set),
+            'POST scheduled/{set}/draft' => (new ScheduleApi($site))->takeBack($request, $account, $set),
             'POST pages/{record}/change-set/resolve' => $api->resolve($request, $account, $page),
             'POST pages/{record}/change-set/discard' => $api->discard($request, $account, $page),
             'POST pages/{record}/change-set/restore' => $api->restore($request, $account, $page),
-            'POST pages/{record}/offline' => $api->takeOffline($account, $page),
+            'POST pages/{record}/offline' => $api->takeOffline($request, $account, $page),
             'POST pages/{record}/delete' => $api->deletePage($request, $account, $page),
             'GET pages/{record}/revert' => (new HistoryApi($site))->undo($request, $page, self::author($account)),
             'POST pages/{record}/revert' => $api->revert($request, $account, $page),
-            'POST pages/{record}/revert/cancel' => $api->cancelRevert($request, $account, $page),
+            'POST pages/{record}/revert/cancel' => $api->cancelRevert($request, $account),
             'GET drafts/{set}', 'GET drafts/{set}/preview', 'GET drafts/{set}/online' => (new DraftsApi($site))->read($request, $account, array_slice($parts, 1)),
             // The colleague's own files go online for it, so that is done in their name.
             'POST drafts/{set}/take' => (new DraftsApi($site))->take($account, $set, $this->bring(...)),
@@ -1123,9 +1127,9 @@ final readonly class PanelApi
         $sets->discardOld();
         $revert = array_values(array_filter($this->reverts($sets)->on(self::author($account), $id), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))[0] ?? null;
         $editing = [
-            'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
+            'changeSet' => $this->changeSet($sets, $id, $sets->of(self::author($account), $id)),
             ...$this->translations($sets, $account, $id),
-            'revert' => $revert === null ? null : $this->revertView($sets, $revert),
+            'revert' => $revert === null ? null : $this->revertView($sets, $id, $revert),
             ...$this->beside($account, $id),
         ];
         $path = $pages->pathOf($id);
@@ -1183,7 +1187,7 @@ final readonly class PanelApi
      */
     private function previewLinks(Account $account, string $page): array
     {
-        $set = $this->editingSets()->of(self::author($account), $page);
+        $set = $this->editingSets()->own(self::author($account), $page);
 
         return self::json(200, ['links' => $set === null ? [] : array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id)), 'team' => $this->team($account, $page)]);
     }
@@ -1205,7 +1209,7 @@ final readonly class PanelApi
      */
     private function createPreviewLink(Account $account, string $page): array
     {
-        $set = $this->editingSets()->of(self::author($account), $page);
+        $set = $this->editingSets()->own(self::author($account), $page);
         if ($set === null) {
             return self::json(409, ['error' => 'Hier gibt es noch nichts Unveröffentlichtes zu zeigen.', 'code' => 'noDraft']);
         }
@@ -1217,7 +1221,7 @@ final readonly class PanelApi
     /** @return array{int, string, array<string, string>} the links that remain */
     private function revokePreviewLink(Account $account, string $page, string $id): array
     {
-        $set = $this->editingSets()->of(self::author($account), $page);
+        $set = $this->editingSets()->own(self::author($account), $page);
         if ($set === null || !PreviewLinks::of($this->site)->revoke($set->id, $id)) {
             return self::json(404, ['error' => 'Diesen Vorschau-Link gibt es nicht.']);
         }
@@ -1266,7 +1270,7 @@ final readonly class PanelApi
         }
         $set = $saved['changeSet'];
 
-        return self::json(201, ['id' => $set->record(), 'changeSet' => $this->changeSet($sets, $set)]);
+        return self::json(201, ['id' => $set->record(), 'changeSet' => $this->changeSet($sets, (string) $set->record(), $set)]);
     }
 
     /**
@@ -1347,8 +1351,8 @@ final readonly class PanelApi
             'versions' => array_map(static fn (array $entry): array => $entry + $library->urls($id, $entry['version']), $files->versions($id)),
             'shapes' => $this->shapes($id),
             'next' => $next === null ? null : ['version' => $next, 'called' => $library->nameOf($id, $next['name'])] + $library->urls($id, $next),
-            'changeSet' => $this->changeSet($sets, $set),
-            'revert' => $revert === null ? null : $this->revertView($sets, $revert),
+            'changeSet' => $this->changeSet($sets, $id, $set),
+            'revert' => $revert === null ? null : $this->revertView($sets, $id, $revert),
             ...$this->beside($account, $id),
         ]);
     }
@@ -1423,24 +1427,23 @@ final readonly class PanelApi
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
         }
 
-        return $this->withReceipt($request, $account, fn (?\Closure $note, ?Receipts $receipts): array => $this->received($request, function (string $path, string $name) use ($request, $account, $library, $id, $current, $note, $receipts): array {
+        $key = $request->header('X-Leporello-Upload');
+
+        return $this->withReceipt($request, $account, fn (): array => $this->received($request, function (string $path, string $name) use ($account, $library, $id, $current, $key): array {
             $upload = Upload::check($path, $name);
             if (MediaFile::replacementProblem($current, $upload) !== null) {
                 return self::json(422, ['error' => 'Eine Datei ersetzt du nur durch eine Datei derselben Art.', 'code' => 'kind']);
             }
             $version = $library->add($id, $path, $upload, $name);
-            $sets = $this->editingSets();
-            $draft = $sets->of(self::author($account), $id);
-            $mayExchange = $note === null || $receipts === null
-                || $receipts->mayExchange($request->header('X-Leporello-Upload'), $version['name'], $draft === null ? null : $sets->exchanges($draft)['name'] ?? null, $note);
-            $answer = ['result' => $mayExchange ? $sets->exchange(self::author($account), $id, $version) : 'draft'];
+            $answer = ['result' => $this->editingSets()->exchange(self::author($account), $id, $version, $key === '' ? null : $key)];
 
             return match ($answer['result']) {
                 'gone' => self::json(404, ['error' => 'Diese Datei gibt es nicht mehr.']),
                 'same' => self::json(200, $answer),
                 'draft' => self::json(201, $answer + $this->text($library, $id, $version, $answer)),
             };
-        }));
+            // The same file again, when what was answered then is gone: it chose its version once, and what the person did since stands.
+        }), static fn (): array => self::json(201, ['result' => 'draft']));
     }
 
     /**
@@ -1448,9 +1451,10 @@ final readonly class PanelApi
      * what became of it.
      *
      * @param \Closure(?\Closure(string): void, ?Receipts): array{int, string, array<string, string>} $answer
+     * @param ?\Closure(): array{int, string, array<string, string>} $done what to say to one that is stored and whose answer is gone (Receipts::during())
      * @return array{int, string, array<string, string>}
      */
-    private function withReceipt(Request $request, Account $account, \Closure $answer): array
+    private function withReceipt(Request $request, Account $account, \Closure $answer, ?\Closure $done = null): array
     {
         $key = $request->header('X-Leporello-Upload');
         if ($key === '') {
@@ -1461,7 +1465,7 @@ final readonly class PanelApi
         }
         $receipts = new Receipts($this->site, self::author($account));
 
-        return $receipts->during($key, static fn (\Closure $note): array => $answer($note, $receipts));
+        return $receipts->during($key, static fn (\Closure $note): array => $answer($note, $receipts), $done);
     }
 
     /**
@@ -1751,7 +1755,7 @@ final readonly class PanelApi
         // Every open tab asks this now and then. One that shows what is live and has no draft knows the rest already.
         $isKnown = $set === null && !$isOther && isset($query['live']);
 
-        return self::json(200, ['changeSet' => $this->changeSet($sets, $set)] + ($isKnown ? [] : $this->translations($sets, $account, $page) + $this->liveStatus($page)) + $beside
+        return self::json(200, ['changeSet' => $this->changeSet($sets, $page, $set)] + ($isKnown ? [] : $this->translations($sets, $account, $page) + $this->liveStatus($page)) + $beside
             + ($isOther ? ['published' => (new HistoryApi($this->site))->lastOn($page, 0) ?? 'Jemand'] : [])
             + (is_string($query['seen'] ?? null) ? $this->takenBy($sets, $account, $query['seen']) : []));
     }
@@ -1781,9 +1785,9 @@ final readonly class PanelApi
      *
      * @return array{int, string, array<string, string>}
      */
-    private function stale(EditingChangeSets $sets, Account $account, ?string $seen, ?ChangeSet $now): array
+    private function stale(EditingChangeSets $sets, Account $account, string $record, ?string $seen, ?ChangeSet $now): array
     {
-        return self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $now)] + $this->takenBy($sets, $account, $seen));
+        return self::json(409, ['error' => 'Diese Änderungen wurden inzwischen woanders gespeichert.', 'code' => 'stale', 'changeSet' => $this->changeSet($sets, $record, $now)] + $this->takenBy($sets, $account, $seen));
     }
 
     /** @return array{status?: string} who sees the Page now; nothing for a media file or a Page that isn't live */
@@ -1800,17 +1804,26 @@ final readonly class PanelApi
     }
 
     /**
-     * Takes a Page off the Website at once.
+     * Takes a Page off the Website: at once, or with `{start, end?}` at that time and back at its end. Either way it is
+     * the Page's Status alone, and what the person has begun to write there goes on waiting.
      *
      * @return array{int, string, array<string, string>}
      */
-    private function takeOffline(Account $account, string $page): array
+    private function takeOffline(Request $request, Account $account, string $page): array
     {
-        $answer = $this->offline()(self::author($account), $page);
+        $input = self::input($request);
+        if (!$input instanceof \stdClass || !property_exists($input, 'start')) {
+            $answer = $this->offline()(self::author($account), $page);
+        } else {
+            $publish = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...));
+            $answer = (new Scheduled($this->site->content, new WallClock($this->site->config()->zone), $publish, $this->editingSets()))->offline(self::author($account), $page, $input->start, $input->end ?? null);
+        }
 
         return match ($answer['result']) {
             'unknown' => self::json(404, ['error' => 'Diese Seite gibt es nicht.']),
-            'unchanged' => self::json(200, $answer),
+            'unchanged', 'approved' => self::json(200, $answer),
+            'badTime' => ScheduleApi::badTime($answer['code']),
+            'conflicted' => self::json(409, ['error' => 'Jemand hat inzwischen geändert, wer die Seite sieht.', 'code' => 'conflicted']),
             default => self::published($answer),
         };
     }
@@ -1859,7 +1872,7 @@ final readonly class PanelApi
 
         return $answer['result'] === 'discarded'
             ? self::json(200, $answer)
-            : $this->stale($sets, $account, $seen[0], $answer['changeSet']);
+            : $this->stale($sets, $account, $page, $seen[0], $answer['changeSet']);
     }
 
     /**
@@ -1877,7 +1890,7 @@ final readonly class PanelApi
         if (!is_string($id) || !Ids::isChangeSet($id)) {
             return self::json(400, ['error' => 'Das Zurückholen braucht die ID eines Entwurfs.']);
         }
-        $answer = $this->editingSets()->restore(self::author($account), $page, $id);
+        $answer = $this->editingSets()->restore(self::author($account), $id, is_int($input->rev ?? null) ? $input->rev : null);
 
         return match ($answer['result']) {
             'restored' => self::json(200, $answer),
@@ -1917,9 +1930,9 @@ final readonly class PanelApi
         $saved = $sets->save(self::author($account), $page, $seen[0], $seen[1], $edits, $inFlight);
 
         return match ($saved['result']) {
-            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $saved['changeSet'])] + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page)),
+            'saved' => self::json(200, ['changeSet' => $this->changeSet($sets, $page, $saved['changeSet'])] + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page)),
             // The tab reloads from what the other tab saved.
-            'stale' => $this->stale($sets, $account, $seen[0], $saved['changeSet']),
+            'stale' => $this->stale($sets, $account, $page, $seen[0], $saved['changeSet']),
             'invalid' => self::invalid($saved['problems']),
         };
     }
@@ -1988,24 +2001,15 @@ final readonly class PanelApi
         if ($seq !== null && $this->log()->changeSet($seq)?->answersFor() === self::author($account)) {
             return self::json(200, ['result' => 'already', 'id' => $seen[0], 'seq' => $seq]);
         }
-        if ($set === null) {
-            return self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']);
+        if ($set !== null) {
+            $this->bring(self::author($account), $set->toJson());
         }
-        $stale = fn (): array => $this->stale($sets, $account, $seen[0], $sets->of(self::author($account), $page));
-        if ($set->id !== $seen[0]) {
-            return $stale();
-        }
-        // A conflicted set never goes live. The editor's next autosave resolves it and makes it editing again.
-        if ($set->status === 'conflicted') {
-            return self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted', 'result' => 'conflicted', 'changeSet' => $this->changeSet($sets, $set)]);
-        }
-
-        $this->bring(self::author($account), $set->toJson());
-        $answer = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))($set->id, $seen[1]);
+        $answer = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))->write(fn (): Together|array => $sets->toPublish(self::author($account), $page, $seen[0], $seen[1]));
 
         return match ($answer['result']) {
-            'stale' => $stale(),
-            'conflicted' => self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted'] + $answer + ['changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $page))]),
+            'stale' => $this->stale($sets, $account, $page, $seen[0], $sets->of(self::author($account), $page)),
+            'conflicted' => self::json(409, ['error' => self::CONFLICTED, 'code' => 'conflicted'] + $answer + ['changeSet' => $this->changeSet($sets, $page, $sets->of(self::author($account), $page))]),
+            'missing' => self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']),
             default => self::published($answer),
         };
     }
@@ -2028,13 +2032,13 @@ final readonly class PanelApi
             return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht changeSet, rev und resolutions. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
-        $resolved = $sets->resolve(self::author($account), $page, $seen[0], $seen[1], $resolutions);
-        $changeSet = ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])];
+        $resolved = $sets->resolve(self::author($account), $page, $seen[0], $seen[1], self::at($page, $resolutions));
+        $changeSet = ['changeSet' => $this->changeSet($sets, $page, $resolved['changeSet'])];
 
         return match ($resolved['result']) {
             'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page) + (isset($resolved['aside']) ? ['aside' => $resolved['aside']] : [])),
             'movedAgain' => self::json(409, ['error' => self::MOVED_AGAIN, 'code' => 'conflicted'] + $changeSet),
-            'stale' => $this->stale($sets, $account, $seen[0], $resolved['changeSet']),
+            'stale' => $this->stale($sets, $account, $page, $seen[0], $resolved['changeSet']),
         };
     }
 
@@ -2042,7 +2046,8 @@ final readonly class PanelApi
      * Takes a Publish back: reverts the Change set `{id}` from the log by a new one, published at once. With
      * `alone`, only what it changed on this record. When a
      * colleague changed one of its Fields since, nothing is overwritten: the answer is 409 with the
-     * conflicts, and the editor sends `{id, resolutions}` to resolve each Field and publish it.
+     * conflicts, and the editor sends `{id, revert, resolutions}` to resolve each Field and publish it, where `revert`
+     * names the waiting revert the choices were made on.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -2053,20 +2058,22 @@ final readonly class PanelApi
             return $input;
         }
         $id = $input->id ?? null;
+        $waiting = $input->revert ?? null;
         $resolutions = property_exists($input, 'resolutions') ? self::resolutions($input->resolutions) : null;
-        if (!is_string($id) || !Ids::isChangeSet($id) || is_string($resolutions)) {
+        if (!is_string($id) || !Ids::isChangeSet($id) || is_string($resolutions) || !($waiting === null || is_string($waiting))) {
             return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Zurücknehmen braucht die ID einer Änderung.']);
         }
         $sets = $this->editingSets();
         $reverts = $this->reverts($sets);
-        $answer = $reverts->revert(self::author($account), $page, $id, $resolutions, ($input->alone ?? false) === true);
+        $answer = $reverts->revert(self::author($account), $page, $id, $resolutions === null ? null : self::at($page, $resolutions), ($input->alone ?? false) === true, $waiting);
 
         return match ($answer['result']) {
             'conflicted' => self::json(409, [
                 'error' => 'Jemand hat dieselben Felder inzwischen geändert. Entscheide bei jedem, welche Fassung gilt.',
                 'code' => 'conflicted',
-                'revert' => $this->revertView($sets, $reverts->pending(self::author($account), $id, $page) ?? throw new \LogicException('A conflicted revert stays pending.')),
+                'revert' => $this->revertView($sets, $page, $reverts->pending(self::author($account), $id) ?? throw new \LogicException('A conflicted revert stays pending.')),
             ]),
+            'gone' => self::json(409, ['error' => 'Diese Frage ist nicht mehr offen. Sieh nach, was jetzt online ist.', 'code' => 'gone']),
             'orderMoved' => self::json(409, ['error' => 'Die Reihenfolge hat sich seitdem noch einmal geändert. Es bleibt alles, wie es jetzt ist.', 'code' => 'orderMoved']),
             'unknown' => self::json(404, ['error' => 'Diese Änderung ist nicht veröffentlicht.', 'code' => 'unknown']),
             'cannot' => self::json(422, ['error' => 'Das lässt sich hier nicht zurücknehmen.', 'code' => 'cannot']),
@@ -2077,7 +2084,7 @@ final readonly class PanelApi
     }
 
     /** @return array{int, string, array<string, string>} */
-    private function cancelRevert(Request $request, Account $account, string $page): array
+    private function cancelRevert(Request $request, Account $account): array
     {
         $input = self::input($request);
         if (!$input instanceof \stdClass) {
@@ -2088,7 +2095,7 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Abbrechen braucht die ID einer Änderung.']);
         }
 
-        return $this->reverts($this->editingSets())->cancel(self::author($account), $page, $id)
+        return $this->reverts($this->editingSets())->cancel(self::author($account), $id)
             ? self::json(200, ['result' => 'cancelled', 'id' => $id])
             : self::json(404, ['error' => 'Hier wartet nichts darauf, zurückgenommen zu werden.', 'code' => 'unknown']);
     }
@@ -2136,37 +2143,48 @@ final readonly class PanelApi
     }
 
     /**
-     * What the panel sees of a revert that conflicted: what it puts back, and the Fields a colleague
+     * Choices with the record each is about: the one the request is at, unless a choice names a file.
+     *
+     * @param list<array{page: ?string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}> $resolutions
+     * @return list<array{page: string, field: string, lang: ?string, keep: 'theirs'|'mine', now: mixed}>
+     */
+    private static function at(string $record, array $resolutions): array
+    {
+        return array_map(static fn (array $resolution): array => ['page' => $resolution['page'] ?? $record] + $resolution, $resolutions);
+    }
+
+    /**
+     * What the panel sees of a revert that conflicted, on the record $record: what it puts back, and the Fields a colleague
      * changed since, with their live value.
      *
      * @return array<string, mixed>
      */
-    private function revertView(EditingChangeSets $sets, ChangeSet $revert): array
+    private function revertView(EditingChangeSets $sets, string $record, ChangeSet $revert): array
     {
         return [
             'id' => $revert->id,
             'reverts' => $revert->reverts(),
             'again' => (new History($this->site, Publish::of($this->site, $this->site->schema())))->bringsBack($revert),
-            'changes' => self::shownChanges($revert, $revert->changes),
-            'conflicts' => $sets->moved($revert),
+            'changes' => self::shownChanges($record, $revert->changes),
+            'conflicts' => self::shownMoved($record, $sets->moved($revert)),
         ];
     }
 
     /**
-     * What the panel sees of an editing Change set: its changes, and which of their Fields moved on
+     * What the panel sees of the draft of $record: its changes, and which of their Fields moved on
      * the live Site since their `before`, with who changed the record last since the set began, and the head seq
      * to compare with the set's `baseSeq`.
      *
      * @return ?array<string, mixed>
      */
-    private function changeSet(EditingChangeSets $sets, ?ChangeSet $set): ?array
+    private function changeSet(EditingChangeSets $sets, string $record, ?ChangeSet $set): ?array
     {
         if ($set === null) {
             return null;
         }
 
         // What a photo says now that lies on somebody else's Page by now is not for this draft to tell.
-        $moved = array_values(array_filter($sets->moved($set), fn (array $change): bool => !isset($change['page']) || $this->site->access?->mayChange($change['page']) !== false));
+        $moved = array_values(array_filter($sets->moved($set), fn (array $change): bool => $change['page'] === $record || $this->site->access?->mayChange($change['page']) !== false));
 
         return [
             'id' => $set->id,
@@ -2175,24 +2193,31 @@ final readonly class PanelApi
             'baseSeq' => $set->baseSeq,
             'head' => $sets->head(),
             'days' => EditingChangeSets::days($set->updatedAt()),
-            'changes' => self::shownChanges($set, $sets->shown($set)),
-            'moved' => $moved,
-            'movedBy' => $moved === [] ? null : (new HistoryApi($this->site))->lastOn($set->record() ?? '', $set->baseSeq ?? 0),
+            'changes' => self::shownChanges($record, $sets->shown($set)),
+            'moved' => self::shownMoved($record, $moved),
+            'movedBy' => $moved === [] ? null : (new HistoryApi($this->site))->lastOn($record, $set->baseSeq ?? 0),
         ];
     }
 
     /**
-     * Changes as the panel sees them: a change on the set's own record without `page`, and one on a
-     * media file the set changes besides with it.
+     * Changes as the panel sees them at $record: a change on that record without `page`, and one on a
+     * media file with it.
      *
      * @param list<FieldChange> $shown
      * @return list<array<string, mixed>>
      */
-    private static function shownChanges(ChangeSet $set, array $shown): array
+    private static function shownChanges(string $record, array $shown): array
     {
-        $record = $set->record();
-
         return array_map(static fn (FieldChange $change): array => $change->page === $record ? array_diff_key($change->toJson(), ['page' => true]) : $change->toJson(), $shown);
+    }
+
+    /**
+     * @param list<array{page: string, field: string, lang?: string, now: mixed}> $moved
+     * @return list<array{page?: string, field: string, lang?: string, now: mixed}> named as shownChanges() names them
+     */
+    private static function shownMoved(string $record, array $moved): array
+    {
+        return array_map(static fn (array $change): array => ($change['page'] === $record ? [] : ['page' => $change['page']]) + ['field' => $change['field']] + (isset($change['lang']) ? ['lang' => $change['lang']] : []) + ['now' => $change['now']], $moved);
     }
 
     private function reverts(EditingChangeSets $sets): Reverts

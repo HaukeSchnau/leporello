@@ -258,7 +258,7 @@ final readonly class Publish
 
             return match (true) {
                 $made instanceof ChangeSet => $this->onTheSpot(new Together($made)),
-                $made instanceof Together => $this->onTheSpot($made),
+                $made instanceof Together => $this->onTheSpot($made, $made->mayWait),
                 default => $made,
             };
         });
@@ -671,8 +671,9 @@ final readonly class Publish
     }
 
     /**
-     * Step 2: finish the head if its pending file still exists, and then what a dead request began in `pending/`.
-     * The head only ever rolls forward.
+     * Step 2: finish the head if its pending file still exists, and then what a dead request began in `pending/`. The
+     * head only ever rolls forward. Before a person's request goes on, each draft from an older release gets one record
+     * (Pending::oneRecordEach()). What the CLI publishes by its ID goes online as it is written.
      *
      * @return bool whether there was a head to finish
      */
@@ -680,6 +681,9 @@ final readonly class Publish
     {
         $isUnfinished = $this->finishHead();
         $this->pending->settle();
+        if ($this->access !== null) {
+            $this->pending->oneRecordEach();
+        }
 
         return $isUnfinished;
     }

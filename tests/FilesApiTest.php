@@ -363,7 +363,7 @@ final class FilesApiTest extends TestCase
         self::assertStringContainsString('aspect-ratio: 1 / 1', $bundle);
     }
 
-    public function testAPageDescribesAPhotoItShowsInItsOwnDraft(): void
+    public function testAPageDescribesAPhotoItShowsInTheDraftOfThePhoto(): void
     {
         $route = 'pages/' . self::KURS . '/change-set';
         $saved = $this->api('PUT', $route, ['rev' => 0, 'changes' => [
@@ -372,8 +372,8 @@ final class FilesApiTest extends TestCase
         ]]);
 
         self::assertSame(200, $saved['status'], $saved['body']);
-        self::assertSame([self::BROT, self::BROT], array_column(self::list(self::at(self::body($this->api('GET', 'pages/' . self::KURS)), 'changeSet', 'changes')), 'page'), "It is the Page's draft, on another record.");
-        self::assertNull(self::body($this->api('GET', 'media/' . self::BROT))['changeSet']);
+        self::assertSame([self::BROT, self::BROT], array_column(self::list(self::at(self::body($this->api('GET', 'pages/' . self::KURS)), 'changeSet', 'changes')), 'page'), 'The Page shows it, on another record.');
+        self::assertSame(['alt', 'focus'], array_column(self::list(self::at(self::body($this->api('GET', 'media/' . self::BROT)), 'changeSet', 'changes')), 'field'), 'It is the draft of the photo.');
 
         $published = $this->api('POST', "$route/publish", ['rev' => 1]);
         self::assertSame(200, $published['status'], $published['body']);
@@ -382,7 +382,8 @@ final class FilesApiTest extends TestCase
         self::assertSame('Ein Laib Brot', self::at($this->record(self::BROT), 'fields', 'alt'));
 
         $elsewhere = $this->api('PUT', $route, ['rev' => 0, 'changes' => [['page' => self::PREISLISTE, 'field' => 'title', 'after' => 'Preise']]]);
-        self::assertSame('mediaAlone', self::at(self::body($elsewhere), 'problems', 0, 'code'), 'A file the Page does not show has nothing to do with it.');
+        self::assertSame([200, null], [$elsewhere['status'], self::body($elsewhere)['changeSet']], 'A file the Page does not show has nothing to do with it.');
+        self::assertSame(['Preise'], array_column(self::list(self::at(self::body($this->api('GET', 'media/' . self::PREISLISTE)), 'changeSet', 'changes')), 'after'), 'So what is said about it is its own draft and no more.');
     }
 
     /** @return list<string> the IDs of $count new PDFs */

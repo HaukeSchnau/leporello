@@ -757,7 +757,8 @@ export const leftAtom = Atom.make<ReadonlyArray<{ readonly page: string; readonl
 interface Dropped {
   readonly page: string
   readonly id: string | null
-  readonly rev: number
+  /** The `rev` it had when it went, or null when the panel never saw it, as with a Page deleted from its list. */
+  readonly rev: number | null
   readonly unsaved: Draft.Unsaved
 }
 
@@ -1461,7 +1462,7 @@ export const make = (options: {
    */
   const sendNow = (keepalive: boolean) => {
     const open = current()
-    const request = open === undefined ? null : requestOf(open)
+    const request = open === undefined ? null : Draft.request(open.draft, (field, value) => isSendable(open, field, value), unheard?.page === open.page ? unheard.request.changes : [])
     // A tab that hides while its record is read again keeps its edits in the browser, as an autosave does.
     if (open === undefined || request === null || (keepalive && registry.get(reopeningAtom))) return
     const isOnItsWay = flying.has(open.page) && unheard?.page === open.page && Draft.sameChanges(unheard.request.changes, request.changes)
@@ -1702,8 +1703,35 @@ export const make = (options: {
    */
   const publishLater = async (start: string | null, end: string | null): Promise<string | null> => (await doing("plan", () => plan(start, end))) ?? null
 
+  /**
+   * Has the Page go off the Website at `start`, as its Status alone. The draft said so only for the form to ask when;
+   * what else the person has begun there goes on waiting, as the question promised.
+   */
+  const planOfflineAt = async (page: string, start: string | null, end: string | null): Promise<string | null> => {
+    const here = look()
+    const result = await putOnline(Api.takeOfflineLater({ csrf, page, start, end }))
+    if (Result.isSuccess(result)) {
+      planOffline(false)
+      options.onPublished()
+      const notice = "Geplant. Die Seite geht von selbst von der Website."
+      if (here()) await open(page, notice)
+      else registry.set(noticeAtom, notice)
+      return null
+    }
+    switch (result.failure._tag) {
+      case "Api.Unauthorized":
+        unauthorized(result.failure)
+        return null
+      case "Api.Refused":
+        return result.failure.message
+      default:
+        return "Das Planen hat nicht geklappt. Versuch es gleich noch einmal."
+    }
+  }
+
   const plan = async (start: string | null, end: string | null): Promise<string | null> => {
     const before = current()
+    if (before !== undefined && !Draft.deletes(before.draft) && before.live !== null && before.live !== "draft" && before.draft.values["$status"] === "draft") return planOfflineAt(before.page, start, end)
     const status = before === undefined ? null : Online.published(before.live, before.draft.values["$status"], before.cameFrom)
     if (before !== undefined && !Draft.deletes(before.draft) && "$status" in before.draft.values && !Draft.equal(status, before.draft.values["$status"] ?? null))
       registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), "$status", status))))
@@ -1807,7 +1835,7 @@ export const make = (options: {
     const id = earlier ?? target?.revert?.reverts ?? (target?.outcome?.kind === "published" || target?.outcome?.kind === "offline" ? target.outcome.id : undefined)
     if (target === undefined || id === undefined) return
     const here = look()
-    const result = await run(Api.revert({ csrf, page: target.page, id, alone: earlier !== undefined, ...(choices === undefined ? {} : { resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) }) }))
+    const result = await run(Api.revert({ csrf, page: target.page, id, alone: earlier !== undefined, ...(choices === undefined ? {} : { answer: { revert: target.revert?.id, resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) } }) }))
     if (Result.isSuccess(result)) {
       if (here()) {
         await open(target.page)
@@ -1824,6 +1852,8 @@ export const make = (options: {
       case "Api.Unauthorized":
         return unauthorized(result.failure)
       case "Api.Refused":
+        // An answer to a question that is no longer open: the Page says what is there now.
+        if (choices !== undefined && here()) return open(target.page, result.failure.message)
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
         return registry.set(noticeAtom, `${again ? "Veröffentlichen" : "Zurücknehmen"} ging nicht: ${listed(current(), result.failure.problems)}`)
@@ -1870,7 +1900,7 @@ export const make = (options: {
       registry.set(openAtom, { kind: "none" })
       window.location.hash = next
     }
-    deleted(page.id, page.title ?? "Ohne Titel", result.success === null && Object.keys(unsaved.values).length === 0 ? null : { page: page.id, id: result.success, rev: open?.draft.rev ?? 0, unsaved })
+    deleted(page.id, page.title ?? "Ohne Titel", result.success === null && Object.keys(unsaved.values).length === 0 ? null : { page: page.id, id: result.success, rev: open?.draft.rev ?? null, unsaved })
     return null
   }
 
@@ -2208,11 +2238,11 @@ export const make = (options: {
   /** Makes a draft that is gone the person's draft again. The answer is what kept it from that, or null. */
   const restored = async ({ page, id, rev, unsaved }: Dropped) => {
     if (id !== null) {
-      const result = await run(Api.restoreDraft({ csrf, page, id }))
+      const result = await run(Api.restoreDraft({ csrf, page, id, rev }))
       if (Result.isFailure(result)) return result.failure
     }
     // What the server never took comes back as what the browser kept of the set the server has again.
-    if (Object.keys(unsaved.values).length > 0) writeCopy({ ...unsaved, key: newKey(page), changeSet: id, rev: id === null ? 0 : rev + 1, offered: false, labels: {} })
+    if (Object.keys(unsaved.values).length > 0) writeCopy({ ...unsaved, key: newKey(page), changeSet: id, rev: id === null ? 0 : (rev ?? 0) + 1, offered: false, labels: {} })
     return null
   }
 

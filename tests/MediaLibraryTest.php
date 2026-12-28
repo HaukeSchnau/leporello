@@ -184,11 +184,11 @@ final class MediaLibraryTest extends TestCase
         self::assertFileExists("$this->site/media/$id/media.json");
     }
 
-    public function testAPageSetChangesMediaOnlyAlongsideItsPage(): void
+    public function testADraftChangesOneRecord(): void
     {
         $alone = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['page' => self::BROT, 'field' => '$media', 'after' => null]]]);
         self::assertSame(422, $alone['status'], $alone['body']);
-        self::assertSame('mediaAlone', self::at(self::body($alone), 'problems', 0, 'code'));
+        self::assertSame('otherRecord', self::at(self::body($alone), 'problems', 0, 'code'), 'A file goes with a Page that goes, or at the file.');
 
         $otherPage = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [['page' => self::KONTAKT, 'field' => 'title', 'after' => 'Anfahrt']]]);
         self::assertSame('otherRecord', self::at(self::body($otherPage), 'problems', 0, 'code'));

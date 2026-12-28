@@ -128,6 +128,32 @@ for (const width of [1440, 390]) {
       expect(await answers(page, site, "/kontakt/")).toBe(404)
     })
 
+    test("a Page that goes offline later takes along nothing that waits, as the question says", async ({ page, site }) => {
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      const words = "Ein Laib, der noch nicht fertig beschrieben ist"
+      const described = card(page).getByRole("textbox", { name: /^Beschreibung/ })
+      await described.fill(words)
+      await expect(status(page)).toContainText("Gespeichert")
+      await openSettings(page)
+      await card(page).getByRole("button", { name: "Von der Website nehmen" }).click()
+      await expect(page.getByRole("dialog")).toContainText("Dein Entwurf bleibt liegen.")
+      await page.getByRole("dialog").getByRole("button", { name: "Später von der Website nehmen" }).click()
+      const planning = page.getByRole("region", { name: "Später von der Website nehmen" })
+      await planning.getByLabel("Nicht mehr online ab").fill("2030-01-01T08:00")
+      await planning.getByRole("button", { name: "Später von der Website nehmen", exact: true }).click()
+
+      const planned = page.getByRole("region", { name: "Auf dieser Seite geplant" })
+      await expect(planned).toContainText("nicht mehr online")
+      await expect(planned).not.toContainText(words)
+      await site.wakeUpAt("2030-01-01T07:00:01Z")
+      expect(await answers(page, site, "/termine/brotbackkurs/")).toBe(404)
+      // The other Page that shows the photo says of it what it said before.
+      expect(await (await page.request.get(`${site.url}/backstube/`)).text()).not.toContain(words)
+      await page.reload()
+      await expect(card(page).getByRole("textbox", { name: /^Beschreibung/ })).toHaveValue(words)
+    })
+
     test("a Site's own menu switch and who sees the Page are one question", async ({ page, site }) => {
       const schema = "releases/test/site/schema.php"
       await site.write(

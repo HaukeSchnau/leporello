@@ -3,6 +3,7 @@ import * as Atom from "effect/reactivity/Atom"
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry"
 import * as Result from "effect/Result"
 import { Api } from "./Api.ts"
+import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { Latest } from "./Latest.ts"
 
@@ -16,10 +17,12 @@ export const listAtom = Atom.make<Api.Schedule | null>(null).pipe(Atom.keepAlive
 /** Whether the form that schedules the open draft shows. */
 export const planningAtom = Atom.make(false).pipe(Atom.keepAlive)
 
-/** Those on the open Page or media file. */
+/** Those on the open Page or media file, and on a file the open Page shows: what was written there about a photo is planned at the photo. */
 export const onOpenAtom = Atom.make((get): ReadonlyArray<Api.Scheduled> => {
   const open = get(Editor.openAtom)
-  return open.kind === "editing" ? (get(listAtom)?.scheduled.filter((entry) => entry.record === open.page) ?? []) : []
+  if (open.kind !== "editing") return []
+  const shown = Object.values(open.draft.values)
+  return get(listAtom)?.scheduled.filter((entry) => entry.record === open.page || (entry.record.startsWith("md_") && shown.some((value) => Draft.shows(value, entry.record)))) ?? []
 })
 
 const ask = Latest.make()

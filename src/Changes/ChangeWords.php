@@ -63,14 +63,21 @@ final readonly class ChangeWords
     {
         $own = array_values(array_filter($set->changes, static fn (FieldChange $change): bool => $change->page === $record));
         $whole = array_values(array_filter($own, static fn (FieldChange $change): bool => in_array($change->field, ['$page', '$media'], true)))[0] ?? null;
+        [$onFiles, $said] = [[], []];
+        foreach ($set->changes as $change) {
+            $lines = $change->page !== $record && MediaChanges::addresses($change) ? $this->onFile($change) : [];
+            array_push($onFiles, ...$lines);
+            array_push($said, ...($change->field === '$media' ? [] : $lines));
+        }
         if ($whole !== null) {
+            // What the set says about a file besides happens with it, such as the description of a new Page's photo. That files come and go with a Page is said by the Page.
             return [match (true) {
                 $whole->after === null => $set->isScheduledRevert() ? 'Wie geplant gelöscht' : ($set->appliedAt === null ? 'Soll gelöscht werden' : 'Gelöscht'),
                 $set->reverts() !== null => 'Zurückgeholt',
                 $whole->field === '$media' => 'Hochgeladen',
                 $set->author === 'sync' => 'Neu eingespielt',
                 default => $set->appliedAt === null ? 'Neu, noch nie online' : 'Neu angelegt',
-            }];
+            }, ...array_values(array_unique($said))];
         }
         $lines = [];
         $moves = in_array('$path', array_column($own, 'field'), true);
@@ -80,9 +87,7 @@ final readonly class ChangeWords
             // Publish ends the place of a Page that moves, which nobody asked for.
             array_push($lines, ...($change->field === Page::SORT && $moves ? [] : $this->change($change, $own, [static fn (): ?Page => $page, $then ?? static fn (): ?Page => null])));
         }
-        foreach ($set->changes as $change) {
-            array_push($lines, ...($change->page !== $record && MediaChanges::addresses($change) ? $this->onFile($change) : []));
-        }
+        array_push($lines, ...$onFiles);
         $waits = static fn (string $line): string => $line === 'Datei ausgetauscht' ? 'Neue Fassung der Datei' : $line;
         $lines = array_values(array_unique($set->appliedAt === null ? array_map($waits, $lines) : $lines));
         $undone = match (true) {
@@ -117,7 +122,7 @@ final readonly class ChangeWords
      */
     public function would(ChangeSet $set, string $record, ?Page $page, \Closure $then): array
     {
-        return $set->changes === [] ? [] : $this->of(ChangeSet::editing('cs_' . substr($set->id, 3), $set->format, $set->author, '', 0, $set->changes)->on($record), $record, $page, $then);
+        return $set->changes === [] ? [] : $this->of(ChangeSet::editing('cs_' . substr($set->id, 3), $set->format, $set->author, '', 0, $set->changes), $record, $page, $then);
     }
 
     /**

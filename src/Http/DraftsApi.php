@@ -16,6 +16,7 @@ use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
+use Leporello\Media\Uses;
 use Leporello\Render\Renderer;
 use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
@@ -69,11 +70,11 @@ final readonly class DraftsApi
         return array_map(fn (ChangeSet $set): array => $this->entry($account, $set), $this->theirs($this->sets->allDrafts()));
     }
 
-    /** @return list<array{id: string, record: string, title: ?string, what: non-empty-list<string>, at: ?string, created?: string}> the drafts the person discarded and can have back, the last one first */
+    /** @return list<array{id: string, rev: ?int, record: string, title: ?string, what: non-empty-list<string>, at: ?string, created?: string}> the drafts the person discarded and can have back, the last one first */
     public function dropped(Account $account): array
     {
         return array_map(
-            fn (ChangeSet $set): array => ['at' => $set->rejectedAt()] + array_intersect_key($this->entry($account, $set), array_flip(['id', 'record', 'title', 'what', 'created'])),
+            fn (ChangeSet $set): array => ['at' => $set->rejectedAt(), 'rev' => $set->rev] + array_intersect_key($this->entry($account, $set), array_flip(['id', 'record', 'title', 'what', 'created'])),
             $this->theirs($this->sets->dropped(PanelApi::author($account))),
         );
     }
@@ -87,12 +88,14 @@ final readonly class DraftsApi
         return array_values(array_filter($sets, fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false));
     }
 
-    /** @return list<Draft> what colleagues have open on $record, the one saved last first */
+    /** @return list<Draft> what colleagues have open on $record and, for a Page, on the files it shows online, the one saved last first */
     public function besides(Account $account, string $record): array
     {
+        $there = [$record => true] + (Ids::isPage($record) && $this->pages->pathOf($record) !== null ? Uses::inPage($this->pages->get($record)) : []);
+
         return array_values(array_map(
             fn (ChangeSet $set): array => $this->entry($account, $set),
-            array_filter($this->sets->allDrafts(), static fn (ChangeSet $set): bool => $set->record() === $record && $set->author !== PanelApi::author($account)),
+            array_filter($this->sets->allDrafts(), static fn (ChangeSet $set): bool => isset($there[(string) $set->record()]) && $set->author !== PanelApi::author($account)),
         ));
     }
 

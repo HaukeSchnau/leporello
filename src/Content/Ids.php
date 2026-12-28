@@ -60,6 +60,22 @@ final class Ids
         return self::new('cs');
     }
 
+    /**
+     * The ID that follows from the Change set $id for $what, the same each time. A step that makes one set out of
+     * another names it so, and finds it again when it is asked a second time.
+     */
+    public static function from(string $id, string $what): string
+    {
+        $alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+        $ulid = '';
+        foreach (str_split(substr(hash('sha256', "$id $what", true), 0, 26)) as $i => $byte) {
+            // A ULID's first character holds three bits.
+            $ulid .= $alphabet[ord($byte) % ($i === 0 ? 8 : 32)];
+        }
+
+        return "cs_$ulid";
+    }
+
     /** A fresh ID of the kind $prefix: 48 bits of milliseconds, then 80 random bits. */
     public static function new(string $prefix): string
     {
