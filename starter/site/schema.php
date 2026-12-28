@@ -217,7 +217,7 @@ return Site::make()
                 ->allow('hero', 'oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq'),
         ),
         // The news shows 10 at a time, and the rest at /aktuelles/seite-2/ and so on.
-        Template::make('seite', 'Seite')->paged(10)->fields($titel(), $inhalt()),
+        Template::make('seite', 'Seite')->description('Text, Bilder und andere Abschnitte')->paged(10)->fields($titel(), $inhalt()),
         // The Page of the events, which visitors subscribe to at /termine.ics (termine.ics.php).
         Template::make('termine', 'Terminkalender')->once()->fields($titel(), $inhalt()),
         Template::make('termin', 'Termin')->area('Termine', new: 'Neuer Termin', icon: 'calendar')->under('termine')->newestFirst('start')->fields(

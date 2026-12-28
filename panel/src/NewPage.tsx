@@ -98,11 +98,16 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
             <legend className="fld-l" id={`${id}-template`}>
               Was wird es?
             </legend>
-            <div className="vt-opts">
+            <div className={templates.some(([, entry]) => entry.description !== undefined) ? "vt-opts vis" : "vt-opts"}>
               {templates.map(([name, entry]) => (
                 <label className="vt-opt" key={name}>
-                  <input type="radio" name={`${id}-template`} checked={name === template} onChange={() => setTemplate(name)} />
-                  <span className="vt-name">{entry.label}</span>
+                  <input type="radio" name={`${id}-template`} checked={name === template} onChange={() => setTemplate(name)} aria-labelledby={`${id}-t-${name}`} aria-describedby={`${id}-d-${name}`} />
+                  <span>
+                    <span className="vt-name" id={`${id}-t-${name}`}>
+                      {entry.label}
+                    </span>
+                    {entry.description !== undefined && <small id={`${id}-d-${name}`}>{entry.description}</small>}
+                  </span>
                 </label>
               ))}
             </div>

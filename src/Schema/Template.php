@@ -22,6 +22,7 @@ final class Template
     public const array ICONS = ['news', 'calendar', 'people', 'book', 'star', 'tag', 'place', 'list'];
 
     private Fields $fields;
+    private ?string $description = null;
     /** @var array{label: string, new: string, icon: string}|null */
     private ?array $area = null;
     private bool $searched = true;
@@ -48,6 +49,14 @@ final class Template
     public static function make(string $name, string $label): self
     {
         return new self($name, $label);
+    }
+
+    /** What a Page of it is for, in a few words. The panel says it where a new Page may become one of several kinds. */
+    public function description(string $description): self
+    {
+        $this->description = $description;
+
+        return $this;
     }
 
     public function fields(Field ...$fields): self
@@ -340,10 +349,11 @@ final class Template
         return $problems;
     }
 
-    /** @return array{label: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false|'unlisted', under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, menuField?: array{field: string, hides?: true}, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, description?: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false|'unlisted', under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, menuField?: array{field: string, hides?: true}, fields: list<array<string, mixed>>} */
     public function toDump(): array
     {
         return ['label' => $this->label]
+            + ($this->description === null ? [] : ['description' => $this->description])
             + ($this->area === null ? [] : ['area' => $this->area + ($this->looksAhead() ? ['looksAhead' => true] : [])])
             + ($this->searched ? ($this->unlistedSearched ? ['search' => 'unlisted'] : []) : ['search' => false])
             + ($this->folders === [] ? [] : ['under' => $this->folders])

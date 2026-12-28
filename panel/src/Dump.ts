@@ -238,6 +238,8 @@ export const AREA_ICONS = ["news", "calendar", "people", "book", "star", "tag", 
 
 const Template = Schema.Struct({
   label: Schema.String,
+  /** What a Page of it is for, in a few words. */
+  description: Schema.optionalKey(Schema.String),
   /** Its Pages are an Area: a list of their own in the panel. */
   area: Schema.optionalKey(
     Schema.Struct({

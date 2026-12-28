@@ -57,8 +57,8 @@ const EVENT = [
 ] as const
 
 const TEAM = [
-  "Template::make('seite', 'Seite')->paged(10)->fields($titel(), $inhalt()),",
-  "Template::make('seite', 'Seite')->paged(10)->fields($titel(), $inhalt()),\n        Template::make('team', 'Team')->fields($titel(), Items::make('gruppen', 'Gruppen')->fields(Text::make('name', 'Name')->required(), Items::make('leute', 'Leute')->fields(Text::make('name', 'Name')->required(), Text::make('aufgabe', 'Aufgabe'), Tel::make('telefon', 'Telefon')))),",
+  "Template::make('seite', 'Seite')->description('Text, Bilder und andere Abschnitte')->paged(10)->fields($titel(), $inhalt()),",
+  "Template::make('seite', 'Seite')->description('Text, Bilder und andere Abschnitte')->paged(10)->fields($titel(), $inhalt()),\n        Template::make('team', 'Team')->fields($titel(), Items::make('gruppen', 'Gruppen')->fields(Text::make('name', 'Name')->required(), Items::make('leute', 'Leute')->fields(Text::make('name', 'Name')->required(), Text::make('aufgabe', 'Aufgabe'), Tel::make('telefon', 'Telefon')))),",
 ] as const
 const item = (n: number, fields: Record<string, unknown>) => ({ id: `it_01JFQATEAM${String(n).padStart(16, "0")}`, fields })
 const TEAM_PAGE = {
@@ -123,8 +123,8 @@ for (const width of [1440, 390]) {
       const end = card(page).getByLabel("Ende", { exact: true })
       const elsewhere = card(page).getByRole("checkbox", { name: "An einem anderen Tag" })
       const endDay = card(page).getByLabel("Tag für „Ende“")
-      /** Where the Field below the dates stands. */
-      const below = async () => (await card(page).getByText("Kurztext", { exact: true }).boundingBox())?.y
+      /** How far below the title the Field after the dates stands. A phone scrolls the page on its own. */
+      const below = async () => ((await card(page).getByText("Kurztext", { exact: true }).boundingBox())?.y ?? 0) - ((await title(page).boundingBox())?.y ?? 0)
       const tabTo = async (box: Locator) => {
         while (!(await box.evaluate((element) => element === document.activeElement))) await page.keyboard.press("Tab")
       }
@@ -300,6 +300,19 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       expect((JSON.parse(await site.read("content/termine/sommerfest-2/page.json")) as { fields: { title: string } }).fields.title).toBe("Sommerfest")
       await expect(page.getByText("liegt schon eine Seite")).toHaveCount(0)
+    })
+
+    test("a new Page's kinds say what each is for", async ({ page, site }) => {
+      await release(site, [
+        ["Template::make('neuigkeit', 'Neuigkeit')", "Template::make('team', 'Team')->description('Leute mit Foto und Telefon')->fields($titel()),\n        Template::make('neuigkeit', 'Neuigkeit')"],
+      ])
+      await logIn(page, site)
+      await page.goto(`${site.url}/panel/#/seiten/neu`)
+      const kinds = page.getByRole("radiogroup", { name: "Was wird es?" })
+      await expect(kinds.getByRole("radio", { name: "Seite", exact: true })).toHaveAccessibleDescription("Text, Bilder und andere Abschnitte")
+      await expect(kinds.getByRole("radio", { name: "Team", exact: true })).toHaveAccessibleDescription("Leute mit Foto und Telefon")
+      await expect(kinds).toContainText("Leute mit Foto und Telefon")
+      await shot(page, "kinds")
     })
 
     test("an address someone wrote stays when the title changes", async ({ page, site }) => {

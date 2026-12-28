@@ -2197,7 +2197,25 @@ fieldset.img > legend {
 }
 
 .pk {
+  position: relative;
   display: block;
+}
+.pk-in {
+  padding-right: 22px;
+  cursor: pointer;
+}
+/* The arrow of a choice, as a select has it. */
+.pk::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  top: calc(50% - 6px);
+  width: 7px;
+  height: 7px;
+  border: solid var(--c-ink);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
 }
 .menu-i[role="option"] {
   cursor: pointer;
