@@ -78,6 +78,24 @@ final class RevertTest extends TestCase
         self::assertNull($this->logEntry(3));
     }
 
+    public function testWhatColleaguesChangedElsewhereInTheSameTextStaysWhenAnEarlierChangeIsUndone(): void
+    {
+        $doc = static fn (string ...$paragraphs): array => ['type' => 'doc', 'content' => array_map(static fn (string $text): array => ['type' => 'paragraph', 'content' => [['type' => 'text', 'text' => $text]]], $paragraphs)];
+        $this->publishAsAnna(['teaser' => $doc('Eins', 'Zwei', 'Drei')]);
+        $mistake = $this->publishAsAnna(['teaser' => $doc('Eins', 'Zwei FALSCH', 'Drei')]);
+        $this->publishAsColleague(['teaser' => [$doc('Eins', 'Zwei FALSCH', 'Drei'), $doc('Null', 'Eins ganz neu', 'Zwei FALSCH', 'Drei')]], 'cs_01JFQC011EGE00000000000001');
+        $later = $this->publishAsAnna(['teaser' => $doc('Null', 'Eins ganz neu', 'Zwei FALSCH', 'Drei und mehr')]);
+
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $mistake])['status']);
+
+        self::assertEquals($doc('Null', 'Eins ganz neu', 'Zwei', 'Drei und mehr'), $this->live('teaser'));
+
+        $this->publishAsAnna(['teaser' => $doc('Null', 'Eins ganz neu', 'Zwei', 'Drei und noch mehr')]);
+        $answer = $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $later]);
+        self::assertSame([409, 'conflicted'], [$answer['status'], self::body($answer)['code']], 'The same paragraph is for the person to decide.');
+        self::assertEquals($doc('Null', 'Eins ganz neu', 'Zwei', 'Drei und noch mehr'), $this->live('teaser'));
+    }
+
     public function testKeepingMineRevertsTheConflictingFieldToo(): void
     {
         $id = $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen', 'raum' => 'Hafenspeicher']);
