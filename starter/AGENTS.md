@@ -39,7 +39,7 @@ Both must pass with every list empty before you hand the work back. `stale` list
 ## Rules
 
 - **Colours come only from `site/schema.php`,** from the Tones, through `var(--bg)`, `var(--fg)`, `var(--muted)`, `var(--accent)`, `var(--on-accent)` and `var(--line)`. `build` refuses a colour literal and any Tone below WCAG AA. To change the colours of an element with `data-tone`, give it another Tone, not a `background` or `color` in CSS, which would win over half of the Tone where the contrast check can't see it.
-- **Name each shape you cut photos to:** `->crops(Crop::make('karte', 'Karte', 3, 2)->onPhones('Karte am Handy', 1, 1))` on the Site, and `crop: \Site\Crop::Karte` in `img()`. The build writes the CSS, so leave `aspect-ratio` and `object-fit` out of your stylesheet. The client then sees every shape beside each photo and says with one press what must stay visible. The labels are theirs to read: name the place, as in "Karte" or "Titelbild".
+- **Name each shape you cut photos to:** `->crops(Crop::make('karte', 'Karte', 3, 2)->onPhones('Karte am Handy', 1, 1))` on the Site, and `crop: \Site\Crop::Karte` in `img()`. The build writes the CSS, so leave `aspect-ratio` and `object-fit` out of your stylesheet. Say at each image Field which shapes its photo is cut to, `Image::make('foto', 'Foto')->crops('karte')`: the client then sees those beside the photo and says with one press what must stay visible. `check` names a Field that lacks one. The labels are theirs to read: name the place, as in "Karte" or "Titelbild".
 - **When six roles are too few, name more colours:** `->colours(blau: '#1e3a4c', himmel: 'linear-gradient(135deg, var(--blau), #3b566a)')` on the Site gives every stylesheet `var(--blau)` and `var(--himmel)`. Set `color` and `background` in one rule, both to a named colour, and `build` holds the pair to WCAG AA. It can't see a pair split over two rules or inherited, a Tone's role beside a named colour, transparency, pictures or a `style` in a template: check those yourself.
 - **A Section type's CSS stays inside it.** Start every selector with the type's class, such as `.hero .hero-titel`. Style each Variant through `.hero[data-variant="geteilt"]`, and every Variant needs a rule.
 - **Nothing loads from another host.** No CDN, no Google Fonts and no external images. Put fonts in `assets/fonts/` and name them with relative `url()`s in `site/theme.css`.
@@ -85,7 +85,9 @@ A phone number, an address, footer links, a slogan, social profiles, a banner: w
 | A long form in parts | `->group('Kopfbereich')` on each Field of a part, one after the other. They stand under that heading |
 | A Field about the Page rather than on it | `->setting()` on a Field of a Template, such as a text for search engines. It stands under "Einstellungen", beside the address |
 | One background for the whole Page | Leave `tones()` off the Section types, and set the Tone on the Template: `->tone('dunkel')`, or `->toneField('grund')` for a select whose options are Tones. `<body data-tone="<?= $page->tone() ?>">` gives it to the layout. Such a Section then paints no background of its own, so `body[data-tone="dunkel"] { background: var(--himmel) }` in `site/theme.css` shows behind it |
-| Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid |
+| A list of anything | `Items::make('personen', 'Personen')->entry('Person')->fields(…)`. `entry()` is the word for one of them, and the button says "Person hinzufügen" |
+| A list of sentences or words | `Items::make('punkte', 'Punkte')->fields(Text::make('satz', 'Satz')->required())`: one `Text` of one line and nothing else. It is typed like a list, Enter for the next one. Don't use a multiline `Text` with one per line |
+| Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid, with each required `Text` or else the description below its picture |
 | A list with other entries or another order per language | `Items::make('logos', 'Logos')->perLanguage()->fields(…)`. English shows the German list until someone gives it its own in the panel. The template prints it like any list |
 | A table | `Items` with a Field for each column, printed as a `<table>`. There is no table Field |
 
@@ -161,7 +163,7 @@ Templates, the layout and parts name all three, and `check` finds a wrong name o
 
 ## The menu
 
-`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Nur mit Link" in the panel takes a Page out of lists, cards and the search too, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, name it with `->menuField('ohneMenue', hides: true)` on the Template, and leave out both in the layout. The panel then asks one question, "Wer sieht die Seite?", with "Alle, auch im Menü", "Alle, aber nicht im Menü" and "Nur mit Link":
+`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Nur mit Link" in the panel takes a Page out of lists, cards and the search too, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, name it with `->menuField('ohneMenue', hides: true)` on the Template, and leave out both in the layout. The panel then asks one question, "Wo finden Besucher die Seite?", with "Im Menü", "Nicht im Menü" and "Nur mit Link":
 
 ```php
 Toggle::make('ohneMenue', 'Nicht im Menü zeigen')->help('Die Seite steht weiter auf Karten, in Listen und in der Suche.')

@@ -7,9 +7,11 @@ import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
-import { FieldEditor, ItemName } from "./Formular.tsx"
+import { FieldEditor } from "./Formular.tsx"
 import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
+import { ItemName } from "./List.tsx"
+import { Lists } from "./Lists.ts"
 import { ForeignSlug } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { Sections } from "./Sections.ts"
@@ -134,7 +136,7 @@ const labelIn = (fields: ReadonlyArray<Dump.Field>, path: string, value: unknown
   if (field?.type !== "list" || id === undefined) return field?.label ?? name
   const items = FieldPath.items(value)
   const at = items.findIndex((item) => item.id === id)
-  return `${field.label}, Eintrag ${at + 1}: ${labelIn(field.fields, rest.join("/"), items[at]?.fields[rest[0] ?? ""])}`
+  return `${field.label}, ${Lists.nth(field, at + 1)}: ${labelIn(field.fields, rest.join("/"), items[at]?.fields[rest[0] ?? ""])}`
 }
 
 const placeOf = (editing: Editor.Editing, path: string): Place => {
@@ -323,9 +325,9 @@ function TranslatedList({ field, path, lang, controller }: TranslatedProps<Dump.
       {items.length === 0 && <p className="hint">Auf Deutsch steht hier nichts.</p>}
       <ol className="lst-items">
         {items.map((item, index) => (
-          <li className="li" key={item.id} role="group" aria-label={`Eintrag ${index + 1}`}>
+          <li className="li" key={item.id} role="group" aria-label={Lists.nth(field, index + 1)}>
             <div className="li-h">
-              <span className="li-n">Eintrag {index + 1}</span>
+              <span className="li-n">{Lists.nth(field, index + 1)}</span>
             </div>
             <div className="li-fs">
               {field.fields.filter(isTranslated).map((sub) => (

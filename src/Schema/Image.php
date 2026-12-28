@@ -15,10 +15,24 @@ final class Image extends Field
 
     private bool $requireAlt = false;
 
+    /** @var list<string> */
+    private array $crops = [];
+
     /** The file must have alt text in the source language, since the image carries meaning a reader needs. */
     public function requireAlt(): static
     {
         $this->requireAlt = true;
+
+        return $this;
+    }
+
+    /**
+     * The shapes the Site's templates cut this Field's photo to, wherever they show it, by their names in the Site's
+     * crops(). The panel shows a person these shapes beside the photo, and none for a Field that names none.
+     */
+    public function crops(string ...$names): static
+    {
+        $this->crops = array_values($names);
 
         return $this;
     }
@@ -30,7 +44,15 @@ final class Image extends Field
 
     protected function rules(): array
     {
-        return $this->requireAlt ? ['requireAlt' => true] : [];
+        return ($this->requireAlt ? ['requireAlt' => true] : []) + ($this->crops === [] ? [] : ['crops' => $this->crops]);
+    }
+
+    protected function ruleProblems(string $path, Site $site): array
+    {
+        return array_map(
+            static fn (string $name): array => ['path' => $path, 'message' => "is cut to $name, which is no shape of the Site: declare it in crops() on the Site"],
+            array_values(array_diff($this->crops, $site->cropNames())),
+        );
     }
 
     protected function problemsAt(string $path, mixed $value, Site $site): array

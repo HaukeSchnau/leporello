@@ -219,7 +219,7 @@ final class RichTextTest extends TestCase
         $record = ['format' => 1, 'id' => $id, 'file' => $file, 'fields' => ['title' => null, 'alt' => null, 'caption' => null, 'credit' => null]];
         file_put_contents("$this->site/media/$id/media.json", json_encode($record, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR) . "\n");
 
-        return "/media/$id/$name";
+        return $file['type'] === 'application/pdf' ? "/media/$id/" . substr($name, 0, 16) . '/Dokument.pdf' : "/media/$id/$name";
     }
 
     private static function at(mixed $value, string|int ...$keys): mixed

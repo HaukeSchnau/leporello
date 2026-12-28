@@ -267,7 +267,7 @@ final readonly class Renderer
             $pages->page($page->id);
         }
 
-        return new Rendered($html, $forms->takesPosts(), [...$pages->shown(), ...$links->read()]);
+        return new Rendered($html, $forms->takesPosts(), [...$pages->shown(), ...$links->read()], $links->undeclaredCuts());
     }
 
     /** The `<link>` to the hashed bundle that `leporello build` writes; a Site without a design build has none. */

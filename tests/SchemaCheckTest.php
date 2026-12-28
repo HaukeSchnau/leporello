@@ -23,6 +23,10 @@ final class SchemaCheckTest extends TestCase
             ["Template::make('seite', 'Seite')->fields(\n            \$titel(),\n" => "Template::make('seite', 'Seite')->fields(\n            \$titel(),\n            \$titel(),\n"],
             [['path' => 'templates/seite/title', 'message' => 'is declared twice; each Field of the Template seite needs its own name']],
         ];
+        yield 'a list without the word for its entry' => [
+            ["Items::make('zeiten', 'Zeiten')->" => "Items::make('zeiten', 'Zeiten')->entry(' ')->"],
+            [['path' => 'sectionTypes/oeffnungszeiten/zeiten', 'message' => "entry() needs the word for one item, as in entry('Person')"]],
+        ];
         yield 'an undeclared Tone' => [
             ["->tones('hell')\n            ->fields(\n                RichText" => "->tones('hell', 'creme')\n            ->fields(\n                RichText"],
             [['path' => 'sectionTypes/text', 'message' => 'accepts the Tone creme, which the Site does not declare']],

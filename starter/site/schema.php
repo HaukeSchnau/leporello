@@ -105,12 +105,12 @@ return Site::make()
             ->tones('hell', 'dunkel')
             ->fields(
                 $ueberschrift(),
-                Items::make('zeiten', 'Zeiten')->required()->fields(
+                Items::make('zeiten', 'Zeiten')->entry('Zeit')->required()->fields(
                     Text::make('tage', 'Tage')->required()->maxLength(40),
                     $zeit(),
                 ),
                 Text::make('hinweis', 'Hinweis')->multiline()->maxLength(200),
-                Items::make('sonderzeiten', 'Sonderzeiten')->help('Eine Sonderzeit verschwindet nach ihrem letzten Tag von selbst.')->fields(
+                Items::make('sonderzeiten', 'Sonderzeiten')->entry('Sonderzeit')->help('Eine Sonderzeit verschwindet nach ihrem letzten Tag von selbst.')->fields(
                     Text::make('anlass', 'Anlass')->required()->maxLength(60),
                     Custom::make('zeitraum', 'Zeitraum')->of('zeitraum')->required(),
                     $zeit(),
@@ -130,7 +130,7 @@ return Site::make()
             ->tones('hell', 'dunkel')
             ->fields(
                 $ueberschrift(),
-                Items::make('sorten', 'Sorten')->required()->fields(
+                Items::make('sorten', 'Sorten')->entry('Sorte')->required()->fields(
                     Text::make('name', 'Name')->required()->maxLength(60),
                     Number::make('preis', 'Preis')->required()->decimals(2)->unit('€'),
                     Text::make('info', 'Beschreibung')->maxLength(120),
@@ -183,7 +183,7 @@ return Site::make()
             ->tones('hell', 'dunkel')
             ->fields(
                 $ueberschrift(),
-                Items::make('fragen', 'Fragen')->required()->fields(
+                Items::make('fragen', 'Fragen')->entry('Frage')->required()->fields(
                     Text::make('frage', 'Frage')->required()->maxLength(120),
                     RichText::make('antwort', 'Antwort')->required()
                         ->marks('bold', 'italic', 'link')->nodes('paragraph', 'bulletList'),

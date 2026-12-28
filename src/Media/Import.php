@@ -164,7 +164,7 @@ final readonly class Import
             $note($file->id);
         }
         try {
-            $this->library->keep($file->id, $path, $version, $bytes);
+            $this->library->keep($file->id, $path, $version, $bytes, $name);
             TestHooks::crashPoint('stored');
         } catch (\Throwable $e) {
             $this->library->discard($file->id);

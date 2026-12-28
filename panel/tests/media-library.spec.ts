@@ -172,7 +172,7 @@ for (const width of [1440, 390]) {
       await shot(page, "delete-page-offer", width)
       await saved(page)
       await page.getByRole("button", { name: "Seite löschen" }).click()
-      await expect(page.getByRole("status").filter({ hasText: "Die Seite ist gelöscht." })).toBeVisible()
+      await expect(page.getByRole("status").filter({ hasText: "ist gelöscht und liegt im Papierkorb." })).toBeVisible()
       expect(await exists(join(site.root, "content/termine/brotbackkurs/page.json"))).toBe(false)
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(false)
       expect(await exists(join(site.root, `media/${BROT}/media.json`))).toBe(true)
@@ -184,20 +184,25 @@ for (const width of [1440, 390]) {
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(true)
     })
 
-    test("replacing a photo is online at once, and the version before comes back", async ({ page, site }) => {
+    test("replacing a photo is a draft beside the one online, and the version before comes back", async ({ page, site }) => {
       await logIn(page, site)
       await openFile(page, "Ein Laib Brot")
       const before = (await record(site, BROT)).file.name
 
       await fileView(page).getByLabel("Neue Fassung").setInputFiles(await site.photo("Brot neu.jpg", 1600, 1200))
-      await expect(page.getByText("Die neue Fassung ist online, überall, wo die Datei steht.")).toBeVisible()
+      await expect(fileView(page).getByRole("figure", { name: "Neue Fassung" })).toBeVisible()
+      expect((await record(site, BROT)).file.name).toBe(before)
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(status(page)).toContainText("Die neue Fassung ist online.")
       await shot(page, "replace", width)
       const replaced = (await record(site, BROT)).file.name
       expect(replaced).not.toBe(before)
       expect(await (await fetch(`${site.url}/backstube/`)).text()).toContain(`/media/${BROT}/${replaced.slice(0, 16)}-480`)
 
       await fileView(page).getByRole("list", { name: "Frühere Fassungen" }).getByRole("button", { name: "Zurückholen" }).click()
-      await expect(page.getByText("Die frühere Fassung ist wieder online")).toBeVisible()
+      await expect(fileView(page).getByRole("figure", { name: "Neue Fassung" })).toBeVisible()
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(status(page)).toContainText("Die neue Fassung ist online.")
       expect((await record(site, BROT)).file.name).toBe(before)
       expect(await (await fetch(`${site.url}/backstube/`)).text()).toContain(`/media/${BROT}/${before}`)
     })
@@ -242,8 +247,8 @@ test("a new version that arrives after the person opened another file goes to it
   await openFile(page, "Preisliste")
   held.resolve()
 
-  await expect(page.getByText("Die neue Fassung ist online")).toBeVisible()
-  expect((await record(site, BROT)).file.name).not.toBe(before)
+  await expect(page.getByText("Die neue Fassung von „Ein Laib Brot“ ist hochgeladen, aber noch nicht online.")).toBeVisible()
+  expect((await record(site, BROT)).file.name).toBe(before)
   await expect(fileView(page).getByRole("heading", { level: 1 })).toHaveText("Preisliste")
   await expect(status(page)).toHaveText("Online")
 })

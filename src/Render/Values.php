@@ -193,7 +193,11 @@ final readonly class Values
             $type === 'pages' && ($value === null || is_array($value)) => $this->pages->selected(self::strings($value), self::strings($field['of'] ?? [])),
             $type === 'link' && ($value === null || is_string($value)) => new Link($id, $path, $this->links->href($value), $this->pages->origin, fn (): PageView|File|null => $this->target($value)),
             $type === 'image' && ($value === null || is_string($value)) => is_string($value)
-                ? new Image($id, $path, $value, new Url($id, $path, $this->links->media($value), $this->pages->origin), $this->links->picture($value), $this->links->file($value), $this->tags)
+                ? new Image($id, $path, $value, new Url($id, $path, $this->links->media($value), $this->pages->origin), $this->links->picture($value), $this->links->file($value), $this->tags, function (string $crop) use ($owner, $name, $field): void {
+                    if (!in_array($crop, self::strings($field['crops'] ?? []), true)) {
+                        $this->links->cutUndeclared($owner, $name, $crop);
+                    }
+                })
                 : new Image($id, $path, null, new Url($id, $path, null), null, null),
             $type === 'file' && ($value === null || is_string($value)) => $value === null ? null : $this->links->file($value),
             $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $this->noted($path, $value),
@@ -453,7 +457,7 @@ final readonly class Values
     }
 
     /** @return list<string> */
-    private static function strings(mixed $values): array
+    public static function strings(mixed $values): array
     {
         return array_values(array_filter(is_array($values) ? $values : [], is_string(...)));
     }

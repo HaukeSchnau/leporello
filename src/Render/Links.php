@@ -19,6 +19,9 @@ final class Links
     /** @var array<string, true> */
     private array $read = [];
 
+    /** @var array<string, array{string, string, string}> */
+    private array $undeclaredCuts = [];
+
     /** @param string $lang the language of the text that holds the links */
     public function __construct(
         private readonly UrlTree $tree,
@@ -72,6 +75,18 @@ final class Links
         $this->read[$id] = true;
 
         return $this->library->picture($id, $this->lang);
+    }
+
+    /** Notes that a template cuts the photo of the image Field $name of $owner, a typed class, to a shape the Field doesn't name. */
+    public function cutUndeclared(string $owner, string $name, string $crop): void
+    {
+        $this->undeclaredCuts["$owner $name $crop"] = [$owner, $name, $crop];
+    }
+
+    /** @return array<string, array{string, string, string}> each such cut once: the typed class, the Field and the shape */
+    public function undeclaredCuts(): array
+    {
+        return $this->undeclaredCuts;
     }
 
     /** @return list<string> the IDs of the media files the render read so far, those the library lacks too, since an undone deletion brings them back */

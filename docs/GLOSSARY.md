@@ -85,7 +85,7 @@ A function that several templates of a **Site** share, with the styles of what i
 _Avoid_: component, partial, snippet, block
 
 **Crop**:
-A shape the **Site**'s design cuts photos to, such as 3:2 on its cards. The **Schema** declares it once, with another shape for phones if need be; templates name it, and the panel shows it beside each photo.
+A shape the **Site**'s design cuts photos to, such as 3:2 on its cards. The **Schema** declares it once, with another shape for phones if need be; an image Field says which ones its photo is cut to, templates name it, and the panel shows those beside the photo.
 _Avoid_: thumbnail, format, aspect ratio (as a noun for it)
 
 **Focus**:
@@ -214,7 +214,7 @@ _Avoid_: Änderungssatz, Version
 **Team**: the accounts. "Team und Zugang" is the place for everything about people and settings, "Dein Zugang" for an editor.
 _Avoid_: Konten, Benutzer, Verwaltung
 
-**Blatt**: what an admin prints for someone who is invited, forgot their password or lost their phone, with a one-time link as a QR code.
+**Blatt**: what an admin prints for someone who is invited, forgot their password or lost their phone, with a one-time link as a QR code. Whoever may never have seen one reads "ein QR-Code auf Papier" or "ein Blatt mit einem QR-Code" instead.
 _Avoid_: Einladungslink, Token
 
 **Inhalte bearbeiten**, **Zugänge verwalten**: what an editor and an admin may do.
@@ -223,11 +223,11 @@ _Avoid_: Rolle, Redaktion, Admin
 **Zugang beenden**, **Wieder zulassen**: disabling an account and enabling it.
 _Avoid_: sperren, freischalten, löschen, since everything the person did stays
 
-**Zweiter Nachweis**: the second factor, where the panel needs one word. Otherwise it says what a person sees: "Gesicht, Fingerabdruck oder PIN" and "Authenticator-App".
-_Avoid_: zweiter Faktor, Passkey without an explanation, Anmeldung alone, which a school's visitors look for too
+**Zweiter Nachweis**: the second factor, where the panel needs one word. Otherwise it says what a person sees: "Gesicht, Fingerabdruck oder PIN" and "Code vom Handy", six digits from an app.
+_Avoid_: zweiter Faktor, Authenticator-App as if everyone had one, Passkey without an explanation, Anmeldung alone, which a school's visitors look for too
 
 **KI-Assistenten**: **Assistants**.
 _Avoid_: Assistenten alone, who are people
 
-**Technik**: the doctor check's report, and in the history whatever no person did.
+**Technik**: the screen that says whether everything is all right, from the doctor check, the backups and the Site's warnings, and in the history whatever no person did.
 _Avoid_: Server

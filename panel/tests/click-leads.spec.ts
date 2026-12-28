@@ -136,7 +136,7 @@ test.describe("beside the form", () => {
     await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 2:/ }).click()
     await page.evaluate(() => window.scrollTo(0, 0))
 
-    await card(page).getByRole("button", { name: "Eintrag hinzufügen", exact: true }).click()
+    await card(page).getByRole("button", { name: /^Zu „.+“ hinzufügen$/ }).click()
     await expect(canvas(page).getByText("Mo–Fr"), "Where the new one will stand.").toBeInViewport()
     await page.evaluate(() => window.scrollTo(0, 0))
     await page.keyboard.type("Feiertags")

@@ -41,6 +41,8 @@ final readonly class Export
 {
     /** A media file a Page names, as the webspace's `.htaccess` serves it: the current version or one of its widths. */
     private const string MEDIA = '~/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:' . Upload::EXTENSION . '))\b~';
+    /** A document at the address with a readable name at its end. */
+    private const string DOCUMENT = '~(/media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16})/[^/"\'\s<>?#&]+\.pdf\b~';
 
     /** A root-relative URL in an attribute that makes the browser follow it. */
     private const string LINK = '~\b(?:href|src|action|formaction)\s*=\s*["\']?(/(?!/)[^"\'\s>?#]*)~i';
@@ -149,12 +151,19 @@ final readonly class Export
      */
     private function media(string $html): array
     {
-        preg_match_all(self::MEDIA, $html, $matches, PREG_SET_ORDER);
+        // Also where it was before its address had a name.
+        preg_match_all(self::DOCUMENT, $html, $documents, PREG_SET_ORDER);
+        preg_match_all(self::MEDIA, $html . implode(' ', array_map(static fn (array $document): string => " $document[1].pdf", $documents)), $matches, PREG_SET_ORDER);
         $copies = [];
         foreach ($matches as [$path, $id, $name]) {
             $file = "$this->root/media/$id/$name";
             if (is_file("$this->root/media/$id/media.json") && is_file($file)) {
                 $copies[$path] = $file;
+            }
+        }
+        foreach ($documents as [$path, $stored]) {
+            if (isset($copies["$stored.pdf"])) {
+                $copies[rawurldecode($path)] = $copies["$stored.pdf"];
             }
         }
 

@@ -52,7 +52,7 @@ export function AreaRow({ area, row, today }: { readonly area: Areas.Area; reado
   )
 }
 
-/** The Pages of an Area as a list: narrowed by an option or to what is not online, and searched by title or year. */
+/** The Pages of an Area as a list: narrowed by an option or to what is not online, and searched by all its lines show. */
 export function Bereich(props: { readonly area: Areas.Area; readonly pages: ReadonlyArray<Api.PageSummary>; readonly drafts: ReadonlyArray<Api.TeamDraft>; readonly today: string }) {
   const { area, pages, today } = props
   const waiting = useWaiting(props.drafts)
@@ -63,7 +63,7 @@ export function Bereich(props: { readonly area: Areas.Area; readonly pages: Read
   const isWaiting = Areas.waitingIn(all)
   // A choice whose last line is gone holds nothing back.
   const only = view.only.kind === "drafts" && isWaiting === 0 ? START.only : view.only
-  const found = useMemo(() => Areas.narrowed(all, only, view.query), [all, only, view.query])
+  const found = useMemo(() => Areas.narrowed(area, all, only, view.query, today), [area, all, only, view.query, today])
   const { ahead, over } = useMemo(() => (area.looksAhead ? Areas.split(found, today) : { ahead: found, over: [] }), [area, found, today])
   const isNarrowed = only.kind !== "all" || view.query.trim() !== ""
   const list = (rows: ReadonlyArray<Areas.Row>, label: string) => (
@@ -100,7 +100,7 @@ export function Bereich(props: { readonly area: Areas.Area; readonly pages: Read
           className="in narrows-q"
           type="search"
           aria-label={`${area.label} durchsuchen`}
-          placeholder="Titel oder Jahr suchen"
+          placeholder="Titel, Monat, Jahr …"
           value={view.query}
           onChange={(event) => setView({ ...view, query: event.currentTarget.value })}
         />

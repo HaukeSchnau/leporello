@@ -18,6 +18,7 @@ import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { GoneFields } from "./GoneFields.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage } from "./Geplant.tsx"
+import { Here } from "./Here.ts"
 import { Login } from "./Login.tsx"
 import { Logout } from "./Logout.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
@@ -187,9 +188,16 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   }, [controller])
 
   const summary = page === Api.SITE ? (site ?? undefined) : pages.find((candidate) => candidate.id === page)
+  const section = summary === undefined || page === Api.SITE ? undefined : Here.of(pages, nav.areas, summary)
+  useEffect(() => {
+    if (section !== undefined) registry.set(Here.placeAtom, section)
+  }, [registry, section, page])
+  const library = useAtomValue(Library.libraryAtom)
   const media = open.kind === "editing" ? open.media : null
+  // The list the person comes from knows the kind of a file before the file is read.
+  const fileType = media?.record.file.type ?? (library.kind === "loaded" ? library.files.find((file) => file.id === page)?.type : undefined) ?? null
   const title = open.kind === "editing" && media !== null ? null : (summary?.title ?? null)
-  const place = Nav.placeOf(route, summary, nav, media?.record.file.type ?? null, Api.SITE)
+  const place = Nav.placeOf(route, summary, nav, fileType, Api.SITE)
   const item = nav.work.find((candidate) => candidate.key === place)
   // The Site Fields are in no list, so the way back from them leads to the start.
   const back = item === undefined || page === Api.SITE ? nav.start : item
@@ -518,6 +526,18 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const notice = useAtomValue(Editor.noticeAtom)
   const gone = useAtomValue(Editor.goneAtom)
   const discarded = useAtomValue(Editor.discardedAtom)
+  // It is about what the person sees now, and would seem to be about whatever they open next.
+  useEffect(() => {
+    if (notice === null) return
+    const at = window.location.hash
+    const moved = () => {
+      if (window.location.hash === at || registry.get(Editor.noticeAtom) !== notice) return
+      registry.set(Editor.noticeAtom, null)
+      registry.set(Editor.goneAtom, null)
+    }
+    window.addEventListener("hashchange", moved)
+    return () => window.removeEventListener("hashchange", moved)
+  }, [registry, notice])
   return notice === null ? null : (
     <p className="notice notice-now" role="status">
       <Worded text={notice} />

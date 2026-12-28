@@ -158,8 +158,8 @@ final class StarterWebspaceTest extends TestCase
             }
             self::assertStringStartsWith('/', $url, "$from names $url");
             if (str_starts_with($url, '/media/')) {
-                // PHP's test server does not serve the media folder; Apache does, from these files.
-                self::assertFileExists($this->site . parse_url($url, PHP_URL_PATH), "$from names $url");
+                // PHP's test server does not serve the media folder; Apache does, from these files. A document's address has its title behind the file's name.
+                self::assertFileExists($this->site . preg_replace('~/([0-9a-f]{16})/[^/]+\.pdf\z~', '/$1.pdf', (string) parse_url($url, PHP_URL_PATH)), "$from names $url");
             } else {
                 self::assertSame(200, $this->get($url)['status'], "$from names $url");
             }

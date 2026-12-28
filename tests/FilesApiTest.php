@@ -7,8 +7,8 @@ namespace Leporello\Tests;
 use PHPUnit\Framework\TestCase;
 
 /**
- * Seam 2: what the panel does to files of the library in one press. A new version is online wherever the file
- * stands, several files go together with the entries that only list them, photos are described together, and a
+ * Seam 2: what the panel does to files of the library outside a form. A new version is the person's draft, and online
+ * wherever the file stands once they publish it, several files go together with the entries that only list them, photos are described together, and a
  * photo's point reaches the page.
  */
 final class FilesApiTest extends TestCase
@@ -59,6 +59,7 @@ final class FilesApiTest extends TestCase
         $schema = $this->release() . '/site/schema.php';
         self::replaceIn($schema, "        Template::make('seite', 'Seite')->fields(", self::SCHEMA);
         self::replaceIn($schema, '    ->kit(', "    ->crops(\\Leporello\\Schema\\Crop::make('karte', 'Karte', 3, 2)->onPhones('Karte am Handy', 1, 1))\n    ->kit(");
+        self::replaceIn($schema, "Image::make('bild', 'Bild'),", "Image::make('bild', 'Bild')->crops('karte'),");
         self::replaceIn($this->release() . '/site/sections/hero.php', "->img('(min-width: 60rem) 50vw, 100vw')", "->img('(min-width: 60rem) 50vw, 100vw', crop: \\Site\\Crop::Karte)");
         copy($this->release() . '/site/templates/seite.php', $this->release() . '/site/templates/downloads.php');
         [$exit, $out, $error] = $this->leporello(['build']);
@@ -66,39 +67,113 @@ final class FilesApiTest extends TestCase
         $this->startWebspace();
     }
 
-    public function testANewVersionIsOnlineAtOnceEverywhereAndRückgängigBringsTheOldOneBack(): void
+    public function testANewVersionIsADraftUntilItIsPublishedAndThenOnlineEverywhere(): void
     {
         $old = $this->record(self::BROT)['file'];
+        $before = $this->get('/backstube/')['body'];
+        $entries = $this->entries();
+
         $stored = $this->newVersion(self::BROT, 'Brot neu.jpg', self::photo(1200, 800));
 
-        self::assertSame(201, $stored['status'], $stored['body']);
-        $answer = self::body($stored);
-        self::assertSame('live', $answer['result']);
-        self::assertSame($answer['version'], $this->record(self::BROT)['file']);
-        $name = self::at($answer, 'version', 'name');
+        self::assertSame([201, 'draft'], [$stored['status'], self::body($stored)['result']], $stored['body']);
+        self::assertSame([$old, $before, $entries], [$this->record(self::BROT)['file'], $this->get('/backstube/')['body'], $this->entries()], 'Nothing goes online that nobody asked for.');
+        $drafts = self::list(self::body($this->api('GET', 'pages'))['drafts']);
+        self::assertSame([[self::BROT, true]], array_map(static fn (array $draft): array => [$draft['record'], $draft['exchanges'] ?? false], $drafts));
+        $next = self::at(self::body($this->api('GET', 'media/' . self::BROT)), 'next', 'version');
+        $name = self::at($next, 'name');
         self::assertIsString($name);
-        self::assertStringContainsString(self::BROT . '/' . substr($name, 0, 16) . '-480.webp', $this->get('/backstube/')['body']);
-        self::assertSame([], $this->pendingFiles());
+        self::assertSame(200, $this->get('/panel/api/media/' . self::BROT . "/file?name=$name", ['Cookie' => $this->anna['cookie']])['status'], 'The person looks at it before it is online.');
+        self::assertSame(302, $this->get('/media/' . self::BROT . "/$name")['status'], 'A visitor does not.');
 
-        $versions = self::list(self::body($this->api('GET', 'media/' . self::BROT))['versions']);
-        self::assertSame([[$answer['version'], true], [$old, false]], array_map(static fn (array $entry): array => [$entry['version'], $entry['current']], $versions));
+        $id = $this->publishDraft(self::BROT);
+
+        self::assertSame($next, $this->record(self::BROT)['file']);
+        self::assertStringContainsString(self::BROT . '/' . substr($name, 0, 16) . '-480.webp', $this->get('/backstube/')['body']);
+        self::assertSame([[], $entries + 1], [$this->pendingFiles(), $this->entries()]);
+        $file = self::body($this->api('GET', 'media/' . self::BROT));
+        $versions = self::list($file['versions']);
+        self::assertNull($file['next']);
+        self::assertSame([[$next, true], [$old, false]], array_map(static fn (array $entry): array => [$entry['version'], $entry['current']], $versions));
         self::assertSame('anna', self::at($versions, 0, 'who', 'name'));
         self::assertIsString(self::at($versions, 0, 'at'));
 
-        self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => $answer['id']])['status']);
+        self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => $id])['status']);
         self::assertSame($old, $this->record(self::BROT)['file']);
 
-        // An earlier version comes back by its name, and that is one press too.
+        // An earlier version comes back by its name, by way of the draft too.
         $again = $this->api('POST', 'media/' . self::BROT . '/version', ['name' => $name]);
-        self::assertSame([200, 'live'], [$again['status'], self::body($again)['result']], $again['body']);
-        self::assertSame($answer['version'], $this->record(self::BROT)['file']);
+        self::assertSame([200, 'draft'], [$again['status'], self::body($again)['result']], $again['body']);
+        self::assertSame($old, $this->record(self::BROT)['file']);
+        $this->publishDraft(self::BROT);
+        self::assertSame($next, $this->record(self::BROT)['file']);
         self::assertSame(404, $this->api('POST', 'media/' . self::BROT . '/version', ['name' => '0123456789abcdef.jpg'])['status']);
+    }
+
+    public function testANewVersionJoinsWhatTheDraftSaysAlreadyAndTakesThePlaceOfTheOneChosenBefore(): void
+    {
+        self::assertSame(200, $this->api('PUT', 'media/' . self::PREISLISTE . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Preise 2027']]])['status']);
+        $this->newVersion(self::PREISLISTE, 'Entwurf.pdf', self::textPdf(['Falsches Blatt']));
+        $this->newVersion(self::PREISLISTE, 'Preise 2027.pdf', self::textPdf(['Roggenbrot 4,20 €']));
+
+        $file = self::body($this->api('GET', 'media/' . self::PREISLISTE));
+
+        self::assertSame(['title', '$file'], array_column(self::list(self::at($file, 'changeSet', 'changes')), 'field'));
+        self::assertSame('Preise 2027.pdf', self::at($file, 'next', 'called'), 'Which year it is, its name on the device says.');
+        $online = $this->record(self::PREISLISTE)['file'];
+
+        // The one that is online is no change, so the draft is about the title alone again.
+        $same = $this->newVersion(self::PREISLISTE, 'Preise.pdf', $this->read('media/' . self::PREISLISTE . '/' . self::string(self::at($online, 'name'))));
+        self::assertSame([200, 'same'], [$same['status'], self::body($same)['result']], $same['body']);
+        self::assertSame(['title'], array_column(self::list(self::at(self::body($this->api('GET', 'media/' . self::PREISLISTE)), 'changeSet', 'changes')), 'field'));
+    }
+
+    public function testTheServerSaysWhetherItHadANewVersionWholeBeforeTheTabClosed(): void
+    {
+        [$stored, $refused] = ['01JFQA0HER0000000000000001', '01JFQA0HER0000000000000002'];
+        $send = fn (string $key, string $bytes): array => $this->request('PUT', '/panel/api/media/' . self::PREISLISTE . '/file', $this->fileHeaders('Preise.pdf') + ['X-Leporello-Upload' => $key], $bytes);
+        self::assertSame(201, $send($stored, self::textPdf(['Roggenbrot 4,20 €']))['status']);
+        self::assertSame(422, $send($refused, '%PDF-1.4 nichts')['status']);
+
+        self::assertSame([$stored], self::body($this->api('POST', 'media/received', ['uploads' => [$stored, $refused, '01JFQA0HER0000000000000003']]))['stored']);
+    }
+
+    public function testAHostWithoutHtaccessServesADocumentAtItsReadableAddressToo(): void
+    {
+        $document = '/media/' . self::PREISLISTE . '/0c57c5334ee55103/Preisliste.pdf';
+
+        $whole = $this->get($document);
+        $part = $this->get($document, ['Range' => 'bytes=0-3']);
+
+        self::assertSame([200, 'application/pdf', 'attachment'], [$whole['status'], $whole['headers']['content-type'] ?? null, $whole['headers']['content-disposition'] ?? null]);
+        self::assertSame($this->read('media/' . self::PREISLISTE . '/0c57c5334ee55103.pdf'), $whole['body']);
+        self::assertSame([206, '%PDF'], [$part['status'], $part['body']]);
+    }
+
+    public function testAPhotoShowsTheShapesOfTheFieldsThatHoldIt(): void
+    {
+        self::assertSame(['karte'], self::body($this->api('GET', 'media/' . self::BROT))['shapes']);
+        self::assertSame([], self::body($this->api('GET', 'media/' . self::PREISLISTE))['shapes']);
+    }
+
+    public function testCheckNamesAFieldThatDoesNotSayHowItsPhotoIsCut(): void
+    {
+        $cut = fn (): array => array_values(array_filter(self::list(self::decode($this->leporello(['check'])[1])['render']), static fn (array $problem): bool => str_contains(self::string($problem['message']), 'cuts the photo')));
+        self::assertSame([], $cut());
+        self::replaceIn($this->release() . '/site/schema.php', "->crops('karte')", '');
+
+        $problems = $cut();
+
+        self::assertCount(1, $problems);
+        self::assertStringContainsString("add ->crops('karte')", self::string(self::at($problems, 0, 'message')));
+        self::replaceIn($this->release() . '/site/schema.php', "Image::make('bild', 'Bild'),", "Image::make('bild', 'Bild')->crops('kreis'),");
+        self::assertStringContainsString('is cut to kreis, which is no shape of the Site', $this->leporello(['check'])[1]);
     }
 
     public function testTheSameBytesAgainAreSaidToBeTheSameAndChangeNothing(): void
     {
         $pdf = self::textPdf(['Roggenbrot 4,20 €']);
-        self::assertSame('live', self::body($this->newVersion(self::PREISLISTE, 'Preise.pdf', $pdf))['result']);
+        self::assertSame('draft', self::body($this->newVersion(self::PREISLISTE, 'Preise.pdf', $pdf))['result']);
+        $this->publishDraft(self::PREISLISTE);
         $entries = $this->entries();
 
         $same = $this->newVersion(self::PREISLISTE, 'Preise 2027.pdf', $pdf);
@@ -219,17 +294,17 @@ final class FilesApiTest extends TestCase
     public function testThePointOfAPhotoReachesEveryPlaceAndSurvivesAVersionOfTheSameShape(): void
     {
         self::assertStringNotContainsString('object-position', $this->get('/backstube/')['body']);
-        self::assertSame(201, $this->newVersion(self::BROT, 'Brot.jpg', self::photo(1200, 800))['status']);
+        $this->exchange('Brot.jpg', self::photo(1200, 800));
         $this->point(null, ['x' => 20, 'y' => 35]);
 
         self::assertMatchesRegularExpression('~<img [^>]*data-crop="karte" style="object-position: 20% 35%"~', $this->get('/backstube/')['body']);
 
-        self::assertSame(201, $this->newVersion(self::BROT, 'Brot kleiner.jpg', self::photo(900, 600))['status']);
+        $this->exchange('Brot kleiner.jpg', self::photo(900, 600));
         self::assertStringContainsString('object-position: 20% 35%', $this->get('/backstube/')['body'], 'The same shape, so the same spot.');
 
-        $upright = self::body($this->newVersion(self::BROT, 'Brot hoch.jpg', self::photo(600, 900)));
+        $upright = $this->exchange('Brot hoch.jpg', self::photo(600, 900));
         self::assertStringNotContainsString('object-position', $this->get('/backstube/')['body'], 'On another shape the point would lie elsewhere.');
-        self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => $upright['id']])['status']);
+        self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => $upright])['status']);
         self::assertStringContainsString('object-position: 20% 35%', $this->get('/backstube/')['body']);
 
         $refused = $this->api('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'focus', 'before' => ['x' => 20, 'y' => 35], 'after' => ['x' => 120, 'y' => 0]]]]);
@@ -378,6 +453,31 @@ final class FilesApiTest extends TestCase
     private function entries(): int
     {
         return count(glob("$this->site/content/.changes/log/*/*.json") ?: []);
+    }
+
+    /** Puts another version of the photo online, as the panel does it in two steps. The answer is the Change set's ID. */
+    private function exchange(string $name, string $bytes): string
+    {
+        self::assertSame(201, $this->newVersion(self::BROT, $name, $bytes)['status']);
+
+        return $this->publishDraft(self::BROT);
+    }
+
+    /** Publishes Anna's draft of a file. The answer is the Change set's ID. */
+    private function publishDraft(string $id): string
+    {
+        $set = self::at(self::body($this->api('GET', "media/$id")), 'changeSet');
+        $published = $this->api('POST', "media/$id/change-set/publish", ['changeSet' => self::at($set, 'id'), 'rev' => self::at($set, 'rev')]);
+        self::assertSame(200, $published['status'], $published['body']);
+
+        return self::string(self::body($published)['id']);
+    }
+
+    private static function string(mixed $value): string
+    {
+        self::assertIsString($value);
+
+        return $value;
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */

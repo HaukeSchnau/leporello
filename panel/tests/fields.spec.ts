@@ -101,7 +101,7 @@ for (const width of [1440, 390]) {
       const ablauf = formular.getByRole("group", { name: "Ablauf" })
       const schritte = ablauf.getByLabel("Schritt (Pflichtfeld)")
 
-      await ablauf.getByRole("button", { name: "Eintrag hinzufügen" }).click()
+      await ablauf.getByRole("button", { name: "Zu „Ablauf“ hinzufügen" }).click()
       const added = ablauf.getByRole("group", { name: "Eintrag 3" })
       await added.getByLabel("Uhrzeit (Pflichtfeld)").fill("14:00")
       await added.getByLabel("Schritt (Pflichtfeld)").fill("Backen")
@@ -150,7 +150,7 @@ for (const width of [1440, 390]) {
       const formular = await openKurs(page, site)
       const ablauf = formular.getByRole("group", { name: "Ablauf" })
       // The mouse doesn't scroll, so the list comes on screen first.
-      await ablauf.getByRole("button", { name: "Eintrag hinzufügen" }).scrollIntoViewIfNeeded()
+      await ablauf.getByRole("button", { name: "Zu „Ablauf“ hinzufügen" }).scrollIntoViewIfNeeded()
       const from = await ablauf.getByRole("button", { name: "Eintrag 1 verschieben" }).boundingBox()
       const to = await ablauf.getByRole("group", { name: "Eintrag 2" }).boundingBox()
       if (from === null || to === null) throw new Error("The list is not on screen")
