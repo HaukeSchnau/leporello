@@ -830,7 +830,7 @@ const HAS_PROBLEMS = "In einem Feld steht etwas, das sich nicht speichern lässt
 const HOLDS_GONE = "Hier steht noch etwas aus einem Feld, das es so nicht mehr gibt. Kopier es dir, wenn du es noch brauchst, und schließ den Hinweis."
 
 /** This often while a record is open and seen, the panel asks what colleagues did to it: published, or have open. */
-const RECHECK_MS = 30_000
+export const RECHECK_MS = 30_000
 
 /**
  * Opens Pages, autosaves the open one, publishes it and takes a Publish back ("Rückgängig"). At most

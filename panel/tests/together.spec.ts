@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Browser, Page } from "@playwright/test"
 import { EMAIL, expect, KURS, PASSWORD, places, type Site, test } from "./site.ts"
+import { movedBy, settle, watch } from "./still.ts"
 
 // Anna and Ben work on one Page in two browsers: each sees the other, takes over, publishes and takes back, and
 // nothing either of them wrote is lost. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -57,6 +58,41 @@ const shot = async (page: Page, name: string) => {
 for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 }, ...(width === 390 ? { hasTouch: true, isMobile: true } : {}) })
+
+    test("that nobody else writes is said where a name would stand, and nothing moves when someone starts", async ({ page, site, browser }) => {
+      await watch(page)
+      await logIn(page, site)
+      const formular = page.getByRole("region", { name: "Formular" })
+      await open(page, site)
+      await expect(page.getByText("Außer dir schreibt"), "There is nobody else who could.").toHaveCount(0)
+
+      const ben = await benAt(browser, site)
+      await page.reload()
+      await expect(formular).toContainText("Außer dir schreibt hier gerade niemand.")
+      await page.getByRole("button", { name: "Verlauf" }).click()
+      await expect(page.getByRole("region", { name: "Verlauf" })).toContainText("Außer dir schreibt hier gerade niemand.")
+      await page.goto(`${site.url}/panel/#/verlauf`)
+      await expect(page.getByRole("main")).toContainText("Außer dir schreibt gerade niemand.")
+      await page.goto(`${site.url}/panel/#/`)
+      const start = page.getByRole("region", { name: "Noch nicht online" })
+      await expect(start).toContainText("Alles ist online.Außer dir schreibt gerade niemand.")
+      await shot(page, "nobody")
+
+      await open(ben, site)
+      await raum(ben).fill("Keller")
+      await saved(ben)
+      await settle(page)
+      const moved = await movedBy(page, async () => {
+        await look(page)
+        await expect(start).toContainText("ben@backstube-moewe.test schreibt gerade an „Brotbackkurs“.")
+      })
+      expect(moved).toEqual([])
+      await expect(start, "The list is as old as the screen, and still says nothing wrong.").toContainText("Alles andere ist online.")
+      await start.getByRole("link", { name: "„Brotbackkurs“" }).click()
+      await expect(formular).toContainText("ben@backstube-moewe.test schreibt gerade hier.")
+      await shot(page, "somebody")
+      await ben.context().close()
+    })
 
     test("a colleague's open change says so where it is, shows what it would change, and is taken over in one press", async ({ page, site, browser }) => {
       await logIn(page, site)

@@ -7,8 +7,10 @@ import { Api } from "./Api.ts"
 import { Areas } from "./Areas.ts"
 import { ChangeRow, recordHref } from "./Aenderungen.tsx"
 import { AreaRow, useWaiting } from "./Bereich.tsx"
+import { Drafts } from "./Drafts.ts"
 import { Icon, type IconName } from "./Icon.tsx"
 import { Kind } from "./Kind.ts"
+import { AtWork } from "./Kollegen.tsx"
 import { Library } from "./Library.ts"
 import type { Nav } from "./Nav.ts"
 import { PageTree } from "./PageTree.ts"
@@ -201,6 +203,9 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
   const elsewhere = useAtomValue(Uploads.elsewhereAtom)
   const isKnown = useAtomValue(Uploads.knownAtom)
   const left = useAtomValue(Uploads.leftAtom)
+  const writing = useAtomValue(Drafts.writingAtom)
+  // The list is as old as this screen, and who writes is asked for again and again.
+  const isWritten = (draft: Api.TeamDraft) => !draft.mine && (writing === null ? draft.writing : writing.some(({ by, record }) => by === draft.by && record === draft.record))
   const about = (record: string, created?: string) => {
     if (record === Api.SITE) return { href: `#/seiten/${record}`, lead: <Picture src={null} icon="contact" /> }
     if (record.startsWith("md_")) {
@@ -229,7 +234,7 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
       const { href, lead } = about(draft.record, draft.created)
       const kind = dump.templates[draft.created ?? ""]?.label ?? "Neue Seite"
       const age = draft.days === null || draft.days === 0 ? "heute" : draft.days === 1 ? "gestern" : `vor ${draft.days} Tagen`
-      const whose = draft.writing && !draft.mine ? `${draft.by} schreibt gerade` : `${draft.mine ? "von dir" : `von ${draft.by}`}, ${age}`
+      const whose = isWritten(draft) ? `${draft.by} schreibt gerade` : `${draft.mine ? "von dir" : `von ${draft.by}`}, ${age}`
       return <Row key={draft.id} href={href} lead={lead} title={draft.title ?? "Ohne Titel"} detail={draft.created === undefined ? Said.short(draft.what) : `${kind}, ${whose}`} note={draft.created === undefined ? whose : undefined} state={draft.created === undefined ? { kind: "changed", text: "Geändert" } : { kind: "draft", text: "Entwurf" }} />
     }),
     ...props.waiting.scheduled.map((entry) => {
@@ -241,7 +246,8 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
   ]
   return (
     <Part title="Noch nicht online">
-      {rows.length === 0 ? <p className="nothing">{isKnown && left.length === 0 ? "Alles ist online." : "\u00a0"}</p> : <Few label="Noch nicht online" most={6}>{rows}</Few>}
+      {rows.length === 0 ? <p className="nothing">{!isKnown || left.length > 0 ? "\u00a0" : writing === null || writing.length === 0 ? "Alles ist online." : "Alles andere ist online."}</p> : <Few label="Noch nicht online" most={6}>{rows}</Few>}
+      <AtWork />
     </Part>
   )
 }

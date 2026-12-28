@@ -786,6 +786,21 @@ button[aria-busy="true"]:has(> .press-r) {
   font-size: calc(12px + var(--up));
 }
 
+/* Who else writes: always one line, however long the names. */
+.card-who,
+.at-work {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.part > .at-work {
+  margin-top: 8px;
+}
+.screen-h + .at-work {
+  margin-bottom: 16px;
+}
+
 .fld {
   display: grid;
   gap: 4px;

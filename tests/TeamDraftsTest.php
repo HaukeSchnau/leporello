@@ -44,6 +44,16 @@ final class TeamDraftsTest extends TestCase
         self::assertSame(['anna@backstube-moewe.test'], self::body($this->asBen(fn (): array => $this->api('GET', 'pages/' . self::KURS . '/preview-links')))['team']);
     }
 
+    public function testThePanelKnowsWhetherThereIsAnyoneElse(): void
+    {
+        self::assertTrue(self::body($this->api('GET', 'pages'))['team']);
+
+        $ben = self::string(array_column(self::rows(self::body($this->api('GET', 'accounts'))['accounts']), 'id', 'email')[self::BEN] ?? null);
+        self::assertSame(200, $this->api('POST', "accounts/$ben/disable")['status']);
+
+        self::assertFalse(self::body($this->api('GET', 'pages'))['team']);
+    }
+
     public function testAColleaguesDraftSaysWhoseItIsAndWhatItWouldChange(): void
     {
         $this->asBen(fn () => $this->save(self::KURS, 0, ['title' => 'Kurs am Hafen']));
@@ -62,8 +72,12 @@ final class TeamDraftsTest extends TestCase
     {
         $this->asBen(fn () => $this->save(self::KURS, 0, ['raum' => 'Keller']));
         self::assertTrue($this->others(self::KURS)[0]['writing']);
+        self::assertSame([['by' => self::BEN, 'record' => self::KURS, 'title' => 'Brotbackkurs']], self::body($this->api('GET', 'writing'))['writing']);
+        self::assertSame([], self::body($this->asBen(fn (): array => $this->api('GET', 'writing')))['writing'], 'Who else, that is.');
 
         $this->ageDrafts('-4 minutes');
+
+        self::assertSame([], self::body($this->api('GET', 'writing'))['writing']);
 
         self::assertFalse($this->others(self::KURS)[0]['writing']);
         self::assertSame(['ben.otto@backstube-moewe.test', false], array_values(array_intersect_key(self::rows(self::body($this->api('GET', 'pages'))['drafts'])[0], ['by' => true, 'writing' => true])));

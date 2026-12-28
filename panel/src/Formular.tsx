@@ -12,6 +12,7 @@ import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
+import { WritesHere } from "./Kollegen.tsx"
 import { Link } from "./Link.ts"
 import { LinkPicker } from "./LinkPicker.tsx"
 import { ListInput } from "./List.tsx"
@@ -52,6 +53,7 @@ export function Formular(props: {
         ) : (
           !editing.created && <Address page={summary} path={editing.path} live={editing.live} />
         )}
+        <WritesHere />
       </header>
       {pageChange === "delete" ? <Deleting controller={controller} /> : <PageFields {...props} template={props.dump.templates[summary?.template ?? ""]} />}
     </section>

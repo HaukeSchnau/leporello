@@ -52,6 +52,7 @@ final class Routes
         'GET search' => Right::Share,
         'GET trash' => Right::Share,
         'GET scheduled' => Right::Share,
+        'GET writing' => Right::Share,
         'GET proposals' => Right::Share,
         'GET warnings' => Right::Share,
         'GET media' => Right::Share,

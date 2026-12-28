@@ -339,6 +339,7 @@ final readonly class PanelApi
             'GET pages/{record}/revert' => (new HistoryApi($site))->undo($request, $page, self::author($account)),
             'POST pages/{record}/revert' => $api->revert($request, $account, $page),
             'POST pages/{record}/revert/cancel' => $api->cancelRevert($request, $account, $page),
+            'GET writing' => self::json(200, ['writing' => (new DraftsApi($site))->writing($account)]),
             'GET drafts/{set}', 'GET drafts/{set}/preview', 'GET drafts/{set}/online' => (new DraftsApi($site))->read($request, $account, array_slice($parts, 1)),
             // The colleague's own files go online for it, so that is done in their name.
             'POST drafts/{set}/take' => (new DraftsApi($site))->take($account, $set, $this->bring(...)),
@@ -1037,6 +1038,7 @@ final readonly class PanelApi
      * Pages::inOrder(). The Page of the Site Fields comes apart from them, as `site`. Each carries the
      * editor's draft of it if there is one, and one of an Area what its list shows. The editor's drafts that
      * were discarded or taken over lately come along, so the panel tells them, and so do everyone's drafts (DraftsApi).
+     * `team` tells whether anyone else can log in, so whether there is somebody to say something about.
      * `today` is the day on the Site's clock, which tells what is still to come. A Page the person may not change is there
      * when visitors see it, since a link can lead to it, and says `readOnly`.
      *
@@ -1112,6 +1114,7 @@ final readonly class PanelApi
             'site' => $siteFields,
             'discarded' => $discarded,
             'drafts' => (new DraftsApi($this->site))->all($account),
+            'team' => count(array_filter(Accounts::of($this->site)->list(), static fn (AccountEntry $entry): bool => $entry->status === 'active')) > 1,
             'today' => $this->site->now()->format('Y-m-d'),
         ]);
     }
