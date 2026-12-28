@@ -117,8 +117,7 @@ final class SearchIndexTest extends TestCase
         self::assertEqualsCanonicalizing(['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $this->indexedUrls('de'), 'Not the draft, the unlisted Page or the Page of a Template that is not searched.');
     }
 
-    /** An editor may have taken a Page out of the search by taking it out of the menu, so only the Schema changes that. */
-    public function testTheSearchFindsUnlistedPagesOnlyOfATemplateThatSaysSo(): void
+    public function testTheSearchFindsNoUnlistedPageAndNothingThatOnlyOneLinks(): void
     {
         file_put_contents("$this->site.pdf", self::textPdf(['Roggenmischbrot 3,90 €']));
         $pdf = self::decode($this->leporello(['media:import', "$this->site.pdf"])[1])['media'];
@@ -130,18 +129,9 @@ final class SearchIndexTest extends TestCase
         $this->writePage('entwurf', 'artikel', 'draft', ['title' => 'Entwurfsseite', 'text' => self::doc('Noch nicht fertig.')]);
         $this->writePage('danke', 'seite', 'unlisted', ['title' => 'Dankeschön']);
         $this->publish('cs_01JFZ000000000000000000001', self::HOME, 'title', self::FIRST_TITLE, 'Sommerfest am Hafen');
-        $before = $this->indexedUrls('de');
-        self::assertEqualsCanonicalizing(['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $before);
+
+        self::assertEqualsCanonicalizing(['/', '/backstube/', '/kontakt/', '/termine/', '/termine/brotbackkurs/'], $this->indexedUrls('de'));
         self::assertSame([], $this->urls('Roggenmischbrot'), 'Nor a PDF that only an unlisted Page links.');
-
-        file_put_contents("$this->site/site/schema.php", str_replace("Template::make('artikel', 'Artikel')", "Template::make('artikel', 'Artikel')->search(unlisted: true)", $this->read('site/schema.php')));
-        $this->publish('cs_01JFZ000000000000000000002', self::HOME, 'title', 'Sommerfest am Hafen', 'Herbstmarkt');
-
-        self::assertSame(['/impressum/'], $this->urls('Impressum'));
-        self::assertStringStartsWith("/media/$pdf/", $this->urls('Roggenmischbrot')[0] ?? '');
-        self::assertEqualsCanonicalizing([...$before, '/impressum/', ...$this->urls('Roggenmischbrot')], $this->indexedUrls('de'), 'Not the draft, the Page for paths without one or the unlisted Page of another Template.');
-        $this->leporello(['build']);
-        self::assertStringContainsString('"search": "unlisted"', $this->read('build/schema.json'));
     }
 
     /** A Publish takes what is still the same from the version before. The Export builds its index from nothing. */

@@ -41,9 +41,7 @@ use Leporello\TestHooks;
  * that goes live brings it up after the answer to its first request (Front). The release before may still be
  * finishing a Publish then: it leaves the index to the live one, and takes the name away so that one looks again.
  *
- * Only listed Pages are searched: a draft is not public, and an unlisted Page is public but kept out of
- * the menus and out of search, unless its Template says `search(unlisted: true)`. Even then the Page that
- * answers paths without one stays out. A PDF, a sound file or a film is searched in a language while a
+ * Only listed Pages are searched: a draft is not public, and an unlisted Page is only for whoever has its link. A PDF, a sound file or a film is searched in a language while a
  * searched Page in that language holds or links it (PageText), after the Pages, by its URL in the library.
  */
 final readonly class SearchIndex
@@ -306,10 +304,8 @@ final readonly class SearchIndex
         $text = new PageText($dump);
         $pages = array_fill_keys($languages, []);
         $linked = array_fill_keys($languages, []);
-        foreach (UrlTree::of($site)->pages() as $at => [$page, $urls]) {
-            $found = $page->status === 'listed'
-                || ($page->status === 'unlisted' && (string) $at !== UrlTree::MISSING && $site->schema()->template($page->template)?->searchesUnlisted() === true);
-            if (!$found) {
+        foreach (UrlTree::of($site)->pages() as [$page, $urls]) {
+            if ($page->status !== 'listed') {
                 continue;
             }
             foreach ($urls as $lang => $url) {

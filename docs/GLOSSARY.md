@@ -25,7 +25,7 @@ Where a **Page** stands among the Pages of its folder, as an editor arranged the
 _Avoid_: position, sort order, weight
 
 **Status**:
-Who sees a **Page**: `listed` (public and in menus), `unlisted` (public, not in menus) or `draft` (not public). The panel never asks for it by a name of its own: it says whether the Page is online, and "Nur mit Link" is a setting.
+Who sees a **Page**: `listed` (public), `unlisted` (public for whoever has its link, named nowhere) or `draft` (not public). The panel never asks for it by a name of its own: it says whether the Page is online, and "Nur mit Link" is a setting.
 _Avoid_: visibility (in code), state, published flag
 
 **Template**:
