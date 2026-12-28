@@ -162,6 +162,8 @@ export interface OtherField {
   readonly setting?: boolean
   /** An image Field whose file must have alt text. */
   readonly requireAlt?: boolean
+  /** The text Field beside an image that says what it shows. */
+  readonly describedBy?: string
   /** The shapes the Site cuts an image Field's photo to, by name. */
   readonly crops?: ReadonlyArray<string>
   /** The kinds of file a file Field takes, all of them when it names none. */
@@ -208,6 +210,7 @@ const otherCommon = {
   group: Schema.optionalKey(Schema.String),
   setting: Schema.optionalKey(Schema.Boolean),
   requireAlt: Schema.optionalKey(Schema.Boolean),
+  describedBy: Schema.optionalKey(Schema.String),
   crops: Schema.optionalKey(Schema.Array(Schema.String)),
   types: Schema.optionalKey(Schema.Array(Schema.Literals(Kind.ALL))),
   translatable: Schema.optionalKey(Schema.Boolean),

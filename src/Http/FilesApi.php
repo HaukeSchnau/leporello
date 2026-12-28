@@ -9,16 +9,19 @@ use Leporello\Changes\ChangeLog;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\FileDeletion;
+use Leporello\Changes\History;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
+use Leporello\Json;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
 use Leporello\SiteFiles;
+use Leporello\Users\NotYours;
 use Leporello\Users\People;
 
 /**
@@ -114,6 +117,7 @@ final readonly class FilesApi
      * the answer the person saw, it deletes them. When that changed since, the answer is the new one.
      *
      * @return Response
+     * @throws NotYours
      */
     public function delete(Request $request): array
     {
@@ -125,6 +129,9 @@ final readonly class FilesApi
         $agreed = $input->agreed ?? null;
         if ($files === [] || !($agreed === null || is_string($agreed))) {
             return PanelApi::json(400, ['error' => 'files ist eine Liste von Datei-IDs, und agreed der hash der Antwort davor.']);
+        }
+        if (array_filter($files, fn (string $file): bool => $this->site->access?->mayChange($file) === false) !== []) {
+            throw new NotYours('One of the files is on a Page the person may not change.');
         }
         $deletion = $this->deletion();
         if ($agreed === null) {
@@ -162,6 +169,16 @@ final readonly class FilesApi
             return PanelApi::json(400, ['error' => 'changes ist eine Liste von {file, field, before, after}.']);
         }
         $answer = $this->publish->now($changes, $this->author);
+        if ($answer['result'] === 'conflicted') {
+            $library = Library::of($this->site);
+            $isThere = array_filter($changes, static fn (FieldChange $change): bool => !Json::equal($library->get($change->page)?->field($change->field), $change->after)) === [];
+            $history = new History($this->site, $this->publish);
+            $last = $isThere ? $history->set($history->of($changes[0]->page)[0] ?? 0) : null;
+            if ($last !== null) {
+                // Asked again after a lost answer.
+                return PanelApi::json(200, ['result' => 'already', 'id' => $last->id]);
+            }
+        }
 
         return $answer['result'] === 'conflicted'
             ? PanelApi::json(409, ['error' => 'Jemand hat eines dieser Fotos inzwischen geändert. Lade die Seite neu und sieh dir die neue Fassung an.', 'code' => 'photosMoved'])

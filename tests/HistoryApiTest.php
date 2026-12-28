@@ -254,6 +254,7 @@ final class HistoryApiTest extends TestCase
         [$two, $one] = $this->history();
 
         self::assertSame([null, 'several', '2 Dateien', ['id' => null, 'name' => 'Website-Betreuung'], ['Hochgeladen']], [$two['record'], $two['kind'], $two['title'], $two['who'], $two['what']]);
+        self::assertSame('image', $two['library'] ?? null, 'The panel leads to them.');
         self::assertSame(['image', 'eins', ['Hochgeladen']], [$one['kind'], $one['title'], $one['what']]);
     }
 

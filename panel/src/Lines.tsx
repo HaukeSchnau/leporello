@@ -54,7 +54,9 @@ export function Lines(props: {
   useLayoutEffect(() => {
     const box = next.current === null ? undefined : boxes.current.get(next.current.id)
     if (next.current === null || box === undefined) return
-    box.focus()
+    // By itself the browser puts a line below the screen's edge into its middle.
+    box.focus({ preventScroll: true })
+    box.scrollIntoView({ block: "nearest" })
     box.setSelectionRange(next.current.caret, next.current.caret)
     next.current = null
   })
@@ -186,13 +188,11 @@ export function Lines(props: {
           {gone !== null && gone.at >= rows.length && gone.line}
         </ol>
       </Sortable>
-      {items.length > 0 && (
-        <div className="lst-add">
-          <button className="btn-sm" type="button" onClick={() => begin(items.at(-1)?.id ?? null)}>
-            {Lists.adding(list)}
-          </button>
-        </div>
-      )}
+      <div className="lst-add">
+        <button className="btn-sm" type="button" onClick={() => (items.length === 0 ? boxes.current.get(first.id)?.focus() : begin(items.at(-1)?.id ?? null))}>
+          {Lists.adding(list)}
+        </button>
+      </div>
     </>
   )
 }

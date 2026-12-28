@@ -122,7 +122,7 @@ final class PageOrderApiTest extends TestCase
     public function testAnEditorMayOrderPagesAndAStrangerMayNot(): void
     {
         $this->createEditor($this->owner, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
-        $this->session = $this->login('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $this->session = $this->panelSession('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
 
         self::assertSame(200, $this->order(null, [self::TERMINE, self::KONTAKT, self::BACKSTUBE])['status']);
         self::assertSame(401, $this->request('POST', '/panel/api/pages/order', ['Content-Type' => 'application/json'], '{"under": null, "pages": []}')['status']);

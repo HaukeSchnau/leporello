@@ -53,6 +53,12 @@ final class History
         return array_reverse($this->index()['records'][$record] ?? []);
     }
 
+    /** @return list<string> every Page and media file the log names, whether it is still there or not */
+    public function records(): array
+    {
+        return array_map(strval(...), array_keys($this->index()['records']));
+    }
+
     /** @return array<string, list<int>> by who put them online and by who wrote them, the entries people see in the history, the oldest first */
     public function authors(): array
     {
@@ -89,6 +95,30 @@ final class History
     public function set(int $seq): ?ChangeSet
     {
         return $seq === 0 ? null : $this->log->changeSet($seq);
+    }
+
+    /**
+     * Whether $set, in the log, undoes one that itself undid another, so that what that one had put online is there
+     * again. One that undoes this again takes it back once more.
+     */
+    public function bringsBack(ChangeSet $set): bool
+    {
+        $undone = $set->reverts() === null ? null : $this->ofRecord((string) $set->record(), $set->reverts());
+
+        return $undone?->reverts() !== null && !$this->bringsBack($undone);
+    }
+
+    /** The set $id among the entries of $record. */
+    private function ofRecord(string $record, string $id): ?ChangeSet
+    {
+        foreach ($this->of($record) as $seq) {
+            $set = $this->set($seq);
+            if ($set?->id === $id) {
+                return $set;
+            }
+        }
+
+        return null;
     }
 
     /** Whether the oldest entry of $record leaves open what was there before it, so that this is a version too. */

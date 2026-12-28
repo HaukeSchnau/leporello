@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { arrayMove } from "@dnd-kit/sortable"
 import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react"
 import { AddFiles } from "./AddFiles.tsx"
+import { AltText } from "./AltText.ts"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
@@ -22,6 +23,7 @@ import { Uploads } from "./Uploads.ts"
 
 /** An entry that left the list, and what its place says until the next edit. */
 interface Gone {
+  readonly id: string
   readonly at: number
   readonly text: string
   /** The undo step that took it. */
@@ -39,13 +41,14 @@ export function ListInput({ field, path, controller }: { readonly field: Dump.Li
   const place = Uploads.at(useAtomValue(Editor.recordAtom), path)
   const [left, setLeft] = useState<Gone | null>(null)
   const step = useAtomValue(Editor.lastStepAtom)
-  const gone = left === null || left.step !== step ? null : { at: left.at, line: <GoneLine key="gone" text={left.text} onUndo={controller.undo} /> }
+  // Its line goes with the next edit and leaves its room, since that edit may be a letter further down. It makes way for the entry itself.
+  const gone = left === null || items.some(({ id }) => id === left.id) ? null : { at: left.at, line: <GoneLine key="gone" text={left.text} went={left.step !== step} onUndo={controller.undo} /> }
 
   const leave = (item: FieldPath.Item, said: (name: string) => string, run: () => void) => {
     const at = items.findIndex((other) => other.id === item.id)
     const name = Names.ofItem(field, item, titleOf)
     run()
-    setLeft({ at, text: said(Lists.called(field, name, at + 1)), step: registry.get(Editor.lastStepAtom) })
+    setLeft({ id: item.id, at, text: said(Lists.called(field, name, at + 1)), step: registry.get(Editor.lastStepAtom) })
   }
   const remove = (item: FieldPath.Item) =>
     leave(item, (name) => `${name} entfernt.`, () => controller.changeItems(path, (now) => now.filter((other) => other.id !== item.id)))
@@ -99,12 +102,12 @@ export function ListInput({ field, path, controller }: { readonly field: Dump.Li
   )
 }
 
-function GoneLine({ text, onUndo }: { readonly text: string; readonly onUndo: () => void }) {
+function GoneLine({ text, went, onUndo }: { readonly text: string; readonly went: boolean; readonly onUndo: () => void }) {
   const back = useRef<HTMLButtonElement>(null)
   // The button that was pressed went with the entry.
   useEffect(() => back.current?.focus({ preventScroll: true }), [])
   return (
-    <li className="li-gone">
+    <li className={went ? "li-gone went" : "li-gone"} aria-hidden={went}>
       <span role="status">{text}</span>{" "}
       <button className="chipbtn" type="button" ref={back} onClick={onUndo}>
         Rückgängig
@@ -114,7 +117,10 @@ function GoneLine({ text, onUndo }: { readonly text: string; readonly onUndo: ()
 }
 
 /** Whether a picture's own description stands below it: it must have one, or nothing else says what it shows. */
-const isDescribed = (list: Dump.ListField) => Dump.pictureOf(list)?.requireAlt === true || Lists.captionsOf(list).length === 0
+const isDescribed = (list: Dump.ListField) => {
+  const picture = Dump.pictureOf(list)
+  return picture?.describedBy === undefined && (picture?.requireAlt === true || Lists.captionsOf(list).length === 0)
+}
 
 /** The file an entry of a grid shows, or undefined while it has none or the library is not there yet. */
 const useFile = (id: unknown) => {
@@ -192,7 +198,9 @@ function ItemCard(props: {
   const pointed = useAtomValue(Editor.pointedInAtom(at))
   const incomplete = useAtomValue(Editor.itemIncompleteAtom(at))
   const isTiled = props.form === "tiles"
-  const wanted = (pointed !== null && !captions.some((field) => pathOf(field.name) === pointed)) || (!isTiled && (isNew || incomplete))
+  // What has a box below the picture is written there.
+  const isBelow = pointed !== null && (captions.some((field) => pathOf(field.name) === pointed) || (describes && picture !== undefined && AltText.at(pathOf(picture.name)) === pointed))
+  const wanted = (pointed !== null && !isBelow) || (!isTiled && (isNew || incomplete))
   const [opened, setOpened] = useState(wanted)
   // Opening follows what the person selects on the page, and stays when they select something else.
   const [seen, setSeen] = useState(wanted)
@@ -254,18 +262,29 @@ function ItemCard(props: {
         )}
       </div>
       {isTile && captions.map((field) => <FieldEditor key={field.name} field={field} path={pathOf(field.name)} controller={controller} />)}
-      {isTile && describes && file !== undefined && <Caption file={file} controller={controller} />}
+      {isTile && describes && file !== undefined && picture !== undefined && <Caption file={file} path={pathOf(picture.name)} controller={controller} />}
       {open && (
         <div className="li-fs">
-          {missing.length > 0 && (
-            <p className="hint li-until">
-              Auf der Seite zu sehen, sobald {AND.format(missing.map((label) => `„${label}“`))} ausgefüllt {missing.length === 1 ? "ist" : "sind"}.
-            </p>
-          )}
+          <Until missing={missing} />
           <FieldList fields={list.fields} at={pathOf} controller={controller} />
         </div>
       )}
     </li>
+  )
+}
+
+/**
+ * What an entry still needs before the page shows it, above its Fields. The line keeps its room once all is there, and
+ * an entry that lacked nothing as it was opened gets none: the Field says what it needs.
+ */
+function Until({ missing }: { readonly missing: ReadonlyArray<string> }) {
+  const [said, setSaid] = useState(missing)
+  if (missing.length > 0 && said.length > 0 && missing.join() !== said.join()) setSaid(missing)
+  if (said.length === 0) return null
+  return (
+    <p className={missing.length === 0 ? "hint li-until went" : "hint li-until"} aria-hidden={missing.length === 0}>
+      Auf der Seite zu sehen, sobald {AND.format(said.map((label) => `„${label}“`))} ausgefüllt {said.length === 1 ? "ist" : "sind"}.
+    </p>
   )
 }
 

@@ -228,7 +228,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("banner")).toContainText("Heft 31")
       await openSettings(page)
       await place.focus()
-      await expect(page.getByRole("option", { name: "Oberste Ebene" })).toBeVisible()
+      await expect(page.getByRole("option", { name: "Ganz oben" })).toBeVisible()
       await expect(page.getByRole("option", { name: /^Meldung/ }), "Nothing lies under a piece of news.").toHaveCount(0)
       await place.fill("jahrgang 1")
       const places = page.getByRole("listbox").getByRole("option")

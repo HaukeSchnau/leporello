@@ -19,13 +19,13 @@ use Leporello\TestHooks;
 /**
  * Deletes files of the media library, several at once, with the entries that only list them (FileEntries), as one
  * Change set that goes live at once. A file stays when a Page needs it otherwise, or when somebody's pending Change
- * set holds it: what a colleague works on is not taken from under them.
+ * set needs it (EditingChangeSets::needs()): what a colleague works on is not taken from under them, nor what a planned end puts back.
  *
  * plan() says what would go and what stays, and why. delete() does it, if the plan is still the one the person saw.
  * The files then lie in the trash (Trash), which brings each back with its entries.
  *
  * @phpstan-import-type Answer from Publish
- * @phpstan-type Kept array{file: string, why: 'used'|'draft', pages: list<string>, author?: string}
+ * @phpstan-type Kept array{file: string, why: 'used'|'draft'|'planned', pages: list<string>, author?: string}
  * @phpstan-type Plan array{files: list<string>, pages: list<string>, kept: list<Kept>, hash: string}
  */
 final readonly class FileDeletion
@@ -132,8 +132,8 @@ final readonly class FileDeletion
         $library = Library::of($this->site);
         $going = array_values(array_filter(array_unique($files), $library->holds(...)));
         $kept = [];
-        foreach ($this->held($going) as $file => $author) {
-            $kept[$file] = ['file' => $file, 'why' => 'draft', 'pages' => [], 'author' => $author];
+        foreach ($this->held($going) as $file => $set) {
+            $kept[$file] = ['file' => $file, 'why' => $set->publishAt() !== null && $set->status !== 'proposed' ? 'planned' : 'draft', 'pages' => [], 'author' => $this->publish->answersFor($set)];
         }
         $going = array_values(array_diff($going, array_keys($kept)));
         $dump = json_decode(Json::encode($this->schema->toDump()), true);
@@ -173,26 +173,18 @@ final readonly class FileDeletion
     }
 
     /**
-     * Whose pending Change set holds which of the files, as a change on it or in a value it sets.
+     * Which pending Change set needs which of the files, the first of several.
      *
      * @param list<string> $files
-     * @return array<string, string> the author by media ID
+     * @return array<string, ChangeSet> by media ID
      */
     private function held(array $files): array
     {
         $held = [];
-        foreach ($files === [] ? [] : $this->sets->pending() as $set) {
-            if ($set->status === 'rejected') {
-                continue;
+        foreach ($files === [] ? [] : $this->sets->needs() as [$file, , $set]) {
+            if (in_array($file, $files, true)) {
+                $held[$file] ??= $set;
             }
-            $holds = [];
-            foreach ($set->changes as $change) {
-                $holds[$change->page] = true;
-                foreach (Uses::inFields((object) ['value' => $change->after]) as [$file]) {
-                    $holds[$file] = true;
-                }
-            }
-            $held += array_fill_keys(array_filter($files, static fn (string $file): bool => isset($holds[$file])), $set->author);
         }
 
         return $held;

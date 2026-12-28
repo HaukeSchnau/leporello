@@ -39,6 +39,13 @@ const shot = async (page: Page, name: string) => {
 const phoneOf = async (browser: Browser) => (await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "de-DE" })).newPage()
 const dialog = (page: Page) => page.getByRole("dialog")
 
+/** Prints the sheet and closes it: one that was neither printed nor copied asks first. */
+const closeSheet = async (page: Page) => {
+  await page.evaluate(() => void (window.print = () => {}))
+  await dialog(page).getByRole("button", { name: "Drucken" }).click()
+  await dialog(page).getByRole("button", { name: "Fertig" }).click()
+}
+
 /** Copies the link of the open sheet. */
 const linkOnSheet = async (page: Page) => {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
@@ -193,7 +200,7 @@ for (const width of [1440, 390]) {
       await dialog(page).getByRole("button", { name: "Sofort zurücksetzen" }).click()
       const link = await linkOnSheet(page)
       expect((await lost.request.get(`${site.url}/panel/api/session`)).status()).toBe(401)
-      await dialog(page).getByRole("button", { name: "Fertig" }).click()
+      await closeSheet(page)
       await expect(ben).toContainText("Nach verlorenem Handy zurückgesetzt von anna am")
 
       const phone = await phoneOf(browser)

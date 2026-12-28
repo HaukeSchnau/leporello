@@ -195,7 +195,7 @@ final class MediaTest extends TestCase
         $stored = array_keys($points, 'stored', true)[2];
         self::assertSame(9, $this->leporello(['media:import', $folder], ['LEPORELLO_TEST_CRASH_AT' => (string) $stored])[0]);
         self::assertCount(3, $left());
-        $written = array_keys(array_filter($points, static fn (string $name, int $point): bool => $name === 'linked' && $point > $stored, ARRAY_FILTER_USE_BOTH))[0];
+        $written = array_keys(array_filter($points, static fn (string $name, int $point): bool => $name === 'temp-written' && $point > $stored, ARRAY_FILTER_USE_BOTH))[2];
         self::assertSame(9, $this->leporello(['media:import', $folder], ['LEPORELLO_TEST_CRASH_AT' => (string) $written])[0]);
         self::assertCount(1, $this->files('content/.changes/pending'));
         $orphans = $left();

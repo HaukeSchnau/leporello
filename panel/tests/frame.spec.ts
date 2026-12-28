@@ -123,7 +123,7 @@ for (const width of [1440, 390]) {
         await openPage(ben, "Termine", true)
         await card(ben).getByRole("textbox", { name: "Titel (Pflichtfeld)" }).fill("Termine und Feste")
         await ben.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
-        await expect(ben.getByRole("button", { name: "Veröffentlichung zurücknehmen" })).toBeVisible()
+        await expect(ben.getByRole("button", { name: /^Letzte Änderung(en)? zurücknehmen$/ })).toBeVisible()
         await ben.context().close()
 
         await logIn(page, site)

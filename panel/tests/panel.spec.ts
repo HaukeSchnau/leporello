@@ -183,12 +183,13 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
   test(`with reducedMotion ${reducedMotion}, ${reducedMotion === "reduce" ? "no" : "a"} transition runs`, async ({ page, site }) => {
     await page.emulateMedia({ reducedMotion })
     await openKurs(page, site)
-    await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)))
+    // What follows the scroll, such as the shade at the card's foot, is never finished, and moves only with the hand.
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(({ timeline }) => timeline === document.timeline).map((animation) => animation.finished)))
 
     // In one step, since a transition can be over before a slow machine asks a second time.
     const running = await titel(page).evaluate((input) => {
       input.focus()
-      return document.getAnimations().length
+      return document.getAnimations().filter(({ timeline }) => timeline === document.timeline).length
     })
     if (reducedMotion === "reduce") expect(running).toBe(0)
     else expect(running).toBeGreaterThan(0)

@@ -4,6 +4,7 @@ import type { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { Kind } from "./Kind.ts"
+import { said } from "./PhotoPoint.tsx"
 import { SectionLinks } from "./SectionLinks.ts"
 import { Sections } from "./Sections.ts"
 import { choiceAt } from "./VariantAndTone.tsx"
@@ -91,5 +92,6 @@ export function Fassung(props: { readonly editing: Editor.Editing; readonly at: 
     const section = Sections.of([value])[0]
     if (section !== undefined) return <Abschnitt section={section} context={context} />
   }
+  if (at.page !== undefined && at.field === "focus") return said(value)
   return <Wert field={at.page === undefined ? Editor.fieldOf(editing, Draft.keyOf(at)) : undefined} value={value} context={context} />
 }

@@ -107,7 +107,13 @@ export const fit = (frame: HTMLIFrameElement) => {
   frame.style.height = "0"
   const { scrollHeight } = page.documentElement
   frame.style.height = `${scrollHeight}px`
+  const { scrollY, innerHeight } = window
   around.style.minHeight = ""
+  // A page that got shorter would pull the panel down where someone is at its end, so what they see of it stays.
+  const lacks = scrollY + innerHeight - window.document.documentElement.scrollHeight
+  if (lacks <= 0) return
+  around.style.minHeight = `${around.getBoundingClientRect().height + lacks}px`
+  window.scrollTo({ top: scrollY, behavior: "instant" })
 }
 
 /** What changes its size when the page in a frame gets longer or shorter. A root as tall as the screen doesn't. */

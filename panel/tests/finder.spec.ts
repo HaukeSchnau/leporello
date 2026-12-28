@@ -90,7 +90,7 @@ for (const width of [1440, 390]) {
       await expect(hits(page).first()).toHaveText(/^Klasse 7bSeite unter Schule › Jahrgänge › Jahrgang 7$/)
       await box(page).fill("klasse")
       await expect(hits(page).filter({ hasText: /^Klasse/ })).toHaveCount(5)
-      await hits(page).filter({ hasText: "49 weitere zeigen" }).click()
+      await hits(page).filter({ hasText: "49 weitere Treffer zeigen" }).click()
       await expect(hits(page).filter({ hasText: /^Klasse/ })).toHaveCount(50)
       await expect(page.getByRole("dialog").getByRole("status")).toHaveText("50 von 54. Tipp weiter, um sie einzugrenzen.")
       await box(page).fill("Quarkstrudel")
@@ -110,8 +110,9 @@ for (const width of [1440, 390]) {
         for (const hit of await hits(page).all()) expect((await hit.boundingBox())?.height).toBeGreaterThanOrEqual(44)
         return page.getByRole("button", { name: "Schließen" }).tap()
       }
-      // By keyboard alone: down to the last one, and in.
-      for (let press = 0; press < 3; press++) await page.keyboard.press("ArrowDown")
+      // By keyboard alone: nothing is marked at first, then down to the last one, and in.
+      await expect(page.getByRole("dialog").locator('[aria-selected="true"]')).toHaveCount(0)
+      for (let press = 0; press < 4; press++) await page.keyboard.press("ArrowDown")
       await expect(hits(page).last()).toHaveAttribute("aria-selected", "true")
       await expect(box(page)).toHaveAttribute("aria-activedescendant", (await hits(page).last().getAttribute("id")) ?? "")
       await page.keyboard.press("Enter")

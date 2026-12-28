@@ -20,6 +20,14 @@ _Avoid_: entry, node, document
 A **Template** whose **Pages** people work with by the dozen, such as news or events. The panel gives them a list of their own under the name the **Schema** says, and leaves them out of "Seiten".
 _Avoid_: collection, section, module, content type
 
+**Access**:
+What an account may change, by its role, and so what of it it may read before that is online. It is decided in one place for the panel, the website's button and an **Assistant**.
+_Avoid_: permission, ACL, policy
+
+**Right**:
+What a route of the panel's API asks of whoever calls it, such as that they may change the record in its address. Every route names one.
+_Avoid_: scope, guard, middleware
+
 **Place**:
 Where a **Page** stands among the Pages of its folder, as an editor arranged them. Menus and lists follow it. A Page its **Template** lists by a date has none.
 _Avoid_: position, sort order, weight
@@ -89,7 +97,7 @@ A shape the **Site**'s design cuts photos to, such as 3:2 on its cards. The **Sc
 _Avoid_: thumbnail, format, aspect ratio (as a noun for it)
 
 **Focus**:
-The point of a photo that stays visible wherever it is cut. It belongs to the photo, not to a place that shows it. The panel asks "Was immer zu sehen sein soll".
+What of a photo stays visible wherever it is cut: a point, or the whole photo, with its edges' colours going on around it. It belongs to the photo, not to a place that shows it. The panel asks "Was immer zu sehen sein soll" and offers "Ganzes Foto zeigen".
 _Avoid_: focal point, hotspot, anchor
 
 **Entry**:
@@ -223,10 +231,14 @@ _Avoid_: sperren, entsperren, since nobody is ever locked out
 **Schritt zurück**: one step back in the draft. Nothing online changes.
 _Avoid_: rückgängig
 
-**Veröffentlichung zurücknehmen**: undo one entry of the **Change log**, online at once, right after a **Publish** or later in the "Verlauf". **Diese Fassung zurückholen** brings a whole **Version** back into the draft.
+**Letzte Änderung zurücknehmen**: undo what the last **Publish** put online, at once. In the "Verlauf" it is **Diese Änderung zurücknehmen**, for any entry of the **Change log**. **Diese Fassung zurückholen** brings a whole **Version** back into the draft.
+_Avoid_: Veröffentlichung zurücknehmen, which sounds as if the Page went offline
 
 **Später veröffentlichen**: give a draft a time to go online by itself. What waits for its time is "geplant".
 _Avoid_: einplanen, which sounds like the calendar
+
+**Zurückgehalten**: what is planned and won't go online, or didn't, because whoever planned it may no longer change all of it. "Freigeben" lets it go on.
+_Avoid_: blockiert, gesperrt, abgelehnt, since nobody decided against it
 
 **Rückgängig**: only inside a message, and takes back what the message says.
 
@@ -241,8 +253,8 @@ _Avoid_: Konten, Benutzer, Verwaltung
 **Blatt**: what an admin prints for someone who is invited, forgot their password or lost their phone, with a one-time link as a QR code. Whoever may never have seen one reads "ein QR-Code auf Papier" or "ein Blatt mit einem QR-Code" instead.
 _Avoid_: Einladungslink, Token
 
-**Inhalte bearbeiten**, **Zugänge verwalten**: what an editor and an admin may do.
-_Avoid_: Rolle, Redaktion, Admin
+**Die ganze Website bearbeiten**, **Zugänge verwalten**, **Nur Nachrichten und Termine bearbeiten**: what an editor, an admin and someone with the role `areas` may do. The last one names the Site's **Areas** in their order. "Rechte ändern" is the button that gives someone another of the three.
+_Avoid_: Rolle, Redaktion, Admin, Inhalte bearbeiten, which says nothing beside the other two
 
 **Zugang beenden**, **Wieder zulassen**: disabling an account and enabling it.
 _Avoid_: sperren, freischalten, löschen, since everything the person did stays

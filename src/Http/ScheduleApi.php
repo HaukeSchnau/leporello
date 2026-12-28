@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace Leporello\Http;
 
+use Leporello\AtomicFiles;
 use Leporello\Changes\ChangeSet;
+use Leporello\Changes\ChangeWords;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
+use Leporello\Changes\History;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Scheduled;
 use Leporello\Changes\WallClock;
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
+use Leporello\Content\Pages;
+use Leporello\Media\Library;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\Account;
@@ -43,7 +49,7 @@ final readonly class ScheduleApi
         $publish = $this->publish = Publish::of($site, $schema, AfterTheAnswer::index(...));
         $clock = new WallClock($site->config()->zone);
         $this->sets = new EditingChangeSets($site->content, $schema, $publish);
-        $this->scheduled = new Scheduled($site->content, $schema, $clock, $publish, $this->sets);
+        $this->scheduled = new Scheduled($site->content, $clock, $publish, $this->sets);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -51,7 +57,7 @@ final readonly class ScheduleApi
     {
         return PanelApi::json(200, [
             'zone' => $this->site->config()->zone->getName(),
-            'scheduled' => array_map(fn (ChangeSet $set): array => $this->entry($account, $set), $this->scheduled->all()),
+            'scheduled' => array_map(fn (ChangeSet $set): array => $this->entry($account, $set), array_values(array_filter($this->scheduled->all(), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))),
         ]);
     }
 
@@ -153,10 +159,24 @@ final readonly class ScheduleApi
             'note' => $set->note(),
             ...$this->scheduled->shownTimes($set),
             'changes' => count($this->sets->shown($set)),
+            'what' => $this->would($set),
             'moved' => count($this->sets->moved($set)),
             // What an update of the Site removed, which keeps the whole set from going live.
             'lost' => array_column($this->publish->lost($set->changes), 'name'),
-        ] + ($offline ? ['offline' => true] : []);
+        ] + ($offline ? ['offline' => true] : [])
+            // Who planned it and may not change all of it any more, so that it waits for someone who may.
+            + ($this->publish->holdsBack($set) ? ['held' => People::of($this->site)->who($this->publish->answersFor($set))['name']] : []);
+    }
+
+    /** @return list<string> what $set changes online when its time comes, a line each */
+    private function would(ChangeSet $set): array
+    {
+        $record = (string) $set->record();
+        $pages = new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
+        $page = Ids::isPage($record) && $pages->pathOf($record) !== null ? $pages->get($record) : null;
+        $words = new ChangeWords($this->site->schema(), (new Titles($this->site->schema(), $pages, Library::of($this->site), new History($this->site, $this->publish)))->of(...));
+
+        return $words->would($set, $record, $page, fn (): ?Page => $page === null ? null : $this->publish->preview($page, $set->changes));
     }
 
     /**

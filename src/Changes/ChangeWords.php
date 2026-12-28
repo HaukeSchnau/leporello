@@ -43,8 +43,11 @@ final readonly class ChangeWords
 
     private Names $names;
 
-    /** @param \Closure(string): ?string $titleOf the title of the Page or file with an ID, null when nothing says it */
-    public function __construct(private Site $schema, private \Closure $titleOf)
+    /**
+     * @param \Closure(string): ?string $titleOf the title of the Page or file with an ID, null when nothing says it
+     * @param ?\Closure(ChangeSet): bool $bringsBack whether a set in the log undoes one that undid another
+     */
+    public function __construct(private Site $schema, private \Closure $titleOf, private ?\Closure $bringsBack = null)
     {
         $this->names = new Names($schema, $titleOf);
     }
@@ -71,6 +74,8 @@ final readonly class ChangeWords
         }
         $lines = [];
         $moves = in_array('$path', array_column($own, 'field'), true);
+        // A list has room for one line, and another file or a Page that went offline matters more than its title.
+        usort($own, static fn (FieldChange $a, FieldChange $b): int => self::weight($a) <=> self::weight($b));
         foreach ($own as $change) {
             // Publish ends the place of a Page that moves, which nobody asked for.
             array_push($lines, ...($change->field === Page::SORT && $moves ? [] : $this->change($change, $own, [static fn (): ?Page => $page, $then ?? static fn (): ?Page => null])));
@@ -82,7 +87,7 @@ final readonly class ChangeWords
         $lines = array_values(array_unique($set->appliedAt === null ? array_map($waits, $lines) : $lines));
         $undone = match (true) {
             $set->isScheduledRevert() => 'Geplantes Ende',
-            $set->reverts() !== null => 'Veröffentlichung zurückgenommen',
+            $set->reverts() !== null => $this->bringsBack !== null && ($this->bringsBack)($set) ? 'Wieder veröffentlicht' : 'Veröffentlichung zurückgenommen',
             default => null,
         };
         if ($undone !== null) {
@@ -91,6 +96,28 @@ final readonly class ChangeWords
         }
 
         return $lines ?: ['Geändert'];
+    }
+
+    private static function weight(FieldChange $change): int
+    {
+        return match ($change->field) {
+            '$file' => 0,
+            Page::STATUS => 1,
+            default => 2,
+        };
+    }
+
+    /**
+     * What $set would change online if it went there now: what a question before that has to say. A set that undoes
+     * another says here what is there afterwards, not that it undoes.
+     *
+     * @param ?Page $page the Page as it is online
+     * @param \Closure(): ?Page $then the Page as $set would leave it
+     * @return list<string> none when it holds no change
+     */
+    public function would(ChangeSet $set, string $record, ?Page $page, \Closure $then): array
+    {
+        return $set->changes === [] ? [] : $this->of(ChangeSet::editing('cs_' . substr($set->id, 3), $set->format, $set->author, '', 0, $set->changes)->on($record), $record, $page, $then);
     }
 
     /**
@@ -162,7 +189,7 @@ final readonly class ChangeWords
                 default => $after === 'unlisted' ? 'Nur noch mit Link zu finden' : 'Auf der Website für alle zu finden',
             }],
             '$file' => ['Datei ausgetauscht'],
-            Focus::NAME => ['Ausschnitt des Fotos neu gewählt'],
+            Focus::NAME => [Focus::isWhole($after) ? 'Foto überall ganz zu sehen' : 'Ausschnitt des Fotos neu gewählt'],
             default => null,
         };
         if ($own !== null) {
@@ -504,6 +531,7 @@ final readonly class ChangeWords
         foreach ([[array_diff_key($is, $was), 'hinzugefügt'], [array_diff_key($was, $is), 'entfernt']] as [$entries, $verb]) {
             if ($entries !== []) {
                 $lines[] = $this->entries($list, $entries) . $place->list() . " $verb";
+                array_push($lines, ...$this->inside($list, $entries, $verb));
             }
         }
         foreach (array_intersect_key($is, $was) as $id => $entry) {
@@ -517,6 +545,30 @@ final readonly class ChangeWords
             $lines[] = $this->entries($list, [$is[$moved[0]]]) . $place->list() . ' verschoben';
         } elseif ($moved !== []) {
             $lines[] = 'Reihenfolge' . $place->list() . ' geändert';
+        }
+
+        return $lines;
+    }
+
+    /**
+     * What lies in the lists of entries that came or went as a whole, such as the people of a new group: whoever looks
+     * for a person looks for their name.
+     *
+     * @param non-empty-array<\stdClass> $entries
+     * @return list<string>
+     */
+    private function inside(Items $list, array $entries, string $verb): array
+    {
+        $lines = [];
+        foreach (count($entries) > self::NAMED ? [] : $entries as $entry) {
+            foreach ($list->allFields() as $field) {
+                $inner = $field instanceof Items ? self::items(self::values($entry)->{$field->name} ?? null) : [];
+                if ($field instanceof Items && $inner !== []) {
+                    $name = $this->names->ofEntry($list->allFields(), self::values($entry))[1] ?? $field->label;
+                    $lines[] = $this->entries($field, $inner) . ' in ' . TextWords::quoted($name) . " $verb";
+                    array_push($lines, ...$this->inside($field, $inner, $verb));
+                }
+            }
         }
 
         return $lines;
@@ -603,7 +655,7 @@ final readonly class ChangeWords
             return ['Datei' . ($title === null ? '' : ' ' . TextWords::quoted($title)) . ($change->after === null ? ' gelöscht' : ' zurückgeholt')];
         }
         if ($change->field === Focus::NAME) {
-            return ["Ausschnitt des Fotos$name neu gewählt"];
+            return [Focus::isWhole($change->after) ? "Foto$name überall ganz zu sehen" : "Ausschnitt des Fotos$name neu gewählt"];
         }
         $field = MediaFile::fields()[$change->field] ?? null;
         $place = new Place(($field->label ?? 'Datei') . " beim Foto$name");

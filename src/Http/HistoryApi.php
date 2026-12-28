@@ -39,6 +39,7 @@ use Leporello\Users\People;
  *     GET  pages|media/<id>/history?before=<seq>  the versions of one record, 30 at a time
  *     GET  pages|media/<id>/history/<seq>       what it held after that entry, ready to be brought back
  *     GET  pages/<id>/history/<seq>/preview     the Page as it was then
+ *     GET  pages|media/<id>/revert?id=<cs_>&alone=1  what undoing that entry from there would change online now
  *     GET  trash                                the deleted Pages and files, and the drafts the person discarded
  *     POST trash/<id> {way?, below?}            brings one back
  *     DELETE trash/<id>                         erases one for good, for admins
@@ -90,6 +91,9 @@ final class HistoryApi
     /** @var array<string, array<string, mixed>>|null */
     private ?array $uses = null;
 
+    /** @var list<int>|null */
+    private ?array $theirs = null;
+
     public function __construct(private readonly SiteFiles $site)
     {
         $files = new AtomicFiles("$site->content/.changes/tmp");
@@ -100,7 +104,7 @@ final class HistoryApi
         $this->people = People::of($site);
         $this->publish = Publish::of($site, $this->schema, AfterTheAnswer::index(...));
         $this->history = new History($site, $this->publish);
-        $this->words = new ChangeWords($this->schema, (new Titles($this->schema, $this->pages, $this->library, $this->history))->of(...));
+        $this->words = new ChangeWords($this->schema, (new Titles($this->schema, $this->pages, $this->library, $this->history))->of(...), $this->history->bringsBack(...));
         $this->sets = new EditingChangeSets($site->content, $this->schema, $this->publish);
         $this->trash = new Trash($site, $this->publish, $this->history, $this->sets);
     }
@@ -123,7 +127,8 @@ final class HistoryApi
             $set = $seq < $before ? $this->log->changeSet($seq) : null;
             foreach ($set === null || !$set->isShownInHistory() ? [] : $this->entries($seq, $set) as $entry) {
                 $key = $entry['record'] . ' ' . ($entry['who']['id'] ?? $entry['who']['name']);
-                if (($record === null || $entry['record'] === $record || $entry['record'] === null) && !(isset($query['once']) && isset($seen[$key]))) {
+                $isTheirs = $entry['record'] === null ? $this->site->access?->covers($set->changes ?? []) !== false : $this->site->access?->mayChange($entry['record']) !== false;
+                if ($isTheirs && ($record === null || $entry['record'] === $record || $entry['record'] === null) && !(isset($query['once']) && isset($seen[$key]))) {
                     $seen[$key] = true;
                     $entries[] = $entry;
                 }
@@ -150,7 +155,8 @@ final class HistoryApi
      */
     private function seqs(?string $who, ?string $record): iterable
     {
-        if ($who === null && $record === null) {
+        $theirs = $this->theirs();
+        if ($who === null && $record === null && $theirs === null) {
             for ($seq = $this->log->head(), $oldest = max(1, $this->log->oldest()); $seq >= $oldest; $seq--) {
                 yield $seq;
             }
@@ -167,16 +173,31 @@ final class HistoryApi
             $who === null => $of,
             default => array_intersect($of, $by),
         };
-        $seqs = array_unique($seqs);
+        $seqs = array_unique($theirs === null ? $seqs : ($who === null && $record === null ? $theirs : array_intersect($seqs, $theirs)));
         rsort($seqs);
         yield from $seqs;
+    }
+
+    /** @return list<int>|null the entries on what the person may change, or null for all, when that is the whole Site */
+    private function theirs(): ?array
+    {
+        $access = $this->site->access;
+        if ($access === null || $access->isWhole()) {
+            return null;
+        }
+
+        return $this->theirs ??= array_merge([], ...array_map($this->history->of(...), array_values(array_filter($this->history->records(), static fn (string $record): bool => $access->mayChange($record) === true))));
     }
 
     /** @return list<array{id: string, name: string}> everyone the history names, by name, and who stands for what no person did */
     private function authors(): array
     {
         $people = [];
-        foreach (array_keys($this->history->authors()) as $author) {
+        $theirs = $this->theirs();
+        foreach ($this->history->authors() as $author => $seqs) {
+            if ($theirs !== null && array_intersect($seqs, $theirs) === []) {
+                continue;
+            }
             $who = $this->people->who($author);
             $people[$who['id'] ?? self::NOBODY] = $who['id'] === null ? People::NOBODY : $who['name'];
         }
@@ -189,6 +210,17 @@ final class HistoryApi
     private static function takenWhole(ChangeSet $set): array
     {
         return $set->author !== 'sync' ? [] : array_column(array_filter($set->changes, static fn (FieldChange $change): bool => in_array($change->field, ['$page', '$media'], true) && $change->after !== null), 'page');
+    }
+
+    /**
+     * @param list<string> $files
+     * @return array{library?: 'image'|'document'} among which files of the library those that are still there show
+     */
+    private function inLibrary(array $files): array
+    {
+        $file = array_values(array_filter(array_map(Library::of($this->site)->get(...), $files)))[0] ?? null;
+
+        return $file === null ? [] : ['library' => Upload::kind($file->file()['type']) === 'image' ? 'image' : 'document'];
     }
 
     /** @return list<Entry> */
@@ -214,7 +246,7 @@ final class HistoryApi
                 default => 'Geändert',
             };
 
-            return [['seq' => $seq, 'record' => null, 'kind' => 'several', 'title' => count($about) . ($pages !== [] ? ' Seiten' : ($describes ? ' Fotos' : ' Dateien'))] + $by + ['what' => [$what]]];
+            return [['seq' => $seq, 'record' => null, 'kind' => 'several', 'title' => count($about) . ($pages !== [] ? ' Seiten' : ($describes ? ' Fotos' : ' Dateien'))] + $by + ['what' => [$what]] + $this->inLibrary($pages === [] ? $records : [])];
         }
 
         return array_map(function (string $record) use ($seq, $set, $by): array {
@@ -311,7 +343,7 @@ final class HistoryApi
                 $undo = Reverts::offer(Reverts::own($set, $record, $live instanceof Page ? $live : null), $record, $reverts[$set->id] ?? []);
                 $versions[] = ['seq' => $seq, 'id' => $set->id] + $this->by($set) + ['what' => $this->said($seq, $set, $record, $live)]
                     + ($undo === null ? [] : ['undo' => $undo])
-                    + ($set->reverts() === null ? [] : ['undoes' => true]);
+                    + ($set->reverts() === null || $this->history->bringsBack($set) ? [] : ['undoes' => true]);
             }
             // What undid a set is on the same record.
             if ($set->reverts() !== null) {
@@ -328,7 +360,8 @@ final class HistoryApi
     /**
      * What $record held after the entry $seq, without the files that are gone by now, and what the person hears about
      * it: `what` is what bringing it back would change online, a line each, `gone` names what it mentions that is deleted, and `address` and `status` say that these differ from now, since
-     * they stay as they are.
+     * they stay as they are. `photos` counts those on it that were described otherwise then, which stays as well: a
+     * description belongs to the photo.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -366,6 +399,36 @@ final class HistoryApi
             'what' => $this->words->between($this->pages->get($record), $page),
             'address' => $path !== $this->pages->pathOf($record),
             'status' => $page->status !== $this->pages->get($record)->status,
+            'photos' => count(array_filter(array_keys(Uses::inPage($page)), function (string $photo) use ($seq): bool {
+                $now = $this->library->get($photo);
+
+                return $now !== null && $this->history->media($photo, $seq)?->field('alt') !== $now->field('alt');
+            })),
+        ]);
+    }
+
+    /**
+     * What undoing the entry `?id=` from $record would change online now, a line each, worked out as undoing it does:
+     * the question before it says this. `asks` when others changed the same since, so that the person chooses first.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    public function undo(Request $request, string $record, string $author): array
+    {
+        parse_str($request->query, $query);
+        $id = $query['id'] ?? null;
+        if (!is_string($id) || !Ids::isChangeSet($id)) {
+            return PanelApi::json(400, ['error' => 'id ist die ID einer Änderung.']);
+        }
+        $set = (new Reverts($this->site->content, $this->schema, $this->publish, $this->sets))->would($author, $record, $id, isset($query['alone']));
+        if (!$set instanceof ChangeSet) {
+            return PanelApi::json(200, ['what' => [], 'asks' => false, 'result' => $set['result']]);
+        }
+        $page = Ids::isPage($record) && $this->pages->pathOf($record) !== null ? $this->pages->get($record) : null;
+
+        return PanelApi::json(200, [
+            'what' => $this->words->would($set, $record, $page, fn (): ?Page => $page === null ? null : $this->publish->preview($page, $set->changes)),
+            'asks' => $this->sets->moved($set) !== [],
         ]);
     }
 
@@ -401,7 +464,8 @@ final class HistoryApi
      */
     public function trash(array $drafts): array
     {
-        $items = $this->trash->items();
+        $access = $this->site->access;
+        $items = array_values(array_filter($this->trash->items(), static fn (array $item): bool => $access === null || ($item['page'] === null ? $access->mayChange($item['record']) === true : $access->mayCreate($item['page']->template))));
 
         return PanelApi::json(200, ['trash' => array_map(function (array $item) use ($items): array {
             $was = $item['page'] ?? $item['file'];

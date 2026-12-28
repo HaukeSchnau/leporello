@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Leporello\Changes;
 
-use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\ContentError;
 use Leporello\Json;
@@ -12,7 +11,7 @@ use Leporello\Schema\Site;
 use Leporello\TestHooks;
 
 /**
- * A colleague's draft becomes someone else's own, to finish or publish. Whoever logs in may do it, as they may publish.
+ * A colleague's draft becomes someone else's own, to finish or publish. Whoever may change everything in it may do it, as they may publish it.
  *
  * An editor has one draft per record, so a draft that meets one takes in what the other changes elsewhere. Where both
  * changed the same, neither is overwritten: that part stays the colleague's draft. A colleague who loses a draft keeps
@@ -20,18 +19,11 @@ use Leporello\TestHooks;
  */
 final readonly class Takeover
 {
-    private string $pending;
-    private AtomicFiles $files;
-
-    /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private Publish $publish, private EditingChangeSets $sets, private Site $schema)
-    {
-        $this->pending = "$content/.changes/pending";
-        $this->files = new AtomicFiles("$content/.changes/tmp");
-    }
+    public function __construct(private Publish $publish, private EditingChangeSets $sets, private Site $schema) {}
 
     /**
-     * Makes the draft $id the draft of $author.
+     * Makes the draft $id the draft of $author, with the preview links to it. Asked again after a lost answer, it says
+     * that it is.
      *
      * @return array{result: 'taken', id: string, record: string, from: string, left: ?ChangeSet}|array{result: 'gone'|'same'|'unfit'}
      *     `left` is what stays with the colleague; `same` when that is all of it, `unfit` when the two make no sound draft together
@@ -42,8 +34,11 @@ final readonly class Takeover
             $draft = $this->sets->draft($id);
             $record = $draft?->record();
             if ($draft === null || $record === null) {
-                return ['result' => 'gone'];
+                $taken = $this->sets->takenBefore($id, $author);
+
+                return $taken === null ? ['result' => 'gone'] : ['result' => 'taken', 'id' => $taken[1]->id, 'record' => (string) $taken[1]->record(), 'from' => $taken[0], 'left' => null];
             }
+            $this->publish->demand($draft->changes);
             if ($draft->author === $author) {
                 return ['result' => 'taken', 'id' => $id, 'record' => $record, 'from' => $author, 'left' => null];
             }
@@ -59,15 +54,10 @@ final readonly class Takeover
                 if (!$this->isSound($changes, $own, $draft)) {
                     return ['result' => 'unfit'];
                 }
-                $next = $own->edited($changes, TestHooks::now())->with($draft)->on($record);
+                $next = $own->edited($changes, TestHooks::now())->with($draft);
             }
-            // The new one first: a request that dies in between leaves the changes twice, and never nowhere.
-            $this->write($next);
-            $rest = $left === [] ? null : $draft->leftWith(Ids::newChangeSet(), $left)->on($record);
-            if ($rest !== null) {
-                $this->write($rest);
-            }
-            $this->write($draft->takenBy($author, TestHooks::now()));
+            $rest = $left === [] ? null : $draft->leftWith(Ids::newChangeSet(), $left);
+            $this->publish->pending()->together([$next, ...($rest === null ? [] : [$rest]), $draft->takenBy($author, TestHooks::now())], follow: [$id, $next->id]);
 
             return ['result' => 'taken', 'id' => $next->id, 'record' => $record, 'from' => $draft->author, 'left' => $rest];
         });
@@ -89,17 +79,50 @@ final readonly class Takeover
             } elseif (count($touching) === 1 && self::isAt($change, $touching[0]) && Json::equal($change->after, $touching[0]->after)) {
                 // Both want the same.
                 continue;
-            } elseif (str_ends_with($change->field, '/$order') && self::addsOrRemoves($draft, $change)) {
-                // Its Sections come along, each behind the one it follows there.
+            } elseif (str_ends_with($change->field, '/$order') && $touching[0]->field === $change->field && self::addsOrRemoves($draft, $change)) {
+                // Its Sections come along, each behind the one it follows there. Where only one of the two moved others
+                // as well, that row holds. Two rows are nothing to choose from here, so the colleague keeps theirs.
                 $order = (int) array_search($touching[0], $changes, true);
-                $changes[$order] = ChangeSet::orderedOnto($touching[0], $change->after, [...$own->changes, ...$draft->changes]);
+                [$row, $beside] = self::moves($touching[0]) || !self::moves($change) ? [$touching[0], $change] : [$change, $touching[0]];
+                $changes[$order] = $touching[0]->withAfter(ChangeSet::orderedOnto($row, $beside->after, [...$own->changes, ...$draft->changes])->after);
+                if (self::moves($touching[0]) && self::moves($change) && self::row($touching[0]->after, $change->after) !== self::row($change->after, $touching[0]->after)) {
+                    $left[] = $change;
+                }
             } else {
                 $left[] = $change;
             }
         }
         usort($changes, static fn (FieldChange $a, FieldChange $b): int => ($a->page !== $own->record()) <=> ($b->page !== $own->record()));
 
-        return [array_map(static fn (FieldChange $change): FieldChange => str_ends_with($change->field, '/$order') ? ChangeSet::orderedOnto($change, $change->before, $changes) : $change, $changes), $left];
+
+        return [self::ordered($changes), self::ordered($left)];
+    }
+
+    /**
+     * The changes of one draft, whose rows name the Sections there are with it.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<FieldChange>
+     */
+    private static function ordered(array $changes): array
+    {
+        $rows = array_map(static fn (FieldChange $change): FieldChange => str_ends_with($change->field, '/$order') ? ChangeSet::orderedOnto($change, $change->before, $changes) : $change, $changes);
+
+        return array_values(array_filter($rows, static fn (FieldChange $change): bool => !Json::equal($change->before, $change->after)));
+    }
+
+    /** Whether an order puts Sections that were there before into another row, besides those that come and go. */
+    private static function moves(FieldChange $order): bool
+    {
+        return self::row($order->before, $order->after) !== self::row($order->after, $order->before);
+    }
+
+    /** @return list<string> the Sections of the row $of that are in $in as well */
+    private static function row(mixed $of, mixed $in): array
+    {
+        $ids = static fn (mixed $row): array => array_filter(is_array($row) ? $row : [], is_string(...));
+
+        return array_values(array_intersect($ids($of), $ids($in)));
     }
 
     /** Whether two changes are of one value, or one is of what the other lies in. */
@@ -162,10 +185,5 @@ final readonly class Takeover
     private static function json(array $changes): array
     {
         return array_map(static fn (FieldChange $change): array => $change->toJson(), $changes);
-    }
-
-    private function write(ChangeSet $set): void
-    {
-        $this->files->replace("$this->pending/$set->id.json", $set->toJson());
     }
 }

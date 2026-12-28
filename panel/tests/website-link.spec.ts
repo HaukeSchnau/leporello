@@ -19,7 +19,8 @@ const open = async (page: Page, title: string) => {
 }
 
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const website = (page: Page) => page.getByRole("main").getByRole("link", { name: "Auf der Website ansehen" })
+/** The one way to the website: a second one beside it made people ask which to take. */
+const website = (page: Page) => page.getByRole("link", { name: "Auf der Website ansehen" })
 const titel = (page: Page) => page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
 
 const shot = async (page: Page, name: string, width: number) => {
@@ -43,12 +44,11 @@ for (const width of [1440, 390]) {
       await expect(website(page)).toHaveAttribute("href", "/termine/brotbackkurs/")
       await titel(page).fill("Brotbackkurs am Hafen")
       await expect(status(page)).toContainText("Gespeichert")
-      await expect(status(page).getByRole("link")).toHaveCount(0)
       await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       await shot(page, "website-published", width)
       const opened = page.waitForEvent("popup")
-      await status(page).getByRole("link", { name: "Auf der Website ansehen" }).click()
+      await website(page).click()
       const visitor = await opened
       await expect(visitor).toHaveURL(`${site.url}/termine/brotbackkurs/`)
       await expect(visitor.getByRole("heading", { level: 1 })).toHaveText("Brotbackkurs am Hafen")
@@ -63,9 +63,16 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("Entwurf, noch nicht online")
       await expect(website(page)).toHaveCount(0)
 
+      const frame = page.locator(".seite-frame")
+      const top = async () => frame.evaluate((element) => element.getBoundingClientRect().top + window.scrollY)
+      const before = await top()
+      // The list of Pages, which knows the address, never comes: the link must not wait for it.
+      await page.route("**/panel/api/pages", (route) => (route.request().method() === "GET" ? new Promise(() => {}) : route.continue()))
       await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
-      await expect(status(page).getByRole("link", { name: "Auf der Website ansehen" })).toHaveAttribute("href", "/osterbacken/")
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       await expect(website(page)).toHaveAttribute("href", "/osterbacken/")
+      if (width === 1440) expect(await top(), "Nothing pushes the page down.").toBe(before)
+      await page.unroute("**/panel/api/pages")
 
       await page.locator(".bar").getByRole("button", { name: "Von der Website nehmen" }).click()
       await page.getByRole("button", { name: "Jetzt von der Website nehmen" }).click()

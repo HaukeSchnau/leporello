@@ -89,7 +89,7 @@ export function Start(props: Nav.Loaded & {
   }, [registry])
   const waiting = useWaiting(props.drafts)
   const [hour] = useState(() => new Date().getHours())
-  const hasDocuments = library.kind === "loaded" && library.files.some((file) => Kind.of(file.type) === "pdf")
+  const hasDocuments = library.kind === "loaded" && library.files.some((file) => Kind.of(file.type) === "pdf") && session.ask === undefined
   const home = pages.find((page) => page.path === "home")
   const events = nav.areas.find((area) => area.looksAhead)
   const next = useMemo(() => (events === undefined ? [] : Areas.split(Areas.rows(events, pages, waiting), today).ahead.filter((row) => row.date !== null).slice(0, 4)), [events, pages, waiting, today])
@@ -132,7 +132,7 @@ export function Start(props: Nav.Loaded & {
             {`${props.site.title ?? "Auf allen Seiten"} ändern`}
           </Task>
         )}
-        {nav.areas.length > 0 && (
+        {nav.areas.length > 0 && session.ask === undefined && (
           <li>
             <button className="task" type="button" onClick={() => registry.set(searchingAtom, "change")}>
               <Icon name="pen" />
@@ -146,8 +146,9 @@ export function Start(props: Nav.Loaded & {
           </Task>
         )}
       </ul>
+      {nav.areas.length === 0 && session.ask !== undefined && <p className="nothing">Was du bearbeiten konntest, gibt es auf der Website nicht mehr. Frag {People.whom(session.ask)}.</p>}
       <div className="parts">
-        <div>{nav.areas.length === 0 ? <TopPages pages={pages} waiting={waiting} /> : work}</div>
+        <div>{nav.areas.length === 0 && session.ask === undefined ? <TopPages pages={pages} waiting={waiting} /> : work}</div>
         <div>
           {events !== undefined && next.length > 0 && (
             <Part title={`Nächste ${events.label}`} all={Areas.href(events)}>
@@ -158,7 +159,7 @@ export function Start(props: Nav.Loaded & {
               </ul>
             </Part>
           )}
-          {nav.areas.length === 0 && work}
+          {nav.areas.length === 0 && session.ask === undefined && work}
           {props.narrow && (
             <Part title="Alles andere">
               <ul className="rows" aria-label="Alles andere">

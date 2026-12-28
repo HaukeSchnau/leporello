@@ -232,7 +232,29 @@ final readonly class Library
         $sources = $this->sources($id, $version);
         $alt = $file->fieldIn('alt', $lang);
 
-        return new Picture($this->address($id, $version['name']), $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])], Focus::position($file->field(Focus::NAME)));
+        $focus = $file->field(Focus::NAME);
+        $isWhole = Focus::isWhole($focus);
+
+        return new Picture($this->address($id, $version['name']), $version['width'], $version['height'], is_string($alt) ? $alt : null, $sources['webp'], $sources[ImagePipeline::fallbackExtension($version['type'])], Focus::position($focus), $isWhole, $isWhole ? Surround::of($this->narrowest($id, $version)) : null);
+    }
+
+    /**
+     * The path of the version's smallest file, which is the master where it has no widths.
+     *
+     * @param Version $version
+     */
+    private function narrowest(string $id, array $version): string
+    {
+        foreach (ImagePipeline::widths(max(1, $version['width'] ?? 1)) as $width) {
+            foreach (['webp', ImagePipeline::fallbackExtension($version['type'])] as $extension) {
+                $path = "$this->folder/$id/" . ImagePipeline::derivedName($version['name'], $width, $extension);
+                if (is_file($path)) {
+                    return $path;
+                }
+            }
+        }
+
+        return $this->path($id, $version);
     }
 
     /** The narrowest width that is sharp as the panel's thumbnail, also on a screen with two pixels to one. */

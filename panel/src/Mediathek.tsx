@@ -30,7 +30,7 @@ export function Mediathek({ controller, only }: { readonly controller: Editor.Co
   const showing = Route.useShowing()
   const place = PLACES[only ?? "image"]
   const all = library.kind === "loaded" ? library.files : NO_FILES
-  const files = useMemo(() => all.filter((file) => place.kinds.some((kind) => kind === Kind.of(file.type))), [all, place])
+  const files = useMemo(() => all.filter((file) => file.readOnly !== true && place.kinds.some((kind) => kind === Kind.of(file.type))), [all, place])
 
   const send = (chosen: ReadonlyArray<File>) => {
     if (chosen.length === 0) return

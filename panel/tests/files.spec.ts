@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { mkdir, readFile, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { EMAIL, expect, KURS, openPage, PASSWORD, places, type Site, test, toLibrary } from "./site.ts"
 
 // Photos and documents as someone meets them who opens the panel for the first time: exchange a form that stands
@@ -299,6 +299,25 @@ for (const width of [1440, 390]) {
       await expect(photo).toHaveAccessibleName(/25 % von links, 10 % von oben/)
       await file.getByRole("button", { name: "Zurück zur Mitte" }).click()
       await expect(photo).toHaveAccessibleName(/50 % von links, 50 % von oben/)
+
+      // No point keeps everyone of a class in one row: then the whole photo shows, in every shape, with its own colours around it.
+      const whole = file.getByRole("button", { name: "Ganzes Foto zeigen" })
+      await whole.click()
+      await expect(whole).toHaveAttribute("aria-pressed", "true")
+      await expect(photo).toHaveAccessibleName(/das ganze Foto/)
+      const seen = (img: Locator) => img.evaluate((element) => [getComputedStyle(element).objectFit, getComputedStyle(element).backgroundImage.slice(0, 26)])
+      for (const cut of await cuts.getByRole("img", { includeHidden: true }).all()) await expect.poll(() => seen(cut)).toEqual(["contain", 'url("data:image/png;base64'])
+      await shot(page, "foto-ganz", width)
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert")
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("online")
+      const visitor = await page.context().newPage()
+      await visitor.goto(`${site.url}/album/`)
+      expect(await seen(visitor.locator("img[data-crop=karte]"))).toEqual(["contain", 'url("data:image/png;base64'])
+      await visitor.close()
+      // Another press takes it back, and one on the photo says the point again.
+      await whole.click()
+      await expect(photo).toHaveAccessibleName(/50 % von links, 50 % von oben/)
     })
 
     test("the word on a photo the page doesn't show stays while one types, so nothing below it moves", async ({ page, site }) => {
@@ -316,6 +335,29 @@ for (const width of [1440, 390]) {
       await expect(page.locator("iframe").contentFrame().getByRole("heading", { level: 1 })).toHaveText("Brotbackkurs am Abend")
       await expect(page.getByText(word)).toBeVisible()
       expect(await gone.evaluate(({ count }) => count)).toBe(0)
+    })
+
+    test("a photo just chosen is never called missing from a page that is about to show it", async ({ page, site }) => {
+      await withDownloads(site)
+      await writePage(site, "album", "pg_01JFQ9A1BVM000000000000000", "fotos", { title: "Album", bilder: [item(1, { bild: BROT })] })
+      await logIn(page, site)
+      await openPage(page, "Album")
+      const entry = page.getByRole("group", { name: "Eintrag 1", exact: true })
+      await entry.getByRole("button", { expanded: false }).click()
+      await expect(entry.getByLabel("Beschreibung")).toHaveValue("Ein Laib Brot")
+      const word = "Auf dieser Seite selbst ist das Foto nicht zu sehen"
+      const said = await page.evaluateHandle((word) => {
+        const times = { count: 0 }
+        new MutationObserver(() => void (document.body.textContent.includes(word) && times.count++)).observe(document.body, { subtree: true, childList: true, characterData: true })
+        return times
+      }, word)
+      await entry.locator("input[type=file]").setInputFiles(await site.photo("Lauf.jpg", 900, 600))
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung", { timeout: 40_000 })
+      const src = await entry.locator(".pt-photo img").getAttribute("src")
+      const id = src?.match(/md_\w{26}/)?.[0]
+      if (id === undefined) throw new Error(`The entry shows ${src}`)
+      await expect(page.locator("iframe").contentFrame().locator(`img[src*="${id}"]`)).toHaveCount(1)
+      expect(await said.evaluate(({ count }) => count)).toBe(0)
     })
 
     test("three photos are described one after the other and go online together", async ({ page, site }) => {
@@ -343,7 +385,7 @@ for (const width of [1440, 390]) {
       await openPage(page, "Album")
       const list = page.getByRole("group", { name: "Bilder", exact: true })
       await expect(list.getByRole("button", { name: "Zu „Bilder“ hinzufügen" })).toHaveCount(0)
-      await list.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Lauf.jpg", 900, 600), await site.photo("Chor.jpg", 600, 900)])
+      await list.getByLabel("Fotos hochladen").setInputFiles([await site.photo("Lauf.jpg", 900, 600), await site.photo("Chor.jpg", 600, 900)])
       await expect(list.getByRole("group", { name: /^Eintrag/ })).toHaveCount(3, { timeout: 40_000 })
 
       await list.getByRole("group", { name: "Eintrag 1" }).getByRole("button", { expanded: false }).click()
@@ -373,7 +415,9 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert")
       await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Die Seite ist online.")
-      await expect(page.locator(".bar-status").getByRole("button", { name: width === 390 ? "2 Fotos ohne Beschreibung" : "1 Foto ohne Beschreibung" })).toBeVisible()
+      // The bar of a phone has no room for it. There each photo says it, and one of the two stands there twice.
+      if (width === 390) await expect(list.getByText("Beschreibung fehlt")).toHaveCount(3)
+      else await expect(page.locator(".bar-status").getByRole("button", { name: "1 Foto ohne Beschreibung" })).toBeVisible()
       await shot(page, "ohne-beschreibung-online", width)
       expect(await fields(site, `media/${BROT}/media.json`)).toMatchObject({ alt: "Ein dunkler Laib auf einem Brett" })
     })

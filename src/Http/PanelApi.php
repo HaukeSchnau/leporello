@@ -11,6 +11,7 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\History;
+use Leporello\Changes\PageDeletion;
 use Leporello\Changes\PageOffline;
 use Leporello\Changes\PageOrder;
 use Leporello\Changes\PreviewLink;
@@ -49,12 +50,14 @@ use Leporello\Schema\Template;
 use Leporello\Search\PageText;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
+use Leporello\Users\Access;
 use Leporello\Users\Account;
 use Leporello\Users\AccountEntry;
 use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
 use Leporello\Users\AccountTaken;
 use Leporello\Users\LinkInvalid;
+use Leporello\Users\NotYours;
 use Leporello\Users\PasswordLink;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
@@ -98,6 +101,7 @@ final readonly class PanelApi
         'Content-Security-Policy' => "script-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
     ];
 
+    private const string LAST_ADMIN = 'Jemand muss die Zugänge verwalten, und das ist gerade nur diese Person.';
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
     public const string MOVED_AGAIN = 'Seit deiner Entscheidung hat sich online noch einmal etwas geändert. Es wurde nichts übernommen. Schau dir die neue Fassung an und entscheide noch einmal.';
 
@@ -130,7 +134,11 @@ final readonly class PanelApi
     /** @return array{int, string, array<string, string>} status, body and headers */
     public function answer(Request $request): array
     {
-        [$status, $body, $headers] = $this->route($request, substr($request->path, strlen(self::PREFIX)));
+        try {
+            [$status, $body, $headers] = $this->route($request, substr($request->path, strlen(self::PREFIX)));
+        } catch (NotYours) {
+            [$status, $body, $headers] = $this->notYours();
+        }
 
         return [$status, $body, $headers + $this->cors($request)];
     }
@@ -147,13 +155,17 @@ final readonly class PanelApi
         if (preg_match('~\A' . self::PREFIX . 'media/([^/]+)/file(?:/[^/]+\.pdf)?\z~', $request->path, $match) !== 1 || !in_array($request->method, ['GET', 'HEAD'], true)) {
             return null;
         }
-        $refused = $this->withSession($request, write: false, then: static fn (): array => [200, '', []]);
-        if ($refused[0] !== 200) {
-            return $refused;
-        }
         parse_str($request->query, $query);
+        [$id, $name] = [$match[1], is_string($query['name'] ?? null) ? $query['name'] : ''];
+        $library = Library::of($this->site);
+        $refused = $this->withSession($request, 'GET pages/{record}/file', $id, function (SiteFiles $site) use ($library, $id, $name): array {
+            // What visitors get anyway, everyone may open. An old version is for who may change the file.
+            $isCurrent = $library->holds($id) && $library->insteadOf($id, $name) === null;
 
-        return Library::of($this->site)->stored($match[1], is_string($query['name'] ?? null) ? $query['name'] : '') ?? self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
+            return $site->access?->mayChange($id) === true || ($isCurrent && $site->access?->mayUse($id)) ? [200, '', []] : $this->notYours();
+        });
+
+        return $refused[0] === 200 ? $library->stored($id, $name) ?? self::json(404, ['error' => 'Diese Datei gibt es nicht.']) : $refused;
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -174,11 +186,11 @@ final readonly class PanelApi
         if ($media !== null && !Ids::isMedia($media)) {
             return self::json(400, ['error' => 'Das ist keine Datei-ID.']);
         }
-        $account = $parts[0] === 'accounts' ? $parts[1] ?? null : null;
-        if ($account !== null && !Ids::isAccount($account)) {
+        $accountId = $parts[0] === 'accounts' ? $parts[1] ?? null : null;
+        if ($accountId !== null && !Ids::isAccount($accountId)) {
             return self::json(400, ['error' => 'Das ist keine Konto-ID.']);
         }
-        $token = $account !== null && ($parts[2] ?? null) === 'tokens' ? $parts[3] ?? null : null;
+        $token = $accountId !== null && ($parts[2] ?? null) === 'tokens' ? $parts[3] ?? null : null;
         if ($token !== null && !Ids::isToken($token)) {
             return self::json(400, ['error' => 'Das ist keine Token-ID.']);
         }
@@ -190,6 +202,8 @@ final readonly class PanelApi
         if ($scheduled !== null && !Ids::isChangeSet($scheduled)) {
             return self::json(400, ['error' => 'Das ist keine ID einer Änderung.']);
         }
+        // A set that is no ID is none that anybody finds.
+        $set = $scheduled ?? (in_array($parts[0], ['drafts', 'proposals'], true) ? $parts[1] ?? null : null);
         $passkey = $parts[0] === 'passkeys' && ($parts[1] ?? 'options') !== 'options' ? $parts[1] : null;
         $previewLink = $page !== null && ($parts[2] ?? null) === 'preview-links' ? $parts[3] ?? null : null;
         if ($previewLink !== null && !Ids::is('pv', $previewLink)) {
@@ -204,29 +218,9 @@ final readonly class PanelApi
             // A preflight carries no cookie. The CORS headers it gets decide whether the browser goes on.
             return [204, '', ['Cache-Control' => 'no-store']];
         }
-        $read = fn (\Closure $then): array => $this->withSession($request, write: false, then: $then);
-        $write = fn (\Closure $then): array => $this->withSession($request, write: true, then: $then);
-        if ($parts[0] === 'proposals') {
-            $proposals = new ProposalApi($this->site);
-
-            return $request->method === 'GET'
-                ? $read(static fn (Account $account): array => $proposals->read($account, array_slice($parts, 1)))
-                : $write(static fn (Account $account): array => $proposals->write($request, array_slice($parts, 1), self::author($account)));
-        }
-        if ($parts[0] === 'drafts') {
-            $drafts = new DraftsApi($this->site);
-            $takes = $request->method === 'POST' && array_slice($parts, 2) === ['take'];
-
-            return $request->method === 'GET' || !$takes
-                ? $read(static fn (Account $account): array => $request->method === 'GET' ? $drafts->read($request, $account, array_slice($parts, 1)) : self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']))
-                : $write(fn (Account $account): array => $drafts->take($account, $parts[1], $this->bring(...)));
-        }
-        // The routes that finish a login, which a session reaches before it is done.
-        $any = [Stage::Full, Stage::SecondFactor, Stage::Enrol];
-        $enrolling = [Stage::Full, Stage::Enrol];
         $shape = $parts;
-        if ($page !== null || $account !== null) {
-            $shape[1] = $page === null ? '{account}' : '{page}';
+        if ($page !== null || $accountId !== null) {
+            $shape[1] = $page === null ? '{account}' : '{record}';
         }
         if ($media !== null) {
             // A file has its editing set and its versions, but no preview of its own and no preview links.
@@ -234,7 +228,7 @@ final readonly class PanelApi
                 return self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']);
             }
             $shape[0] = 'pages';
-            $shape[1] = '{page}';
+            $shape[1] = '{record}';
             $page = $media;
         }
         $version = $page !== null && ($parts[2] ?? null) === 'history' && preg_match('/\A\d{1,8}\z/', $parts[3] ?? '') === 1 ? (int) $parts[3] : null;
@@ -254,8 +248,11 @@ final readonly class PanelApi
         if ($snapshotToken !== null) {
             $shape[1] = '{token}';
         }
-        if ($scheduled !== null) {
+        if ($set !== null) {
             $shape[1] = '{set}';
+            if (isset($shape[3])) {
+                $shape[3] = $shape[2] === 'preview' ? '{page}' : '{link}';
+            }
         }
         if ($passkey !== null) {
             $shape[1] = '{passkey}';
@@ -270,117 +267,151 @@ final readonly class PanelApi
             $shape[3] = '{submission}';
         }
 
-        $at = [$request->method, implode('/', $shape)];
+        $at = "$request->method " . implode('/', $shape);
+        $right = Routes::RIGHTS[$at] ?? null;
+        if ($right === null) {
+            return self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']);
+        }
+        if ($right === Right::Open) {
+            return $this->open($request, $at);
+        }
+        $named = $accountId ?? $page ?? $deleted ?? $set ?? '';
+        [$accountId, $page, $version, $deleted, $token, $snapshotToken, $set, $passkey, $previewLink, $form, $submission] = [(string) $accountId, (string) $page, (int) $version, (string) $deleted, (string) $token, (string) $snapshotToken, (string) $set, (string) $passkey, (string) $previewLink, (string) $form, (string) $submission];
 
-        return match ($at) {
-            ['POST', 'login'] => $this->logIn($request),
-            ['POST', 'password'] => $this->setPassword($request),
-            ['POST', 'password/link'] => $this->readLink($request),
-            // Whether the Site can mail a reset link at all, which says nothing about any account.
-            ['GET', 'password/reset'] => self::json(200, ['mail' => $this->site->config()->smtp !== null]),
-            ['POST', 'password/reset'] => $this->requestReset($request),
-            ['POST', 'password/change'] => $write(fn (Account $account, Session $session, string $id): array => $this->changePassword($request, $account, $id)),
-            ['PUT', 'account/name'] => $write(fn (Account $account, Session $session): array => $this->rename($request, $account, $session)),
-            ['POST', 'login/totp'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->logInWithCode($request, $account, $id), [Stage::SecondFactor]),
-            ['POST', 'login/passkey/options'] => self::json(200, ['publicKey' => Passkeys::of($this->site)->loginOptions()]),
-            ['POST', 'login/passkey'] => $this->logInWithPasskey($request),
-            ['GET', 'session'] => $this->withSession($request, false, fn (Account $account, Session $session, string $id): array => self::json(200, $this->describe($account, $session), $session->stage === Stage::Full && !EditButton::isMarked($request->cookie(EditButton::COOKIE), $id) ? ['Set-Cookie' => EditButton::mark($id, $session->expiresAt)] : []), $any),
-            ['POST', 'logout'] => $this->withSession($request, true, $this->logOut(...), $any),
-            ['GET', 'security'] => $this->withSession($request, false, fn (Account $account): array => $this->security($account), $enrolling),
-            ['POST', 'totp'] => $this->withSession($request, true, fn (Account $account): array => $this->startTotp($account), $enrolling),
-            ['POST', 'totp/confirm'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->confirmTotp($request, $account, $session, $id), $enrolling),
-            ['DELETE', 'totp'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removeTotp($account->id))),
-            ['POST', 'passkeys/options'] => $this->withSession($request, true, fn (Account $account): array => self::json(200, ['publicKey' => Passkeys::of($this->site)->registration($account)]), $enrolling),
-            ['POST', 'passkeys'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->addPasskey($request, $account, $session, $id), $enrolling),
-            ['DELETE', 'passkeys/{passkey}'] => $write(fn (Account $account): array => $this->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removePasskey($account->id, (string) $passkey))),
-            ['GET', 'schema'] => $read(fn (): array => self::json(200, $this->site->schema()->toDump())),
-            ['GET', 'editors'] => $read(fn (): array => self::json(200, ['editors' => (object) EditorModules::of($this->site)->urls()])),
-            ['GET', 'warnings'] => $read(fn (): array => self::json(200, ['warnings' => $this->warnings()])),
-            ['GET', 'doctor'] => $read(fn (Account $account): array => self::asAdmin($account, $this->doctorReport(...))),
-            // The first run only probes the host, so it needs no second factor. Every later run needs a finished login.
-            ['POST', 'doctor'] => $this->withSession(
-                $request,
-                write: true,
-                then: fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, $this->withBackup(Doctor::run($this->site, $request)))),
-                stages: Doctor::report($this->site) === null ? $enrolling : [Stage::Full],
-            ),
-            ['GET', 'history'] => $read(fn (): array => (new HistoryApi($this->site))->recent($request)),
-            ['GET', 'pages/{page}/leftovers'] => $read(fn (Account $account): array => (new SearchApi($this->site))->leftovers($request, self::author($account), (string) $page)),
-            ['GET', 'pages/{page}/history'] => $read(fn (): array => (new HistoryApi($this->site))->versions($request, (string) $page)),
-            ['GET', 'pages/{page}/history/{seq}'] => $read(fn (): array => (new HistoryApi($this->site))->version((string) $page, (int) $version)),
-            ['GET', 'pages/{page}/history/{seq}/preview'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->preview($request, $account, (string) $page, (int) $version)),
-            ['GET', 'trash'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->trash((new DraftsApi($this->site))->dropped($account))),
-            ['DELETE', 'trash/{record}'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => (new HistoryApi($this->site))->erase((string) $deleted, self::author($account)))),
-            ['POST', 'trash/{record}'] => $write(fn (Account $account): array => (new HistoryApi($this->site))->bringBack($request, (string) $deleted, self::author($account))),
-            ['GET', 'search'] => $read(fn (Account $account): array => (new SearchApi($this->site))->find($request, self::author($account))),
-            ['GET', 'pages'] => $read(fn (Account $account): array => $this->pages($account)),
-            ['POST', 'pages'] => $write(fn (Account $account): array => $this->create($request, $account)),
-            ['POST', 'pages/order'] => $write(fn (Account $account): array => $this->orderPages($request, $account)),
-            ['GET', 'media'] => $read(fn (Account $account): array => $this->media($account)),
+        return $this->withSession($request, $at, $named, fn (SiteFiles $site, self $api, Account $account, Session $session, string $id): array => match ($at) {
+            'POST password/change' => $api->changePassword($request, $account, $id),
+            'PUT account/name' => $api->rename($request, $account, $session),
+            'POST login/totp' => $api->logInWithCode($request, $account, $id),
+            'GET session' => self::json(200, $api->describe($account, $session), $session->stage === Stage::Full && !EditButton::isMarked($request->cookie(EditButton::COOKIE), $id) ? ['Set-Cookie' => EditButton::mark($id, $session->expiresAt)] : []),
+            'POST logout' => $api->logOut($account, $session, $id),
+            'GET security' => $api->security($account),
+            'POST totp' => $api->startTotp($account),
+            'POST totp/confirm' => $api->confirmTotp($request, $account, $session, $id),
+            'DELETE totp' => $api->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removeTotp($account->id)),
+            'POST passkeys/options' => self::json(200, ['publicKey' => Passkeys::of($site)->registration($account)]),
+            'POST passkeys' => $api->addPasskey($request, $account, $session, $id),
+            'DELETE passkeys/{passkey}' => $api->removeFactor($account, static fn (Accounts $accounts): bool => $accounts->removePasskey($account->id, $passkey)),
+            'GET schema' => self::json(200, $site->schema()->toDump()),
+            'GET editors' => self::json(200, ['editors' => (object) EditorModules::of($site)->urls()]),
+            'GET warnings' => self::json(200, ['warnings' => $api->warnings()]),
+            'GET doctor' => $api->doctorReport(),
+            'POST doctor' => self::json(200, $api->withBackup(Doctor::run($site, $request))),
+            'GET history' => (new HistoryApi($site))->recent($request),
+            'GET pages/{record}/leftovers' => (new SearchApi($site))->leftovers($request, self::author($account), $page),
+            'GET pages/{record}/history' => (new HistoryApi($site))->versions($request, $page),
+            'GET pages/{record}/history/{seq}' => (new HistoryApi($site))->version($page, $version),
+            'GET pages/{record}/history/{seq}/preview' => (new HistoryApi($site))->preview($request, $account, $page, $version),
+            'GET trash' => (new HistoryApi($site))->trash((new DraftsApi($site))->dropped($account)),
+            'DELETE trash/{record}' => (new HistoryApi($site))->erase($deleted, self::author($account)),
+            'POST trash/{record}' => (new HistoryApi($site))->bringBack($request, $deleted, self::author($account)),
+            'GET search' => (new SearchApi($site))->find($request, self::author($account)),
+            'GET pages' => $api->pages($account),
+            'POST pages' => $api->create($request, $account),
+            'POST pages/order' => $api->orderPages($request, $account),
+            'GET media' => $api->media($account),
             // PUT, because PHP checks a POST body against `post_max_size`, 8 MB by default, before a
             // `.user.ini` could raise it, and its warning comes before the answer where a host shows errors.
-            ['PUT', 'media'] => $write(fn (Account $account): array => $this->upload($request, $account)),
-            ['POST', 'media/publish'] => $write(fn (Account $account): array => $this->publishArriving($account)),
-            ['POST', 'media/lost'] => $write(fn (Account $account): array => $this->forgetLost($request, $account)),
-            ['POST', 'media/received'] => $write(fn (Account $account): array => $this->receivedFiles($request, $account)),
-            ['POST', 'media/deletion'] => $write(function (Account $account) use ($request): array {
-                $this->bring(self::author($account), (string) $request->body);
+            'PUT media' => $api->upload($request, $account),
+            'POST media/publish' => $api->publishArriving($account),
+            'POST media/lost' => $api->forgetLost($request, $account),
+            'POST media/received' => $api->receivedFiles($request, $account),
+            'POST media/deletion' => $api->changeFiles($request, $account, static fn (FilesApi $files): array => $files->delete($request)),
+            'POST media/details' => $api->changeFiles($request, $account, static fn (FilesApi $files): array => $files->describe($request)),
+            'POST pages/{record}/version' => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : (new FilesApi($site, self::author($account)))->bringBack($request, $media),
+            'GET pages/{record}' => $media === null ? $api->page($account, $page) : $api->mediaFile($account, $media),
+            'PUT pages/{record}/file' => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $api->newVersion($request, $account, $media),
+            'GET pages/{record}/preview' => (new DraftsApi($site))->preview($request, $account, self::author($account), $page),
+            'GET pages/{record}/preview-links' => $api->previewLinks($account, $page),
+            'POST pages/{record}/preview-links' => $api->createPreviewLink($account, $page),
+            'DELETE pages/{record}/preview-links/{link}' => $api->revokePreviewLink($account, $page, $previewLink),
+            'GET pages/{record}/change-set' => $api->editingSet($request, $account, $page),
+            'PUT pages/{record}/change-set' => $api->autosave($request, $account, $page),
+            'POST pages/{record}/change-set/publish' => $api->publish($request, $account, $page),
+            'POST pages/{record}/change-set/schedule' => $api->schedule($request, $account, $page),
+            'GET scheduled' => (new ScheduleApi($site))->list($account),
+            'PUT scheduled/{set}' => (new ScheduleApi($site))->move($request, $account, $set),
+            'POST scheduled/{set}/draft' => (new ScheduleApi($site))->takeBack($account, $set),
+            'POST pages/{record}/change-set/resolve' => $api->resolve($request, $account, $page),
+            'POST pages/{record}/change-set/discard' => $api->discard($request, $account, $page),
+            'POST pages/{record}/change-set/restore' => $api->restore($request, $account, $page),
+            'POST pages/{record}/offline' => $api->takeOffline($account, $page),
+            'POST pages/{record}/delete' => $api->deletePage($request, $account, $page),
+            'GET pages/{record}/revert' => (new HistoryApi($site))->undo($request, $page, self::author($account)),
+            'POST pages/{record}/revert' => $api->revert($request, $account, $page),
+            'POST pages/{record}/revert/cancel' => $api->cancelRevert($request, $account, $page),
+            'GET drafts/{set}', 'GET drafts/{set}/preview', 'GET drafts/{set}/online' => (new DraftsApi($site))->read($request, $account, array_slice($parts, 1)),
+            // The colleague's own files go online for it, so that is done in their name.
+            'POST drafts/{set}/take' => (new DraftsApi($site))->take($account, $set, $this->bring(...)),
+            'GET proposals', 'GET proposals/{set}', 'GET proposals/{set}/preview/{page}', 'GET proposals/{set}/preview-links' => (new ProposalApi($site))->read($account, array_slice($parts, 1)),
+            'POST proposals/{set}/accept', 'POST proposals/{set}/reject', 'POST proposals/{set}/resolve', 'POST proposals/{set}/preview-links', 'DELETE proposals/{set}/preview-links/{link}' => (new ProposalApi($site))->write($request, array_slice($parts, 1), self::author($account)),
+            'GET accounts' => self::json(200, ['accounts' => array_map($api->describeEntry(...), Accounts::of($site)->list())]),
+            'POST accounts' => $api->createAccount($request),
+            'PUT accounts/{account}/role' => $api->changeRole($request, $account, $accountId),
+            'POST accounts/{account}/disable' => $api->disable($account, $accountId),
+            'POST accounts/{account}/enable' => $api->entry(Accounts::of($site)->enable($accountId)),
+            'POST accounts/{account}/link' => $api->newLink($accountId),
+            'DELETE accounts/{account}/link' => $api->entry(Accounts::of($site)->endLink($accountId)),
+            'POST accounts/{account}/recover' => $api->recover($request, $account, $accountId),
+            'GET accounts/{account}/tokens' => $api->tokens($accountId),
+            'POST accounts/{account}/tokens' => $api->createToken($request, $account, $accountId),
+            'PUT accounts/{account}/tokens/{token}' => $api->switchToken($request, $account, $accountId, $token),
+            'DELETE accounts/{account}/tokens/{token}' => $api->revokeToken($accountId, $token),
+            'GET snapshot-tokens' => self::json(200, ['tokens' => SnapshotTokens::of($site)->list()]),
+            'POST snapshot-tokens' => $api->createSnapshotToken($request),
+            'DELETE snapshot-tokens/{token}' => $api->revokeSnapshotToken($snapshotToken),
+            'GET forms' => (new SubmissionsApi($site))->list(),
+            'GET forms/{form}/export' => (new SubmissionsApi($site))->export($form),
+            'PUT forms/{form}/retention' => $api->keepSubmissions($request, $form),
+            'DELETE forms/{form}/submissions/{submission}' => (new SubmissionsApi($site))->delete($form, $submission),
+            default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
+        });
+    }
 
-                return (new FilesApi($this->site, self::author($account)))->delete($request);
-            }),
-            ['POST', 'media/details'] => $write(function (Account $account) use ($request): array {
-                $this->bring(self::author($account), (string) $request->body);
-
-                return (new FilesApi($this->site, self::author($account)))->describe($request);
-            }),
-            ['POST', 'pages/{page}/version'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => (new FilesApi($this->site, self::author($account)))->bringBack($request, $media)),
-            ['GET', 'pages/{page}'] => $read(fn (Account $account): array => $media === null ? $this->page($account, (string) $page) : $this->mediaFile($account, $media)),
-            ['PUT', 'pages/{page}/file'] => $media === null ? self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']) : $write(fn (Account $account): array => $this->newVersion($request, $account, $media)),
-            ['GET', 'pages/{page}/preview'] => $read(fn (Account $account): array => (new DraftsApi($this->site))->preview($request, $account, self::author($account), (string) $page)),
-            ['GET', 'pages/{page}/preview-links'] => $read(fn (Account $account): array => $this->previewLinks($account, (string) $page)),
-            ['POST', 'pages/{page}/preview-links'] => $write(fn (Account $account): array => $this->createPreviewLink($account, (string) $page)),
-            ['DELETE', 'pages/{page}/preview-links/{link}'] => $write(fn (Account $account): array => $this->revokePreviewLink($account, (string) $page, (string) $previewLink)),
-            ['GET', 'pages/{page}/change-set'] => $read(fn (Account $account): array => $this->editingSet($request, $account, (string) $page)),
-            ['PUT', 'pages/{page}/change-set'] => $write(fn (Account $account): array => $this->autosave($request, $account, (string) $page)),
-            ['POST', 'pages/{page}/change-set/publish'] => $write(fn (Account $account): array => $this->publish($request, $account, (string) $page)),
-            ['POST', 'pages/{page}/change-set/schedule'] => $write(function (Account $account) use ($request, $page): array {
-                $this->bring(self::author($account), (string) $this->editingSets()->of(self::author($account), (string) $page)?->toJson());
-
-                return (new ScheduleApi($this->site))->schedule($request, $account, (string) $page);
-            }),
-            ['GET', 'scheduled'] => $read(fn (Account $account): array => (new ScheduleApi($this->site))->list($account)),
-            ['PUT', 'scheduled/{set}'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->move($request, $account, (string) $scheduled)),
-            ['POST', 'scheduled/{set}/draft'] => $write(fn (Account $account): array => (new ScheduleApi($this->site))->takeBack($account, (string) $scheduled)),
-            ['POST', 'pages/{page}/change-set/resolve'] => $write(fn (Account $account): array => $this->resolve($request, $account, (string) $page)),
-            ['POST', 'pages/{page}/change-set/discard'] => $write(fn (Account $account): array => $this->discard($request, $account, (string) $page)),
-            ['POST', 'pages/{page}/change-set/restore'] => $write(fn (Account $account): array => $this->restore($request, $account, (string) $page)),
-            ['POST', 'pages/{page}/offline'] => $write(fn (Account $account): array => $this->takeOffline($account, (string) $page)),
-            ['POST', 'pages/{page}/revert'] => $write(fn (Account $account): array => $this->revert($request, $account, (string) $page)),
-            ['POST', 'pages/{page}/revert/cancel'] => $write(fn (Account $account): array => $this->cancelRevert($request, $account, (string) $page)),
-            ['GET', 'accounts'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['accounts' => array_map($this->describeEntry(...), Accounts::of($this->site)->list())]))),
-            ['POST', 'accounts'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createAccount($request))),
-            ['POST', 'accounts/{account}/disable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->disable($caller, (string) $account))),
-            ['POST', 'accounts/{account}/enable'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->entry(Accounts::of($this->site)->enable((string) $account)))),
-            ['POST', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->newLink((string) $account))),
-            ['DELETE', 'accounts/{account}/link'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->entry(Accounts::of($this->site)->endLink((string) $account)))),
-            ['POST', 'accounts/{account}/recover'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->recover($request, $caller, (string) $account))),
-            ['GET', 'accounts/{account}/tokens'] => $read(fn (Account $caller): array => $this->tokens($caller, (string) $account)),
-            ['POST', 'accounts/{account}/tokens'] => $write(fn (Account $caller): array => $this->createToken($request, $caller, (string) $account)),
-            ['PUT', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->switchToken($request, $caller, (string) $account, (string) $token)),
-            ['DELETE', 'accounts/{account}/tokens/{token}'] => $write(fn (Account $caller): array => $this->revokeToken($caller, (string) $account, (string) $token)),
-            ['GET', 'snapshot-tokens'] => $read(fn (Account $caller): array => self::asAdmin($caller, fn (): array => self::json(200, ['tokens' => SnapshotTokens::of($this->site)->list()]))),
-            ['POST', 'snapshot-tokens'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->createSnapshotToken($request))),
-            ['DELETE', 'snapshot-tokens/{token}'] => $write(fn (Account $caller): array => self::asAdmin($caller, fn (): array => $this->revokeSnapshotToken((string) $snapshotToken))),
-            ['GET', 'forms'] => $read(fn (): array => (new SubmissionsApi($this->site))->list()),
-            ['GET', 'forms/{form}/export'] => $read(fn (): array => (new SubmissionsApi($this->site))->export((string) $form)),
-            ['PUT', 'forms/{form}/retention'] => $write(function () use ($request, $form): array {
-                $input = self::input($request);
-
-                return $input instanceof \stdClass ? (new SubmissionsApi($this->site))->keepFor((string) $form, $input) : $input;
-            }),
-            ['DELETE', 'forms/{form}/submissions/{submission}'] => $write(fn (): array => (new SubmissionsApi($this->site))->delete((string) $form, (string) $submission)),
+    /**
+     * The routes that take nobody's session: logging in, and a password somebody has forgotten.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function open(Request $request, string $at): array
+    {
+        return match ($at) {
+            'POST login' => $this->logIn($request),
+            'POST password' => $this->setPassword($request),
+            'POST password/link' => $this->readLink($request),
+            // Whether the Site can mail a reset link at all, which says nothing about any account.
+            'GET password/reset' => self::json(200, ['mail' => $this->site->config()->smtp !== null]),
+            'POST password/reset' => $this->requestReset($request),
+            'POST login/passkey/options' => self::json(200, ['publicKey' => Passkeys::of($this->site)->loginOptions()]),
+            'POST login/passkey' => $this->logInWithPasskey($request),
             default => self::json(404, ['error' => 'Diese Schnittstelle gibt es nicht.']),
         };
+    }
+
+    /**
+     * @param \Closure(FilesApi): array{int, string, array<string, string>} $change
+     * @return array{int, string, array<string, string>}
+     */
+    private function changeFiles(Request $request, Account $account, \Closure $change): array
+    {
+        $this->bring(self::author($account), (string) $request->body);
+
+        return $change(new FilesApi($this->site, self::author($account)));
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function schedule(Request $request, Account $account, string $page): array
+    {
+        $this->bring(self::author($account), (string) $this->editingSets()->of(self::author($account), $page)?->toJson());
+
+        return (new ScheduleApi($this->site))->schedule($request, $account, $page);
+    }
+
+    /** @return array{int, string, array<string, string>} */
+    private function keepSubmissions(Request $request, string $form): array
+    {
+        $input = self::input($request);
+
+        return $input instanceof \stdClass ? (new SubmissionsApi($this->site))->keepFor($form, $input) : $input;
     }
 
     /**
@@ -399,7 +430,10 @@ final readonly class PanelApi
             'id' => $set['id'],
             'publishAt' => $set['publishAt'],
             'reason' => $set['code'],
-        ], Publish::of($this->site, $schema)->overdue());
+        ], array_values(array_filter(Publish::of($this->site, $schema)->overdue(), fn (array $set): bool => $this->site->access?->mayChangeSet($set['id']) !== false)));
+        if ($this->site->access?->isWhole() === false) {
+            return $overdue;
+        }
 
         $backup = LastBackup::of($this->site)->warning();
 
@@ -431,7 +465,7 @@ final readonly class PanelApi
     }
 
     /**
-     * Creates an account from `{email, role?, name?}`, an editor's unless the role is `admin`. A new admin
+     * Creates an account from `{email, role?, name?}`, an editor's unless `role` says otherwise. A new admin
      * enrolls a second factor at their first login. The answer carries the one-time password link's
      * token, which the admin hands to its person; it appears nowhere else.
      *
@@ -443,12 +477,12 @@ final readonly class PanelApi
         if (!$input instanceof \stdClass) {
             return $input;
         }
-        [$email, $role] = [$input->email ?? null, $input->role ?? 'editor'];
+        [$email, $role] = [$input->email ?? null, $this->role($input->role ?? 'editor')];
         if (!is_string($email)) {
             return self::json(400, ['error' => 'Ein neues Konto braucht email.']);
         }
-        if ($role !== 'editor' && $role !== 'admin') {
-            return self::json(400, ['error' => 'Ein Konto ist für die Redaktion (editor) oder ein Admin (admin).']);
+        if (is_array($role)) {
+            return $role;
         }
         $name = is_string($input->name ?? '') ? Accounts::readName($input->name ?? '') : false;
         if ($name === false) {
@@ -465,6 +499,51 @@ final readonly class PanelApi
         return self::json(201, ['account' => $this->describeEntry($entry), 'link' => $link->toJson()]);
     }
 
+    /** @return 'admin'|'editor'|'areas'|array{int, string, array<string, string>} what an account may do, or the answer that there is no such thing on this Site */
+    private function role(mixed $role): string|array
+    {
+        return match (true) {
+            $role === 'areas' && $this->site->schema()->areas() === [] => self::json(400, ['error' => 'Diese Website hat keine Bereiche wie Nachrichten oder Termine.']),
+            $role === 'admin', $role === 'editor', $role === 'areas' => $role,
+            default => self::json(400, ['error' => 'role ist admin, editor oder areas.']),
+        };
+    }
+
+    /**
+     * Gives the account the role `{role}`, from its next request on. Someone who becomes an admin sets up a second
+     * factor first, or gives the one they have: what they are logged in with now is worth no more than their password.
+     * Preview links they made to what they may no longer change end, since they would show what others write there from now on.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function changeRole(Request $request, Account $caller, string $id): array
+    {
+        if ($caller->id === $id) {
+            return self::json(409, ['error' => 'Was du selbst darfst, ändert jemand anderes, der Zugänge verwaltet.']);
+        }
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $role = $this->role($input->role ?? null);
+        if (is_array($role)) {
+            return $role;
+        }
+        TestHooks::crashPoint('account');
+        try {
+            $entry = Accounts::of($this->site)->changeRole($id, $role);
+        } catch (AccountError) {
+            return self::json(409, ['error' => self::LAST_ADMIN]);
+        }
+        if ($entry !== null) {
+            Sessions::of($this->site)->roleChanged($entry->account, SecondFactor::of($this->site)->afterPassword($entry->account));
+            $access = Access::of($this->site, $entry->account);
+            PreviewLinks::of($this->site)->endOf(self::author($entry->account), static fn (string $set): bool => $access->mayChangeSet($set) !== true);
+        }
+
+        return $this->entry($entry);
+    }
+
     /**
      * Disables the account and ends every session it has, so its next request finds itself logged out.
      *
@@ -475,7 +554,12 @@ final readonly class PanelApi
         if ($caller->id === $id) {
             return self::json(409, ['error' => 'Deinen eigenen Zugang kannst du nicht beenden.']);
         }
-        $entry = Accounts::of($this->site)->disable($id);
+        TestHooks::crashPoint('account');
+        try {
+            $entry = Accounts::of($this->site)->disable($id);
+        } catch (AccountError) {
+            return self::json(409, ['error' => self::LAST_ADMIN]);
+        }
         if ($entry !== null) {
             Sessions::of($this->site)->endAllOf($id);
         }
@@ -737,19 +821,10 @@ final readonly class PanelApi
         return $report + ['backupStoredAt' => LastBackup::of($this->site)->storedAt()];
     }
 
-    /**
-     * @param \Closure(): array{int, string, array<string, string>} $then
-     * @return array{int, string, array<string, string>}
-     */
-    private static function asAdmin(Account $account, \Closure $then): array
-    {
-        return $account->role === 'admin' ? $then() : self::json(403, ['error' => 'Das dürfen nur Admins.']);
-    }
-
     /** @return array{int, string, array<string, string>} */
-    private function tokens(Account $caller, string $accountId): array
+    private function tokens(string $accountId): array
     {
-        $owner = $this->tokenOwner($caller, $accountId);
+        $owner = $this->tokenOwner($accountId);
         if (!$owner instanceof AccountEntry) {
             return $owner;
         }
@@ -782,7 +857,7 @@ final readonly class PanelApi
      */
     private function createToken(Request $request, Account $caller, string $accountId): array
     {
-        $owner = $this->tokenOwner($caller, $accountId);
+        $owner = $this->tokenOwner($accountId);
         if (!$owner instanceof AccountEntry) {
             return $owner;
         }
@@ -815,7 +890,7 @@ final readonly class PanelApi
      */
     private function switchToken(Request $request, Account $caller, string $accountId, string $id): array
     {
-        $owner = $this->tokenOwner($caller, $accountId);
+        $owner = $this->tokenOwner($accountId);
         if (!$owner instanceof AccountEntry) {
             return $owner;
         }
@@ -910,9 +985,9 @@ final readonly class PanelApi
     }
 
     /** @return array{int, string, array<string, string>} */
-    private function revokeToken(Account $caller, string $accountId, string $id): array
+    private function revokeToken(string $accountId, string $id): array
     {
-        $owner = $this->tokenOwner($caller, $accountId);
+        $owner = $this->tokenOwner($accountId);
         if (!$owner instanceof AccountEntry) {
             return $owner;
         }
@@ -923,19 +998,9 @@ final readonly class PanelApi
             : self::json(200, ['token' => $this->describeTokens($owner, [$token])[0]]);
     }
 
-    /**
-     * The account whose tokens the caller manages: an admin manages everyone's, a disabled account's
-     * too, and anyone else only their own.
-     *
-     * @return AccountEntry|array{int, string, array<string, string>} the account, or the answer that refuses
-     */
-    private function tokenOwner(Account $caller, string $accountId): AccountEntry|array
+    /** @return AccountEntry|array{int, string, array<string, string>} the account whose tokens these are, a disabled one too, or the answer that there is none */
+    private function tokenOwner(string $accountId): AccountEntry|array
     {
-        // Before the lookup, so an editor cannot tell which account IDs exist.
-        if ($caller->role !== 'admin' && $caller->id !== $accountId) {
-            return self::json(403, ['error' => 'Du verwaltest nur deine eigenen Tokens.']);
-        }
-
         return Accounts::of($this->site)->entryOf($accountId) ?? self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);
     }
 
@@ -972,7 +1037,8 @@ final readonly class PanelApi
      * Pages::inOrder(). The Page of the Site Fields comes apart from them, as `site`. Each carries the
      * editor's draft of it if there is one, and one of an Area what its list shows. The editor's drafts that
      * were discarded or taken over lately come along, so the panel tells them, and so do everyone's drafts (DraftsApi).
-     * `today` is the day on the Site's clock, which tells what is still to come.
+     * `today` is the day on the Site's clock, which tells what is still to come. A Page the person may not change is there
+     * when visitors see it, since a link can lead to it, and says `readOnly`.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -999,17 +1065,23 @@ final readonly class PanelApi
         $tree = UrlTree::of($this->site);
         // Where visitors find the Page, by language; empty while they can't.
         $urls = static fn (string $path, Page $page): array => ['urls' => (object) ($page->status === 'draft' ? [] : $tree->urls($path))];
+        $access = $this->site->access;
+        $readOnly = static fn (string $template): array => $access?->mayCreate($template) === false ? ['readOnly' => true] : [];
         $siteFields = null;
         if ($schema->siteFields() !== null && $pages->pathOf(Page::SITE) !== null) {
             $page = $pages->get(Page::SITE);
             $draft = $drafts[Page::SITE] ?? null;
             // Its preview is the home Page, so that is where to see it online.
-            $siteFields = ['title' => $schema->siteFields()->label] + $summary(Page::SITE, Template::SITE, $page)
+            $siteFields = $readOnly(Template::SITE) + ['title' => $schema->siteFields()->label] + $summary(Page::SITE, Template::SITE, $page)
                 + ['urls' => (object) $tree->urls('home')] + $translations($page, $draft) + $this->draft($sets, $draft);
         }
-        $live = $all = $pages->all($schema);
+        // Who may not change a Page that is online still links to it.
+        $live = $all = array_filter($pages->all($schema), static fn (Page $page): bool => $access?->mayRead($page) !== false);
         $created = [];
         foreach ($sets->created(self::author($account)) as $id => [$path, $page]) {
+            if ($readOnly($page->template) !== []) {
+                continue;
+            }
             $all[$path] ??= $page;
             $created[$path][] = $summary($id, $path, $page) + ['urls' => new \stdClass()] + $translations($page) + ['created' => true] + $this->draft($sets, $drafts[$id] ?? null);
         }
@@ -1017,7 +1089,9 @@ final readonly class PanelApi
         foreach (Pages::inOrder($all, $schema) as $path => $page) {
             if (isset($live[$path])) {
                 $path = (string) $path;
-                $list[] = $summary($page->id, $path, $page) + $urls($path, $page) + $translations($page, $drafts[$page->id] ?? null) + $this->draft($sets, $drafts[$page->id] ?? null);
+                $isTheirs = $readOnly($page->template) === [];
+                $draft = $isTheirs ? $drafts[$page->id] ?? null : null;
+                $list[] = $summary($page->id, $path, $page) + $urls($path, $page) + $translations($page, $draft) + $this->draft($sets, $draft) + $readOnly($page->template);
             }
             array_push($list, ...$created[$path] ?? []);
         }
@@ -1030,7 +1104,7 @@ final readonly class PanelApi
             'discardedAt' => $set->rejectedAt(),
             // Who took it over, when it didn't just lie too long.
             'by' => $set->wasTaken() ? People::of($this->site)->who((string) $set->rejectedBy())['name'] : null,
-        ], $sets->discarded(self::author($account)));
+        ], array_values(array_filter($sets->discarded(self::author($account)), static fn (ChangeSet $set): bool => $access?->covers($set->changes) !== false)));
 
         return self::json(200, [
             'pages' => $list,
@@ -1047,7 +1121,7 @@ final readonly class PanelApi
         $pages = $this->livePages();
         $sets = $this->editingSets();
         $sets->discardOld();
-        $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
+        $revert = array_values(array_filter($this->reverts($sets)->on(self::author($account), $id), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))[0] ?? null;
         $editing = [
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             ...$this->translations($sets, $account, $id),
@@ -1111,7 +1185,17 @@ final readonly class PanelApi
     {
         $set = $this->editingSets()->of(self::author($account), $page);
 
-        return self::json(200, ['links' => $set === null ? [] : array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id))]);
+        return self::json(200, ['links' => $set === null ? [] : array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id)), 'team' => $this->team($account, $page)]);
+    }
+
+    /** @return list<string> the names of everyone else who can log in and may change the Page, so sees its drafts on the start page */
+    private function team(Account $account, string $page): array
+    {
+        $others = array_filter(Accounts::of($this->site)->list(), fn (AccountEntry $entry): bool => $entry->status === 'active' && $entry->account->id !== $account->id && Access::of($this->site, $entry->account)->mayChange($page) === true);
+        $names = array_values(array_map(static fn (AccountEntry $entry): string => $entry->account->displayName(), $others));
+        sort($names, SORT_LOCALE_STRING);
+
+        return $names;
     }
 
     /**
@@ -1173,19 +1257,23 @@ final readonly class PanelApi
             $edits[] = ['field' => (string) $field, 'lang' => null, 'before' => null, 'after' => $after];
         }
         $sets = $this->editingSets();
+        if ($this->site->access?->mayCreate($template) === false) {
+            throw new NotYours("$account->id may not create a Page from the Template $template.");
+        }
         $saved = $sets->create(self::author($account), $template, $path, $edits, $this->site->now());
         if ($saved['result'] !== 'saved' || $saved['changeSet'] === null) {
             return self::invalid($saved['problems'] ?? []);
         }
         $set = $saved['changeSet'];
 
-        return self::json(201, ['id' => $set->changes[0]->page, 'changeSet' => $this->changeSet($sets, $set)]);
+        return self::json(201, ['id' => $set->record(), 'changeSet' => $this->changeSet($sets, $set)]);
     }
 
     /**
      * The library's files, newest first, for an image Field to pick from and for the library to list: each with the
      * Pages that use it, since when its version is online (null when nothing says), and the editor's draft of it if there is one. `maxBytes` says how large an
-     * upload of each kind may be, so the panel tells the person before it sends one.
+     * upload of each kind may be, so the panel tells the person before it sends one. A file the person may not change is
+     * there to be used, when visitors see it, and says `readOnly`.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -1197,13 +1285,20 @@ final readonly class PanelApi
         // What the person is sending is theirs to use before the last file is there and all go live.
         $arriving = $sets->arriving(self::author($account));
         $library = Publish::of($this->site, $this->site->schema())->media()->library($arriving)->forPanel();
-        $pages = $this->livePages()->all($this->site->schema());
+        $access = $this->site->access;
+        $live = $this->livePages();
+        $pages = array_filter($live->all($this->site->schema()), static fn (Page $page): bool => $access?->mayRead($page) !== false);
         $since = new Replacements($this->site);
+        // A logo that its partner's name describes wherever it stands waits for no description.
+        $described = (new Shapes(Renderer::dump($this->site->schema())))->described(array_column([...array_values($pages), ...($live->pathOf(Page::SITE) === null ? [] : [$live->get(Page::SITE)])], null, 'id'), $uses);
         $media = [];
         foreach (array_reverse(array_unique([...$library->ids(), ...array_column($arriving, 'page')])) as $id) {
             $file = $library->get($id);
-            if ($file !== null) {
-                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null);
+            $isTheirs = $access?->mayChange($id) !== false;
+            // A photo of an entry stays in it, also when a Page of somebody else's shows it by now.
+            $isShown = $isTheirs || $access->mayUse($id) || array_filter($uses[$id] ?? [], static fn (array $use): bool => $access->mayChange($use['page']) === true) !== [];
+            if ($file !== null && $isShown) {
+                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null) + (isset($described[$id]) ? ['described' => true] : []) + ($isTheirs ? [] : ['readOnly' => true]);
             }
         }
 
@@ -1230,7 +1325,7 @@ final readonly class PanelApi
         }
         $sets = $this->editingSets();
         $sets->discardOld();
-        $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
+        $revert = array_values(array_filter($this->reverts($sets)->on(self::author($account), $id), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))[0] ?? null;
         $requireAlt = array_filter(
             Publish::of($this->site, $this->site->schema())->problemsOf([new FieldChange($id, 'alt', null, $file->field('alt'), null)]),
             static fn (array $problem): bool => $problem['code'] === 'altRequired',
@@ -1328,13 +1423,17 @@ final readonly class PanelApi
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
         }
 
-        return $this->withReceipt($request, $account, fn (): array => $this->received($request, function (string $path, string $name) use ($account, $library, $id, $current): array {
+        return $this->withReceipt($request, $account, fn (?\Closure $note, ?Receipts $receipts): array => $this->received($request, function (string $path, string $name) use ($request, $account, $library, $id, $current, $note, $receipts): array {
             $upload = Upload::check($path, $name);
             if (MediaFile::replacementProblem($current, $upload) !== null) {
                 return self::json(422, ['error' => 'Eine Datei ersetzt du nur durch eine Datei derselben Art.', 'code' => 'kind']);
             }
             $version = $library->add($id, $path, $upload, $name);
-            $answer = ['result' => $this->editingSets()->exchange(self::author($account), $id, $version)];
+            $sets = $this->editingSets();
+            $draft = $sets->of(self::author($account), $id);
+            $mayExchange = $note === null || $receipts === null
+                || $receipts->mayExchange($request->header('X-Leporello-Upload'), $version['name'], $draft === null ? null : $sets->exchanges($draft)['name'] ?? null, $note);
+            $answer = ['result' => $mayExchange ? $sets->exchange(self::author($account), $id, $version) : 'draft'];
 
             return match ($answer['result']) {
                 'gone' => self::json(404, ['error' => 'Diese Datei gibt es nicht mehr.']),
@@ -1717,6 +1816,30 @@ final readonly class PanelApi
     }
 
     /**
+     * Deletes a Page at once, with those of `{files: [<media ID>]}` that no other Page uses. The answer names the
+     * person's `draft` that went with it, for `restore` once the Page is back.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function deletePage(Request $request, Account $account, string $page): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $files = array_values(array_filter(is_array($input->files ?? null) ? $input->files : [], static fn (mixed $id): bool => is_string($id) && Ids::isMedia($id)));
+        $publish = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...));
+        [$answer, $draft] = (new PageDeletion($this->site->content, $publish, new EditingChangeSets($this->site->content, $this->site->schema(), $publish)))(self::author($account), $page, $files);
+
+        return match ($answer['result']) {
+            'unknown' => self::json(404, ['error' => 'Diese Seite gibt es nicht mehr. Vielleicht hat sie schon jemand gelöscht.']),
+            'stays' => self::json(409, ['error' => 'Ohne diese Seite geht die Website nicht. Sie bleibt.', 'code' => 'stays']),
+            'hasChildren' => self::json(409, ['error' => self::GERMAN['hasChildren'], 'code' => 'hasChildren']),
+            default => self::published($answer + ($draft === null ? [] : ['draft' => $draft])),
+        };
+    }
+
+    /**
      * Discards the person's draft as they saw it. The answer names it, for `restore`.
      *
      * @return array{int, string, array<string, string>}
@@ -1860,6 +1983,11 @@ final readonly class PanelApi
         }
         $sets = $this->editingSets();
         $set = $sets->of(self::author($account), $page);
+        // Asked again after a lost answer: it went online.
+        $seq = $seen[0] === null || $set !== null ? null : $this->log()->seqOf($seen[0]);
+        if ($seq !== null && $this->log()->changeSet($seq)?->answersFor() === self::author($account)) {
+            return self::json(200, ['result' => 'already', 'id' => $seen[0], 'seq' => $seq]);
+        }
         if ($set === null) {
             return self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']);
         }
@@ -1904,7 +2032,7 @@ final readonly class PanelApi
         $changeSet = ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])];
 
         return match ($resolved['result']) {
-            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page)),
+            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page) + (isset($resolved['aside']) ? ['aside' => $resolved['aside']] : [])),
             'movedAgain' => self::json(409, ['error' => self::MOVED_AGAIN, 'code' => 'conflicted'] + $changeSet),
             'stale' => $this->stale($sets, $account, $seen[0], $resolved['changeSet']),
         };
@@ -1932,12 +2060,6 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $reverts = $this->reverts($sets);
         $answer = $reverts->revert(self::author($account), $page, $id, $resolutions, ($input->alone ?? false) === true);
-
-        if ($answer['result'] === 'conflicted' && $reverts->pending(self::author($account), $id, $page)?->ordersPages() === true) {
-            // An order is one thing: there are no Fields to choose from, so the newer order stays.
-            $reverts->cancel(self::author($account), $page, $id);
-            $answer = ['result' => 'orderMoved', 'id' => $id];
-        }
 
         return match ($answer['result']) {
             'conflicted' => self::json(409, [
@@ -2024,6 +2146,7 @@ final readonly class PanelApi
         return [
             'id' => $revert->id,
             'reverts' => $revert->reverts(),
+            'again' => (new History($this->site, Publish::of($this->site, $this->site->schema())))->bringsBack($revert),
             'changes' => self::shownChanges($revert, $revert->changes),
             'conflicts' => $sets->moved($revert),
         ];
@@ -2042,7 +2165,8 @@ final readonly class PanelApi
             return null;
         }
 
-        $moved = $sets->moved($set);
+        // What a photo says now that lies on somebody else's Page by now is not for this draft to tell.
+        $moved = array_values(array_filter($sets->moved($set), fn (array $change): bool => !isset($change['page']) || $this->site->access?->mayChange($change['page']) !== false));
 
         return [
             'id' => $set->id,
@@ -2083,6 +2207,11 @@ final readonly class PanelApi
         $schema = $this->site->schema();
 
         return new EditingChangeSets($this->site->content, $schema, Publish::of($this->site, $schema, AfterTheAnswer::index(...)));
+    }
+
+    private function log(): ChangeLog
+    {
+        return new ChangeLog("{$this->site->content}/.changes/log", new AtomicFiles("{$this->site->content}/.changes/tmp"));
     }
 
     private function livePages(): Pages
@@ -2315,7 +2444,16 @@ final readonly class PanelApi
     /** @return array{int, string, array<string, string>} a new session at $stage, described, with its cookie */
     private function started(Account $account, Stage $stage): array
     {
-        [$id, $session] = Sessions::of($this->site)->start($account, $stage);
+        TestHooks::crashPoint('session');
+        $sessions = Sessions::of($this->site);
+        [$id, $session] = $sessions->start($account, $stage);
+        // An admin may have changed the role since this login read it, and saw no session of it yet.
+        $now = Accounts::of($this->site)->find($account->id);
+        if ($now !== null && $now->role !== $account->role) {
+            $sessions->roleChanged($now, SecondFactor::of($this->site)->afterPassword($now));
+            [$account, $session] = [$now, $sessions->find($id) ?? $session];
+            $stage = $session->stage;
+        }
 
         $mark = $stage === Stage::Full ? EditButton::mark($id, $session->expiresAt) . "\n" : '';
 
@@ -2384,15 +2522,15 @@ final readonly class PanelApi
     }
 
     /**
-     * Runs $then for the request's session, after checking the CSRF token when $write. This is the
-     * second-factor gate: a session whose login is not done reaches only the routes that name its
-     * stage, and every other route answers 403 with the stage as `code`.
+     * Runs $then for the request's session, with the Site and this API in the hands of its account. This is the one
+     * gate of every route but the open ones. It checks the CSRF token of whatever isn't a GET, and how far the login
+     * got: a session whose login is not done reaches only the routes that name its stage, and every other answers 403
+     * with the stage as `code`. Then it asks Access for the Right the route $at carries on $named, the ID in its address.
      *
-     * @param \Closure(Account, Session, string): array{int, string, array<string, string>} $then
-     * @param list<Stage> $stages
+     * @param \Closure(SiteFiles, self, Account, Session, string): array{int, string, array<string, string>} $then
      * @return array{int, string, array<string, string>}
      */
-    private function withSession(Request $request, bool $write, \Closure $then, array $stages = [Stage::Full]): array
+    private function withSession(Request $request, string $at, string $named, \Closure $then): array
     {
         $found = $this->session($request);
         if ($found === null) {
@@ -2402,16 +2540,46 @@ final readonly class PanelApi
             return self::json(401, ['error' => 'Du bist nicht angemeldet.'] + ($ranOut ? ['code' => 'sessionRanOut'] : []));
         }
         [$account, $session, $id] = $found;
-        if ($write && !$session->allowsWrite($request->header('X-Leporello-Csrf'))) {
+        if (!in_array($request->method, ['GET', 'HEAD'], true) && !$session->allowsWrite($request->header('X-Leporello-Csrf'))) {
             return self::json(403, ['error' => 'Das CSRF-Token fehlt oder stimmt nicht.']);
         }
+        // The doctor's first run only probes the host, so it needs no second factor. Every later run needs a finished login.
+        $stages = $at === 'POST doctor' && Doctor::report($this->site) === null ? [Stage::Full, Stage::Enrol] : Routes::stages($at);
         if (!in_array($session->stage, $stages, true)) {
             return self::json(403, ['error' => $session->stage === Stage::Enrol
                 ? 'Du verwaltest Zugänge. Richte dafür bitte zuerst deinen zweiten Nachweis ein.'
                 : 'Bestätige die Anmeldung erst mit deinem zweiten Nachweis.', 'code' => $session->stage->value]);
         }
+        $access = Access::of($this->site, $account);
+        $right = Routes::RIGHTS[$at];
+        $may = match ($right) {
+            Right::Open, Right::Own, Right::Share => true,
+            Right::Account => $access->isAdmin() || $access->isOwn($named),
+            Right::Record => $access->mayChange($named),
+            Right::ChangeSet => $access->mayChangeSet($named),
+            Right::Site => $access->isWhole(),
+            Right::Admin => $access->isAdmin(),
+        };
+        if ($may !== true) {
+            return match (true) {
+                $may === null => self::json(404, ['error' => 'Das gibt es nicht mehr.', 'code' => 'gone']),
+                $right === Right::Account => self::json(403, ['error' => 'Du verwaltest nur deine eigenen Tokens.']),
+                $right === Right::Admin => self::json(403, ['error' => 'Das dürfen nur Admins.']),
+                default => $this->notYours(),
+            };
+        }
+        $site = $this->site->actingAs($access);
 
-        return $then($account, $session, $id);
+        return $then($site, new self($site), $account, $session, $id);
+    }
+
+    /** @return array{int, string, array<string, string>} the answer to someone who may not change that, with who may */
+    private function notYours(): array
+    {
+        $names = array_slice(Access::whoMay($this->site), 0, 3);
+        $last = array_pop($names);
+
+        return self::json(403, ['error' => 'Das kannst du nicht ändern. Frag ' . ($names === [] ? '' : implode(', ', $names) . ' oder ') . "$last.", 'code' => 'notYours']);
     }
 
     /** @return array{Account, Session, string}|null the account and session of the request's cookie, and the session's ID */
@@ -2436,6 +2604,8 @@ final readonly class PanelApi
             'csrf' => $session->csrf,
             'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $session->expiresAt),
             'stage' => $session->stage->value,
+            // Who has only the Areas hears whom to ask for the rest.
+            ...($account->role === 'areas' ? ['ask' => Access::whoMay($this->site)] : []),
             ...($session->stage === Stage::SecondFactor ? ['methods' => SecondFactor::of($this->site)->methods($account)] : []),
         ];
     }

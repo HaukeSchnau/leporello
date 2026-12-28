@@ -134,7 +134,7 @@ final class SiteFieldsHttpTest extends TestCase
     {
         $this->createEditor($this->owner, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
         $anna = $this->owner;
-        $ben = $this->login('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $ben = $this->panelSession('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
         $this->save(['telefon' => '04651 000000']);
         $this->owner = $ben;
         $this->publishFromThePanel(['slogan' => 'Brot & Meer']);

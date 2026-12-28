@@ -23,6 +23,9 @@ export const draftAge = (days: number | null) => (days === null || days === 0 ? 
 
 const nameOf = PageTree.called
 
+/** The same for a Page that is online already, whose draft changes it. */
+const changedAge = (days: number | null) => `${days === null || days === 0 ? "Geändert" : days === 1 ? "Gestern geändert" : `Vor ${days} Tagen geändert`}, noch nicht online`
+
 /** How many of a folder's Pages show that are listed by a date, before the person asks for the rest. */
 const NEWEST = 20
 
@@ -158,7 +161,7 @@ export function PageList(props: Omit<ListProps, "current"> & {
                   {rareName(rare)}
                   {rare.some(({ page }) => page !== null && isDrafted(page, drafts)) && (
                     <small className="ri-draft">
-                      <i className="mk-draft" aria-hidden="true" /> Entwurf darin
+                      <i className="mk-draft" aria-hidden="true" /> Etwas darin ist noch nicht online
                     </small>
                   )}
                 </summary>
@@ -341,7 +344,7 @@ const isDrafted = (page: Api.PageSummary, drafts: ReadonlyArray<Api.TeamDraft>) 
 
 /** What of a Page is not online yet: the person's own draft with its age, and whose the others are. */
 const DraftMark = ({ page, drafts }: { readonly page: Api.PageSummary; readonly drafts: ReadonlyArray<Api.TeamDraft> }) =>
-  [...(page.draft === undefined ? [] : [draftAge(page.draft.days)]), ...drafts.filter((draft) => draft.record === page.id && !draft.mine).map((draft) => `Entwurf von ${draft.by}`)].map((says) => (
+  [...(page.draft === undefined ? [] : [page.created === true ? draftAge(page.draft.days) : changedAge(page.draft.days)]), ...drafts.filter((draft) => draft.record === page.id && !draft.mine).map((draft) => `Geändert von ${draft.by}, noch nicht online`)].map((says) => (
     <small className="ri-draft" key={says}>
       <i className="mk-draft" aria-hidden="true" /> {says}
     </small>
@@ -398,7 +401,7 @@ function Row({ handle, ...props }: RowProps & { readonly handle?: ReactNode }) {
   } as const
   const count = (
     <span className="ri-count" aria-hidden="true">
-      {inside.length}
+      {inside.length === 1 ? "1 Seite" : `${inside.length} Seiten`}
       <svg viewBox="0 0 10 10">
         <path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.4" />
       </svg>
@@ -417,7 +420,7 @@ function Row({ handle, ...props }: RowProps & { readonly handle?: ReactNode }) {
             <PageLink page={page} drafts={props.drafts} current={props.current} depth={depth}>
               {!open && inside.some((child) => isDrafted(child, props.drafts)) && !isDrafted(page, props.drafts) && (
                 <small className="ri-draft">
-                  <i className="mk-draft" aria-hidden="true" /> Entwurf darin
+                  <i className="mk-draft" aria-hidden="true" /> Etwas darin ist noch nicht online
                 </small>
               )}
             </PageLink>

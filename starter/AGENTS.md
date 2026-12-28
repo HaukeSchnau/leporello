@@ -115,6 +115,7 @@ Never cut a URL apart or type a title a second time. A cached Page renders again
 | What a file Field's file is | `->title()`, `->caption()`, `->type()` as `MP3`, `->mime()` as `audio/mpeg`, `->size()` |
 | An image's caption and credit | `$section->bild->caption()`, `$section->bild->credit()` |
 | A photo cut to a shape of the design, which the Schema declares with `crops()` | `$section->bild->img('20rem', crop: \Site\Crop::Karte)` |
+| A photo that a text beside it describes, such as a partner's logo and name: the text is its `alt`, and nobody is asked to describe the file | `Image::make('logo', 'Logo')->describedBy('name')` in the Schema |
 | A photo as a CSS background | `style="background-image: url(<?= $page->foto ?>); background-position: <?= $page->foto->position() ?>"` |
 | An image with a class, loaded first | `$section->bild->img('100vw', class: 'gross', fetchpriority: 'high')` |
 | A language switch | `foreach ($page->languages() as $language)`, then `$language->lang`, `$language->url`, `$language->isCurrent()`. The layout has one, on Pages that exist in more than one language. Nothing sends a visitor to their browser's language by itself |
@@ -199,6 +200,7 @@ Template::make('neuigkeit', 'Neuigkeit')->under('aktuelles')->newestFirst('datum
 
 - `->under('aktuelles')` keeps its Pages right under `content/aktuelles/`, so "+ Neue Seite" doesn't ask the client where news belongs. If a client moves that folder, a new Page may lie anywhere until you name the new path.
 - `->newestFirst('datum')` lists them by that date Field in the panel, `$pages->of()`, `children()` and the menu. Without it, Pages stand as the client drags them and then by folder name, `jahrgang-5` before `jahrgang-10`.
+- `->area('Aktuelles', new: 'Neuigkeit schreiben', icon: 'news')` gives them a list of their own in the panel. It also lets an admin invite someone who may change the Pages of the Areas and nothing else of the Site.
 - `->once()` is for a Template with one Page, such as the home Page or the legal notice.
 - `->description('…')` says what its Pages are for, in a few words. The panel shows it where a new Page may become one of several kinds.
 - `->default(…)` on a Field of a Template is what a new Page starts with. A date Field takes `'today'`.

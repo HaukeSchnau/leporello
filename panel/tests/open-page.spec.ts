@@ -204,7 +204,7 @@ test("an entry says on its card what the page waits for, and the button for the 
   await entry.getByLabel("Schritt (Pflichtfeld)").fill("Brote backen")
   await expect(entry).toContainText("Auf der Seite zu sehen, sobald „Uhrzeit“ ausgefüllt ist.")
   await entry.getByLabel("Uhrzeit (Pflichtfeld)").fill("14:00")
-  await expect(entry).not.toContainText("Auf der Seite zu sehen")
+  await expect(entry.getByText("Auf der Seite zu sehen")).toBeHidden()
   await expect(canvas(page).locator(".ablauf li")).toHaveCount(3)
 })
 

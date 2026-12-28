@@ -3,12 +3,13 @@ import { type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo,
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import { Aenderungen } from "./Aenderungen.tsx"
+import { Ahead } from "./Ahead.ts"
 import { Anfragen } from "./Anfragen.tsx"
 import { Api } from "./Api.ts"
 import { Areas } from "./Areas.ts"
 import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
-import { Bereich } from "./Bereich.tsx"
+import { Bereich, Sides } from "./Bereich.tsx"
 import { Brand, useSiteName } from "./Brand.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
@@ -58,7 +59,6 @@ import { Verlauf } from "./Verlauf.tsx"
 import { Versions } from "./Versions.ts"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
 import { viewAtom } from "./View.tsx"
-import { WebsiteLink } from "./Website.tsx"
 import type { Context } from "./Wert.tsx"
 import { Welcome } from "./Welcome.tsx"
 import { Worded } from "./Worded.tsx"
@@ -93,6 +93,10 @@ const usePlaces = (route: Route.Route) => {
     const note = () => void places.current.set(window.location.hash, { y: window.scrollY })
     // Lines out of sight have an assumed height, so the entry someone opened tells the place better than a number of pixels.
     const press = (event: MouseEvent) => {
+      // Only the way back keeps the place in a list. Whoever goes there anew starts at its top.
+      const to = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#/"]:not(.bar-back)') : null
+      if (to !== null) places.current.delete(to.hash)
+      if (to !== null && to.hash === window.location.hash) window.scrollTo({ top: 0, behavior: "instant" })
       const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('main a[href^="#/"]') : null
       if (link !== null) places.current.set(window.location.hash, { y: window.scrollY, opened: { href: link.getAttribute("href") ?? "", top: link.getBoundingClientRect().top } })
     }
@@ -126,7 +130,11 @@ const usePlaces = (route: Route.Route) => {
 }
 
 function Shell(props: Panel.In & { readonly route: Route.Route }) {
-  const { session, dump, pages, site, drafts, today, route } = props
+  const { session, dump, pages, drafts, today, route } = props
+  const isWhole = session.ask === undefined
+  // Lists, the search and the start page have what the person may change. The rest is there for links to lead to it.
+  const own = useMemo(() => (isWhole ? pages : pages.filter((page) => page.readOnly !== true)), [isWhole, pages])
+  const site = props.site?.readOnly === true ? null : props.site
   const registry = useContext(RegistryContext)
   // The open record: a Page, or a file of the library, which the Editor opens the same way.
   const page = route.kind === "page" || route.kind === "media" ? route.id : null
@@ -138,7 +146,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const verlauf = useAtomValue(Versions.shownAtom)
   const entwurf = useAtomValue(Drafts.shownAtom)
   const narrow = useNarrow()
-  const nav = useMemo(() => Nav.make({ dump, pages, site, today, session }), [dump, pages, site, today, session])
+  const nav = useMemo(() => Nav.make({ dump, pages: own, site, today, session }), [dump, own, site, today, session])
   const siteName = useSiteName(pages)
   usePlaces(route)
   Narrowed.useNarrowed(route)
@@ -159,13 +167,14 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
         },
         onGone: (notice, record) => {
           window.location.hash = record.startsWith("md_") ? "#/medien" : "#/"
-          registry.set(Editor.noticeAtom, notice)
+          if (notice !== null) registry.set(Editor.noticeAtom, notice)
         },
       }),
     [registry, session.csrf, session.account.id, dump],
   )
 
   useEffect(() => controller.start(), [controller])
+  useEffect(() => Ahead.listen(registry), [registry])
 
   const isFresh = useRef(true)
   useEffect(() => {
@@ -214,6 +223,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const place = Nav.placeOf(route, summary, nav, fileType, Api.SITE)
   const item = nav.work.find((candidate) => candidate.key === place)
   // The Site Fields are in no list, so the way back from them leads to the start.
+  const shows = page === null ? undefined : nav.shows.get(page)
   const back = item === undefined || page === Api.SITE ? nav.start : item
   const area = route.kind === "area" || route.kind === "new" ? nav.areas.find((candidate) => candidate.name === (route.kind === "area" ? route.name : route.template)) : undefined
   const here = title ?? item?.label
@@ -223,19 +233,19 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
 
   const brand = <Brand name={siteName} />
   const logout = <Logout csrf={session.csrf} pages={pages} controller={controller} />
-  const start = <Start dump={dump} session={session} pages={pages} site={site} today={today} nav={nav} drafts={drafts} narrow={narrow} brand={brand} logout={logout} />
+  const start = <Start dump={dump} session={session} pages={own} site={site} today={today} nav={nav} drafts={drafts} narrow={narrow} brand={brand} logout={logout} />
   const screen = ((): ReactNode => {
     switch (route.kind) {
       case "area":
-        return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={pages} drafts={drafts} today={today} />
+        return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={own} drafts={drafts} today={today} controller={controller} />
       case "pages":
-        return <Seiten pages={pages} areas={nav.areas} drafts={drafts} csrf={session.csrf} account={session.account.id} />
+        return !isWhole ? start : <Seiten pages={pages} areas={nav.areas} drafts={drafts} csrf={session.csrf} account={session.account.id} />
       case "library":
         return <Mediathek key={route.only} controller={controller} only={route.only} />
       case "new":
-        return <NewPage key={area?.name ?? route.under} session={session} dump={dump} pages={pages} area={area} under={route.under} />
+        return !isWhole && area === undefined ? start : <NewPage key={area?.name ?? route.under} session={session} dump={dump} pages={pages} area={area} under={route.under} />
       case "submissions":
-        return <Anfragen session={session} />
+        return isWhole ? <Anfragen session={session} /> : start
       case "scheduled":
         return <Geplant controller={controller} csrf={session.csrf} />
       case "proposal":
@@ -249,7 +259,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
       case "assistants":
         return <Assistenten session={session} />
       case "accounts":
-        return admin ? <Accounts session={session} siteName={siteName} /> : start
+        return admin ? <Accounts session={session} areas={nav.areas.map(({ label }) => label)} siteName={siteName} /> : start
       case "server":
         return admin ? <Server session={session} /> : start
       case "page":
@@ -278,7 +288,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             <a className="bar-back" href={back.href}>
               {back.label}
             </a>
-            {title !== null && page !== Api.SITE && <span className="bar-page">{summary === undefined ? title : PageTree.called(summary)}</span>}
+            {title !== null && page !== Api.SITE && <span className="bar-page">{shows !== undefined ? Areas.FOR_VISITORS : summary === undefined ? title : PageTree.called(summary)}</span>}
             {page === Api.SITE && <span className="bar-page">{item?.label}</span>}
             <UploadSign />
             {open.kind === "editing" && <Status controller={controller} title={title} page={summary} editing={open} />}
@@ -314,6 +324,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             {open.kind === "editing" && entwurf === null && verlauf && <Verlauf key={open.page} editing={open} controller={controller} at={seq} />}
             {open.kind === "editing" && open.media !== null && entwurf === null && !verlauf && <MediaWorkspace key={open.page} editing={open} pages={pages} controller={controller} />}
             {/* The page is asked for beside its record, so its frame is there before the form and stays when that comes. */}
+            {shows !== undefined && summary !== undefined && entwurf === null && !verlauf && <Sides area={shows} above={summary} at="page" />}
             {(isComing || (open.kind === "editing" && open.media === null)) && entwurf === null && !verlauf && (
               <Workspace
                 key={open.page}
@@ -332,7 +343,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
         </main>
       </div>
       {narrow && page === null && <Tabs nav={nav} place={place} />}
-      <Suche dump={dump} session={session} pages={pages} site={site} today={today} nav={nav} controller={controller} />
+      <Suche dump={dump} session={session} pages={own} site={site} today={today} nav={nav} controller={controller} />
     </div>
   )
 }
@@ -378,16 +389,6 @@ function Workspace(props: {
         onShown={setShown}
         header={
           <>
-            <WebsiteLink page={props.summary} />
-            {Areas.all(props.dump)
-              .filter((area) => props.page === Areas.above(area, props.dump, props.pages)?.id)
-              .map((area) => (
-                <p className="web" key={area.name}>
-                  <a className="btn-sm web-a" href={Areas.href(area)}>
-                    Zur Liste „{area.label}“
-                  </a>
-                </p>
-              ))}
             <Teilen page={props.page} csrf={props.csrf} />
           </>
         }
@@ -475,7 +476,7 @@ function Offered({ editing, copy, controller, context }: { readonly editing: Edi
   )
 }
 
-/** A "Veröffentlichung zurücknehmen" that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
+/** A Publish taken back that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
 function RevertConflict({ editing, controller, context }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly context: Context }) {
   const revert = editing.revert
   if (revert === null) return null
@@ -493,14 +494,14 @@ function RevertConflict({ editing, controller, context }: { readonly editing: Ed
   return (
     <Conflicts
       key={revert.id + JSON.stringify(revert.conflicts)}
-      heading="Zurücknehmen: inzwischen geändert"
+      heading={`${revert.again ? "Wieder veröffentlichen" : "Zurücknehmen"}: inzwischen geändert`}
       intro="Diese Stellen wurden danach noch einmal geändert. Online ändert sich nichts, bis du entscheidest."
       rows={rows}
       theirs={{ label: "Jetzt online", cta: "Fassung von jetzt behalten" }}
-      mine={{ label: "Vor der Änderung", cta: "Frühere Fassung zurückholen" }}
-      footnote={others.length === 0 ? undefined : `Ohne Rückfrage zurückgesetzt: ${others.join(", ")}.`}
+      mine={{ label: revert.again ? "Was wieder online soll" : "Vor der Änderung", cta: revert.again ? "Das wieder veröffentlichen" : "Frühere Fassung zurückholen" }}
+      footnote={others.length === 0 ? undefined : `Ohne Rückfrage ${revert.again ? "wieder online" : "zurückgesetzt"}: ${others.join(", ")}.`}
       confirm="So veröffentlichen"
-      onConfirm={controller.revert}
+      onConfirm={(choices) => controller.revert(choices)}
       onCancel={controller.cancelRevert}
     />
   )
@@ -563,11 +564,10 @@ const Close = (props: { readonly onClick: () => void }) => (
   </button>
 )
 
-/** What just happened, and after a Page was deleted, the way to take that back. */
+/** What just happened, and after a draft was discarded, the way to take that back. */
 function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const registry = useContext(RegistryContext)
   const notice = useAtomValue(Editor.noticeAtom)
-  const gone = useAtomValue(Editor.goneAtom)
   const discarded = useAtomValue(Editor.discardedAtom)
   // It is about what the person sees now, and would seem to be about whatever they open next.
   useEffect(() => {
@@ -576,7 +576,6 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
     const moved = () => {
       if (window.location.hash === at || registry.get(Editor.noticeAtom) !== notice) return
       registry.set(Editor.noticeAtom, null)
-      registry.set(Editor.goneAtom, null)
     }
     window.addEventListener("hashchange", moved)
     return () => window.removeEventListener("hashchange", moved)
@@ -591,21 +590,8 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
             Rückgängig
           </Press>
         </>
-      )}
-      {gone !== null && discarded?.notice !== notice && (
-        <>
-          {" "}
-          <Press className="chipbtn" onPress={() => controller.revertGone()}>
-            Rückgängig
-          </Press>
-        </>
       )}{" "}
-      <Close
-        onClick={() => {
-          registry.set(Editor.noticeAtom, null)
-          registry.set(Editor.goneAtom, null)
-        }}
-      />
+      <Close onClick={() => registry.set(Editor.noticeAtom, null)} />
     </p>
   )
 }

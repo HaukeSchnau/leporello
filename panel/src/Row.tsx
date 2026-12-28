@@ -28,6 +28,8 @@ export function Row(props: {
   /** Who and when, under what they did. */
   readonly note?: string | undefined
   readonly state?: Areas.State | undefined
+  /** What else can be done with it, beside the way to it. */
+  readonly act?: ReactNode
 }) {
   const inside = (
     <>
@@ -49,6 +51,7 @@ export function Row(props: {
           {inside}
         </a>
       )}
+      {props.act}
     </li>
   )
 }

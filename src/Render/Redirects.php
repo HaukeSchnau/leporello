@@ -71,6 +71,12 @@ final readonly class Redirects
         };
     }
 
+    /** The Page that had $url last, one that is deleted or a draft by now too, or null when none had it. */
+    public function pageOnceAt(string $url): ?string
+    {
+        return $this->old[$url][0] ?? null;
+    }
+
     /**
      * Every redirect, for the Export to write as rules.
      *

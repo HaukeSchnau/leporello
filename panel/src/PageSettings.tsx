@@ -1,12 +1,12 @@
-import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
+import { useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { type ReactNode, useContext, useEffect, useId, useRef } from "react"
+import { type ReactNode, useId, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Language } from "./Language.ts"
-import { Library } from "./Library.ts"
+import { nounOf, PageDeletion } from "./Loeschen.tsx"
 import { Online } from "./Online.ts"
 import { PagePicker } from "./PagePicker.tsx"
 import { PageTree } from "./PageTree.ts"
@@ -21,9 +21,11 @@ import { Visibility } from "./Visibility.ts"
  */
 export function PageSettings(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly pages: ReadonlyArray<Api.PageSummary>; readonly template: Dump.Template | undefined; readonly children: ReactNode }) {
   const { editing, controller, template } = props
-  if (!hasSettings(editing)) return props.children
   const children = PageTree.below(props.pages, editing.path)
   const hasChildren = children.length > 0
+  const page = props.pages.find((candidate) => candidate.id === editing.page)
+  const [asking, setAsking] = useState(false)
+  if (!hasSettings(editing)) return props.children
   return (
     <>
       <section className="page-set" aria-label="Seite">
@@ -33,12 +35,11 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
         ))}
         <Visible editing={editing} controller={controller} template={template} />
       </section>
-      {props.children}
       {!editing.created && (
         <div className="page-del">
           {editing.live !== "draft" && <TakeOffline controller={controller} below={Online.ofChildren(children)} />}
-          <button className="btn-sm" type="button" onClick={controller.deletePage} disabled={hasChildren} aria-describedby={hasChildren ? "page-del-why" : undefined}>
-            Seite löschen
+          <button className="btn-sm" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)} disabled={hasChildren} aria-describedby={hasChildren ? "page-del-why" : undefined}>
+            {nounOf(template)} löschen
           </button>
           {hasChildren && (
             <span className="hint" id="page-del-why">
@@ -47,6 +48,8 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
           )}
         </div>
       )}
+      {props.children}
+      {asking && page !== undefined && <PageDeletion page={page} controller={controller} onClose={() => setAsking(false)} />}
     </>
   )
 }
@@ -57,37 +60,13 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
  */
 export const hasSettings = (editing: Editor.Editing) => !(((editing.path === "home" || editing.path === PageTree.MISSING) && !editing.created) || editing.page === Api.SITE)
 
-/**
- * What the Formular shows instead of the Fields while the Page is to be deleted, with the files only
- * this Page uses, which can go along in the same Change set.
- */
-export function Deleting(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
-  const registry = useContext(RegistryContext)
-  const library = useAtomValue(Library.libraryAtom)
-  useEffect(() => Library.load(registry), [registry])
-  const page = props.editing.page
-  const only = library.kind === "loaded" ? library.files.filter((file) => file.uses?.length === 1 && file.uses[0]?.page === page) : []
+/** What the Formular shows instead of the Fields while a draft from before deletes the Page. Deleting is no draft any more. */
+export function Deleting(props: { readonly controller: Editor.Controller }) {
   return (
     <section className="page-set" aria-label="Seite">
       <p className="deleting" role="status">
         Diese Seite wird gelöscht, sobald du oben auf „Seite löschen“ drückst. Danach liegt sie im Papierkorb.
       </p>
-      {only.length > 0 && (
-        <fieldset className="del-files">
-          <legend className="fld-l">Diese Dateien verwendet nur diese Seite. Sollen sie mit gelöscht werden?</legend>
-          {only.map((file) => (
-            <label className="del-file" key={file.id}>
-              <input
-                type="checkbox"
-                checked={Draft.valueAt(props.editing.draft, "$media", undefined, file.id) === null}
-                onChange={(event) => props.controller.deleteWithPage(file, event.currentTarget.checked)}
-              />
-              {file.thumbnail !== null && file.type.startsWith("image/") && <img className="img-thumb" src={file.thumbnail} alt="" />}
-              <span>{file.title ?? file.alt ?? "Datei ohne Titel"}</span>
-            </label>
-          ))}
-        </fieldset>
-      )}
       <button className="btn-sm" type="button" onClick={props.controller.keepPage}>
         Seite behalten
       </button>
@@ -129,7 +108,7 @@ function Visible(props: { readonly editing: Editor.Editing; readonly controller:
       </div>
       <div className="fld-about" id={`${id}-about`}>
         {problem === undefined ? (
-          editing.live === "draft" && <span className="hint">Gilt, sobald die Seite wieder online ist.</span>
+          (editing.live === null || editing.live === "draft") && <span className="hint">{editing.live === null ? "Gilt, sobald die Seite online ist. Noch sieht sie kein Besucher." : "Gilt, sobald die Seite wieder online ist."}</span>
         ) : (
           <span className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {problem}

@@ -26,6 +26,20 @@ final class RetentionTest extends TestCase
     private const string HOURS = 'se_01JFQA0ZTS0000000000000000';
     private const string TEXT = 'se_01JFQA0TXT0000000000000000';
 
+    /** Who answers for the end of a planned change stands in the entry of that change, and nowhere else. */
+    public function testAnEndStillToComeKeepsTheEntryOfThePlanItEnds(): void
+    {
+        $this->plantHistory(1998);
+        @mkdir("$this->site/content/.changes/pending", 0777, true);
+        $end = "$this->site/content/.changes/pending/rv_01JFP0" . sprintf('%020d', 5) . '.json';
+        file_put_contents($end, json_encode(['id' => basename($end, '.json'), 'status' => 'approved', 'format' => 2, 'author' => 'schedule', 'publishAt' => '2099-01-01T00:00:00Z', 'reverts' => 'cs_01JFP0' . sprintf('%020d', 5), 'changes' => [['page' => self::KONTAKT_PAGE, 'field' => 'title', 'before' => 'Kontakt', 'after' => 'Anfahrt']]], JSON_THROW_ON_ERROR));
+        $prune = fn (): mixed => self::decode($this->leporello(['prune', '1998'])[1])['pruned'];
+
+        self::assertSame([], $prune());
+        unlink($end);
+        self::assertSame(['0000'], $prune());
+    }
+
     public function testPruningDropsWholeBucketsFromTheOldestEndAndTheLogStillReplays(): void
     {
         $this->plantHistory(1996);

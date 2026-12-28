@@ -283,7 +283,7 @@ final class ProposalReviewTest extends TestCase
         self::assertSame(404, $this->api('POST', "proposals/$draft/reject")['status']);
 
         $this->createEditor($this->owner, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
-        $this->owner = $this->login('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $this->owner = $this->panelSession('ben@backstube-moewe.test', 'Roggen und Dinkel 42');
         self::assertSame(200, $this->api('POST', "proposals/$id/accept", ['hash' => $this->review($id)['hash']])['status'], 'An editor accepts too.');
     }
 

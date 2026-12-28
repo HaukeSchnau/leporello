@@ -41,6 +41,7 @@ const happened = (outcome: Editor.Outcome, page: Api.PageSummary | undefined, me
     case "offline":
       return "Nicht mehr online. Besucher sehen die Seite nicht."
     case "reverted":
+      if (outcome.again) return "Wieder veröffentlicht. So ist es jetzt online."
       if (outcome.earlier) return "Zurückgenommen. So ist es jetzt online."
       return `Zurückgenommen. ${media ? "Die Datei ist" : site ? "Alle Seiten sind" : "Die Seite ist"} wieder wie vorher.`
   }
@@ -51,6 +52,7 @@ const DOING: Readonly<Record<Editor.Doing, string>> = {
   publish: "Wird veröffentlicht …",
   plan: "Wird geplant …",
   revert: "Wird zurückgenommen …",
+  again: "Wird wieder veröffentlicht …",
   offline: "Wird von der Website genommen …",
   online: "Wird wieder online gestellt …",
   discard: "Wird verworfen …",
@@ -77,7 +79,7 @@ export function Status({ controller, title, page, editing }: { readonly controll
   const stand = Online.of({ live: editing.live, wants, waiting, deletes, moved: moved.length > 0, scheduled })
   // A draft that waits is none of what taking the Page offline did, so that stays on offer beside it.
   const done = revert === null && (count === 0 || outcome?.kind === "offline") ? outcome : null
-  const [mark, says] = doing !== null ? ["edit", DOING[doing]] : revert !== null ? ["conf", "Zurücknehmen wartet auf deine Entscheidung"] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
+  const [mark, says] = doing !== null ? ["edit", DOING[doing]] : revert !== null ? ["conf", `${revert.again ? "Veröffentlichen" : "Zurücknehmen"} wartet auf deine Entscheidung`] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
   const coming = useComing(useAtomValue(Editor.recordAtom))
   // What is saved and what visitors see are two things, so the count stands with what is saved.
   // A colleague's draft does not go along, which the person hears before they publish.
@@ -88,33 +90,39 @@ export function Status({ controller, title, page, editing }: { readonly controll
 
   return (
     <>
-      <div className="bar-status" data-state={mark} role="status">
-        <i className="dot" aria-hidden="true" />
-        <span>{says}</span>
-        {doing === null && done?.kind === "published" && !media && <SeeOnline page={page} />}
-        {(count > 0 || coming !== null || undescribed > 0) && (
-          <small>
-            {(count > 0 || coming !== null) && saved}
-            {/* A phone has no room for more than that it is saved. The line about the colleague stands right below. */}
-            {counts && <span className="bar-more">{`: ${counted(waiting)}${others.length === 0 ? "" : `, ohne die von ${others.join(" und ")}`}`}</span>}
-            {days !== null && days > 0 && count > 0 && ` · ${draftAge(days)}`}
-            {undescribed > 0 && undescribedAt !== null && (
-              <span className="bar-photos">
-                {(count > 0 || coming !== null) && <span aria-hidden="true">{" · "}</span>}
-                <button className="chipbtn" type="button" onClick={() => controller.goTo(undescribedAt)}>
-                  {undescribed === 1 ? "1 Foto ohne Beschreibung" : `${undescribed} Fotos ohne Beschreibung`}
-                </button>
-              </span>
-            )}
-          </small>
-        )}
-        {hasDraft && obstacle !== null && (
-          <button className="bar-why chipbtn" type="button" onClick={() => controller.goTo(obstacle.path)}>
-            „{obstacleLabel(editing, obstacle.path)}“ {obstacle.missing ? "fehlt noch" : "stimmt noch nicht"}
-          </button>
-        )}
+      <div className="bar-says">
+        <div className="bar-status" data-state={mark} role="status">
+          <i className="dot" aria-hidden="true" />
+          <span>{says}</span>
+          {(count > 0 || coming !== null || undescribed > 0) && (
+            <small>
+              {(count > 0 || coming !== null) && saved}
+              {/* A phone has no room for more than that it is saved. The line about the colleague stands right below. */}
+              {counts && <span className="bar-more">{`: ${counted(waiting)}${others.length === 0 ? "" : `, ohne die von ${others.join(" und ")}`}`}</span>}
+              {days !== null && days > 0 && count > 0 && ` · ${draftAge(days)}`}
+              {undescribed > 0 && undescribedAt !== null && (
+                <span className="bar-photos">
+                  {(count > 0 || coming !== null) && <span aria-hidden="true">{" · "}</span>}
+                  <button className="chipbtn" type="button" onClick={() => controller.describe(undescribedAt)}>
+                    {undescribed === 1 ? "1 Foto ohne Beschreibung" : `${undescribed} Fotos ohne Beschreibung`}
+                  </button>
+                </span>
+              )}
+            </small>
+          )}
+          {hasDraft && obstacle !== null && (
+            <button className="bar-why chipbtn" type="button" onClick={() => controller.goTo(obstacle.path)}>
+              „{obstacleLabel(editing, obstacle.path)}“ {obstacle.missing ? "fehlt noch" : "stimmt noch nicht"}
+            </button>
+          )}
+        </div>
+        {/* On the line that says what is saved, once nothing waits: it is there before a Publish, and comes with none. */}
+        {!media && editing.page !== Api.SITE && count === 0 && coming === null && <SeeOnline page={page} path={editing.path} live={editing.live} />}
       </div>
       <div className="bar-acts">
+        {/* First of all, so that it comes and goes without moving the others. Before it is online, the draft is dropped
+            here, and after that, what was put online is taken back. */}
+        {done?.kind === "published" && !done.draft.created ? <RevertButton published={done} title={title} controller={controller} /> : hasDraft && done?.kind !== "published" ? <Discard editing={editing} controller={controller} /> : <span className="btn-sec bar-room" aria-hidden="true" />}
         {done?.kind === "published" && done.draft.created ? (
           // A new Page goes off the Website and stays in the list: nothing anyone wrote is at stake.
           <TakeOffline controller={controller} below={undefined} className="btn-sec" />
@@ -127,8 +135,6 @@ export function Status({ controller, title, page, editing }: { readonly controll
             Schritt zurück
           </button>
         )}
-        {/* Before it is online, the draft is dropped here, and after that, what was put online is taken back. */}
-        {done?.kind === "published" && !done.draft.created ? <RevertButton published={done} title={title} controller={controller} /> : hasDraft && done?.kind !== "published" && <Discard editing={editing} controller={controller} />}
         <VerlaufButton editing={editing} />
         <PlanButton disabled={!stand.ready || moved.length > 0} isReady={() => !controller.showObstacles()} />
         <Press className="btn-pub" running={doing === "publish"} onPress={() => void controller.publish().then(showWhyNot)} disabled={!stand.ready}>
@@ -139,23 +145,31 @@ export function Status({ controller, title, page, editing }: { readonly controll
   )
 }
 
+const DISCARD = "Änderungen verwerfen"
+
 /** Drops the draft, wherever one is and however old it is, with one question. */
 function Discard({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
   const [asking, setAsking] = useState(false)
-  const waiting = useAtomValue(Editor.countAtom)
+  const waiting = Math.max(1, useAtomValue(Editor.waitingAtom))
   // On a Page that is online, "Entwurf" sounded like the whole of it.
-  const what = editing.created ? "Entwurf verwerfen" : waiting === 1 ? "Änderung verwerfen" : "Änderungen verwerfen"
+  const what = editing.created ? "Entwurf verwerfen" : waiting === 1 ? "Änderung verwerfen" : DISCARD
   return (
     <>
       <button className="btn-sec btn-names" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)}>
-        {what}
+        {editing.created ? (
+          what
+        ) : (
+          <span className="wide" data-other={DISCARD}>
+            {what}
+          </span>
+        )}
       </button>
       {asking && (
         <Modal title={`${what}?`} onClose={() => setAsking(false)}>
           <p className="rg-p">
             {editing.created
-              ? "Was du hier geschrieben hast, verschwindet. Online war es noch nicht."
-              : `${waiting === 1 ? "Deine Änderung verschwindet" : `Deine ${waiting} Änderungen verschwinden`}. Online bleibt alles so, wie es ist.`}
+              ? "Was du hier geschrieben hast, kommt in den Papierkorb. Online war es noch nicht."
+              : `${waiting === 1 ? "Deine Änderung kommt" : `Deine ${waiting} Änderungen kommen`} in den Papierkorb. Online bleibt alles so, wie es ist.`}
           </p>
           <div className="dlg-b">
             <button
@@ -227,9 +241,11 @@ export function TakeOffline(props: { readonly controller: Editor.Controller; rea
 
 const KEYS: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $sort: "Reihenfolge", $slug: "Adresse", $status: Visibility.QUESTION, $file: "Fassung", $media: "Datei" }
 
+const FILE_FIELDS: Readonly<Record<string, string>> = { alt: "Beschreibung des Bildes", focus: "Ausschnitt des Fotos" }
+
 /** A Field's label in the Formular, with its language when it is a Translation. */
 const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string, at = labelAt) =>
-  page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${KEYS[field] ?? choiceAt(editing, field)?.label ?? at(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
+  page !== undefined ? (FILE_FIELDS[field] ?? "Datei") : `${KEYS[field] ?? choiceAt(editing, field)?.label ?? at(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
 
 /** What a conflict calls the place it is at. */
 export const conflictAt = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) => labelOf(editing, field, lang, page, spokenAt)

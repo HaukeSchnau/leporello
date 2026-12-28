@@ -30,7 +30,7 @@ final readonly class PageOffline
     /** @return Answer|array{result: 'unchanged'|'unknown'} `unchanged` when the Page is offline already */
     public function __invoke(string $author, string $id): array
     {
-        return $this->publish->write(function () use ($author, $id): ChangeSet|array {
+        return $this->publish->write(function () use ($author, $id): Together|array {
             $pages = new Pages($this->content, $this->files);
             if ($pages->pathOf($id) === null) {
                 return ['result' => 'unknown'];
@@ -40,11 +40,8 @@ final readonly class PageOffline
                 return ['result' => 'unchanged'];
             }
             $set = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("$this->content/.changes"), $author, TestHooks::now(), $this->log()->head(), [new FieldChange($id, Page::STATUS, null, $status, 'draft')]);
-            if ($this->publish->refusal($set) === null) {
-                (new EditingChangeSets($this->content, $this->schema, $this->publish))->goesOffline($author, $id);
-            }
 
-            return $set;
+            return (new EditingChangeSets($this->content, $this->schema, $this->publish))->withOffline($set, $author, $id);
         });
     }
 

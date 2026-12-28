@@ -173,8 +173,9 @@ final readonly class Values
      * @param array<mixed> $field the Field's entry in the dump
      * @param mixed $stored the value stored in the source language
      * @param bool $hidden whether another Field's value hides it, so that it reads as empty in every language
+     * @param ?Text $describes the Field beside an image that says what it shows
      */
-    public function of(string $owner, string $path, array $field, mixed $stored, bool $hidden = false): mixed
+    public function of(string $owner, string $path, array $field, mixed $stored, bool $hidden = false, ?Text $describes = null): mixed
     {
         $stored = $hidden ? null : $stored;
         $type = is_string($field['type'] ?? null) ? $field['type'] : '';
@@ -197,7 +198,7 @@ final readonly class Values
                     if (!in_array($crop, self::strings($field['crops'] ?? []), true)) {
                         $this->links->cutUndeclared($owner, $name, $crop);
                     }
-                })
+                }, $describes)
                 : new Image($id, $path, null, new Url($id, $path, null), null, null),
             $type === 'file' && ($value === null || is_string($value)) => $value === null ? null : $this->links->file($value),
             $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $this->noted($path, $value),

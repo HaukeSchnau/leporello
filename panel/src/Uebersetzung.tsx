@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { type RefObject, useContext, useEffect, useMemo, useRef } from "react"
+import { Ahead } from "./Ahead.ts"
 import { Api } from "./Api.ts"
 import { Card } from "./Card.ts"
 import { Caret } from "./Caret.ts"
@@ -412,7 +413,7 @@ export function TranslationInput({ field, path, lang, controller }: TranslatedPr
 }
 
 /** Puts the cursor in the Field once, when it is the one the person asked for. */
-export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | null>, input = "input, textarea, [contenteditable=true]") => {
+export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | null>, input = "input:not([type=file]), textarea, [contenteditable=true]") => {
   const registry = useContext(RegistryContext)
   const wanted = useAtomValue(Editor.focusAtom) === path && path !== null
   useEffect(() => {
@@ -435,6 +436,7 @@ export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | nu
       registry.set(Editor.clickedAtom, null)
       if (clicked === "beside") return
       target?.focus({ preventScroll: true })
+      Ahead.land(target)
       if (clicked === null || target === undefined) return
       Caret.put(target, clicked)
       // In a long text the words that were clicked may lie far below its start.

@@ -52,7 +52,7 @@ export function AddFiles(props: { readonly list: Dump.ListField; readonly field:
             controller.addFiles(path, list, field.name, kinds, chosen)
           }}
         />
-        {many} hinzufügen
+        {many} hochladen
       </label>
       <button ref={pick} className="btn-sm" type="button" aria-haspopup="dialog" onClick={() => setPicking(true)}>
         {photos ? "Aus den Fotos wählen" : "Aus den Dokumenten wählen"}

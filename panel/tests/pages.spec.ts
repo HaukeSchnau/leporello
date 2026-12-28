@@ -128,9 +128,7 @@ for (const width of [1440, 390]) {
       await open(page, "Über die Backstube")
       await openSettings(page)
       await page.getByRole("button", { name: "Seite löschen" }).click()
-      await expect(status(page)).toContainText("Online, soll gelöscht werden")
-      await expect(page.getByRole("textbox", { name: "Titel (Pflichtfeld)" })).toHaveCount(0)
-      await page.getByRole("button", { name: "Seite löschen" }).click()
+      await page.getByRole("dialog").getByRole("button", { name: "Seite löschen" }).click()
 
       await expect(page.getByText("ist gelöscht und liegt im Papierkorb.")).toBeVisible()
       await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()

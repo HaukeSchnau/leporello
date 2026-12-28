@@ -1,3 +1,4 @@
+import { RegistryContext } from "@effect/atom-react"
 import { Extension, getSchema, Node, type NodeViewRenderer } from "@tiptap/core"
 import Bold from "@tiptap/extension-bold"
 import Document from "@tiptap/extension-document"
@@ -11,9 +12,11 @@ import { dropCursor } from "@tiptap/pm/dropcursor"
 import { GapCursor, gapCursor } from "@tiptap/pm/gapcursor"
 import { Plugin, type Selection, TextSelection } from "@tiptap/pm/state"
 import { type Editor as TipTap, EditorContent, NodeViewWrapper, type ReactNodeViewProps, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react"
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
+import { useAtomValue } from "@effect/atom-react"
+import { type FormEvent, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
+import { Editor } from "./Editor.ts"
 import { EmbedLine } from "./EmbedLine.tsx"
 import { FieldPath } from "./FieldPath.ts"
 import { Link } from "./Link.ts"
@@ -220,10 +223,15 @@ const focusAfter = (editor: TipTap, id: string) => {
   editor.view.focus()
 }
 
+/** Up to how many characters a text is a short one, which needs no large box. */
+const SHORT = 400
+
 export const Modal = (props: { readonly title: string; readonly className?: string; readonly onClose: () => void; readonly children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useEffect(() => {
+    // What scrolls can take the focus too, and would get it before the first box inside it.
+    ref.current?.querySelector(".dlg-scroll :is(input, select, textarea, button):enabled")?.setAttribute("autofocus", "")
     ref.current?.showModal()
   }, [])
   return (
@@ -245,23 +253,29 @@ export const Modal = (props: { readonly title: string; readonly className?: stri
 function LinkDialog(props: { readonly href: string | null; readonly onSet: (href: string) => void; readonly onRemove: () => void; readonly onClose: () => void }) {
   const [href, setHref] = useState(props.href)
   const [missing, setMissing] = useState(false)
+  const marked = useRef<string | undefined>(undefined)
+  const mark = useCallback((target: string | undefined) => void (marked.current = target), [])
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (href !== null && Link.isHref(href)) return props.onSet(href)
-    setMissing(href === null)
+    const target = marked.current ?? href
+    if (target !== null && Link.isHref(target)) return props.onSet(target)
+    setMissing(target === null)
   }
   return (
-    <Modal title="Wohin führt der Link?" onClose={props.onClose}>
+    <Modal title="Wohin führt der Link?" className="dlg-steady" onClose={props.onClose}>
       <form onSubmit={submit}>
-        <LinkPicker
-          value={href}
-          autoFocus
-          problem={missing ? "Wähl aus, wohin der Link führen soll." : undefined}
-          onChange={(next) => {
-            setHref(next)
-            setMissing(false)
-          }}
-        />
+        <div className="dlg-scroll">
+          <LinkPicker
+            value={href}
+            autoFocus
+            onMarked={mark}
+            problem={missing ? "Wähl aus, wohin der Link führen soll." : undefined}
+            onChange={(next) => {
+              setHref(next)
+              setMissing(false)
+            }}
+          />
+        </div>
         <div className="dlg-b">
           <button className="btn-pri" type="submit">
             Link setzen
@@ -286,6 +300,8 @@ interface ToolsProps {
   readonly value: unknown
   /** Closes the open undo step, so the next edit starts its own. */
   readonly onSettle: () => void
+  /** Takes back what was done since the undo step `step`. */
+  readonly onUndoTo: (step: unknown) => void
   /** The inputs for an Embed's Fields; an Embed the Schema no longer declares has none. */
   readonly embedFields: (id: string, embed: Dump.Embed | undefined) => ReactNode
 }
@@ -335,6 +351,7 @@ function RichTextEditor(props: InputProps & { readonly holds: RichText.Holds }) 
           "aria-labelledby": props.labelledBy,
           "aria-describedby": props.describedBy,
           "aria-invalid": String(props.invalid),
+          ...((props.field.maxLength ?? Infinity) <= SHORT ? { "data-short": "" } : {}),
         },
       },
       onUpdate: ({ editor, transaction }) => {
@@ -370,7 +387,14 @@ export function RichTextTools(
   const { editor, field, hooks } = props
   const targets = useTargets()
   const [link, setLink] = useState<{ readonly href: string | null } | null>(null)
-  const [editing, setEditing] = useState<string | null>(null)
+  const registry = useContext(RegistryContext)
+  /** The Embed whose dialog is open, and the last undo step before it was. */
+  const [opened, setOpened] = useState<{ readonly id: string; readonly after: unknown } | null>(null)
+  const editing = opened?.id ?? null
+  const setEditing = (id: string | null, after?: unknown) => {
+    if (id !== null) props.onSettle()
+    setOpened(id === null ? null : { id, after: after === undefined ? registry.get(Editor.lastStepAtom) : after })
+  }
   // The Embed whose dialog just closed. The editor takes the focus once the modal dialog is gone, since it makes the page inert.
   const [closed, setClosed] = useState<string | null>(null)
   const [inserting, setInserting] = useState(false)
@@ -380,6 +404,13 @@ export function RichTextTools(
     openLink: () => setLink({ href: editor.isActive("link") ? String(editor.getAttributes("link")["href"]) : null }),
     editEmbed: setEditing,
   }
+
+  // What the cursor is wanted for in an Embed has its box in the Embed's dialog.
+  const wanted = /\/(em_[^/]+)\//.exec(useAtomValue(Editor.focusAtom) ?? "")?.[1]
+  const isHere = wanted !== undefined && FieldPath.embeds(props.value).some((node) => node.attrs.id === wanted)
+  useEffect(() => {
+    if (isHere) setEditing(wanted)
+  }, [isHere, wanted])
 
   useEffect(() => {
     if (closed === null) return
@@ -426,9 +457,10 @@ export function RichTextTools(
     const node = FieldPath.newEmbed(name, embed)
     setInserting(false)
     props.onSettle()
+    const before = registry.get(Editor.lastStepAtom)
     editor.chain().focus().insertContent(node).run()
     props.onSettle()
-    setEditing(node.attrs.id)
+    setEditing(node.attrs.id, before)
   }
 
   return (
@@ -521,6 +553,13 @@ export function RichTextTools(
             setClosed(editingNode.attrs.id)
             props.onSettle()
           }}
+          onCancel={() => {
+            const after = opened?.after
+            setEditing(null)
+            setClosed(editingNode.attrs.id)
+            props.onSettle()
+            props.onUndoTo(after)
+          }}
         >
           {props.embedFields(editingNode.attrs.id, props.embeds[editingNode.attrs.type])}
         </EmbedDialog>
@@ -529,13 +568,16 @@ export function RichTextTools(
   )
 }
 
-function EmbedDialog(props: { readonly title: string; readonly onRemove: () => void; readonly onClose: () => void; readonly children: ReactNode }) {
+function EmbedDialog(props: { readonly title: string; readonly onRemove: () => void; readonly onCancel: () => void; readonly onClose: () => void; readonly children: ReactNode }) {
   return (
-    <Modal title={props.title} onClose={props.onClose}>
-      {props.children}
+    <Modal title={props.title} className="dlg-steady" onClose={props.onClose}>
+      <div className="dlg-scroll">{props.children}</div>
       <div className="dlg-b">
         <button className="btn-pri" type="button" onClick={props.onClose}>
           Fertig
+        </button>
+        <button className="btn-sm" type="button" onClick={props.onCancel}>
+          Abbrechen
         </button>
         <button className="btn-sm" type="button" onClick={props.onRemove}>
           Aus dem Text entfernen

@@ -1,0 +1,148 @@
+/* What one is about to press doesn't move: whatever comes and goes has its room from the start (Still.ts has the rest). */
+
+/* Two lines for what a Field says below its box, a hint or what is wrong. A text that needs another line takes one of them. */
+.fld-about {
+  align-items: start;
+  min-height: calc(1.45em + 1.5 * (14.5px + var(--up)));
+}
+:where(.fld):has(> .fld-about) {
+  margin-bottom: 4px;
+}
+.li-fs .fld:has(> .fld-about) {
+  margin-bottom: 0;
+}
+
+.grow[data-held],
+.rt-body[data-held] {
+  overflow-y: auto;
+}
+.grow[data-held] {
+  scrollbar-width: thin;
+}
+
+/* A text of any length starts with room to write, and always has a line left. */
+.rt-body {
+  min-height: calc(12lh + 12px);
+}
+.rt-body[data-short] {
+  min-height: calc(5lh + 12px);
+}
+@supports (height: calc-size(auto, round(up, size, 1px))) {
+  .rt-body {
+    height: calc-size(auto, round(up, size + 1lh, 4lh));
+  }
+}
+
+/* A description is a sentence, and three lines of it fit below a picture. */
+.cap .grow::after {
+  min-height: calc(3 * 1.4em + 12px);
+}
+
+/* A window whose content changes is as high from the start as it gets, and its buttons stay at its foot. */
+.dlg-steady[open] {
+  display: flex;
+  flex-direction: column;
+  height: min(600px, calc(100dvh - 32px));
+  max-height: none;
+}
+.dlg-steady > form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* However many hits there are, what stands below them stays. */
+.lk [role="listbox"] {
+  height: 260px;
+  max-height: none;
+}
+.tg > .hint[role="status"] {
+  min-height: 3em;
+}
+
+/* A hint that went leaves its room. */
+.went {
+  visibility: hidden;
+}
+
+/* The tick of the chosen answer has its room on each. */
+.vt-opt .vt-name::after,
+.pt [aria-pressed]::after {
+  content: " ✓" / "";
+}
+.vt-opt:not(:has(:checked)) .vt-name::after,
+.pt [aria-pressed="false"]::after {
+  visibility: hidden;
+}
+
+/* A label that changes has the width of the longer one from the start. */
+.wide {
+  display: inline-grid;
+  justify-items: center;
+}
+.wide::after {
+  content: attr(data-other);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+/* A photo's name has a line, and a file's another for its size. */
+.img-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.img-now[data-kind="file"] {
+  align-items: start;
+  min-height: 3em;
+}
+
+/* The bar keeps the place of "Änderungen verwerfen" while there is nothing to drop. On a phone it stands first in its row. */
+.bar-room {
+  visibility: hidden;
+}
+.bar-room::before {
+  content: "Änderungen verwerfen";
+}
+/* What an upload says needs the room more, and no button stands before it. */
+.bar:has(.up-sign) .bar-room {
+  display: none;
+}
+@media (max-width: 899px) {
+  .bar-acts > .bar-room {
+    display: none;
+  }
+  /* Four lines: what visitors see, and what is saved or the way to the website. */
+  .bar-says {
+    min-height: 68px;
+  }
+}
+
+/* The column goes on: a shade at its foot while there is more below. A browser without scroll timelines shows none. */
+@keyframes goes-on {
+  from,
+  97% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@media (min-width: 900px) {
+  .ws-card::after {
+    content: "";
+    position: sticky;
+    z-index: 2;
+    bottom: -30px;
+    display: block;
+    height: 28px;
+    margin-top: -28px;
+    background: linear-gradient(transparent, color-mix(in srgb, var(--c-ink) 14%, transparent));
+    opacity: 0;
+    pointer-events: none;
+    animation: goes-on linear both;
+    animation-timeline: scroll(nearest block);
+  }
+}

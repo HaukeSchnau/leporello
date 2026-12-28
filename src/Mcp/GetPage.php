@@ -104,10 +104,14 @@ final readonly class GetPage implements Tool
         } catch (ContentError $e) {
             throw new ToolError("The page $path cannot be read: {$e->getMessage()} leporello check reports it.");
         }
+        if ($this->site->access?->mayRead($page) === false) {
+            throw new ToolError("The page $path is not online, and the person you work for may not change it.");
+        }
         $template = $schema->template($page->template)
             ?? throw new ToolError("The page $path has the template $page->template, which the Schema does not declare.");
 
-        $read = new PageFields($page, Translations::states($page, $template, $schema), is_array($dump) ? $dump : []);
+        // Of a Page that is somebody else's, what visitors see.
+        $read = new PageFields($page, Translations::states($page, $template, $schema), is_array($dump) ? $dump : [], $this->site->access?->mayCreate($page->template) === false);
         $read->addAll();
         $tree = UrlTree::of($this->site);
         $url = $tree->urls($path)[$schema->sourceLanguage()] ?? null;

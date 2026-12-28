@@ -5,6 +5,7 @@ import { Attempt } from "./Attempt.ts"
 import { useNarrow } from "./Dock.tsx"
 import { Editor } from "./Editor.ts"
 import { Icon } from "./Icon.tsx"
+import { Lines } from "./Kollegen.tsx"
 import { Panel } from "./Panel.ts"
 import { Press } from "./Press.tsx"
 import { Route } from "./Route.ts"
@@ -14,7 +15,7 @@ import { Typed } from "./Typed.ts"
 // Scheduling: a draft gets a start and an optional end, and every scheduled change shows where it
 // stands, on its own screen and on its Page. Conflicts show on every screen, so the next login sees them.
 
-const labels: Readonly<Record<Schedule.State, string>> = { planned: "Geplant", warning: "Konflikt droht", conflict: "Konflikt", stuck: "Nicht online gegangen", missed: "Zeit verpasst", lost: "Geht nicht online" }
+const labels: Readonly<Record<Schedule.State, string>> = { planned: "Geplant", warning: "Konflikt droht", conflict: "Konflikt", stuck: "Nicht online gegangen", missed: "Zeit verpasst", lost: "Geht nicht online", held: "Zurückgehalten" }
 
 function Tag({ state }: { readonly state: Schedule.State }) {
   return (
@@ -38,6 +39,13 @@ const sentence = (entry: Api.Scheduled): string => {
     return `${isPast ? `Sollte am ${start} online gehen` : `Soll am ${start} online gehen`}. Das geht so nicht: ${gone}. Hol die Änderung ${
       entry.by === "assistant" ? "zurück zur Prüfung" : "in den Entwurf. Dort siehst du, was darin stand, und alles andere kannst du neu planen"
     }.`
+  }
+  if (state === "held") {
+    const back = entry.kind === "revert"
+    const what = entry.offline === true ? (back ? "wieder online kommen" : "von der Website gehen") : back ? "wieder zurückgenommen werden" : "online gehen"
+    const why = `${entry.held} hat das geplant und darf inzwischen nicht mehr alles davon ändern.`
+    if (entry.status === "approved") return `Soll am ${back ? end : start} ${what}, wird aber zurückgehalten: ${why} Gib es frei, wenn es dabei bleiben soll.`
+    return `Sollte am ${back ? end : start} ${what} und wurde zurückgehalten: ${why} ${back ? "Wähl ein neues Ende, oder heb es auf, wenn alles so bleiben soll." : `Wähl eine neue Zeit, oder veröffentliche es gleich: Hol die Änderung dafür ${entry.by === "assistant" ? "zurück zur Prüfung" : "in den Entwurf"}.`}`
   }
   if (entry.offline === true && state !== "stuck") {
     if (entry.kind === "revert" && state !== "conflict" && state !== "missed") return `Ist nicht online und kommt am ${end} wieder.${state === "warning" ? " Jemand hat das inzwischen anders eingestellt. So bleibt am Ende alles, wie es ist." : ""}`
@@ -169,6 +177,8 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
         </p>
       )}
       <p className="gpl-what">{sentence(entry)}</p>
+      {/* A Page that comes or goes is all there is to say, and the sentence says it. */}
+      {entry.offline !== true && entry.what.length > 0 && <Lines lines={entry.what} label={revert ? "Was dann auf der Website steht" : "Was online geht"} />}
       <p className="gpl-hint">
         {entry.changes === 1 ? "1 Änderung" : `${entry.changes} Änderungen`} {entry.by === "assistant" ? "von einem Assistenten" : entry.mine ? "von dir" : `von ${entry.name}`}
         {entry.note === null ? "" : `: ${entry.note}`}
@@ -182,12 +192,17 @@ function Entry(props: { readonly entry: Api.Scheduled; readonly controller: Edit
         <Times name={`zeiten ${entry.id}`} start={entry.start} end={entry.end ?? ""} submit="Zeiten speichern" onSubmit={move} onClose={() => setEditing(false)} />
       ) : (
         <div className="gpl-acts">
+          {state === "held" && entry.status === "approved" && (
+            <Press className="btn-sm" onPress={() => move(entry.start, entry.end).then(setProblem)}>
+              Freigeben
+            </Press>
+          )}
           {state !== "conflict" && state !== "lost" && (
             <button className="btn-sm" type="button" onClick={() => setEditing(true)}>
               {revert ? "Ende ändern" : "Zeiten ändern"}
             </button>
           )}
-          {entry.end !== null && (revert || (state !== "conflict" && state !== "missed" && state !== "lost")) && (
+          {entry.end !== null && (revert || state === "planned" || state === "warning" || state === "stuck") && (
             <Press className="btn-sm" onPress={cancelEnd}>
               Ende aufheben
             </Press>
@@ -233,6 +248,7 @@ export function GeplantOnPage(props: { readonly controller: Editor.Controller; r
   const live = useAtomValue(Editor.liveAtom)
   const wants = useAtomValue(Editor.valueAtom("$status"))
   const offline = live !== "draft" && live !== null && wants === "draft"
+  const lines = useDraftLines(planning)
   const close = () => {
     registry.set(Schedule.planningAtom, false)
     if (offline) props.controller.planOffline(false)
@@ -242,6 +258,7 @@ export function GeplantOnPage(props: { readonly controller: Editor.Controller; r
       {planning && (count > 0 || live === "draft") && (
         <section className="card gpl-card" aria-label={offline ? "Später von der Website nehmen" : "Später veröffentlichen"}>
           <h2 className="card-t">{offline ? "Wann soll die Seite von der Website?" : live === "draft" ? "Wann soll die Seite wieder online gehen?" : "Wann sollen deine Änderungen online gehen?"}</h2>
+          {!offline && lines.length > 0 && <Lines lines={lines} label="Was online geht" />}
           <Times name={`einplanen ${record}`} offline={offline} start="" end="" submit={offline ? "Später von der Website nehmen" : "Später veröffentlichen"} onSubmit={props.controller.publishLater} onClose={close} />
         </section>
       )}
@@ -256,6 +273,28 @@ export function GeplantOnPage(props: { readonly controller: Editor.Controller; r
       )}
     </>
   )
+}
+
+/** What the open draft would change online, as the server holds it, while `isAsked`. */
+const useDraftLines = (isAsked: boolean): ReadonlyArray<string> => {
+  const registry = useContext(RegistryContext)
+  const open = useAtomValue(Editor.openAtom)
+  const id = open.kind === "editing" ? open.draft.changeSet : null
+  const saves = useAtomValue(Editor.savesAtom)
+  const [lines, setLines] = useState<ReadonlyArray<string>>([])
+  useEffect(() => {
+    if (!isAsked || id === null) return setLines([])
+    let here = true
+    void Attempt.run(
+      Api.teamDraft(id),
+      ({ what }) => here && setLines(what),
+      (failure) => typeof failure !== "string" && Panel.signedOut(registry, failure),
+    )
+    return () => {
+      here = false
+    }
+  }, [registry, isAsked, id, saves])
+  return lines
 }
 
 /** Opens the form that schedules the draft. */
@@ -303,7 +342,7 @@ export function GeplantNotice(props: { readonly quiet: boolean }) {
   }, [registry])
   if (props.quiet) return null
   return scheduled
-    .filter((entry) => entry.status !== "approved" || entry.lost.length > 0)
+    .filter((entry) => entry.status !== "approved" || entry.lost.length > 0 || entry.held !== undefined)
     .map((entry) => (
       <p className="notice gpl-notice" role="status" key={entry.id}>
         <Tag state={Schedule.stateOf(entry)} /> „{nameOf(entry)}“: {sentence(entry)}{" "}

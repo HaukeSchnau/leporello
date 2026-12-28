@@ -50,10 +50,10 @@ export function Formular(props: {
         {editing.page === Api.SITE ? (
           <span className="card-sub">Gilt für die ganze Website. Die Vorschau zeigt die Startseite.</span>
         ) : (
-          !editing.created && <Address page={summary} path={editing.path} />
+          !editing.created && <Address page={summary} path={editing.path} live={editing.live} />
         )}
       </header>
-      {pageChange === "delete" ? <Deleting editing={editing} controller={controller} /> : <PageFields {...props} template={props.dump.templates[summary?.template ?? ""]} />}
+      {pageChange === "delete" ? <Deleting controller={controller} /> : <PageFields {...props} template={props.dump.templates[summary?.template ?? ""]} />}
     </section>
   )
 }
@@ -601,6 +601,7 @@ function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextFie
           controller.schedule()
         }}
         onSettle={controller.settle}
+        onUndoTo={controller.undoTo}
         embedFields={(embed, definition) =>
           definition?.fields.map((sub) => <FieldEditor key={sub.name} field={sub} path={FieldPath.join(path, embed, sub.name)} controller={controller} />)
         }

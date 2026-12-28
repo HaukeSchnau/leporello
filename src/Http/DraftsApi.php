@@ -9,7 +9,6 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\ChangeWords;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\History;
-use Leporello\Changes\PreviewLinks;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Takeover;
 use Leporello\Content\Ids;
@@ -28,7 +27,7 @@ use Leporello\Users\People;
 
 /**
  * The drafts of the team: whose they are, what each would change, and how someone takes a colleague's over. Everyone
- * who logs in sees them all and may take any, as they may publish anything. PanelApi has checked the session.
+ * sees, and may take, each draft of what they may change. PanelApi has checked the session and the Right.
  *
  *     GET  drafts/<cs_>            whose it is, and what it would change
  *     GET  drafts/<cs_>/preview    the Page with it applied
@@ -64,10 +63,10 @@ final readonly class DraftsApi
         $this->words = new ChangeWords($this->schema, $this->titles->of(...));
     }
 
-    /** @return list<Draft> everyone's, the one saved last first */
+    /** @return list<Draft> everyone's on what the person may change, the one saved last first */
     public function all(Account $account): array
     {
-        return array_map(fn (ChangeSet $set): array => $this->entry($account, $set), $this->sets->allDrafts());
+        return array_map(fn (ChangeSet $set): array => $this->entry($account, $set), $this->theirs($this->sets->allDrafts()));
     }
 
     /** @return list<array{id: string, record: string, title: ?string, what: non-empty-list<string>, at: ?string, created?: string}> the drafts the person discarded and can have back, the last one first */
@@ -75,8 +74,17 @@ final readonly class DraftsApi
     {
         return array_map(
             fn (ChangeSet $set): array => ['at' => $set->rejectedAt()] + array_intersect_key($this->entry($account, $set), array_flip(['id', 'record', 'title', 'what', 'created'])),
-            $this->sets->dropped(PanelApi::author($account)),
+            $this->theirs($this->sets->dropped(PanelApi::author($account))),
         );
+    }
+
+    /**
+     * @param list<ChangeSet> $sets
+     * @return list<ChangeSet>
+     */
+    private function theirs(array $sets): array
+    {
+        return array_values(array_filter($sets, fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false));
     }
 
     /** @return list<Draft> what colleagues have open on $record, the one saved last first */
@@ -118,7 +126,7 @@ final readonly class DraftsApi
             // A photo that waits for the rest of its upload is of use to nobody else.
             $bring($set->author, $set->toJson());
         }
-        $answer = (new Takeover($this->site->content, $this->publish, $this->sets, $this->schema))(PanelApi::author($account), $id);
+        $answer = (new Takeover($this->publish, $this->sets, $this->schema))(PanelApi::author($account), $id);
         if ($answer['result'] !== 'taken') {
             return match ($answer['result']) {
                 'gone' => self::gone(),
@@ -126,7 +134,6 @@ final readonly class DraftsApi
                 'unfit' => PanelApi::json(409, ['error' => 'Eure Änderungen passen so nicht zusammen. Veröffentliche oder verwirf zuerst deine, dann kannst du diese übernehmen.', 'code' => 'unfit']),
             };
         }
-        PreviewLinks::of($this->site)->follow($id, $answer['id']);
         $left = $answer['left'];
 
         return PanelApi::json(200, [

@@ -69,7 +69,9 @@ export function Entwurf(props: { readonly draft: Api.TeamDraft; readonly control
           <div className="vl-acts">
             {/* While its author is at it, taking it over is the last thing to press. */}
             <Take draft={draft} controller={controller} className={draft.writing ? "btn-sec" : "btn-pri"} />
-            <p className="hint">Danach ist es dein Entwurf: Du schreibst ihn fertig und veröffentlichst ihn. {draft.by} erfährt davon.</p>
+            <p className="hint">
+              Danach ist es dein Entwurf: Du schreibst ihn fertig und veröffentlichst ihn. {draft.by} erfährt davon{draft.writing ? " und kann hier dann nicht weiterschreiben. Frag am besten kurz nach" : ""}.
+            </p>
           </div>
         </section>
       </div>
@@ -89,7 +91,7 @@ export function Entwurf(props: { readonly draft: Api.TeamDraft; readonly control
                 <ins className="vl-then">Unterstrichen</ins> ist neu, <del className="vl-gone">durchgestrichen</del> fällt weg.
               </p>
             )}
-            <Vergleich key={`${draft.id} ${draft.at}`} src={Api.draftUrl(draft.id, "preview", lang)} online={isNew ? null : Api.draftUrl(draft.id, "online", lang)} only="Neu" title={`Die Seite mit dem Entwurf von ${draft.by}`} />
+            <Vergleich key={`${draft.id} ${draft.at}`} src={Api.draftUrl(draft.id, "preview", lang)} online={isNew ? null : Api.draftUrl(draft.id, "online", lang)} only="Neu" gone="Fällt weg" title={`Die Seite mit dem Entwurf von ${draft.by}`} />
           </>
         )}
       </div>

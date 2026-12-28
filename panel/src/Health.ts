@@ -43,8 +43,8 @@ const checks: Readonly<Record<string, (check: Check) => Said>> = {
   webp: () => limit("Bilder laden etwas langsamer", "Der Server kann das sparsamste Bildformat nicht."),
   upload: (check) =>
     (check.maxBytes ?? 0) < EVERYDAY_BYTES
-      ? trouble("Größere Dateien lassen sich nicht hochladen", `Der Server nimmt nur Dateien bis ${Kind.size(check.maxBytes ?? 0)}.`)
-      : limit("Lange Videos lassen sich nicht hochladen", `Der Server nimmt Dateien bis ${Kind.size(check.maxBytes ?? 0)}.`),
+      ? trouble("Größere Dateien lassen sich nicht hochladen", `Der Server nimmt nur Dateien bis ${Kind.limit(check.maxBytes ?? 0)}.`)
+      : limit("Lange Videos lassen sich nicht hochladen", `Der Server nimmt Dateien bis ${Kind.limit(check.maxBytes ?? 0)}.`),
   flock: () => limit("Gleichzeitiges Bearbeiten", "Der Server kann es nicht auf dem üblichen Weg absichern, deshalb nimmt die Website einen anderen."),
   link: (check) =>
     typeof check.fallback === "string"

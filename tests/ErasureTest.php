@@ -72,6 +72,9 @@ final class ErasureTest extends TestCase
         $text = (glob("$this->site/media/" . self::PDF . '/*.txt') ?: [])[0] ?? '';
         file_put_contents($text, 'Rezept von ' . self::MARKER . "\n", FILE_APPEND);
         $this->plantDoctorReport();
+        // What the panel was answered as it sent the file.
+        @mkdir("$this->site/storage/state/uploads", 0777, true);
+        file_put_contents("$this->site/storage/state/uploads/01JFQ8000000000000000000F9", 'user:us_01JFQ8000000000000000000F9 stored ' . json_encode([201, 'Flyer ' . self::MARKER, []]) . "\n");
         $this->copyEverything();
         [$exitCode, $stdout] = $this->leporello(['media:replace', self::PDF, $this->writePdf()]);
         self::assertSame(0, $exitCode, $stdout);

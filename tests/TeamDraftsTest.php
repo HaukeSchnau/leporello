@@ -38,6 +38,12 @@ final class TeamDraftsTest extends TestCase
         $this->ben = ['cookie' => explode(';', $login['headers']['set-cookie'])[0], 'csrf' => self::string(self::decode($login['body'])['csrf'])];
     }
 
+    public function testWhoSeesADraftWithoutALinkIsEveryoneElseWhoCanLogIn(): void
+    {
+        self::assertSame(['ben.otto'], self::body($this->api('GET', 'pages/' . self::KURS . '/preview-links'))['team']);
+        self::assertSame(['anna'], self::body($this->asBen(fn (): array => $this->api('GET', 'pages/' . self::KURS . '/preview-links')))['team']);
+    }
+
     public function testAColleaguesDraftSaysWhoseItIsAndWhatItWouldChange(): void
     {
         $this->asBen(fn () => $this->save(self::KURS, 0, ['title' => 'Kurs am Hafen']));
@@ -279,6 +285,12 @@ final class TeamDraftsTest extends TestCase
         $file = self::map($other['file']);
         self::assertSame('image/jpeg', $file['type']);
         self::assertSame(200, $this->request('GET', self::string($file['url']), ['Cookie' => $this->anna['cookie']])['status']);
+
+        $set = self::map($this->asBen(fn (): array => self::map(self::body($this->api('GET', "media/$photo"))['changeSet'])));
+        $title = ['field' => 'title', 'before' => 'alt', 'after' => 'Der Ofen'];
+        $saved = $this->asBen(fn (): array => $this->api('PUT', "media/$photo/change-set", ['changeSet' => $set['id'], 'rev' => $set['rev'], 'changes' => [$title, ...self::rows($set['changes'])]]));
+        self::assertSame(200, self::map($saved)['status']);
+        self::assertSame(['Neue Fassung der Datei', 'Titel: „Der Ofen“ statt „alt“'], self::rows(self::body($this->api('GET', "media/$photo"))['others'])[0]['what'], 'A list has room for one line, and the file matters more.');
     }
 
     public function testATabHearsThatAColleaguePublishedWhatItShows(): void

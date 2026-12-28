@@ -302,6 +302,25 @@ final class OAuthTest extends TestCase
         self::assertSame(200, $this->token($refresh)['status'], 'Disabling blocks the connection; it does not spend the refresh token.');
     }
 
+    public function testAConnectionOfSomeoneWhoMayLessNowMayLessToo(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        file_put_contents($schema, str_replace("Template::make('termin', 'Termin')", "Template::make('termin', 'Termin')->area('Termine', new: 'Neuer Termin')->newestFirst('start')", (string) file_get_contents($schema)));
+        $this->tokens();
+        $ben = $this->createEditor($this->anna, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
+        $tokens = $this->connect(email: 'ben@backstube-moewe.test', password: 'Roggen und Dinkel 42');
+        $changed = $this->panel('PUT', "accounts/$ben/role", ['Content-Type' => 'application/json'], '{"role": "areas"}');
+        self::assertSame(200, $changed['status'], $changed['body']);
+
+        $renewed = $this->token(['grant_type' => 'refresh_token', 'refresh_token' => $tokens['refresh_token'], 'client_id' => self::CLAUDE]);
+
+        self::assertSame(200, $renewed['status'], $renewed['body']);
+        $token = self::string(self::at(self::decode($renewed['body']), 'access_token'));
+        $change = fn (string $page): string => $this->mcp($token, 'tools/call', ['name' => 'propose_change', 'arguments' => ['note' => 'Test', 'changes' => [['op' => 'set', 'page' => $page, 'version' => 'x', 'field' => 'title', 'value' => 'x']]]])['body'];
+        self::assertStringContainsString('Nothing was changed', $change('kontakt'));
+        self::assertStringContainsString('call get_page again', $change('termine/brotbackkurs'), 'An entry is still theirs.');
+    }
+
     public function testAUsedRefreshTokenEndsTheConnectionEvenWhileItsAccountIsDisabled(): void
     {
         $this->tokens();

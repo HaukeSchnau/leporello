@@ -22,6 +22,7 @@ final readonly class Image implements \Stringable
     /**
      * @param ?string $media the media ID the value names
      * @param (\Closure(string): void)|null $onCut hears of each shape the photo is cut to
+     * @param ?Text $describes the Field beside it that says what it shows, when the Schema names one (describedBy())
      */
     public function __construct(
         public string $page,
@@ -32,6 +33,7 @@ final readonly class Image implements \Stringable
         private ?File $file,
         private ?FieldTags $tags = null,
         private ?\Closure $onCut = null,
+        private ?Text $describes = null,
     ) {}
 
     public function __toString(): string
@@ -75,9 +77,16 @@ final readonly class Image implements \Stringable
         return $this->file?->credit() ?? new Text($this->page, "$this->field/credit", null);
     }
 
-    /** The file's alt text in the page's language, or in the source language when it has no Translation. */
+    /**
+     * The file's alt text in the page's language, or in the source language when it has no Translation. Where a Field
+     * beside the image describes it, that text, unless it is empty.
+     */
     public function alt(): Text
     {
+        if ($this->describes?->isEmpty() === false && $this->media !== null) {
+            return $this->describes;
+        }
+
         return $this->media === null ? new Text($this->page, "$this->field/alt", null) : new Text($this->media, 'alt', $this->picture?->alt);
     }
 
@@ -120,7 +129,7 @@ final readonly class Image implements \Stringable
         if ($crop !== null && $this->onCut !== null) {
             ($this->onCut)((string) $crop->value);
         }
-        $alt = $alt instanceof Text ? $alt->raw() : $alt ?? $picture->alt ?? '';
+        $alt = $alt instanceof Text ? $alt->raw() : $alt ?? $this->alt()->raw();
         $src = $picture->url;
         foreach ($picture->fallback as [$url, $width]) {
             if ($width <= self::SRC_WIDTH || $src === $picture->url) {
@@ -130,7 +139,7 @@ final readonly class Image implements \Stringable
 
         // The panel finds a picture by its address, as it finds a text by its words.
         $this->tags?->note($this->field, $src);
-        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority, 'data-crop' => $crop?->value, 'style' => $picture->focus === null ? null : "object-position: $picture->focus"];
+        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority, 'data-crop' => $crop?->value, 'style' => self::style($picture)];
         $more = '';
         foreach (array_filter($attributes, is_string(...)) as $name => $value) {
             $more .= " $name=\"" . self::escaped($value) . '"';
@@ -141,6 +150,16 @@ final readonly class Image implements \Stringable
             . '</picture>';
 
         return $this->tags?->mark($this->field, $html) ?? $html;
+    }
+
+    /** What the client chose for the photo, in its own `style`, so that it holds in every template and against the Site's CSS. */
+    private static function style(Picture $picture): ?string
+    {
+        return match (true) {
+            $picture->isWhole => 'object-fit: contain' . ($picture->around === null ? '' : "; background: url($picture->around) center / 100% 100%"),
+            $picture->focus !== null => "object-position: $picture->focus",
+            default => null,
+        };
     }
 
     /** @param Source $files */

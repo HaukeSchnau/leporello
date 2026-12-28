@@ -27,6 +27,13 @@ final class SchemaCheckTest extends TestCase
             ["Items::make('zeiten', 'Zeiten')->" => "Items::make('zeiten', 'Zeiten')->entry(' ')->"],
             [['path' => 'sectionTypes/oeffnungszeiten/zeiten', 'message' => "entry() needs the word for one item, as in entry('Person')"]],
         ];
+        yield 'an image described by no text, and one that asks for alt text besides' => [
+            ["maxLength(280),\n            Image::make('bild', 'Bild')->required()" => "maxLength(280),\n            Image::make('logo', 'Logo')->requireAlt()->describedBy('untertitel'),\n            Image::make('bild', 'Bild')->required()->describedBy('start')"],
+            [
+                ['path' => 'templates/termin/logo', 'message' => 'is described by untertitel, so it needs no alt text of its own: call required() on untertitel in place of requireAlt() here'],
+                ['path' => 'templates/termin/bild', 'message' => 'is described by start, which is no text among the same Fields'],
+            ],
+        ];
         yield 'an undeclared Tone' => [
             ["->tones('hell')\n            ->fields(\n                RichText" => "->tones('hell', 'creme')\n            ->fields(\n                RichText"],
             [['path' => 'sectionTypes/text', 'message' => 'accepts the Tone creme, which the Site does not declare']],

@@ -20,6 +20,8 @@ export interface Item {
 
 export interface Nav {
   readonly areas: ReadonlyArray<Areas.Area>
+  /** The Page that shows an Area's entries to visitors, by its ID: it is the Area's other side, and not one more Page. */
+  readonly shows: ReadonlyMap<string, Areas.Area>
   readonly start: Item
   /** What people work on. */
   readonly work: ReadonlyArray<Item>
@@ -38,16 +40,23 @@ const countOf = (area: Areas.Area, { pages, today }: Loaded): number =>
 
 export const make = (loaded: Loaded): Nav => {
   const areas = Areas.all(loaded.dump)
+  const isWhole = loaded.session.ask === undefined
   return {
     areas,
+    shows: new Map(
+      areas.toReversed().flatMap((area) => {
+        const page = Areas.above(area, loaded.dump, loaded.pages)
+        return page === undefined ? [] : [[page.id, area] as const]
+      }),
+    ),
     start: { key: "start", label: "Start", href: "#/", icon: "home" },
     work: [
       ...areas.map((area): Item => ({ key: area.name, label: area.label, href: Areas.href(area), icon: area.icon, count: countOf(area, loaded) })),
-      { key: "$pages", label: "Seiten", href: "#/seiten", icon: "page" },
+      ...(isWhole ? [{ key: "$pages", label: "Seiten", href: "#/seiten", icon: "page" } as const] : []),
       { key: "$documents", label: "Dokumente", href: "#/dokumente", icon: "document" },
       { key: "$photos", label: "Fotos", href: "#/fotos", icon: "photo" },
       ...(loaded.site === null ? [] : [{ key: "$site", label: loaded.site.title ?? "Auf allen Seiten", href: `#/seiten/${loaded.site.id}`, icon: "contact" } as const]),
-      ...(Object.keys(loaded.dump.forms).length === 0 ? [] : [{ key: "$inbox", label: "Anfragen", href: "#/anfragen", icon: "mail" } as const]),
+      ...(!isWhole || Object.keys(loaded.dump.forms).length === 0 ? [] : [{ key: "$inbox", label: "Anfragen", href: "#/anfragen", icon: "mail" } as const]),
     ],
     foot: [
       { key: "$website", label: "Website ansehen", href: "/", icon: "website", outside: true },
@@ -67,7 +76,7 @@ export const placeOf = (route: Route.Route, page: Api.PageSummary | undefined, n
     case "new":
       return route.template ?? "$pages"
     case "page":
-      return route.id === siteId ? "$site" : nav.areas.some((area) => area.name === page?.template) ? (page?.template ?? null) : "$pages"
+      return route.id === siteId ? "$site" : nav.areas.some((area) => area.name === page?.template) ? (page?.template ?? null) : (nav.shows.get(route.id)?.name ?? "$pages")
     case "pages":
       return "$pages"
     case "library":

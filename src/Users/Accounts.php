@@ -125,7 +125,7 @@ final readonly class Accounts
     /**
      * A new account, without a password until its person uses the link.
      *
-     * @param 'admin'|'editor' $role
+     * @param 'admin'|'editor'|'areas' $role
      * @param ?string $name what the admin calls the person, until they say it themselves
      * @param int $seconds how long the link lasts
      * @return array{AccountEntry, PasswordLink}
@@ -171,16 +171,37 @@ final readonly class Accounts
      * Disables the account and voids its open password links. Its sessions are the caller's to end.
      *
      * @return ?AccountEntry null when there is no such account
+     * @throws AccountError when nobody else is left to look after the accounts
      */
     public function disable(string $id): ?AccountEntry
     {
-        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => $record->disabledAt ?? TestHooks::now(), 'passwordLink' => null, 'resetLink' => null]);
+        return $this->change($id, function (\stdClass $record): \stdClass {
+            $this->refuseWithoutAdmin($record);
+
+            return (object) [...(array) $record, 'disabledAt' => $record->disabledAt ?? TestHooks::now(), 'passwordLink' => null, 'resetLink' => null];
+        });
     }
 
     /** @return ?AccountEntry null when there is no such account */
     public function enable(string $id): ?AccountEntry
     {
         return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => null]);
+    }
+
+    /**
+     * @param 'admin'|'editor'|'areas' $role
+     * @return ?AccountEntry null when there is no such account
+     * @throws AccountError when nobody else is left to look after the accounts
+     */
+    public function changeRole(string $id, string $role): ?AccountEntry
+    {
+        return $this->change($id, function (\stdClass $record) use ($role): \stdClass {
+            if ($role !== 'admin') {
+                $this->refuseWithoutAdmin($record);
+            }
+
+            return (object) [...(array) $record, 'role' => $role];
+        });
     }
 
     /**
@@ -225,15 +246,16 @@ final readonly class Accounts
      *
      * @param string $by the ID of the admin who does it, which the account keeps for the others to see
      * @return ?array{AccountEntry, PasswordLink} null when there is no such account
-     * @throws AccountError for an account that is not active
+     * @throws AccountError for an account that is not active, or when nobody else is left to look after the accounts
      */
     public function recover(string $id, string $by): ?array
     {
         $link = PasswordLink::mint(self::RECOVER_SECONDS);
-        $entry = $this->change($id, static function (\stdClass $record) use ($link, $by): \stdClass {
+        $entry = $this->change($id, function (\stdClass $record) use ($link, $by): \stdClass {
             if (self::status($record) !== 'active') {
                 throw new AccountError('Only an active account has something to recover.');
             }
+            $this->refuseWithoutAdmin($record);
 
             return (object) [...(array) $record, ...self::WITHOUT_FACTORS, 'passwordHash' => null, 'passwordLink' => $link->stored(), 'resetLink' => null, 'recovered' => (object) ['at' => TestHooks::now(), 'by' => $by]];
         });
@@ -524,6 +546,20 @@ final readonly class Accounts
     }
 
     /**
+     * Before $record stops being an active admin. Asked under the accounts' lock, so of two admins who do it to each
+     * other at once, the second is refused.
+     *
+     * @throws AccountError
+     */
+    private function refuseWithoutAdmin(\stdClass $record): void
+    {
+        $isAdmin = static fn (\stdClass $account): bool => $account->role === 'admin' && self::status($account) === 'active';
+        if ($isAdmin($record) && array_filter(iterator_to_array($this->all(), false), static fn (\stdClass $other): bool => $other->id !== $record->id && $isAdmin($other)) === []) {
+            throw new AccountError('The last admin stays one.');
+        }
+    }
+
+    /**
      * An admin who had a second factor keeps one; one who never had one is still enrolling.
      *
      * @throws AccountError
@@ -596,6 +632,8 @@ final readonly class Accounts
             PasswordLink::expiry($record->passwordLink ?? null),
             self::status($record) === 'active' && $record->role === 'admin' && !$factors->totp && $factors->passkeys === [],
             $recovered instanceof \stdClass && is_string($recovered->at ?? null) && is_string($recovered->by ?? null) ? ['at' => $recovered->at, 'by' => $recovered->by] : null,
+            // Recovering takes the password away.
+            is_string($record->passwordHash ?? null) || $recovered instanceof \stdClass,
         );
     }
 
@@ -644,7 +682,7 @@ final readonly class Accounts
     {
         if (
             !$record instanceof \stdClass || !is_string($record->id ?? null) || !is_string($record->email ?? null)
-            || !in_array($record->role ?? null, ['admin', 'editor'], true)
+            || !in_array($record->role ?? null, ['admin', 'editor', 'areas'], true)
         ) {
             throw new \RuntimeException('An account file is broken.');
         }

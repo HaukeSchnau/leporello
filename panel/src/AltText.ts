@@ -18,6 +18,9 @@ export const key = (file: string): string => `${file}${FIELD}`
 
 export const isKey = (key: string): boolean => key.startsWith("md_") && key.endsWith(FIELD)
 
+/** What the cursor goes to for the description of the photo in the image Field at `path`: the box for it stands with the photo. */
+export const at = (path: string): string => `${path}/$alt`
+
 /** The file whose alt text a draft key names. */
 export const file = (key: string): string => key.slice(0, -FIELD.length)
 
@@ -58,6 +61,8 @@ const requiringInOwn = (record: Record, file: string): ReadonlyArray<string> =>
 export interface Photo {
   readonly path: string
   readonly file: string
+  /** Whether a Field beside it says what it shows. */
+  readonly isDescribed: boolean
 }
 
 const photosIn = (record: Omit<Record, "draft">, fields: ReadonlyArray<Dump.Field>, values: Readonly<{ [name: string]: unknown }>, at: string): ReadonlyArray<Photo> =>
@@ -66,7 +71,7 @@ const photosIn = (record: Omit<Record, "draft">, fields: ReadonlyArray<Dump.Fiel
     const path = `${at}${field.name}`
     switch (field.type) {
       case "other":
-        return field.of === "image" && typeof value === "string" ? [{ path, file: value }] : []
+        return field.of === "image" && typeof value === "string" ? [{ path, file: value, isDescribed: field.describedBy !== undefined }] : []
       case "list":
         return FieldPath.items(value).flatMap((item) => photosIn(record, field.fields, item.fields, `${path}/${item.id}/`))
       case "sections":

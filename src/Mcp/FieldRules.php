@@ -29,7 +29,7 @@ final readonly class FieldRules
         $parts = match ($type) {
             'text' => ['text', ...self::maxLength($field, 'characters'), ($field['multiline'] ?? false) === true ? 'may hold line breaks' : 'one line'],
             'richtext' => [$this->markdown($field), ...self::maxLength($field, 'characters of text')],
-            'image' => ['image: a media ID, md_…'],
+            'image' => ['image: a media ID, md_…', ...(isset($field['describedBy']) ? ['its alt text is the field ' . self::text($field['describedBy']) . ' beside it'] : [])],
             'file' => ['file: a media ID, md_…' . (isset($field['types']) ? ', of ' . implode(' or ', array_map(static fn (mixed $kind): string => Upload::KINDS[self::text($kind)] ?? '', self::list($field['types']))) : '')],
             'pages' => ['ordered list of distinct Page IDs (pg_…)'
                 . (isset($field['of']) ? ' of ' . implode(' or ', array_map(self::text(...), self::list($field['of']))) : '')

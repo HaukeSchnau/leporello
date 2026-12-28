@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
-import { type FormEvent, type ReactNode, useContext, useEffect, useState } from "react"
+import { type FormEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { type Handed, HandOver } from "./Blatt.tsx"
@@ -17,8 +17,10 @@ import { Typed } from "./Typed.ts"
 
 /** What the open dialog asks before it happens, or the sheet that came of it. */
 type Asked =
-  | { readonly kind: "password" | "phone" | "end"; readonly account: Api.AccountEntry }
+  | { readonly kind: "password" | "phone" | "end" | "role"; readonly account: Api.AccountEntry }
   | { readonly kind: "sheet"; readonly handed: Handed }
+  /** Closed before it was printed or its link copied. It shows no second time. */
+  | { readonly kind: "unused"; readonly handed: Handed }
 
 const day = (iso: string) => new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })
 const until = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" })
@@ -28,7 +30,7 @@ const reasonOf = (account: Api.AccountEntry): Handed["reason"] => (account.statu
 
 const waitsFor = { invite: "Eingeladen, war noch nicht hier.", password: "Ein neues Passwort wartet.", phone: "Wartet auf ein neues Passwort." } as const satisfies Record<Handed["reason"], string>
 
-export function Accounts({ session, siteName }: { readonly session: Api.Session; readonly siteName: string }) {
+export function Accounts({ session, areas, siteName }: { readonly session: Api.Session; /** The Site's Areas, by name. */ readonly areas: ReadonlyArray<string>; readonly siteName: string }) {
   const registry = useContext(RegistryContext)
   const [accounts, setAccounts] = useState<ReadonlyArray<Api.AccountEntry> | null>(null)
   const [asked, setAsked] = useState<Asked | null>(null)
@@ -38,7 +40,9 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
   const [inviting, setInviting] = Typed.useTyped("einladung offen", false)
   const [name, setName] = Typed.useTyped("einladung name", "")
   const [email, setEmail] = Typed.useTyped("einladung email", "")
-  const [role, setRole] = Typed.useTyped<Api.AccountEntry["role"]>("einladung rolle", "editor")
+  // The least that anyone may do comes first, so that nobody gets more by a press too few.
+  const least = areas.length === 0 ? "editor" : "areas"
+  const [role, setRole] = Typed.useTyped<Api.Role>("einladung rolle", least)
   const { csrf } = session
 
   const run = async <A,>(effect: Effect.Effect<A, Attempt.Failure>, then: (value: A) => void) => {
@@ -56,14 +60,16 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
     setProblem(null)
     setAsked(next)
   }
+  const isUsed = useRef(false)
   const close = () => {
     setProblem(null)
-    setAsked(null)
+    setAsked((now) => (now?.kind === "sheet" && !isUsed.current ? { kind: "unused", handed: now.handed } : null))
   }
   const hand =
     (reason: Handed["reason"]) =>
     ({ account, link }: Api.AccountWithLink) => {
       replace(account)
+      isUsed.current = false
       setAsked({ kind: "sheet", handed: { reason, account, link } })
     }
 
@@ -73,7 +79,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
       setInviting(false)
       setName("")
       setEmail("")
-      setRole("editor")
+      setRole(least)
       hand("invite")(made)
     })
   }
@@ -116,7 +122,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
         <span className="row-n">{account.name ?? account.email}</span>
         <small>
           {account.name !== null && `${account.email} · `}
-          {account.status === "disabled" ? "Kommt nicht mehr hinein" : `Darf ${People.may[account.role]}`}
+          {account.status === "disabled" ? (account.wasIn ? "Kommt nicht mehr hinein" : "Einladung zurückgezogen, war nie hier") : `Darf ${lowered(People.may(account.role, areas))}`}
         </small>
         {account.enrolling && <small>Hat ein Passwort, muss aber den letzten Schritt der Anmeldung noch machen</small>}
         {account.recovered !== undefined && (
@@ -134,9 +140,17 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
   const ended = (accounts ?? []).filter((account) => account.status === "disabled")
   const actsOf = (account: Api.AccountEntry): ReactNode => {
     if (account.id === session.account.id) return <a href="#/zugang">Das bist du</a>
-    if (account.status === "invited") return button(reasonOf(account) === "invite" ? "Einladung zurückziehen" : "Zugang beenden", () => ask({ kind: "end", account }))
+    const rights = button("Rechte ändern", () => ask({ kind: "role", account }))
+    if (account.status === "invited")
+      return (
+        <>
+          {rights}
+          {button(reasonOf(account) === "invite" ? "Einladung zurückziehen" : "Zugang beenden", () => ask({ kind: "end", account }))}
+        </>
+      )
     return (
       <>
+        {rights}
         {account.linkExpiresAt === null && button("Passwort zurücksetzen", () => ask({ kind: "password", account }))}
         {button("Handy verloren", () => ask({ kind: "phone", account }))}
         {button("Zugang beenden", () => ask({ kind: "end", account }))}
@@ -174,8 +188,8 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
       )}
       {ended.length > 0 && (
         <>
-          <h2>Nicht mehr dabei</h2>
-          <ul className="rows" aria-label="Nicht mehr dabei">
+          <h2>Ohne Zugang</h2>
+          <ul className="rows" aria-label="Ohne Zugang">
             {ended.map((account) => line(account, button("Wieder zulassen", () => setDisabled(account.id, false))))}
           </ul>
         </>
@@ -192,18 +206,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
               <span className="fld-l">E-Mail-Adresse, mit der sich die Person anmeldet</span>
               <input className="in" type="email" autoComplete="off" required value={email} onChange={(event) => setEmail(event.currentTarget.value)} />
             </label>
-            <fieldset className="may">
-              <legend className="fld-l">Darf</legend>
-              {(["editor", "admin"] as const).map((each) => (
-                <label key={each}>
-                  <input type="radio" name="role" value={each} aria-labelledby={`may-${each}`} aria-describedby={`means-${each}`} checked={role === each} onChange={() => setRole(each)} />
-                  <span>
-                    <span id={`may-${each}`}>{People.may[each]}</span>
-                    <small id={`means-${each}`}>{People.means[each]}</small>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+            <Rights areas={areas} value={role} onChange={setRole} />
             <p className="hint">Du bekommst ein Blatt zum Ausdrucken mit einem QR-Code. Es gilt 30 Tage und nur einmal. Das Passwort wählt die Person selbst.</p>
             <Problem problem={problem} />
             <div className="dlg-b">
@@ -221,17 +224,86 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
         <Modal key={asked.kind} title={titleOf(asked)} onClose={close}>
           <Question
             asked={asked}
+            areas={areas}
             siteName={siteName}
             busy={busy}
             problem={problem}
             onClose={close}
+            onUse={() => void (isUsed.current = true)}
+            onBack={(handed) => setAsked({ kind: "sheet", handed })}
             onPassword={newLink}
             onPhone={(account, proof) => void run(Api.recover({ csrf, account: account.id, proof }), hand("phone"))}
+            onRole={(account, next) =>
+              void run(Api.changeRole({ csrf, account: account.id, role: next }), (entry) => {
+                replace(entry)
+                setAsked(null)
+                // What they had begun elsewhere is on the start page for the others.
+                void Panel.refreshPages(registry)
+              })
+            }
             onEnd={(account) => setDisabled(account.id, true)}
           />
         </Modal>
       )}
     </section>
+  )
+}
+
+/** A sentence that goes on after another word. */
+const lowered = (text: string) => text.slice(0, 1).toLowerCase() + text.slice(1)
+
+/** What someone may do, the least first. A Site without Areas has nothing less than all of it. */
+function Rights(props: { readonly areas: ReadonlyArray<string>; readonly value: Api.Role; readonly onChange: (role: Api.Role) => void }) {
+  const roles: ReadonlyArray<Api.Role> = props.areas.length === 0 && props.value !== "areas" ? ["editor", "admin"] : ["areas", "editor", "admin"]
+  return (
+    <fieldset className="may">
+      <legend className="fld-l">Darf</legend>
+      {roles.map((each) => (
+        <label key={each}>
+          <input type="radio" name="role" value={each} aria-labelledby={`may-${each}`} aria-describedby={`means-${each}`} checked={props.value === each} onChange={() => props.onChange(each)} />
+          <span>
+            <span id={`may-${each}`}>{People.may(each, props.areas)}</span>
+            <small id={`means-${each}`}>{People.means[each]}</small>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
+/** Another choice for someone who is on the team already, with what comes of what they have begun. */
+function ChangeRights(props: {
+  readonly account: Api.AccountEntry
+  readonly areas: ReadonlyArray<string>
+  readonly busy: boolean
+  readonly problem: string | null
+  readonly onChange: (role: Api.Role) => void
+  readonly onClose: () => void
+}) {
+  const { account } = props
+  const [role, setRole] = useState(account.role)
+  const name = People.called(account.displayName)
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (role === account.role) props.onClose()
+        else props.onChange(role)
+      }}
+    >
+      <Rights areas={props.areas} value={role} onChange={setRole} />
+      {role === "areas" && account.role !== "areas" && <p className="hint">Was {name} auf anderen Seiten angefangen hat, bleibt liegen. Du findest es auf „Start“ und kannst es übernehmen.</p>}
+      {role === "admin" && account.role !== "admin" && account.status === "active" && <p className="hint">{name} meldet sich danach neu an und richtet dabei das Handy oder das Gerät ein.</p>}
+      <Problem problem={props.problem} />
+      <div className="dlg-b">
+        <Press className="btn-pri" type="submit" running={props.busy}>
+          Speichern
+        </Press>
+        <button className="btn-sm" type="button" onClick={props.onClose}>
+          Abbrechen
+        </button>
+      </div>
+    </form>
   )
 }
 
@@ -244,28 +316,51 @@ const titleOf = (asked: Asked): string => {
       return `Passwort von ${asked.account.displayName} zurücksetzen?`
     case "phone":
       return `Hat ${asked.account.displayName} das Handy verloren?`
+    case "role":
+      return `Was darf ${asked.account.displayName}?`
     case "end":
       return invited(asked.account) ? `Einladung von ${asked.account.displayName} zurückziehen?` : `Zugang von ${asked.account.displayName} beenden?`
     case "sheet":
       return `Das Blatt für ${asked.handed.account.displayName}`
+    case "unused":
+      return "Noch nicht gedruckt und kein Link kopiert"
   }
 }
 
 /** What will happen, said before it does. */
 function Question(props: {
   readonly asked: Asked
+  readonly areas: ReadonlyArray<string>
   readonly siteName: string
   readonly busy: boolean
   readonly problem: string | null
   readonly onClose: () => void
+  readonly onUse: () => void
+  readonly onBack: (handed: Handed) => void
   readonly onPassword: (account: Api.AccountEntry) => unknown
   readonly onPhone: (account: Api.AccountEntry, proof: Api.Proof) => void
+  readonly onRole: (account: Api.AccountEntry, role: Api.Role) => void
   readonly onEnd: (account: Api.AccountEntry) => unknown
 }) {
   const { asked, busy, problem, onClose } = props
-  if (asked.kind === "sheet") return <HandOver handed={asked.handed} siteName={props.siteName} onDone={onClose} />
+  if (asked.kind === "sheet") return <HandOver handed={asked.handed} siteName={props.siteName} onUse={props.onUse} onDone={onClose} />
+  if (asked.kind === "unused")
+    return (
+      <>
+        <p className="rg-p">Ohne das Blatt oder den Link kommt {People.called(asked.handed.account.displayName)} nicht hinein, und beides siehst du nur jetzt.</p>
+        <div className="dlg-b">
+          <button className="btn-pri" type="button" onClick={() => props.onBack(asked.handed)}>
+            Zurück zum Blatt
+          </button>
+          <button className="btn-sm" type="button" onClick={onClose}>
+            Trotzdem schließen
+          </button>
+        </div>
+      </>
+    )
   const { account } = asked
   const name = People.called(account.displayName)
+  if (asked.kind === "role") return <ChangeRights account={account} areas={props.areas} busy={busy} problem={problem} onChange={(role) => props.onRole(account, role)} onClose={onClose} />
   if (asked.kind === "phone")
     return (
       <Proof label="Handy verloren" confirm="Sofort zurücksetzen" busy={busy} problem={problem} onProof={(proof) => props.onPhone(account, proof)} onCancel={onClose}>

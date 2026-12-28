@@ -21,13 +21,14 @@ const filesIn = (text: string): ReadonlySet<string> => new Set(text.match(/md_[0
 export const note = (registry: AtomRegistry.AtomRegistry, page: string, shown: Document, at: number) => registry.set(shownAtom, { page, at, files: filesIn(shown.body.innerHTML) })
 
 /**
- * The files of the draft that the page shows nowhere. Only a render of the draft as it is now can say so. While a save
- * and its render are on their way the last answer stays, so that the form doesn't jump under the pointer with each of them.
+ * The files of the draft that the page shows nowhere. Only a render of the draft as it is now can say so, which the
+ * server has to hold in full: a photo just chosen is on no page yet, and nothing is said of it until its own render.
+ * While a save and its render are on their way the last answer stays, so that the form doesn't jump under the pointer with each of them.
  */
 const hiddenAtom = Atom.make<Files | null>((get) => {
   const shown = get(shownAtom)
   const open = get(Editor.openAtom)
-  if (shown === null || open.kind !== "editing" || open.page !== shown.page || shown.at !== get(Editor.savesAtom) || get(Editor.savingAtom) !== "saved") return Option.getOrNull(get.self<Files | null>())
+  if (shown === null || open.kind !== "editing" || open.page !== shown.page || shown.at !== get(Editor.savesAtom) || get(Editor.statusAtom) !== "saved") return Option.getOrNull(get.self<Files | null>())
   return { page: shown.page, files: new Set([...filesIn(JSON.stringify(open.draft.values))].filter((file) => !shown.files.has(file))) }
 }).pipe(Atom.keepAlive)
 

@@ -21,10 +21,10 @@ describe("an Area's list", () => {
   it("says of each Page what visitors see and what still waits", () => {
     const waiting: Areas.Waiting = {
       drafts: [draft({ record: "c" })],
-      scheduled: [{ id: "cs", kind: "change", status: "approved", mine: false, by: "person", name: "Sabine", record: "d", title: null, note: null, start: "2027-01-04T08:00", end: null, changes: 1, moved: 0, lost: [] }],
+      scheduled: [{ id: "cs", kind: "change", status: "approved", mine: false, by: "person", name: "Sabine", record: "d", title: null, note: null, start: "2027-01-04T08:00", end: null, changes: 1, moved: 0, what: [], lost: [] }],
     }
     const pages = [page("a", TODAY, { created: true, draft: { changes: 1, days: 0 } }), page("b", TODAY, { draft: { changes: 1, days: 0 } }), page("c", TODAY), page("d", TODAY), page("e", TODAY), page("f", TODAY, { status: "unlisted" }), page("g", TODAY, { status: "draft" })]
-    expect(pages.map((entry) => Areas.stateOf(entry, waiting).text)).toEqual(["Entwurf", "Geändert, noch nicht online", "Entwurf von Thomas", "Geplant für 04.01.2027, 08:00 Uhr", "Online", "Nur mit Link", "Nicht online"])
+    expect(pages.map((entry) => Areas.stateOf(entry, waiting).text)).toEqual(["Entwurf", "Geändert, noch nicht online", "Geändert von Thomas, noch nicht online", "Geplant für 04.01.2027, 08:00 Uhr", "Online", "Nur mit Link", "Nicht online"])
   })
 
   it("lists a colleague's new Page, which opens as their draft", () => {

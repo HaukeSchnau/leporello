@@ -48,6 +48,8 @@ abstract readonly class View
 
         $hidden = isset($field['when'], When::hidden($this->fields, $this->stored)[$name]);
 
-        return $this->values->of(static::class, $this->path === '' ? $name : "$this->path/$name", $field, $this->stored->{$name} ?? null, $hidden);
+        $by = is_string($field['describedBy'] ?? null) && isset($this->fields[$field['describedBy']]) ? $this->read($field['describedBy']) : null;
+
+        return $this->values->of(static::class, $this->path === '' ? $name : "$this->path/$name", $field, $this->stored->{$name} ?? null, $hidden, $by instanceof Text ? $by : null);
     }
 }
