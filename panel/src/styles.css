@@ -1674,6 +1674,16 @@ p.hint {
   outline: 0;
 }
 
+/* A text grows by several lines at once, so that what stands below it seldom moves. Where the browser can't, by each line. */
+@supports (height: calc-size(auto, round(up, size, 1px))) {
+  .rt-body {
+    height: calc-size(auto, round(up, size, 4lh));
+  }
+  .grow[data-lines]::after {
+    height: calc-size(auto, round(up, size, 4lh));
+  }
+}
+
 .rt-body > :first-child {
   margin-top: 0;
 }
@@ -3913,6 +3923,9 @@ fieldset.lk-f {
 .lk .in {
   width: 100%;
   min-width: 0;
+}
+.lk > .fld-l {
+  margin: 6px 0 0;
 }
 
 /* ---------- what an image shows, under its buttons ---------- */

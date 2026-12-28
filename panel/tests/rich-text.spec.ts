@@ -69,7 +69,7 @@ for (const width of [1440, 390]) {
 
       await expect(editor).toContainText("Brot wie früher")
       await expect(toolbar.getByRole("button")).toHaveText(["Fett", "Kursiv", "Link", "Liste"])
-      await expect(toolbar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Große Überschrift", "Kleine Überschrift"])
+      await expect(toolbar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Zwischenüberschrift", "Kleinere Zwischenüberschrift"])
 
       await clear(page, editor)
       await paste(
@@ -163,6 +163,52 @@ for (const width of [1440, 390]) {
       await dialog.getByRole("button", { name: "Übernehmen" }).click()
       await expect(dialog).toBeHidden()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked(KURS))
+    })
+
+    test("with nothing marked, the word the cursor stands in or at is what gets the link", async ({ page, site }) => {
+      const formular = await open(page, site, "Neu in der Backstube")
+      const editor = formular.getByRole("textbox", { name: "Text" })
+      await clear(page, editor)
+      await page.keyboard.type("Zu den Möwen-Kursen gehen")
+      const link = formular.getByRole("toolbar", { name: "Text formatieren" }).getByRole("button", { name: "Link" })
+      const dialog = page.getByRole("dialog", { name: "Wohin führt der Link?" })
+      const href = { type: "link", attrs: { href: KURS } }
+      for (let i = 0; i < " gehen".length + 4; i++) await page.keyboard.press("ArrowLeft")
+      await link.click()
+      await expect(dialog.getByRole("button", { name: "Abbrechen" }), "One way out, not two.").toHaveCount(1)
+      await chooseTarget(dialog, "brotback", /^Brotbackkurs/)
+      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Zu den "), text("Möwen-Kursen", href), text(" gehen"))] })
+
+      // Escape leaves the window with the search in it, and the cursor is back in the text.
+      await editor.getByText("gehen").click()
+      await page.keyboard.press("End")
+      await link.click()
+      await page.keyboard.press("Escape")
+      await expect(dialog).toBeHidden()
+      await expect(editor).toBeFocused()
+
+      // Where no word is, the link brings its own.
+      await page.keyboard.press("End")
+      await page.keyboard.type(": ")
+      await link.click()
+      await chooseTarget(dialog, "brotback", /^Brotbackkurs/)
+      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Zu den "), text("Möwen-Kursen", href), text(" gehen: "), text("Brotbackkurs", href))] })
+    })
+
+    test("what stands below a text moves once in several lines, not with each", async ({ page, site }) => {
+      const formular = await open(page, site, "Neu in der Backstube")
+      const editor = formular.getByRole("textbox", { name: "Text" })
+      await clear(page, editor)
+      const heights = new Set<number | undefined>()
+      for (let i = 0; i < 10; i++) {
+        await page.keyboard.type(`Zeile ${i}`)
+        await page.keyboard.press("Shift+Enter")
+        heights.add((await editor.boundingBox())?.height)
+      }
+      expect(heights.size).toBeLessThanOrEqual(3)
+      expect(await editor.evaluate((box) => box.scrollHeight <= box.clientHeight)).toBe(true)
     })
 
     test("a table pasted from a spreadsheet keeps its cell texts apart", async ({ page, site }) => {
@@ -303,7 +349,7 @@ for (const width of [1440, 390]) {
       const toolbar = formular.getByRole("toolbar", { name: "Text formatieren" })
       await clear(page, editor)
 
-      await toolbar.getByRole("combobox", { name: "Textart" }).selectOption({ label: "Große Überschrift" })
+      await toolbar.getByRole("combobox", { name: "Textart" }).selectOption({ label: "Zwischenüberschrift" })
       await page.keyboard.type("Brot")
       await page.keyboard.press("Enter")
       await page.keyboard.type("Ab ")

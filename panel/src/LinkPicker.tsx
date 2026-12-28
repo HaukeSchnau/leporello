@@ -34,6 +34,14 @@ export const useTargets = () => {
   return { pages, files: library.kind === "loaded" ? library.files : null, open, sectionsOf, sectionAt }
 }
 
+/** Where an address is written. It takes what the search takes everywhere, and says so before anyone tries. */
+const WEBSITE: Tab = {
+  key: "website",
+  label: "Andere Website",
+  options: () => [],
+  write: { example: "www.beispiel.de", says: (query) => (query.trim() === "" ? "Auch eine E-Mail-Adresse oder Telefonnummer." : Link.NOT_A_TARGET[query.includes("@") ? "email" : "web"]) },
+}
+
 /** Runs something once the press that is under way is over, or at once when there is none. */
 const usePressing = () => {
   const isDown = useRef(false)
@@ -61,7 +69,9 @@ export function LinkPicker(props: {
   /** A problem or hint from outside, shown when the picker has none of its own. */
   readonly problem?: string | undefined
   readonly help?: string | undefined
-  /** Starts with the search open and the cursor in it, as in a dialog that asks for nothing else. */
+  /** Whether an address is what is most likely wanted, as where the other entries of the list all lead to other websites. */
+  readonly toWebsite?: boolean
+  /** In a window that asks for nothing else: the search is open with the cursor in it, and the window's own button closes it. */
   readonly autoFocus?: boolean
 }) {
   const { value } = props
@@ -89,6 +99,7 @@ export function LinkPicker(props: {
       { key: "pages", label: "Seiten", options: (query) => Targets.pages(pages, query).map((page) => Targets.pageOption(page, templates)) },
       { key: "documents", label: "Dokumente", options: Targets.files(files ?? [], (kind) => kind !== "image") },
       { key: "photos", label: "Fotos", options: Targets.files(files ?? [], (kind) => kind === "image") },
+      WEBSITE,
       ...(open === null || here.length === 0
         ? []
         : [{ key: "sections", label: "Auf dieser Seite", options: (query: string) => here.filter((section) => PageTree.matches(query, section.label)).map((section): Option => ({ id: `${open.page}#${section.id}`, title: section.label })) }]),
@@ -131,9 +142,10 @@ export function LinkPicker(props: {
         <TargetSearch
           tabs={tabs}
           label="Wohin soll der Link führen?"
-          placeholder="Suchen oder Adresse"
+          placeholder="Suchen"
           start={kind !== null && kind !== "page" && kind !== "file" && value !== null ? Link.textOf(value) : ""}
-          startTab={kind === "file" ? (file !== undefined && Kind.of(file.type) === "image" ? "photos" : "documents") : "pages"}
+          startTab={kind === "file" ? (file !== undefined && Kind.of(file.type) === "image" ? "photos" : "documents") : kind === "web" || (value === null && props.toWebsite === true) ? WEBSITE.key : "pages"}
+          {...(props.autoFocus === true ? { close: null } : {})}
           typed={(text) => Targets.typed(text, value)}
           onChoose={(option) => {
             pick(option.id)
@@ -159,27 +171,32 @@ export function LinkPicker(props: {
         </div>
       )}
       {!searching && page !== undefined && page.id !== open?.page && (sections.length > 0 || sectionGone) && (
-        <select
-          className={problem === undefined ? "in" : "in bad"}
-          aria-label="Stelle auf der Seite"
-          aria-invalid={problem !== undefined}
-          aria-describedby={`${id}-about`}
-          value={sectionGone ? "gone" : (place ?? "")}
-          onChange={(event) => pick(event.currentTarget.value === "" ? page.id : `${page.id}#${event.currentTarget.value}`)}
-        >
-          <option value="">Anfang der Seite</option>
-          {sectionGone && (
-            <option value="gone" disabled>
-              Abschnitt nicht mehr da
-            </option>
-          )}
-          {place !== null && !Link.isSection(place) && <option value={place}>Stelle „{place}“</option>}
-          {sections.map(({ id: at, label }) => (
-            <option key={at} value={at}>
-              {label}
-            </option>
-          ))}
-        </select>
+        <>
+          <label className="fld-l" htmlFor={`${id}-place`}>
+            Stelle auf der Seite
+          </label>
+          <select
+            id={`${id}-place`}
+            className={problem === undefined ? "in" : "in bad"}
+            aria-invalid={problem !== undefined}
+            aria-describedby={`${id}-about`}
+            value={sectionGone ? "gone" : (place ?? "")}
+            onChange={(event) => pick(event.currentTarget.value === "" ? page.id : `${page.id}#${event.currentTarget.value}`)}
+          >
+            <option value="">Anfang der Seite</option>
+            {sectionGone && (
+              <option value="gone" disabled>
+                Abschnitt nicht mehr da
+              </option>
+            )}
+            {place !== null && !Link.isSection(place) && <option value={place}>Stelle „{place}“</option>}
+            {sections.map(({ id: at, label }) => (
+              <option key={at} value={at}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </>
       )}
       {!searching && page !== undefined && page.id === open?.page && section !== undefined && <span className="hint">Abschnitt auf dieser Seite: {section.label}</span>}
       <div className="fld-about" id={`${id}-about`}>

@@ -21,6 +21,8 @@ export interface Tab<O extends Option = Option> {
   readonly key: string
   readonly label: string
   readonly options: (query: string) => ReadonlyArray<O>
+  /** Where the person writes what they mean rather than looks for it: what the box shows as an example, and what is said below it by what they wrote so far. */
+  readonly write?: { readonly example: string; readonly says: (query: string) => string }
 }
 
 /** How many a list shows. Whoever looks for one further down types a letter more. */
@@ -41,11 +43,12 @@ export function TargetSearch<O extends Option = Option>(props: {
   readonly onQuery?: (query: string) => void
   /** What to say below the list in place of how many there are, such as that more is on its way. */
   readonly note?: string | undefined
-  /** What the button that closes it says. */
-  readonly close?: string
+  /** What the button that closes it says, or null in a window whose own button does. */
+  readonly close?: string | null
 }) {
   const id = useId()
   const box = useRef<HTMLDivElement>(null)
+  const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState(props.start ?? "")
   const [at, setAt] = useState(0)
   const [chosen, setChosen] = useState(props.startTab)
@@ -67,7 +70,7 @@ export function TargetSearch<O extends Option = Option>(props: {
     else if (event.key === "ArrowUp") setAt(Math.max(0, at - 1))
     else if (event.key === "Enter") {
       if (active !== undefined) props.onChoose(active)
-    } else if (event.key === "Escape") props.onClose()
+    } else if (event.key === "Escape" && props.close !== null) props.onClose()
     else return
     // Enter would send a form around it, and Escape close the dialog it is in.
     event.preventDefault()
@@ -85,13 +88,14 @@ export function TargetSearch<O extends Option = Option>(props: {
     >
       <div className="tg-top">
         <input
+          ref={input}
           autoFocus
           // The address so far goes with the first letter typed, and stays for whoever only mends it.
           onFocus={(event) => event.currentTarget.select()}
           className="in"
           role="combobox"
           aria-label={props.label}
-          placeholder={props.placeholder}
+          placeholder={tab?.write?.example ?? props.placeholder}
           autoComplete="off"
           aria-expanded="true"
           aria-controls={id}
@@ -104,9 +108,11 @@ export function TargetSearch<O extends Option = Option>(props: {
           }}
           onKeyDown={onKeyDown}
         />
-        <button className="chipbtn" type="button" onClick={props.onClose}>
-          {props.close ?? "Abbrechen"}
-        </button>
+        {props.close !== null && (
+          <button className="chipbtn" type="button" onClick={props.onClose}>
+            {props.close ?? "Abbrechen"}
+          </button>
+        )}
       </div>
       {props.tabs.length > 1 && (
         <div className="lib-kinds" role="group" aria-label="Zeigen">
@@ -119,6 +125,7 @@ export function TargetSearch<O extends Option = Option>(props: {
               onClick={() => {
                 setChosen(key)
                 setAt(0)
+                input.current?.focus()
               }}
             >
               {label}
@@ -142,7 +149,7 @@ export function TargetSearch<O extends Option = Option>(props: {
         ))}
       </div>
       <span className="hint" role="status">
-        {props.note !== undefined ? props.note : options.length === 0 ? "Nichts passt dazu." : all.length > SHOWN ? `${SHOWN} von ${all.length.toLocaleString("de-DE")}. Tipp weiter, um sie einzugrenzen.` : ""}
+        {props.note !== undefined ? props.note : tab?.write !== undefined ? (typed === undefined ? tab.write.says(query) : "") : options.length === 0 ? "Nichts passt dazu." : all.length > SHOWN ? `${SHOWN} von ${all.length.toLocaleString("de-DE")}. Tipp weiter, um sie einzugrenzen.` : ""}
       </span>
     </div>
   )

@@ -34,7 +34,7 @@ final readonly class FieldRules
             'pages' => ['ordered list of distinct Page IDs (pg_…)'
                 . (isset($field['of']) ? ' of ' . implode(' or ', array_map(self::text(...), self::list($field['of']))) : '')
                 . (is_int($field['max'] ?? null) ? ", at most {$field['max']}" : '')],
-            'link' => ['link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment; pg_…#se_… leads to that Section'],
+            'link' => [($field['website'] ?? false) === true ? 'link to another website: an https or http URL' : 'link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment; pg_…#se_… leads to that Section'],
             'date' => [match ($field['withTime'] ?? false) {
                 true => 'date and time as YYYY-MM-DDTHH:MM',
                 'optional' => 'date as YYYY-MM-DD, or with a time as YYYY-MM-DDTHH:MM',

@@ -43,8 +43,16 @@ const TextField = Schema.Struct({
 export interface TextField extends Schema.Schema.Type<typeof TextField> {}
 
 /** The types whose rules are their type alone. */
-const PlainField = Schema.Struct({ ...common, type: Schema.Literals(["link", "time", "toggle", "tel", "email"]) })
+const PlainField = Schema.Struct({ ...common, type: Schema.Literals(["time", "toggle", "tel", "email"]) })
 export interface PlainField extends Schema.Schema.Type<typeof PlainField> {}
+
+const LinkField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("link"),
+  /** Whether it takes the address of another website and nothing else. */
+  website: Schema.optionalKey(Schema.Boolean),
+})
+export interface LinkField extends Schema.Schema.Type<typeof LinkField> {}
 
 const PagesField = Schema.Struct({
   ...common,
@@ -180,7 +188,7 @@ export interface CustomField {
   readonly editor?: string
 }
 
-export type Field = TextField | PlainField | PagesField | DateField | NumberField | SelectField | ColourField | RichTextField | ListField | SectionsField | CustomField | OtherField
+export type Field = TextField | PlainField | LinkField | PagesField | DateField | NumberField | SelectField | ColourField | RichTextField | ListField | SectionsField | CustomField | OtherField
 export type EditableField = Exclude<Field, OtherField>
 
 const otherCommon = {
@@ -210,6 +218,7 @@ const OtherField = Schema.Struct({ ...otherCommon, type: Schema.String }).pipe(
 const Field: Schema.Codec<Field, unknown> = Schema.Union([
   TextField,
   PlainField,
+  LinkField,
   PagesField,
   DateField,
   NumberField,
@@ -564,6 +573,7 @@ const valueOf = (field: EditableField, embeds: Embeds, kit: Kit): Schema.Codec<u
         ),
       )
     case "link":
+      if (field.website === true) return string(check((text) => Link.isHref(text) && Link.kindOf(text) === "web", Link.NOT_A_TARGET.web))
       return string(check(Link.isHref, "Erlaubt sind Links mit https://, http://, mailto: oder tel:."))
     case "date":
       return string(Schema.makeFilter((text: string) => isDate(text, field.withTime) || dateProblem(text, field)))

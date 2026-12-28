@@ -12,6 +12,7 @@ import { FieldPath } from "./FieldPath.ts"
 import { Files } from "./Files.ts"
 import type { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
+import { Link } from "./Link.ts"
 import { Lists } from "./Lists.ts"
 import { Lost } from "./Lost.ts"
 import type { Names } from "./Names.ts"
@@ -248,6 +249,17 @@ export const startAtom = Atom.family((path: string) =>
     if (open === undefined || field?.type !== "date" || field.after === undefined || isHidden(open, siblingOf(path, field.after))) return null
     const start = valueAt(open, siblingOf(path, field.after))
     return Predicate.isString(start) ? start : ""
+  }),
+)
+
+/** Whether the other entries of the list around a link Field all lead to other websites, so that this one most likely does. */
+export const besideWebsitesAtom = Atom.family((path: string) =>
+  Atom.make((get): boolean => {
+    const [, list, item, name] = /^(.+)\/(it_[^/]+)\/([^/]+)$/.exec(path) ?? []
+    const open = editing(get(openAtom))
+    if (open === undefined || list === undefined || name === undefined) return false
+    const others = FieldPath.items(valueAt(open, list)).flatMap((other) => (other.id === item || typeof other.fields[name] !== "string" ? [] : [other.fields[name]]))
+    return others.length > 0 && others.every((href) => Link.kindOf(href) === "web")
   }),
 )
 

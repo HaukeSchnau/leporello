@@ -73,6 +73,20 @@ final class LinkTargetsTest extends TestCase
         self::assertSame($problems, self::decode($stdout)['content']);
     }
 
+    public function testAFieldForAWebsiteTakesNoOtherTarget(): void
+    {
+        $schema = "$this->site/site/schema.php";
+        file_put_contents($schema, str_replace("Link::make('anmeldung', 'Anmeldung')", "Link::make('anmeldung', 'Anmeldung')->website()", (string) file_get_contents($schema), $count));
+        self::assertSame(1, $count);
+
+        foreach (['https://example.org/kurse' => true, 'http://example.org' => true, 'mailto:kurse@example.org' => false, 'tel:04298123456' => false, 'pg_01JFQ9H0ME0000000000000000' => false] as $href => $isFine) {
+            $this->writeLinks($href, ['https://example.org']);
+            [, $stdout] = $this->leporello(['check']);
+            $problem = $this->problem('anmeldung', 'only the http or https address of a website is allowed here, got ' . json_encode($href, JSON_UNESCAPED_SLASHES));
+            self::assertSame($isFine ? [] : [$problem], self::decode($stdout)['content'], $href);
+        }
+    }
+
     /** @param list<string> $hrefs one rich text link each, in the termin's teaser */
     private function writeLinks(string $anmeldung, array $hrefs): void
     {

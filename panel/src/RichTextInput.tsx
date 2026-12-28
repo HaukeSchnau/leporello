@@ -9,7 +9,7 @@ import Paragraph from "@tiptap/extension-paragraph"
 import Text from "@tiptap/extension-text"
 import { dropCursor } from "@tiptap/pm/dropcursor"
 import { GapCursor, gapCursor } from "@tiptap/pm/gapcursor"
-import { Plugin, TextSelection } from "@tiptap/pm/state"
+import { Plugin, type Selection, TextSelection } from "@tiptap/pm/state"
 import { type Editor as TipTap, EditorContent, NodeViewWrapper, type ReactNodeViewProps, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react"
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Draft } from "./Draft.ts"
@@ -34,14 +34,13 @@ export interface Hooks {
   readonly editEmbed: (id: string) => void
 }
 
-const SIZES = ["Große Überschrift", "Mittlere Überschrift", "Kleine Überschrift"]
-
-/** What a heading looks like beside the others there are, instead of its number in the outline of the page. */
-const headingName = (level: number, levels: ReadonlyArray<number>): string => {
-  const at = levels.toSorted((a, b) => a - b).indexOf(level)
-  if (levels.length === 1) return "Überschrift"
-  if (levels.length === 2) return at === 0 ? "Große Überschrift" : "Kleine Überschrift"
-  return SIZES[at] ?? "Sehr kleine Überschrift"
+/**
+ * What a heading is called: the first level the Field allows is the one a text is divided with, and the others go
+ * below it. One an update took from the Field has no place among them.
+ */
+const headingName = (level: number, allowed: ReadonlyArray<number>): string => {
+  const at = allowed.toSorted((a, b) => a - b).indexOf(level)
+  return at === -1 ? "Frühere Überschrift" : (["Zwischenüberschrift", "Kleinere Zwischenüberschrift", "Noch kleinere Zwischenüberschrift"][at] ?? `Zwischenüberschrift, Größe ${at + 1}`)
 }
 
 const isLevel = (level: number): level is Level => Number.isInteger(level) && level >= 1 && level <= 6
@@ -191,6 +190,15 @@ export const sync = (editor: TipTap, value: unknown) => {
   if (start === null || end === null) return
   const overlap = Math.max(0, start - Math.min(end.a, end.b))
   editor.view.dispatch(tr.replace(start, end.a + overlap, next.slice(start, end.b + overlap)).setMeta(SYNC, true))
+}
+
+/** The word the cursor stands in or at, which is what a link is set on when nothing is marked. */
+const wordAt = ({ $from, empty }: Selection): { readonly from: number; readonly to: number } | undefined => {
+  if (!empty || !$from.parent.isTextblock) return undefined
+  const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, "\n")
+  const before = /[\p{L}\p{N}\p{M}_-]*$/u.exec(text.slice(0, $from.parentOffset))?.[0].length ?? 0
+  const after = /^[\p{L}\p{N}\p{M}_-]*/u.exec(text.slice($from.parentOffset))?.[0].length ?? 0
+  return before + after === 0 ? undefined : { from: $from.pos - before, to: $from.pos + after }
 }
 
 const findEmbed = (editor: TipTap, id: string): { readonly pos: number; readonly size: number } | undefined => {
@@ -434,7 +442,7 @@ export function RichTextTools(
             <option value="p">Absatz</option>
             {levels.map((level) => (
               <option key={level} value={String(level)}>
-                {headingName(level, levels)}
+                {headingName(level, allowed)}
               </option>
             ))}
           </select>
@@ -474,8 +482,10 @@ export function RichTextTools(
           href={link.href}
           onSet={(href) => {
             setLink(null)
+            const word = editor.isActive("link") ? undefined : wordAt(editor.state.selection)
             const chain = editor.chain().focus().extendMarkRange("link")
-            if (editor.state.selection.empty && !editor.isActive("link"))
+            if (word !== undefined) chain.setTextSelection(word).setLink({ href }).setTextSelection(word.to).run()
+            else if (editor.state.selection.empty && !editor.isActive("link"))
               chain.insertContent({ type: "text", text: Link.wordsFor(href, targets.pages, targets.files ?? [], targets.sectionAt(href)?.name), marks: [{ type: "link", attrs: { href } }] }).run()
             else chain.setLink({ href }).run()
           }}
@@ -485,7 +495,8 @@ export function RichTextTools(
           }}
           onClose={() => {
             setLink(null)
-            editor.commands.focus()
+            // After Escape the browser gives the text the focus without the cursor, and what is typed then would be lost.
+            requestAnimationFrame(() => editor.view.focus())
           }}
         />
       )}

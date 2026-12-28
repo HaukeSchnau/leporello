@@ -9,6 +9,7 @@ import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
+import { Link } from "./Link.ts"
 import { LinkPicker } from "./LinkPicker.tsx"
 import { ListInput } from "./List.tsx"
 import { MediaInput } from "./MediaInput.tsx"
@@ -221,7 +222,7 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
     case "pages":
       return <PagesInput field={field} path={path} controller={controller} />
     case "link":
-      return <LinkInput field={field} path={path} controller={controller} />
+      return field.website === true ? <WebsiteInput field={field} path={path} controller={controller} /> : <LinkInput field={field} path={path} controller={controller} />
     case "tel":
       return <StringInput field={field} path={path} controller={controller} type="tel" />
     case "email":
@@ -374,9 +375,46 @@ function DateField({ field, path, controller }: EditorProps<Dump.DateField>) {
   )
 }
 
+/** A link Field that takes another website alone: its address, with or without the https:// in front. */
+function WebsiteInput({ field, path, controller }: EditorProps<Dump.LinkField>) {
+  const { value, props, write } = useInput(path, controller)
+  const stored = Predicate.isString(value) ? value : ""
+  const [text, setText] = useState(stored)
+  const [shown, setShown] = useState(stored)
+  if (shown !== stored) {
+    setShown(stored)
+    setText(stored)
+  }
+  return (
+    <Labeled id={props.id} field={field} path={path}>
+      <input
+        type="text"
+        inputMode="url"
+        autoCapitalize="none"
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="www.beispiel.de"
+        {...props}
+        value={text}
+        onChange={(event) => {
+          const next = Link.hrefFor("web", event.currentTarget.value, null) ?? ""
+          setText(event.currentTarget.value)
+          setShown(next)
+          write(next)
+        }}
+        onBlur={() => {
+          setText(stored)
+          props.onBlur()
+        }}
+      />
+    </Labeled>
+  )
+}
+
 /** A link Field: where it leads, picked by name or typed, never as an ID. */
-function LinkInput({ field, path, controller }: EditorProps<Dump.PlainField>) {
+function LinkInput({ field, path, controller }: EditorProps<Dump.LinkField>) {
   const [value, setValue] = useAtom(Editor.valueAtom(path))
+  const toWebsite = useAtomValue(Editor.besideWebsitesAtom(path))
   const problem = useAtomValue(Editor.problemAtom(path))
   return (
     <fieldset className="fld lk-f">
@@ -386,6 +424,7 @@ function LinkInput({ field, path, controller }: EditorProps<Dump.PlainField>) {
       </legend>
       <LinkPicker
         value={Predicate.isString(value) ? value : null}
+        toWebsite={toWebsite}
         none={field.required === true ? undefined : "Kein Link"}
         problem={problem}
         help={field.help}
