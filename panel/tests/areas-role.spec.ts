@@ -1,0 +1,242 @@
+import type { Page } from "@playwright/test"
+import { EMAIL, expect, go, openSetting, PASSWORD, places, type Site, test } from "./site.ts"
+
+// Someone who only writes news, on the starter Site with its events and news: an admin lets them in, they write a
+// report with a photo and put it online, and find nothing else of the Site to change, by the panel, the website or
+// the API. Later the admin gives them more. With LEPORELLO_SHOTS set to a folder, each run also saves screenshots there.
+
+test.use({ fixture: "starter" })
+
+const RITA = "rita@backstube-moewe.test"
+const HER_PASSWORD = "Roggen und Dinkel 42"
+const NEWS_ONLY = "Nur Termine und Aktuelles bearbeiten"
+
+const dialog = (page: Page) => page.getByRole("dialog")
+const row = (page: Page) => page.getByRole("listitem").filter({ hasText: RITA })
+
+const logIn = async (page: Page, site: Site) => {
+  await page.goto(`${site.url}/panel/`)
+  await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
+  await page.getByLabel("Passwort").fill(PASSWORD)
+  await page.getByRole("button", { name: "Anmelden", exact: true }).click()
+  await site.secondFactor(page)
+}
+
+const shot = async (page: Page, name: string) => {
+  const folder = process.env.LEPORELLO_SHOTS
+  if (folder === undefined) return
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme })
+    await page.screenshot({ path: `${folder}/${name}-${page.viewportSize()?.width}-${colorScheme}.png`, animations: "disabled" })
+  }
+  await page.emulateMedia({ colorScheme: "light" })
+}
+
+/** The admin invites Rita with the choice that stands first, and she sets her password with the link. */
+const letIn = async (page: Page, rita: Page) => {
+  await openSetting(page, "Team")
+  await page.getByRole("button", { name: "Jemanden einladen" }).click()
+  await dialog(page).getByLabel("Name", { exact: true }).fill("Rita Sommer")
+  await dialog(page).getByLabel(/^E-Mail-Adresse/).fill(RITA)
+  await expect(dialog(page).getByRole("radio")).toHaveCount(3)
+  await expect(dialog(page).getByLabel(NEWS_ONLY)).toBeChecked()
+  await shot(page, "einladen")
+  await dialog(page).getByRole("button", { name: "Einladung erstellen" }).click()
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
+  await dialog(page).getByRole("button", { name: "Link kopieren" }).click()
+  await expect(dialog(page).getByRole("button", { name: "Link kopiert" })).toBeVisible()
+  const link = await page.evaluate(() => navigator.clipboard.readText())
+  await dialog(page).getByRole("button", { name: "Fertig" }).click()
+  await expect(row(page)).toContainText("Darf nur Termine und Aktuelles bearbeiten")
+  await rita.goto(link)
+  await rita.getByLabel(/^Neues Passwort/).fill(HER_PASSWORD)
+  await rita.getByRole("button", { name: "Passwort speichern" }).click()
+  await expect(rita.getByRole("heading", { name: /, Rita\. Was steht an\?$/ })).toBeVisible()
+}
+
+const idOf = async (site: Site, path: string): Promise<string> => (JSON.parse(await site.read(`content/${path}/page.json`)) as { readonly id: string }).id
+
+for (const width of [1440, 390]) {
+  test(`who only writes news writes news, and finds nothing else, at ${width} px`, async ({ browser, page, site }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await logIn(page, site)
+    const rita = await (await browser.newContext({ viewport: { width, height: 900 }, locale: "de-DE" })).newPage()
+    await letIn(page, rita)
+
+    // The start page has her two tasks and nothing that leads elsewhere.
+    await expect(rita.getByRole("list", { name: "Was steht an?" }).getByRole("listitem")).toHaveText(["Neuer Termin", "Neuigkeit schreiben"])
+    for (const word of ["Seiten", "Name und Kontakt", "Anfragen", "Team und Zugang"]) await expect(rita.getByRole("link", { name: word, exact: true })).toHaveCount(0)
+    await shot(rita, "start")
+
+    // A report with a photo goes online.
+    await rita.getByRole("list", { name: "Was steht an?" }).getByRole("link", { name: "Neuigkeit schreiben" }).click()
+    await rita.getByRole("textbox", { name: "Titel" }).fill("Wir haben einen neuen Ofen")
+    await rita.getByRole("button", { name: "Weiter" }).click()
+    const formular = rita.getByRole("region", { name: "Formular" })
+    if (width === 390) await rita.getByRole("button", { name: "Alle Abschnitte" }).click()
+    await rita.getByRole("button", { name: "Abschnitt hinzufügen" }).first().click()
+    await rita.getByRole("menuitem", { name: /^Bild\b/ }).click()
+    await formular.getByLabel("Foto hochladen").setInputFiles(await site.photo("Ofen.jpg", 1600, 1200))
+    await formular.getByRole("textbox", { name: /^Beschreibung/ }).fill("Der neue Ofen in der Backstube")
+    await expect(rita.getByRole("status").filter({ has: rita.locator(".dot") })).toContainText("Gespeichert")
+    await rita.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+    await expect(rita.getByRole("status").filter({ has: rita.locator(".dot") })).toContainText("Veröffentlicht. Die Seite ist online.")
+    await shot(rita, "neuigkeit")
+    const news = rita.url().split("/").at(-1) ?? ""
+    await rita.goto(`${site.url}/aktuelles/`)
+    await expect(rita.getByRole("main")).toContainText("Wir haben einen neuen Ofen")
+
+    // The website has the button on her entry, and not on the Page around the list.
+    await expect(rita.getByRole("link", { name: "Seite bearbeiten" })).toHaveCount(0)
+    await rita.getByRole("main").getByRole("link", { name: /Wir haben einen neuen Ofen/ }).first().click()
+    await rita.getByRole("link", { name: "Seite bearbeiten" }).click()
+
+    // A click on what all Pages show says who may change it.
+    await rita.goto(`${site.url}/panel/#/seiten/${news}`)
+    const canvas = rita.frameLocator(".seite-frame")
+    await canvas.locator("footer address").click()
+    const note = rita.getByRole("group", { name: "Woher dieser Text kommt" })
+    await expect(note).toContainText("Steht in Name und Kontakt, für alle Seiten")
+    await expect(note).toContainText("Ändern kann das anna.")
+    await expect(note.getByRole("button")).toHaveCount(0)
+    await shot(rita, "gehoert-anderen")
+
+    // Neither the search nor an address leads to the start page.
+    await rita.goto(`${site.url}/panel/#/`)
+    await places(rita).getByRole("button", { name: "Suchen" }).click()
+    const search = rita.getByRole("combobox", { name: "Suchen" })
+    await search.fill("Startseite")
+    await expect(dialog(rita)).toContainText("Nichts passt dazu.")
+    await search.fill("Ofen")
+    await expect(dialog(rita).getByRole("option", { name: /Wir haben einen neuen Ofen/ })).toBeVisible()
+    await rita.keyboard.press("Escape")
+    const home = await idOf(site, "home")
+    await rita.goto(`${site.url}/panel/#/seiten/${home}`)
+    await expect(rita.getByRole("alert")).toHaveText(/Das kannst du nicht ändern\. Frag anna\./)
+    await shot(rita, "startseite")
+    for (const hash of ["seiten", "seiten/neu", "anfragen", "konten", "server"]) {
+      await rita.goto(`${site.url}/panel/#/${hash}`)
+      await expect(rita.getByRole("heading", { name: /Was steht an\?$/ })).toBeVisible()
+    }
+
+    // Nor does the API, with her own session and its token.
+    const before = await site.read("content/home/page.json")
+    const { csrf } = (await (await rita.request.get(`${site.url}/panel/api/session`)).json()) as { readonly csrf: string }
+    const send = async (method: string, route: string, data: unknown) => (await rita.request.fetch(`${site.url}/panel/api/${route}`, { method, headers: { "X-Leporello-Csrf": csrf }, data })).status()
+    expect(await send("PUT", `pages/${home}/change-set`, { changeSet: null, rev: 0, changes: [{ field: "title", before: null, after: "Gehackt" }] })).toBe(403)
+    expect(await send("POST", `pages/${home}/offline`, {})).toBe(403)
+    expect(await send("POST", "pages/order", { under: null, pages: [] })).toBe(403)
+    expect(await send("POST", "accounts", { email: "x@backstube-moewe.test", role: "admin" })).toBe(403)
+    expect(await site.read("content/home/page.json")).toBe(before)
+    await rita.context().close()
+  })
+}
+
+test("an admin gives someone more later, and takes it back with what they had begun", async ({ browser, page, site }) => {
+  await logIn(page, site)
+  const rita = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "de-DE" })).newPage()
+  await letIn(page, rita)
+  const change = async (to: string) => {
+    await row(page).getByRole("button", { name: "Rechte ändern" }).click()
+    await expect(dialog(page).getByRole("heading", { name: "Was darf Rita Sommer?" })).toBeVisible()
+    await dialog(page).getByLabel(to, { exact: true }).check()
+  }
+
+  await change("Die ganze Website bearbeiten")
+  await dialog(page).getByRole("button", { name: "Speichern" }).click()
+  await expect(row(page)).toContainText("Darf die ganze Website bearbeiten")
+  await rita.reload()
+  await expect(places(rita).getByRole("link", { name: "Seiten", exact: true })).toBeVisible()
+  await rita.goto(`${site.url}/panel/#/seiten/${await idOf(site, "home")}`)
+  await rita.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Backstube am Hafen")
+  await expect(rita.getByRole("status").filter({ has: rita.locator(".dot") })).toContainText("Gespeichert")
+
+  await change(NEWS_ONLY)
+  await expect(dialog(page)).toContainText("Was Rita auf anderen Seiten angefangen hat, bleibt liegen. Du findest es auf „Start“ und kannst es übernehmen.")
+  await shot(page, "rechte")
+  await dialog(page).getByRole("button", { name: "Speichern" }).click()
+  await expect(row(page)).toContainText("Darf nur Termine und Aktuelles bearbeiten")
+  await shot(page, "team")
+  await rita.goto(`${site.url}/panel/`)
+  await rita.reload()
+  await expect(rita.getByRole("list", { name: "Was steht an?" }).getByRole("listitem")).toHaveCount(2)
+  await expect(rita.getByText("Alles ist online.")).toBeVisible()
+
+  await go(page, "Start")
+  await page.getByRole("list", { name: "Noch nicht online" }).getByRole("link").first().click()
+  await page.getByRole("button", { name: "Ansehen" }).click()
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click()
+  await expect(page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })).toHaveValue("Backstube am Hafen")
+  await rita.context().close()
+})
+
+test("who looks after the accounts from now on logs in with a second factor first", async ({ browser, page, site }) => {
+  await logIn(page, site)
+  const rita = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "de-DE" })).newPage()
+  await letIn(page, rita)
+  await page.reload()
+  await row(page).getByRole("button", { name: "Rechte ändern" }).click()
+  await dialog(page).getByLabel("auch Zugänge verwalten").check()
+  await expect(dialog(page)).toContainText("Rita meldet sich danach neu an und richtet dabei das Handy oder das Gerät ein.")
+  await dialog(page).getByRole("button", { name: "Speichern" }).click()
+  await expect(row(page)).toContainText("Hat ein Passwort, muss aber den letzten Schritt der Anmeldung noch machen")
+
+  await places(rita).getByRole("link", { name: "Fotos", exact: true }).click()
+  await rita.reload()
+  await expect(rita.getByRole("heading", { name: "Noch ein Schritt, dann bist du drin" })).toBeVisible()
+  await expect(places(rita)).toHaveCount(0)
+  await rita.context().close()
+})
+
+for (const width of [1440, 390]) {
+  test(`what someone planned before they might do less waits for someone who lets it go on, at ${width} px`, async ({ browser, page, site }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await logIn(page, site)
+    await site.createEditor(RITA, HER_PASSWORD)
+    const rita = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "de-DE" })).newPage()
+    await rita.goto(`${site.url}/panel/#/seiten/${await idOf(site, "home")}`)
+    await rita.getByLabel("E-Mail-Adresse").fill(RITA)
+    await rita.getByLabel("Passwort").fill(HER_PASSWORD)
+    await rita.getByRole("button", { name: "Anmelden", exact: true }).click()
+    const title = rita.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
+    const was = await title.inputValue()
+    await title.fill("Backstube im Advent")
+    await expect(rita.getByRole("status").filter({ has: rita.locator(".dot") })).toContainText("Gespeichert")
+    await rita.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
+    const year = new Date().getFullYear() + 1
+    const planning = rita.getByRole("region", { name: "Später veröffentlichen" })
+    await planning.getByLabel("Online ab").fill(`${year}-12-20T08:00`)
+    await planning.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
+    await expect(rita.getByRole("region", { name: "Auf dieser Seite geplant" })).toBeVisible()
+
+    await openSetting(page, "Team")
+    await row(page).getByRole("button", { name: "Rechte ändern" }).click()
+    await dialog(page).getByLabel(NEWS_ONLY, { exact: true }).check()
+    await dialog(page).getByRole("button", { name: "Speichern" }).click()
+    await expect(row(page)).toContainText("Darf nur Termine und Aktuelles bearbeiten")
+
+    await page.goto(`${site.url}/panel/#/geplant`)
+    await page.reload()
+    const list = page.getByRole("region", { name: "Geplante Änderungen" })
+    await expect(list.getByText("Zurückgehalten", { exact: true })).toBeVisible()
+    await expect(list).toContainText(`Soll am 20.12.${year}, 08:00 Uhr online gehen, wird aber zurückgehalten: rita hat das geplant und darf inzwischen nicht mehr alles davon ändern.`)
+    await shot(page, "zurueckgehalten")
+
+    if (width === 390) {
+      await list.getByRole("button", { name: "Freigeben" }).click()
+      await expect(list).toContainText(`Geht am 20.12.${year}, 08:00 Uhr online und bleibt es.`)
+    } else {
+      // Its time comes and nobody has let it go on.
+      await site.wakeUpAt(`${year}-12-21T08:00:00Z`)
+      await page.reload()
+      await expect(list).toContainText(`Sollte am 20.12.${year}, 08:00 Uhr online gehen und wurde zurückgehalten`)
+      expect(JSON.parse(await site.read("content/home/page.json"))).toMatchObject({ fields: { title: was } })
+      await shot(page, "zurueckgehalten-danach")
+      await list.getByRole("button", { name: "Zeiten ändern" }).click()
+      await list.getByLabel("Online ab").fill(`${year + 1}-01-10T08:00`)
+      await list.getByRole("button", { name: "Zeiten speichern" }).click()
+      await expect(list).toContainText(`Geht am 10.01.${year + 1}, 08:00 Uhr online und bleibt es.`)
+    }
+    await rita.context().close()
+  })
+}

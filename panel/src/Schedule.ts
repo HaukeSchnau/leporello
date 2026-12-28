@@ -31,11 +31,12 @@ export const refresh = async (registry: AtomRegistry.AtomRegistry) => {
   if (Result.isSuccess(result) && isNewest()) registry.set(listAtom, result.success)
 }
 
-export type State = "planned" | "warning" | "conflict" | "stuck" | "missed" | "lost"
+export type State = "planned" | "warning" | "conflict" | "stuck" | "missed" | "lost" | "held"
 
-/** Where an entry stands. A planned one whose Fields someone changed since warns before its time comes, and so does one whose Field is gone. */
+/** Where an entry stands. A planned one whose Fields someone changed since warns before its time comes, and so does one whose Field is gone or whose planner may not change all of it any more. */
 export const stateOf = (entry: Api.Scheduled): State => {
   if (entry.lost.length > 0) return "lost"
+  if (entry.held !== undefined) return "held"
   if (entry.status === "conflicted") return "conflict"
   if (entry.status === "overdue") return "stuck"
   if (entry.status === "missed") return "missed"

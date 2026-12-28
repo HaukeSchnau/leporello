@@ -7,6 +7,7 @@ namespace Leporello\Mcp;
 use Leporello\Content\Page;
 use Leporello\ContentError;
 use Leporello\Schema\Template;
+use Leporello\Schema\When;
 
 /**
  * The entries `get_page` lists for one Page, collected Field by Field from the Schema dump. Values come
@@ -29,11 +30,13 @@ final class PageFields
     /**
      * @param array<string, array<string, 'current'|'stale'|'missing'>> $states each Translation's state, by language and path
      * @param array<mixed> $dump the Schema dump, decoded to arrays
+     * @param bool $forVisitors leaves out what no visitor sees: hidden Sections, and Fields that another Field's value hides (When)
      */
     public function __construct(
         private readonly Page $page,
         private readonly array $states,
         private readonly array $dump,
+        private readonly bool $forVisitors = false,
     ) {
         $this->rules = new FieldRules($dump);
     }
@@ -42,7 +45,7 @@ final class PageFields
     public function addAll(): void
     {
         $template = self::map($this->page->id === Page::SITE ? $this->dump[Template::SITE] ?? null : self::map($this->dump['templates'] ?? null)[$this->page->template] ?? null);
-        foreach (self::entries($template['fields'] ?? null) as $field) {
+        foreach ($this->seen($template['fields'] ?? null, (object) $this->page->fields()) as $field) {
             $name = self::text($field['name'] ?? null);
             $this->entry($field, $name, $this->page->field($name));
         }
@@ -54,8 +57,9 @@ final class PageFields
         $type = self::text($field['type'] ?? null);
         $entry = ['path' => $path, 'label' => self::text($field['label'] ?? null), 'type' => $type, 'rules' => $this->rules->sentence($field)];
         if ($type === 'sections') {
-            $this->fields[] = $entry + ['value' => $value === null ? null : array_column(self::objects($value), 'id')];
-            foreach (self::objects($value) as $section) {
+            $sections = array_values(array_filter(self::objects($value), fn (\stdClass $section): bool => !$this->forVisitors || ($section->hidden ?? false) !== true));
+            $this->fields[] = $entry + ['value' => $value === null ? null : array_column($sections, 'id')];
+            foreach ($sections as $section) {
                 $this->section($section, $path);
             }
 
@@ -64,7 +68,7 @@ final class PageFields
         $this->fields[] = $entry + ['value' => $this->shown($field, $value)] + (($field['translatable'] ?? false) === true ? ['translations' => $this->translations($field, $path)] : []);
         if ($type === 'list') {
             foreach (self::objects($value) as $item) {
-                foreach (self::entries($field['fields'] ?? null) as $inner) {
+                foreach ($this->seen($field['fields'] ?? null, self::fieldsOf($item)) as $inner) {
                     $name = self::text($inner['name'] ?? null);
                     if (($inner['translatable'] ?? false) === true) {
                         $this->entry($inner, $path . '/' . self::text($item->id) . "/$name", self::fieldsOf($item)->{$name} ?? null);
@@ -100,7 +104,7 @@ final class PageFields
             'variants' => $variants,
             'tones' => $tones,
         ];
-        foreach (self::entries($type['fields'] ?? null) as $inner) {
+        foreach ($this->seen($type['fields'] ?? null, self::fieldsOf($section)) as $inner) {
             $name = self::text($inner['name'] ?? null);
             $this->entry($inner, "$path/$name", self::fieldsOf($section)->{$name} ?? null);
         }
@@ -151,15 +155,27 @@ final class PageFields
             }
             $shown = clone $item;
             $shown->fields = clone $item->fields;
+            $seen = $this->seen($field['fields'] ?? null, $item->fields);
             foreach (self::entries($field['fields'] ?? null) as $inner) {
                 $name = self::text($inner['name'] ?? null);
-                if (property_exists($shown->fields, $name)) {
+                if (!in_array($inner, $seen, true)) {
+                    unset($shown->fields->{$name});
+                } elseif (property_exists($shown->fields, $name)) {
                     $shown->fields->{$name} = $this->shown($inner, $shown->fields->{$name});
                 }
             }
 
             return $shown;
         }, $value);
+    }
+
+    /** @return list<array<mixed>> the Fields of $fields to tell of, where they hold $values */
+    private function seen(mixed $fields, \stdClass $values): array
+    {
+        $fields = self::entries($fields);
+        $hidden = $this->forVisitors ? When::hidden(array_column($fields, null, 'name'), $values) : [];
+
+        return array_values(array_filter($fields, static fn (array $field): bool => !isset($hidden[self::text($field['name'] ?? null)])));
     }
 
     /** @return list<\stdClass> the Sections or list items in a value, each with an ID */

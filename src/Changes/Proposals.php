@@ -72,6 +72,7 @@ final readonly class Proposals
             if ($set?->isOpenProposal() !== true) {
                 return false;
             }
+            $this->publish->demand($set->changes);
             $this->publish->pending()->put($set->rejected($by, TestHooks::now(), $reason));
 
             return true;
@@ -98,6 +99,7 @@ final readonly class Proposals
             if (!hash_equals($set->hash(), $hash)) {
                 return 'revised';
             }
+            $this->publish->demand($set->changes);
             $resolved = $set->resolved($this->sets->moved($set), $resolutions, $this->schema->sourceLanguage());
             if ($resolved === null) {
                 return 'movedAgain';

@@ -61,7 +61,7 @@ final readonly class SearchApi
             return PanelApi::json(200, ['left' => []]);
         }
         $pages = function () use ($author, $files, $schema): array {
-            $site = $schema->siteFields() === null ? [] : [(new Pages($this->site->content, $files))->get(Page::SITE)];
+            $site = $schema->siteFields() === null || $this->site->access?->isWhole() === false ? [] : [(new Pages($this->site->content, $files))->get(Page::SITE)];
 
             return [...array_filter($this->pages($author, created: false), static fn (Page $page): bool => $page->status !== 'draft'), ...$site];
         };
@@ -79,6 +79,8 @@ final readonly class SearchApi
         $live = (new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp")))->all($schema);
         $pages = array_values(array_map(static fn (Page $page): Page => isset($drafts[$page->id]) ? $publish->preview($page, $drafts[$page->id]->changes) : $page, $live));
         array_push($pages, ...($created ? array_column($sets->created($author), 1) : []));
+        // What it finds is there to be opened.
+        $pages = array_values(array_filter($pages, fn (Page $page): bool => $this->site->access?->mayCreate($page->template) !== false));
         usort($pages, static fn (Page $a, Page $b): int => ($schema->template($a->template)?->dateField() !== null) <=> ($schema->template($b->template)?->dateField() !== null));
 
         return $pages;

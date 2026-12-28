@@ -56,7 +56,7 @@ export function Zugang({ session, open, logout }: { readonly session: Api.Sessio
         <>
           <h2>Für alle</h2>
           <ul className="rows" aria-label="Für alle">
-            {entry("#/konten", "people", "Team", "Jemanden einladen, ein Passwort zurücksetzen, einen Zugang beenden")}
+            {entry("#/konten", "people", "Team", "Jemanden einladen, Rechte ändern, ein Passwort zurücksetzen, einen Zugang beenden")}
             {entry("#/server", "list", "Technik", health)}
           </ul>
         </>

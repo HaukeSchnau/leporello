@@ -7,6 +7,7 @@ import { Days } from "./Days.ts"
 import type { Editor } from "./Editor.ts"
 import { Icon } from "./Icon.tsx"
 import { PageDeletion } from "./Loeschen.tsx"
+import { OneTab } from "./OneTab.ts"
 import { Picture, Row } from "./Row.tsx"
 import { Schedule } from "./Schedule.ts"
 
@@ -57,12 +58,15 @@ export function AreaRow({ area, row, today, act }: { readonly area: Areas.Area; 
 
 /** The two sides of an Area: its entries, and the Page that shows them to visitors. */
 export function Sides({ area, above, at }: { readonly area: Areas.Area; readonly above: Api.PageSummary; readonly at: "entries" | "page" }) {
+  const visited = Object.values(above.urls)[0]
+  if (above.readOnly === true && visited === undefined) return null
   return (
     <nav className="sides" aria-label={area.label}>
       <a href={Areas.href(area)} aria-current={at === "entries" ? "page" : undefined}>
         Einträge
       </a>
-      <a href={`#/seiten/${above.id}`} aria-current={at === "page" ? "page" : undefined}>
+      {/* Who may not change that Page looks at it on the website itself. */}
+      <a href={above.readOnly === true ? visited : `#/seiten/${above.id}`} aria-current={at === "page" ? "page" : undefined} {...(above.readOnly === true ? { target: OneTab.WEBSITE } : {})}>
         {Areas.FOR_VISITORS}
       </a>
     </nav>

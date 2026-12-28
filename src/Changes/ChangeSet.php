@@ -31,6 +31,9 @@ final readonly class ChangeSet
     /** Who discards an editing set left untouched for too long. */
     public const string DISCARD = 'system:discard';
 
+    /** The `reason` of a set that was held back at its time. */
+    private const string HELD_BACK = 'whoever approved it may no longer change all of it';
+
     private ?string $record;
 
     /**
@@ -404,7 +407,7 @@ final readonly class ChangeSet
         return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $this->changes, $this->record, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $pending);
     }
 
-    /** Why a person rejected this Proposal, if they said. */
+    /** Why a person rejected this Proposal, if they said, or why this set was held back. */
     public function reason(): ?string
     {
         return $this->pending['reason'] ?? null;
@@ -423,6 +426,17 @@ final readonly class ChangeSet
     public function missedItsTime(): bool
     {
         return $this->status === 'conflicted' && $this->conflicts === [];
+    }
+
+    /** This set kept from going online at its time, since whoever approved it may not change all of it any more. Like one that missed its time, it waits for a person to give it a new one. */
+    public function heldBack(): self
+    {
+        return new self($this->id, 'conflicted', $this->format, $this->author, $this->meta, $this->changes, $this->record, $this->rev, $this->baseSeq, [], pending: ['reason' => self::HELD_BACK] + $this->pending);
+    }
+
+    public function isHeldBack(): bool
+    {
+        return $this->missedItsTime() && $this->reason() === self::HELD_BACK;
     }
 
     /** @param list<array{page: string, field: string, now: mixed, reason?: string}> $conflicts */

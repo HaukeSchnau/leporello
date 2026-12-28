@@ -175,6 +175,12 @@ final class Site
         return $this->siteFields === null ? $this : $this->site(...$this->siteFields->allFields());
     }
 
+    /** @return list<string> the Templates whose Pages are an Area of the panel, by name */
+    public function areas(): array
+    {
+        return array_values(array_map(static fn (Template $template): string => $template->name, array_filter($this->templates, static fn (Template $template): bool => $template->isArea())));
+    }
+
     /** The Template of the Site Fields, or null for a Site that declares none. */
     public function siteFields(): ?Template
     {

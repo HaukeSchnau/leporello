@@ -53,6 +53,12 @@ final class History
         return array_reverse($this->index()['records'][$record] ?? []);
     }
 
+    /** @return list<string> every Page and media file the log names, whether it is still there or not */
+    public function records(): array
+    {
+        return array_map(strval(...), array_keys($this->index()['records']));
+    }
+
     /** @return array<string, list<int>> by who put them online and by who wrote them, the entries people see in the history, the oldest first */
     public function authors(): array
     {

@@ -13,7 +13,7 @@ use Leporello\TestHooks;
 /**
  * The Change sets that go live by themselves, as the people in the panel manage them: approved ones
  * waiting for their `publishAt`, the scheduled reverts (`rv_`) that end one that is live, and those a
- * wake-up found conflicted. Everyone who logs in sees and changes them all, because whoever scheduled
+ * wake-up found conflicted. Everyone who may change what is in one sees and changes it, because whoever scheduled
  * the Christmas hours may be on holiday when they need to change.
  *
  * What a set changes is settled once it is scheduled. Only its times can move; to edit anything else,
@@ -107,7 +107,9 @@ final readonly class Scheduled
             if ($set === null) {
                 return ['result' => 'gone', 'id' => $id];
             }
-            if ($set->status === 'approved' && $this->shownTimes($set) === ['start' => $start, 'end' => $end]) {
+            $this->publish->demand($set->changes);
+            // Somebody else may give a set that is held back the very times it has, which is how it is released.
+            if ($set->status === 'approved' && $set->approvedBy() === $by && $this->shownTimes($set) === ['start' => $start, 'end' => $end]) {
                 return ['result' => 'moved', 'id' => $id];
             }
             if ($this->shownTimes($set) !== $before) {
@@ -158,6 +160,7 @@ final readonly class Scheduled
 
                 return $draft?->author === $author ? ['result' => 'draft', 'id' => $id, 'record' => (string) $draft->record()] : ['result' => 'gone', 'id' => $id];
             }
+            $this->publish->demand($set->changes);
             if (str_starts_with($set->author, 'mcp:')) {
                 $this->pending->put($set->proposedAgain());
 

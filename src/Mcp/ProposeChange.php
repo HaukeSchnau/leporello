@@ -9,11 +9,11 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
-use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\AssistantToken;
+use Leporello\Users\NotYours;
 
 /**
  * `propose_change`: one reviewable Proposal of up to 50 operations, written as a pending Change set
@@ -76,7 +76,7 @@ final readonly class ProposeChange implements Tool
                     self::operation('remove_section', ['page' => $page, 'version' => $version, 'field' => $sections, 'section' => $string], ['field']),
                     self::operation('move_section', ['page' => $page, 'version' => $version, 'field' => $sections, 'section' => $string, 'after' => $after], ['field']),
                     self::operation('create_page', [
-                        'template' => ['type' => 'string', 'enum' => self::names($dump['templates'])],
+                        'template' => ['type' => 'string', 'enum' => array_values(array_filter(self::names($dump['templates']), fn (string $template): bool => $this->site->access?->mayCreate($template) !== false))],
                         'path' => ['type' => 'string', 'description' => 'Where the page goes, such as termine/osterbacken'],
                         'fields' => $fields,
                         'translations' => ['type' => 'object', 'description' => 'Translations by language, then by field path, such as {"en": {"title": "Easter baking", "$slug": "easter-baking"}}; $slug is the page\'s URL segment in that language'],
@@ -111,7 +111,8 @@ final readonly class ProposeChange implements Tool
         $schema = $this->site->schema();
         $content = $this->site->content;
         $files = new AtomicFiles("$content/.changes/tmp");
-        $proposal = new Proposal($schema, new Pages($content, $files), ChangeSet::siteFormat("$content/.changes"), $this->site->now());
+        $pages = new Pages($content, $files);
+        $proposal = new Proposal($schema, $pages, ChangeSet::siteFormat("$content/.changes"), $this->site->now());
 
         $unknown = array_diff(array_keys(get_object_vars($arguments)), self::ARGUMENTS);
         if ($unknown !== []) {
@@ -129,13 +130,18 @@ final readonly class ProposeChange implements Tool
             $proposal->problem('changes', '1 to ' . self::MAX_OPERATIONS . " operations, got $count; split the work into several Proposals");
         } else {
             foreach (array_values($operations) as $i => $operation) {
+                // Asked before anything is read of the Page, since a problem would tell what is on it.
+                $id = $operation instanceof \stdClass && is_string($operation->page ?? null) ? $pages->idOf($operation->page) : null;
+                if ($id !== null && $this->site->access?->mayChange($id) === false) {
+                    throw new NotYours("The person may not change the Page $id.");
+                }
                 $proposal->add($i, $operation);
             }
         }
         $changes = $proposal->changes();
         if ($changes !== []) {
             $publish = Publish::of($this->site, $schema);
-            $proposal->locate([...$publish->problemsOf($changes), ...UrlState::of($content, $schema)->clashesAfter($changes)]);
+            $proposal->locate([...$publish->problemsOf($changes), ...$publish->clashesAfter($changes)]);
         } elseif ($proposal->problems() === []) {
             $proposal->problem('changes', 'change nothing: every value is already as given');
         }
@@ -145,6 +151,7 @@ final readonly class ProposeChange implements Tool
             throw new ToolError("Nothing was proposed. Fix these and call propose_change again:\n" . implode("\n", $lines));
         }
 
+        Publish::of($this->site, $schema)->demand($changes);
         $id = Ids::newChangeSet();
         $set = ChangeSet::proposed($id, ChangeSet::siteFormat("$content/.changes"), $caller->author(), TestHooks::now(), trim($note), $publishAt, $revertAt, $changes);
         // A fresh ID needs no lock: nobody else writes this file.

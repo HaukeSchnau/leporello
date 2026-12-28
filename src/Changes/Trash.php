@@ -225,6 +225,7 @@ final readonly class Trash
      */
     private function draftOf(string $author, array $changes): ChangeSet
     {
+        $this->publish->demand($changes);
         $head = (new ChangeLog("{$this->site->content}/.changes/log", $this->files))->head();
 
         return ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), $author, TestHooks::now(), $head, $changes);

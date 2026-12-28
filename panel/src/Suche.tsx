@@ -80,12 +80,12 @@ const CHANGE = "Was möchtest du ändern?"
 const NONE: ReadonlyArray<Api.MediaFile> = []
 
 /** What a person can start, and where they can go, by the words they may use for it. */
-const actions = (nav: Nav.Nav, admin: boolean, hasMenu: boolean): { readonly toDo: ReadonlyArray<Finder.Action>; readonly toGo: ReadonlyArray<Finder.Action> } => {
+const actions = (nav: Nav.Nav, { account, ask }: Api.Session, hasMenu: boolean): { readonly toDo: ReadonlyArray<Finder.Action>; readonly toGo: ReadonlyArray<Finder.Action> } => {
   const go = (title: string, href: string, icon: IconName, also = ""): Finder.Action => ({ id: `go ${href}`, group: GO, title, href, icon, also })
   return {
     toDo: [
       ...nav.areas.map((area): Finder.Action => ({ id: `new ${area.name}`, group: DO, title: area.start, href: Areas.startHref(area), icon: "plus", also: `neu anlegen erstellen ${area.label}` })),
-      { id: "new", group: DO, title: "Neue Seite", href: "#/seiten/neu", icon: "plus", also: "anlegen erstellen" },
+      ...(ask === undefined ? [{ id: "new", group: DO, title: "Neue Seite", href: "#/seiten/neu", icon: "plus", also: "anlegen erstellen" } as const] : []),
     ],
     toGo: [
       ...[nav.start, ...nav.work, ...nav.foot].map((item) => ({ ...go(item.label, item.href, item.icon), ...(item.outside === true ? { outside: true } : {}) })),
@@ -96,7 +96,7 @@ const actions = (nav: Nav.Nav, admin: boolean, hasMenu: boolean): { readonly toD
       go("Dein Name", "#/name", "people", "heißen umbenennen"),
       go("Gesicht, Fingerabdruck und Handy", "#/anmeldung", "key", "anmeldung passkey face id windows hello authenticator einloggen handy zweiter nachweis"),
       go("KI-Assistenten", "#/assistenten", "star", "claude chatgpt"),
-      ...(admin ? [go("Team", "#/konten", "people", "konto benutzer kollegin kollege jemanden einladen zugang beenden sperren passwort zurücksetzen vergessen handy verloren blatt"), go("Technik", "#/server", "list", "server alles in ordnung fehler problem sicherung backup prüfen")] : []),
+      ...(account.role === "admin" ? [go("Team", "#/konten", "people", "konto benutzer rechte rolle darf kollegin kollege jemanden einladen zugang beenden sperren passwort zurücksetzen vergessen handy verloren blatt"), go("Technik", "#/server", "list", "server alles in ordnung fehler problem sicherung backup prüfen")] : []),
     ],
   }
 }
@@ -124,7 +124,7 @@ function Palette(props: Props & { readonly changes: boolean; readonly onClose: (
     if (site !== null) void Effect.runPromise(Effect.result(Api.page(Api.SITE))).then((result) => Result.isSuccess(result) && registry.set(siteAtom, result.success.page.fields))
   }, [registry, site])
 
-  const files = library.kind === "loaded" ? library.files : NONE
+  const files = useMemo(() => (library.kind === "loaded" ? library.files.filter((file) => file.readOnly !== true) : NONE), [library])
   const [recent] = useState(() => Recent.read(session.account.id))
   const find = useMemo(
     () =>
@@ -134,10 +134,10 @@ function Palette(props: Props & { readonly changes: boolean; readonly onClose: (
         today,
         files,
         site: values === null ? [] : Finder.siteHits(site?.title ?? "Auf allen Seiten", dump.site?.fields ?? [], values),
-        ...(changes ? { toDo: places(nav, pages), toGo: [] } : actions(nav, session.account.role === "admin", Object.values(dump.templates).some(({ menuField }) => menuField !== undefined))),
+        ...(changes ? { toDo: places(nav, pages), toGo: [] } : actions(nav, session, Object.values(dump.templates).some(({ menuField }) => menuField !== undefined))),
         recent: changes ? recent.filter((id) => pages.some((page) => page.id === id && page.path !== "home")) : recent,
       }),
-    [nav, pages, today, files, values, site?.title, dump, session.account.role, changes, recent],
+    [nav, pages, today, files, values, site?.title, dump, session, changes, recent],
   )
   const [query, setQuery] = useState("")
   const texts = Texts.useTexts(query)

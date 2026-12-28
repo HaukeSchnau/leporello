@@ -24,12 +24,12 @@ trait McpCalls
     private function connectAssistant(string $email, string $password): void
     {
         $this->createFirstAdmin($email, $password);
-        $this->owner = $this->login($email, $password);
+        $this->owner = $this->panelSession($email, $password);
         [$this->token, $this->tokenId] = $this->createToken();
     }
 
     /** @return array{account: string, cookie: string, csrf: string, email: string, password: string} the panel session of a login, and what it logged in with */
-    private function login(string $email, string $password): array
+    private function panelSession(string $email, string $password): array
     {
         $login = $this->finishLogin($this->request('POST', '/panel/api/login', ['Content-Type' => 'application/json'], (string) json_encode(['email' => $email, 'password' => $password])), $email);
         Assert::assertSame(200, $login['status'], $login['body']);

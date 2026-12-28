@@ -415,7 +415,9 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert")
       await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Die Seite ist online.")
-      await expect(page.locator(".bar-status").getByRole("button", { name: width === 390 ? "2 Fotos ohne Beschreibung" : "1 Foto ohne Beschreibung" })).toBeVisible()
+      // The bar of a phone has no room for it. There each photo says it, and one of the two stands there twice.
+      if (width === 390) await expect(list.getByText("Beschreibung fehlt")).toHaveCount(3)
+      else await expect(page.locator(".bar-status").getByRole("button", { name: "1 Foto ohne Beschreibung" })).toBeVisible()
       await shot(page, "ohne-beschreibung-online", width)
       expect(await fields(site, `media/${BROT}/media.json`)).toMatchObject({ alt: "Ein dunkler Laib auf einem Brett" })
     })
