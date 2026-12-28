@@ -14,14 +14,26 @@ namespace Leporello\Design;
  */
 final readonly class ScreenUnits
 {
-    /** The query of the bundle's URL that asks for the bundle in these units. */
-    public const string QUERY = 'vorschau';
+    /** What the query of the bundle's URL starts with that asks for the bundle in these units. */
+    private const string QUERY = 'vorschau';
 
     /** A hundredth of the screen's height. Until the panel has named it, the frame's. */
     private const string UNIT = 'var(--leporello-vh, 1vh)';
 
     /** What holds no length: strings, comments, `url()`, the conditions of at-rules, and in selectors escaped names and attributes. */
     private const string SKIPPED = '"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|/\*.*?\*/|\burl\(\s*(?:"(?:[^"\\\\]|\\\\.)*+"|\'(?:[^\'\\\\]|\\\\.)*+\'|[^)]*+)\s*\)|\\\\[^\s{}]*+|\[[^\]{};]*\]|@(?:media|container|supports)\b[^{;]*';
+
+    /** That query, with a hash of this file: a release of Leporello may turn the same bundle into other bytes. */
+    public static function query(): string
+    {
+        return self::QUERY . '=' . substr((string) hash_file('sha256', __FILE__), 0, 8);
+    }
+
+    /** Whether $query asks for the bundle in these units, now or as an earlier release did. */
+    public static function isAskedBy(string $query): bool
+    {
+        return explode('=', $query)[0] === self::QUERY;
+    }
 
     /** A stylesheet, or the declarations of a `style` attribute. */
     public static function css(string $css): string
@@ -54,7 +66,7 @@ final readonly class ScreenUnits
         $html = self::replace('~(<style\b[^>]*>)(.*?)(?=</style)~is', static fn (array $style): string => $style[1] . self::css($style[2]), $html);
         $html = self::replace('~(<[a-z][^<>]*?\sstyle\s*=\s*)("[^"]*"|\'[^\']*\')~i', static fn (array $style): string => $style[1] . $style[2][0] . self::css(substr($style[2], 1, -1)) . $style[2][0], $html);
 
-        return self::replace('~(<link\b[^>]*\shref="/assets/[\w-]+\.[0-9a-f]{16}\.css)"~', static fn (array $link): string => "$link[1]?" . self::QUERY . '"', $html);
+        return self::replace('~(<link\b[^>]*\shref="/assets/[\w-]+\.[0-9a-f]{16}\.css)"~', static fn (array $link): string => "$link[1]?" . self::query() . '"', $html);
     }
 
     /**
