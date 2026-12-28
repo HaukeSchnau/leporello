@@ -23,7 +23,9 @@ abstract readonly class Custom implements \Stringable
 
     public function __toString(): string
     {
-        $html = $this->value === null ? '' : htmlspecialchars(($this->text)(), ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
+        $text = $this->value === null ? '' : ($this->text)();
+        $this->tags?->note($this->field, $text);
+        $html = htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5, 'UTF-8');
 
         return $this->tags?->mark($this->field, $html) ?? $html;
     }

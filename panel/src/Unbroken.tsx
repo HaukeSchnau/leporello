@@ -26,7 +26,7 @@ export class Unbroken extends Component<Props, { readonly broken: boolean }> {
     return (
       <section className="card" role="alert">
         <h1 className="card-t">Das lässt sich gerade nicht anzeigen</h1>
-        <p>Was du geschrieben hast, ist nicht weg: Es ist gespeichert oder wartet in diesem Browser. Lade das Panel neu, oder mach an einer anderen Stelle weiter. Passiert es wieder, sag bitte Bescheid, wer eure Website betreut.</p>
+        <p>Was du geschrieben hast, ist nicht weg: Es ist gespeichert oder wartet in diesem Browser. Lade die Seite neu, oder mach an einer anderen Stelle weiter. Passiert es wieder, sag bitte Bescheid, wer eure Website betreut.</p>
         <button className="btn-pri" type="button" onClick={() => window.location.reload()}>
           Neu laden
         </button>

@@ -9,6 +9,7 @@ import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { Player, Thumb } from "./Player.tsx"
 import { Shelf, START } from "./Shelf.tsx"
+import { Shown } from "./Shown.ts"
 import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
 import { Worded } from "./Worded.tsx"
@@ -54,8 +55,10 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
     })
   }
   const shown = chosen === undefined ? null : nameOf(chosen)
+  const isMissed = useAtomValue(Editor.isMissedAtom(path))
   const alt = useAtomValue(Editor.altAtom(chosen?.id ?? ""))
   const isPhoto = chosen !== undefined && Kind.of(chosen.type) === "image"
+  const isElsewhere = useAtomValue(Shown.isElsewhereAtom(chosen?.id ?? ""))
   // The server refuses a photo without a description here, and the box for it says so.
   const needsAlt = field.requireAlt === true && chosen !== undefined && alt === null
   const message = needsAlt ? undefined : problem
@@ -77,6 +80,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
               : onlyImages
                 ? "Kein Foto"
                 : "Keine Datei")}
+          {isMissed && <small className="hint"> Fast alle anderen haben hier {onlyImages ? "ein Foto" : "eine Datei"}.</small>}
           {chosen !== undefined && !onlyImages && <small className="hint"> {Kind.measures(chosen.record.file)}</small>}
         </span>
       </div>
@@ -134,7 +138,12 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
       )}
       {/* Below the buttons: it comes with the library, and must not push them away from under a press. While another
           photo is on its way, what someone types would describe the one that goes. */}
-      {isPhoto && !picking && !busy && <PhotoDetails key={chosen.id} file={chosen} required={field.requireAlt === true} controller={controller} />}
+      {isPhoto && !picking && !busy && isElsewhere && (
+        <p className="hint" role="note">
+          Auf dieser Seite selbst ist das Foto nicht zu sehen{(field.crops ?? []).length > 0 && ", nur dort, wo andere Seiten sie ankündigen"}.
+        </p>
+      )}
+      {isPhoto && !picking && !busy && <PhotoDetails key={chosen.id} file={chosen} shapes={field.crops ?? []} required={field.requireAlt === true} controller={controller} />}
       <div className="fld-about" id={`${id}-about`}>
         {message !== undefined ? (
           <span className="problem" role="alert">

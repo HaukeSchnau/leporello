@@ -1,0 +1,101 @@
+/* ---------- the page beside the form: what a click on it says ---------- */
+
+.whose {
+  position: absolute;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(440px, calc(100% - 16px));
+  padding: 8px 8px 8px 14px;
+  border-radius: 10px;
+  background: var(--c-surf);
+  color: var(--c-ink);
+  font-size: calc(14px + var(--up));
+  box-shadow:
+    inset 0 0 0 1px var(--c-line),
+    0 6px 18px rgb(0 0 0 / 0.18);
+}
+.whose > p {
+  margin: 0;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.whose > .btn-sec {
+  flex: none;
+}
+
+/* ---------- a page about to come ---------- */
+
+.mat-comes {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* A sheet with a head, lines and a picture, where the page will be. */
+.seite[data-loading] .seite-frame {
+  visibility: hidden;
+}
+.seite[data-loading]::after {
+  content: "";
+  display: block;
+  height: 640px;
+  margin-top: -480px;
+  --l: linear-gradient(#e8e9e6 0 0);
+  background:
+    var(--l) 8% 56px / 46% 34px no-repeat,
+    var(--l) 8% 128px / 72% 12px no-repeat,
+    var(--l) 8% 154px / 66% 12px no-repeat,
+    var(--l) 8% 180px / 40% 12px no-repeat,
+    var(--l) 50% 236px / 84% 240px no-repeat,
+    var(--l) 8% 520px / 70% 12px no-repeat,
+    var(--l) 8% 546px / 60% 12px no-repeat,
+    #ffffff;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 10px 30px rgb(0 0 0 / 0.1);
+}
+.comes > i {
+  display: block;
+  height: 12px;
+  margin: 22px 0;
+  border-radius: 3px;
+  background: var(--c-line);
+  opacity: 0.6;
+}
+.comes > i:nth-of-type(2) {
+  width: 70%;
+}
+.comes > i:nth-of-type(3) {
+  width: 45%;
+}
+
+/* ---------- on a phone: at the form or at the page ---------- */
+
+.bar-jump {
+  order: 6;
+  flex: 1 1 100%;
+  margin: 6px -8px -6px;
+}
+.bar-jump:empty {
+  display: none;
+}
+.jump {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-top: 1px solid var(--c-line);
+}
+.jump > button {
+  min-height: 44px;
+  text-align: center;
+  color: var(--c-mute);
+  font-size: 15px;
+  border-bottom: 2px solid transparent;
+}
+.jump > button[aria-pressed="true"] {
+  color: var(--c-ink);
+  font-weight: 600;
+  border-bottom-color: var(--c-ink);
+}

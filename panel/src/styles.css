@@ -428,8 +428,25 @@ a {
 [aria-expanded="true"] > .ri-count svg {
   transform: rotate(90deg);
 }
+/* Starts a Page in this section. */
+.ri-plus {
+  display: grid;
+  place-items: center;
+  flex: none;
+  align-self: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  color: var(--c-mute);
+}
+.ri-plus:hover {
+  color: var(--c-ink);
+  background: color-mix(in srgb, var(--c-ink) 7%, transparent);
+}
 .ri-fold {
   flex: none;
+  min-width: 42px;
+  text-align: right;
   padding: 6px 8px 6px 4px;
   margin-right: 24px;
 }
@@ -501,6 +518,11 @@ a {
 }
 
 @media (hover: none), (pointer: coarse) {
+  .ri-plus {
+    width: 44px;
+    height: 44px;
+  }
+
   .ri-row > .handle {
     opacity: 1;
     right: 0;
@@ -871,9 +893,9 @@ input.in[type="time"] {
 }
 
 .chk-opts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-  gap: 0 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
 }
 
 .chk {
@@ -883,6 +905,18 @@ input.in[type="time"] {
   min-height: 30px;
   font-size: calc(14.5px + var(--up));
   cursor: pointer;
+}
+
+/* From seven on they move closer, so that three of a few letters fit in a line of the card. */
+@media (pointer: fine) {
+  .chk-opts:has(> .chk:nth-child(7)) {
+    column-gap: 10px;
+  }
+  .chk-opts:has(> .chk:nth-child(7)) > .chk {
+    gap: 6px;
+    min-height: 26px;
+    font-size: calc(13px + var(--up));
+  }
 }
 
 .chk input {
@@ -1041,6 +1075,8 @@ p.hint {
 }
 
 .li-t {
+  display: flex;
+  align-items: center;
   min-width: 0;
   padding: 6px 0;
   overflow: hidden;
@@ -1051,8 +1087,116 @@ p.hint {
   white-space: nowrap;
 }
 
-.li-bad {
-  color: var(--c-bad);
+.menu-h {
+  margin: 0;
+  padding: 8px 12px 4px;
+  color: var(--c-mute);
+  font-size: calc(12px + var(--up));
+}
+
+/* What an entry lacks is said, not shouted: the person may be about to write it. */
+.li-lacks {
+  flex: none;
+  margin-inline-start: 8px;
+  color: var(--c-mute);
+  font-size: calc(12px + var(--up));
+}
+
+.li-gone {
+  grid-column: 1 / -1;
+  padding: 6px 0 6px 12px;
+  color: var(--c-mute);
+  font-size: calc(13px + var(--up));
+}
+
+/* Between two entries: seen while the pointer is there or the keyboard reaches it. */
+.li-in {
+  position: absolute;
+  z-index: 1;
+  top: -10px;
+  left: 0;
+  right: 0;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity var(--fade);
+}
+
+.li-in::before {
+  content: "";
+  grid-area: 1 / 1;
+  width: 100%;
+  border-top: 1px solid var(--c-mute);
+}
+
+.li-in > span {
+  grid-area: 1 / 1;
+  z-index: 1;
+  padding: 1px 10px;
+  border-radius: 9px;
+  background: var(--c-surf);
+  box-shadow: inset 0 0 0 1px var(--c-mute);
+  color: var(--c-ink);
+  font-size: calc(12px + var(--up));
+  line-height: 1.35;
+}
+
+.li-in-t {
+  display: none;
+}
+
+.li-in:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .li-in:hover {
+    opacity: 1;
+    transition-delay: 0.12s;
+  }
+}
+
+.lst-items:has(.dragging) .li-in {
+  visibility: hidden;
+}
+
+/* A list of lines: no frame around a line, as in a letter. */
+.lns {
+  gap: 0;
+}
+
+.ln {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  background: var(--c-surf);
+}
+
+.ln.dragging {
+  z-index: 1;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.12);
+}
+
+.ln[data-blank] > :is(.handle, .ln-x) {
+  visibility: hidden;
+}
+
+.ln-x {
+  width: 28px;
+  height: 28px;
+  color: var(--c-mute);
+  font-size: calc(16px + var(--up));
+  opacity: 0;
+}
+
+.ln:is(:hover, :focus-within) > .ln-x {
+  opacity: 1;
+}
+
+.ln-x:hover {
+  color: var(--c-ink);
 }
 
 /* Drawn, not written, so it stays out of the button's name. */
@@ -1073,8 +1217,8 @@ p.hint {
 
 /* A list of pictures: tiles that open to a row of their own. */
 .lst-grid {
-  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
-  gap: 10px 8px;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 14px 12px;
 }
 
 .lst-grid > .li:not(.tile) {
@@ -1108,21 +1252,53 @@ p.hint {
   content: none;
 }
 
-.tile .li-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.tile .li-lacks {
+  margin: 0;
+}
+
+.tile > .fe {
+  margin-top: 4px;
+}
+
+.tile .fld {
+  margin-bottom: 0;
+}
+
+/* Below a picture its words are the boxes to write in, so its name is for a screen reader alone. A box says that it
+   must be filled while it is empty, and a text that is too long says so itself. */
+.tile .li-name,
+.tile .count,
+.tile .fld:not(:has(.grow[data-text=""])) .req {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
+.tile .fld-about:not(:has(.problem, .hint)),
+.tile .fe[data-selected] > .fld::before {
+  display: none;
+}
+
+.img-name > .hint {
+  display: block;
 }
 
 .tile-pic {
   display: grid;
   place-items: center;
   width: 100%;
-  aspect-ratio: 1;
-  object-fit: cover;
+  aspect-ratio: 3 / 2;
+  object-fit: contain;
   border-radius: 2px;
   color: var(--c-mute);
   box-shadow: inset 0 0 0 1px var(--c-line);
+}
+
+.cap {
+  margin-top: 4px;
+}
+
+.cap .fld-about:not(:has(> *)) {
+  display: none;
 }
 
 /* On the picture's corner, on the surface's own colour, so it reads on any photo. */
@@ -1191,7 +1367,7 @@ p.hint {
   margin-bottom: 6px;
 }
 
-.li-fs > .fe:has(.rt) {
+.li-fs > .fe:has(.rt, .tg) {
   grid-column: 1 / -1;
 }
 
@@ -1302,16 +1478,6 @@ p.hint {
   gap: 6px;
   font-size: calc(12px + var(--up));
   color: var(--c-mute);
-}
-
-/* A Page off the menus: a ring that is open on one side. */
-.mk-link {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  border: 1.5px solid var(--c-mute);
-  border-right-color: transparent;
 }
 
 .mk-draft {
@@ -2168,31 +2334,6 @@ fieldset.img > legend {
 .srv-facts dd {
   margin: 0;
 }
-.srv-list {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 14px;
-  display: grid;
-  gap: 10px;
-}
-.srv-item {
-  display: grid;
-  gap: 2px;
-}
-.srv-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: calc(12px + var(--up));
-  color: var(--c-mute);
-}
-.srv-state[data-state="bad"] .dot {
-  background: var(--c-bad);
-}
-.srv-state[data-state="unknown"] .dot {
-  background: var(--c-mute);
-}
-
 /* A custom Field's generated form: its parts side by side where they fit, groups across, each
    group's parts behind the same rule as a list item's Fields. */
 .cst-parts {
@@ -2401,6 +2542,9 @@ fieldset.img > legend {
   flex: 0 1 auto;
   min-width: 0;
 }
+.up-sign > .problem-mk {
+  flex: none;
+}
 .up-sign > span:not(.problem-mk) {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2559,7 +2703,7 @@ video.player {
 
 .canvas-bar {
   position: sticky;
-  top: 12px;
+  top: calc(var(--bar, 0px) + 12px);
   width: fit-content;
   max-width: calc(100% - 16px);
   padding: 0 6px;
@@ -2603,6 +2747,15 @@ video.player {
   border-radius: 6px;
   box-shadow: inset 0 0 0 1px var(--c-line);
   transition: box-shadow var(--fade);
+}
+/* Answers that say what follows from them, one below the other. */
+.vis {
+  display: grid;
+}
+.vis small {
+  display: block;
+  color: var(--c-mute);
+  font-size: calc(12px + var(--up));
 }
 .vt-opt:has(.vt-swatch) {
   padding-left: 5px;
@@ -3870,14 +4023,29 @@ html {
   .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-page {
     display: none;
   }
+  /* With a draft there are three buttons, and no room for a name beside them. */
+  .bar:has(.btn-names ~ .btn-names ~ .btn-names) > .bar-page {
+    display: none;
+  }
+  .bar:has(.btn-names ~ .btn-names ~ .btn-names):has(.up-sign) > .bar-back,
   .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-back {
     font-size: 0;
     min-width: 32px;
     text-decoration: none;
   }
+  .bar:has(.btn-names ~ .btn-names ~ .btn-names):has(.up-sign) > .bar-back::before,
   .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-back::before {
     content: "‹";
     font-size: 26px;
+  }
+  /* What an upload says takes the place of the name, so the row never wraps and the buttons stay where they are. */
+  .bar:has(.bar-acts) > .up-sign:not([data-waits]) {
+    flex: 1 1 0;
+    min-width: 0;
+    height: var(--names);
+  }
+  .bar:has(.bar-acts):has(.up-sign) > .bar-page {
+    display: none;
   }
   /* The message is gone with the last file, and the history is there again. */
   .bar:has(.up-sign[data-waits]) #verlauf-button {
@@ -4406,6 +4574,14 @@ a.row-a:hover,
 .find .tg > .hint:not(:empty) {
   padding-block: 10px;
 }
+.tg-ex {
+  text-wrap: pretty;
+}
+.tg-ex mark {
+  background: none;
+  color: var(--c-ink);
+  font-weight: 600;
+}
 .find-wait {
   padding: 0 16px 10px;
 }
@@ -4581,8 +4757,8 @@ a.row-a:hover,
   padding-top: 12px;
   border-top: 1px solid var(--c-line);
 }
-/* A list inside an entry takes the entry's whole width, as a group does. */
-.li-fs > :is(.grp, .fe:has(> .lst)) {
+/* A list, a photo or a choice inside an entry takes the entry's whole width, as a group does. */
+.li-fs > :is(.grp, .fe:has(> :is(.lst, .img, .chks, .col))) {
   grid-column: 1 / -1;
 }
 /* A group whose Fields all hide has nothing to head. */
@@ -4711,23 +4887,6 @@ a.row-a:hover,
   .ws[data-view="desk"] .seite-card {
     display: none;
   }
-}
-/* Above the strip at the bottom where Safari takes the first tap for its own bar. */
-.jump {
-  position: fixed;
-  right: 12px;
-  bottom: calc(64px + env(safe-area-inset-bottom));
-  z-index: 4;
-  min-height: 44px;
-  padding: 0 16px;
-  border-radius: 22px;
-  background: var(--c-surf);
-  color: var(--c-ink);
-  font-size: 14px;
-  font-weight: 500;
-  box-shadow:
-    inset 0 0 0 1px var(--c-line),
-    0 4px 16px rgb(0 0 0 / 0.18);
 }
 @media (max-width: 899px) {
   .form-tabs button {
@@ -4875,4 +5034,32 @@ a.row-a:hover,
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+
+/* Under a finger nothing hovers: the way to put an entry before another one stands in the one that is open. */
+@media (pointer: coarse) {
+  .li-in {
+    display: none;
+  }
+  .li:not(.tile) > .li-h > .li-t {
+    min-height: 44px;
+  }
+  .li[data-open] > .li-in {
+    position: static;
+    display: grid;
+    width: 100%;
+    height: 44px;
+    opacity: 1;
+  }
+  .li-in::before {
+    content: none;
+  }
+  .li-in-t {
+    display: inline;
+  }
+  .ln-x {
+    width: 44px;
+    height: 44px;
+    opacity: 1;
+  }
 }

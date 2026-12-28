@@ -94,7 +94,7 @@ trait PastPictures
         $this->assertPublic($photo, $old);
     }
 
-    public function testAPhotoExchangedInThePanelIsHiddenAtOnce(): void
+    public function testAPhotoExchangedInThePanelIsHiddenOnceTheNewOneIsOnline(): void
     {
         $photo = $this->importPhoto('klasse', 1200);
         $old = $this->publicFiles($photo);
@@ -102,6 +102,10 @@ trait PastPictures
         $stored = $this->request('PUT', "/panel/api/media/$photo/file", $this->anna + ['Content-Type' => 'application/octet-stream', 'X-Leporello-File-Name' => 'neu.jpg'], self::photo(900, 600));
 
         self::assertSame(201, $stored['status'], $stored['body']);
+        $this->assertPublic($photo, $old);
+        $set = self::decode($this->panel('GET', "media/$photo")['body'])['changeSet'];
+        self::assertIsArray($set);
+        self::assertSame(200, $this->panel('POST', "media/$photo/change-set/publish", ['changeSet' => $set['id'], 'rev' => $set['rev']])['status']);
         $this->assertPublic($photo, array_values(array_diff($this->publicFiles($photo), $old)));
         foreach ($old as $name) {
             self::assertSame(302, $this->get("/media/$photo/$name")['status'], $name);

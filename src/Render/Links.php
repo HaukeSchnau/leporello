@@ -19,12 +19,16 @@ final class Links
     /** @var array<string, true> */
     private array $read = [];
 
+    /** @var array<string, array{string, string, string}> */
+    private array $undeclaredCuts = [];
+
     /** @param string $lang the language of the text that holds the links */
     public function __construct(
         private readonly UrlTree $tree,
         private readonly string $lang,
         private readonly Library $library,
         private readonly Replacements $replacements,
+        private readonly ?FieldTags $tags = null,
     ) {}
 
     /**
@@ -62,7 +66,7 @@ final class Links
         $this->read[$id] = true;
         $file = $this->library->get($id);
 
-        return $file === null ? null : new File($file, new Url($id, '$file', $this->media($id), $this->tree->origin), $this->lang, fn (): ?string => $this->replacements->of($id));
+        return $file === null ? null : new File($file, new Url($id, '$file', $this->media($id), $this->tree->origin), $this->lang, fn (): ?string => $this->replacements->of($id), $this->tags?->noting($id));
     }
 
     /** The image as a page in the text's language shows it, or null when no image in the library has the ID. */
@@ -71,6 +75,18 @@ final class Links
         $this->read[$id] = true;
 
         return $this->library->picture($id, $this->lang);
+    }
+
+    /** Notes that a template cuts the photo of the image Field $name of $owner, a typed class, to a shape the Field doesn't name. */
+    public function cutUndeclared(string $owner, string $name, string $crop): void
+    {
+        $this->undeclaredCuts["$owner $name $crop"] = [$owner, $name, $crop];
+    }
+
+    /** @return array<string, array{string, string, string}> each such cut once: the typed class, the Field and the shape */
+    public function undeclaredCuts(): array
+    {
+        return $this->undeclaredCuts;
     }
 
     /** @return list<string> the IDs of the media files the render read so far, those the library lacks too, since an undone deletion brings them back */

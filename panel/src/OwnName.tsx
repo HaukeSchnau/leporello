@@ -15,7 +15,7 @@ export function NameField({ name }: { readonly name?: string | null }) {
       </label>
       <input className="in" id={id} name="name" autoComplete="name" maxLength={80} defaultValue={name ?? ""} aria-describedby={`${id}-hint`} />
       <span className="fld-l" id={`${id}-hint`}>
-        So sehen dich die anderen im Panel.
+        So sehen dich die anderen hier.
       </span>
     </div>
   )

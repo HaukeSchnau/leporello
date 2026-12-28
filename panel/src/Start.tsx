@@ -17,6 +17,8 @@ import { tabsOf } from "./Rail.tsx"
 import { Picture, Row } from "./Row.tsx"
 import { Said } from "./Said.ts"
 import { Schedule } from "./Schedule.ts"
+import { OneTab } from "./OneTab.ts"
+import { Uploads } from "./Uploads.ts"
 import { openAtom as proposalsAtom, refreshOpen } from "./Vorschlag.tsx"
 
 // The start page: what people come to do, what is not online yet and whose it is, who changed what last, and
@@ -30,7 +32,7 @@ const greeting = (hour: number): string => (hour >= 5 && hour < 11 ? "Guten Morg
 function Task(props: { readonly href: string; readonly icon: IconName; readonly children: string }) {
   return (
     <li>
-      <a className="task" href={props.href} {...(props.href.startsWith("/") ? { target: "_blank", rel: "noreferrer" } : {})}>
+      <a className="task" href={props.href} {...(props.href.startsWith("/") ? { target: OneTab.WEBSITE } : {})}>
         <Icon name={props.icon} />
         {props.children}
       </a>
@@ -191,6 +193,10 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
   const { pages, dump, nav } = props
   const library = useAtomValue(Library.libraryAtom)
   const proposals = useAtomValue(proposalsAtom)
+  const uploads = useAtomValue(Uploads.uploadsAtom)
+  const elsewhere = useAtomValue(Uploads.elsewhereAtom)
+  const isKnown = useAtomValue(Uploads.knownAtom)
+  const left = useAtomValue(Uploads.leftAtom)
   const about = (record: string, created?: string) => {
     if (record === Api.SITE) return { href: `#/seiten/${record}`, lead: <Picture src={null} icon="contact" /> }
     if (record.startsWith("md_")) {
@@ -202,8 +208,20 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
     return { href: page === undefined && created === undefined ? null : `#/seiten/${record}`, lead: <Picture src={page?.entry?.thumbnail} icon={area?.icon ?? "page"} /> }
   }
   const rows = [
+    // What never arrived comes first: nobody else will tell.
+    ...uploads.filter((upload) => Uploads.isPending(upload) || upload.state.kind === "failed").map((upload) => (
+      <Row
+        key={upload.key}
+        href={Uploads.hrefOf(upload)}
+        lead={<Picture src={null} icon={upload.exchanges === undefined ? "photo" : "document"} />}
+        title={upload.exchanges?.title ?? upload.name}
+        detail={`${upload.exchanges === undefined ? "Datei" : `Neue Fassung „${upload.name}“`}, ${upload.state.kind === "failed" ? "nicht hochgeladen" : "wird hochgeladen …"}`}
+        state={upload.state.kind === "failed" ? { kind: "changed", text: "Braucht dich" } : { kind: "draft", text: "Unterwegs" }}
+      />
+    )),
+    ...elsewhere.map(({ key, file, title }) => <Row key={key} href={`#/medien/${file}`} lead={<Picture src={null} icon="document" />} title={title} detail="Neue Fassung" state={{ kind: "draft", text: "Unterwegs" }} />),
     ...proposals.map((proposal) => <Row key={proposal.id} href={`#/vorschlaege/${proposal.id}`} lead={<Picture src={null} icon="star" />} title={proposal.note ?? "Vorschlag"} detail={`Vorschlag${proposal.assistant === null ? "" : ` von ${proposal.assistant}`}, wartet auf eine Entscheidung`} state={{ kind: "changed", text: "Vorschlag" }} />),
-    ...props.drafts.map((draft) => {
+    ...props.drafts.filter((draft) => !draft.mine || !uploads.some((upload) => upload.exchanges?.file === draft.record && Uploads.isActive(upload))).map((draft) => {
       const { href, lead } = about(draft.record, draft.created)
       const kind = dump.templates[draft.created ?? ""]?.label ?? "Neue Seite"
       const age = draft.days === null || draft.days === 0 ? "heute" : draft.days === 1 ? "gestern" : `vor ${draft.days} Tagen`
@@ -219,7 +237,7 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
   ]
   return (
     <Part title="Noch nicht online">
-      {rows.length === 0 ? <p className="nothing">Alles ist online.</p> : <Few label="Noch nicht online" most={6}>{rows}</Few>}
+      {rows.length === 0 ? <p className="nothing">{isKnown && left.length === 0 ? "Alles ist online." : "\u00a0"}</p> : <Few label="Noch nicht online" most={6}>{rows}</Few>}
     </Part>
   )
 }

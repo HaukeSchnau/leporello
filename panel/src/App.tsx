@@ -13,13 +13,14 @@ import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
 import { Drafts } from "./Drafts.ts"
 import { Dockable, useDock, useNarrow } from "./Dock.tsx"
-import type { Dump } from "./Dump.ts"
+import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { GoneFields } from "./GoneFields.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage } from "./Geplant.tsx"
+import { Here } from "./Here.ts"
 import { Beside, Entwurf } from "./Kollegen.tsx"
 import { Login } from "./Login.tsx"
 import { Logout } from "./Logout.tsx"
@@ -128,6 +129,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
   const admin = session.account.role === "admin"
   const open = useAtomValue(Editor.openAtom)
+  const isComing = open.kind === "loading" && !open.page.startsWith("md_")
   const verlauf = useAtomValue(Versions.shownAtom)
   const entwurf = useAtomValue(Drafts.shownAtom)
   const narrow = useNarrow()
@@ -192,11 +194,18 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   }, [controller])
 
   const summary = page === Api.SITE ? (site ?? undefined) : pages.find((candidate) => candidate.id === page)
+  const section = summary === undefined || page === Api.SITE ? undefined : Here.of(pages, nav.areas, summary)
+  useEffect(() => {
+    if (section !== undefined) registry.set(Here.placeAtom, section)
+  }, [registry, section, page])
+  const library = useAtomValue(Library.libraryAtom)
   const media = open.kind === "editing" ? open.media : null
+  // The list the person comes from knows the kind of a file before the file is read.
+  const fileType = media?.record.file.type ?? (library.kind === "loaded" ? library.files.find((file) => file.id === page)?.type : undefined) ?? null
   // A colleague's new Page is in no list but theirs, and shows as their draft.
   const theirs = open.kind === "failed" ? drafts.find((draft) => draft.record === open.page && !draft.mine && draft.created !== undefined) : undefined
   const title = open.kind === "editing" && media !== null ? null : (summary?.title ?? theirs?.title ?? null)
-  const place = Nav.placeOf(route, summary, nav, media?.record.file.type ?? null, Api.SITE)
+  const place = Nav.placeOf(route, summary, nav, fileType, Api.SITE)
   const item = nav.work.find((candidate) => candidate.key === place)
   // The Site Fields are in no list, so the way back from them leads to the start.
   const back = item === undefined || page === Api.SITE ? nav.start : item
@@ -278,7 +287,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             <LeftUnsaved />
             {screen}
             {open.kind === "loading" && (
-              <p className="mat-empty" aria-busy="true">
+              <p className={isComing ? "mat-empty mat-comes" : "mat-empty"} aria-busy="true">
                 {open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
               </p>
             )}
@@ -294,16 +303,23 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             {open.kind === "editing" && <GoneFields gone={open.gone} controller={controller} context={props} />}
             {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
             {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={session.csrf} />}
-            {open.kind === "editing" &&
-              (entwurf !== null ? (
-                <Entwurf key={entwurf.id} draft={entwurf} controller={controller} onClose={() => registry.set(Drafts.shownAtom, null)} />
-              ) : verlauf ? (
-                <Verlauf key={open.page} editing={open} controller={controller} at={seq} />
-              ) : open.media === null ? (
-                <Workspace key={open.page} editing={open} controller={controller} title={title} summary={summary} pages={pages} dump={dump} csrf={session.csrf} />
-              ) : (
-                <MediaWorkspace key={open.page} editing={open} controller={controller} />
-              ))}
+            {open.kind === "editing" && entwurf !== null && <Entwurf key={entwurf.id} draft={entwurf} controller={controller} onClose={() => registry.set(Drafts.shownAtom, null)} />}
+            {open.kind === "editing" && entwurf === null && verlauf && <Verlauf key={open.page} editing={open} controller={controller} at={seq} />}
+            {open.kind === "editing" && open.media !== null && entwurf === null && !verlauf && <MediaWorkspace key={open.page} editing={open} controller={controller} />}
+            {/* The page is asked for beside its record, so its frame is there before the form and stays when that comes. */}
+            {(isComing || (open.kind === "editing" && open.media === null)) && entwurf === null && !verlauf && (
+              <Workspace
+                key={open.page}
+                page={open.page}
+                editing={open.kind === "editing" ? open : null}
+                controller={controller}
+                title={title}
+                summary={summary}
+                pages={pages}
+                dump={dump}
+                csrf={session.csrf}
+              />
+            )}
           </Unbroken>
           <Toast />
         </main>
@@ -320,7 +336,9 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
  * card is always in the flow, and the rail is the minimap.
  */
 function Workspace(props: {
-  readonly editing: Editor.Editing
+  readonly page: string
+  /** Null until the record is there. */
+  readonly editing: Editor.Editing | null
   readonly controller: Editor.Controller
   readonly title: string | null
   readonly summary: Api.PageSummary | undefined
@@ -332,21 +350,24 @@ function Workspace(props: {
   const selected = useAtomValue(Editor.selectedAtom)
   const reopening = useAtomValue(Editor.reopeningAtom)
   const view = useAtomValue(viewAtom)
-  const hasSections = props.editing.fields.some((field) => field.type === "sections")
+  const { editing } = props
+  const fields = editing?.fields ?? Dump.fieldsOf(props.dump, props.summary?.template ?? "") ?? []
+  const hasSections = fields.some((field) => field.type === "sections")
   const dock = useDock()
   const [shown, setShown] = useState<Document | null>(null)
   const docked = !narrow && (dock.docked || !hasSections)
-  const formular = <Formular editing={props.editing} controller={props.controller} title={props.title} pages={props.pages} dump={props.dump} />
-  const card = narrow || !hasSections ? formular : <Dockable dock={dock}>{formular}</Dockable>
+  const formular = editing === null ? <ComingCard title={props.title} /> : <Formular editing={editing} controller={props.controller} title={props.title} pages={props.pages} dump={props.dump} />
+  const card = narrow || !hasSections || editing === null ? formular : <Dockable dock={dock}>{formular}</Dockable>
   const anchored = !docked && selected !== null
   return (
     <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""} data-view={view} inert={reopening}>
-      <LanguageSwitch editing={props.editing} />
-      {hasSections && !narrow && <Abschnitte editing={props.editing} controller={props.controller} />}
-      {hasSections && narrow && <Minimap editing={props.editing} controller={props.controller} page={shown} />}
+      {editing !== null && <LanguageSwitch editing={editing} />}
+      {editing !== null && hasSections && !narrow && <Abschnitte editing={editing} controller={props.controller} />}
+      {editing !== null && hasSections && narrow && <Minimap editing={editing} controller={props.controller} page={shown} />}
       {!anchored && <div className="ws-card">{card}</div>}
       <Seite
-        page={props.editing.page}
+        page={props.page}
+        pages={props.pages}
         controller={props.controller}
         docked={docked}
         anchored={anchored ? card : undefined}
@@ -354,11 +375,25 @@ function Workspace(props: {
         header={
           <>
             <WebsiteLink page={props.summary} />
-            <Teilen page={props.editing.page} csrf={props.csrf} />
+            <Teilen page={props.page} csrf={props.csrf} />
           </>
         }
       />
     </div>
+  )
+}
+
+/** The form before its values are there: its name, and lines where its Fields will be. */
+function ComingCard({ title }: { readonly title: string | null }) {
+  return (
+    <section className="card formular comes" aria-hidden="true">
+      <header className="card-h">
+        <span className="card-t">{title}</span>
+      </header>
+      <i />
+      <i />
+      <i />
+    </section>
   )
 }
 
@@ -519,6 +554,18 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const notice = useAtomValue(Editor.noticeAtom)
   const gone = useAtomValue(Editor.goneAtom)
   const discarded = useAtomValue(Editor.discardedAtom)
+  // It is about what the person sees now, and would seem to be about whatever they open next.
+  useEffect(() => {
+    if (notice === null) return
+    const at = window.location.hash
+    const moved = () => {
+      if (window.location.hash === at || registry.get(Editor.noticeAtom) !== notice) return
+      registry.set(Editor.noticeAtom, null)
+      registry.set(Editor.goneAtom, null)
+    }
+    window.addEventListener("hashchange", moved)
+    return () => window.removeEventListener("hashchange", moved)
+  }, [registry, notice])
   return notice === null ? null : (
     <p className="notice notice-now" role="status">
       <Worded text={notice} />

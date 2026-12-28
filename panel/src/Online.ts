@@ -14,6 +14,8 @@ export interface Facts {
   readonly deletes: boolean
   /** Whether a colleague published something the draft changes too. */
   readonly moved: boolean
+  /** Whether the draft exchanges the open file for another version. */
+  readonly exchanges?: boolean
   /** Whether a change of the record waits for its time. */
   readonly scheduled: boolean
 }
@@ -39,8 +41,9 @@ export const of = (facts: Facts): Stand => {
   const says = ((): string => {
     if (act === "delete") return `${now}, soll gelöscht werden`
     if (act === "offline") return `${now}, soll von der Website`
+    if (waiting === 0 || isOffline(live) || facts.moved) return now
     // "Online" beside "Gespeichert" left open which of the two visitors see.
-    return waiting > 0 && !isOffline(live) && !facts.moved ? "Online ist noch der bisherige Stand" : now
+    return facts.exchanges === true ? "Online ist noch die bisherige Fassung" : "Online ist noch der bisherige Stand"
   })()
   const besides = facts.moved && changed ? ", inzwischen online geändert" : facts.scheduled && !changed && live !== null ? ". Eine Änderung ist geplant" : ""
   return {

@@ -20,21 +20,18 @@ export const useAboveKeyboard = (frame: { readonly current: HTMLIFrameElement | 
       const host = page?.activeElement
       if (frame.current === null || page === null || page === undefined || host === null || host === undefined || host === page.body) return
       const selection = page.getSelection()
-      const text = host.getBoundingClientRect()
       // An empty text has a caret without a box.
-      const caret = (selection === null || selection.rangeCount === 0 ? undefined : selection.getRangeAt(0).getClientRects()[0]) ?? text
+      const caret = (selection === null || selection.rangeCount === 0 ? undefined : selection.getRangeAt(0).getClientRects()[0]) ?? host.getBoundingClientRect()
       const at = frame.current.getBoundingClientRect().top
       const bar = covered()
-      const from = Math.max(screen.offsetTop + ABOVE, bar === 0 ? 0 : bar + GAP)
+      const from = bar === 0 ? screen.offsetTop + ABOVE : bar + GAP
       const under = at + caret.bottom + BELOW - screen.offsetTop - screen.height
-      const start = at + text.top - from
       const over = at + caret.top - from
       if (under > 0) window.scrollBy({ top: under, behavior: "instant" })
-      // The whole text from its first line, when the caret stays on the screen with it.
-      else if (bar > 0 && start < 0 && under - start <= 0) window.scrollBy({ top: start, behavior: "instant" })
       else if (over < 0) window.scrollBy({ top: over, behavior: "instant" })
     }
-    // The bar's toolbar came with the text and may lie where the text starts. A wide screen has it over the text.
+    // The bar's toolbar came with the text and may lie on the line that was clicked. Nothing else moves the page:
+    // the second click of a double click has to hit the same word.
     const opened = requestAnimationFrame(() => covered() > 0 && afterPress(show))
     screen.addEventListener("resize", show)
     return () => {

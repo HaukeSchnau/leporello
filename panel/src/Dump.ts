@@ -116,6 +116,8 @@ export interface ListField {
   /** Whether each language has a list of its own, which is then one Translation. */
   readonly translatable?: boolean
   readonly type: "list"
+  /** What one entry is, such as "Person". */
+  readonly entry?: string
   readonly fields: ReadonlyArray<Field>
 }
 
@@ -146,6 +148,8 @@ export interface OtherField {
   readonly setting?: boolean
   /** An image Field whose file must have alt text. */
   readonly requireAlt?: boolean
+  /** The shapes the Site cuts an image Field's photo to, by name. */
+  readonly crops?: ReadonlyArray<string>
   /** The kinds of file a file Field takes, all of them when it names none. */
   readonly types?: ReadonlyArray<Kind.Kind>
   readonly translatable?: boolean
@@ -188,6 +192,7 @@ const otherCommon = {
   group: Schema.optionalKey(Schema.String),
   setting: Schema.optionalKey(Schema.Boolean),
   requireAlt: Schema.optionalKey(Schema.Boolean),
+  crops: Schema.optionalKey(Schema.Array(Schema.String)),
   types: Schema.optionalKey(Schema.Array(Schema.Literals(Kind.ALL))),
   translatable: Schema.optionalKey(Schema.Boolean),
 }
@@ -211,7 +216,7 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
   SelectField,
   ColourField,
   RichTextField,
-  Schema.Struct({ ...common, type: Schema.Literal("list"), fields: Schema.Array(Schema.suspend(() => Field)) }),
+  Schema.Struct({ ...common, type: Schema.Literal("list"), entry: Schema.optionalKey(Schema.String), fields: Schema.Array(Schema.suspend(() => Field)) }),
   Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String) }),
   OtherField,
 ])
@@ -287,8 +292,9 @@ export interface Cut {
   readonly ratio: readonly [number, number]
 }
 
-/** Every shape of the Site, each one for phones after the one it stands for. */
-export const cuts = (dump: Shape): ReadonlyArray<Cut> => Object.values(dump.crops ?? {}).flatMap(({ phone, ...cut }) => (phone === undefined ? [cut] : [cut, phone]))
+/** The shapes `names` of the Site, each one for phones after the one it stands for. */
+export const cuts = (dump: Shape, names: ReadonlyArray<string>): ReadonlyArray<Cut> =>
+  Object.entries(dump.crops ?? {}).flatMap(([name, { phone, ...cut }]) => (!names.includes(name) ? [] : phone === undefined ? [cut] : [cut, phone]))
 
 export const Shape = Schema.Struct({
   sourceLanguage: Schema.String,

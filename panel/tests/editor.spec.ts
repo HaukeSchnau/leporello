@@ -169,7 +169,7 @@ for (const width of [1440, 390]) {
       await page.goto(`${site.url}/panel/#/seiten/${TEAM_PAGE.id}`)
       const groups = card(page).getByRole("group", { name: "Gruppen", exact: true })
       await expect(groups.locator(".li-t .li-name")).toHaveText(["Backstube", "Verkauf"])
-      await groups.getByRole("button", { name: "Eintrag zu „Leute“ in „Verkauf“ hinzufügen" }).click()
+      await groups.getByRole("button", { name: "+ Eintrag zu „Leute“ in „Verkauf“" }).click()
       const people = groups.getByRole("group", { name: "Leute", exact: true })
       await expect(people.locator(".li-name")).toHaveText(["Meike", "Eintrag 2"])
       const name = people.getByRole("textbox", { name: "Name (Pflichtfeld)" })
@@ -183,7 +183,7 @@ for (const width of [1440, 390]) {
 
       // On the page: a click on the group, and the next entry goes under it.
       await canvas(page).getByRole("heading", { name: "Backstube" }).click()
-      await page.getByRole("button", { name: "Eintrag zu „Leute“ hinzufügen" }).click()
+      await page.getByRole("button", { name: "+ Eintrag zu „Leute“" }).click()
       await expect(card(page).locator(":focus"), "The cursor is in the new entry.").toHaveValue("")
       await page.keyboard.type("Fiete")
       await expect(status(page)).toContainText("Gespeichert")
@@ -333,16 +333,17 @@ test("one press shows the page as on a phone and one as on a computer", async ({
 test("on a phone the form and the page are one press apart", async ({ page, site }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await logIn(page, site)
-  await openPage(page, "Kontakt")
-  await expect(title(page)).toBeInViewport()
-  await expect(page.locator("iframe"), "Form and page fit on the screen together.").toBeInViewport({ ratio: 0.9 })
-  await expect(page.getByRole("button", { name: "Seite ansehen" })).toHaveCount(0)
-
   await openPage(page, "Über die Backstube")
   await expect(title(page)).toBeInViewport()
-  await page.getByRole("button", { name: "Seite ansehen" }).click()
+  const [form, look] = [page.getByRole("button", { name: "Formular" }), page.getByRole("button", { name: "Seite ansehen" })]
+  await expect(form).toHaveAttribute("aria-pressed", "true")
+  await look.click()
   await expect(page.locator("iframe")).toBeInViewport({ ratio: 0.3 })
-  await page.getByRole("button", { name: "Zum Formular" }).click()
+  await expect(look).toHaveAttribute("aria-pressed", "true")
+  // They are part of the bar, so they never lie on the form or the page.
+  const [bar, button] = [await page.getByRole("banner").boundingBox(), await look.boundingBox()]
+  expect((button?.y ?? 0) + (button?.height ?? 0)).toBeLessThanOrEqual((bar?.y ?? 0) + (bar?.height ?? 0))
+  await form.click()
   await expect(title(page)).toBeInViewport()
 })
 

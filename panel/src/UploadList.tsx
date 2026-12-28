@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react"
 import { useEffect } from "react"
+import { Kept } from "./Kept.ts"
 import { Uploads } from "./Uploads.ts"
 
 // What goes up and what came of it: a row per file where it was chosen, all of them in the library, and
@@ -52,7 +53,8 @@ function Row({ upload, uploads }: { readonly upload: Uploads.Upload; readonly up
       <span className="up-name">{name}</span>
       {state.kind === "failed" ? (
         <p className="problem" role="alert">
-          <span className="problem-mk" aria-hidden="true">!</span> {state.message}
+          <span className="problem-mk" aria-hidden="true">!</span> {upload.exchanges !== undefined && "Nicht hochgeladen, online ist weiter die bisherige Fassung. "}
+          {state.message}
         </p>
       ) : (
         <span className="up-state">
@@ -122,12 +124,16 @@ export function UploadSign() {
   const isBusy = active.length > 0 || held.length > 0 || isWaiting
   useEffect(() => {
     if (!isBusy) return
-    const ask = (event: BeforeUnloadEvent) => event.preventDefault()
+    const ask = (event: BeforeUnloadEvent) => {
+      // A new version goes on by itself at the next visit, so nobody has to stay for it.
+      if (held.length > 0 || isWaiting || active.some((upload) => upload.exchanges === undefined || !Kept.isSafe(upload.key))) event.preventDefault()
+    }
     window.addEventListener("beforeunload", ask)
     return () => window.removeEventListener("beforeunload", ask)
-  }, [isBusy])
+  })
   if (!isBusy && failed === 0) return null
   const state = active[0]?.state
+  const shown = active[0] ?? all.find((upload) => upload.state.kind === "failed")
   const waitsFor = held[0]?.list
   if (waitsFor !== undefined)
     return (
@@ -140,14 +146,14 @@ export function UploadSign() {
       </a>
     )
   return (
-    <a className="up-sign" href="#/medien">
+    <a className="up-sign" href={shown === undefined ? "#/medien" : Uploads.hrefOf(shown)}>
       {isBusy ? (
         <>
-          <i className="up-mk" aria-hidden="true" /> {active.length > 1 ? `Noch ${active.length} Dateien` : active.length === 0 ? "Geht online …" : `Lädt hoch${state?.kind === "sending" ? `, ${state.percent} %` : ""}`}
+          <i className="up-mk" aria-hidden="true" /> <span>{active.length > 1 ? `Noch ${active.length} Dateien` : active.length === 0 ? "Geht online …" : `Lädt hoch${state?.kind === "sending" ? `, ${state.percent} %` : ""}`}</span>
         </>
       ) : (
         <>
-          <span className="problem-mk" aria-hidden="true">!</span> {failed} nicht hochgeladen
+          <span className="problem-mk" aria-hidden="true">!</span> <span>{failed} nicht hochgeladen</span>
         </>
       )}
     </a>

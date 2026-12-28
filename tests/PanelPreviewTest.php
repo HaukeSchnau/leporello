@@ -129,12 +129,14 @@ final class PanelPreviewTest extends TestCase
 
         self::assertStringContainsString('<style>p { margin-top: calc(var(--leporello-vh, 1vh) * 5) }</style>', $preview);
         self::assertStringContainsString('<div style="min-height: calc(calc(var(--leporello-vh, 1vh) * 100) - 4rem)">100vh hoch</div>', $preview);
-        if (preg_match('~href="(/assets/site\.[0-9a-f]{16}\.css)\?vorschau"~', $preview, $link) !== 1) {
+        if (preg_match('~href="(/assets/site\.[0-9a-f]{16}\.css)(\?vorschau=[0-9a-f]{8})"~', $preview, $link) !== 1) {
             self::fail("The preview links no bundle of its own: $preview");
         }
-        $css = $this->get("$link[1]?vorschau");
+        $css = $this->get("$link[1]$link[2]");
         self::assertSame(200, $css['status']);
-        self::assertSame('no-cache', $css['headers']['cache-control'], 'What it says depends on the release of Leporello too, not on the bytes alone.');
+        self::assertSame('public, max-age=31536000, immutable', $css['headers']['cache-control'], 'The address names the bundle and what turns it into this.');
+        $older = $this->get("$link[1]?vorschau");
+        self::assertSame([200, 'no-cache'], [$older['status'], $older['headers']['cache-control']], 'An address without that may say something else after an update.');
         self::assertSame(<<<'CSS'
             .w-100vh { background: url(bild-100vh.png); height: calc(var(--leporello-vh, 1vh) * 100); margin-top: calc(var(--leporello-vh, 1vh) * -2.5); width: 50vw } /* 1vh */
             @media (min-width: 10px) and (min-height: 50vh) { .a::before { content: "100vh"; height: calc(max(1vw, var(--leporello-vh, 1vh)) * 10); margin: calc(min(1vw, var(--leporello-vh, 1vh)) * -10) } }
@@ -232,6 +234,34 @@ final class PanelPreviewTest extends TestCase
             $this->api('GET', 'pages/pg_01JFQ9BR0T0000000000000000/preview')['body'],
         );
         self::assertDoesNotMatchRegularExpression(self::NONCHARACTERS, $html);
+    }
+
+    /** The panel leads from a text the template altered, or one of another Page, to where it is kept. */
+    public function testThePreviewSaysWhereEachTextATemplateReadIsKept(): void
+    {
+        file_put_contents($this->release() . '/site/templates/seite.php', <<<'PHP'
+            <h1><?= mb_strtoupper($page->title->raw()) ?></h1>
+            <?php foreach ($pages->of(\Site\TerminPage::class) as $termin): ?>
+            <p class="termin"><?= $termin->title ?>, <?= $termin->start->format('j. F') ?>, <?= $termin->kategorie?->label() ?>, <?= $termin->preis ?></p>
+            <?php endforeach ?>
+            PHP);
+        $contact = 'pg_01JFQ9K0NTAKT0000000000000';
+        $class = 'pg_01JFQ9BR0T0000000000000000';
+
+        $html = $this->api('GET', "pages/$contact/preview")['body'];
+
+        if (preg_match('~<script type="application/json" data-leporello-texts>(.*?)</script>~s', $html, $match) !== 1) {
+            self::fail("The preview carries no texts: $html");
+        }
+        $texts = json_decode($match[1], true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($texts);
+        self::assertContains(['title', 'Kontakt'], $texts, 'The open Page\'s own, though the template altered it.');
+        foreach (['title' => 'Brotbackkurs', 'start' => '14. Februar', 'kategorie' => 'Kurs'] as $field => $text) {
+            self::assertContains(["$class/$field", $text], $texts);
+        }
+        self::assertStringContainsString('<p class="termin">Brotbackkurs, 14. Februar, Kurs, ', $html, 'What another Page says has no tag and no marker.');
+        self::assertDoesNotMatchRegularExpression(self::NONCHARACTERS, $html);
+        self::assertStringNotContainsString('leporello-texts', $this->get('/kontakt/')['body'], 'No visitor gets them.');
     }
 
     public function testFieldTagsNeverLeaveThePreview(): void

@@ -172,21 +172,21 @@ test("removing a list item takes its Translations along in the same Change set, 
   // The Sections are the same in every language, so English neither adds nor moves them.
   await expect(outline(page).getByRole("button", { name: "Abschnitt hinzufügen" })).toHaveCount(0)
   await outline(page).getByRole("button", { name: /Öffnungszeiten/ }).click()
-  const days = card(page).getByRole("group", { name: "Eintrag 1", exact: true }).first().getByLabel("Tage (Englisch)")
+  const days = card(page).getByRole("group", { name: "Zeit 1", exact: true }).first().getByLabel("Tage (Englisch)")
   await days.fill("Mon–Fri")
   await publish(page)
   const [path] = Object.keys(await english(site, HOME))
   expect(path).toMatch(/^inhalt\/se_\w+\/zeiten\/it_\w+\/tage$/)
 
   await language(page, "Deutsch").click()
-  await card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }).getByRole("button", { name: "Eintrag 1 entfernen" }).click()
+  await card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }).getByRole("button", { name: "Zeit 1 entfernen" }).click()
   await expect(status(page)).toContainText("2 Änderungen")
   await page.getByRole("button", { name: "Schritt zurück" }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
   await language(page, "Englisch").click()
   await expect(days).toHaveValue("Mon–Fri")
   await language(page, "Deutsch").click()
-  await card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }).getByRole("button", { name: "Eintrag 1 entfernen" }).click()
+  await card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }).getByRole("button", { name: "Zeit 1 entfernen" }).click()
   await publish(page)
 
   const log = "content/.changes/log/0000"

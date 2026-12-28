@@ -78,7 +78,7 @@ final readonly class ChangeWords
         foreach ($set->changes as $change) {
             array_push($lines, ...($change->page !== $record && MediaChanges::addresses($change) ? $this->onFile($change) : []));
         }
-        $waits = static fn (string $line): string => $line === 'Datei ausgetauscht' ? 'Datei wird ausgetauscht' : $line;
+        $waits = static fn (string $line): string => $line === 'Datei ausgetauscht' ? 'Neue Fassung der Datei' : $line;
         $lines = array_values(array_unique($set->appliedAt === null ? array_map($waits, $lines) : $lines));
         $undone = match (true) {
             $set->isScheduledRevert() => ['Geplantes Ende'],
@@ -155,7 +155,7 @@ final readonly class ChangeWords
             Page::STATUS => [match (true) {
                 $after === 'draft' => $before === 'draft' ? 'Nicht online' : 'Von der Website genommen',
                 $before === 'draft' => 'Wieder online gestellt',
-                default => $after === 'unlisted' ? 'Wer die Seite sieht: nur, wer den Link hat' : 'Wer die Seite sieht: alle',
+                default => $after === 'unlisted' ? 'Nur noch mit Link zu finden' : 'Auf der Website für alle zu finden',
             }],
             '$file' => ['Datei ausgetauscht'],
             Focus::NAME => ['Ausschnitt des Fotos neu gewählt'],
@@ -526,14 +526,15 @@ final readonly class ChangeWords
     private function entries(Items $list, array $entries): string
     {
         $isPhotos = array_filter($list->allFields(), static fn (Field $field): bool => $field instanceof Image) !== [] && array_filter($list->allFields(), static fn (Field $field): bool => $field instanceof Text && ($field->toDump()['required'] ?? false) === true) === [];
-        $names = array_filter(array_map(fn (\stdClass $entry): ?string => $this->names->ofEntry($list->allFields(), self::values($entry))[1] ?? null, $entries), is_string(...));
+        $names = array_values(array_unique(array_filter(array_map(fn (\stdClass $entry): ?string => $this->names->ofEntry($list->allFields(), self::values($entry))[1] ?? null, $entries), is_string(...))));
         $count = count($entries);
-        [$one, $many] = $isPhotos ? ['Foto', 'Fotos'] : ['Eintrag', 'Einträge'];
-        if ($count > self::NAMED || count($names) < $count) {
+        [$one, $many] = $isPhotos ? ['Foto', 'Fotos'] : [$list->noun() ?? 'Eintrag', 'Einträge'];
+        // Two of one name are told apart by neither.
+        if ($names === [] || $count > self::NAMED || count($names) < $count) {
             return $count === 1 ? "1 $one" : "$count $many";
         }
 
-        return ($isPhotos ? ($count === 1 ? 'Foto ' : 'Fotos ') : '') . self::listed(array_values(array_map(static fn (string $name): string => TextWords::quoted($name), $names)));
+        return ($isPhotos ? ($count === 1 ? 'Foto ' : 'Fotos ') : ($count === 1 && $list->noun() !== null ? "{$list->noun()} " : '')) . self::listed(array_map(static fn (string $name): string => TextWords::quoted($name), $names));
     }
 
     /** @return list<string> what changed in a text, each under the heading it stands under, and in its Embeds */

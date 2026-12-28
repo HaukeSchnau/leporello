@@ -226,15 +226,9 @@ final readonly class DraftsApi
     /** @return array{file?: array{url: string, type: string}} where to look at the file that $set puts in place of the one online */
     private function file(ChangeSet $set, string $record): array
     {
-        foreach ($set->changes as $change) {
-            if ($change->page === $record && $change->field === '$file' && $change->after !== null) {
-                $file = MediaFile::version($change->after, "$set->id \$file");
+        $file = $this->sets->exchanges($set);
 
-                return ['file' => ['url' => Library::of($this->site)->forPanel()->urls($record, $file)['url'], 'type' => $file['type']]];
-            }
-        }
-
-        return [];
+        return $file === null ? [] : ['file' => ['url' => Library::of($this->site)->forPanel()->urls($record, $file)['url'], 'type' => $file['type']]];
     }
 
     /** @return non-empty-list<string> what $set would change, a line each */

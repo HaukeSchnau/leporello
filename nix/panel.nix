@@ -21,6 +21,8 @@ let
     ];
   };
 
+  # package.json overrides @napi-rs/canvas with a tiny package: pdfjs-dist wants it for Node alone, and it is
+  # 30 MB for each of a dozen platforms.
   bunDeps = fetchBunDeps {
     pname = "leporello-panel";
     version = "0.0.0";
@@ -36,7 +38,7 @@ let
     # Every platform's optional builds, so every system shares one hash.
     os = "*";
     cpu = "*";
-    hash = "sha256-mLLzxJ3PrzFE0O5Ar42k2EpMVY7Wt2jeva1alohbu/I=";
+    hash = "sha256-43LjOVvnKsQETLn24YvpfiV0KN+diZ8x+9A53PLftRI=";
   };
 
   # Runs `script` in the panel's sources with node_modules installed.
@@ -109,7 +111,8 @@ in
         cp -r ${bundle} dist
         # In memory, for the reason flake.nix gives.
         if [ -w /dev/shm ]; then export TMPDIR=/dev/shm; fi
-        bun run test:browser
+        # Tower gives all its builds 5 GB together. Two of these runs with six browsers each took more, and tests died.
+        bun run test:browser --workers=4
       '';
       installPhase = "touch $out";
     };

@@ -329,7 +329,7 @@ final readonly class SearchIndex
                     continue;
                 }
                 $fields = PageText::file($file, $lang === $languages[0] ? null : $lang, $library->text($file->id));
-                $pages[$lang][] = ['url' => "/media/$file->id/{$file->file()['name']}", 'title' => $fields['title'] ?? '', 'text' => implode("\n", array_diff_key($fields, ['title' => true]))];
+                $pages[$lang][] = ['url' => (string) $library->url($file->id), 'title' => $fields['title'] ?? '', 'text' => implode("\n", array_diff_key($fields, ['title' => true]))];
             }
         }
         $indexes = [];

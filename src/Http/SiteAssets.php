@@ -47,7 +47,7 @@ final readonly class SiteAssets
 
     /**
      * @param string $path the URL path, below `/assets/`
-     * @param string $query ScreenUnits::QUERY for a stylesheet as the panel's preview needs it
+     * @param string $query ScreenUnits::query() for a stylesheet as the panel's preview needs it
      * @return array{int, string, array<string, string>} status, body and headers
      */
     public function answer(string $path, string $query = ''): array
@@ -63,9 +63,11 @@ final readonly class SiteAssets
             }
         }
 
-        if ($bytes !== false && $match[2] === 'css' && $query === ScreenUnits::QUERY) {
-            // The release of Leporello decides these bytes too, so no browser may keep them for good.
-            return [200, ScreenUnits::css($bytes), ['Content-Type' => self::TYPES['css'], 'X-Content-Type-Options' => 'nosniff']];
+        if ($bytes !== false && $match[2] === 'css' && ScreenUnits::isAskedBy($query)) {
+            // The query names what turns the bytes into these, so only the one of this release may be kept for good.
+            $kept = $query === ScreenUnits::query() ? ['Cache-Control' => 'public, max-age=31536000, immutable'] : [];
+
+            return [200, ScreenUnits::css($bytes), ['Content-Type' => self::TYPES['css'], 'X-Content-Type-Options' => 'nosniff'] + $kept];
         }
 
         return $bytes === false ? self::missing() : [200, $bytes, [

@@ -40,7 +40,7 @@ for (const width of [1440, 390]) {
         await logIn(page, site)
         const formular = await open(page, "Backstube Möwe")
         await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt \d+: Öffnungszeiten/ }).click()
-        const eintrag = formular.getByRole("group", { name: "Sonderzeiten" }).getByRole("group", { name: "Eintrag 1" })
+        const eintrag = formular.getByRole("group", { name: "Sonderzeiten" }).getByRole("group", { name: "Sonderzeit 1" })
         await eintrag.locator("[aria-expanded]").click()
         const zeitraum = eintrag.getByRole("group", { name: "Zeitraum (Pflichtfeld)" })
         const von = zeitraum.getByLabel("Von (Pflichtfeld)")

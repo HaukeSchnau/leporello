@@ -120,7 +120,7 @@ final readonly class Renderer
             [$page] = array_values($tree->pages())[0] ?? throw new ContentError('The Site has no Page to show its Site Fields on.');
         }
 
-        return ScreenUnits::html($tags->apply($this->page($tree, $schema, self::dump($schema), new Address($page, $translation ?? $schema->sourceLanguage()), $this->dates(), $pageTags, siteFields: $siteFields, siteTags: $siteTags)->html));
+        return ScreenUnits::html($tags->apply($this->page($tree, $schema, self::dump($schema), new Address($page, $translation ?? $schema->sourceLanguage()), $this->dates(), $pageTags, siteFields: $siteFields, siteTags: $siteTags, all: $tags)->html));
     }
 
     /**
@@ -221,8 +221,9 @@ final readonly class Renderer
      *
      * @param array<mixed> $dump the Schema dump, decoded to arrays
      * @param ?Page $siteFields the Page of the Site Fields to show in place of the tree's, for a preview
+     * @param ?FieldTags $all for a preview: notes what the render reads of other Pages and of files
      */
-    private function page(UrlTree $tree, Site $schema, array $dump, Address $address, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms(), ?Replacements $replacements = null, ?Page $siteFields = null, ?FieldTags $siteTags = null): Rendered
+    private function page(UrlTree $tree, Site $schema, array $dump, Address $address, Dates $dates, ?FieldTags $tags = null, Forms $forms = new Forms(), ?Replacements $replacements = null, ?Page $siteFields = null, ?FieldTags $siteTags = null, ?FieldTags $all = null): Rendered
     {
         [$page, $lang] = [$address->page, $address->lang];
         $translation = $lang === $dump['sourceLanguage'] ? null : $lang;
@@ -232,16 +233,17 @@ final readonly class Renderer
         if (!is_file($layout)) {
             throw new ContentError('The Site has no site/layout.php.');
         }
-        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site), $replacements ?? new Replacements($this->site));
+        $links = new Links($tree, $lang, $this->library ?? Library::of($this->site), $replacements ?? new Replacements($this->site), $all);
         $headings = new HeadingIds();
-        // A Page that a list shows gets no tags: its Fields belong to that Page, not to the one being edited.
+        // What a list shows of a Page gets no tags: its Fields belong to that Page, not to the one being edited.
+        $noted = static fn (Page $of): ?FieldTags => $all?->noting($tags !== null && $of->id === $page->id ? '' : $of->id);
         $values = fn (Page $page, Listing $pages, ?FieldTags $tags = null, ListPart $part = new ListPart()): Values
-            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags, $forms, $siteFields ?? $tree->site, $siteTags, $part);
+            => new Values($links, $dump, $schema, $this->site->code, $page, $translation, $dates, $pages, $headings, $tags ?? $noted($page), $forms, $siteFields ?? $tree->site, $siteTags, $part);
         $pages = new Listing($schema, $tree->pages(), $lang, $tree->origin, $page->id, $values);
         $menu = [];
         foreach ($tree->menu($lang) as [$item, $url]) {
             $title = $item->fieldIn('title', $translation);
-            $menu[] = new MenuItem(new Url($item->id, '$path', $url, $tree->origin), new Text($item->id, 'title', is_string($title) ? $title : null), static fn (): PageView => $values($item, $pages)->view());
+            $menu[] = new MenuItem(new Url($item->id, '$path', $url, $tree->origin), new Text($item->id, 'title', is_string($title) ? $title : null, $noted($item)), static fn (): PageView => $values($item, $pages)->view());
         }
 
         TemplateClasses::load($this->site->code);
@@ -265,7 +267,7 @@ final readonly class Renderer
             $pages->page($page->id);
         }
 
-        return new Rendered($html, $forms->takesPosts(), [...$pages->shown(), ...$links->read()]);
+        return new Rendered($html, $forms->takesPosts(), [...$pages->shown(), ...$links->read()], $links->undeclaredCuts());
     }
 
     /** The `<link>` to the hashed bundle that `leporello build` writes; a Site without a design build has none. */

@@ -236,17 +236,12 @@ final class TeamDraftsTest extends TestCase
         file_put_contents("$this->site/neu.jpg", self::photo(80, 60));
         self::assertSame(0, $this->leporello(['media:import', 'alt.jpg'])[0]);
         $photo = self::string(self::rows(self::body($this->api('GET', 'media'))['media'])[0]['id']);
-        $old = self::map(self::map(self::body($this->api('GET', "media/$photo"))['record'])['file']);
         $sent = $this->request('PUT', "/panel/api/media/$photo/file", ['Cookie' => $this->ben['cookie'], 'X-Leporello-Csrf' => $this->ben['csrf'], 'Content-Type' => 'application/octet-stream', 'X-Leporello-File-Name' => 'neu.jpg'], (string) file_get_contents("$this->site/neu.jpg"));
         self::assertSame(201, $sent['status'], $sent['body']);
-        $new = self::map(self::body($sent)['version']);
-        // As a draft holds it: the old one is online, and the new one waits.
-        self::assertSame(200, $this->api('POST', "media/$photo/version", ['name' => $old['name']])['status']);
-        $this->asBen(fn (): array => $this->api('PUT', "media/$photo/change-set", ['rev' => 0, 'changes' => [['field' => '$file', 'before' => $old, 'after' => $new]]]));
 
         $other = self::rows(self::body($this->api('GET', "media/$photo"))['others'])[0];
 
-        self::assertSame(['Datei wird ausgetauscht'], $other['what']);
+        self::assertSame(['Neue Fassung der Datei'], $other['what']);
         $file = self::map($other['file']);
         self::assertSame('image/jpeg', $file['type']);
         self::assertSame(200, $this->request('GET', self::string($file['url']), ['Cookie' => $this->anna['cookie']])['status']);

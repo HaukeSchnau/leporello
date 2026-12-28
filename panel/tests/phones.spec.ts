@@ -228,9 +228,9 @@ test.describe("on a phone", () => {
     await expect(card(page).getByRole("heading", { name: "Öffnungszeiten" })).toBeVisible()
     await expect.poll(inView).toBe(true)
 
-    // The template's own word for an empty time selects its Section, which is selected already.
+    // The template's own word for an empty time leads to the entry whose time it is.
     await canvas(page).getByText("geschlossen", { exact: true }).tap()
-    await expect.poll(inView).toBe(true)
+    await expect(card(page).locator(".fe[data-selected]").first()).toBeInViewport()
     await section(page, HERO).tap({ position: { x: 40, y: 700 } })
     await expect(card(page).getByRole("heading", { name: "Titelbild" })).toBeVisible()
     await expect.poll(inView).toBe(true)
@@ -360,7 +360,7 @@ test.describe("on a phone", () => {
     await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
     await page.getByLabel("Passwort").fill(PASSWORD)
     await page.getByRole("button", { name: "Anmelden" }).tap()
-    await expect(page.getByLabel("Code aus der Authenticator-App")).toHaveCSS("font-size", "16px")
+    await expect(page.getByLabel("Code aus der App auf deinem Handy")).toHaveCSS("font-size", "16px")
   })
 
   test("a Page without Sections has no minimap", async ({ page, site }) => {

@@ -57,7 +57,7 @@ export const make = (loaded: Loaded): Nav => {
   }
 }
 
-/** The entry a screen belongs to: that of the list an open record is in. `type` is an open file's. */
+/** The entry a screen belongs to: that of the list an open record is in. `type` is an open file's, null while nobody knows it. */
 export const placeOf = (route: Route.Route, page: Api.PageSummary | undefined, nav: Nav, type: string | null, siteId: string): string | null => {
   switch (route.kind) {
     case "home":
@@ -73,7 +73,7 @@ export const placeOf = (route: Route.Route, page: Api.PageSummary | undefined, n
     case "library":
       return route.only === "pdf" ? "$documents" : "$photos"
     case "media":
-      return type !== null && Kind.of(type) !== "image" ? "$documents" : "$photos"
+      return type === null ? null : Kind.of(type) === "image" ? "$photos" : "$documents"
     case "submissions":
       return "$inbox"
     case "trash":

@@ -39,10 +39,16 @@ final readonly class PasswordLink
             && strtotime($stored->expiresAt) > TestHooks::time();
     }
 
-    /** @return array{hash: string, expiresAt: string} what the account's file keeps */
-    public function stored(): array
+    /** Until when the link $stored, from an account's file, is or was open: null once it is used or voided. */
+    public static function expiry(mixed $stored): ?string
     {
-        return ['hash' => self::hash($this->token), 'expiresAt' => $this->expiresAt];
+        return $stored instanceof \stdClass && is_string($stored->expiresAt ?? null) ? $stored->expiresAt : null;
+    }
+
+    /** What the account's file keeps, in the shape it is read back in. */
+    public function stored(): \stdClass
+    {
+        return (object) ['hash' => self::hash($this->token), 'expiresAt' => $this->expiresAt];
     }
 
     /** @return array{token: string, expiresAt: string} what the admin gets, once */

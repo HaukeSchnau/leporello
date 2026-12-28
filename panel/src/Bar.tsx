@@ -11,6 +11,9 @@ import { useNarrow } from "./Dock.tsx"
 /** Under the bar on a narrow screen: where the page canvas puts the format toolbar, so it never lies on the text. */
 export const slotAtom = Atom.make<HTMLElement | null>(null).pipe(Atom.keepAlive)
 
+/** The bar's last row on a narrow screen, where the page view puts the way between the form and the page. */
+export const jumpSlotAtom = Atom.make<HTMLElement | null>(null).pipe(Atom.keepAlive)
+
 /** How far down the window the bar and its toolbar reach now: what lies above that is out of sight. */
 export const covered = (): number => {
   const bar = document.querySelector<HTMLElement>(".bar")
@@ -29,6 +32,8 @@ export function Bar(props: { readonly children: ReactNode }) {
     },
     [registry],
   )
+
+  const jumpSlot = useCallback((element: HTMLDivElement | null) => registry.set(jumpSlotAtom, element), [registry])
 
   // `--bar` is what the bar covers once it is stuck: the outline rail and whatever scrolls into view stay below it.
   // `--pan` is how far iOS has moved what the screen shows down the window, which it does for the on-screen
@@ -60,6 +65,7 @@ export function Bar(props: { readonly children: ReactNode }) {
   return (
     <header className="bar" ref={bar}>
       {props.children}
+      {narrow && <div className="bar-jump" ref={jumpSlot} />}
       {narrow && <div className="bar-tools" ref={slot} />}
     </header>
   )

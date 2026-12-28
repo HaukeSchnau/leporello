@@ -31,13 +31,13 @@ for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: width === 390 ? 844 : 900 } })
 
-    test("tall items show one line each, and a new one starts at the top with the focus in it", async ({ page, site }) => {
+    test("tall items show one line each, and a new one opens in its place with the focus in it", async ({ page, site }) => {
       const list = await open(page, site)
       const lines = list.locator("[aria-expanded]")
       await expect(lines).toHaveText(["Mo–Fr", "So"])
       await expect(list.getByRole("textbox")).toHaveCount(0)
 
-      await list.getByRole("button", { name: "Oben hinzufügen" }).click()
+      await list.getByRole("button", { name: "+ Eintrag vor Eintrag 1" }).click()
       await expect(list.getByRole("group", { name: "Eintrag 1" }).getByLabel("Tage (Pflichtfeld)")).toBeFocused()
       const long = "Heiligabend und alle Tage davor, an denen wir schon um fünf Uhr öffnen und am Mittag schließen"
       await page.keyboard.type(long)
@@ -58,7 +58,7 @@ for (const width of [1440, 390]) {
       await line.click()
       await list.getByRole("group", { name: "Eintrag 1" }).getByLabel("Tage (Pflichtfeld)").fill("")
       await line.click()
-      await expect(line).toHaveText("7–18 Uhr (unvollständig)")
+      await expect(line).toHaveText("7–18 UhrTage fehlt")
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(line).toHaveText("Mo–Fr")
     })

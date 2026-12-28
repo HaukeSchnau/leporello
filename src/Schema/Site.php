@@ -114,6 +114,12 @@ final class Site
         return $this;
     }
 
+    /** @return list<string> */
+    public function cropNames(): array
+    {
+        return array_map(static fn (Crop $crop): string => $crop->name, $this->crops);
+    }
+
     /** The CSS that cuts photos to the Site's shapes. */
     public function cropCss(): string
     {

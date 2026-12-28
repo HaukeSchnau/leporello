@@ -90,6 +90,10 @@ const AccountEntry = Schema.Struct({
   role: Schema.Literals(["admin", "editor"]),
   status: Schema.Literals(["invited", "active", "disabled"]),
   createdAt: Schema.NullOr(Schema.String),
+  /** Until when the link an admin made is or was open. Null once it is used or ended. */
+  linkExpiresAt: Schema.NullOr(Schema.String),
+  /** Whether an admin has a password and still has to set up a second factor. */
+  enrolling: Schema.Boolean,
   /** When an admin last let the person back in after a lost phone, and that admin's name. */
   recovered: Schema.optionalKey(Schema.Struct({ at: Schema.String, by: Schema.String })),
   ...Named,
@@ -120,6 +124,8 @@ const PageSummary = Schema.Struct({
   template: Schema.String,
   status: Schema.String,
   title: Schema.NullOr(Schema.String),
+  /** Whether the menu has it. Only a Page whose Template has a switch for that has the key. */
+  inMenu: Schema.optionalKey(Schema.Boolean),
   /** The date its Template lists it by, null while it is empty. Only a Page of such a Template has the key. */
   date: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** What the list of its Area shows of it. Only a Page of an Area has the key. */
@@ -180,7 +186,7 @@ const TeamDraft = Schema.Struct({
   writing: Schema.Boolean,
   /** The Template of the Page it creates. */
   created: Schema.optionalKey(Schema.String),
-  /** The file it puts in place of the one online, and where to look at it. */
+  /** The version of its file that it puts in place of the one online, and where to look at it. */
   file: Schema.optionalKey(Schema.Struct({ url: Schema.String, type: Schema.String })),
 })
 /** A draft of anyone on the team, as everyone sees it. */
@@ -368,7 +374,7 @@ const InvalidBody = Schema.Struct({
 })
 // What the server's codes mean, in the panel's words, for refusals whose own message would say less.
 const refusalTexts: Readonly<Record<string, string>> = {
-  formatMismatch: "Leporello wurde inzwischen aktualisiert. Lade das Panel neu und versuch es dann noch einmal.",
+  formatMismatch: "Leporello wurde inzwischen aktualisiert. Lade die Seite neu und versuch es dann noch einmal.",
   kind: "Eine Datei ersetzt du nur durch eine Datei derselben Art, zum Beispiel ein Bild durch ein Bild oder einen Film durch einen Film.",
   alreadyReverted: "Diese Änderung ist schon rückgängig gemacht.",
 }
@@ -395,7 +401,7 @@ export const decode =
     if (answer.status === 422 && Schema.is(InvalidBody)(answer.body)) return Effect.fail(new Invalid({ problems: answer.body.problems }))
     if (answer.status < 200 || answer.status > 299) return Effect.fail(refused(answer))
     return Schema.decodeUnknownEffect(schema)(answer.body).pipe(
-      Effect.mapError(() => new Refused({ status: answer.status, message: "Die Antwort des Servers passt nicht zum Panel." })),
+      Effect.mapError(() => new Refused({ status: answer.status, message: "Der Server hat etwas Unerwartetes geantwortet. Lade die Seite neu." })),
     )
   }
 
@@ -482,6 +488,13 @@ export const createAccount = (options: { readonly csrf: string; readonly name: s
 
 export const newLink = (options: { readonly csrf: string; readonly account: string }) =>
   send("POST", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+/** Ends the open link of an account, which stays as it is. */
+export const endLink = (options: { readonly csrf: string; readonly account: string }) =>
+  send("DELETE", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ account: AccountEntry }))),
+    Effect.map((answer) => answer.account),
+  )
 
 /** Who is logged in proves again who they are: with the password, and the code if the account has one, or with a passkey. */
 export type Proof = { readonly password: string; readonly code?: string } | { readonly credential: unknown }
@@ -627,7 +640,13 @@ export const forgetLost = (options: { readonly csrf: string; readonly files: Rea
     Effect.asVoid,
   )
 
-const StoredVersion = Schema.Struct({ version: Version, url: Schema.String, thumbnail: Schema.String })
+const StoredVersion = Schema.Struct({
+  version: Version,
+  /** What it was called on the device it came from; null when nobody knows. */
+  called: Schema.NullOr(Schema.String),
+  url: Schema.String,
+  thumbnail: Schema.String,
+})
 const Who = Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String })
 const StoredVersionOf = Schema.Struct({
   ...StoredVersion.fields,
@@ -639,6 +658,9 @@ const StoredVersionOf = Schema.Struct({
 /** A version whose bytes the library keeps, with where to see it. */
 export interface StoredVersion extends Schema.Schema.Type<typeof StoredVersion> {}
 
+/** A version that waits in the person's draft. */
+export interface NextVersion extends Schema.Schema.Type<typeof StoredVersion> {}
+
 const MediaDetail = Schema.Struct({
   media: MediaFile,
   /** The file's `media.json` as it is live. */
@@ -648,6 +670,10 @@ const MediaDetail = Schema.Struct({
   uses: Schema.Array(UsedOn),
   /** Every version whose bytes are kept, newest first. */
   versions: Schema.Array(StoredVersionOf),
+  /** The shapes the Site cuts the photo to on the Pages that use it. */
+  shapes: Schema.Array(Schema.String),
+  /** The version the person's draft exchanges the current one for, or null. */
+  next: Schema.NullOr(StoredVersion),
   changeSet: Schema.NullOr(ChangeSet),
   revert: Schema.NullOr(Revert),
   ...Beside,
@@ -657,17 +683,16 @@ export interface MediaDetail extends Schema.Schema.Type<typeof MediaDetail> {}
 
 export const mediaFile = (id: string) => send("GET", `media/${id}`).pipe(Effect.flatMap(decode(MediaDetail)))
 
-/** `same`: the bytes were online already. `id` is the Change set that put another version online. */
-const Versioned = { result: Schema.Literals(["live", "same"]), id: Schema.optionalKey(Schema.String) }
-const NewVersion = Schema.Struct({ ...StoredVersion.fields, ...Versioned, text: Schema.optionalKey(Schema.Boolean) })
+/** `draft`: the person's draft of the file exchanges its version for this one. `same`: that is the one online. */
+const NewVersion = Schema.Struct({ result: Schema.Literals(["draft", "same"]), text: Schema.optionalKey(Schema.Boolean) })
 export interface NewVersion extends Schema.Schema.Type<typeof NewVersion> {}
 
-/** Stores a new version of a file and puts it online, wherever the file stands. */
+/** Stores a new version of a file and puts it into the person's draft of that. */
 export const newVersion = (options: FileToSend & { readonly id: string }) => sendFile(`media/${options.id}/file`, options).pipe(Effect.flatMap(decode(NewVersion)))
 
-/** Puts an earlier version of a file online again. */
+/** Puts an earlier version of a file into the person's draft of that. */
 export const useVersion = (options: { readonly csrf: string; readonly id: string; readonly name: string }) =>
-  send("POST", `media/${options.id}/version`, { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(Schema.Struct(Versioned))))
+  send("POST", `media/${options.id}/version`, { csrf: options.csrf, body: { name: options.name } }).pipe(Effect.flatMap(decode(NewVersion)))
 
 const Plan = Schema.Struct({
   /** The files that go. */
@@ -716,6 +741,9 @@ const Check = Schema.Struct({
   pixelBudgetMp: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   /** The upload check's limit: the largest file that reaches Leporello. */
   maxBytes: Schema.optionalKey(Schema.Number),
+  /** What the Site does instead where the host can't, so that nobody has to do anything. A list only for the PDFs. */
+  fallback: Schema.optionalKey(Schema.Unknown),
+  version: Schema.optionalKey(Schema.String),
 })
 const Doctor = Schema.Struct({ checkedAt: Schema.String, checks: Schema.Record(Schema.String, Check), backupStoredAt: Schema.NullOr(Schema.String) })
 /** The doctor check's last report on the host: what it can do, and what it can't. With it, when a complete backup was last stored, as of now. */
@@ -764,7 +792,12 @@ export const history = (options: { readonly limit: number; readonly once?: boole
     })}`,
   ).pipe(Effect.flatMap(decode(History)))
 
-const Warning = Schema.Struct({ code: Schema.String, message: Schema.String })
+const Warning = Schema.Struct({
+  code: Schema.String,
+  message: Schema.String,
+  /** The Page it is about. */
+  page: Schema.optionalKey(Schema.String),
+})
 /** What the host or the Site's scheduled changes need someone to look at, worded for a person. */
 export interface Warning extends Schema.Schema.Type<typeof Warning> {}
 

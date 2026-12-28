@@ -151,6 +151,28 @@ final class HistoryApiTest extends TestCase
         return str_starts_with((string) $part, '$') ? $found->{substr((string) $part, 1)} : $found->fields->{(string) $part};
     }
 
+    public function testAnEntryOfAListIsCalledByTheSchemasWord(): void
+    {
+        $file = $this->release() . '/site/schema.php';
+        $schema = (string) file_get_contents($file);
+        self::assertStringContainsString("Items::make('zeiten', 'Zeiten')->", $schema);
+        file_put_contents($file, str_replace("Items::make('zeiten', 'Zeiten')->", "Items::make('zeiten', 'Zeiten')->entry('Zeit')->", $schema));
+        $times = 'inhalt/se_01JFQA0ZTS0000000000000000/zeiten';
+        $page = self::decode($this->read('content/backstube/page.json'));
+        self::assertIsArray($page['fields']);
+        self::assertIsArray($page['fields']['inhalt']);
+        self::assertIsArray($page['fields']['inhalt'][1]);
+        self::assertIsArray($page['fields']['inhalt'][1]['fields']);
+        $before = $page['fields']['inhalt'][1]['fields']['zeiten'];
+        self::assertIsArray($before);
+        $more = array_map(static fn (int $i): array => ['id' => "it_01JFQANEW0000000000000000$i", 'fields' => ['tage' => 'Sa', 'zeit' => null]], [1, 2, 3]);
+
+        $this->publishSet('user:x', [[self::BACKSTUBE, $times, $before, [...$before, $more[0]]]]);
+        $this->publishSet('user:x', [[self::BACKSTUBE, $times, [...$before, $more[0]], [...$before, ...$more]]]);
+
+        self::assertSame([['2 Einträge in „Zeiten“ hinzugefügt'], ['Zeit „Sa“ in „Zeiten“ hinzugefügt']], array_column($this->history(), 'what'));
+    }
+
     public function testADeletedPageKeepsItsTitleAndSaysThatItIsGone(): void
     {
         $page = $this->pageAsJson(self::KURS_FILE);

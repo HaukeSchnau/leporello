@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { Api } from "./Api.ts"
 import { Areas } from "./Areas.ts"
 import { Finder } from "./Finder.ts"
+import type { Texts } from "./Texts.ts"
 
 const TODAY = "2026-12-28"
 const NEWS: Areas.Area = { name: "nachricht", label: "Nachrichten", start: "Neue Nachricht", icon: "news", looksAhead: false, options: new Map([["sek1", "Sek I"]]) }
@@ -53,6 +54,28 @@ describe("the one search", () => {
   })
   it("finds the home Page by what people call it", () => {
     expect(find("Startseite")).toEqual([["Seiten", "home"]])
+  })
+  it("finds an event by its month and its day", () => {
+    expect(find("März")).toEqual([["Termine", "schnuppertag"], ["Nachrichten", "bericht"]])
+    expect(find("12. märz 2027")).toEqual([["Termine", "schnuppertag"]])
+  })
+  it("puts what the texts hold after everything else, once for each Page that no name found", () => {
+    const text = (id: string, more: Partial<Texts.TextHit> = {}): Texts.TextHit => ({ page: id, field: "text", text: ["Mit der ", "Oberstufe", " am Deich"], ...more })
+    const texts: Texts.Found = { query: "oberstufe", total: 4, hits: [text("oberstufe"), text("lernen", { field: "inhalt/se_1/text" }), text("bericht", { lang: "en" }), text("gone")] }
+    const hits = all("Oberstufe ", NONE, { ...texts, query: "Oberstufe" })
+    expect(grouped(hits)).toEqual([["Seiten", "oberstufe"], ["Nachrichten", "alt"], ["Im Text", "text lernen", "text bericht"]])
+    expect(hits.slice(-2).map(({ title, excerpt, at }) => [title, excerpt?.[1], at])).toEqual([
+      ["Lernen", "Oberstufe", { page: "lernen", field: "inhalt/se_1/text", lang: null }],
+      ["Schnuppertag war gut besucht", "Oberstufe", { page: "bericht", field: "text", lang: "en" }],
+    ])
+    expect(grouped(all("oberst", NONE, texts)), "An answer to another query says nothing about this one.").toEqual([["Seiten", "oberstufe"], ["Nachrichten", "alt"]])
+  })
+  it("lets photos wait for what the texts hold, and puts them below it", () => {
+    const photo: Api.MediaFile = { id: "photo", type: "image/jpeg", title: "Oberstufe 1", alt: null, thumbnail: null, uses: [] } as unknown as Api.MediaFile
+    const some = over({ pages: PAGES, files: [photo] })
+    expect(grouped(some("oberstufe", NONE, null)).map(([group]) => group)).toEqual(["Seiten", "Nachrichten"])
+    expect(grouped(some("oberstufe", NONE, { query: "oberstufe", total: 1, hits: [{ page: "lernen", field: "text", text: ["", "Oberstufe", ""] }] })).map(([group]) => group)).toEqual(["Seiten", "Nachrichten", "Im Text", "Fotos"])
+    expect(grouped(some("oberstufe", NONE)).at(-1), "No answer comes.").toEqual(["Fotos", "photo"])
   })
   it.each(["04298 1234", "4298/12340", "+49 4298 12 34", "0049429812"])("finds a phone number however it is typed: %s", (typed) => {
     expect(find(typed)).toEqual([["Kontakt und Fußzeile", "site kontakte/it_1/ort"]])
