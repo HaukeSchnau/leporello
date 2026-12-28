@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Abschnitte: the outline rail, the page preview with the draft applied, and the fields card, which
 // share one selection and one undo history. The fixture's "Über die Backstube" holds three Sections.
@@ -16,7 +16,7 @@ const openBackstube = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Über die Backstube" }).click()
+  await openPage(page, "Über die Backstube")
   await expect(previewSections(page)).toHaveCount(3)
 }
 

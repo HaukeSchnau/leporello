@@ -148,7 +148,7 @@ export function Security({ session }: { readonly session: Api.Session }) {
     <section className="card" aria-labelledby="anmeldung-h">
       <header className="card-h">
         <h1 className="card-t" id="anmeldung-h">
-          Anmeldung
+          Name und Anmeldung
         </h1>
         <span className="card-sub">{session.account.email}</span>
       </header>

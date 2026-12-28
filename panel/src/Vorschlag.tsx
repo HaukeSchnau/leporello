@@ -25,11 +25,11 @@ import { Worded } from "./Worded.tsx"
 // the Pages with the Proposal applied, and the decision. Accepting sends the hash of the Proposal on
 // screen, so what goes live is what the person read.
 
-const openAtom = Atom.make<ReadonlyArray<Api.ProposalSummary>>([]).pipe(Atom.keepAlive)
+export const openAtom = Atom.make<ReadonlyArray<Api.ProposalSummary>>([]).pipe(Atom.keepAlive)
 
 const askOpen = Latest.make()
 
-const refreshOpen = async (registry: AtomRegistry.AtomRegistry) => {
+export const refreshOpen = async (registry: AtomRegistry.AtomRegistry) => {
   const isNewest = askOpen()
   const result = await Effect.runPromise(Effect.result(Api.proposals))
   if (Result.isSuccess(result) && isNewest()) registry.set(openAtom, result.success)
@@ -72,7 +72,7 @@ export function VorschlagRail({ current }: { readonly current: string | null }) 
         {open.map((proposal) => (
           <li key={proposal.id}>
             <a className="ri" href={`#/vorschlaege/${proposal.id}`} aria-current={proposal.id === current ? "page" : undefined}>
-              {named(proposal.note)}
+              <span className="ri-l">{named(proposal.note)}</span>
               <small className="ri-draft">
                 <State status={proposal.status} short />
               </small>

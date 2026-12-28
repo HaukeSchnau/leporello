@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, newPage, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // The way from the panel to the website: the public Page at the address visitors use, and no link
 // while visitors can't see it. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -10,13 +10,11 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
 }
 
-const openPage = async (page: Page, title: string) => {
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+const open = async (page: Page, title: string) => {
+  await openPage(page, title)
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
 
@@ -35,13 +33,13 @@ for (const width of [1440, 390]) {
 
     test("the open Page leads to its public address, and so does the message after publishing", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Backstube Möwe")
+      await open(page, "Backstube Möwe")
       await expect(website(page)).toHaveAttribute("href", "/")
       await expect(page.getByRole("region", { name: "Formular" }).getByRole("link", { name: `${new URL(site.url).host}/`, exact: true })).toHaveAttribute("href", "/")
       await expect(page.getByText("/home/")).toHaveCount(0)
       await shot(page, "website-home", width)
 
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await expect(website(page)).toHaveAttribute("href", "/termine/brotbackkurs/")
       await titel(page).fill("Brotbackkurs am Hafen")
       await expect(status(page)).toContainText("Gespeichert")
@@ -58,7 +56,7 @@ for (const width of [1440, 390]) {
 
     test("a new Page offers no link until it is online, and Rückgängig says it goes away again", async ({ page, site }) => {
       await logIn(page, site)
-      await page.getByRole("link", { name: "+ Neue Seite" }).click()
+      await newPage(page)
       await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Seite" })
       await page.getByRole("textbox", { name: "Titel" }).fill("Osterbacken")
       await page.getByRole("button", { name: "Anlegen" }).click()
@@ -83,7 +81,7 @@ test("a Page visitors can't see has no link", async ({ page, site }) => {
   const file = "content/kontakt/page.json"
   await site.write(file, (await site.read(file)).replace('"status": "listed"', '"status": "draft"'))
   await logIn(page, site)
-  await openPage(page, "Kontakt")
+  await open(page, "Kontakt")
   await expect(page.getByText("Diese Seite ist auf der Website gerade nicht zu sehen.")).toBeVisible()
   await expect(website(page)).toHaveCount(0)
 })

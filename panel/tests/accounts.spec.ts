@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, go, openPage, openSetting, PASSWORD, places, type Site, test } from "./site.ts"
 
 const BEN = "ben@backstube-moewe.test"
 const BENS_PASSWORD = "Roggen und Dinkel 42"
@@ -16,11 +16,11 @@ const logIn = async (page: Page, site: Site, email: string, password: string) =>
 const device = async (browser: Browser, width: number) => (await browser.newContext({ viewport: { width, height: 900 }, locale: "de-DE" })).newPage()
 
 const openAccounts = async (page: Page) => {
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Konten" }).click()
-  await expect(page.getByRole("heading", { name: "Konten" })).toBeVisible()
+  await openSetting(page, "Team")
+  await expect(page.getByRole("heading", { name: "Team", exact: true })).toBeVisible()
 }
 
-/** Creates Ben's account on the Konten screen and returns the one-time link the admin hands over. */
+/** Creates Ben's account on the Team screen and returns the one-time link the admin hands over. */
 const invite = async (page: Page, email: string) => {
   await page.getByRole("textbox", { name: "E-Mail-Adresse" }).fill(email)
   await page.getByRole("button", { name: "Konto anlegen" }).click()
@@ -50,20 +50,18 @@ for (const width of [1440, 390]) {
       await ben.getByLabel("Neues Passwort").fill(BENS_PASSWORD)
       await ben.getByRole("button", { name: "Passwort speichern" }).click()
 
-      const rail = ben.getByRole("navigation", { name: "Seiten" })
-      await expect(rail.getByRole("link", { name: "Termine" })).toBeVisible()
+      await expect(places(ben)).toBeVisible()
       expect(new URL(ben.url()).hash).not.toContain("willkommen")
-      await expect(rail.getByRole("link", { name: "Konten" })).toHaveCount(0)
-      for (const word of [/Konten/, /Einstellungen/, /Token/i]) await expect(ben.getByText(word)).toHaveCount(0)
+      await go(ben, "Dein Zugang")
+      for (const word of [/Team/, /Technik/, /Einstellungen/, /Token/i]) await expect(ben.getByText(word)).toHaveCount(0)
 
       // Typing the admin screen's address shows an editor nothing of it, and the API refuses its data.
       await ben.goto(`${site.url}/panel/#/konten`)
-      await expect(ben.getByText(/^(Wähl links eine Seite aus|Tipp auf die Seite), die du bearbeiten möchtest\.$/)).toBeVisible()
-      await expect(ben.getByRole("heading", { name: "Konten" })).toHaveCount(0)
+      await expect(ben.getByRole("heading", { name: "Was steht an?" })).toBeVisible()
+      await expect(ben.getByRole("heading", { name: "Team", exact: true })).toHaveCount(0)
       expect((await ben.request.get(`${site.url}/panel/api/accounts`)).status()).toBe(403)
 
-      await unfold(ben)
-      await rail.getByRole("link", { name: "Brotbackkurs" }).click()
+      await openPage(ben, "Brotbackkurs")
       await titel(ben).fill("Brotbackkurs für Kinder")
       await ben.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(ben.getByRole("status").filter({ has: ben.locator(".dot") })).toContainText("Veröffentlicht. Die Seite ist online.")
@@ -82,7 +80,7 @@ for (const width of [1440, 390]) {
       await ben.getByLabel("Dein Name").fill("Ben Otto")
       await ben.getByLabel("Neues Passwort").fill(BENS_PASSWORD)
       await ben.getByRole("button", { name: "Passwort speichern" }).click()
-      await ben.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Anmeldung" }).click()
+      await openSetting(ben, "Name und Anmeldung")
       await expect(ben.getByLabel("Dein Name")).toHaveValue("Ben Otto")
 
       await ben.getByLabel("Dein Name").fill("Ben Krause")
@@ -101,8 +99,7 @@ for (const width of [1440, 390]) {
       await ben.goto(await invite(page, BEN))
       await ben.getByLabel("Neues Passwort").fill(BENS_PASSWORD)
       await ben.getByRole("button", { name: "Passwort speichern" }).click()
-      await unfold(ben)
-      await ben.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
+      await openPage(ben, "Brotbackkurs")
       await expect(titel(ben)).toBeVisible()
 
       await row(page, BEN).getByRole("button", { name: "Sperren" }).click()

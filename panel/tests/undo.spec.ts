@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, go, KONTAKT, KURS, openPage, PASSWORD, type Site, test, tree, unfold } from "./site.ts"
 
 // "Rückgängig" after Publish, conflicts resolved Field by Field, the warning before Publish when the
 // live Site moved under a draft, old drafts, and the undo history on the keyboard.
@@ -16,8 +16,7 @@ const logIn = async (page: Page, site: Site, hash = "") => {
 
 const openKurs = async (page: Page, site: Site) => {
   await logIn(page, site)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
+  await openPage(page, "Brotbackkurs")
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
 
@@ -150,8 +149,7 @@ for (const width of [1440, 390]) {
 
     test("Rückgängig after deleting a Page brings the Page back and opens it", async ({ page, site }) => {
       await logIn(page, site)
-      const rail = page.getByRole("navigation", { name: "Seiten" })
-      await rail.getByRole("link", { name: "Kontakt" }).click()
+      await openPage(page, "Kontakt")
       await page.getByRole("button", { name: "Seite löschen" }).click()
       await expect(status(page)).toContainText("Wird beim Veröffentlichen gelöscht")
       const before = await site.read("content/kontakt/page.json")
@@ -247,7 +245,7 @@ for (const width of [1440, 390]) {
 
     test("a draft untouched for 90 days is gone with a notice to its author, and other drafts show their age", async ({ page, site }) => {
       await logIn(page, site)
-      await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+      await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
       const account = await page.evaluate(async () => {
         const response = await fetch("/panel/api/session")
         const body: { account: { id: string } } = await response.json()
@@ -294,8 +292,9 @@ for (const width of [1440, 390]) {
       const notice = page.getByRole("status").filter({ hasText: "Verworfen" })
       await expect(notice.filter({ hasText: "Brotbackkurs" })).toContainText("Dein Entwurf für „Brotbackkurs“ lag 90 Tage unberührt.")
       await expect(notice.filter({ hasText: "Osterbacken" })).toContainText("Dein Entwurf für „Osterbacken“ lag 90 Tage unberührt.")
-      await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Osterbacken" })).toHaveCount(0)
-      const rail = page.getByRole("navigation", { name: "Seiten" })
+      await go(page, "Seiten")
+      const rail = tree(page)
+      await expect(rail.getByRole("link", { name: "Osterbacken" })).toHaveCount(0)
       await expect(rail.getByRole("link", { name: "Kontakt" })).toContainText("Entwurf von vor 12 Tagen")
       await unfold(page)
       await expect(rail.getByRole("link", { name: "Brotbackkurs" })).not.toContainText("Entwurf")

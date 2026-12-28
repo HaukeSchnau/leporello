@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test, toLibrary } from "./site.ts"
 
 // Sound, films and GIFs in the panel: uploaded, played and searched through in the library, and picked
 // in a file Field, which the test gives the Brotbackkurs. With LEPORELLO_SHOTS set to a folder, each
@@ -18,20 +18,15 @@ const logIn = async (page: Page, site: Site) => {
   await site.secondFactor(page)
 }
 
-const library = (page: Page) => page.getByRole("region", { name: "Mediathek" })
+const library = (page: Page) => page.getByRole("region", { name: /^(Fotos|Dokumente|Fotos und Dateien)$/ })
 const fileView = (page: Page) => page.getByRole("region", { name: "Datei" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const nav = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
-
 const open = async (page: Page, title: string) => {
-  // On a phone the rail hides while something is open; the start screen shows it again.
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await nav(page).getByRole("link", { name: title }).click()
+  await openPage(page, title)
 }
 
 const uploadInLibrary = async (page: Page, file: string) => {
-  await open(page, "Mediathek")
+  await toLibrary(page)
   await library(page).getByLabel("Dateien hochladen").setInputFiles(file)
   await expect(fileView(page).getByRole("heading", { level: 1 })).toBeVisible()
 }
@@ -88,7 +83,7 @@ for (const width of [1440, 390]) {
 
     test("an MP3 and a film are uploaded, played and searched through in the library", async ({ page, site }) => {
       await logIn(page, site)
-      await open(page, "Mediathek")
+      await toLibrary(page)
       await expect(library(page)).toContainText("Fotos und Dateien: Bilder, PDF bis 16 MB, MP3, M4A und WAV bis 128 MB, MP4 bis 128 MB.")
 
       await uploadInLibrary(page, `${MEDIA}/gespraech.mp3`)
@@ -101,7 +96,7 @@ for (const width of [1440, 390]) {
       await playAndSeek(fileView(page).getByLabel("film"))
       await shot(page, "film", width)
 
-      await open(page, "Mediathek")
+      await toLibrary(page)
       const files = library(page).getByRole("list", { name: "Dateien" }).getByRole("listitem")
       await expect(files).toHaveCount(4)
       await shot(page, "mediathek", width)
@@ -164,7 +159,7 @@ test("a WAV plays, and a file no browser plays everywhere is refused in German w
   await expect(fileView(page)).toContainText("WAV, 63 KB")
   await playAndSeek(fileView(page).getByLabel("gespraech"))
 
-  await open(page, "Mediathek")
+  await toLibrary(page)
   await library(page).getByLabel("Dateien hochladen").setInputFiles(`${MEDIA}/hevc.mp4`)
   await expect(library(page).getByRole("alert")).toHaveText(
     "! Diese Datei spielt nicht jeder Browser ab. Speichere einen Film als MP4 mit H.264 und eine Tonaufnahme als MP3 und lade sie dann hoch.",
@@ -176,7 +171,7 @@ test("a file larger than the host takes is refused before it is sent", async ({ 
   await mkdir(join(site.root, "storage/doctor"), { recursive: true })
   await site.write("storage/doctor/report.json", JSON.stringify({ checks: { upload: { ok: false, maxBytes: 1 << 20 } } }))
   await logIn(page, site)
-  await open(page, "Mediathek")
+  await toLibrary(page)
   await expect(library(page)).toContainText("MP3, M4A und WAV bis 1 MB")
   let sent = 0
   page.on("request", (request) => {

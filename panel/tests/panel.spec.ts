@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, leave, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -11,8 +11,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const openKurs = async (page: Page, site: Site) => {
   await logIn(page, site)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
+  await openPage(page, "Brotbackkurs")
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
 
@@ -41,12 +40,10 @@ for (const width of [1440, 390]) {
         await held.promise
         await route.continue()
       })
-      const rail = page.getByRole("navigation", { name: "Seiten" })
-      await unfold(page)
-      await rail.getByRole("link", { name: "Brotbackkurs" }).click()
+      await openPage(page, "Brotbackkurs")
       await asked.promise
-      await page.getByRole("link", { name: "Leporello" }).click()
-      await rail.getByRole("link", { name: "Kontakt" }).click()
+      await leave(page)
+      await openPage(page, "Kontakt")
       await expect(titel(page)).toHaveValue("Kontakt")
       const answered = page.waitForResponse((response) => response.url().endsWith(`/panel/api/pages/${KURS}`))
       held.resolve()

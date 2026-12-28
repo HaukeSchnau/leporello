@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // The Formular's colour Field, several options, Fields that show by another's value, a Section that takes the
 // Page's Tone, and a list of pictures as a grid. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -26,8 +26,7 @@ const language = (page: Page) => page.getByRole("region", { name: "Sprache", exa
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 
 const open = async (page: Page, title: string) => {
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+  await openPage(page, title)
   await expect(formular(page)).toBeVisible()
 }
 

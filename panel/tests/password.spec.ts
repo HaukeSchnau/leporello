@@ -1,5 +1,5 @@
 import type { Browser, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, leave, logOut, openPage, openSetting, PASSWORD, places, type Site, test } from "./site.ts"
 
 const NEW_PASSWORD = "Dinkelbrot am Morgen"
 
@@ -10,7 +10,6 @@ const logIn = async (page: Page, site: Site, password: string) => {
   await page.getByRole("button", { name: "Anmelden" }).click()
 }
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
 
 /** Another device of the same person: a fresh context, so no cookie is shared. */
 const device = async (browser: Browser, width: number) => (await browser.newContext({ viewport: { width, height: 900 }, locale: "de-DE" })).newPage()
@@ -39,16 +38,16 @@ for (const width of [390, 1440]) {
       await page.getByRole("button", { name: "Passwort speichern" }).click()
       // A new password is the password alone: Anna's code still follows it.
       await site.secondFactor(page)
-      await expect(rail(page).getByRole("link", { name: "Termine" })).toBeVisible()
+      await expect(places(page)).toBeVisible()
       expect(new URL(page.url()).hash).not.toContain("neues-passwort")
 
-      await rail(page).getByRole("button", { name: "Abmelden" }).click()
+      await logOut(page)
       await logIn(page, site, PASSWORD)
       await expect(page.getByRole("alert")).toContainText("E-Mail-Adresse oder Passwort stimmt nicht.")
       await page.getByLabel("Passwort", { exact: true }).fill(NEW_PASSWORD)
       await page.getByRole("button", { name: "Anmelden" }).click()
       await site.secondFactor(page)
-      await expect(rail(page).getByRole("link", { name: "Termine" })).toBeVisible()
+      await expect(places(page)).toBeVisible()
 
       await page.goto(`${site.url}/panel/${link?.[1]}`)
       await page.getByLabel("Neues Passwort").fill("Noch ein neues Passwort")
@@ -62,9 +61,9 @@ for (const width of [390, 1440]) {
       const phone = await device(browser, width)
       await logIn(phone, site, PASSWORD)
       await site.secondFactor(phone)
-      await expect(rail(phone).getByRole("link", { name: "Termine" })).toBeVisible()
+      await expect(places(phone)).toBeVisible()
 
-      await rail(page).getByRole("link", { name: "Passwort ändern" }).click()
+      await openSetting(page, "Passwort ändern")
       await expect(page.getByRole("heading", { name: "Passwort ändern" })).toBeVisible()
       await page.getByLabel("Bisheriges Passwort").fill("Ein falsches Passwort")
       await page.getByLabel("Neues Passwort").fill(NEW_PASSWORD)
@@ -78,9 +77,8 @@ for (const width of [390, 1440]) {
 
       expect((await phone.request.get(`${site.url}/panel/api/session`)).status()).toBe(401)
       // This device keeps working on its fresh session. A phone shows no rail beside a screen, so back goes through the bar.
-      await page.getByRole("banner").getByRole("link", { name: "Leporello" }).click()
-      await unfold(page)
-      await rail(page).getByRole("link", { name: "Brotbackkurs" }).click()
+      await leave(page)
+      await openPage(page, "Brotbackkurs")
       await page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Brotbackkurs am Hafen")
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Veröffentlicht. Die Seite ist online.")

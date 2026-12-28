@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, go, openPage, PASSWORD, places, type Site, test, tree } from "./site.ts"
 
 // What a person needs stays within reach on a phone: publishing and undoing while the page scrolls,
 // the format toolbar beside the text rather than on it, and the message after Publish. The starter's
@@ -15,15 +15,14 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(seiten(page)).toBeVisible()
+  await expect(places(page)).toBeVisible()
 }
 const open = async (page: Page, site: Site) => {
   await logIn(page, site)
-  await seiten(page).getByRole("link", { name: "Backstube Möwe" }).click()
+  await openPage(page, "Backstube Möwe")
   await expect(canvas(page).locator("h1").first()).toBeVisible()
 }
 
-const seiten = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
 const canvas = (page: Page) => page.frameLocator('iframe[title="Vorschau der Seite"]')
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const minimap = (page: Page) => page.getByRole("navigation", { name: "Abschnitte" })
@@ -167,33 +166,31 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("region", { name: "Inzwischen online geändert" }).getByRole("heading").first()).toBeInViewport({ ratio: 1 })
   })
 
-  test("the start page says what to do above the list and names what is not translated once", async ({ page, site }) => {
+  test("the start page says what to do, and the list of Pages names what is not translated once", async ({ page, site }) => {
     await logIn(page, site)
-    const lead = page.getByText("Tipp auf die Seite, die du bearbeiten möchtest.")
-    await expect(lead).toBeInViewport({ ratio: 1 })
-    expect((await box(lead)).y).toBeLessThan((await box(seiten(page).getByRole("link").first())).y)
-    await expect(page.getByText(/Wähl links/)).toHaveCount(0)
-
-    await expect(seiten(page).getByText(/nicht übersetzt/)).toHaveCount(0)
-    const translations = seiten(page).getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ })
-    await translations.tap()
-    await expect(seiten(page).getByText(/^\W*\d+ nicht übersetzt$/)).toHaveCount(8)
-    await translations.tap()
-    await expect(seiten(page).getByText(/nicht übersetzt$/)).toHaveCount(0)
-
-    /** The smallest text on the screen, in px. */
+    /** The smallest text on the screen, in px, but for the names under the tabs' icons. */
     const smallest = () =>
       page.locator("#root").evaluate((root) => {
         const words = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
         const sizes: Array<number> = []
         while (words.nextNode() !== null) {
           const holder = words.currentNode.parentElement
-          if (holder !== null && words.currentNode.textContent?.trim() !== "" && holder.checkVisibility() && holder.closest(".problem-mk") === null) sizes.push(Number.parseFloat(getComputedStyle(holder).fontSize))
+          if (holder !== null && words.currentNode.textContent?.trim() !== "" && holder.checkVisibility() && holder.closest(".problem-mk, .tabs") === null) sizes.push(Number.parseFloat(getComputedStyle(holder).fontSize))
         }
         return Math.min(...sizes)
       })
+    await expect(page.getByRole("list", { name: "Was steht an?" }).getByRole("link", { name: "Neuer Termin" })).toBeInViewport({ ratio: 1 })
     expect(await smallest()).toBeGreaterThanOrEqual(14)
-    await seiten(page).getByRole("link", { name: "Backstube Möwe" }).tap()
+    await go(page, "Seiten")
+    await expect(tree(page).getByText(/nicht übersetzt/)).toHaveCount(0)
+    const translations = tree(page).getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ })
+    await translations.tap()
+    await expect(tree(page).getByText(/^\W*\d+ nicht übersetzt$/)).toHaveCount(8)
+    await translations.tap()
+    await expect(tree(page).getByText(/nicht übersetzt$/)).toHaveCount(0)
+
+    expect(await smallest()).toBeGreaterThanOrEqual(14)
+    await openPage(page, "Backstube Möwe")
     await expect(canvas(page).locator("h1").first()).toBeVisible()
     await block(page, 1).tap()
     expect(await smallest()).toBeGreaterThanOrEqual(14)
@@ -202,10 +199,10 @@ test.describe("on a phone", () => {
 
 test("on a wide screen Publish keeps the page in place too, and the list of Pages is as it was", async ({ page, site }) => {
   await logIn(page, site)
-  await expect(page.getByText("Wähl links eine Seite aus, die du bearbeiten möchtest.")).toBeVisible()
-  await seiten(page).getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ }).click()
-  await expect(seiten(page).getByText(/^\W*\d+ nicht übersetzt$/)).toHaveCount(8)
-  await seiten(page).getByRole("link", { name: "Backstube Möwe" }).click()
+  await go(page, "Seiten")
+  await tree(page).getByRole("button", { name: /^Englisch: 8 Seiten nicht fertig übersetzt/ }).click()
+  await expect(tree(page).getByText(/^\W*\d+ nicht übersetzt$/)).toHaveCount(8)
+  await openPage(page, "Backstube Möwe")
   await expect(canvas(page).locator("h1").first()).toBeVisible()
   await editHero(page)
   await canvas(page).locator("html").evaluate((root) => Object.assign(root.ownerDocument, { stays: true }))

@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useContext, useState } from "react"
 import { Api } from "./Api.ts"
 import type { Editor } from "./Editor.ts"
+import { Icon } from "./Icon.tsx"
 import { Library } from "./Library.ts"
 import { Panel } from "./Panel.ts"
 import { Modal } from "./RichTextInput.tsx"
@@ -39,8 +40,9 @@ export function Logout(props: { readonly csrf: string; readonly pages: ReadonlyA
 
   return (
     <>
-      <button className="ri ri-out" type="button" disabled={busy} onClick={() => void ask()}>
-        {busy ? "Wird gespeichert …" : "Abmelden"}
+      <button className="ri ri-out" type="button" title="Abmelden" disabled={busy} onClick={() => void ask()}>
+        <Icon name="leave" />
+        <span className="ri-l">{busy ? "Wird gespeichert …" : "Abmelden"}</span>
       </button>
       {lost !== null && (
         <Modal title="Noch nicht alles gespeichert" onClose={() => setLost(null)}>

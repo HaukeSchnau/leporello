@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises"
-import { expect, test } from "./site.ts"
+import { expect, go, test } from "./site.ts"
 
 // The Nachrichten screen of the starter Site, as the client's editor uses it: a message a visitor
 // just sent, and an older one whose notification never went out. With LEPORELLO_SHOTS set to a
@@ -43,7 +43,7 @@ for (const width of [1440, 390]) {
       await page.getByLabel("E-Mail-Adresse").fill(BEN)
       await page.getByLabel("Passwort").fill(BENS_PASSWORD)
       await page.getByRole("button", { name: "Anmelden" }).click()
-      await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Nachrichten" }).click()
+      await go(page, "Anfragen")
 
       const form = page.getByRole("region", { name: "Kontaktformular" })
       const entries = form.getByRole("listitem")

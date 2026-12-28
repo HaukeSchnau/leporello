@@ -3,7 +3,7 @@ import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Page } from "@playwright/test"
 import * as Schema from "effect/Schema"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // A list that each language has of its own (perLanguage() in the Schema): English starts as a copy of the
 // German list, then holds other entries in another order. With LEPORELLO_SHOTS set to a folder, each run
@@ -38,8 +38,7 @@ const open = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Über die Backstube" }).click()
+  await openPage(page, "Über die Backstube")
   await expect(formular(page)).toBeVisible()
 }
 

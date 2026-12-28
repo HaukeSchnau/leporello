@@ -1,0 +1,146 @@
+import type { Api } from "./Api.ts"
+import { Days } from "./Days.ts"
+import type { Dump } from "./Dump.ts"
+import { PageTree } from "./PageTree.ts"
+import { Schedule } from "./Schedule.ts"
+import { Visibility } from "./Visibility.ts"
+
+// An Area is a kind of Page people work with by the dozen, such as news or events: a list of its own in the
+// panel, under the name the Schema gives it (Template::area()). Its Pages show there and not among "Seiten".
+
+export interface Area {
+  /** Its Template. */
+  readonly name: string
+  readonly label: string
+  /** What the button that starts a new one says. */
+  readonly start: string
+  readonly icon: (typeof Dump.AREA_ICONS)[number]
+  /** Its Pages take place on their date, so what is to come stands first. */
+  readonly looksAhead: boolean
+  /** The options a list of its Pages can be narrowed to, by value. */
+  readonly options: ReadonlyMap<string, string>
+}
+
+const optionsOf = (dump: Dump.Shape, name: string): ReadonlyMap<string, string> => {
+  const by = Object.values(dump.templates).find((template) => template.filteredBy?.[0] === name)?.filteredBy?.[1]
+  const field = dump.templates[name]?.fields.find((candidate) => candidate.name === by)
+  return new Map(field?.type === "select" ? field.options.map(({ value, label }) => [value, label]) : [])
+}
+
+/** The Site's Areas, in the order the Schema declares them. */
+export const all = (dump: Dump.Shape): ReadonlyArray<Area> =>
+  Object.entries(dump.templates).flatMap(([name, { area }]) =>
+    area === undefined ? [] : [{ name, label: area.label, start: area.new, icon: area.icon, looksAhead: area.looksAhead === true, options: optionsOf(dump, name) }],
+  )
+
+export const href = (area: Area): string => `#/bereich/${area.name}`
+export const startHref = (area: Area): string => `#/neu/${area.name}`
+
+/** What becomes of a Page, in words: whether visitors see it, and what still waits. */
+export interface State {
+  readonly kind: "online" | "draft" | "changed" | "planned" | "link" | "hidden"
+  readonly text: string
+}
+
+/** Who has something on a Page that is not online, besides the person at work. */
+export interface Waiting {
+  readonly drafts: ReadonlyArray<Api.TeamDraft>
+  readonly scheduled: ReadonlyArray<Api.Scheduled>
+}
+
+export const stateOf = (page: Api.PageSummary, waiting: Waiting): State => {
+  if (page.created === true) return { kind: "draft", text: "Entwurf" }
+  if (page.draft !== undefined) return { kind: "changed", text: "Geändert, noch nicht online" }
+  const other = waiting.drafts.find((draft) => draft.record === page.id && !draft.mine)
+  if (other !== undefined) return { kind: "changed", text: `Entwurf von ${other.by}` }
+  const start = waiting.scheduled.find((entry) => entry.record === page.id && entry.kind === "change")?.start
+  if (start != null) return { kind: "planned", text: `Geplant für ${Schedule.shown(start)}` }
+  if (page.status === "listed") return { kind: "online", text: "Online" }
+  return { kind: page.status === "draft" ? "hidden" : "link", text: Visibility.label(page.status) }
+}
+
+/** One line of an Area's list. */
+export interface Row {
+  readonly id: string
+  readonly title: string
+  /** Where it opens, or null for a colleague's new Page, which only they can open. */
+  readonly href: string | null
+  readonly date: string | null
+  readonly until: string | undefined
+  readonly chosen: ReadonlyArray<string>
+  readonly thumbnail: string | undefined
+  readonly state: State
+  /** What the search looks through. */
+  readonly page: Pick<Api.PageSummary, "title" | "path" | "date">
+}
+
+const UNTITLED = "Ohne Titel"
+
+/** The lines of an Area, new ones first and then by date, the newest first. */
+export const rows = (area: Area, pages: ReadonlyArray<Api.PageSummary>, waiting: Waiting): ReadonlyArray<Row> => [
+  ...waiting.drafts
+    .filter((draft) => draft.created === area.name && !draft.mine)
+    .map((draft): Row => ({
+      id: draft.record,
+      title: draft.title ?? UNTITLED,
+      href: null,
+      date: null,
+      until: undefined,
+      chosen: [],
+      thumbnail: undefined,
+      state: { kind: "draft", text: `Entwurf von ${draft.by}` },
+      page: { title: draft.title, path: "", date: null },
+    })),
+  ...pages
+    .filter((page) => page.template === area.name)
+    .map((page): Row => ({
+      id: page.id,
+      title: page.title ?? UNTITLED,
+      href: `#/seiten/${page.id}`,
+      date: page.date ?? null,
+      until: page.entry?.until,
+      chosen: page.entry?.chosen ?? [],
+      thumbnail: page.entry?.thumbnail,
+      state: stateOf(page, waiting),
+      page,
+    }))
+    .toSorted((a, b) => Number(b.state.kind === "draft") - Number(a.state.kind === "draft")),
+]
+
+/** Which lines the person wants to see: every one, those not online, or those that chose an option. */
+export type Only = { readonly kind: "all" } | { readonly kind: "drafts" } | { readonly kind: "option"; readonly value: string }
+
+const isWaiting = (state: State) => state.kind !== "online" && state.kind !== "link"
+
+export const narrowed = (rows: ReadonlyArray<Row>, only: Only, query: string): ReadonlyArray<Row> =>
+  rows.filter(
+    (row) =>
+      (only.kind === "all" || (only.kind === "drafts" ? isWaiting(row.state) : row.chosen.includes(only.value))) &&
+      (query.trim() === "" || PageTree.finds(row.page, query)),
+  )
+
+/** How many lines wait to go online. */
+export const waitingIn = (rows: ReadonlyArray<Row>): number => rows.filter((row) => isWaiting(row.state)).length
+
+const lastDay = (row: Row): string | undefined => row.until ?? row.date?.slice(0, 10)
+
+/** Events as a person looks for them: those to come, the next one first and those without a date before it, and those that are over, the last one first. */
+export const split = (rows: ReadonlyArray<Row>, today: string): { readonly ahead: ReadonlyArray<Row>; readonly over: ReadonlyArray<Row> } => {
+  const isOver = (row: Row) => (lastDay(row) ?? today) < today
+  return { ahead: rows.filter((row) => !isOver(row)).toSorted((a, b) => (a.date ?? "").localeCompare(b.date ?? "")), over: rows.filter(isOver) }
+}
+
+/** What stands under a line's title: when, and what it chose. */
+export const detail = (area: Area, row: Row, today: string): string =>
+  [row.date === null ? (row.href === null ? "" : "noch ohne Datum") : area.looksAhead ? Days.appointment(row.date, row.until) : Days.day(row.date, today), ...row.chosen.map((value) => area.options.get(value) ?? value)]
+    .filter((part) => part !== "")
+    .join(" · ")
+
+/** The Pages that show among "Seiten": all but those of an Area, unless another Page lies below one. */
+export const others = (areas: ReadonlyArray<Area>, pages: ReadonlyArray<Api.PageSummary>): ReadonlyArray<Api.PageSummary> => {
+  const names = new Set(areas.map((area) => area.name))
+  const rest = pages.filter((page) => !names.has(page.template))
+  return rest.length === pages.length ? pages : pages.filter((page) => !names.has(page.template) || rest.some((other) => other.path.startsWith(`${page.path}/`)))
+}
+
+export * as Areas from "./Areas.ts"

@@ -83,33 +83,55 @@ a {
 .panel {
   min-height: 100dvh;
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-columns: 212px minmax(0, 1fr);
 }
 
+.main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The bar stays while the page scrolls under it: what is not online yet, and the button for it, are never out of sight. */
 .bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
   padding: 10px 16px;
   font-size: calc(13px + var(--up));
+  background: var(--c-bg);
 }
 
-.bar-site {
+/* On a list the bar has nothing to say but how an upload goes. */
+.bar-sign {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  text-decoration: none;
-  font-weight: 600;
+  justify-content: flex-end;
+  padding: 10px 16px 0;
+}
+.bar-sign:empty {
+  display: none;
 }
 
-.mark {
-  width: 24px;
-  height: 16px;
+/* The way back to the list the record is in. */
+.bar-back {
+  color: var(--c-mute);
+  text-underline-offset: 3px;
+  text-decoration-color: var(--c-line);
+  white-space: nowrap;
+}
+.bar-back:hover {
+  color: var(--c-ink);
 }
 
 .bar-page {
-  color: var(--c-mute);
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -117,9 +139,9 @@ a {
 }
 
 .bar-page::before {
-  content: "/";
-  margin-right: 8px;
-  color: var(--c-line);
+  content: "›";
+  margin-right: 10px;
+  color: var(--c-mute);
 }
 
 .bar-status {
@@ -202,44 +224,61 @@ a {
   opacity: 0.4;
 }
 
-.body {
-  display: grid;
-  grid-template-columns: 200px minmax(0, 1fr);
-  min-height: 0;
-}
-
 /* ---------- rail ---------- */
 
+/* It stays while the page scrolls, and scrolls in itself on a low window. */
 .rail {
-  padding: 8px 0 16px;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 14px 10px 10px;
   display: flex;
   flex-direction: column;
 }
 
-@media (min-width: 900px) {
-  /* The rail stays while the page scrolls, and the list of Pages scrolls in it between the entries around it. */
-  .rail {
-    position: sticky;
-    top: 0;
-    height: min(100%, 100dvh - 48px);
-    overflow-y: auto;
-  }
-  .ri-list {
-    flex: 1 1 0;
-    min-height: 240px;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    /* A line where the list goes on below, which its own end covers. */
-    background:
-      linear-gradient(var(--c-bg), var(--c-bg)) bottom / 100% 1px no-repeat local,
-      linear-gradient(var(--c-line), var(--c-line)) bottom / 100% 1px no-repeat scroll;
-  }
-  .ri-list .ri {
-    scroll-margin-block: 48px;
-  }
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 8px 14px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+}
+.brand-mk {
+  flex: none;
+  width: 26px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+}
+.brand-mk > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.brand-n {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
 
-.rail ul {
+.ico {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:is(.rail, .pages) ul {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -249,8 +288,64 @@ a {
   font-size: calc(12px + var(--up));
   font-weight: 400;
   color: var(--c-mute);
-  padding: 6px 16px;
+  padding: 14px 8px 4px;
   margin: 0;
+}
+.rail-foot {
+  margin-top: auto !important;
+  padding-top: 16px !important;
+}
+
+.rail .ri {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  white-space: normal;
+}
+.rail .ri:hover {
+  background: color-mix(in srgb, var(--c-surf) 45%, transparent);
+}
+.rail .ri[aria-current="page"] {
+  background: var(--c-surf);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+  font-weight: 500;
+}
+.rail .ri:has(> .ri-draft) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.ri-l {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ri-n {
+  margin-left: auto;
+  font-size: calc(12px + var(--up));
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--c-mute);
+}
+
+/* While a record is open on a narrower screen, the work gets the room of the words. Each icon keeps its name. */
+@media (min-width: 900px) and (max-width: 1279px) {
+  .panel[data-page="open"] {
+    grid-template-columns: 58px minmax(0, 1fr);
+  }
+  .panel[data-page="open"] :is(.brand-n, .rail .ri-l, .ri-n, .rail .ri-draft, .rail-h) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .panel[data-page="open"] .rail :is(.ri, .brand) {
+    justify-content: center;
+    padding-inline: 0;
+  }
 }
 
 .ri {
@@ -271,18 +366,11 @@ a {
 }
 
 /* A folder without a Page leads nowhere. */
-.rail .ri.ri-folder {
+.pages .ri.ri-folder {
   color: var(--c-mute);
 }
 
-.ri[aria-current="page"] {
-  box-shadow: inset 2px 0 0 var(--c-ink);
-}
 
-/* The Site Fields stand apart from the Pages, which they are none of. */
-.rail .ri-site {
-  margin-bottom: 8px;
-}
 
 .ri-what {
   display: block;
@@ -298,15 +386,6 @@ a {
   display: flex;
 }
 
-/* What can be done to the list of Pages stands beside its name. */
-.ri-pages {
-  display: flex;
-  align-items: baseline;
-}
-.ri-pages > .ri-add {
-  width: auto;
-  margin-left: auto;
-}
 .ri-search {
   width: calc(100% - 32px);
   margin: 0 16px 6px;
@@ -357,7 +436,7 @@ a {
 :is(.ri-fold, .ri-folder):hover .ri-count {
   color: var(--c-ink);
 }
-.rail .ri.ri-folder {
+.pages .ri.ri-folder {
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -437,7 +516,7 @@ a {
     text-align: right;
   }
 
-  .rail .ri.ri-folder {
+  .pages .ri.ri-folder {
     padding-right: 52px;
   }
 
@@ -446,17 +525,6 @@ a {
   }
 }
 
-.ri-out,
-.ri-pw {
-  margin-top: auto;
-  font-size: calc(12.5px + var(--up));
-}
-
-/* They sit together at the rail's foot. */
-.ri-pw + .ri-pw,
-.ri-pw + .ri-out {
-  margin-top: 0;
-}
 
 /* ---------- mat and card ---------- */
 
@@ -1640,8 +1708,8 @@ fieldset.img > legend {
 .outline,
 .ws-card {
   position: sticky;
-  top: 12px;
-  max-height: calc(100dvh - 24px);
+  top: calc(var(--bar, 0px) + 4px);
+  max-height: calc(100dvh - var(--bar, 0px) - 16px);
   overflow: auto;
 }
 
@@ -1907,14 +1975,6 @@ fieldset.img > legend {
 }
 
 @media (max-width: 899px) {
-  .body {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .panel[data-page="open"] .rail {
-    display: none;
-  }
-
   .bar-status {
     order: 3;
     flex-basis: 100%;
@@ -3576,7 +3636,7 @@ html:has(.mm-outline) {
   }
   .in:not(textarea),
   .bar button,
-  .bar-site,
+  .bar-back,
   .bar-tools .tool-sel,
   .ue-pages,
   .ws :is(.btn-sm, .btn-sec, .btn-pri, .btn-pub, .chipbtn, .li-x, .tool, .tool-sel, .img-up, .tgl, .ue-langs > button, .ue-list button),
@@ -3730,14 +3790,12 @@ html {
     display: flex;
     flex-direction: column;
   }
-  .body {
+  .main {
     flex: 1;
-    align-content: start;
   }
   /* Two rows: the names go with the page, and the one with the status and the buttons stays. */
   .bar:has(.bar-acts) {
     --names: 46px;
-    position: sticky;
     top: calc(6px - var(--names) + var(--pan, 0px));
     z-index: 5;
     flex-wrap: wrap;
@@ -3755,7 +3813,7 @@ html {
   .bar-acts {
     display: contents;
   }
-  .bar:has(.bar-acts) > .bar-site,
+  .bar:has(.bar-acts) > .bar-back,
   .bar:has(.bar-acts) > .bar-page,
   .bar-acts > .btn-plan {
     height: var(--names);
@@ -3771,8 +3829,14 @@ html {
   .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-page {
     display: none;
   }
-  .bar:has(.bar-acts):has(.up-sign[data-waits]) .bar-name {
+  .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-back {
     font-size: 0;
+    min-width: 32px;
+    text-decoration: none;
+  }
+  .bar:has(.bar-acts):has(.up-sign[data-waits]) > .bar-back::before {
+    content: "‹";
+    font-size: 26px;
   }
   .bar-acts > .btn-plan {
     order: 1;
@@ -3867,22 +3931,6 @@ html {
     align-items: center;
   }
 
-  /* The list of Pages is the start screen: what to do first, then the Pages in ink. */
-  .panel[data-page="none"] .mat {
-    order: -1;
-    padding: 0 16px;
-  }
-  .mat-empty {
-    margin: 4px 0 12px;
-    color: var(--c-ink);
-  }
-  .ri-top {
-    display: flex;
-    flex-wrap: wrap;
-  }
-  .ri-top .ri {
-    width: auto;
-  }
   .ri-search {
     min-height: 44px;
     font-size: 16px;
@@ -3890,16 +3938,463 @@ html {
   .ri-fold {
     min-height: 44px;
   }
-  .rail .ri {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
+  .pages .ri {
     min-height: 44px;
     font-size: 16px;
-    color: var(--c-ink);
-    white-space: normal;
   }
-  .rail-h {
-    padding-top: 16px;
+}
+
+/* ---------- the panel's screens: start, areas, Pages (Start.tsx, Bereich.tsx, Seiten.tsx) ---------- */
+
+.screen {
+  max-width: 920px;
+  margin: 0 auto;
+  padding-top: 12px;
+}
+.start {
+  max-width: 1080px;
+}
+.screen h1 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.screen h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 24px 0 8px;
+  font-size: calc(13px + var(--up));
+  font-weight: 600;
+}
+.screen h2 > a {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--c-mute);
+  text-underline-offset: 3px;
+}
+.screen-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+.btn-ico {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-decoration: none;
+}
+.btn-ico > .ico {
+  width: 15px;
+  height: 15px;
+  stroke-width: 2;
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--c-surf);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+/* A line out of sight costs nothing to lay out, so a list of hundreds opens and scrolls at once. */
+.row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+.row + .row {
+  border-top: 1px solid color-mix(in srgb, var(--c-line) 55%, transparent);
+}
+.row-a,
+.row > .ri-out {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 14px;
+  text-decoration: none;
+}
+a.row-a:hover,
+.row > .ri-out:hover {
+  background: color-mix(in srgb, var(--c-bg) 45%, transparent);
+}
+:is(.row-a, .row > .ri-out):focus-visible {
+  outline-offset: -2px;
+}
+.row:first-child > * {
+  border-radius: 8px 8px 0 0;
+}
+.row:last-child > * {
+  border-radius: 0 0 8px 8px;
+}
+.row:only-child > * {
+  border-radius: 8px;
+}
+.row-t {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+.row-n {
+  font-weight: 500;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.row-t > small {
+  font-size: calc(12.5px + var(--up));
+  line-height: 1.35;
+  color: var(--c-mute);
+}
+.row-pic,
+.leaf,
+.who,
+.row-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--c-mute);
+}
+.row-pic {
+  width: 54px;
+  height: 40px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--c-bg) 55%, transparent);
+}
+.row-pic > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.leaf {
+  width: 40px;
+  line-height: 1.05;
+  text-align: center;
+  color: var(--c-ink);
+}
+.leaf > span {
+  font-size: 18px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.leaf > small {
+  font-size: calc(12px + var(--up));
+  color: var(--c-mute);
+}
+.who {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c-bg) 70%, transparent);
+  font-size: calc(12px + var(--up));
+  font-weight: 600;
+}
+
+/* Whether visitors see it: filled when they do, amber while something waits, open or crossed out when it is not for everyone. */
+.st {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 45%;
+  font-size: calc(12.5px + var(--up));
+  line-height: 1.25;
+  color: var(--c-mute);
+}
+.st-mk {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c-ok);
+}
+.st[data-kind="draft"] > .st-mk {
+  background: none;
+  box-shadow: inset 0 0 0 2px var(--c-edit);
+}
+.st[data-kind="changed"] > .st-mk {
+  background: var(--c-edit);
+  border-radius: 1px;
+}
+.st[data-kind="planned"] > .st-mk {
+  background: conic-gradient(var(--c-mute) 25%, transparent 0);
+  box-shadow: 0 0 0 1.5px var(--c-mute);
+}
+.st[data-kind="link"] > .st-mk {
+  background: none;
+  border: 1.5px solid var(--c-mute);
+  border-right-color: transparent;
+}
+.st[data-kind="hidden"] > .st-mk {
+  background: linear-gradient(135deg, transparent 43%, var(--c-mute) 43% 57%, transparent 57%);
+  box-shadow: inset 0 0 0 1.5px var(--c-mute);
+}
+
+.tasks {
+  list-style: none;
+  margin: 18px 0 8px;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.task {
+  display: grid;
+  align-content: space-between;
+  gap: 12px;
+  height: 100%;
+  min-height: 96px;
+  padding: 14px;
+  background: var(--c-surf);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+  font-weight: 500;
+  line-height: 1.3;
+  text-decoration: none;
+  transition: box-shadow var(--fade);
+}
+.task:hover {
+  box-shadow: 0 0 0 1px var(--c-ink);
+}
+.task > .ico {
+  width: 23px;
+  height: 23px;
+  stroke-width: 1.5;
+}
+.parts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 0 26px;
+  align-items: start;
+}
+.more {
+  padding: 8px 0;
+  color: var(--c-mute);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.nothing {
+  margin: 0;
+  color: var(--c-mute);
+}
+.access-out {
+  margin: 20px 0 0;
+}
+
+.narrows {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
+  padding: 4px 12px;
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  color: var(--c-mute);
+}
+.chip:hover {
+  color: var(--c-ink);
+}
+.chip[aria-pressed="true"] {
+  background: var(--c-acc);
+  color: var(--c-acc-ink);
+  box-shadow: none;
+}
+.narrows-q.in {
+  flex: 1 1 180px;
+  max-width: 280px;
+  margin-left: auto;
+}
+.found {
+  min-height: 8px;
+  margin: 4px 0;
+}
+
+/* The Pages as a list on a card. Its lines are the rail's of old, with room for the whole name. */
+.pages {
+  background: var(--c-surf);
+  border-radius: 8px;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+  padding: 12px 0;
+}
+.pages .ri {
+  padding-block: 8px;
+  color: var(--c-ink);
+  white-space: normal;
+}
+.pages .ri:hover > span:first-child {
+  text-decoration: underline;
+  text-decoration-color: var(--c-line);
+  text-underline-offset: 3px;
+}
+.pages .ri[data-last] {
+  box-shadow: inset 2px 0 0 var(--c-ink);
+}
+.pages .ri-row:hover {
+  background: color-mix(in srgb, var(--c-bg) 35%, transparent);
+}
+.pages .ri-add {
+  color: var(--c-mute);
+}
+.ri-area {
+  align-self: center;
+  flex: none;
+  padding: 4px 10px;
+  margin-right: 12px;
+  border-radius: 99px;
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  font-size: calc(12px + var(--up));
+  text-decoration: none;
+}
+.ri-row:has(> .handle) > :is(.ri-fold, .ri-area):last-of-type {
+  margin-right: 40px;
+}
+.rare {
+  margin-top: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--c-line) 55%, transparent);
+}
+.rare > summary {
+  padding: 12px 16px 6px;
+  color: var(--c-mute);
+  cursor: pointer;
+}
+
+.tabs {
+  display: none;
+}
+
+@media (max-width: 899px) {
+  .screen {
+    padding: 8px 8px 0;
+  }
+  .start > .brand {
+    min-height: 44px;
+    padding: 0;
+  }
+  .ri-area {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .tasks {
+    grid-template-columns: 1fr 1fr;
+  }
+  .parts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .chip {
+    min-height: 44px;
+    padding-inline: 16px;
+  }
+  .more,
+  .screen h2 > a,
+  .screen .btn-pri,
+  .rare > summary {
+    min-height: 44px;
+  }
+  .screen h2 > a {
+    display: inline-flex;
+    align-items: center;
+    margin-block: -14px;
+  }
+  .screen .btn-pri {
+    align-items: center;
+  }
+  .narrows-q.in {
+    flex-basis: 100%;
+    max-width: none;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .lib .btn-sm {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .form-acts > :is(.btn-pri, .btn-sec) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .row > .ri-out {
+    font-size: inherit;
+    font-weight: 500;
+  }
+  /* A long state goes under the text instead of squeezing it. */
+  .row-a:has(> .st) {
+    flex-wrap: wrap;
+  }
+  .row-a > .st {
+    max-width: none;
+  }
+  .row-a > .row-t {
+    flex-basis: 150px;
+  }
+
+  .tabs {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: center;
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    background: var(--c-surf);
+    box-shadow: 0 -1px 0 var(--c-line);
+  }
+  .tab {
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 2px;
+    min-height: 48px;
+    padding: 0 2px;
+    font-size: 12px;
+    color: var(--c-mute);
+    text-decoration: none;
+  }
+  .tab > span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tab > .ico {
+    width: 22px;
+    height: 22px;
+  }
+  .tab[aria-current="page"] {
+    color: var(--c-ink);
+    font-weight: 600;
+  }
+  .tab-plus {
+    justify-self: center;
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 46px;
+    border-radius: 14px;
+    background: var(--c-acc);
+    color: var(--c-acc-ink);
   }
 }

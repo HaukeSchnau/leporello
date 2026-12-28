@@ -61,14 +61,26 @@ const useDrop = (send: (files: ReadonlyArray<File>) => void): boolean => {
   return over
 }
 
-/** Every file in the library, with the Pages that use it and whether the editor has a draft of it. */
-export function Mediathek({ controller }: { readonly controller: Editor.Controller }) {
+/** What the library is called while it shows one kind of file, which has an address of its own. */
+const PLACES = { image: { title: "Fotos", hash: "#/fotos" }, pdf: { title: "Dokumente", hash: "#/dokumente" } } as const
+
+/** Every file in the library, with the Pages that use it and whether the editor has a draft of it. `only` is the kind the address names. */
+export function Mediathek({ controller, only }: { readonly controller: Editor.Controller; readonly only: "image" | "pdf" | null }) {
   const registry = useContext(RegistryContext)
   const library = useAtomValue(Library.libraryAtom)
-  const [view, setView] = useAtom(viewAtom)
+  const [kept, setKept] = useAtom(viewAtom)
+  const narrowed = kept.only !== "image" && kept.only !== "pdf" ? kept.only : null
+  const view: View = { ...kept, only: only ?? narrowed }
+  const setView = (next: View) => {
+    setKept(next)
+    const hash = next.only === "image" || next.only === "pdf" ? PLACES[next.only].hash : "#/medien"
+    if (next.only !== view.only) window.location.hash = hash
+  }
+  const title = only === null ? "Fotos und Dateien" : PLACES[only].title
   useEffect(() => Library.refresh(registry), [registry])
   const showing = Route.useShowing()
   const files = library.kind === "loaded" ? library.files : NO_FILES
+  const total = only === null ? files.length : files.filter((file) => Kind.of(file.type) === only).length
 
   const send = (chosen: ReadonlyArray<File>) => {
     if (chosen.length === 0) return
@@ -86,11 +98,11 @@ export function Mediathek({ controller }: { readonly controller: Editor.Controll
   const over = useDrop(send)
 
   return (
-    <section className="card lib" aria-label="Mediathek" data-over={over ? "" : undefined}>
+    <section className="card lib" aria-label={title} data-over={over ? "" : undefined}>
       <header className="card-h lib-h">
         <div>
-          <h1 className="card-t">Mediathek</h1>
-          {library.kind === "loaded" && <span className="card-sub">{files.length === 1 ? "1 Datei" : `${files.length.toLocaleString("de-DE")} Dateien`}</span>}
+          <h1 className="card-t">{title}</h1>
+          {library.kind === "loaded" && <span className="card-sub">{total === 1 ? "1 Datei" : `${total.toLocaleString("de-DE")} Dateien`}</span>}
         </div>
         <label className="btn-sm img-up">
           <input

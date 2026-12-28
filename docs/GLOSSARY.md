@@ -16,6 +16,10 @@ _Avoid_: blueprint, model
 One addressable document of a **Site**, built from one **Template**.
 _Avoid_: entry, node, document
 
+**Area**:
+A **Template** whose **Pages** people work with by the dozen, such as news or events. The panel gives them a list of their own under the name the **Schema** says, and leaves them out of "Seiten".
+_Avoid_: collection, section, module, content type
+
 **Place**:
 Where a **Page** stands among the Pages of its folder, as an editor arranged them. Menus and lists follow it. A Page its **Template** lists by a date has none.
 _Avoid_: position, sort order, weight
@@ -33,7 +37,7 @@ A named, typed value on a **Page**, a **Section** or the **Site**.
 _Avoid_: property, attribute
 
 **Site Fields**:
-The **Fields** that belong to the **Site** and to no **Page**, such as its phone number. The panel calls them "Auf allen Seiten".
+The **Fields** that belong to the **Site** and to no **Page**, such as its phone number. The panel calls them what the **Schema** says, or "Auf allen Seiten".
 _Avoid_: globals, settings, options
 
 **Content**:
@@ -155,3 +159,34 @@ _Avoid_: publish, release
 **Fleet**:
 Your control plane over every client **Site**: versions, backups, updates and scheduled triggers.
 _Avoid_: dashboard, manager
+
+## The panel's words
+
+What the people who edit a **Site** read. A Site's own words come first: a school has "Nachrichten", an "Anmeldung", a "Mediothek" and an administration, so the panel uses none of those for a part of itself. It says "du", and names a thing by what a person wants with it.
+
+**Bereich**: an **Area**, always under the name the Schema gives it, such as "Nachrichten" or "Termine".
+
+**Seiten**: the **Pages** of no Area. "Startseite" is the home Page whatever its title.
+
+**Dokumente**, **Fotos**: the **Media library** by **Kind**. The whole of it is "Fotos und Dateien".
+_Avoid_: Medien, Assets
+
+**Anfragen**: the **Submissions** of the Site's forms.
+_Avoid_: Nachrichten, Posteingang
+
+**Entwurf**: what someone changed or started and nobody else sees online yet: an editing **Change set**. "Noch nicht online" is the heading over all of them.
+_Avoid_: Änderungssatz, Version
+
+**Selten gebraucht**: the Pages somebody opens once in years, such as the Impressum.
+
+**Team**: the accounts. "Team und Zugang" is the place for everything about people and settings, "Dein Zugang" for an editor.
+_Avoid_: Konten, Benutzer, Verwaltung
+
+**Name und Anmeldung**: a person's own name, passkeys and authenticator app.
+_Avoid_: Anmeldung alone, which a school's visitors look for too
+
+**KI-Assistenten**: **Assistants**.
+_Avoid_: Assistenten alone, who are people
+
+**Technik**: the doctor check's report, and in the history whatever no person did.
+_Avoid_: Server

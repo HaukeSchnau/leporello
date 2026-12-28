@@ -1,12 +1,12 @@
 import type { Page } from "@playwright/test"
 import { CLASS_7B, dayOf, makeLarge, NEWS } from "./large-site.ts"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, go, leave, newPage, PASSWORD, places, type Site, test, tree, unfold } from "./site.ts"
 
-// The list of Pages on a Site with about 300 of them: folded away, searched, by date and by number.
+// The lists on a Site with about 300 Pages: folded away, searched, by date and by number.
 
 test.use({ fixture: "starter" })
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
+const rail = tree
 const row = (page: Page, title: string) => rail(page).getByRole("link", { name: title, exact: true })
 const folder = (page: Page, name: string) => rail(page).getByRole("button", { name: `in „${name}“` })
 const search = (page: Page) => rail(page).getByRole("searchbox", { name: "Seite suchen" })
@@ -20,39 +20,55 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
+  await expect(places(page)).toBeVisible()
+}
+
+/** Logs in and goes to the list of Pages. */
+const toList = async (page: Page, site: Site) => {
+  await logIn(page, site)
+  await go(page, "Seiten")
   await expect(row(page, "Schule")).toBeVisible()
+}
+
+/** The starter's Schema without its Areas, so that events and news lie among the Pages. */
+const withoutAreas = async (site: Site) => {
+  const schema = "releases/test/site/schema.php"
+  await site.write(schema, (await site.read(schema)).replaceAll(/->area\([^)]*\)/g, ""))
 }
 
 for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 } })
 
-    test("the list starts short, and every other entry is in reach", async ({ page, site }, info) => {
+    test("the list of Pages starts short and leaves out what has an Area", async ({ page, site }) => {
+      await toList(page, site)
+      await expect(links(page)).toHaveCount(4)
+      await expect(folder(page, "Aktuelles")).toHaveCount(0)
+      await expect(rail(page).getByRole("link", { name: "Zur Liste „Aktuelles“" }), "The Page that lists the news leads to their Area.").toHaveAttribute("href", "#/bereich/neuigkeit")
+      expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThan(1200)
+    })
+
+    test("202 pieces of news stand in one list, and a person who comes back finds their place in it", async ({ page, site }, info) => {
       await logIn(page, site)
+      const news = page.getByRole("list", { name: "Aktuelles" }).getByRole("listitem")
+      await go(page, "Aktuelles")
+      await expect(news).toHaveCount(NEWS + 2)
+      await expect(news.nth(1)).toContainText("Meldung 1")
+      await expect(news.nth(1)).toContainText(dayOf(1).split("-").toReversed().join("."))
 
-      // The Site Fields, then the top level alone.
-      await expect(links(page)).toHaveCount(5)
-      await expect(folder(page, "Aktuelles")).toHaveAccessibleName("202 Seiten in „Aktuelles“")
-      await expect(folder(page, "Aktuelles")).toHaveAttribute("aria-expanded", "false")
-      await page.reload()
-      const asked = Date.now()
-      await expect(row(page, "Schule")).toBeVisible()
-      const height = await page.evaluate(() => document.documentElement.scrollHeight)
-      info.annotations.push({ type: "measured", description: `${width} px: the list ${Date.now() - asked} ms after the reload, the page ${height} px high` })
-      expect(height).toBeLessThan(1200)
-
-      // With 200 Pages open, what stands around the list is still there on a wide screen, and above it on a phone.
-      await folder(page, "Aktuelles").click()
-      await rail(page).getByRole("button", { name: "182 ältere zeigen" }).click()
-      await expect(links(page)).toHaveCount(5 + 202)
-      if (width === 390) await page.evaluate(() => window.scrollTo(0, 0))
-      const around = ["Mediathek", "+ Neue Seite", ...(width === 1440 ? ["Konten", "Passwort ändern"] : [])]
-      for (const name of around) await expect(rail(page).getByRole("link", { name })).toBeInViewport()
-      await expect(search(page)).toBeInViewport()
+      await news.nth(150).scrollIntoViewIfNeeded()
+      const at = await page.evaluate(() => window.scrollY)
+      expect(at).toBeGreaterThan(3000)
+      await news.nth(150).getByRole("link").click()
+      await expect(card(page)).toBeVisible()
+      expect(await page.evaluate(() => window.scrollY), "A Page opens at its top.").toBe(0)
+      await leave(page)
+      await expect(news.nth(150)).toBeInViewport()
+      info.annotations.push({ type: "measured", description: `${width} px: back at ${await page.evaluate(() => window.scrollY)} px of ${at}` })
     })
 
     test("a deep Page is one search away, and the list shows the way to it", async ({ page, site }) => {
-      await logIn(page, site)
+      await toList(page, site)
       await search(page).fill("7B klasse")
       const found = row(page, "Klasse 7b Schule › Jahrgänge › Jahrgang 7")
       await expect(rail(page).getByRole("status")).toHaveText("1 Seite gefunden")
@@ -69,39 +85,40 @@ for (const width of [1440, 390]) {
       await expect(card(page).getByRole("heading", { name: "Klasse 7b" })).toBeVisible()
       await expect(page).toHaveURL(new RegExp(`${CLASS_7B}$`))
 
-      if (width === 1440) {
-        await expect(search(page)).toHaveValue("")
-        const open = rail(page).locator('[aria-current="page"]')
-        await expect(open).toHaveText(/^Klasse 7b/)
-        await expect(open).toBeInViewport({ ratio: 1 })
-        await expect(folder(page, "Jahrgang 7")).toHaveAttribute("aria-expanded", "true")
-        await expect(folder(page, "Jahrgang 8")).toHaveAttribute("aria-expanded", "false")
-      }
       // Whoever goes back finds their place again, and can fold it away.
-      await page.getByRole("link", { name: "Leporello" }).click()
+      await leave(page)
+      await expect(search(page)).toHaveValue("")
       await expect(row(page, "Klasse 7c")).toBeVisible()
+      await expect(folder(page, "Jahrgang 7")).toHaveAttribute("aria-expanded", "true")
+      await expect(folder(page, "Jahrgang 8")).toHaveAttribute("aria-expanded", "false")
       await folder(page, "Schule").click()
       await expect(row(page, "Klasse 7c")).toHaveCount(0)
     })
 
     test("news are found by the date the list shows, typed as a year, a month or a day", async ({ page, site }) => {
       await logIn(page, site)
+      await go(page, "Aktuelles")
       const days = Array.from({ length: NEWS }, (_, number) => dayOf(number))
       const [day = "", month = "", year = ""] = (days.find((date) => date.startsWith("2025-05-")) ?? "").split("-").toReversed()
-      const found = rail(page).getByRole("status")
+      const box = page.getByRole("searchbox", { name: "Aktuelles durchsuchen" })
+      const found = page.getByRole("status").filter({ hasText: "gefunden" })
 
-      await search(page).fill(year)
-      await expect(found).toHaveText(`${days.filter((date) => date.startsWith(year)).length} Seiten gefunden`)
-      await search(page).fill(`${month}.${year}`)
-      await expect(found).toHaveText(`${days.filter((date) => date.startsWith(`${year}-${month}`)).length} Seiten gefunden`)
-      await search(page).fill(`${day}.${month}.${year}`)
-      await expect(found).toHaveText("1 Seite gefunden")
-      await expect(links(page).filter({ hasText: `${day}.${month}.${year}` })).toHaveCount(1)
-      if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/suche-datum-${width}.png` })
+      await box.fill(year)
+      await expect(found).toHaveText(`${days.filter((date) => date.startsWith(year)).length} gefunden`)
+      await box.fill(`${month}.${year}`)
+      await expect(found).toHaveText(`${days.filter((date) => date.startsWith(`${year}-${month}`)).length} gefunden`)
+      await box.fill(`${day}.${month}.${year}`)
+      await expect(found).toHaveText("1 gefunden")
+      const only = page.getByRole("list", { name: "Aktuelles" }).getByRole("link")
+      await expect(only).toContainText(`${day}.${month}.${year}`)
+      await only.click()
+      await expect(card(page)).toBeVisible()
+      await leave(page)
+      await expect(box, "What was looked for stays while a person looks through what was found.").toHaveValue(`${day}.${month}.${year}`)
     })
 
     test("numbers count as a person counts, and the browser remembers an opened folder", async ({ page, site }) => {
-      await logIn(page, site)
+      await toList(page, site)
       await folder(page, "Schule").click()
       await folder(page, "Jahrgänge").click()
       const years = links(page).filter({ hasText: /^Jahrgang/ })
@@ -116,38 +133,42 @@ for (const width of [1440, 390]) {
       await expect(years).toHaveCount(0)
     })
 
-    test("news stand the newest first with their date, 20 at first and without handles", async ({ page, site }) => {
+    test("an old piece of news with a draft is one press away", async ({ page, site }) => {
       await logIn(page, site)
+      await go(page, "Aktuelles")
+      await expect(page.getByRole("button", { name: "Entwürfe" })).toHaveCount(0)
+      await page.getByRole("searchbox", { name: "Aktuelles durchsuchen" }).fill("meldung 150")
+      await page.getByRole("link", { name: "Meldung 150" }).click()
+      await card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)" }).fill("Meldung aus dem Archiv")
+      await expect(page.getByText("Gespeichert")).toBeVisible()
+      await leave(page)
+      await page.reload()
+      await page.getByRole("button", { name: "Entwürfe" }).click()
+      await expect(page.getByRole("list", { name: "Aktuelles" }).getByRole("listitem")).toHaveText([/^Meldung 150.*Geändert, noch nicht online$/])
+    })
+
+    test("without an Area, news stand among the Pages with their date, 20 at first and without handles", async ({ page, site }) => {
+      await withoutAreas(site)
+      await toList(page, site)
+      await expect(folder(page, "Aktuelles")).toHaveAccessibleName("202 Seiten in „Aktuelles“")
       await unfold(page, "Aktuelles")
       const news = links(page).filter({ hasText: /\d\d\.\d\d\.\d{4}/ })
       await expect(news).toHaveCount(20)
-      await expect(news.first()).toContainText("Meldung 0")
-      await expect(news.first()).toContainText("27.12.2026")
       await expect(news.nth(1)).toContainText("20.12.2026")
       await expect(rail(page).getByRole("button", { name: /^Meldung \d+ verschieben$/ })).toHaveCount(0)
 
-      // The open one shows though it is old.
+      // The one opened last shows though it is old.
       await search(page).fill("meldung 150")
       await search(page).press("Enter")
       await expect(card(page).getByRole("heading", { name: "Meldung 150" })).toBeVisible()
-      if (width === 1440) await expect(news).toHaveCount(21)
-    })
-
-    test("an old piece of news with a draft shows, and the others stay folded", async ({ page, site }) => {
-      await logIn(page, site)
-      await search(page).fill("meldung 150")
-      await search(page).press("Enter")
-      await card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)" }).fill("Meldung aus dem Archiv")
-      await expect(page.getByText("Gespeichert")).toBeVisible()
-      await page.getByRole("link", { name: "Leporello" }).click()
-      await page.reload()
-      await unfold(page, "Aktuelles")
-      await expect(links(page).filter({ hasText: /^Meldung 150/ })).toContainText("Entwurf von heute")
-      await expect(rail(page).getByRole("button", { name: "181 ältere zeigen" })).toBeVisible()
+      await leave(page)
+      await expect(news).toHaveCount(21)
+      await rail(page).getByRole("button", { name: "181 ältere zeigen" }).click()
+      await expect(news).toHaveCount(202)
     })
 
     test("quick arrow keys each move a Page one place in a list that scrolls", async ({ page, site }) => {
-      await logIn(page, site)
+      await toList(page, site)
       await folder(page, "publikationen").click()
       const handle = rail(page).getByRole("button", { name: "Heft 25 verschieben", exact: true })
       await handle.focus()
@@ -162,13 +183,12 @@ for (const width of [1440, 390]) {
     })
 
     test("by keyboard alone a person opens folders, finds a Page and moves one", async ({ page, site }) => {
-      await logIn(page, site)
+      await toList(page, site)
       await search(page).focus()
       await page.keyboard.press("Tab")
-      await expect(row(page, "Backstube Möwe")).toBeFocused()
+      await expect(row(page, "Startseite Backstube Möwe")).toBeFocused()
       await page.keyboard.press("Tab")
-      await page.keyboard.press("Tab")
-      await expect(folder(page, "Aktuelles")).toBeFocused()
+      await expect(row(page, "Aktuelles")).toBeFocused()
 
       await folder(page, "publikationen").focus()
       await page.keyboard.press("Enter")
@@ -192,14 +212,13 @@ for (const width of [1440, 390]) {
     })
 
     test("a folder without a Page has a name in the list and where a Page lies, and new Pages fit in it", async ({ page, site }) => {
-      await logIn(page, site)
+      await toList(page, site)
       await search(page).fill("heft 3")
       await row(page, "Heft 3 publikationen").click()
       const under = card(page).getByRole("combobox", { name: "Liegt unter" })
       await expect(under).toHaveValue("publikationen")
 
-      await page.getByRole("link", { name: "Leporello" }).click()
-      await page.getByRole("link", { name: "+ Neue Seite" }).click()
+      await newPage(page)
       await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Seite" })
       await page.getByRole("textbox", { name: "Titel" }).fill("Heft 31")
       const place = page.getByRole("combobox", { name: "Liegt unter" })
@@ -229,7 +248,7 @@ test("the list works in a browser that keeps nothing", async ({ page, site }) =>
       },
     })
   })
-  await logIn(page, site)
+  await toList(page, site)
   await folder(page, "Schule").click()
   await expect(row(page, "Jahrgänge")).toBeVisible()
   await folder(page, "Schule").click()

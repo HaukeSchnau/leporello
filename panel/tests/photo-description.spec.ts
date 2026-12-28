@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, newPage, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // A photo and what it shows, in one go: where a Field requires alt text, the person describes the photo
 // right under it, as part of the Page's draft. On the starter Site, whose Titelbild requires it. With
@@ -18,13 +18,11 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
 }
 
-const openPage = async (page: Page, title: string) => {
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+const open = async (page: Page, title: string) => {
+  await openPage(page, title)
   await expect(formular(page)).toBeVisible()
 }
 
@@ -35,7 +33,7 @@ const status = (page: Page) => page.getByRole("status").filter({ has: page.locat
 const publishButton = (page: Page) => page.getByRole("button", { name: "Veröffentlichen" })
 
 const openTitelbild = async (page: Page) => {
-  await openPage(page, "Backstube Möwe")
+  await open(page, "Backstube Möwe")
   await page.getByRole("button", { name: /^Abschnitt 1: Titelbild/ }).click()
   await expect(bild(page)).toBeVisible()
 }
@@ -170,7 +168,7 @@ test("a photo and its description survive a reload, and a description without it
 
 test("a new Page goes online with its photo and the description, in one go", async ({ page, site }) => {
   await logIn(page, site)
-  await page.getByRole("link", { name: "+ Neue Seite" }).click()
+  await newPage(page)
   await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Seite" })
   await page.getByRole("textbox", { name: "Titel" }).fill("Osterbacken")
   await page.getByRole("button", { name: "Anlegen" }).click()
@@ -186,7 +184,7 @@ test("a new Page goes online with its photo and the description, in one go", asy
 
 test("a photo other Pages show says that its description changes there too", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs für Einsteiger")
+  await open(page, "Brotbackkurs für Einsteiger")
   const files: { media: ReadonlyArray<{ title: string | null; alt: string | null; uses: ReadonlyArray<{ title: string }> }> } = await (await page.request.get(`${site.url}/panel/api/media`)).json()
   const elsewhere = files.media.find((file) => file.alt !== null && file.uses.length > 0 && !file.uses.some((use) => use.title === "Backstube Möwe"))
   test.skip(elsewhere === undefined, "The starter has no photo on another Page alone.")

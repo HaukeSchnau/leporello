@@ -118,6 +118,16 @@ const PageSummary = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   /** The date its Template lists it by, null while it is empty. Only a Page of such a Template has the key. */
   date: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** What the list of its Area shows of it. Only a Page of an Area has the key. */
+  entry: Schema.optionalKey(
+    Schema.Struct({
+      /** The options it chose in the Field its Area is filtered by. */
+      chosen: Schema.optionalKey(Schema.Array(Schema.String)),
+      /** The last day it takes place on. */
+      until: Schema.optionalKey(Schema.String),
+      thumbnail: Schema.optionalKey(Schema.String),
+    }),
+  ),
   /** The Sections a visitor sees on the Page, in order. */
   sections: Schema.Array(LinkableSection),
   /** Where visitors find the Page, by language, the source language first; empty while they can't. */
@@ -145,8 +155,30 @@ export interface Discarded extends Schema.Schema.Type<typeof Discarded> {}
 /** The one Page without an address, which holds the Site Fields. It opens, saves and publishes like any other. */
 export const SITE = "pg_0000000000000000000000S1TE"
 
-/** `site` is the Page of the Site Fields, or null for a Site without any. */
-const Pages = Schema.Struct({ pages: Schema.Array(PageSummary), site: Schema.NullOr(PageSummary), discarded: Schema.Array(Discarded) })
+const TeamDraft = Schema.Struct({
+  /** The Page, the media file or the Site Fields it changes. */
+  record: Schema.String,
+  title: Schema.NullOr(Schema.String),
+  /** Whose it is. */
+  by: Schema.String,
+  mine: Schema.Boolean,
+  changes: Schema.Number,
+  days: Schema.NullOr(Schema.Number),
+  /** The Template of the Page it creates, which only its author can open. */
+  created: Schema.optionalKey(Schema.String),
+})
+/** A draft of anyone on the team, as everyone sees it. */
+export interface TeamDraft extends Schema.Schema.Type<typeof TeamDraft> {}
+
+const Pages = Schema.Struct({
+  pages: Schema.Array(PageSummary),
+  /** The Page of the Site Fields, or null for a Site without any. */
+  site: Schema.NullOr(PageSummary),
+  discarded: Schema.Array(Discarded),
+  drafts: Schema.Array(TeamDraft),
+  /** The day on the Site's clock. */
+  today: Schema.String,
+})
 export interface Pages extends Schema.Schema.Type<typeof Pages> {}
 
 const Page = Schema.Struct({
@@ -598,6 +630,26 @@ export interface Doctor extends Schema.Schema.Type<typeof Doctor> {}
 export const doctor = send("GET", "doctor").pipe(Effect.flatMap((answer) => (answer.status === 404 ? Effect.succeed(null) : decode(Doctor)(answer))))
 
 export const runDoctor = (csrf: string) => send("POST", "doctor", { csrf }).pipe(Effect.flatMap(decode(Doctor)))
+
+const HistoryEntry = Schema.Struct({
+  /** The Page or media file, or null for an entry about several. */
+  record: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  who: Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String }),
+  at: Schema.String,
+  what: Schema.String,
+  /** Nothing opens the record any more. */
+  deleted: Schema.optionalKey(Schema.Boolean),
+})
+/** What someone changed on the live Site. */
+export interface HistoryEntry extends Schema.Schema.Type<typeof HistoryEntry> {}
+
+/** Who changed what last, across the Site, the newest first. */
+export const history = (limit: number) =>
+  send("GET", `history?limit=${limit}`).pipe(
+    Effect.flatMap(decode(Schema.Struct({ history: Schema.Array(HistoryEntry) }))),
+    Effect.map((answer) => answer.history),
+  )
 
 const Warning = Schema.Struct({ code: Schema.String, message: Schema.String })
 /** What the host or the Site's scheduled changes need someone to look at, worded for a person. */

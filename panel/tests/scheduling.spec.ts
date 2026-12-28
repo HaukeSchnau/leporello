@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, go, logOut, PASSWORD, places, type Site, test } from "./site.ts"
 
 // Scheduling on the starter Site: a draft gets a start and an end, a Field that changed since warns at
 // approval, a conflict at the start shows at the next login and mails its author, and the end can be
@@ -131,10 +131,10 @@ for (const width of [1440, 390]) {
       await expect(onPage(page)).toBeVisible()
       await site.publishAsColleague(KURS, { title: [TITLE, "Ausgebucht"] })
       await page.goto(`${site.url}/panel/`)
-      const link = page.getByRole("link", { name: /Geplante Änderungen/ })
-      await expect(link).toContainText("1 braucht dich")
-      await expect(link.locator(".gpl-tag"), "The label is not cut off with the link's text.").toBeInViewport({ ratio: 1 })
-      await page.getByRole("button", { name: "Abmelden" }).click()
+      await go(page, "Start")
+      await expect(page.getByRole("list", { name: "Noch nicht online" }).getByRole("link", { name: "Ausgebucht" })).toContainText("Braucht dich")
+      if (page.viewportSize()?.width === 1440) await expect(places(page).getByRole("link", { name: /Geplante Änderungen/ })).toContainText("1 braucht dich")
+      await logOut(page)
 
       await site.wakeUpAt(START_UTC)
       const [mail] = await site.mails(1)

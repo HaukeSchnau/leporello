@@ -1,5 +1,5 @@
 import type { Browser, BrowserContext, Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KURS, leave, openPage, PASSWORD, places, type Site, test } from "./site.ts"
 
 // Two people on one Page: Anna's tab shows what was live when she opened it, and Jonas publishes in the
 // meantime. Whatever she then edits, moves or deletes, she sees his version beside hers before either
@@ -17,15 +17,12 @@ const logIn = async (page: Page, site: Site, email = EMAIL, password = PASSWORD)
   await page.getByLabel("Passwort").fill(password)
   await page.getByRole("button", { name: "Anmelden" }).click()
   if (email === EMAIL) await site.secondFactor(page)
-  await expect(rail(page)).toBeVisible()
+  await expect(places(page)).toBeVisible()
 }
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
-const openPage = async (page: Page, title: string) => {
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await rail(page).getByRole("link", { name: title }).click()
+const open = async (page: Page, title: string) => {
+  await openPage(page, title)
   await expect(card(page)).toBeVisible()
 }
 
@@ -84,11 +81,11 @@ for (const width of [1440, 390]) {
 
     test("typing into a Field a colleague published since shows both values, and nothing goes online before the person decides", async ({ page, browser, site }) => {
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
 
       const colleague = await jonas(browser, site, width)
-      await openPage(colleague.page, "Brotbackkurs")
+      await open(colleague.page, "Brotbackkurs")
       await titel(colleague.page).fill("Brotbackkurs (ausgebucht)")
       await publish(colleague.page)
 
@@ -112,7 +109,7 @@ for (const width of [1440, 390]) {
 
     test("deleting a Section a colleague edited since shows it with their text, and keeping it brings it back", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Über die Backstube")
+      await open(page, "Über die Backstube")
       await site.publishAsColleague(BACKSTUBE, { [`inhalt/${HERO}/titel`]: ["Brot vom Hafen", "Brot vom Deich"] })
       await inOutline(page, "Abschnitt 1 entfernen")
 
@@ -130,7 +127,7 @@ for (const width of [1440, 390]) {
 
     test("keeping my order of Sections keeps the one a colleague added while both changed the order", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Über die Backstube")
+      await open(page, "Über die Backstube")
       const neu = { id: "se_01JFQBEN000000000000000000", type: "oeffnungszeiten", variant: "tabelle", tone: "hell", fields: { titel: "Feiertage", zeiten: null } }
       await site.publishAsColleague(BACKSTUBE, { [`inhalt/${neu.id}`]: [null, neu], "inhalt/$order": [[HERO, ZEITEN, TEXT], [ZEITEN, neu.id, HERO, TEXT]] })
       // The copy goes right after its original, which is an order of Anna's own.
@@ -153,7 +150,7 @@ for (const width of [1440, 390]) {
 
     test("deleting a Page a colleague edited since shows what they changed, and keeping it shows the Page as it is online", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       await site.publishAsColleague(KURS, { raum: ["Backstube", "Keller"] })
       await page.getByRole("button", { name: "Seite löschen" }).click()
@@ -173,7 +170,7 @@ for (const width of [1440, 390]) {
 
     test("edits that come back from the browser's copy ask too, and take back nothing the person never touched", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Über die Backstube")
+      await open(page, "Über die Backstube")
       await openSection(page, 1)
       const heading = card(page).getByRole("textbox", { name: "Überschrift (Pflichtfeld)", exact: true })
       const autosaves = "**/panel/api/pages/*/change-set"
@@ -201,7 +198,7 @@ for (const width of [1440, 390]) {
     test("times a colleague moved since are not replaced: the person sees the new ones and decides again", async ({ page, browser, site }) => {
       const year = new Date().getFullYear() + 1
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await titel(page).fill("Kurs im Advent")
       await page.getByRole("button", { name: "Einplanen" }).click()
       const planning = page.getByRole("region", { name: "Einplanen" })
@@ -216,7 +213,7 @@ for (const width of [1440, 390]) {
       }
 
       const colleague = await jonas(browser, site, width)
-      await openPage(colleague.page, "Brotbackkurs")
+      await open(colleague.page, "Brotbackkurs")
       await move(colleague.page, `${year}-12-22T06:00`)
       await expect(entry(colleague.page)).toContainText(`22.12.${year}, 06:00 Uhr`)
       await move(page, `${year}-12-24T00:00`)
@@ -234,11 +231,11 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("leporello.unsaved.")))
       const session = () => page.evaluate(async () => (await fetch("/panel/api/session")).status)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       // A required title can't be empty, so only the browser has this.
       await titel(page).fill("")
       await expect.poll(kept).toHaveLength(1)
-      await page.getByRole("link", { name: "Leporello" }).click()
+      await leave(page)
       const logout = "**/panel/api/logout"
       await page.route(logout, (route) => route.abort("failed"))
       await page.getByRole("button", { name: "Abmelden" }).click()
@@ -247,7 +244,7 @@ for (const width of [1440, 390]) {
       const still = page.getByRole("heading", { name: "Du bist noch angemeldet" })
       await expect(still).toBeVisible()
       await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toHaveCount(0)
-      await expect(rail(page)).toHaveCount(0)
+      await expect(places(page)).toHaveCount(0)
       expect(await kept()).toEqual([])
       expect(await session()).toBe(200)
       const shots = process.env.LEPORELLO_SHOTS
@@ -265,14 +262,14 @@ for (const width of [1440, 390]) {
       expect(await session()).toBe(401)
       await logIn(page, site)
       await page.reload()
-      await expect(rail(page), "Whoever logs in next stays in.").toBeVisible()
+      await expect(places(page), "Whoever logs in next stays in.").toBeVisible()
     })
   })
 }
 
 test("a Translation and a list are compared as a person reads them", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   const ablauf: ReadonlyArray<{ readonly id: string; readonly fields: Readonly<Record<string, unknown>> }> = (await kurs(site)).fields.ablauf
   const later = ablauf.map((item, i) => (i === 0 ? { ...item, fields: { ...item.fields, schritt: "Mehl mahlen" } } : item))
   await site.publishAsColleague(KURS, { ablauf: [ablauf, later] })
@@ -286,7 +283,7 @@ test("a Translation and a list are compared as a person reads them", async ({ pa
 
 test("what a panel from before an update kept in the browser comes back after the reload", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await expect(titel(page)).toHaveValue("Brotbackkurs")
   await page.evaluate(async (id) => {
     const { account }: { account: { id: string } } = await (await fetch("/panel/api/session")).json()

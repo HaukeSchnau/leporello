@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, go, leave, newPage, openPage, PASSWORD, type Site, test, tree, unfold } from "./site.ts"
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -9,14 +9,14 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
 }
 
 /** Opens a Page from the rail, which a narrow screen shows only while no Page is open. */
 const open = async (page: Page, title: string) => {
-  await page.getByRole("link", { name: "Leporello" }).click()
+  await leave(page)
   if (title === "Brotbackkurs") await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title, exact: true }).click()
+  await openPage(page, title, true)
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
 
@@ -54,7 +54,7 @@ for (const width of [1440, 390]) {
 
     test("a client creates a Termin from its Template, and its $page Change set goes live on Publish", async ({ page, site }) => {
       await logIn(page, site)
-      await page.getByRole("link", { name: "+ Neue Seite" }).click()
+      await newPage(page)
       await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Termin" })
       await page.getByRole("textbox", { name: "Titel" }).fill("Osterbacken für Kinder")
       await moveUnder(page, "Termine")
@@ -78,16 +78,15 @@ for (const width of [1440, 390]) {
       const live = await visit(page, site, "/termine/osterbacken-fuer-kinder/")
       expect(live.status).toBe(200)
       expect(live.body).toContain(">Osterbacken für Kinder</h1>")
-      await page.getByRole("link", { name: "Leporello" }).click()
       await unfold(page)
-      await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Osterbacken für Kinder" })).toBeVisible()
+      await expect(tree(page).getByRole("link", { name: "Osterbacken für Kinder" })).toBeVisible()
     })
 
     test("a new Page has its place in its own preview, and promises no redirect from an address it never had", async ({ page, site }) => {
       await site.write("releases/test/site/templates/seite.php", `<nav><?php foreach ($page->ancestors() as $above): ?><?= $above->title() ?> › <?php endforeach ?><?= $page->title ?></nav>`)
       const hint = page.getByText("Die alte Adresse leitet nach dem Veröffentlichen auf die neue weiter.")
       await logIn(page, site)
-      await page.getByRole("link", { name: "+ Neue Seite" }).click()
+      await newPage(page)
       await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Seite" })
       await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
       await moveUnder(page, "Kontakt")
@@ -128,9 +127,11 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
 
       await expect(page.getByText("Die Seite ist gelöscht.")).toBeVisible()
-      await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+      await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
       expect((await visit(page, site, "/backstube/")).status).toBe(410)
-      await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Über die Backstube" })).toHaveCount(0)
+      await go(page, "Seiten")
+      await expect(tree(page).getByRole("link", { name: "Kontakt" })).toBeVisible()
+      await expect(tree(page).getByRole("link", { name: "Über die Backstube" })).toHaveCount(0)
     })
 
     test("a move under its own child Page, a reserved address and a URL clash are refused in German at their place", async ({ page, site }) => {
@@ -171,20 +172,21 @@ test("a new Page that is made slowly takes nobody away from the Page they opened
     await held.promise
     await route.continue()
   })
-  await page.getByRole("link", { name: "+ Neue Seite" }).click()
+  await newPage(page)
   await page.getByRole("textbox", { name: "Titel" }).fill("Osterbacken")
   await page.getByRole("button", { name: "Anlegen" }).click()
   await asked.promise
-  const rail = page.getByRole("navigation", { name: "Seiten" })
-  await rail.getByRole("link", { name: "Kontakt" }).click()
+  await openPage(page, "Kontakt")
   const titel = page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
   await expect(titel).toHaveValue("Kontakt")
   await titel.fill("Schreib uns")
+  // The panel reads the Pages again right before it would open the new one.
+  const listed = page.waitForResponse((response) => response.url().endsWith("/panel/api/pages") && response.request().method() === "GET")
   held.resolve()
 
-  // The rail has the new Page as soon as the panel would have opened it.
-  await expect(rail.getByRole("link", { name: "Osterbacken" })).toBeVisible()
+  await listed
   await expect(titel).toHaveValue("Schreib uns")
-  await expect(rail.getByRole("link", { name: "Kontakt" })).toHaveAttribute("aria-current", "page")
   await expect(page).toHaveURL(/#\/seiten\/pg_01JFQ9K0NTAKT0000000000000$/)
+  await leave(page)
+  await expect(tree(page).getByRole("link", { name: "Osterbacken" })).toBeVisible()
 })

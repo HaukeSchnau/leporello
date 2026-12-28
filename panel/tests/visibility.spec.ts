@@ -1,10 +1,9 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, go, KONTAKT, leave, newPage, openPage, PASSWORD, places, type Site, test, tree } from "./site.ts"
 
 // Who sees a Page, what a new one starts with, and the way to what keeps a draft from going online.
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
-const row = (page: Page, title: string) => rail(page).getByRole("link", { name: title })
+const row = (page: Page, title: string) => tree(page).getByRole("link", { name: title })
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const visibility = (page: Page) => card(page).getByRole("radiogroup", { name: "Sichtbarkeit" })
@@ -16,10 +15,10 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(rail(page)).toBeVisible()
+  await expect(places(page)).toBeVisible()
 }
 
-const home = (page: Page) => page.getByRole("link", { name: "Leporello" }).click()
+const home = leave
 const answers = async (page: Page, site: Site, path: string) => (await page.request.get(`${site.url}${path}`, { maxRedirects: 0 })).status()
 
 for (const width of [1440, 390]) {
@@ -28,7 +27,7 @@ for (const width of [1440, 390]) {
 
     test("an editor takes a Page out of the menu, then offline, and back again", async ({ page, site }) => {
       await logIn(page, site)
-      await row(page, "Kontakt").click()
+      await openPage(page, "Kontakt")
       await expect(visibility(page).getByRole("radio", { name: "Öffentlich", exact: true })).toBeChecked()
       await expect(visibility(page)).toContainText("Die Website kann die Seite im Menü, in Listen und in der Suche zeigen.")
 
@@ -61,20 +60,19 @@ for (const width of [1440, 390]) {
       const schema = "releases/test/site/schema.php"
       await site.write(schema, (await site.read(schema)).replace("Template::make('termin', 'Termin')->", "Template::make('termin', 'Termin')->search(unlisted: true)->"))
       await logIn(page, site)
-      await unfold(page)
-      await row(page, "Brotbackkurs").click()
+      await openPage(page, "Brotbackkurs")
       await visibility(page).getByRole("radio", { name: "Nur über Links" }).check()
       await expect(visibility(page)).toContainText("Die Seite ist online und die Suche findet sie, sie fehlt aber im Menü und in Listen.")
 
       await home(page)
-      await row(page, "Kontakt").click()
+      await openPage(page, "Kontakt")
       await visibility(page).getByRole("radio", { name: "Nur über Links" }).check()
       await expect(visibility(page)).toContainText("fehlt aber im Menü, in Listen und in der Suche")
     })
 
     test("the panel says that the Pages below stay online, and the start page has no choice", async ({ page, site }) => {
       await logIn(page, site)
-      await row(page, "Termine").click()
+      await openPage(page, "Termine")
       await visibility(page).getByRole("radio", { name: "Nicht öffentlich" }).check()
       await expect(visibility(page)).toContainText("Die Seite darunter bleibt online.")
       await publish(page).click()
@@ -83,14 +81,14 @@ for (const width of [1440, 390]) {
       await home(page)
       await expect(row(page, "Termine")).toContainText("Nicht öffentlich")
 
-      await row(page, "Backstube Möwe").click()
+      await openPage(page, "Backstube Möwe")
       await expect(card(page)).toBeVisible()
       await expect(visibility(page)).toHaveCount(0)
     })
 
     test("a colleague's other choice shows both by name", async ({ page, site }) => {
       await logIn(page, site)
-      await row(page, "Kontakt").click()
+      await openPage(page, "Kontakt")
       await visibility(page).getByRole("radio", { name: "Nicht öffentlich" }).check()
       await expect(status(page)).toContainText("Gespeichert")
       await site.publishAsColleague(KONTAKT, { $status: ["listed", "unlisted"] })
@@ -103,8 +101,7 @@ for (const width of [1440, 390]) {
 
     test("what is missing is named in the bar, and a press goes there, into a folded list entry too", async ({ page, site }) => {
       await logIn(page, site)
-      await unfold(page)
-      await row(page, "Brotbackkurs").click()
+      await openPage(page, "Brotbackkurs")
       const ablauf = card(page).getByRole("group", { name: "Ablauf" })
       const step = ablauf.getByRole("textbox", { name: "Schritt (Pflichtfeld)" }).nth(1)
       await step.fill("")
@@ -129,13 +126,13 @@ for (const width of [1440, 390]) {
 
     test("a new piece of news lies where news lie and starts with today", async ({ page, site }) => {
       await logIn(page, site)
-      await page.getByRole("link", { name: "+ Neue Seite" }).click()
-      const template = page.getByRole("combobox", { name: "Vorlage" })
-      await expect(template.getByRole("option")).toHaveText(["Seite", "Termin", "Neuigkeit"])
-      await template.selectOption({ label: "Neuigkeit" })
-      await expect(page.getByRole("textbox", { name: "Liegt unter" })).toHaveValue("Aktuelles")
-      await page.getByRole("textbox", { name: "Titel" }).fill("Hoffest")
-      await page.getByRole("button", { name: "Anlegen" }).click()
+      await newPage(page)
+      await expect(page.getByRole("combobox", { name: "Vorlage" }).getByRole("option"), "What has an Area starts there.").toHaveText(["Seite"])
+      await go(page, "Aktuelles")
+      await page.getByRole("main").getByRole("link", { name: "Neuigkeit schreiben" }).click()
+      await expect(page.getByRole("textbox", { name: "Titel" })).toBeFocused()
+      await page.keyboard.type("Hoffest")
+      await page.keyboard.press("Enter")
       const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Berlin" }).format(new Date())
       await expect(card(page).getByLabel("Datum (Pflichtfeld)")).toHaveValue(today)
       await publish(page).click()
@@ -145,7 +142,7 @@ for (const width of [1440, 390]) {
 
     test("a new Page without Sections is sent to where the first one is added", async ({ page, site }) => {
       await logIn(page, site)
-      await page.getByRole("link", { name: "+ Neue Seite" }).click()
+      await newPage(page)
       await page.getByRole("textbox", { name: "Titel" }).fill("Anfahrt")
       await page.getByRole("button", { name: "Anlegen" }).click()
       await page.getByRole("button", { name: "„Inhalt“ fehlt noch" }).click()

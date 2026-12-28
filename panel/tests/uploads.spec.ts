@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Uploads: the browser shrinks a photo, fixes its orientation and drops its metadata before the
 // server makes the library's master from it. The fixture's "Über die Backstube" starts with a
@@ -22,11 +22,6 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-}
-
-const openPage = async (page: Page, title: string) => {
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
 }
 
 /** The Backstube page's Titelbild, selected, with its fields in the card. */
@@ -141,7 +136,6 @@ for (const width of [1440, 390]) {
       expect(live).toContain(`src="/media/${id}/${stem}-960.jpg"`)
 
       // The Brotbackkurs's image picks the same file from the library.
-      await page.getByRole("link", { name: "Leporello" }).click()
       await openPage(page, "Brotbackkurs")
       const bild = page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Bild (Pflichtfeld)" })
       await expect(bild).toContainText("Ein Laib Brot")

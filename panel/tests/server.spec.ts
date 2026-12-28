@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, openSetting, PASSWORD, places, type Site, test } from "./site.ts"
 
 // The admin's Server screen: the doctor check's findings, the host's pixel budget and the Site's
 // warnings. PHP's built-in server stands in for the host, so the probes that need Apache fail there.
@@ -16,7 +16,6 @@ const logIn = async (page: Page, site: Site, email: string, password: string) =>
   if (email === EMAIL) await site.secondFactor(page)
 }
 
-const rail = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
 
 for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
@@ -36,8 +35,8 @@ for (const width of [1440, 390]) {
         }),
       )
       await logIn(page, site, EMAIL, PASSWORD)
-      await rail(page).getByRole("link", { name: "Server" }).click()
-      const screen = page.getByRole("region", { name: "Server" })
+      await openSetting(page, "Technik")
+      const screen = page.getByRole("region", { name: "Technik" })
       await expect(screen).toContainText("Der Server wurde noch nicht geprüft.")
       const overdue = screen.getByRole("listitem").filter({ hasText: "Eine geplante Änderung sollte seit 2026-01-05T07:00:00Z online sein, lässt sich aber nicht veröffentlichen." })
       await expect(screen.getByRole("listitem")).toHaveCount(1)
@@ -53,11 +52,10 @@ for (const width of [1440, 390]) {
       await site.createEditor(BEN, BENS_PASSWORD)
       const ben = await (await browser.newContext({ viewport: { width, height: 900 }, locale: "de-DE" })).newPage()
       await logIn(ben, site, BEN, BENS_PASSWORD)
-      await expect(rail(ben).getByRole("link", { name: "Termine" })).toBeVisible()
-      await expect(rail(ben).getByRole("link", { name: "Server" })).toHaveCount(0)
+      await expect(places(ben)).toBeVisible()
       await ben.goto(`${site.url}/panel/#/server`)
-      await expect(ben.getByText(/^(Wähl links eine Seite aus|Tipp auf die Seite), die du bearbeiten möchtest\.$/)).toBeVisible()
-      await expect(ben.getByRole("region", { name: "Server" })).toHaveCount(0)
+      await expect(ben.getByRole("heading", { name: "Was steht an?" })).toBeVisible()
+      await expect(ben.getByRole("region", { name: "Technik" })).toHaveCount(0)
     })
   })
 }

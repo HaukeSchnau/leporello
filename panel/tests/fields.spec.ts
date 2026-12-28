@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
-import { ABLAUF, EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { ABLAUF, EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Every core Field type in the Formular, and the operations on a list's items.
 
@@ -9,8 +9,7 @@ const openKurs = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
+  await openPage(page, "Brotbackkurs")
   return page.getByRole("region", { name: "Formular" })
 }
 

@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Variant and Tone in the fields card: the choices the Section's type offers, the Tones as swatches
 // from the Schema dump. The fixture's "Über die Backstube" holds a hero (two Variants, both Tones),
@@ -16,7 +16,7 @@ const openBackstube = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Über die Backstube" }).click()
+  await openPage(page, "Über die Backstube")
 }
 
 const select = (page: Page, position: number) =>

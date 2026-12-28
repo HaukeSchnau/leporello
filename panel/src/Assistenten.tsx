@@ -164,7 +164,7 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
     <section className="card" aria-labelledby="assistenten-h">
       <header className="card-h">
         <h1 className="card-t" id="assistenten-h">
-          Assistenten
+          KI-Assistenten
         </h1>
         <span className="card-sub">Wer in deinem Namen Änderungen vorschlägt</span>
       </header>
@@ -208,7 +208,7 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
 
       {others.length > 0 && (
         <div className="ast-others">
-          <h2 className="card-t">Zugänge anderer Konten</h2>
+          <h2 className="card-t">Zugänge der anderen</h2>
           <p className="card-lead">Du kannst sie widerrufen und ihnen das Veröffentlichen nehmen. Erlauben kann es nur die Person selbst.</p>
           {others.map((owner) => (
             <div key={owner.account}>

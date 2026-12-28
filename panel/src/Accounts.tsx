@@ -78,14 +78,14 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
     <section className="card accounts" aria-labelledby="konten-h">
       <header className="card-h">
         <h1 className="card-t" id="konten-h">
-          Konten
+          Team
         </h1>
         <span className="card-sub">Wer das Panel benutzen darf</span>
       </header>
 
       {accounts === null ? (
         <p className="mat-empty" aria-busy="true">
-          Die Konten werden geladen …
+          Das Team wird geladen …
         </p>
       ) : (
         <ul className="acc-list">

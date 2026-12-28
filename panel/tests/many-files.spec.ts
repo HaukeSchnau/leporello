@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test, toLibrary } from "./site.ts"
 
 // Many files: several chosen at once, in the library and in a list, how far each is, what becomes of a
 // refused, a known and a broken-off one, and a library of a thousand. With LEPORELLO_SHOTS set to a
@@ -19,17 +19,14 @@ const logIn = async (page: Page, site: Site) => {
   await site.secondFactor(page)
 }
 
-const library = (page: Page) => page.getByRole("region", { name: "Mediathek" })
+const library = (page: Page) => page.getByRole("region", { name: /^(Fotos|Dokumente|Fotos und Dateien)$/ })
 const files = (page: Page) => library(page).getByRole("list", { name: "Dateien" }).getByRole("listitem")
 const rows = (page: Page) => page.getByRole("list", { name: "Hochladen" }).getByRole("listitem")
 const sign = (page: Page) => page.getByRole("banner").getByRole("link", { name: /Lädt hoch|Noch \d+ Dateien|nicht hochgeladen/ })
 const formular = (page: Page) => page.getByRole("region", { name: "Formular" })
 
 const open = async (page: Page, title: string) => {
-  // On a phone the rail hides while something is open; the start screen shows it again.
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+  await openPage(page, title)
 }
 
 const uploaded = async (site: Site) => (await readdir(join(site.root, "media"))).filter((name) => name.startsWith("md_") && !FIXTURE_MEDIA.includes(name)).toSorted()
@@ -118,7 +115,7 @@ for (const width of [1440, 390]) {
       await cp(hafen, join(site.root, "Hafen Kopie.jpg"))
       await logIn(page, site)
       const mend = await breakOff(page, "Laden.jpg")
-      await open(page, "Mediathek")
+      await toLibrary(page)
 
       await library(page).getByLabel("Dateien hochladen").setInputFiles([hafen, `${MEDIA}/logo.svg`, laden, join(site.root, "Hafen Kopie.jpg"), ofen])
 
@@ -148,7 +145,7 @@ for (const width of [1440, 390]) {
 
     test("an upload says how far it is, goes on while the person works elsewhere, and can be cancelled", async ({ page, site }) => {
       await logIn(page, site)
-      await open(page, "Mediathek")
+      await toLibrary(page)
       await expect(files(page)).toHaveCount(2)
       await slowDown(page, 100_000)
       await library(page).getByLabel("Dateien hochladen").setInputFiles([await recording("Lesung.mp3"), await recording("Probe.mp3")])
@@ -187,7 +184,7 @@ for (const width of [1440, 390]) {
         const photos = [await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200), await site.photo("Drei.jpg", 1000, 1000)]
         const before = (await entries(site)).length
         await logIn(page, site)
-        await open(page, "Mediathek")
+        await toLibrary(page)
         await expect(files(page)).toHaveCount(2)
 
         await library(page).getByLabel("Dateien hochladen").setInputFiles(photos)
@@ -203,7 +200,7 @@ for (const width of [1440, 390]) {
 
     test("taking back what was changed on one photo of an upload leaves the others", async ({ page, site }) => {
       await logIn(page, site)
-      await open(page, "Mediathek")
+      await toLibrary(page)
       await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
       await expect(library(page).getByRole("status").filter({ hasText: "2 von 2 Dateien hochgeladen" })).toBeVisible()
       await rows(page).nth(0).getByRole("link").click()
@@ -220,7 +217,7 @@ for (const width of [1440, 390]) {
     test("photos that are stored when the connection breaks go online once it is back, or when the panel opens again", async ({ page, site }) => {
       const before = (await entries(site)).length
       await logIn(page, site)
-      await open(page, "Mediathek")
+      await toLibrary(page)
       await expect(files(page)).toHaveCount(2)
       const publish = "**/panel/api/media/publish"
       await page.route(publish, (route) => route.abort("connectionreset"))
@@ -250,7 +247,7 @@ for (const width of [1440, 390]) {
 
     test("a file that lost its bytes while it waited is named, and the others go online", async ({ page, site }) => {
       await logIn(page, site)
-      await open(page, "Mediathek")
+      await toLibrary(page)
       await expect(files(page)).toHaveCount(2)
       const publish = "**/panel/api/media/publish"
       await page.route(publish, (route) => route.abort("connectionreset"))
@@ -434,7 +431,7 @@ for (const width of [1440, 390]) {
       await left.getByRole("button", { name: "Ausblenden" }).press("Enter")
       await expect(left).toHaveCount(0)
       await page.reload()
-      await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+      await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
       await expect(left).toHaveCount(0)
     })
 
@@ -443,7 +440,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       const asked: Array<string> = []
       page.on("request", (request) => void asked.push(request.url()))
-      await open(page, "Mediathek")
+      await toLibrary(page)
 
       await expect(library(page)).toContainText("1.002 Dateien")
       await expect(files(page)).toHaveCount(60)
@@ -484,7 +481,7 @@ for (const width of [1440, 390]) {
       await image.getByRole("searchbox", { name: "Dateien suchen" }).fill("foto 512")
       await image.getByRole("radio", { name: "Foto 512" }).click({ force: true })
       await expect(image.locator(".img-name")).toHaveText("Foto 512")
-      await open(page, "Mediathek")
+      await toLibrary(page)
 
       // Back from a file, the library is as the person left it.
       await search.fill("foto 77")
@@ -560,7 +557,7 @@ test.describe("when the session ends in the middle of an upload", () => {
   test("the panel says nothing of the files before the server has answered, and asks until it has", async ({ page, site }) => {
     const photos = (await four(site)).slice(0, 2)
     await logIn(page, site)
-    await open(page, "Mediathek")
+    await toLibrary(page)
     await expect(files(page)).toHaveCount(2)
     await ending(page, { "Zwei.jpg": "sessionOver" })
     await library(page).getByLabel("Dateien hochladen").setInputFiles(photos)
@@ -572,7 +569,7 @@ test.describe("when the session ends in the middle of an upload", () => {
 
     await logIn(page, site)
     await asked
-    await open(page, "Mediathek")
+    await toLibrary(page)
     const left = page.getByText(/noch nicht hochgeladen/)
     await expect(files(page)).toHaveCount(3)
     await expect(left).toHaveCount(0)
@@ -602,7 +599,7 @@ test.describe("when the session ends in the middle of an upload", () => {
 
 test("files dropped on the library go up, and a picture dragged out of it does not", async ({ page, site }) => {
   await logIn(page, site)
-  await open(page, "Mediathek")
+  await toLibrary(page)
   await expect(files(page)).toHaveCount(2)
   const bytes = [...(await readFile(`${MEDIA}/gespraech.mp3`))]
   const drop = (own: boolean) =>
@@ -648,7 +645,7 @@ test("a file the library has is used where it was sent again", async ({ page, si
 test("files whose answer got lost go online with those that follow, once the server is back", async ({ page, site }) => {
   const before = (await entries(site)).length
   await logIn(page, site)
-  await open(page, "Mediathek")
+  await toLibrary(page)
   await expect(files(page)).toHaveCount(2)
   const publish = "**/panel/api/media/publish"
   await page.route(publish, (route) => route.abort("connectionreset"))
@@ -675,7 +672,7 @@ test("files whose answer got lost go online with those that follow, once the ser
 
 test("what an earlier visit left waiting goes online although the server is busy as the panel opens", async ({ page, site }) => {
   await logIn(page, site)
-  await open(page, "Mediathek")
+  await toLibrary(page)
   const publish = "**/panel/api/media/publish"
   await page.route(publish, (route) => route.abort("connectionreset"))
   await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
@@ -710,7 +707,7 @@ test("a late answer from when the panel opened keeps files from going online no 
     return route.abort("connectionreset")
   })
   await logIn(page, site)
-  await open(page, "Mediathek")
+  await toLibrary(page)
   await library(page).getByLabel("Dateien hochladen").setInputFiles([await site.photo("Eins.jpg", 1200, 800), await site.photo("Zwei.jpg", 800, 1200)])
   await expect(rows(page).filter({ hasText: "Die Verbindung ist abgebrochen." })).toHaveCount(2)
   await expect.poll(() => asked).toBe(2)

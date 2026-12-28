@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // The Kit's menu fits the window wherever it opens, in the outline rail and on the page canvas, and
 // scrolls inside. On the starter Site, whose Kit has more Section types than a window has room for.
@@ -13,7 +13,7 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Backstube Möwe" }).click()
+  await openPage(page, "Backstube Möwe")
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
 

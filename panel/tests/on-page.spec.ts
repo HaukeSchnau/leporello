@@ -16,7 +16,7 @@ const open = async (page: Page, site: Site, title: string, id: string) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
   await page.goto(`${site.url}/panel/#/seiten/${id}`)
   await expect(canvas(page).getByRole("heading", { name: title })).toBeVisible()
 }

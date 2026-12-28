@@ -7,10 +7,17 @@ import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 export type Route =
   | { readonly kind: "home" }
   | { readonly kind: "page"; readonly id: string }
-  | { readonly kind: "library" }
+  /** The Pages of an Area, by its Template. */
+  | { readonly kind: "area"; readonly name: string }
+  | { readonly kind: "pages" }
+  /** The media library, of one kind of file or whole. */
+  | { readonly kind: "library"; readonly only: "image" | "pdf" | null }
   | { readonly kind: "media"; readonly id: string }
-  | { readonly kind: "new" }
+  /** A new Page: of an Area's Template, under a folder, or as the person chooses. */
+  | { readonly kind: "new"; readonly template: string | null; readonly under: string | null }
   | { readonly kind: "proposal"; readonly id: string }
+  /** Everything about people and settings. */
+  | { readonly kind: "access" }
   | { readonly kind: "accounts" }
   | { readonly kind: "server" }
   | { readonly kind: "submissions" }
@@ -23,6 +30,8 @@ export type Route =
   | { readonly kind: "assistants" }
 
 const page = /^#\/seiten\/(pg_[0-9A-HJKMNP-TV-Z]{26})$/
+const area = /^#\/(bereich|neu)\/([a-z][a-z0-9-]*)$/
+const under = /^#\/seiten\/neu\/([a-z0-9]+(?:[/-][a-z0-9]+)*)$/
 const media = /^#\/medien\/(md_[0-9A-HJKMNP-TV-Z]{26})$/
 // The server sends the review URL an Assistant hands out here (src/Http/PanelBundle.php).
 const proposal = /^#\/vorschlaege\/(cs_[0-9A-HJKMNP-TV-Z]{26})$/
@@ -32,6 +41,10 @@ const reset = /^#\/neues-passwort\/([A-Za-z0-9_-]{43})$/
 export const parse = (hash: string): Route => {
   const id = page.exec(hash)?.[1]
   if (id !== undefined) return { kind: "page", id }
+  const [, list, name] = area.exec(hash) ?? []
+  if (name !== undefined) return list === "neu" ? { kind: "new", template: name, under: null } : { kind: "area", name }
+  const folder = under.exec(hash)?.[1]
+  if (folder !== undefined) return { kind: "new", template: null, under: folder }
   const file = media.exec(hash)?.[1]
   if (file !== undefined) return { kind: "media", id: file }
   const proposed = proposal.exec(hash)?.[1]
@@ -45,12 +58,22 @@ export const parse = (hash: string): Route => {
       return { kind: "accounts" }
     case "#/server":
       return { kind: "server" }
+    // Its first name, which older mails and bookmarks have.
     case "#/nachrichten":
+    case "#/anfragen":
       return { kind: "submissions" }
+    case "#/seiten":
+      return { kind: "pages" }
     case "#/medien":
-      return { kind: "library" }
+      return { kind: "library", only: null }
+    case "#/fotos":
+      return { kind: "library", only: "image" }
+    case "#/dokumente":
+      return { kind: "library", only: "pdf" }
+    case "#/zugang":
+      return { kind: "access" }
     case "#/seiten/neu":
-      return { kind: "new" }
+      return { kind: "new", template: null, under: null }
     case "#/passwort-vergessen":
       return { kind: "forgot" }
     case "#/passwort":

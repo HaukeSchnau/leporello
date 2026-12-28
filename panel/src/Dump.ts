@@ -194,8 +194,24 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
 /** Fields as the dump lists them, such as a media file's metadata. */
 export const Fields = Schema.Array(Field)
 
+/** The icons an Area may have, as src/Schema/Template.php names them. */
+export const AREA_ICONS = ["news", "calendar", "people", "book", "star", "tag", "place", "list"] as const
+
 const Template = Schema.Struct({
   label: Schema.String,
+  /** Its Pages are an Area: a list of their own in the panel. */
+  area: Schema.optionalKey(
+    Schema.Struct({
+      label: Schema.String,
+      /** What the button that starts one says. */
+      new: Schema.String,
+      icon: Schema.Literals(AREA_ICONS),
+      /** Its Pages take place on their date, as events do. */
+      looksAhead: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  /** The Template and its select Field that a list on its Pages can be filtered by. */
+  filteredBy: Schema.optionalKey(Schema.Tuple([Schema.String, Schema.String])),
   /** The paths of the folders its Pages lie in. */
   under: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Whether a Site has one Page of it at most. */
@@ -246,6 +262,8 @@ export const Shape = Schema.Struct({
   /** The Site's named colours, each `#rrggbb` or a gradient. */
   colours: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   templates: Schema.Record(Schema.String, Template),
+  /** The Site's forms, whose submissions the panel shows. */
+  forms: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String })),
   /** The Site Fields, which belong to no Page, when the Site declares any. */
   site: Schema.optionalKey(Template),
 })

@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { ABLAUF, EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { ABLAUF, EMAIL, expect, KONTAKT, KURS, leave, PASSWORD, type Site, test } from "./site.ts"
 
 // An update of the Site removes a Field, a Section type or a list's sub-field that a draft on the server, or
 // the live Page, still holds. Nobody is locked out of the Page by it: what was typed there shows to copy, and
@@ -124,7 +124,7 @@ for (const width of [1440, 390]) {
       await publish(page)
       expect((await live(site, "termine/brotbackkurs")).title).toBe("Kurs am Hafen")
 
-      if (width < 900) await page.getByRole("link", { name: "Leporello" }).click()
+      if (width < 900) await leave(page)
       await page.getByRole("link", { name: /Neuer Raum/ }).click()
       await expect(page.getByRole("region", { name: "Vorschlag", exact: true })).toContainText("„raum“ gibt es auf der Website nicht mehr. So kann der Vorschlag nicht online gehen")
       await shot(page, "vorschlag-feld-weg")
@@ -193,11 +193,11 @@ test("whatever the Content holds, the panel stays on the screen", async ({ page,
     value = one
     await page.reload()
     const shown = JSON.stringify(one)
-    await expect(page.getByRole("navigation", { name: "Seiten" }), shown).toBeVisible()
+    await expect(page.getByRole("navigation", { name: "Bereiche" }), shown).toBeVisible()
     for (const section of [2, 3]) {
       const entry = page.getByRole("button", { name: new RegExp(`^Abschnitt ${section}:`) }).first()
       if ((await entry.count()) > 0) await entry.click()
-      await expect(page.getByRole("navigation", { name: "Seiten" }), shown).toBeVisible()
+      await expect(page.getByRole("navigation", { name: "Bereiche" }), shown).toBeVisible()
     }
     if (shown.includes("früher")) await expect(page.getByText("In diesem Text ist etwas, das sich hier nicht bearbeiten lässt.")).toBeVisible()
   }

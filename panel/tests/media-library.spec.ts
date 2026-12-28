@@ -1,7 +1,7 @@
 import { access, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KONTAKT, openPage, PASSWORD, type Site, test, toLibrary } from "./site.ts"
 
 // The media library in the panel. The fixture's photo "Ein Laib Brot" is the Brotbackkurs's image
 // and the Titelbild of "Über die Backstube"; its "Preisliste" PDF is on no Page. A file opens like a
@@ -20,16 +20,14 @@ const logIn = async (page: Page, site: Site) => {
   await site.secondFactor(page)
 }
 
-const library = (page: Page) => page.getByRole("region", { name: "Mediathek" })
+const library = (page: Page) => page.getByRole("region", { name: /^(Fotos|Dokumente|Fotos und Dateien)$/ })
 const fileView = (page: Page) => page.getByRole("region", { name: "Datei" })
 const formular = (page: Page) => page.getByRole("region", { name: "Formular" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 
 const openLibrary = async (page: Page) => {
-  // On a phone the rail hides while something is open; the start screen shows it again.
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Mediathek" }).click()
+  await toLibrary(page)
   await expect(library(page)).toBeVisible()
 }
 
@@ -39,10 +37,8 @@ const openFile = async (page: Page, name: string) => {
   await expect(fileView(page).getByRole("heading", { level: 1 })).toBeVisible()
 }
 
-const openPage = async (page: Page, title: string) => {
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+const open = async (page: Page, title: string) => {
+  await openPage(page, title)
   await expect(formular(page)).toBeVisible()
 }
 
@@ -73,7 +69,7 @@ const requireAltOnTheKurs = async (page: Page, site: Site) => {
   await site.write(schema, php.replace("Image::make('bild', 'Bild')->required(),\n            Link::make('anmeldung'", "Image::make('bild', 'Bild')->required()->requireAlt(),\n            Link::make('anmeldung'"))
   // The panel reads the Schema once, as a new release brings it.
   await page.reload()
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
 }
 
 /** A one-page PDF whose text is `text`, as a word processor writes it. */
@@ -159,7 +155,7 @@ for (const width of [1440, 390]) {
       await shot(page, "delete-blocked", width)
 
       // The Brotbackkurs gets a photo of its own, which no other Page uses.
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       const bild = formular(page).getByRole("group", { name: "Bild (Pflichtfeld)" })
       await bild.getByLabel("Bild hochladen").setInputFiles(await site.photo("Kursbild.jpg", 1200, 800))
       await expect(bild).toContainText("Kursbild")
@@ -223,7 +219,7 @@ test("a file that loads slowly does not replace the Page opened after it", async
   await openLibrary(page)
   await library(page).getByRole("link", { name: /^Ein Laib Brot/ }).click()
   await asked.promise
-  await openPage(page, "Kontakt")
+  await open(page, "Kontakt")
   const answered = page.waitForResponse((response) => response.url().endsWith(`/panel/api/media/${BROT}`))
   held.resolve()
   await (await answered).finished()

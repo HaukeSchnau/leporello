@@ -3,6 +3,7 @@ import { type FormEvent, useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Editor } from "./Editor.ts"
+import { Icon } from "./Icon.tsx"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
 import { Schedule } from "./Schedule.ts"
@@ -257,17 +258,19 @@ export function PlanButton(props: { readonly disabled: boolean }) {
 export function GeplantLink(props: { readonly current: boolean }) {
   const scheduled = useAtomValue(Schedule.listAtom)?.scheduled ?? []
   const open = scheduled.filter((entry) => Schedule.stateOf(entry) !== "planned").length
+  if (scheduled.length === 0) return null
   return (
-    <li>
-      <a className="ri" href="#/geplant" aria-current={props.current ? "page" : undefined}>
-        Geplante Änderungen
-        {scheduled.length > 0 && (
+    <ul>
+      <li>
+        <a className="ri" href="#/geplant" title="Geplante Änderungen" aria-current={props.current ? "page" : undefined}>
+          <Icon name="clock" />
+          <span className="ri-l">Geplante Änderungen</span>
           <small className="ri-draft gpl-tag" data-kind={open > 0 ? "conflict" : "planned"}>
             <i className="gpl-mk" aria-hidden="true" /> {open === 0 ? `${scheduled.length} geplant` : open === 1 ? "1 braucht dich" : `${open} brauchen dich`}
           </small>
-        )}
-      </a>
-    </li>
+        </a>
+      </li>
+    </ul>
   )
 }
 
