@@ -5,6 +5,7 @@ import { Accounts } from "./Accounts.tsx"
 import { Aenderungen } from "./Aenderungen.tsx"
 import { Anfragen } from "./Anfragen.tsx"
 import { Api } from "./Api.ts"
+import { Areas } from "./Areas.ts"
 import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
 import { Bereich } from "./Bereich.tsx"
@@ -26,6 +27,7 @@ import { Login } from "./Login.tsx"
 import { Logout } from "./Logout.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
+import { Narrowed } from "./Narrowed.ts"
 import { Nav } from "./Nav.ts"
 import { NewPage } from "./NewPage.tsx"
 import { Panel } from "./Panel.ts"
@@ -137,6 +139,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const nav = useMemo(() => Nav.make({ dump, pages, site, today, session }), [dump, pages, site, today, session])
   const siteName = useSiteName(pages)
   usePlaces(route)
+  Narrowed.useNarrowed(route)
   const controller = useMemo(
     () =>
       Editor.make({
@@ -222,7 +225,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const screen = ((): ReactNode => {
     switch (route.kind) {
       case "area":
-        return area === undefined ? start : <Bereich key={area.name} area={area} pages={pages} drafts={drafts} today={today} />
+        return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={pages} drafts={drafts} today={today} />
       case "pages":
         return <Seiten pages={pages} areas={nav.areas} csrf={session.csrf} account={session.account.id} />
       case "library":
@@ -377,6 +380,15 @@ function Workspace(props: {
         header={
           <>
             <WebsiteLink page={props.summary} />
+            {Areas.all(props.dump)
+              .filter((area) => props.page === Areas.above(area, props.dump, props.pages)?.id)
+              .map((area) => (
+                <p className="web" key={area.name}>
+                  <a className="btn-sm web-a" href={Areas.href(area)}>
+                    Zur Liste „{area.label}“
+                  </a>
+                </p>
+              ))}
             <Teilen page={props.page} csrf={props.csrf} />
           </>
         }

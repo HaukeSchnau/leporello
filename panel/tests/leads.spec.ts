@@ -138,5 +138,41 @@ for (const width of [1440, 390]) {
       await expect(card(page)).toBeVisible()
       await expect(notice(page)).toHaveCount(0)
     })
+
+    test("a list and the Page that shows it to visitors lead to each other", async ({ page, site }) => {
+      await logIn(page, site)
+      await go(page, "Termine")
+      await expect(page.getByRole("main").getByText("Hier stehen die Einträge. Besucher sehen sie auf der Seite „Termine“")).toBeVisible()
+      await page.getByRole("main").getByRole("link", { name: "Seite „Termine“" }).click()
+      await expect(page).toHaveURL(/#\/seiten\/pg_01MACDHR2TK6HD5G510KVG53DK$/)
+      if (width === 390) await page.getByRole("button", { name: "Seite ansehen" }).click()
+      await page.getByRole("link", { name: "Zur Liste „Termine“" }).click()
+      await expect(page.getByRole("main").getByRole("heading", { level: 1, name: "Termine" })).toBeVisible()
+    })
+
+    test("a list stays searched for whoever opens an entry, and is whole again for whoever comes from elsewhere", async ({ page, site }) => {
+      await logIn(page, site)
+      await go(page, "Termine")
+      const search = page.getByRole("searchbox", { name: "Termine durchsuchen" })
+      const entries = page.getByRole("main").locator(".row")
+      const all = await entries.count()
+      await search.fill("Hoffest")
+      await expect(entries).toHaveCount(1)
+      await expect(page.getByRole("main").getByRole("status").filter({ hasText: `1 von ${all}` })).toBeVisible()
+      await entries.getByRole("link").click()
+      await expect(card(page)).toBeVisible()
+      await page.locator(".bar-back").click()
+      await expect(search).toHaveValue("Hoffest")
+
+      await page.getByRole("button", { name: "Alle zeigen" }).click()
+      await expect(entries).toHaveCount(all)
+      await expect(search).toHaveValue("")
+
+      await search.fill("Hoffest")
+      await go(page, "Start")
+      await go(page, "Termine")
+      await expect(search).toHaveValue("")
+      await expect(entries).toHaveCount(all)
+    })
   })
 }

@@ -126,3 +126,73 @@ button.task {
 .find-site:focus-visible {
   outline-offset: -3px;
 }
+
+/* A list says where its Page is. */
+.screen-to {
+  flex: 1 0 100%;
+  margin: -6px 0 0;
+  color: var(--c-mute);
+}
+
+.screen-to a {
+  color: var(--c-ink);
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 899px) {
+  .screen-to {
+    margin: 0;
+  }
+
+  .screen-to a,
+  .found .chipbtn,
+  .lib-found .chipbtn,
+  .media-uses :is(a, .chipbtn),
+  .lo-x {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .lo-x {
+    justify-content: center;
+    min-width: 44px;
+    top: 0;
+    right: 0;
+  }
+}
+
+/* How many of them a search found, with the way back to all. */
+.found:has(button) {
+  padding-bottom: 8px;
+}
+
+/* A document's new version stands beside its name. */
+@media (min-width: 900px) {
+  .dk-row {
+    grid-template-columns: auto minmax(0, 460px) auto;
+    justify-content: start;
+    column-gap: 14px;
+  }
+}
+
+/* Where a file stands, and what is written beside it there. */
+.media-uses {
+  gap: 10px;
+}
+
+.use-h,
+.use-t {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.use-h > :first-child {
+  font-weight: 500;
+}
+
+.use-t > small {
+  color: var(--c-mute);
+  overflow-wrap: anywhere;
+}
