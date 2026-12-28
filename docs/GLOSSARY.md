@@ -25,7 +25,7 @@ Where a **Page** stands among the Pages of its folder, as an editor arranged the
 _Avoid_: position, sort order, weight
 
 **Status**:
-Who sees a **Page**: `listed` (public and in menus), `unlisted` (public, not in menus) or `draft` (not public). The panel never asks for it by a name of its own: it says whether the Page is online, and "Nur mit Link" is a setting.
+Who sees a **Page**: `listed` (public), `unlisted` (public for whoever has its link, named nowhere) or `draft` (not public). The panel never asks for it by a name of its own: it says whether the Page is online, and "Nur mit Link" is a setting.
 _Avoid_: visibility (in code), state, published flag
 
 **Template**:
@@ -133,6 +133,14 @@ _Avoid_: draft, revision, commit, diff
 **Proposal**:
 A **Change set** that an **Assistant** authored and a person has not yet accepted.
 _Avoid_: suggestion, pending edit
+
+**Fact**:
+A day, a time, a price, a phone number, an email address, a street or a name in a text, the same in every spelling.
+_Avoid_: entity, token
+
+**Leftover**:
+A place that still gives a **Fact** as it was before a **Publish** put another in its place.
+_Avoid_: stale value, inconsistency
 
 **Assistant token**:
 The credential an **Assistant** uses on behalf of one person. It can read and create **Proposals**, and may **Publish** only when that person allows it.

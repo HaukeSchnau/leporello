@@ -2439,7 +2439,7 @@ fieldset.img > legend {
 .lib-search {
   margin-bottom: 14px;
 }
-.lib-found:not(:empty) {
+.lib-found:has(button) {
   margin-bottom: 12px;
 }
 .lib-more {

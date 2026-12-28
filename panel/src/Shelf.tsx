@@ -45,6 +45,7 @@ export function Shelf(props: {
   const choices = useMemo(() => all.filter(({ takes }) => files.some(takes) && !files.every(takes)), [files, all])
   // A choice whose last file is gone holds nothing back.
   const only = choices.find(({ key }) => key === view.only)
+  const isSearched = view.query.trim() !== ""
   const found = useMemo(() => search(view.query).filter((file) => only === undefined || only.takes(file)), [search, view.query, only])
   const shown = useMemo(() => found.slice(0, view.count), [found, view.count])
 
@@ -72,14 +73,19 @@ export function Shelf(props: {
       {choices.length > 0 && (
         <div className="lib-kinds" role="group" aria-label="Zeigen">
           {[null, ...choices].map((choice) => (
-            <button className="btn-sm" type="button" key={choice?.key ?? ""} aria-pressed={choice === (only ?? null)} onClick={() => onView({ ...view, only: choice?.key ?? null, count: PAGE })}>
+            <button className="btn-sm" type="button" key={choice?.key ?? ""} aria-pressed={choice === (only ?? null) && (choice !== null || !isSearched)} onClick={() => onView(choice === null ? START : { ...view, only: choice.key, count: PAGE })}>
               {choice?.label ?? "Alle"}
             </button>
           ))}
         </div>
       )}
-      <p className="hint lib-found" role="status">
-        {view.query.trim() !== "" && (found.length === 0 ? "Nichts passt dazu." : `${found.length.toLocaleString("de-DE")} gefunden`)}
+      <p className="hint lib-found">
+        <span role="status">{isSearched && (found.length === 0 ? "Nichts passt dazu." : `${found.length.toLocaleString("de-DE")} von ${files.length.toLocaleString("de-DE")}`)}</span>{" "}
+        {isSearched && (
+          <button className="chipbtn" type="button" onClick={() => onView(START)}>
+            Alle zeigen
+          </button>
+        )}
       </p>
       <div ref={list}>{shown.length > 0 && props.children(shown, found)}</div>
       {found.length > shown.length && (

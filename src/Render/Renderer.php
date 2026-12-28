@@ -482,8 +482,7 @@ final readonly class Renderer
     }
 
     /**
-     * The sitemap: every URL that serves a Page, in every language, but not the Page for paths without
-     * one, and each filter of its list that a Page chose. The numbered pages stay out: they hold nothing
+     * The sitemap: every URL that serves a listed Page, in every language, and each filter of its list that a Page chose. The numbered pages stay out: they hold nothing
      * but links to Pages that are in it themselves.
      *
      * `lastmod` is when the Page or one below it last changed, since a Page usually lists those below it, and
@@ -506,8 +505,13 @@ final readonly class Renderer
         foreach ($tree->pages() as $at => [$page]) {
             $changes[$page->id] = $at === 'home' && $below !== [] ? max($below) : $below[$at] ?? null;
         }
-        foreach (array_diff($tree->live(), $missing) as $url) {
-            $at = $changes[$tree->page($url)[0]->id ?? ''] ?? null;
+        foreach ($tree->live() as $url) {
+            $page = $tree->page($url)[0] ?? null;
+            // Whoever may open an unlisted Page has its link. The Page for paths without one has no path of its own.
+            if ($page?->status !== 'listed' || in_array($url, $missing, true)) {
+                continue;
+            }
+            $at = $changes[$page->id] ?? null;
             $lastmod = $at === null ? '' : '<lastmod>' . htmlspecialchars($at, ENT_XML1 | ENT_QUOTES, 'UTF-8') . '</lastmod>';
             foreach ([$url, ...$this->filled($tree, $url)] as $loc) {
                 $xml .= '<url><loc>' . htmlspecialchars($tree->origin . $loc, ENT_XML1 | ENT_QUOTES, 'UTF-8') . "</loc>$lastmod</url>\n";

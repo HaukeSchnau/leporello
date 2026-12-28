@@ -33,6 +33,12 @@ export const all = (dump: Dump.Shape): ReadonlyArray<Area> =>
     area === undefined ? [] : [{ name, label: area.label, start: area.new, icon: area.icon, looksAhead: area.looksAhead === true, options: optionsOf(dump, name) }],
   )
 
+/** The Page the entries lie below, as the Schema says or as most of them do: visitors find their list there. */
+export const above = (area: Area, dump: Dump.Shape, pages: ReadonlyArray<Api.PageSummary>): Api.PageSummary | undefined => {
+  const folder = dump.templates[area.name]?.under?.[0] ?? PageTree.parent(pages.find((page) => page.template === area.name)?.path ?? "")
+  return pages.find((page) => page.path === folder)
+}
+
 export const href = (area: Area): string => `#/bereich/${area.name}`
 export const startHref = (area: Area): string => `#/neu/${area.name}`
 

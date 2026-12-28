@@ -246,7 +246,8 @@ function ItemCard(props: {
           </button>
         )}
         {open && <MoveTo list={list} path={props.path} titleOf={props.titleOf} onMove={props.onMove} />}
-        {!isTile && (
+        {/* A folded list shows names alone: beside each of them the word frightened people who came to read. */}
+        {open && (
           <button className="li-x" type="button" aria-label={`${label} entfernen`} onClick={props.onRemove}>
             Entfernen
           </button>

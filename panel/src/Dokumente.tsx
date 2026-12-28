@@ -10,8 +10,8 @@ import { PageTree } from "./PageTree.ts"
 import { type Choice, isUnused, Shelf, START, type View } from "./Shelf.tsx"
 import { Uploads } from "./Uploads.ts"
 
-/** What the person looks for among the documents, kept while they open one and come back. */
-const viewAtom = Atom.make<View>(START).pipe(Atom.keepAlive)
+/** What the person looks for among the documents, kept while they open one and come back (Narrowed.ts). */
+export const viewAtom = Atom.make<View>(START).pipe(Atom.keepAlive)
 
 const CHOICES: ReadonlyArray<Choice> = [
   ...(["pdf", "audio", "video"] as const).map((kind): Choice => ({ key: kind, label: Kind.PLURAL[kind], takes: (file) => Kind.of(file.type) === kind })),

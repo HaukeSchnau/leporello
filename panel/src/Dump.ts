@@ -256,7 +256,7 @@ const Template = Schema.Struct({
   /** Whether a Site has one Page of it at most. */
   once: Schema.optionalKey(Schema.Boolean),
   /** Which of its Pages the Site's search finds: none, or the unlisted ones too. Without it, the listed ones. */
-  search: Schema.optionalKey(Schema.Literals([false, "unlisted"])),
+  search: Schema.optionalKey(Schema.Literal(false)),
   /** The toggle by which the Site's layout puts a Page in the menu, or with `hides` leaves it out. */
   menuField: Schema.optionalKey(Schema.Struct({ field: Schema.String, hides: Schema.optionalKey(Schema.Boolean) })),
   fields: Schema.Array(Field),

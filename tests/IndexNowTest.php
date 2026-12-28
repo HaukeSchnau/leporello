@@ -49,8 +49,14 @@ final class IndexNowTest extends TestCase
         $this->publishAsAnna(['$status' => 'listed']);
         self::assertSame(['/termine/geheim/'], $this->paths(3));
 
-        $this->publishAsAnna(['$path' => null, '$page' => null]);
+        // Nor does anyone hear of a Page that is only for whoever has its link.
+        $this->publishAsAnna(['$status' => 'unlisted']);
+        $this->publishAsAnna(['title' => 'Kurs für Eingeladene']);
+        $this->publishAsAnna(['$status' => 'listed']);
         self::assertSame(['/termine/geheim/'], $this->paths(4));
+
+        $this->publishAsAnna(['$path' => null, '$page' => null]);
+        self::assertSame(['/termine/geheim/'], $this->paths(5));
     }
 
     public function testAPublishFromTheCliIsToldWithTheNextRequest(): void

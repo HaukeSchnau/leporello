@@ -145,7 +145,7 @@ final class LanguageRoutingTest extends TestCase
         self::assertArrayNotHasKey('vary', $response['headers']);
     }
 
-    public function testTheSitemapListsEveryLiveUrlInBothLanguages(): void
+    public function testTheSitemapListsEveryListedPageInBothLanguages(): void
     {
         $this->translateTermine();
         $kontakt = $this->read('content/kontakt/page.json');
@@ -165,12 +165,12 @@ final class LanguageRoutingTest extends TestCase
         }
         self::assertSame(array_map(static fn (string $path) => self::ORIGIN . $path, [
             '/',
-            '/kontakt/',
             '/termine/',
             '/en/events/',
             '/termine/brotbackkurs/',
             '/en/events/bread-class/',
-        ]), $locations);
+        ]), $locations, 'Neither the draft nor the Page that is only for whoever has its link.');
+        self::assertSame(200, $this->get('/kontakt/')['status']);
     }
 
     public function testTheSitemapSaysWhenAPageOrOneBelowItLastChanged(): void

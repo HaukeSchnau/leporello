@@ -10,8 +10,8 @@ import { Ticked, toggled } from "./Loeschen.tsx"
 import { Thumb } from "./Player.tsx"
 import { type Choice, isUnused, Shelf, START, type View } from "./Shelf.tsx"
 
-/** What the person looks for among the photos, kept while they open one and come back. */
-const viewAtom = Atom.make<View>(START).pipe(Atom.keepAlive)
+/** What the person looks for among the photos, kept while they open one and come back (Narrowed.ts). */
+export const viewAtom = Atom.make<View>(START).pipe(Atom.keepAlive)
 
 /** What the person has typed and not put online yet, by file. It stays while they look at something else. */
 const typedAtom = Atom.make<Readonly<Record<string, string>>>({}).pipe(Atom.keepAlive)

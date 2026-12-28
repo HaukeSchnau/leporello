@@ -561,6 +561,16 @@ export const logOut = async (page: Page) => {
   await page.getByRole("button", { name: "Abmelden" }).click()
 }
 
+/** Takes an entry out of a list, which has to be open for that. */
+export const removeEntry = async (list: Locator, label: string) => {
+  const entry = list.getByRole("group", { name: label, exact: true })
+  const button = entry.getByRole("button", { name: `${label} entfernen` })
+  const line = entry.locator(".li-t").first()
+  await expect(button.or(line).first()).toBeVisible()
+  if (!(await button.isVisible())) await line.click()
+  await button.click()
+}
+
 /** Leaves the open record for the list it is in. */
 export const leave = (page: Page) => page.locator(".bar-back").click()
 

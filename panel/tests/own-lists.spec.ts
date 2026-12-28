@@ -3,7 +3,7 @@ import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Page } from "@playwright/test"
 import * as Schema from "effect/Schema"
-import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, removeEntry, type Site, test } from "./site.ts"
 
 // A list that each language has of its own (perLanguage() in the Schema): English starts as a copy of the
 // German list, then holds other entries in another order. With LEPORELLO_SHOTS set to a folder, each run
@@ -104,7 +104,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Space")
       await expect(item(1).getByLabel("Tage")).toHaveValue("Sundays")
       await expect(days(page)).toHaveText(["Sundays", "Weekdays"])
-      await item(2).getByRole("button", { name: "Eintrag 2 entfernen" }).click()
+      await removeEntry(formular(page).getByRole("group", { name: "Zeiten", exact: true }), "Eintrag 2")
       await list.getByRole("button", { name: "Zu „Zeiten (Englisch)“ hinzufügen" }).click()
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(page.getByRole("button", { name: /Tage.* fehlt noch/ })).toBeVisible()
@@ -196,7 +196,7 @@ for (const width of [1440, 390]) {
       // The new photo has no alt text yet, which the Schema asks for: the bar leads to its entry.
       await page.locator(".bar-why").click()
       await expect(list.getByRole("group", { name: "Eintrag 3", exact: true }).getByRole("button", { name: "Aus den Fotos wählen" })).toBeVisible()
-      await list.getByRole("button", { name: "Eintrag 3 entfernen" }).click()
+      await removeEntry(list, "Eintrag 3")
       await publish(page)
 
       const stored = Object.values(await english(site))
