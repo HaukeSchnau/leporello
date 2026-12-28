@@ -90,6 +90,10 @@ const AccountEntry = Schema.Struct({
   role: Schema.Literals(["admin", "editor"]),
   status: Schema.Literals(["invited", "active", "disabled"]),
   createdAt: Schema.NullOr(Schema.String),
+  /** Until when the link an admin made is or was open. Null once it is used or ended. */
+  linkExpiresAt: Schema.NullOr(Schema.String),
+  /** Whether an admin has a password and still has to set up a second factor. */
+  enrolling: Schema.Boolean,
   /** When an admin last let the person back in after a lost phone, and that admin's name. */
   recovered: Schema.optionalKey(Schema.Struct({ at: Schema.String, by: Schema.String })),
   ...Named,
@@ -352,7 +356,7 @@ const InvalidBody = Schema.Struct({
 })
 // What the server's codes mean, in the panel's words, for refusals whose own message would say less.
 const refusalTexts: Readonly<Record<string, string>> = {
-  formatMismatch: "Leporello wurde inzwischen aktualisiert. Lade das Panel neu und versuch es dann noch einmal.",
+  formatMismatch: "Leporello wurde inzwischen aktualisiert. Lade die Seite neu und versuch es dann noch einmal.",
   kind: "Eine Datei ersetzt du nur durch eine Datei derselben Art, zum Beispiel ein Bild durch ein Bild oder einen Film durch einen Film.",
   alreadyReverted: "Diese Änderung ist schon rückgängig gemacht.",
 }
@@ -379,7 +383,7 @@ export const decode =
     if (answer.status === 422 && Schema.is(InvalidBody)(answer.body)) return Effect.fail(new Invalid({ problems: answer.body.problems }))
     if (answer.status < 200 || answer.status > 299) return Effect.fail(refused(answer))
     return Schema.decodeUnknownEffect(schema)(answer.body).pipe(
-      Effect.mapError(() => new Refused({ status: answer.status, message: "Die Antwort des Servers passt nicht zum Panel." })),
+      Effect.mapError(() => new Refused({ status: answer.status, message: "Der Server hat etwas Unerwartetes geantwortet. Lade die Seite neu." })),
     )
   }
 
@@ -466,6 +470,13 @@ export const createAccount = (options: { readonly csrf: string; readonly name: s
 
 export const newLink = (options: { readonly csrf: string; readonly account: string }) =>
   send("POST", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+/** Ends the open link of an account, which stays as it is. */
+export const endLink = (options: { readonly csrf: string; readonly account: string }) =>
+  send("DELETE", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ account: AccountEntry }))),
+    Effect.map((answer) => answer.account),
+  )
 
 /** Who is logged in proves again who they are: with the password, and the code if the account has one, or with a passkey. */
 export type Proof = { readonly password: string; readonly code?: string } | { readonly credential: unknown }
@@ -699,6 +710,9 @@ const Check = Schema.Struct({
   pixelBudgetMp: Schema.optionalKey(Schema.NullOr(Schema.Number)),
   /** The upload check's limit: the largest file that reaches Leporello. */
   maxBytes: Schema.optionalKey(Schema.Number),
+  /** What the Site does instead where the host can't, so that nobody has to do anything. A list only for the PDFs. */
+  fallback: Schema.optionalKey(Schema.Unknown),
+  version: Schema.optionalKey(Schema.String),
 })
 const Doctor = Schema.Struct({ checkedAt: Schema.String, checks: Schema.Record(Schema.String, Check), backupStoredAt: Schema.NullOr(Schema.String) })
 /** The doctor check's last report on the host: what it can do, and what it can't. With it, when a complete backup was last stored, as of now. */
@@ -729,7 +743,12 @@ export const history = (limit: number) =>
     Effect.map((answer) => answer.history),
   )
 
-const Warning = Schema.Struct({ code: Schema.String, message: Schema.String })
+const Warning = Schema.Struct({
+  code: Schema.String,
+  message: Schema.String,
+  /** The Page it is about. */
+  page: Schema.optionalKey(Schema.String),
+})
 /** What the host or the Site's scheduled changes need someone to look at, worded for a person. */
 export interface Warning extends Schema.Schema.Type<typeof Warning> {}
 

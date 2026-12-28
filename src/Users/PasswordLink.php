@@ -45,10 +45,10 @@ final readonly class PasswordLink
         return $stored instanceof \stdClass && is_string($stored->expiresAt ?? null) ? $stored->expiresAt : null;
     }
 
-    /** @return array{hash: string, expiresAt: string} what the account's file keeps */
-    public function stored(): array
+    /** What the account's file keeps, in the shape it is read back in. */
+    public function stored(): \stdClass
     {
-        return ['hash' => self::hash($this->token), 'expiresAt' => $this->expiresAt];
+        return (object) ['hash' => self::hash($this->token), 'expiresAt' => $this->expiresAt];
     }
 
     /** @return array{token: string, expiresAt: string} what the admin gets, once */

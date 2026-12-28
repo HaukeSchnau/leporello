@@ -1,3 +1,5 @@
+import { readdir, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import type { Browser, Page } from "@playwright/test"
 import { renderSVG } from "uqr"
 import { EMAIL, expect, go, openOwn, openPage, openSetting, PASSWORD, places, type Site, test } from "./site.ts"
@@ -33,6 +35,8 @@ const shot = async (page: Page, name: string) => {
   await page.emulateMedia({ colorScheme: "light" })
 }
 
+/** The day `days` from now, as the panel writes it. */
+const inDays = (days: number) => new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" }).format(Date.now() + days * 86_400_000)
 const dialog = (page: Page) => page.getByRole("dialog")
 const row = (page: Page, who: string) => page.getByRole("listitem").filter({ hasText: who })
 const titel = (page: Page) => page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
@@ -92,7 +96,8 @@ for (const width of [1440, 390]) {
       expect(link).toMatch(new RegExp(`^${site.url}/panel/#/willkommen/[A-Za-z0-9_-]{43}$`))
       await shot(page, "blatt")
       await dialog(page).getByRole("button", { name: "Fertig" }).click()
-      await expect(row(page, BEN)).toContainText("Eingeladen, war noch nicht hier")
+      await expect(row(page, BEN)).toContainText(`Eingeladen, war noch nicht hier. Das Blatt gilt bis ${inDays(30)}.`)
+      await shot(page, "team-eingeladen")
 
       const asked: Array<string> = []
       const phone = await device(browser, 390)
@@ -136,10 +141,13 @@ for (const width of [1440, 390]) {
       await logIn(page, site, EMAIL, PASSWORD)
       await openTeam(page)
       await row(page, BEN).getByRole("button", { name: "Passwort zurücksetzen" }).click()
-      await expect(dialog(page)).toContainText("Bis dahin gilt das alte weiter.")
+      await expect(dialog(page)).toContainText("Bis dahin gilt das alte Passwort weiter.")
       await shot(page, "passwort-zuruecksetzen")
       await dialog(page).getByRole("button", { name: "Blatt erstellen" }).click()
       const link = await linkOnSheet(page)
+      await dialog(page).getByRole("button", { name: "Fertig" }).click()
+      await expect(row(page, BEN)).toContainText(`Ein neues Passwort wartet. Das Blatt gilt bis ${inDays(14)}.`)
+      await shot(page, "team-neues-passwort")
 
       const laptop = await device(browser, width)
       await logIn(laptop, site, BEN, BENS_PASSWORD)
@@ -151,8 +159,55 @@ for (const width of [1440, 390]) {
       await laptop.reload()
       await logIn(laptop, site, BEN, BENS_PASSWORD)
       await expect(laptop.getByRole("alert")).toContainText("E-Mail-Adresse oder Passwort stimmt nicht.")
+      await page.reload()
+      await expect(row(page, BEN)).toBeVisible()
+      await expect(row(page, BEN)).not.toContainText("wartet")
       await laptop.context().close()
       await phone.context().close()
+    })
+
+    test("a sheet nobody needs any more is ended, and the old password goes on", async ({ browser, page, site }) => {
+      await site.createEditor(BEN, BENS_PASSWORD)
+      await logIn(page, site, EMAIL, PASSWORD)
+      await openTeam(page)
+      await row(page, BEN).getByRole("button", { name: "Passwort zurücksetzen" }).click()
+      await dialog(page).getByRole("button", { name: "Blatt erstellen" }).click()
+      const link = await linkOnSheet(page)
+      await dialog(page).getByRole("button", { name: "Fertig" }).click()
+      await row(page, BEN).getByRole("button", { name: "Ungültig machen" }).click()
+      await expect(row(page, BEN)).not.toContainText("wartet")
+
+      const ben = await device(browser, width)
+      await ben.goto(link)
+      await expect(ben.getByRole("alert")).toContainText("Dieser Link gilt nicht mehr")
+      await expect(ben.getByRole("alert")).toContainText("Dann sag gleich Bescheid, von wem du ihn hast.")
+      await shot(ben, "link-ungueltig")
+      await logIn(ben, site, BEN, BENS_PASSWORD)
+      await expect(places(ben)).toBeVisible()
+      await ben.context().close()
+    })
+
+    test("an invitation that ran out says so and is made again in one press, or taken back", async ({ page, site }) => {
+      await logIn(page, site, EMAIL, PASSWORD)
+      await openTeam(page)
+      await invite(page, "Ben Otto", BEN)
+      const folder = join(site.root, "storage/accounts")
+      for (const name of await readdir(folder)) {
+        const account = JSON.parse(await readFile(join(folder, name), "utf8"))
+        if (account.email === BEN) await writeFile(join(folder, name), JSON.stringify({ ...account, passwordLink: { ...account.passwordLink, expiresAt: "2026-01-04T08:00:00Z" } }))
+      }
+      await page.reload()
+      await expect(row(page, BEN)).toContainText("Das Blatt ist am Sonntag, 4. Januar abgelaufen.")
+      await shot(page, "team-abgelaufen")
+      await row(page, BEN).getByRole("button", { name: "Neues Blatt" }).click()
+      await expect(dialog(page).getByRole("article", { name: "Blatt für Ben Otto" })).toBeVisible()
+      await dialog(page).getByRole("button", { name: "Fertig" }).click()
+      await expect(row(page, BEN)).toContainText(`Das Blatt gilt bis ${inDays(30)}.`)
+
+      await row(page, BEN).getByRole("button", { name: "Einladung zurückziehen" }).click()
+      await expect(dialog(page)).toContainText("Das Blatt gilt dann nicht mehr, und Ben kommt nicht hinein.")
+      await dialog(page).getByRole("button", { name: "Einladung zurückziehen" }).click()
+      await expect(page.getByRole("list", { name: "Nicht mehr dabei" })).toContainText("Ben Otto")
     })
 
     test("ending someone's access logs them out at once and says what stays, and it can be given back", async ({ browser, page, site }) => {
@@ -239,7 +294,7 @@ test("a link that no longer works says so before anyone types, and an admin has 
 
   const first = await invite(page, "Ben Otto", BEN)
   await page.reload()
-  await row(page, BEN).getByRole("button", { name: "Neues Blatt" }).click()
+  await row(page, BEN).getByRole("button", { name: "Durch ein neues ersetzen" }).click()
   expect(await linkOnSheet(page)).not.toBe(first)
 
   await page.goto(first)

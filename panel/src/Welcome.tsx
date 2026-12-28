@@ -81,7 +81,8 @@ export function Welcome({ token, kind }: { readonly token: string; readonly kind
       <main className="mat mat-login">
         <div className="card login" role="alert">
           <h1 className="card-t">Dieser Link gilt nicht mehr</h1>
-          <p className="card-lead">Er geht nur einmal und nur für kurze Zeit. Hast du dein Passwort damit schon festgelegt, melde dich einfach an. Sonst bitte um einen neuen.</p>
+          <p className="card-lead">Er geht nur einmal und nur eine Zeit lang. Hast du dein Passwort damit schon festgelegt, melde dich einfach an. Sonst bitte um einen neuen.</p>
+          <p className="card-lead">Hast du ihn noch nie benutzt, obwohl er noch gelten müsste? Dann sag gleich Bescheid, von wem du ihn hast. Vielleicht war jemand anderes damit hier.</p>
           <a className="login-x" href="#/">
             Zur Anmeldung
           </a>

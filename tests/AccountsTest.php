@@ -79,7 +79,7 @@ final class AccountsTest extends TestCase
         self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{43}\z/', $token, '256 random bits');
         $expires = strtotime(self::string($link['expiresAt'] ?? null)) - time();
         self::assertEqualsWithDelta(30 * 86400, $expires, 60, 'An invitation outlasts the holidays.');
-        self::assertSame($link['expiresAt'], $this->listed($id)['linkExpiresAt'], 'The list says until when.');
+        self::assertSame([$link['expiresAt'], $link['expiresAt']], [$account['linkExpiresAt'] ?? null, $this->listed($id)['linkExpiresAt']], 'The answer and the list say until when.');
 
         $stored = $this->storageBytes();
         self::assertStringNotContainsString($token, $stored, 'Only the hash is stored.');
@@ -248,6 +248,7 @@ final class AccountsTest extends TestCase
 
         $expires = self::string(self::array($made['link'] ?? null)['expiresAt'] ?? null);
         self::assertEqualsWithDelta(14 * 86400, strtotime($expires) - time(), 60);
+        self::assertSame($expires, self::array($made['account'] ?? null)['linkExpiresAt'] ?? null);
         self::assertSame(['active', $expires], [$this->listed($ben)['status'], $this->listed($ben)['linkExpiresAt']]);
     }
 

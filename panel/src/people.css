@@ -27,6 +27,22 @@
   text-underline-offset: 3px;
 }
 
+/* The sheet someone still holds, below their name and in line with it. */
+.acc-sheet {
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding-left: 44px;
+}
+.acc-sheet > .ico {
+  flex: none;
+}
+.acc-sheet > span:not(.acc-acts) {
+  flex: 1 1 200px;
+}
+
 .may {
   display: grid;
   gap: 8px;
@@ -216,6 +232,69 @@
   color: var(--c-mute);
 }
 
+/* ---------- Technik (Server.tsx) ---------- */
+
+.health {
+  max-width: 620px;
+}
+.health-c {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+  padding: 20px;
+  border-radius: 6px;
+  background: var(--c-surf);
+}
+.health-c > * {
+  margin: 0;
+}
+.health-v {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: calc(17px + var(--up));
+  font-weight: 600;
+}
+.health-v > .ico {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.health-v[data-verdict="fine"] > .ico {
+  color: var(--c-ok);
+}
+.health-v[data-verdict="help"] > .ico {
+  color: var(--c-bad);
+}
+.health-when {
+  margin-top: -8px;
+  color: var(--c-mute);
+}
+.health-l {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.health-l > li {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+.health-l small {
+  color: var(--c-mute);
+}
+.health-all {
+  margin: 16px 0;
+  padding: 0 20px;
+}
+.health-all > summary {
+  cursor: pointer;
+  color: var(--c-mute);
+}
+
 /* ---------- the way in (Enrol, SecondFactor) ---------- */
 
 .enrol {
@@ -224,8 +303,14 @@
 .enrol > section {
   margin-bottom: 12px;
 }
-.enrol > section > .hint {
+:is(.enrol > section, .totp) > .hint {
   margin-top: 6px;
+}
+.totp form > .hint {
+  margin: 4px 0 14px;
+}
+.totp form > .qr {
+  margin: 10px 0 4px;
 }
 .lost {
   margin-top: 8px;
@@ -238,8 +323,24 @@
 .lost > p {
   margin: 8px 0 0;
 }
+.totp-how {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.totp-open {
+  justify-self: start;
+}
 .totp-key {
   overflow-wrap: anywhere;
+}
+
+@media (max-width: 599px) {
+  .acc-sheet {
+    padding-left: 0;
+  }
 }
 
 /* A fingertip high. */
@@ -251,10 +352,10 @@
   }
   .may > label,
   .show,
-  .lost > summary {
+  :is(.lost, .health-all) > summary {
     min-height: 44px;
   }
-  .lost > summary {
+  :is(.lost, .health-all) > summary {
     align-content: center;
   }
 }
