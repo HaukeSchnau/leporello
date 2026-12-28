@@ -9,6 +9,7 @@ use Leporello\Changes\ChangeLog;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
+use Leporello\Changes\History;
 use Leporello\Changes\PageOffline;
 use Leporello\Changes\PageOrder;
 use Leporello\Changes\PreviewLink;
@@ -965,7 +966,7 @@ final readonly class PanelApi
         $path = $pages->pathOf($id);
         if ($path !== null) {
             $page = $pages->get($id);
-            $cameFrom = $page->status === 'draft' ? ['cameFrom' => $this->offline()->cameFrom($id)] : [];
+            $cameFrom = $page->status === 'draft' ? ['cameFrom' => PageOffline::cameFrom(new History($this->site, Publish::of($this->site, $this->site->schema())), $id)] : [];
 
             return self::json(200, ['path' => $path, 'page' => Json::decode($page->toJson())] + $editing + $cameFrom);
         }

@@ -49,19 +49,12 @@ final readonly class PageOffline
     }
 
     /** What the Page's Status was before it went offline, `listed` when the Change log doesn't know. */
-    public function cameFrom(string $id): string
+    public static function cameFrom(History $history, string $id): string
     {
-        foreach ($this->log()->since(0) as [, , $changes]) {
-            foreach ($changes as $change) {
-                if ($change->page !== $id) {
-                    continue;
-                }
-                if ($change->field === Page::STATUS && $change->after === 'draft' && is_string($change->before)) {
+        foreach ($history->of($id) as $seq) {
+            foreach ($history->set($seq)->changes ?? [] as $change) {
+                if ($change->page === $id && $change->field === Page::STATUS && $change->after === 'draft' && is_string($change->before)) {
                     return $change->before;
-                }
-                if ($change->field === '$page' && $change->before === null) {
-                    // It has been offline from its start.
-                    return 'listed';
                 }
             }
         }
