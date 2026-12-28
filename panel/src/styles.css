@@ -3952,6 +3952,10 @@ html {
     content: "‹";
     font-size: 26px;
   }
+  /* The message is gone with the last file, and the history is there again. */
+  .bar:has(.up-sign[data-waits]) #verlauf-button {
+    display: none;
+  }
   .bar-acts > .btn-names {
     order: 1;
     margin-left: auto;
