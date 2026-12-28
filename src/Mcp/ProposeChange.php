@@ -9,11 +9,11 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
-use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\AssistantToken;
+use Leporello\Users\NotYours;
 
 /**
  * `propose_change`: one reviewable Proposal of up to 50 operations, written as a pending Change set
@@ -111,7 +111,8 @@ final readonly class ProposeChange implements Tool
         $schema = $this->site->schema();
         $content = $this->site->content;
         $files = new AtomicFiles("$content/.changes/tmp");
-        $proposal = new Proposal($schema, new Pages($content, $files), ChangeSet::siteFormat("$content/.changes"), $this->site->now());
+        $pages = new Pages($content, $files);
+        $proposal = new Proposal($schema, $pages, ChangeSet::siteFormat("$content/.changes"), $this->site->now());
 
         $unknown = array_diff(array_keys(get_object_vars($arguments)), self::ARGUMENTS);
         if ($unknown !== []) {
@@ -129,13 +130,18 @@ final readonly class ProposeChange implements Tool
             $proposal->problem('changes', '1 to ' . self::MAX_OPERATIONS . " operations, got $count; split the work into several Proposals");
         } else {
             foreach (array_values($operations) as $i => $operation) {
+                // Asked before anything is read of the Page, since a problem would tell what is on it.
+                $id = $operation instanceof \stdClass && is_string($operation->page ?? null) ? $pages->idOf($operation->page) : null;
+                if ($id !== null && $this->site->access?->mayChange($id) === false) {
+                    throw new NotYours("The person may not change the Page $id.");
+                }
                 $proposal->add($i, $operation);
             }
         }
         $changes = $proposal->changes();
         if ($changes !== []) {
             $publish = Publish::of($this->site, $schema);
-            $proposal->locate([...$publish->problemsOf($changes), ...UrlState::of($content, $schema)->clashesAfter($changes)]);
+            $proposal->locate([...$publish->problemsOf($changes), ...$publish->clashesAfter($changes)]);
         } elseif ($proposal->problems() === []) {
             $proposal->problem('changes', 'change nothing: every value is already as given');
         }

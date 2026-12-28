@@ -37,6 +37,11 @@ final readonly class Prune
     {
         return $this->publish->hold(function () use ($through): array {
             $log = new ChangeLog("{$this->site->content}/.changes/log", new AtomicFiles("{$this->site->content}/.changes/tmp"));
+            // The end of a planned change asks who approved that change, which its entry says.
+            foreach (glob("{$this->site->content}/.changes/pending/rv_*.json") ?: [] as $file) {
+                $planned = $log->seqOf('cs_' . substr(basename($file, '.json'), 3));
+                $through = min($through, $planned === null ? $through : $planned - 1);
+            }
             $last = $log->prunableThrough($through);
             [$pruned, $purged] = [[], []];
             if ($last > 0) {

@@ -116,6 +116,87 @@ trait NewsRoom
         return self::text(self::body($live), 'id');
     }
 
+    /**
+     * Drafted and published in one go.
+     *
+     * @param 'admin'|'editor'|'areas' $role
+     * @param array<string, mixed> $after
+     */
+    private function publishes(string $role, string $record, array $after): string
+    {
+        return $this->being($role, function () use ($record, $after): string {
+            $this->draftOn($record, $after);
+
+            return $this->publishDraftOn($record);
+        });
+    }
+
+    /**
+     * @param 'admin'|'editor'|'areas' $role
+     * @param array<string, mixed> $fields
+     * @return string the ID of the new Page, which is online
+     */
+    private function brings(string $role, string $template, string $path, array $fields): string
+    {
+        return $this->being($role, function () use ($template, $path, $fields): string {
+            $made = $this->api('POST', 'pages', ['template' => $template, 'path' => $path, 'fields' => $fields]);
+            Assert::assertSame(201, $made['status'], $made['body']);
+            $id = self::text(self::body($made), 'id');
+            $this->publishDraftOn($id);
+
+            return $id;
+        });
+    }
+
+    /** @param 'admin'|'editor'|'areas' $role */
+    private function removes(string $role, string $page, string $path): void
+    {
+        $this->being($role, function () use ($page, $path): void {
+            $whole = self::body($this->api('GET', "pages/$page"))['page'];
+            $gone = $this->api('PUT', "pages/$page/change-set", ['changeSet' => null, 'rev' => 0, 'changes' => [['field' => '$page', 'before' => $whole, 'after' => null], ['field' => '$path', 'before' => $path, 'after' => null]]]);
+            Assert::assertSame(200, $gone['status'], $gone['body']);
+            $this->publishDraftOn($page);
+        });
+    }
+
+    /**
+     * @param 'admin'|'editor'|'areas' $role
+     * @return array{status: int, headers: array<string, string>, body: string}
+     */
+    private function sends(string $role, string $file, string $route = 'media'): array
+    {
+        return $this->request('PUT', "/panel/api/$route", ['Cookie' => $this->as[$role]['cookie'], 'X-Leporello-Csrf' => $this->as[$role]['csrf'], 'X-Leporello-File-Name' => $file, 'Content-Type' => 'application/octet-stream'], (string) file_get_contents(__DIR__ . "/fixtures/media/$file"));
+    }
+
+    /**
+     * @param 'admin'|'editor'|'areas' $role
+     * @return string the ID of a photo that is on no Page yet
+     */
+    private function newPhoto(string $role): string
+    {
+        $sent = $this->sends($role, 'foto-neu.jpg');
+        Assert::assertSame(201, $sent['status'], $sent['body']);
+
+        return self::text(self::body($sent), 'media', 'id');
+    }
+
+    /** What the file says about itself in $field, online. */
+    private function says(string $file, string $field): mixed
+    {
+        $fields = self::decode($this->read("media/$file/media.json"))['fields'] ?? null;
+
+        return is_array($fields) ? $fields[$field] ?? null : null;
+    }
+
+    /** @return array<mixed> the account as the admin sees it after */
+    private function become(string $account, string $role): array
+    {
+        $changed = $this->being('admin', fn (): array => $this->api('PUT', "accounts/$account/role", ['role' => $role]));
+        Assert::assertSame(200, $changed['status'], $changed['body']);
+
+        return self::rows([self::body($changed)['account']])[0];
+    }
+
     private function at(string $record): string
     {
         return (str_starts_with($record, 'md_') ? 'media/' : 'pages/') . $record;

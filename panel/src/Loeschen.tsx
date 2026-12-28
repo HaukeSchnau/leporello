@@ -90,7 +90,11 @@ export function Deletion(props: { readonly files: ReadonlyArray<string>; readonl
             {plan.kept.map((kept) => (
               <li key={kept.file}>
                 <b>{nameOf(kept.file)}</b>{" "}
-                {kept.why === "draft" ? (
+                {kept.why === "planned" ? (
+                  <>
+                    bleibt, denn {auth.kind === "in" && kept.who?.id === auth.session.account.id ? "du brauchst" : `${kept.who?.name ?? "jemand"} braucht`} es für eine <a href="#/geplant">geplante Änderung</a>.
+                  </>
+                ) : kept.why === "draft" ? (
                   auth.kind === "in" && kept.who?.id === auth.session.account.id ? "steckt in einem Entwurf von dir. Veröffentliche oder verwirf ihn zuerst." : `bleibt, denn ${kept.who?.name ?? "jemand"} arbeitet gerade damit.`
                 ) : (
                   <>

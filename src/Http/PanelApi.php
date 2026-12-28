@@ -100,6 +100,7 @@ final readonly class PanelApi
         'Content-Security-Policy' => "script-src 'none'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'",
     ];
 
+    private const string LAST_ADMIN = 'Jemand muss die Zugänge verwalten, und das ist gerade nur diese Person.';
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
     public const string MOVED_AGAIN = 'Seit deiner Entscheidung hat sich online noch einmal etwas geändert. Es wurde nichts übernommen. Schau dir die neue Fassung an und entscheide noch einmal.';
 
@@ -508,6 +509,7 @@ final readonly class PanelApi
     /**
      * Gives the account the role `{role}`, from its next request on. Someone who becomes an admin sets up a second
      * factor first, or gives the one they have: what they are logged in with now is worth no more than their password.
+     * Preview links they made to what they may no longer change end, since they would show what others write there from now on.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -524,13 +526,16 @@ final readonly class PanelApi
         if (is_array($role)) {
             return $role;
         }
+        TestHooks::crashPoint('account');
         try {
             $entry = Accounts::of($this->site)->changeRole($id, $role);
         } catch (AccountError) {
-            return self::json(409, ['error' => 'Jemand muss die Zugänge verwalten, und das ist gerade nur diese Person.']);
+            return self::json(409, ['error' => self::LAST_ADMIN]);
         }
-        if ($entry !== null && $role === 'admin') {
-            Sessions::of($this->site)->holdBack($entry->account, SecondFactor::of($this->site)->afterPassword($entry->account));
+        if ($entry !== null) {
+            Sessions::of($this->site)->roleChanged($entry->account, SecondFactor::of($this->site)->afterPassword($entry->account));
+            $access = Access::of($this->site, $entry->account);
+            PreviewLinks::of($this->site)->endOf(self::author($entry->account), static fn (string $set): bool => $access->mayChangeSet($set) !== true);
         }
 
         return $this->entry($entry);
@@ -546,7 +551,12 @@ final readonly class PanelApi
         if ($caller->id === $id) {
             return self::json(409, ['error' => 'Deinen eigenen Zugang kannst du nicht beenden.']);
         }
-        $entry = Accounts::of($this->site)->disable($id);
+        TestHooks::crashPoint('account');
+        try {
+            $entry = Accounts::of($this->site)->disable($id);
+        } catch (AccountError) {
+            return self::json(409, ['error' => self::LAST_ADMIN]);
+        }
         if ($entry !== null) {
             Sessions::of($this->site)->endAllOf($id);
         }
@@ -1108,7 +1118,7 @@ final readonly class PanelApi
         $pages = $this->livePages();
         $sets = $this->editingSets();
         $sets->discardOld();
-        $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
+        $revert = array_values(array_filter($this->reverts($sets)->on(self::author($account), $id), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))[0] ?? null;
         $editing = [
             'changeSet' => $this->changeSet($sets, $sets->of(self::author($account), $id)),
             ...$this->translations($sets, $account, $id),
@@ -1299,7 +1309,7 @@ final readonly class PanelApi
         }
         $sets = $this->editingSets();
         $sets->discardOld();
-        $revert = $this->reverts($sets)->on(self::author($account), $id)[0] ?? null;
+        $revert = array_values(array_filter($this->reverts($sets)->on(self::author($account), $id), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))[0] ?? null;
         $requireAlt = array_filter(
             Publish::of($this->site, $this->site->schema())->problemsOf([new FieldChange($id, 'alt', null, $file->field('alt'), null)]),
             static fn (array $problem): bool => $problem['code'] === 'altRequired',
@@ -2111,7 +2121,8 @@ final readonly class PanelApi
             return null;
         }
 
-        $moved = $sets->moved($set);
+        // What a photo says now that lies on somebody else's Page by now is not for this draft to tell.
+        $moved = array_values(array_filter($sets->moved($set), fn (array $change): bool => !isset($change['page']) || $this->site->access?->mayChange($change['page']) !== false));
 
         return [
             'id' => $set->id,
@@ -2384,7 +2395,16 @@ final readonly class PanelApi
     /** @return array{int, string, array<string, string>} a new session at $stage, described, with its cookie */
     private function started(Account $account, Stage $stage): array
     {
-        [$id, $session] = Sessions::of($this->site)->start($account, $stage);
+        TestHooks::crashPoint('session');
+        $sessions = Sessions::of($this->site);
+        [$id, $session] = $sessions->start($account, $stage);
+        // An admin may have changed the role since this login read it, and saw no session of it yet.
+        $now = Accounts::of($this->site)->find($account->id);
+        if ($now !== null && $now->role !== $account->role) {
+            $sessions->roleChanged($now, SecondFactor::of($this->site)->afterPassword($now));
+            [$account, $session] = [$now, $sessions->find($id) ?? $session];
+            $stage = $session->stage;
+        }
 
         $mark = $stage === Stage::Full ? EditButton::mark($id, $session->expiresAt) . "\n" : '';
 

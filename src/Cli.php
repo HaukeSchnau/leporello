@@ -50,6 +50,7 @@ use Leporello\Search\SearchClient;
 use Leporello\Search\SearchIndex;
 use Leporello\Users\AccountError;
 use Leporello\Users\Accounts;
+use Leporello\Users\NotYours;
 use Leporello\Users\SnapshotTokens;
 
 /**
@@ -239,7 +240,7 @@ final class Cli
             fwrite($stderr, ($e->getMessage() === '' ? '' : $e->getMessage() . "\n") . self::USAGE);
 
             return 2;
-        } catch (ContentError | Unreadable | SchemaError | ConfigError | AccountError | MailError | DeployError | \JsonException $e) {
+        } catch (ContentError | Unreadable | SchemaError | ConfigError | AccountError | NotYours | MailError | DeployError | \JsonException $e) {
             fwrite($stdout, Json::encode(['error' => $e->getMessage()] + ($e instanceof DeployError ? $e->details : [])));
 
             return 1;

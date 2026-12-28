@@ -13,6 +13,7 @@ use Leporello\Render\UrlTree;
 use Leporello\SiteFiles;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
+use Leporello\Users\NotYours;
 
 /**
  * `get_proposal`: where one Proposal stands, so the Assistant can answer "ist das durch?". It shows
@@ -85,6 +86,9 @@ final readonly class GetProposal implements Tool
         $authors = array_map(static fn (AssistantToken $token): string => $token->author(), AssistantTokens::of($this->site)->ofAccount($caller->accountId));
         if ($set === null || !in_array($set->author, $authors, true)) {
             throw new ToolError("No Proposal $id of yours.");
+        }
+        if ($this->site->access?->covers($set->changes) === false) {
+            throw new NotYours('The person may not change what this Proposal changes, so it tells nothing of it either.');
         }
 
         return [$set, $seq];

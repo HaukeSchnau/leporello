@@ -104,14 +104,20 @@ final readonly class Sessions
         }
     }
 
-    /** Takes every session of the account back to $stage of the login, when more is asked of it than before. What its person has not saved stays in their tab. */
-    public function holdBack(Account $account, Stage $stage): void
+    /**
+     * Puts the sessions of an account whose role changed where a password leads now, $stage: an admin's back to what is
+     * asked of an admin, and anyone else's on, when it waited for the second factor an admin has to set up. What its person has
+     * not saved stays in their tab.
+     */
+    public function roleChanged(Account $account, Stage $stage): void
     {
         foreach (glob("$this->folder/*.json") ?: [] as $file) {
             $session = self::read($file);
-            if ($session?->accountId === $account->id && $session->stage !== $stage) {
-                $this->files->replace($file, Json::encode(['account' => $account->id, 'csrf' => $session->csrf, 'expiresAt' => min($session->expiresAt, time() + $stage->lifetimeSeconds()), 'stage' => $stage->value]));
+            if ($session?->accountId !== $account->id || $session->stage === $stage || $session->expiresAt <= time() || ($account->role !== 'admin' && $session->stage !== Stage::Enrol)) {
+                continue;
             }
+            $ends = time() + $stage->lifetimeSeconds();
+            $this->files->replace($file, Json::encode(['account' => $account->id, 'csrf' => $session->csrf, 'expiresAt' => $stage === Stage::Full ? $ends : min($session->expiresAt, $ends), 'stage' => $stage->value]));
         }
     }
 

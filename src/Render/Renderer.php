@@ -458,10 +458,10 @@ final readonly class Renderer
         return in_array($first, $translations, true) ? $first : $source;
     }
 
-    /** The ID of the public Page that $path shows, itself or a part of its list. */
-    public function pageAt(string $path): ?string
+    /** The public Page that $path shows, itself or a part of its list. */
+    public function pageAt(string $path): ?Page
     {
-        return $this->address($this->tree(), $path)?->page->id;
+        return $this->address($this->tree(), $path)?->page;
     }
 
     /** Whether the canonical $path serves a Page, a part of its list or its Feed. A page after a list's last one counts too. */

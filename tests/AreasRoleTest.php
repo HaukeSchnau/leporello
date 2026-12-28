@@ -28,7 +28,7 @@ final class AreasRoleTest extends TestCase
 
     public function testShePublishesAPieceOfNewsWithAPhotoAndTakesItAwayAgain(): void
     {
-        $photo = $this->send('foto-neu.jpg');
+        $photo = $this->newPhoto('areas');
         $made = self::body($this->api('POST', 'pages', ['template' => 'neuigkeit', 'path' => 'sommerfest', 'fields' => ['title' => 'Sommerfest', 'foto' => $photo]]));
         $page = self::text($made, 'id');
         $changes = self::rows(self::rows([$made['changeSet']])[0]['changes'] ?? null);
@@ -43,7 +43,7 @@ final class AreasRoleTest extends TestCase
         self::assertSame(404, $this->get('/sommerfest/')['status']);
         self::assertSame(200, $this->api('GET', "pages/$page")['status'], 'It is hers while it is offline too.');
 
-        $this->delete($page, 'sommerfest');
+        $this->removes('areas', $page, 'sommerfest');
         self::assertContains($page, array_column(self::rows(self::body($this->api('GET', 'trash'))['trash']), 'record'));
         self::assertSame(200, $this->api('POST', "trash/$page", new \stdClass())['status']);
         self::assertSame(200, $this->api('GET', "pages/$page")['status']);
@@ -64,7 +64,7 @@ final class AreasRoleTest extends TestCase
 
     public function testHerPhotoIsNoLongerHersOnceSomebodyPutsItElsewhere(): void
     {
-        $photo = $this->send('foto-neu.jpg');
+        $photo = $this->newPhoto('areas');
         $this->being('editor', fn (): string => $this->draftOn(self::KURS, ['bild' => $photo]));
 
         self::assertNotTheirs($this->api('GET', "media/$photo"), 'In a colleague\'s draft.');
@@ -202,31 +202,6 @@ final class AreasRoleTest extends TestCase
         $in = $this->request('POST', '/panel/api/password', ['Content-Type' => 'application/json'], (string) json_encode(['token' => $link[1] ?? '', 'password' => self::THEIR_PASSWORD]));
 
         self::assertSame([200, 'areas'], [$in['status'], self::text(self::decode($in['body']), 'account', 'role')]);
-    }
-
-    /** @return array<mixed> the account as the admin sees it after */
-    private function become(string $account, string $role): array
-    {
-        $changed = $this->being('admin', fn (): array => $this->api('PUT', "accounts/$account/role", ['role' => $role]));
-        self::assertSame(200, $changed['status'], $changed['body']);
-
-        return self::rows([self::body($changed)['account']])[0];
-    }
-
-    private function send(string $file): string
-    {
-        $sent = $this->request('PUT', '/panel/api/media', ['Cookie' => $this->anna['cookie'], 'X-Leporello-Csrf' => $this->anna['csrf'], 'X-Leporello-File-Name' => $file, 'Content-Type' => 'application/octet-stream'], (string) file_get_contents(__DIR__ . "/fixtures/media/$file"));
-        self::assertSame(201, $sent['status'], $sent['body']);
-
-        return self::text(self::body($sent), 'media', 'id');
-    }
-
-    private function delete(string $page, string $path): void
-    {
-        $whole = self::body($this->api('GET', "pages/$page"))['page'];
-        $gone = $this->api('PUT', "pages/$page/change-set", ['changeSet' => null, 'rev' => 0, 'changes' => [['field' => '$page', 'before' => $whole, 'after' => null], ['field' => '$path', 'before' => $path, 'after' => null]]]);
-        self::assertSame(200, $gone['status'], $gone['body']);
-        $this->publishDraftOn($page);
     }
 
     /** @return list<string> the Pages at the top that take a place, in another order than now */

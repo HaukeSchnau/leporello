@@ -727,7 +727,7 @@ const Plan = Schema.Struct({
   /** The Pages that lose an entry with them. */
   pages: Schema.Array(UsedOn),
   /** The files that stay: a Page needs one otherwise, or somebody's draft holds it. */
-  kept: Schema.Array(Schema.Struct({ file: Schema.String, why: Schema.Literals(["used", "draft"]), pages: Schema.Array(UsedOn), who: Schema.optionalKey(Who) })),
+  kept: Schema.Array(Schema.Struct({ file: Schema.String, why: Schema.Literals(["used", "draft", "planned"]), pages: Schema.Array(UsedOn), who: Schema.optionalKey(Who) })),
   hash: Schema.String,
 })
 /** What deleting files takes along, and what stays. */
@@ -1106,6 +1106,8 @@ const Scheduled = Schema.Struct({
   lost: Schema.Array(Schema.String),
   /** Whether it takes a Page off the Website, or for an end, puts one back that is off it. */
   offline: Schema.optionalKey(Schema.Boolean),
+  /** Who planned it, when they may not change all of it any more: it is held back until someone who may lets it go on. */
+  held: Schema.optionalKey(Schema.String),
 })
 /** A change that goes live, or back, by itself. */
 export interface Scheduled extends Schema.Schema.Type<typeof Scheduled> {}

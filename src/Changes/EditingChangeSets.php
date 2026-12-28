@@ -15,7 +15,6 @@ use Leporello\Json;
 use Leporello\Media\Focus;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Uses;
-use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
 use Leporello\Schema\Site;
@@ -148,6 +147,25 @@ final readonly class EditingChangeSets
                 yield ChangeSet::fromJson($json, 'pending/' . basename($file), $this->schema->sourceLanguage());
             } catch (ContentError) {
                 continue;
+            }
+        }
+    }
+
+    /**
+     * Each file that something still to come needs, once for every change that is on the file itself or puts it
+     * somewhere. That is every set that may yet go online, with the ends of planned changes (`rv_`). This is the one answer
+     * to whether a file may go or belongs to someone else's Page (FileDeletion, Publish, Users\Access).
+     *
+     * @return \Generator<array{string, FieldChange, ChangeSet}> the media ID, the change and its set
+     */
+    public function needs(): \Generator
+    {
+        $ends = array_map(fn (string $file): ?ChangeSet => $this->pendingSet(basename($file, '.json')), glob("$this->changes/pending/rv_*.json") ?: []);
+        foreach ([...$this->pending(), ...array_filter($ends)] as $set) {
+            foreach ($set->status === 'rejected' ? [] : $set->changes as $change) {
+                foreach (array_unique(array_filter([$change->page, ...Mentions::in($change->after)], Ids::isMedia(...))) as $file) {
+                    yield [$file, $change, $set];
+                }
             }
         }
     }
@@ -318,6 +336,7 @@ final readonly class EditingChangeSets
             if ($resolved === null) {
                 return ['result' => 'movedAgain', 'changeSet' => $set];
             }
+            $this->publish->demand($resolved->changes);
             // A photo's description goes with the photo the person let go of.
             if (!in_array($page, array_column($resolved->changes, 'page'), true) && !$this->describesPhotosOn($page, $resolved->changes)) {
                 $this->delete($set);
@@ -533,6 +552,7 @@ final readonly class EditingChangeSets
             if ($this->of($author, $record) !== null) {
                 return ['result' => 'draftExists'];
             }
+            $this->publish->demand($set->changes);
             $this->files->replace($path, $set->edited($set->changes, TestHooks::now())->toJson());
 
             return ['result' => 'restored'];
@@ -1170,7 +1190,7 @@ final readonly class EditingChangeSets
         if ($problems !== []) {
             return $problems;
         }
-        foreach (UrlState::of($this->content, $this->schema)->clashesAfter($changes) as $clash) {
+        foreach ($this->publish->clashesAfter($changes) as $clash) {
             unset($clash['page']);
             $problems[] = ['code' => 'urlClash'] + $clash;
         }

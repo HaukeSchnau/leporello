@@ -156,7 +156,9 @@ final readonly class ScheduleApi
             'moved' => count($this->sets->moved($set)),
             // What an update of the Site removed, which keeps the whole set from going live.
             'lost' => array_column($this->publish->lost($set->changes), 'name'),
-        ] + ($offline ? ['offline' => true] : []);
+        ] + ($offline ? ['offline' => true] : [])
+            // Who planned it and may not change all of it any more, so that it waits for someone who may.
+            + ($this->publish->holdsBack($set) ? ['held' => People::of($this->site)->who($this->publish->answersFor($set))['name']] : []);
     }
 
     /**

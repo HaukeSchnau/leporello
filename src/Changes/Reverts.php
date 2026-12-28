@@ -57,6 +57,7 @@ final readonly class Reverts
             if (!$set instanceof ChangeSet) {
                 return $set;
             }
+            $this->publish->demand($set->changes);
             if ($resolutions !== null) {
                 $moved = $this->sets->moved($set);
                 $resolved = $set->resolved($moved, $resolutions, $this->schema->sourceLanguage());

@@ -171,10 +171,15 @@ final readonly class Accounts
      * Disables the account and voids its open password links. Its sessions are the caller's to end.
      *
      * @return ?AccountEntry null when there is no such account
+     * @throws AccountError when nobody else is left to look after the accounts
      */
     public function disable(string $id): ?AccountEntry
     {
-        return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => $record->disabledAt ?? TestHooks::now(), 'passwordLink' => null, 'resetLink' => null]);
+        return $this->change($id, function (\stdClass $record): \stdClass {
+            $this->refuseWithoutAdmin($record);
+
+            return (object) [...(array) $record, 'disabledAt' => $record->disabledAt ?? TestHooks::now(), 'passwordLink' => null, 'resetLink' => null];
+        });
     }
 
     /** @return ?AccountEntry null when there is no such account */
@@ -190,10 +195,9 @@ final readonly class Accounts
      */
     public function changeRole(string $id, string $role): ?AccountEntry
     {
-        return $this->change($id, function (\stdClass $record) use ($id, $role): \stdClass {
-            $admins = array_filter(iterator_to_array($this->all(), false), static fn (\stdClass $other): bool => $other->id !== $id && $other->role === 'admin' && self::status($other) === 'active');
-            if ($record->role === 'admin' && $role !== 'admin' && $admins === []) {
-                throw new AccountError('The last admin stays one.');
+        return $this->change($id, function (\stdClass $record) use ($role): \stdClass {
+            if ($role !== 'admin') {
+                $this->refuseWithoutAdmin($record);
             }
 
             return (object) [...(array) $record, 'role' => $role];
@@ -242,15 +246,16 @@ final readonly class Accounts
      *
      * @param string $by the ID of the admin who does it, which the account keeps for the others to see
      * @return ?array{AccountEntry, PasswordLink} null when there is no such account
-     * @throws AccountError for an account that is not active
+     * @throws AccountError for an account that is not active, or when nobody else is left to look after the accounts
      */
     public function recover(string $id, string $by): ?array
     {
         $link = PasswordLink::mint(self::RECOVER_SECONDS);
-        $entry = $this->change($id, static function (\stdClass $record) use ($link, $by): \stdClass {
+        $entry = $this->change($id, function (\stdClass $record) use ($link, $by): \stdClass {
             if (self::status($record) !== 'active') {
                 throw new AccountError('Only an active account has something to recover.');
             }
+            $this->refuseWithoutAdmin($record);
 
             return (object) [...(array) $record, ...self::WITHOUT_FACTORS, 'passwordHash' => null, 'passwordLink' => $link->stored(), 'resetLink' => null, 'recovered' => (object) ['at' => TestHooks::now(), 'by' => $by]];
         });
@@ -538,6 +543,20 @@ final readonly class Accounts
             $totp instanceof \stdClass && ($totp->confirmed ?? null) === true,
             array_values(array_filter(array_map(Passkey::fromStored(...), $passkeys))),
         );
+    }
+
+    /**
+     * Before $record stops being an active admin. Asked under the accounts' lock, so of two admins who do it to each
+     * other at once, the second is refused.
+     *
+     * @throws AccountError
+     */
+    private function refuseWithoutAdmin(\stdClass $record): void
+    {
+        $isAdmin = static fn (\stdClass $account): bool => $account->role === 'admin' && self::status($account) === 'active';
+        if ($isAdmin($record) && array_filter(iterator_to_array($this->all(), false), static fn (\stdClass $other): bool => $other->id !== $record->id && $isAdmin($other)) === []) {
+            throw new AccountError('The last admin stays one.');
+        }
     }
 
     /**

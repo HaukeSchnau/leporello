@@ -236,6 +236,9 @@ _Avoid_: rückgängig
 **Später veröffentlichen**: give a draft a time to go online by itself. What waits for its time is "geplant".
 _Avoid_: einplanen, which sounds like the calendar
 
+**Zurückgehalten**: what is planned and won't go online, or didn't, because whoever planned it may no longer change all of it. "Freigeben" lets it go on.
+_Avoid_: blockiert, gesperrt, abgelehnt, since nobody decided against it
+
 **Rückgängig**: only inside a message, and takes back what the message says.
 
 **Fassung**: what a Page or file held at one time, a **Version**.

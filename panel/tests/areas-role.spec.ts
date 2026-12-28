@@ -187,3 +187,56 @@ test("who looks after the accounts from now on logs in with a second factor firs
   await expect(places(rita)).toHaveCount(0)
   await rita.context().close()
 })
+
+for (const width of [1440, 390]) {
+  test(`what someone planned before they might do less waits for someone who lets it go on, at ${width} px`, async ({ browser, page, site }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await logIn(page, site)
+    await site.createEditor(RITA, HER_PASSWORD)
+    const rita = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "de-DE" })).newPage()
+    await rita.goto(`${site.url}/panel/#/seiten/${await idOf(site, "home")}`)
+    await rita.getByLabel("E-Mail-Adresse").fill(RITA)
+    await rita.getByLabel("Passwort").fill(HER_PASSWORD)
+    await rita.getByRole("button", { name: "Anmelden", exact: true }).click()
+    const title = rita.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
+    const was = await title.inputValue()
+    await title.fill("Backstube im Advent")
+    await expect(rita.getByRole("status").filter({ has: rita.locator(".dot") })).toContainText("Gespeichert")
+    await rita.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
+    const year = new Date().getFullYear() + 1
+    const planning = rita.getByRole("region", { name: "Später veröffentlichen" })
+    await planning.getByLabel("Online ab").fill(`${year}-12-20T08:00`)
+    await planning.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
+    await expect(rita.getByRole("region", { name: "Auf dieser Seite geplant" })).toBeVisible()
+
+    await openSetting(page, "Team")
+    await row(page).getByRole("button", { name: "Rechte ändern" }).click()
+    await dialog(page).getByLabel(NEWS_ONLY, { exact: true }).check()
+    await dialog(page).getByRole("button", { name: "Speichern" }).click()
+    await expect(row(page)).toContainText("Darf nur Termine und Aktuelles bearbeiten")
+
+    await page.goto(`${site.url}/panel/#/geplant`)
+    await page.reload()
+    const list = page.getByRole("region", { name: "Geplante Änderungen" })
+    await expect(list.getByText("Zurückgehalten", { exact: true })).toBeVisible()
+    await expect(list).toContainText(`Soll am 20.12.${year}, 08:00 Uhr online gehen, wird aber zurückgehalten: rita hat das geplant und darf inzwischen nicht mehr alles davon ändern.`)
+    await shot(page, "zurueckgehalten")
+
+    if (width === 390) {
+      await list.getByRole("button", { name: "Freigeben" }).click()
+      await expect(list).toContainText(`Geht am 20.12.${year}, 08:00 Uhr online und bleibt es.`)
+    } else {
+      // Its time comes and nobody has let it go on.
+      await site.wakeUpAt(`${year}-12-21T08:00:00Z`)
+      await page.reload()
+      await expect(list).toContainText(`Sollte am 20.12.${year}, 08:00 Uhr online gehen und wurde zurückgehalten`)
+      expect(JSON.parse(await site.read("content/home/page.json"))).toMatchObject({ fields: { title: was } })
+      await shot(page, "zurueckgehalten-danach")
+      await list.getByRole("button", { name: "Zeiten ändern" }).click()
+      await list.getByLabel("Online ab").fill(`${year + 1}-01-10T08:00`)
+      await list.getByRole("button", { name: "Zeiten speichern" }).click()
+      await expect(list).toContainText(`Geht am 10.01.${year + 1}, 08:00 Uhr online und bleibt es.`)
+    }
+    await rita.context().close()
+  })
+}

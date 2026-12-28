@@ -86,6 +86,20 @@ final readonly class PreviewLinks
         return false;
     }
 
+    /**
+     * Ends the links that $author made to a Change set that $isOver says they may no longer show, one that is discarded and could come back too.
+     *
+     * @param \Closure(string): bool $isOver by the Change set's ID
+     */
+    public function endOf(string $author, \Closure $isOver): void
+    {
+        foreach ($this->all() as $file => $link) {
+            if ($link->author === $author && $isOver($link->changeSet)) {
+                @unlink($file);
+            }
+        }
+    }
+
     /** Has the links to the draft $from show the draft $to, into which someone took it over. */
     public function follow(string $from, string $to): void
     {

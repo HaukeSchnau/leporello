@@ -173,11 +173,11 @@ final readonly class EditButton
             return [$status, $body, $headers + ['Set-Cookie' => self::cleared()]];
         }
         $page = $status === 200 && $method === 'GET' && !isset($headers['Content-Type']) && (int) $away <= TestHooks::time() ? $renderer->pageAt($path) : null;
-        if ($page === null || Access::of($this->site, $account)->mayChange($page) !== true) {
+        if ($page === null || !Access::of($this->site, $account)->mayCreate($page->template)) {
             return $answer;
         }
 
-        return [$status, self::placed($body, $page, $path), ['Cache-Control' => 'private, no-store'] + $headers];
+        return [$status, self::placed($body, $page->id, $path), ['Cache-Control' => 'private, no-store'] + $headers];
     }
 
     private static function placed(string $html, string $page, string $path): string

@@ -110,7 +110,8 @@ final readonly class GetPage implements Tool
         $template = $schema->template($page->template)
             ?? throw new ToolError("The page $path has the template $page->template, which the Schema does not declare.");
 
-        $read = new PageFields($page, Translations::states($page, $template, $schema), is_array($dump) ? $dump : []);
+        // Of a Page that is somebody else's, what visitors see.
+        $read = new PageFields($page, Translations::states($page, $template, $schema), is_array($dump) ? $dump : [], $this->site->access?->mayCreate($page->template) === false);
         $read->addAll();
         $tree = UrlTree::of($this->site);
         $url = $tree->urls($path)[$schema->sourceLanguage()] ?? null;

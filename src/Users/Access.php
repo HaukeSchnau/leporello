@@ -10,7 +10,6 @@ use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\History;
-use Leporello\Changes\Mentions;
 use Leporello\Changes\Publish;
 use Leporello\Content\Ids;
 use Leporello\Content\Page;
@@ -18,6 +17,8 @@ use Leporello\Content\Pages;
 use Leporello\ContentError;
 use Leporello\Media\Library;
 use Leporello\Media\Uses;
+use Leporello\Render\Redirects;
+use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
 use Leporello\SiteFiles;
@@ -29,7 +30,8 @@ use Leporello\SiteFiles;
  *
  * It is asked twice. PanelApi asks before a route runs, by the Right the route carries (Routes). And whatever writes
  * asks again, under the Site lock: SiteFiles::actingAs() hands the Access to every Publish of that request, which
- * refuses to put anything online, and any draft, that covers() doesn't cover.
+ * refuses to put anything online, and any draft, that covers() doesn't cover. What goes online at a planned time is asked
+ * for whoever approved it (behind()), with what they may change by then.
  */
 final class Access
 {
@@ -50,6 +52,14 @@ final class Access
     public static function of(SiteFiles $site, Account $account): self
     {
         return new self($site, $account);
+    }
+
+    /** What the person behind $author may change now, also when their account has ended, or null when no person did it, as for the CLI. */
+    public static function behind(SiteFiles $site, string $author): ?self
+    {
+        $account = Accounts::of($site)->entryOf(People::of($site)->who($author)['id'] ?? '')?->account;
+
+        return $account === null ? null : new self($site, $account);
     }
 
     /** Whether the account may change the whole Site. */
@@ -141,6 +151,37 @@ final class Access
     }
 
     /**
+     * The addresses that $changes give a Page and that another of no Area had before, here or before the Site ran on
+     * Leporello. They count as taken for an account for the Areas: with a Page there, the old address no longer leads on.
+     *
+     * @param list<FieldChange> $changes
+     * @return list<array{page: string, field: string, lang?: string, message: string}>
+     */
+    public function takenFrom(array $changes): array
+    {
+        // An entry's first Translation gives it an address in that language too.
+        if ($this->isWhole() || array_filter($changes, static fn (FieldChange $change): bool => $change->lang !== null || in_array($change->field, ['$page', '$path'], true)) === []) {
+            return [];
+        }
+        $now = UrlState::of($this->site->content, $this->schema);
+        $after = $now->through($changes, true);
+        $had = array_merge([], ...array_map(array_values(...), array_values($now->urls())));
+        [$redirects, $before] = [Redirects::of($this->site), $this->site->oldAddresses()[0]];
+        $taken = [];
+        foreach ($after->urls() as $path => $byLang) {
+            $page = (string) $after->id((string) $path);
+            foreach (array_diff($byLang, $had) as $lang => $url) {
+                $other = $redirects->pageOnceAt($url) ?? $before->at($url)['to'] ?? null;
+                if ($other !== null && $other !== $page && !$this->isArea($this->templateOf(substr($other, 0, strlen($page))) ?? '')) {
+                    $taken[] = [...$after->clash($page, $lang, $url, [$page]), 'message' => "its URL $url is one that $other had, and still leads on from there"];
+                }
+            }
+        }
+
+        return $taken;
+    }
+
+    /**
      * Stops whatever is about to write $changes unless the account may make them. Call it under the Site lock.
      *
      * @param list<FieldChange> $changes
@@ -213,7 +254,7 @@ final class Access
         if ($pages->pathOf($page) !== null) {
             return $pages->get($page)->template;
         }
-        foreach ($this->pending() as $set) {
+        foreach ($this->sets()->pending() as $set) {
             $new = EditingChangeSets::newPage($set, $page);
             if ($new !== null) {
                 return $new[1]->template;
@@ -226,8 +267,8 @@ final class Access
     }
 
     /**
-     * The files that belong to more than the Areas: a Page of no Area uses them, or someone's pending Change set puts
-     * them on one.
+     * The files that belong to more than the Areas: a Page of no Area uses them, or someone's pending Change set, or the
+     * end of a planned change, puts them on one.
      *
      * @return array<string, bool> by ID, whether visitors see the file on such a Page
      */
@@ -244,23 +285,18 @@ final class Access
                 $elsewhere[$file] = ($elsewhere[$file] ?? false) || $page->status !== 'draft';
             }
         }
-        foreach ($this->pending() as $set) {
-            foreach ($set->status === 'rejected' ? [] : $set->changes as $change) {
-                if (!Ids::isMedia($change->page) && !$this->isTheirs($change->page, $set->changes)) {
-                    foreach (array_filter(Mentions::in($change->after), Ids::isMedia(...)) as $file) {
-                        $elsewhere[$file] ??= false;
-                    }
-                }
+        foreach ($this->sets()->needs() as [$file, $change, $set]) {
+            if (!Ids::isMedia($change->page) && !$this->isTheirs($change->page, $set->changes)) {
+                $elsewhere[$file] ??= false;
             }
         }
 
         return $this->elsewhere = $elsewhere;
     }
 
-    /** @return \Generator<ChangeSet> */
-    private function pending(): \Generator
+    private function sets(): EditingChangeSets
     {
-        return (new EditingChangeSets($this->site->content, $this->schema, Publish::reading($this->site, $this->schema)))->pending();
+        return new EditingChangeSets($this->site->content, $this->schema, Publish::reading($this->site, $this->schema));
     }
 
     private function pages(): Pages

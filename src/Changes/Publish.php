@@ -66,9 +66,10 @@ final readonly class Publish
     /**
      * @param string $content the Site's `content/` folder
      * @param ?\Closure(\Closure(): void): void $later runs the build of the search index, for a caller that answers first
-     * @param ?Access $access what the person it publishes for may change, null for everything
+     * @param ?Access $access what the person it publishes for may change, null when it publishes for nobody who is there
+     * @param ?\Closure(string): ?Access $accessOf what the person behind an author may change now, null for what no person did
      */
-    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null, private ?Access $access = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null, private ?Access $access = null, private ?\Closure $accessOf = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -110,7 +111,7 @@ final readonly class Publish
      */
     public static function of(SiteFiles $site, Site $schema, ?\Closure $later = null): self
     {
-        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later, access: $site->access);
+        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later, access: $site->access, accessOf: static fn (string $author): ?Access => Access::behind($site, $author));
     }
 
     /** For a caller that only asks, such as lost(): it creates no folder, so it works on Content nobody may write to. */
@@ -129,6 +130,25 @@ final readonly class Publish
     public function demand(array $changes): void
     {
         $this->access?->demand($changes);
+    }
+
+    /** Whether $set would be held back at its time: whoever approved it may not change all of it any more. */
+    public function holdsBack(ChangeSet $set): bool
+    {
+        return $set->isHeldBack() || $this->approverOf($set)?->covers($set->changes) === false;
+    }
+
+    /** Who answers for $set: who approved it, or, for the end of a planned change, who approved that change. */
+    public function answersFor(ChangeSet $set): string
+    {
+        $planned = $set->isScheduledRevert() && $set->approvedBy() === null ? $this->log->seqOf((string) $set->reverts()) : null;
+
+        return ($planned === null ? null : $this->log->changeSet($planned)?->answersFor()) ?? $set->answersFor();
+    }
+
+    private function approverOf(ChangeSet $set): ?Access
+    {
+        return $this->accessOf === null ? null : ($this->accessOf)($this->answersFor($set));
     }
 
     /**
@@ -246,7 +266,10 @@ final readonly class Publish
      * earliest first. A revert that falls due during the run goes live in its place in that order.
      * The wake-up, the cron tick and `leporello due` call this.
      *
-     * @return array{applied: list<Answer>, nextWakeUp: ?string} what each Publish answered, and the
+     * Each is asked for whoever approved it, with what they may change by now (vetted()). One they may not make any
+     * more is held back, until someone who may gives it a time again.
+     *
+     * @return array{applied: list<Answer|array{result: 'heldBack', id: string}>, nextWakeUp: ?string} what each Publish answered, and the
      *     next wake-up in UTC: the earliest `publishAt` still pending, which has passed when a set
      *     could not go live, or on a webspace the earliest date boundary of a cached Page if that
      *     comes first
@@ -262,7 +285,11 @@ final readonly class Publish
                 $next = reset($due);
                 if ($next !== false) {
                     $tried[$next[1]] = true;
-                    $applied[] = $this->locked($next[1]);
+                    try {
+                        $applied[] = $this->locked($next[1]);
+                    } catch (NotYours) {
+                        $applied[] = $this->heldBack($next[1]);
+                    }
                 }
             } while ($next !== false);
 
@@ -271,6 +298,15 @@ final readonly class Publish
         $wakeUp = $this->cache === null ? $this->schedule->next() : $wakeUp;
 
         return ['applied' => $applied, 'nextWakeUp' => $wakeUp === null ? null : gmdate('Y-m-d\TH:i:s\Z', $wakeUp)];
+    }
+
+    /** @return array{result: 'heldBack', id: string} */
+    private function heldBack(string $id): array
+    {
+        $pending = "$this->changes/pending/$id.json";
+        $this->files->replace($pending, ChangeSet::fromJson((string) file_get_contents($pending), "pending/$id.json", $this->schema->sourceLanguage())->heldBack()->toJson());
+
+        return ['result' => 'heldBack', 'id' => $id];
     }
 
     /**
@@ -484,7 +520,7 @@ final readonly class Publish
             $set = ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
             $problems = $site !== $needs || $set->format !== $needs ? [] : [
                 ...$this->problemsOf($set->changes),
-                ...$this->clashesAfter($set->changes),
+                ...$this->clashesAfter($set->changes, $this->approverOf($set)),
             ];
             $why = match (true) {
                 $site !== $needs || $set->format !== $needs => ['formatMismatch', "is written for content format $set->format, but the Site is at $site and this release needs $needs; run leporello migrate"],
@@ -557,13 +593,16 @@ final readonly class Publish
     private function vetted(ChangeSet $changeSet): ChangeSet|array
     {
         $id = $changeSet->id;
-        $this->demand($changeSet->changes);
         // Paths written at another format may point at Fields that no longer exist, or not yet.
         $needs = Migrations::shipped()->format();
         $site = ChangeSet::siteFormat($this->changes);
         if ($site !== $needs || $changeSet->format !== $needs) {
             return ['result' => 'format-mismatch', 'id' => $id, 'needs' => $needs, 'site' => $site, 'changeSet' => $changeSet->format];
         }
+
+        // Nothing goes online unasked. Where nobody is there to be asked, as at a planned time, it is whoever approved the set.
+        $access = $this->access ?? $this->approverOf($changeSet);
+        $access?->demand($changeSet->changes);
 
         $mediaChanges = array_values(array_filter($changeSet->changes, MediaChanges::addresses(...)));
         $pageChanges = array_values(array_filter($changeSet->changes, static fn (FieldChange $change) => !MediaChanges::addresses($change)));
@@ -600,7 +639,7 @@ final readonly class Publish
             ...$this->missingMedia($changeSet->changes),
             ...$this->altRequired($changeSet->changes, $uses),
             ...$this->stillUsed($changeSet->changes, $uses),
-            ...$this->clashesAfter($changeSet->changes),
+            ...$this->clashesAfter($changeSet->changes, $access),
             // A revert puts a Page back where it was, whatever the Schema says by now.
             ...($changeSet->reverts() === null ? $this->placeProblems($changeSet->changes) : []),
         ];
@@ -612,14 +651,18 @@ final readonly class Publish
     }
 
     /**
-     * The URLs two Pages would share once $changes apply.
+     * The URLs two Pages would share once $changes apply, and those that count as taken for the person they are for.
      *
      * @param list<FieldChange> $changes
+     * @param ?Access $access the person's, unless it is the one this publishes for
      * @return list<Problem>
      */
-    private function clashesAfter(array $changes): array
+    public function clashesAfter(array $changes, ?Access $access = null): array
     {
-        return array_map(static fn (array $clash) => $clash + ['code' => 'urlClash'], UrlState::of($this->content, $this->schema)->clashesAfter($changes));
+        return array_map(static fn (array $clash) => $clash + ['code' => 'urlClash'], [
+            ...UrlState::of($this->content, $this->schema)->clashesAfter($changes),
+            ...($access ?? $this->access)?->takenFrom($changes) ?? [],
+        ]);
     }
 
     /**
@@ -857,7 +900,7 @@ final readonly class Publish
     }
 
     /**
-     * A file the set deletes while a Page still references it, once the set applies: the set may take
+     * A file the set deletes while a Page still references it, or gets it back at a planned end, once the set applies: the set may take
      * the references away itself, as when a Page goes together with the files only it used.
      *
      * @param list<FieldChange> $changes
@@ -871,6 +914,13 @@ final readonly class Publish
             return [];
         }
         $uses = $this->usesAfter($changes, $live());
+        $gone = array_column(array_filter($changes, static fn (FieldChange $change): bool => $change->field === '$page' && $change->after === null), 'page');
+        foreach ((new EditingChangeSets($this->content, $this->schema, $this))->needs() as [$file, $change, $set]) {
+            // What a planned end puts back is as good as there. A draft says for itself that its file is gone.
+            if ($set->isScheduledRevert() && !Ids::isMedia($change->page) && !in_array($change->page, $gone, true)) {
+                $uses[$file][] = ['page' => $change->page, 'field' => $change->field];
+            }
+        }
 
         $problems = [];
         foreach ($deleted as $media) {
