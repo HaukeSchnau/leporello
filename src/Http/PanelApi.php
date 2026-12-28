@@ -378,10 +378,11 @@ final readonly class PanelApi
     private function warnings(): array
     {
         $schema = $this->site->schema();
-        $warning = HtmlCache::of($this->site)?->apacheZone()->warning($this->site->config()->zone);
+        $zone = $this->site->config()->zone;
+        $warning = HtmlCache::of($this->site)?->apacheZone()->warning($zone);
         $overdue = array_map(static fn (array $set): array => [
             'code' => 'overdue',
-            'message' => "Eine geplante Änderung sollte seit {$set['publishAt']} online sein, lässt sich aber nicht veröffentlichen.",
+            'message' => 'Eine geplante Änderung sollte seit ' . (new \DateTimeImmutable($set['publishAt']))->setTimezone($zone)->format('j.n.Y, G:i') . ' Uhr online sein, lässt sich aber nicht veröffentlichen.',
             'id' => $set['id'],
             'publishAt' => $set['publishAt'],
             'reason' => $set['code'],
@@ -407,7 +408,7 @@ final readonly class PanelApi
 
                 return [[
                     'code' => 'siteFieldsTaken',
-                    'message' => "Unter der Adresse /$path/ liegt die Seite$name. Diesen Platz braucht Leporello für „{$label}“, also für Angaben wie die Telefonnummer. Sie bleiben leer, bis du der Seite eine andere Adresse gibst.",
+                    'message' => "Unter der Adresse /$path/ liegt die Seite$name. Diesen Platz braucht die Website für „{$label}“, also für Angaben wie die Telefonnummer. Sie bleiben leer, bis du der Seite eine andere Adresse gibst.",
                     'page' => $page->id,
                 ]];
             }
@@ -1634,7 +1635,7 @@ final readonly class PanelApi
             return $german === null ? $problem : $kept + ['code' => $problem['code'], 'message' => $german];
         }, $problems);
 
-        return self::json(422, ['error' => 'Das passt nicht zum Schema der Seite.', 'code' => 'invalid', 'problems' => $worded]);
+        return self::json(422, ['error' => 'Das passt nicht zu den Feldern dieser Seite.', 'code' => 'invalid', 'problems' => $worded]);
     }
 
     /**
@@ -1692,7 +1693,7 @@ final readonly class PanelApi
         }
         $seen = self::seen($input);
         if ($seen === null) {
-            return self::json(400, ['error' => 'Das Verwerfen braucht changeSet und rev. Lade das Panel neu.']);
+            return self::json(400, ['error' => 'Das Verwerfen braucht changeSet und rev. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
         $answer = $sets->discard(self::author($account), $page, $seen[0], $seen[1]);
@@ -1741,7 +1742,7 @@ final readonly class PanelApi
         }
         $seen = self::seen($input);
         if ($seen === null) {
-            return self::json(400, ['error' => 'Das Speichern braucht changeSet, rev und changes. Lade das Panel neu.']);
+            return self::json(400, ['error' => 'Das Speichern braucht changeSet, rev und changes. Lade die Seite neu.']);
         }
         $edits = self::edits($input->changes ?? null, 'changes');
         $inFlight = property_exists($input, 'inFlight') ? self::edits($input->inFlight, 'inFlight') : null;
@@ -1797,7 +1798,7 @@ final readonly class PanelApi
             $page = $change instanceof \stdClass ? $change->page ?? null : null;
             if (!$change instanceof \stdClass || !is_string($change->field ?? null) || !property_exists($change, 'before') || !property_exists($change, 'after') || !($lang === null || is_string($lang)) || !($page === null || is_string($page))) {
                 // A panel from before an update sends no `before`. Its edits stay in the browser and come back with the reload.
-                return "{$key}[$i] braucht field, before und after, und lang und page sind Texte. Lade das Panel neu.";
+                return "{$key}[$i] braucht field, before und after, und lang und page sind Texte. Lade die Seite neu.";
             }
             $edits[] = ['page' => $page, 'field' => $change->field, 'lang' => $lang, 'before' => $change->before, 'after' => $change->after];
         }
@@ -1819,7 +1820,7 @@ final readonly class PanelApi
         }
         $seen = self::seen($input);
         if ($seen === null) {
-            return self::json(400, ['error' => 'Das Veröffentlichen braucht changeSet und rev. Lade das Panel neu.']);
+            return self::json(400, ['error' => 'Das Veröffentlichen braucht changeSet und rev. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
         $set = $sets->of(self::author($account), $page);
@@ -1860,7 +1861,7 @@ final readonly class PanelApi
         $seen = self::seen($input);
         $resolutions = self::resolutions($input->resolutions ?? null);
         if ($seen === null || is_string($resolutions)) {
-            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht changeSet, rev und resolutions. Lade das Panel neu.']);
+            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Das Entscheiden braucht changeSet, rev und resolutions. Lade die Seite neu.']);
         }
         $sets = $this->editingSets();
         $resolved = $sets->resolve(self::author($account), $page, $seen[0], $seen[1], $resolutions);
@@ -1967,7 +1968,7 @@ final readonly class PanelApi
             $keep = $resolution instanceof \stdClass ? $resolution->keep ?? null : null;
             $page = $resolution instanceof \stdClass ? $resolution->page ?? null : null;
             if (!$resolution instanceof \stdClass || !is_string($resolution->field ?? null) || !($lang === null || is_string($lang)) || !($page === null || is_string($page)) || ($keep !== 'theirs' && $keep !== 'mine') || !property_exists($resolution, 'now')) {
-                return "resolutions[$i] braucht field, keep (theirs oder mine) und now, und lang und page sind Texte. Lade das Panel neu.";
+                return "resolutions[$i] braucht field, keep (theirs oder mine) und now, und lang und page sind Texte. Lade die Seite neu.";
             }
             $list[] = ['page' => $page, 'field' => $resolution->field, 'lang' => $lang, 'keep' => $keep, 'now' => $resolution->now];
         }
@@ -2191,7 +2192,7 @@ final readonly class PanelApi
         try {
             $secret = Accounts::of($this->site)->startTotp($account->id);
         } catch (AccountError) {
-            return self::json(409, ['error' => 'Du hast schon eine Authenticator-App eingerichtet. Entferne sie, um eine neue einzurichten.']);
+            return self::json(409, ['error' => 'Du hast den Code vom Handy schon eingerichtet. Entferne ihn, um ihn neu einzurichten.']);
         }
         if ($secret === null) {
             return self::json(404, ['error' => 'Dieses Konto gibt es nicht.']);

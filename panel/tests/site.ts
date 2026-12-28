@@ -541,6 +541,15 @@ export const openSetting = async (page: Page, name: string) => {
   await page.getByRole("main").getByRole("link", { name }).click()
 }
 
+/**
+ * Leaves a report of just now, as a run on a host with these checks does. Technik runs the check itself without
+ * one, which keeps PHP's built-in server busy until every probe gave up.
+ */
+export const reportOf = async (site: Site, checks: Readonly<Record<string, unknown>>) => {
+  await mkdir(join(site.root, "storage/doctor"), { recursive: true })
+  await site.write("storage/doctor/report.json", JSON.stringify({ checkedAt: new Date().toISOString(), lock: "flock", checks: { php: { ok: true, version: "8.3.1" }, ...checks } }))
+}
+
 /** Opens one of the person's own things on the page about people and settings. */
 export const openOwn = async (page: Page, name: string) => {
   await go(page, "Zugang")

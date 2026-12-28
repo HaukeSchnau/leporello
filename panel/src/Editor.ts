@@ -915,7 +915,7 @@ export const make = (options: {
     registry.set(reopeningAtom, false)
     if (failure._tag === "Api.Unauthorized") return unauthorized(failure)
     if (failure._tag === "Api.Refused" && failure.status === 404) lost(page)
-    const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade das Panel neu, um es noch einmal zu versuchen."
+    const message = failure._tag === "Api.Refused" ? failure.message : "Das ließ sich nicht laden. Lade die Seite neu, um es noch einmal zu versuchen."
     registry.set(openAtom, { kind: "failed", page, message })
   }
 

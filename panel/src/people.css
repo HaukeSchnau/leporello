@@ -345,6 +345,7 @@
 
 /* A fingertip high. */
 @media (pointer: coarse), (max-width: 899px) {
+  .health-c > .btn-sm,
   .acc-acts > :is(.btn-sm, a) {
     min-height: 44px;
     display: inline-flex;

@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, go, KURS, leave, openPage, openSettings, PASSWORD, places, type Site, test } from "./site.ts"
+import { EMAIL, expect, go, KURS, leave, openPage, openSettings, PASSWORD, places, reportOf, type Site, test } from "./site.ts"
 
 // The panel's frame: the start page, the Areas the Schema declares, the rail and the phone's tabs, and the way
 // back from an open record. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -200,6 +200,7 @@ for (const width of [1440, 390]) {
       })
 
       test("the addresses that mails and Assistants link to still open their screens", async ({ page, site }) => {
+        await reportOf(site, {})
         await logIn(page, site)
         for (const [hash, heading] of [["medien", "Fotos"], ["nachrichten", "Anfragen"], ["geplant", "Geplante Änderungen"], ["seiten/neu", "Neue Seite"], ["konten", "Team"], ["server", "Technik"], ["anmeldung", "Team und Zugang"], ["passwort", "Team und Zugang"], ["assistenten", "KI-Assistenten"], [`seiten/${KURS}`, "Brotbackkurs"]] as const) {
           await page.goto(`${site.url}/panel/#/${hash}`)

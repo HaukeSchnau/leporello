@@ -2168,31 +2168,6 @@ fieldset.img > legend {
 .srv-facts dd {
   margin: 0;
 }
-.srv-list {
-  list-style: none;
-  padding: 0;
-  margin: 0 0 14px;
-  display: grid;
-  gap: 10px;
-}
-.srv-item {
-  display: grid;
-  gap: 2px;
-}
-.srv-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: calc(12px + var(--up));
-  color: var(--c-mute);
-}
-.srv-state[data-state="bad"] .dot {
-  background: var(--c-bad);
-}
-.srv-state[data-state="unknown"] .dot {
-  background: var(--c-mute);
-}
-
 /* A custom Field's generated form: its parts side by side where they fit, groups across, each
    group's parts behind the same rule as a list item's Fields. */
 .cst-parts {
