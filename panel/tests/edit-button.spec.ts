@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, PASSWORD, places, type Site, test } from "./site.ts"
 
 // "Seite bearbeiten" on the website, for whoever is logged in to the panel. With LEPORELLO_SHOTS set to
 // a folder, each run saves screenshots there.
@@ -10,7 +10,7 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(places(page)).toBeVisible()
 }
 
 const button = (page: Page) => page.getByRole("link", { name: "Seite bearbeiten" })
