@@ -311,6 +311,48 @@ final class FilesApiTest extends TestCase
         self::assertSame(422, $refused['status'], $refused['body']);
     }
 
+    public function testAPhotoShowsWholeInEveryPlaceWithItsOwnColoursAroundIt(): void
+    {
+        $this->exchange('Brot.jpg', self::photo(1200, 800));
+        $this->point(null, ['whole' => true]);
+
+        $style = '~<img [^>]*data-crop="karte" style="object-fit: contain; background: url\(data:image/png;base64,([^)]+)\) center / 100% 100%"~';
+        self::assertMatchesRegularExpression($style, $this->get('/backstube/')['body']);
+
+        $this->exchange('Brot hoch.jpg', self::photo(600, 900));
+        self::assertMatchesRegularExpression($style, $this->get('/backstube/')['body'], 'Whole stays whole on another shape.');
+
+        // A library from 0.1.0 has no WebP file of some widths, and one from elsewhere none at all.
+        foreach (glob("$this->site/media/" . self::BROT . '/*-*.*') ?: [] as $width) {
+            unlink($width);
+        }
+        $this->point(['whole' => true], null);
+        $this->point(null, ['whole' => true]);
+        self::assertSame(1, preg_match($style, $this->get('/backstube/')['body'], $around), 'It is made from the master then.');
+        $colours = imagecreatefromstring((string) base64_decode($around[1] ?? '', true));
+        self::assertInstanceOf(\GdImage::class, $colours);
+        self::assertSame([3, 3], [imagesx($colours), imagesy($colours)]);
+
+        $refused = $this->api('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'focus', 'before' => ['whole' => true], 'after' => ['whole' => false]]]]);
+        self::assertSame(422, $refused['status'], $refused['body']);
+    }
+
+    public function testALogoThatLetsTheBackgroundThroughShowsWholeOnWhatTheSiteHasThere(): void
+    {
+        $logo = imagecreatetruecolor(300, 200);
+        self::assertInstanceOf(\GdImage::class, $logo);
+        imagealphablending($logo, false);
+        imagesavealpha($logo, true);
+        imagefill($logo, 0, 0, (int) imagecolorallocatealpha($logo, 0, 0, 0, 127));
+        imagefilledrectangle($logo, 100, 60, 200, 140, (int) imagecolorallocate($logo, 200, 30, 30));
+        ob_start();
+        imagepng($logo);
+        $this->exchange('Logo.png', (string) ob_get_clean());
+        $this->point(null, ['whole' => true]);
+
+        self::assertMatchesRegularExpression('~data-crop="karte" style="object-fit: contain"~', $this->get('/backstube/')['body']);
+    }
+
     public function testTheSchemaNamesTheShapesOnceForThePanelAndForTheCss(): void
     {
         self::assertSame(['karte' => ['label' => 'Karte', 'ratio' => [3, 2], 'phone' => ['label' => 'Karte am Handy', 'ratio' => [1, 1]]]], self::body($this->api('GET', 'schema'))['crops']);
@@ -403,7 +445,7 @@ final class FilesApiTest extends TestCase
         self::assertSame(200, $answer['status'], $answer['body']);
     }
 
-    /** @param ?array{x: int, y: int} $before */
+    /** @param ?array<string, int|bool> $before */
     private function point(?array $before, mixed $after): void
     {
         $answer = $this->api('POST', 'media/details', ['changes' => [['file' => self::BROT, 'field' => 'focus', 'before' => $before, 'after' => $after]]]);

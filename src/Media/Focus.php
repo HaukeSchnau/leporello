@@ -7,8 +7,9 @@ namespace Leporello\Media;
 use Leporello\Schema\Field;
 
 /**
- * The point of a photo that stays visible wherever the Site cuts it: `{"x": 30, "y": 20}` in percent of its width
- * and height, from the top left. It is the same for every width of the photo, and CSS takes it as `object-position`.
+ * What of a photo stays visible wherever the Site cuts it: a point, `{"x": 30, "y": 20}` in percent of its width
+ * and height from the top left, which CSS takes as `object-position`, or all of it, `{"whole": true}`. Then nothing is
+ * cut, and the shape is filled up around the photo (Surround). It is the same for every width of the photo.
  */
 final class Focus extends Field
 {
@@ -22,6 +23,12 @@ final class Focus extends Field
         return self::make(self::NAME, 'Bleibt sichtbar');
     }
 
+    /** Whether the photo shows whole in every shape. */
+    public static function isWhole(mixed $value): bool
+    {
+        return $value instanceof \stdClass && get_object_vars($value) === ['whole' => true];
+    }
+
     /** The point as CSS says a position, or null for a photo that has none or holds something else. */
     public static function position(mixed $value): ?string
     {
@@ -31,13 +38,17 @@ final class Focus extends Field
     }
 
     /**
-     * Whether a point on $from is at the same place on $to, because both have the same proportions.
+     * Whether $value still holds once $to takes the place of $from: a point does when both have the same proportions,
+     * since it would point somewhere else on another shape, and a whole photo stays whole.
      *
      * @param array{width?: int, height?: int} $from
      * @param array{width?: int, height?: int} $to
      */
-    public static function survives(array $from, array $to): bool
+    public static function survives(mixed $value, array $from, array $to): bool
     {
+        if (self::isWhole($value)) {
+            return true;
+        }
         $width = ($from['width'] ?? 1) * ($to['height'] ?? 1);
         $height = ($from['height'] ?? 1) * ($to['width'] ?? 1);
 
@@ -51,7 +62,7 @@ final class Focus extends Field
 
     protected function valueProblems(mixed $value): array
     {
-        return self::point($value) !== null ? [] : ['must be {"x": …, "y": …}, each a whole number from 0 to 100, got ' . self::show($value)];
+        return self::isWhole($value) || self::point($value) !== null ? [] : ['must be {"x": …, "y": …}, each a whole number from 0 to 100, or {"whole": true}, got ' . self::show($value)];
     }
 
     /** @return array{int, int}|null */

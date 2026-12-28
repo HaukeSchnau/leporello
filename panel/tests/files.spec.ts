@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { mkdir, readFile, rm } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { EMAIL, expect, KURS, openPage, PASSWORD, places, type Site, test, toLibrary } from "./site.ts"
 
 // Photos and documents as someone meets them who opens the panel for the first time: exchange a form that stands
@@ -298,6 +298,25 @@ for (const width of [1440, 390]) {
       await photo.press("ArrowRight")
       await expect(photo).toHaveAccessibleName(/25 % von links, 10 % von oben/)
       await file.getByRole("button", { name: "Zurück zur Mitte" }).click()
+      await expect(photo).toHaveAccessibleName(/50 % von links, 50 % von oben/)
+
+      // No point keeps everyone of a class in one row: then the whole photo shows, in every shape, with its own colours around it.
+      const whole = file.getByRole("button", { name: "Ganzes Foto zeigen" })
+      await whole.click()
+      await expect(whole).toHaveAttribute("aria-pressed", "true")
+      await expect(photo).toHaveAccessibleName(/das ganze Foto/)
+      const seen = (img: Locator) => img.evaluate((element) => [getComputedStyle(element).objectFit, getComputedStyle(element).backgroundImage.slice(0, 26)])
+      for (const cut of await cuts.getByRole("img", { includeHidden: true }).all()) await expect.poll(() => seen(cut)).toEqual(["contain", 'url("data:image/png;base64'])
+      await shot(page, "foto-ganz", width)
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert")
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("online")
+      const visitor = await page.context().newPage()
+      await visitor.goto(`${site.url}/album/`)
+      expect(await seen(visitor.locator("img[data-crop=karte]"))).toEqual(["contain", 'url("data:image/png;base64'])
+      await visitor.close()
+      // Another press takes it back, and one on the photo says the point again.
+      await whole.click()
       await expect(photo).toHaveAccessibleName(/50 % von links, 50 % von oben/)
     })
 

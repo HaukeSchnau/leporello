@@ -130,7 +130,7 @@ final readonly class Image implements \Stringable
 
         // The panel finds a picture by its address, as it finds a text by its words.
         $this->tags?->note($this->field, $src);
-        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority, 'data-crop' => $crop?->value, 'style' => $picture->focus === null ? null : "object-position: $picture->focus"];
+        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority, 'data-crop' => $crop?->value, 'style' => self::style($picture)];
         $more = '';
         foreach (array_filter($attributes, is_string(...)) as $name => $value) {
             $more .= " $name=\"" . self::escaped($value) . '"';
@@ -141,6 +141,16 @@ final readonly class Image implements \Stringable
             . '</picture>';
 
         return $this->tags?->mark($this->field, $html) ?? $html;
+    }
+
+    /** What the client chose for the photo, in its own `style`, so that it holds in every template and against the Site's CSS. */
+    private static function style(Picture $picture): ?string
+    {
+        return match (true) {
+            $picture->isWhole => 'object-fit: contain' . ($picture->around === null ? '' : "; background: url($picture->around) center / 100% 100%"),
+            $picture->focus !== null => "object-position: $picture->focus",
+            default => null,
+        };
     }
 
     /** @param Source $files */

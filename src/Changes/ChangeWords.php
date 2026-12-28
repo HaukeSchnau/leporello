@@ -162,7 +162,7 @@ final readonly class ChangeWords
                 default => $after === 'unlisted' ? 'Nur noch mit Link zu finden' : 'Auf der Website für alle zu finden',
             }],
             '$file' => ['Datei ausgetauscht'],
-            Focus::NAME => ['Ausschnitt des Fotos neu gewählt'],
+            Focus::NAME => [Focus::isWhole($after) ? 'Foto überall ganz zu sehen' : 'Ausschnitt des Fotos neu gewählt'],
             default => null,
         };
         if ($own !== null) {
@@ -603,7 +603,7 @@ final readonly class ChangeWords
             return ['Datei' . ($title === null ? '' : ' ' . TextWords::quoted($title)) . ($change->after === null ? ' gelöscht' : ' zurückgeholt')];
         }
         if ($change->field === Focus::NAME) {
-            return ["Ausschnitt des Fotos$name neu gewählt"];
+            return [Focus::isWhole($change->after) ? "Foto$name überall ganz zu sehen" : "Ausschnitt des Fotos$name neu gewählt"];
         }
         $field = MediaFile::fields()[$change->field] ?? null;
         $place = new Place(($field->label ?? 'Datei') . " beim Foto$name");

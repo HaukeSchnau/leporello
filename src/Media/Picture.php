@@ -16,6 +16,8 @@ final readonly class Picture
      * @param Source $webp empty where the host could not write WebP
      * @param Source $fallback JPEG, or PNG for a PNG
      * @param ?string $focus the point that stays visible, as CSS says a position
+     * @param bool $isWhole whether it shows whole in every shape
+     * @param ?string $around what fills such a shape up around it, as the address of an image
      */
     public function __construct(
         public string $url,
@@ -25,5 +27,7 @@ final readonly class Picture
         public array $webp,
         public array $fallback,
         public ?string $focus = null,
+        public bool $isWhole = false,
+        public ?string $around = null,
     ) {}
 }

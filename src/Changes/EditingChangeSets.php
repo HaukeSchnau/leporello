@@ -843,7 +843,7 @@ final readonly class EditingChangeSets
      * takes the place of one they chose before, and what else the draft says stays. The version online now is no
      * change, so choosing that one leaves the draft without an exchange.
      *
-     * The photo's point stays while both versions have the same proportions; on another shape it would point somewhere else, so it goes.
+     * The photo's point goes when the new version has another shape: see Focus::survives().
      *
      * @param Version $version
      * @return 'draft'|'same'|'gone' `same`: the version is online; `gone`: the file was deleted meanwhile
@@ -861,7 +861,7 @@ final readonly class EditingChangeSets
             if (!$isOnline) {
                 $changes[] = new FieldChange($id, '$file', null, (object) $live->file(), (object) $version);
                 $focus = $live->field(Focus::NAME);
-                if ($focus !== null && !Focus::survives($live->file(), $version)) {
+                if ($focus !== null && !Focus::survives($focus, $live->file(), $version)) {
                     $changes[] = new FieldChange($id, Focus::NAME, null, $focus, null);
                 }
             }
