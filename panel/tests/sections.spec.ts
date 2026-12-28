@@ -58,6 +58,24 @@ const logEntry = async (site: Site, seq: number): Promise<{ readonly changes: Re
 const liveSections = async (site: Site): Promise<ReadonlyArray<{ readonly id: string; readonly type: string; readonly fields: Record<string, unknown> }>> =>
   JSON.parse(await site.read("content/backstube/page.json")).fields.inhalt
 
+for (const width of [1440, 390]) {
+  test.describe(`a Page with fixed parts at ${width} px`, () => {
+    test.use({ viewport: { width, height: 900 } })
+
+    test("says so where another has the button for a Section, and leads to a new Page beside it", async ({ page, site }) => {
+      await openBackstube(page, site)
+      const says = page.getByText("Diese Seite hat feste Teile, neue Abschnitte gehen hier nicht.")
+      await expect(says).toHaveCount(0)
+
+      await openPage(page, "Brotbackkurs")
+      await expect(says, "At the end of the form, and below the page.").toHaveCount(2)
+      await expect(says.last()).toBeVisible()
+      await says.last().getByRole("link", { name: "neue Seite" }).click()
+      await expect(page).toHaveURL(/#\/seiten\/neu\/termine$/)
+    })
+  })
+}
+
 test.describe("at 1440 px", () => {
   test("Sections are added, moved, removed and duplicated from the rail; the preview follows, and Publish writes $order and whole-Section changes", async ({ page, site }) => {
     await openBackstube(page, site)

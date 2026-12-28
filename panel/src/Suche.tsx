@@ -13,6 +13,7 @@ import { Narrowed } from "./Narrowed.ts"
 import type { Nav } from "./Nav.ts"
 import { PageTree } from "./PageTree.ts"
 import { Recent } from "./Recent.ts"
+import { showModal } from "./Scroll.ts"
 import { OneTab } from "./OneTab.ts"
 import { type Tab, TargetSearch } from "./TargetSearch.tsx"
 import { Texts } from "./Texts.ts"
@@ -119,7 +120,7 @@ function Palette(props: Props & { readonly changes: boolean; readonly onClose: (
   const values = useAtomValue(siteAtom)
   const [opened, setOpened] = useState<Finder.Opened>({ query: "", groups: [] })
   useEffect(() => {
-    dialog.current?.showModal()
+    showModal(dialog.current)
     Library.load(registry)
     if (site !== null) void Effect.runPromise(Effect.result(Api.page(Api.SITE))).then((result) => Result.isSuccess(result) && registry.set(siteAtom, result.success.page.fields))
   }, [registry, site])

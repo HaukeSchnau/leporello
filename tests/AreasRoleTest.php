@@ -108,7 +108,7 @@ final class AreasRoleTest extends TestCase
 
         $history = self::body($this->api('GET', 'history'));
 
-        self::assertSame([['ben'], [self::OFEN], false], [array_column(self::rows($history['people']), 'name'), array_column(self::rows($history['history']), 'record'), $history['more']]);
+        self::assertSame([['ben@backstube-moewe.test'], [self::OFEN], false], [array_column(self::rows($history['people']), 'name'), array_column(self::rows($history['history']), 'record'), $history['more']]);
         self::assertSame([], self::body($this->api('GET', 'history?record=' . self::KURS))['history']);
     }
 
@@ -155,7 +155,7 @@ final class AreasRoleTest extends TestCase
         $this->being('editor', function (): void {
             self::assertNotTheirs($this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 1, 'changes' => []]), 'The tab they have open.');
             self::assertSame([], self::body($this->api('GET', 'pages'))['drafts']);
-            self::assertSame(['anna'], self::body($this->api('GET', 'session'))['ask'] ?? null);
+            self::assertSame(['anna@backstube-moewe.test'], self::body($this->api('GET', 'session'))['ask'] ?? null);
         });
         $this->being('admin', function () use ($draft): void {
             self::assertSame(200, $this->api('POST', "drafts/$draft/take")['status']);

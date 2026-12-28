@@ -345,7 +345,7 @@ final readonly class SearchIndex
      */
     private static function hash(array $dump, SiteFiles $site, array $uses): string
     {
-        $texts = implode("\n", array_filter(Library::of($site)->texts(), static fn (string $text) => isset($uses[dirname($text)])));
+        $texts = implode("\n", Library::of($site)->texts($uses));
 
         return substr(hash('sha256', self::FORMAT . "\n" . json_encode($dump, JSON_THROW_ON_ERROR) . "\n$texts"), 0, 16);
     }

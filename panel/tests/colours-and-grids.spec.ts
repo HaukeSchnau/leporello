@@ -332,13 +332,13 @@ for (const width of [1440, 390]) {
       const field = formular(page).locator(".fe", { has: page.getByLabel("Beginn (Pflichtfeld)") })
       const [day, time] = [field.getByLabel("Beginn (Pflichtfeld)"), field.getByLabel("Uhrzeit für „Beginn“")]
       const stored = async () => (await fieldsOf(site, "termine/brotbackkurs")).start
-      await expect(day).toHaveValue("2027-02-14")
+      await expect(day).toHaveValue("14.02.2027")
       await expect(time).toHaveValue("10:00")
       await field.scrollIntoViewIfNeeded()
       await shot(page, "datum-mit-uhrzeit", width)
 
       await time.fill("")
-      await expect(day).toHaveValue("2027-02-14")
+      await expect(day).toHaveValue("14.02.2027")
       await shot(page, "datum-ohne-uhrzeit", width)
       await publish(page)
       expect(await stored()).toBe("2027-02-14")

@@ -6,7 +6,7 @@ import { useNarrow } from "./Dock.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { Kind } from "./Kind.ts"
-import { Lines } from "./Kollegen.tsx"
+import { Lines, WritesHere } from "./Kollegen.tsx"
 import { Panel } from "./Panel.ts"
 import { People } from "./People.ts"
 import { Press } from "./Press.tsx"
@@ -111,6 +111,7 @@ export function Verlauf({ editing, controller, at }: { readonly editing: Editor.
           Schließen
         </button>
       </header>
+      <WritesHere />
       {problem !== null && (
         <p className="problem" role="alert">
           <span className="problem-mk" aria-hidden="true">!</span> {problem}

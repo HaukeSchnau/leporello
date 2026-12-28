@@ -38,12 +38,28 @@
   min-height: calc(3 * 1.4em + 12px);
 }
 
-/* A window whose content changes is as high from the start as it gets, and its buttons stay at its foot. */
+/* A window whose content changes is as high from the start as it gets, and its buttons stay at its foot. One that needs
+   more than that has all the screen gives, from its own top on when the need comes while it is open (RichTextInput.tsx). */
 .dlg-steady[open] {
   display: flex;
   flex-direction: column;
   height: min(600px, calc(100dvh - 32px));
   max-height: none;
+}
+/* Three photos stand side by side, each with its words below it. */
+.dlg-steady:has(.lst-grid) {
+  width: min(720px, calc(100vw - 32px));
+}
+.dlg-steady .lst-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 42%), 1fr));
+}
+
+/* What lies behind a window stays where it is, wherever the wheel is. A scroll bar that was there leaves its room (Scroll.ts). */
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+html[data-bar]:has(dialog:modal) {
+  scrollbar-gutter: stable;
 }
 .dlg-steady > form {
   flex: 1;
@@ -120,7 +136,7 @@
   }
 }
 
-/* The column goes on: a shade at its foot while there is more below. A browser without scroll timelines shows none. */
+/* The column goes on, or the window: a shade at its foot while there is more below. A browser without scroll timelines shows none. */
 @keyframes goes-on {
   from,
   97% {
@@ -130,19 +146,26 @@
     opacity: 0;
   }
 }
-@media (min-width: 900px) {
+.dlg-scroll::after,
+.ws-card::after {
+  content: "";
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  display: block;
+  height: 28px;
+  margin-top: -28px;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--c-ink) 14%, transparent));
+  opacity: 0;
+  pointer-events: none;
+  animation: goes-on linear both;
+  animation-timeline: scroll(nearest block);
+}
+.ws-card::after {
+  bottom: -30px;
+}
+@media (max-width: 899px) {
   .ws-card::after {
-    content: "";
-    position: sticky;
-    z-index: 2;
-    bottom: -30px;
-    display: block;
-    height: 28px;
-    margin-top: -28px;
-    background: linear-gradient(transparent, color-mix(in srgb, var(--c-ink) 14%, transparent));
-    opacity: 0;
-    pointer-events: none;
-    animation: goes-on linear both;
-    animation-timeline: scroll(nearest block);
+    content: none;
   }
 }

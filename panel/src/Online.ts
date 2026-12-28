@@ -16,6 +16,8 @@ export interface Facts {
   readonly moved: boolean
   /** Whether a change of the record waits for its time. */
   readonly scheduled: boolean
+  /** Whether it is a file that stands on no Page, so that no visitor comes upon it. */
+  readonly unused: boolean
 }
 
 /** What the button does: "Veröffentlichen" always means that visitors see this now. */
@@ -32,21 +34,23 @@ export interface Stand {
 
 const isOffline = (live: string | null) => live === null || live === "draft"
 
+/** "Online" beside "Gespeichert" left open which of the two visitors see. */
+export const STILL_THE_OLD = "Online ist noch die bisherige Fassung"
+
 export const of = (facts: Facts): Stand => {
   const { live, waiting } = facts
   const act: Act = facts.deletes ? "delete" : !isOffline(live) && facts.wants === "draft" ? "offline" : "publish"
-  const now = live === null ? "Entwurf, noch nicht online" : live === "draft" ? "Nicht online" : "Online"
+  const now = facts.unused ? "Auf keiner Seite" : live === null ? "Entwurf, noch nicht online" : live === "draft" ? "Nicht online" : "Online"
   const changed = waiting > 0 || act !== "publish"
   const says = ((): string => {
     if (act === "delete") return `${now}, soll gelöscht werden`
     if (act === "offline") return `${now}, soll von der Website`
-    if (waiting === 0 || isOffline(live) || facts.moved) return now
-    // "Online" beside "Gespeichert" left open which of the two visitors see.
-    return "Online ist noch die bisherige Fassung"
+    if (waiting === 0 || isOffline(live) || facts.moved || facts.unused) return now
+    return STILL_THE_OLD
   })()
   const besides = facts.moved && changed ? ", inzwischen online geändert" : facts.scheduled && !changed && live !== null ? ". Eine Änderung ist geplant" : ""
   return {
-    mark: facts.moved && changed ? "conf" : live === null ? "draft" : changed ? "edit" : isOffline(live) ? "offline" : "online",
+    mark: facts.moved && changed ? "conf" : live === null ? "draft" : changed ? "edit" : isOffline(live) || facts.unused ? "offline" : "online",
     says: `${says}${besides}`,
     act,
     ready: changed || isOffline(live),

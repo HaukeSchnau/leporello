@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest"
 import { Online } from "./Online.ts"
 
-const facts: Online.Facts = { live: "listed", wants: "listed", waiting: 0, deletes: false, moved: false, scheduled: false }
+const facts: Online.Facts = { live: "listed", wants: "listed", waiting: 0, deletes: false, moved: false, scheduled: false, unused: false }
 
 describe("Online.of, the states of docs/spec.md", () => {
   test.each([

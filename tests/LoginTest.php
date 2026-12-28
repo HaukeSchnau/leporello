@@ -41,7 +41,7 @@ final class LoginTest extends TestCase
             self::assertContains($attribute, $attributes);
         }
         $body = self::decode($response['body']);
-        self::assertSame(['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna'], $body['account']);
+        self::assertSame(['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna@backstube-moewe.test'], $body['account']);
         self::assertIsString($body['csrf']);
         self::assertStringNotContainsString('$argon2', $response['body']);
         self::assertStringNotContainsString('$2y$', $response['body']);

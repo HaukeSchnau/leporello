@@ -134,6 +134,8 @@ const PageSummary = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   /** Whether the menu has it. Only a Page whose Template has a switch for that has the key. */
   inMenu: Schema.optionalKey(Schema.Boolean),
+  /** Whether the overview above shows a card of it. Only a Page whose Template has a switch for that has the key. */
+  hasCard: Schema.optionalKey(Schema.Boolean),
   /** The date its Template lists it by, null while it is empty. Only a Page of such a Template has the key. */
   date: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** What the list of its Area shows of it. Only a Page of an Area has the key. */
@@ -211,8 +213,12 @@ const Pages = Schema.Struct({
   site: Schema.NullOr(PageSummary),
   discarded: Schema.Array(Discarded),
   drafts: Schema.Array(TeamDraft),
+  /** Whether anyone else can log in. */
+  team: Schema.Boolean,
   /** The day on the Site's clock. */
   today: Schema.String,
+  /** Whether the library holds a PDF. */
+  documents: Schema.Boolean,
 })
 export interface Pages extends Schema.Schema.Type<typeof Pages> {}
 
@@ -846,6 +852,13 @@ export const page = (id: string) => send("GET", `pages/${id}`).pipe(Effect.flatM
 const PreviewLink = Schema.Struct({ id: Schema.String, createdAt: Schema.String, expiresAt: Schema.String, url: Schema.NullOr(Schema.String) })
 /** A living link that shows the whole Site with the editor's draft applied. One from a release that kept no address has none. */
 export interface PreviewLink extends Schema.Schema.Type<typeof PreviewLink> {}
+const Writing = Schema.Struct({ by: Schema.String, record: Schema.String, title: Schema.NullOr(Schema.String) })
+/** Somebody else at work, and on what. */
+export interface Writing extends Schema.Schema.Type<typeof Writing> {}
+
+/** Who else is at work now, on what the person may change. */
+export const writing = send("GET", "writing").pipe(Effect.flatMap(decode(Schema.Struct({ writing: Schema.Array(Writing) }))), Effect.map((answer) => answer.writing))
+
 /** The links to a draft, and the names of everyone else who sees it without one. */
 const PreviewLinks = Schema.Struct({ links: Schema.Array(PreviewLink), team: Schema.optionalKey(Schema.Array(Schema.String)) })
 export interface PreviewLinks extends Schema.Schema.Type<typeof PreviewLinks> {}
@@ -898,10 +911,10 @@ const Taken = Schema.Struct({
 /** What came of taking a colleague's draft over. */
 export interface Taken extends Schema.Schema.Type<typeof Taken> {}
 
-/** Makes the colleague's draft `id` the person's own. */
 /** A draft of anyone's as the team sees it. */
 export const teamDraft = (id: string) => send("GET", `drafts/${id}`).pipe(Effect.flatMap(decode(Schema.Struct({ draft: TeamDraft }))), Effect.map(({ draft }) => draft))
 
+/** Makes the colleague's draft `id` the person's own. */
 export const takeDraft = (options: { readonly csrf: string; readonly id: string }) => send("POST", `drafts/${options.id}/take`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(Taken)))
 
 /** Where the Site renders the Page of the draft `id`: with the draft applied, or as visitors see it. */

@@ -94,7 +94,7 @@ final class FilesApiTest extends TestCase
         $versions = self::list($file['versions']);
         self::assertNull($file['next']);
         self::assertSame([[$next, true], [$old, false]], array_map(static fn (array $entry): array => [$entry['version'], $entry['current']], $versions));
-        self::assertSame('anna', self::at($versions, 0, 'who', 'name'));
+        self::assertSame('anna@backstube-moewe.test', self::at($versions, 0, 'who', 'name'));
         self::assertIsString(self::at($versions, 0, 'at'));
 
         self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => $id])['status']);
@@ -107,6 +107,37 @@ final class FilesApiTest extends TestCase
         $this->publishDraft(self::BROT);
         self::assertSame($next, $this->record(self::BROT)['file']);
         self::assertSame(404, $this->api('POST', 'media/' . self::BROT . '/version', ['name' => '0123456789abcdef.jpg'])['status']);
+    }
+
+    public function testAVersionThatWaitsInADraftLeavesTheSearchAloneUntilItIsOnline(): void
+    {
+        $this->writePage('downloads', self::DOWNLOADS, 'downloads', ['title' => 'Downloads', 'pflicht' => [['id' => 'it_01JFQ9D0C00000000000000001', 'fields' => ['datei' => self::PREISLISTE]]]]);
+        // A hand edit has no log entry, so where files are used is read anew.
+        @unlink("$this->site/storage/state/media-uses.json");
+        self::assertSame(200, $this->api('PUT', 'media/' . self::PREISLISTE . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Preise']]])['status']);
+        $this->publishDraft(self::PREISLISTE);
+        $found = fn (string $word): mixed => self::decode($this->leporello(['search', $word])[1])['total'];
+        self::assertSame(1, $found('Preise'));
+        $manifest = $this->read('search/de/manifest.json');
+
+        self::assertSame(201, $this->newVersion(self::PREISLISTE, 'Preise 2027.pdf', self::textPdf(['Kürbiskernbrot 4,80 €']))['status']);
+
+        self::assertSame(0, $found('Kürbiskernbrot'));
+        self::assertSame($manifest, $this->read('search/de/manifest.json'), 'Nobody finds what is not online, so whoever sends it does not wait for a new index.');
+
+        $this->publishDraft(self::PREISLISTE);
+        self::assertSame(1, $found('Kürbiskernbrot'));
+    }
+
+    public function testTheListOfPagesSaysWhetherThereIsADocument(): void
+    {
+        self::assertTrue(self::body($this->api('GET', 'pages'))['documents']);
+
+        $plan = self::body($this->api('POST', 'media/deletion', ['files' => [self::PREISLISTE]]));
+        $deleted = $this->api('POST', 'media/deletion', ['files' => [self::PREISLISTE], 'agreed' => self::at($plan, 'plan', 'hash')]);
+
+        self::assertSame(200, $deleted['status'], $deleted['body']);
+        self::assertFalse(self::body($this->api('GET', 'pages'))['documents']);
     }
 
     public function testANewVersionJoinsWhatTheDraftSaysAlreadyAndTakesThePlaceOfTheOneChosenBefore(): void
@@ -253,7 +284,7 @@ final class FilesApiTest extends TestCase
         $plan = $this->plan([$a, $b]);
 
         self::assertSame([$b], $plan['files']);
-        self::assertSame([$a, 'draft', 'ben'], [self::at($plan, 'kept', 0, 'file'), self::at($plan, 'kept', 0, 'why'), self::at($plan, 'kept', 0, 'who', 'name')]);
+        self::assertSame([$a, 'draft', 'ben@backstube-moewe.test'], [self::at($plan, 'kept', 0, 'file'), self::at($plan, 'kept', 0, 'why'), self::at($plan, 'kept', 0, 'who', 'name')]);
     }
 
     public function testADeletionThatIsNoLongerWhatThePersonSawAsksAgain(): void

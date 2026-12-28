@@ -16,7 +16,8 @@ const summary = (uploads: ReadonlyArray<Uploads.Upload>): string => {
 
 /** The uploads of one Field, or all of them. */
 export function UploadList({ uploads, place }: { readonly uploads: Uploads.Controller; readonly place?: string }) {
-  const all = useAtomValue(Uploads.uploadsAtom)
+  // One the person is asked about has a window of its own (Dokumente.tsx), and its row would push the list down behind that.
+  const all = useAtomValue(Uploads.uploadsAtom).filter((upload) => upload.state.kind !== "asking")
   const rows = place === undefined ? all : all.filter((upload) => upload.place === place)
   const broken = rows.filter((upload) => upload.state.kind === "failed" && upload.state.again)
   if (rows.length === 0) return null
@@ -67,7 +68,7 @@ function Row({ upload, uploads }: { readonly upload: Uploads.Upload; readonly up
               Hochgeladen, wartet auf <a href={`#/seiten/${upload.list?.record}`}>{upload.list?.title}</a>
             </>
           ) : (
-            STATE[state.kind]
+            state.kind !== "asking" && STATE[state.kind]
           )}
         </span>
       )}
@@ -121,12 +122,13 @@ export function UploadSign() {
   const failed = all.filter((upload) => upload.state.kind === "failed").length
   const held = all.filter((upload) => upload.state.kind === "held")
   const isWaiting = useAtomValue(Uploads.waitingAtom)
+  const isAsking = all.some((upload) => upload.state.kind === "asking")
   const isBusy = active.length > 0 || held.length > 0 || isWaiting
   useEffect(() => {
-    if (!isBusy) return
+    if (!isBusy && !isAsking) return
     const ask = (event: BeforeUnloadEvent) => {
       // A new version goes on by itself at the next visit, so nobody has to stay for it.
-      if (held.length > 0 || isWaiting || active.some((upload) => upload.exchanges === undefined || !Kept.isSafe(upload.key))) event.preventDefault()
+      if (held.length > 0 || isWaiting || isAsking || active.some((upload) => upload.exchanges === undefined || !Kept.isSafe(upload.key))) event.preventDefault()
     }
     window.addEventListener("beforeunload", ask)
     return () => window.removeEventListener("beforeunload", ask)

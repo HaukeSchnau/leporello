@@ -29,6 +29,7 @@ use Leporello\Users\People;
  * The drafts of the team: whose they are, what each would change, and how someone takes a colleague's over. Everyone
  * sees, and may take, each draft of what they may change. PanelApi has checked the session and the Right.
  *
+ *     GET  writing                 who else is at work now, and on what
  *     GET  drafts/<cs_>            whose it is, and what it would change
  *     GET  drafts/<cs_>/preview    the Page with it applied
  *     GET  drafts/<cs_>/online     the Page as visitors see it, to compare
@@ -67,6 +68,14 @@ final readonly class DraftsApi
     public function all(Account $account): array
     {
         return array_map(fn (ChangeSet $set): array => $this->entry($account, $set), $this->theirs($this->sets->allDrafts()));
+    }
+
+    /** @return list<array{by: string, record: string, title: ?string}> who else saved a moment ago what the person may change, the last one first */
+    public function writing(Account $account): array
+    {
+        $now = array_filter($this->theirs($this->sets->allDrafts()), static fn (ChangeSet $set): bool => $set->author !== PanelApi::author($account) && self::isWritten($set));
+
+        return array_values(array_map(fn (ChangeSet $set): array => ['by' => $this->people->who($set->author)['name'], 'record' => (string) $set->record(), 'title' => $this->title($set)], $now));
     }
 
     /** @return list<array{id: string, record: string, title: ?string, what: non-empty-list<string>, at: ?string, created?: string}> the drafts the person discarded and can have back, the last one first */
@@ -222,12 +231,11 @@ final readonly class DraftsApi
     {
         $record = (string) $set->record();
         $new = EditingChangeSets::newPage($set, $record);
-        $at = strtotime((string) $set->updatedAt());
 
         return [
             'id' => $set->id,
             'record' => $record,
-            'title' => $new === null ? Titles::purpose($this->pages, $record) ?? $this->titles->of($record) : (is_string($title = $new[1]->field('title')) ? $title : null),
+            'title' => $this->title($set),
             'by' => $this->people->who($set->author)['name'],
             'mine' => $set->author === PanelApi::author($account),
             'changes' => count($this->sets->shown($set)),
@@ -235,8 +243,27 @@ final readonly class DraftsApi
             'days' => EditingChangeSets::days($set->updatedAt()),
             'since' => $set->createdAt(),
             'at' => $set->updatedAt(),
-            'writing' => $at !== false && TestHooks::time() - $at < self::WRITING,
+            'writing' => self::isWritten($set),
         ] + ($new === null ? [] : ['created' => $new[1]->template]) + $this->file($set, $record);
+    }
+
+    /** What the panel calls the record of $set: a new Page by the title it has so far. */
+    private function title(ChangeSet $set): ?string
+    {
+        $record = (string) $set->record();
+        $new = EditingChangeSets::newPage($set, $record);
+        if ($new === null) {
+            return Titles::purpose($this->pages, $record) ?? $this->titles->of($record);
+        }
+
+        return is_string($title = $new[1]->field('title')) ? $title : null;
+    }
+
+    private static function isWritten(ChangeSet $set): bool
+    {
+        $at = strtotime((string) $set->updatedAt());
+
+        return $at !== false && TestHooks::time() - $at < self::WRITING;
     }
 
     /** @return array{file?: array{url: string, type: string}} where to look at the file that $set puts in place of the one online */

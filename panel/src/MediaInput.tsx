@@ -14,6 +14,10 @@ import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
 import { Worded } from "./Worded.tsx"
 
+/** How many of the Page's own photos are offered for its large one. */
+const OWN = 6
+const NONE: ReadonlyArray<string> = []
+
 /** How the panel names a file: by its title, else its alt text. */
 const nameOf = (file: Api.MediaFile) => file.title ?? file.alt ?? `${Kind.short(file.type)} ohne Titel`
 
@@ -67,6 +71,13 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
   const needsAlt = field.requireAlt === true && chosen !== undefined && alt === null
   const other = onlyImages ? "Anderes Foto hochladen" : "Andere Datei hochladen"
   const message = needsAlt ? undefined : problem
+  // The large photo of a report is mostly one that stands in it already. An entry of a list brings its own.
+  const others = useAtomValue(Editor.otherPhotosAtom(path))
+  // They stay once one is chosen, and don't come when one is taken out, so that no button moves.
+  const record = useAtomValue(Editor.recordAtom)
+  const [started, setStarted] = useState({ record, empty: value === null })
+  if (started.record !== record) setStarted({ record, empty: value === null })
+  const own = !onlyImages || !started.empty || path.includes("/") || others === "" ? NONE : others.split(" ").filter((id) => library.kind !== "loaded" || files.some((file) => file.id === id)).slice(0, OWN)
 
   return (
     <fieldset className="fld img" aria-describedby={`${id}-about`}>
@@ -87,6 +98,26 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
           {chosen !== undefined && !onlyImages && <small className="hint"> {Kind.measures(chosen.record.file)}</small>}
         </span>
       </div>
+      {own.length > 0 && (
+        <div className="img-own" role="group" aria-label="Von dieser Seite">
+          <span className="hint">Von dieser Seite nehmen:</span>
+          {own.map((id) => {
+            const file = files.find((candidate) => candidate.id === id)
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-label={file === undefined ? "Foto von dieser Seite" : nameOf(file)}
+                disabled={file === undefined || busy}
+                aria-pressed={id === value}
+                onClick={() => choose(id)}
+              >
+                {file !== undefined && <Thumb type={file.type} src={file.thumbnail} />}
+              </button>
+            )
+          })}
+        </div>
+      )}
       <div className="img-acts">
         <label className="btn-sm img-up" data-busy={busy ? "" : undefined}>
           <input

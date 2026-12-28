@@ -321,14 +321,23 @@ final readonly class Library
     }
 
     /**
-     * Every PDF text in the library as `<md_ ID>/<name>`, sorted. A new one is the only change to
-     * what search finds that the Change log does not record.
+     * The PDF texts of the current versions of the files in $of, as `<md_ ID>/<name>`, sorted. A new one is the
+     * only change to what search finds that the Change log does not record. One of a version that waits in a draft
+     * changes nothing yet, and Publish records it.
      *
+     * @param array<string, mixed> $of by file ID
      * @return list<string>
      */
-    public function texts(): array
+    public function texts(array $of): array
     {
-        $texts = array_map(static fn (string $path) => basename(dirname($path)) . '/' . basename($path), glob("$this->folder/md_*/*.txt") ?: []);
+        $texts = [];
+        foreach (glob("$this->folder/md_*/*.txt") ?: [] as $path) {
+            [$id, $name] = [basename(dirname($path)), basename($path)];
+            $current = isset($of[$id]) ? $this->get($id)?->file()['name'] : null;
+            if ($current !== null && PdfText::name($current) === $name) {
+                $texts[] = "$id/$name";
+            }
+        }
         sort($texts, SORT_STRING);
 
         return $texts;

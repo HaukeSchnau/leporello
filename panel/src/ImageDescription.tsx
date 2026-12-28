@@ -88,6 +88,7 @@ function OwnCaption({ file, path, controller }: { readonly file: Api.MediaFile; 
           id={id}
           className={refused === undefined ? "in" : "in bad"}
           rows={1}
+          enterKeyHint="next"
           aria-invalid={refused !== undefined}
           aria-describedby={`${id}-about`}
           value={text}

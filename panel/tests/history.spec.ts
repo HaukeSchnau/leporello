@@ -121,7 +121,7 @@ for (const width of [1440, 390]) {
       expect((await page.request.get(`${site.url}/kontakt/`)).status()).toBe(410)
 
       await page.goto(`${site.url}/panel/#/papierkorb`)
-      await expect(page.getByRole("listitem").filter({ hasText: "gelöscht von anna, heute" })).toContainText("Kontakt")
+      await expect(page.getByRole("listitem").filter({ hasText: "gelöscht von anna@backstube-moewe.test, heute" })).toContainText("Kontakt")
       await page.getByRole("button", { name: "„Kontakt“ zurückholen" }).click()
 
       await expect(page.getByRole("status").filter({ hasText: "„Kontakt“ ist wieder online." })).toBeVisible()
@@ -268,7 +268,7 @@ test("the whole website's history is there by person and by Page, and leads to t
   const lines = page.getByRole("list", { name: "Alle Änderungen" }).getByRole("listitem")
   await expect(lines).toHaveText([/Kontakt und Anfahrt.*Du, heute/, /Kurs.*Titel: „Kurs“ statt „Brotbackkurs“/])
 
-  await page.getByRole("combobox", { name: "Von wem" }).selectOption({ label: "anna (du)" })
+  await page.getByRole("combobox", { name: "Von wem" }).selectOption({ label: "anna@backstube-moewe.test (du)" })
   await expect(lines).toHaveCount(1)
   await page.getByRole("combobox", { name: "Von wem" }).selectOption({ label: "Von allen" })
   await page.getByRole("combobox", { name: "Auf welcher Seite" }).selectOption({ label: "Kurs" })

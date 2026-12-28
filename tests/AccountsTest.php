@@ -60,7 +60,7 @@ final class AccountsTest extends TestCase
         self::assertSame(400, $this->api('PUT', 'account/name', ['name' => 7], as: $ben)['status']);
 
         self::assertSame(200, $this->api('PUT', 'account/name', ['name' => ''], as: $ben)['status']);
-        self::assertSame('ben', self::array(self::decode($this->api('GET', 'session', as: $ben)['body'])['account'] ?? null)['displayName'] ?? null, 'Without a name, what stands before the @.');
+        self::assertSame('ben@backstube-moewe.test', self::array(self::decode($this->api('GET', 'session', as: $ben)['body'])['account'] ?? null)['displayName'] ?? null, 'Without a name, the address: what stands before the @ can be anyone.');
     }
 
     public function testAnAdminCreatesAnEditorWhoSetsTheirOwnPasswordWithAOneTimeLink(): void
@@ -73,7 +73,7 @@ final class AccountsTest extends TestCase
         $account = self::array($body['account'] ?? null);
         $id = self::string($account['id'] ?? null);
         self::assertMatchesRegularExpression('/\Aus_[0-9A-Z]{26}\z/', $id);
-        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'invited', 'enrolling' => false, 'wasIn' => false], array_diff_key($account, ['createdAt' => true, 'linkExpiresAt' => true]));
+        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben@backstube-moewe.test', 'status' => 'invited', 'enrolling' => false, 'wasIn' => false], array_diff_key($account, ['createdAt' => true, 'linkExpiresAt' => true]));
         $link = self::array($body['link'] ?? null);
         $token = self::string($link['token'] ?? null);
         self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{43}\z/', $token, '256 random bits');
@@ -89,7 +89,7 @@ final class AccountsTest extends TestCase
         $set = $this->setPassword($token, self::BENS_PASSWORD);
 
         self::assertSame(200, $set['status'], $set['body']);
-        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben'], self::decode($set['body'])['account']);
+        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben@backstube-moewe.test'], self::decode($set['body'])['account']);
         self::assertMatchesRegularExpression('/\Aleporello_session=[A-Za-z0-9_-]{43}; Path=\/panel\/;/', $set['headers']['set-cookie'], 'The link logs Ben in.');
         self::assertSame(200, $this->logInResponse(self::BEN, self::BENS_PASSWORD)['status']);
         self::assertSame(404, $this->setPassword($token, 'Ein anderes Passwort')['status'], 'The link works once.');
@@ -184,10 +184,10 @@ final class AccountsTest extends TestCase
         self::assertSame(200, $listed['status'], $listed['body']);
         $accounts = array_map(static fn (mixed $account): array => array_diff_key(self::array($account), ['createdAt' => true]), self::array(self::decode($listed['body'])['accounts'] ?? null));
         self::assertSame([
-            ['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => true],
-            ['id' => $ben, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => true],
-            ['id' => $carla, 'email' => 'carla@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'carla', 'status' => 'invited', 'linkExpiresAt' => $carlas, 'enrolling' => false, 'wasIn' => false],
-            ['id' => $dirk, 'email' => 'dirk@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'dirk', 'status' => 'disabled', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => false],
+            ['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna@backstube-moewe.test', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => true],
+            ['id' => $ben, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben@backstube-moewe.test', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => true],
+            ['id' => $carla, 'email' => 'carla@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'carla@backstube-moewe.test', 'status' => 'invited', 'linkExpiresAt' => $carlas, 'enrolling' => false, 'wasIn' => false],
+            ['id' => $dirk, 'email' => 'dirk@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'dirk@backstube-moewe.test', 'status' => 'disabled', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => false],
         ], $accounts, 'Oldest first.');
         self::assertStringNotContainsString('passwordHash', $listed['body']);
         self::assertStringNotContainsString('$argon2', $listed['body']);

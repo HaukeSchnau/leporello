@@ -28,16 +28,22 @@ export const HIT = "data-leporello-hit"
 const OURS: ReadonlySet<string> = new Set([SELECTED, CURRENT, HIT])
 const OWN_STYLE = "data-leporello-style"
 
+/** What shows where one is: a grey that lets the page through, on light and on dark. A thin black frame looked like one of the Site's own. */
+const HALO = "rgb(128 128 128 / 0.4)"
+const TINT = "rgb(128 128 128 / 0.24)"
+
 /** Marks drawn into the page: the panel's ink outline, never the Site's colours. */
 const MARKS = `
 body, body * { cursor: default !important; }
 [${SECTION}]:hover { outline: 1px dashed #5f6267; outline-offset: -1px; }
-[${SECTION}][${SELECTED}] { outline: 2px solid #18191b; outline-offset: -2px; }
+[${SECTION}][${SELECTED}]:not(:has([${CURRENT}])) { outline: 4px solid ${HALO}; outline-offset: -4px; }
 [${FIELD}], [${FIELD}] * { cursor: text !important; }
 img[${FIELD}], [${FIELD}^="${SITE}"], [${HIT}], [${HIT}] * { cursor: pointer !important; }
 [${HIT}] { outline: 1px dashed #5f6267; outline-offset: 3px; }
 [${FIELD}]:hover { outline: 1px dashed #5f6267; outline-offset: 3px; }
-[${FIELD}][${CURRENT}] { outline: 1px solid #18191b; outline-offset: 3px; }
+[${FIELD}][${CURRENT}="block"] { outline: 4px solid ${HALO}; outline-offset: 2px; }
+[${CURRENT}="words"]:not([${EDITING}]) { box-shadow: inset 0 0 0 100vmax ${TINT} !important; }
+[${FIELD}][${CURRENT}="words"]:not([${EDITING}]) { box-shadow: inset 0 0 0 100vmax ${TINT}, 0 0 0 4px ${TINT} !important; }
 [${EDITING}], [${EDITING}]:hover { outline: 2px solid #18191b !important; outline-offset: 3px; cursor: text !important; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 [${EDITING}]:empty { min-width: 4em; min-height: 1lh; }
 span[${EDITING}]:empty, a[${EDITING}]:empty { display: inline-block; }
@@ -167,6 +173,25 @@ export const sections = (page: Document): ReadonlyArray<{ readonly path: string;
   [...page.querySelectorAll(`[${SECTION}]`)].map((element) => ({ path: element.getAttribute(SECTION) ?? "", element }))
 
 export const fieldElements = (page: Document, path: string): ReadonlyArray<HTMLElement> => [...page.querySelectorAll<HTMLElement>(`[${FIELD}="${CSS.escape(path)}"]`)]
+
+/** The elements that show a Field, and in place of several that make up all of one part of the page, such as the day and the month on a leaf of a calendar, that part. */
+const partsOf = (page: Document, path: string): ReadonlySet<HTMLElement> => {
+  const pieces = fieldElements(page, path)
+  const isAllOf = (around: HTMLElement) => {
+    const walk = page.createTreeWalker(around, NodeFilter.SHOW_TEXT)
+    while (walk.nextNode()) if (walk.currentNode.nodeValue?.trim() !== "" && !pieces.some((piece) => piece.contains(walk.currentNode))) return false
+    return pieces.filter((piece) => around.contains(piece)).length > 1
+  }
+  return new Set(pieces.map((piece) => [piece.parentElement, piece.parentElement?.parentElement].findLast((around) => around != null && !around.contains(page.body) && isAllOf(around)) ?? piece))
+}
+
+/** Up to this height a tint shows where one is. A whole text would look switched off with it, so it gets a ring. */
+const WORDS = 120
+
+/** Marks what shows a Field. */
+export const markCurrent = (page: Document, path: string) => {
+  for (const part of partsOf(page, path)) part.setAttribute(CURRENT, part.localName === "img" || part.getBoundingClientRect().height > WORDS ? "block" : "words")
+}
 
 /** Each Embed's rendered nodes inside `root`, by the Embed's ID. */
 export const embedsIn = (root: Node): ReadonlyMap<string, ReadonlyArray<Node>> => {

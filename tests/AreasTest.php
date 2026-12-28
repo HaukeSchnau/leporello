@@ -52,7 +52,7 @@ final class AreasTest extends TestCase
                         Date::make('start', 'Beginn')->required()->withTime(optional: true),
                         Date::make('ende', 'Ende')->withTime(optional: true),
                     ),
-                    Template::make('liste', 'Liste')->filteredBy('neuigkeit', 'stufe')->menuField('ohneMenue', hides: true)->fields($titel(), Toggle::make('ohneMenue', 'Nicht im Menü')),
+                    Template::make('liste', 'Liste')->filteredBy('neuigkeit', 'stufe')->menuField('ohneMenue', hides: true)->cardField('karte')->fields($titel(), Toggle::make('ohneMenue', 'Nicht im Menü'), Toggle::make('karte', 'Karte zeigen')),
             PHP, (string) file_get_contents($schema)));
         foreach (['neuigkeit', 'fest', 'liste'] as $template) {
             file_put_contents($this->release() . "/site/templates/$template.php", '<h1><?= $page->title ?></h1>');
@@ -95,14 +95,16 @@ final class AreasTest extends TestCase
         self::assertSame(['until' => '2027-02-11T18:00'], $this->listed('pg_01JFQ9SPRECHTAG00000000000'));
     }
 
-    public function testAPageSaysWhetherTheMenuHasItWhereASwitchDecidesThat(): void
+    public function testAPageSaysWhetherTheMenuAndTheOverviewHaveItWhereASwitchDecidesThat(): void
     {
         $this->page('drin', 'pg_01JFQ9DR1N0000000000000000', 'liste', ['title' => 'Drin']);
-        $this->page('fehlt', 'pg_01JFQ9FEH1T000000000000000', 'liste', ['title' => 'Fehlt', 'ohneMenue' => true]);
+        $this->page('fehlt', 'pg_01JFQ9FEH1T000000000000000', 'liste', ['title' => 'Fehlt', 'ohneMenue' => true, 'karte' => true]);
         $inMenu = array_column($this->pages(), 'inMenu', 'id');
+        $hasCard = array_column($this->pages(), 'hasCard', 'id');
 
         self::assertSame([true, false], [$inMenu['pg_01JFQ9DR1N0000000000000000'], $inMenu['pg_01JFQ9FEH1T000000000000000']]);
-        self::assertArrayNotHasKey(self::KURS, $inMenu, 'Its Template has no switch.');
+        self::assertSame([false, true], [$hasCard['pg_01JFQ9DR1N0000000000000000'], $hasCard['pg_01JFQ9FEH1T000000000000000']]);
+        self::assertArrayNotHasKey(self::KURS, $inMenu + $hasCard, 'Its Template has no switch.');
     }
 
     public function testEveryoneSeesTheDraftsOfAllAndWhoseTheyAre(): void
@@ -114,8 +116,8 @@ final class AreasTest extends TestCase
         $this->anna = $this->logInAs(self::BEN, 'Roggen und Dinkel 42');
         self::assertSame(200, $this->autosave(0, ['title' => 'Backkurs'])['status']);
 
-        $own = ['record' => self::KURS, 'title' => 'Brotbackkurs', 'by' => 'ben', 'mine' => true, 'changes' => 1, 'days' => 0];
-        $new = ['record' => self::string(self::decode($created['body'])['id'] ?? null), 'title' => 'Neuer Ofen', 'by' => 'anna', 'mine' => false, 'changes' => 3, 'days' => 0, 'created' => 'neuigkeit'];
+        $own = ['record' => self::KURS, 'title' => 'Brotbackkurs', 'by' => 'ben@backstube-moewe.test', 'mine' => true, 'changes' => 1, 'days' => 0];
+        $new = ['record' => self::string(self::decode($created['body'])['id'] ?? null), 'title' => 'Neuer Ofen', 'by' => 'anna@backstube-moewe.test', 'mine' => false, 'changes' => 3, 'days' => 0, 'created' => 'neuigkeit'];
         self::assertEqualsCanonicalizing([$own, $new], $this->drafts());
         self::assertNotContains($new['record'], array_column($this->pages(), 'id'), 'It is no Page yet that Ben could open.');
 

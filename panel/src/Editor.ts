@@ -626,6 +626,13 @@ const undescribedAtom = Atom.make((get): ReadonlyArray<AltText.Photo> => {
   const seen = new Set<string>()
   return AltText.photos(open, open.draft.values).filter(({ file, isDescribed }) => !isDescribed && says(file) === "" && seen.size < seen.add(file).size)
 })
+/** The files of the photos the Page shows besides the image Field at `path`, each once, in the Page's order and apart by a space. */
+export const otherPhotosAtom = Atom.family((path: string) =>
+  Atom.make((get) => {
+    const open = editing(get(openAtom))
+    return open === undefined ? "" : [...new Set(AltText.photos(open, open.draft.values).flatMap((photo) => (photo.path === path ? [] : [photo.file])))].join(" ")
+  }),
+)
 export const undescribedCountAtom = Atom.make((get) => get(undescribedAtom).length)
 /** Where the first of them is. */
 export const undescribedPathAtom = Atom.make((get) => get(undescribedAtom)[0]?.path ?? null)
@@ -802,6 +809,20 @@ const refusals = (open: Editing, request: Draft.Request, problems: ReadonlyArray
     }),
   )
 
+/** The file as it is once `draft` is online, before it is read again: the version that waited is the one online now. */
+const exchangedIn = (media: Api.MediaDetail | null, draft: Draft): Api.MediaDetail | null => {
+  const next = media?.next ?? null
+  const file = draft.values["$file"]
+  if (media === null || next === null || !Predicate.hasProperty(file, "name") || file.name !== next.version.name) return media
+  return {
+    ...media,
+    media: { ...media.media, url: next.url, thumbnail: next.thumbnail },
+    record: { ...media.record, file: next.version },
+    versions: [{ ...next, current: true, at: new Date().toISOString(), who: null }, ...media.versions.filter(({ version }) => version.name !== next.version.name).map((entry) => ({ ...entry, current: false }))],
+    next: null,
+  }
+}
+
 /** Someone published over a conflict while the person decided it. */
 const MOVED_AGAIN = "Online hat sich inzwischen noch einmal etwas geändert. Schau dir die neue Fassung an und entscheide noch einmal."
 
@@ -830,7 +851,7 @@ const HAS_PROBLEMS = "In einem Feld steht etwas, das sich nicht speichern lässt
 const HOLDS_GONE = "Hier steht noch etwas aus einem Feld, das es so nicht mehr gibt. Kopier es dir, wenn du es noch brauchst, und schließ den Hinweis."
 
 /** This often while a record is open and seen, the panel asks what colleagues did to it: published, or have open. */
-const RECHECK_MS = 30_000
+export const RECHECK_MS = 30_000
 
 /**
  * Opens Pages, autosaves the open one, publishes it and takes a Publish back ("Rückgängig"). At most
@@ -1641,7 +1662,7 @@ export const make = (options: {
       registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => {
         const draft = onLive(editing.draft)
         // Reading the record again forgets its steps too, unless the person has typed on.
-        return { ...editing, draft: Draft.count(draft) === 0 ? Draft.withoutSteps(draft) : draft, outcome: target.created ? null : published }
+        return { ...editing, draft: Draft.count(draft) === 0 ? Draft.withoutSteps(draft) : draft, media: exchangedIn(editing.media, target.draft), outcome: target.created ? null : published }
       }))
       if (!target.created) registry.set(doingAtom, null)
       updateLeft(target.page, onLive)
@@ -2278,10 +2299,13 @@ export const make = (options: {
     csrf,
     uploads,
     onUnauthorized: unauthorized,
-    onChanged: (file) => {
-      options.onPublished()
+    onChanged: async (file) => {
       registry.update(savesAtom, (saves) => saves + 1)
-      if (current()?.page === file) void open(file)
+      const now = registry.get(openAtom)
+      // One still being read was asked for before the change, and its answer would show the file as it was. The person
+      // waits for this one, so the lists come after it.
+      if ((now.kind === "editing" || now.kind === "loading") && now.page === file) await open(file)
+      options.onPublished()
     },
   })
 

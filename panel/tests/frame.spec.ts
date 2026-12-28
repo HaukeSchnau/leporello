@@ -128,18 +128,18 @@ for (const width of [1440, 390]) {
 
         await logIn(page, site)
         const waiting = list(page, "Noch nicht online").getByRole("listitem").filter({ hasText: "Bens Neuigkeit" })
-        await expect(waiting).toContainText("Neuigkeit, ben schreibt gerade")
+        await expect(waiting).toContainText("Neuigkeit, ben@backstube-moewe.test schreibt gerade")
         const change = list(page, "Zuletzt geändert").getByRole("listitem").first()
-        await expect(change).toContainText(/Termine und Feste.*Titel: „Termine und Feste“ statt „Termine“.*ben, heute, \d\d:\d\d/)
+        await expect(change).toContainText(/Termine und Feste.*Titel: „Termine und Feste“ statt „Termine“.*ben@backstube-moewe\.test, heute, \d\d:\d\d/)
         await shot(page, "start-team")
         await change.getByRole("link").click()
         await expect(card(page).getByRole("heading", { name: "Termine und Feste" })).toBeVisible()
 
         await go(page, "Aktuelles")
         await main(page).getByRole("button", { name: "Entwürfe" }).click()
-        await expect(list(page, "Aktuelles").getByRole("listitem")).toHaveText([/^Bens Neuigkeit.*Entwurf von ben$/])
+        await expect(list(page, "Aktuelles").getByRole("listitem")).toHaveText([/^Bens Neuigkeit.*Entwurf von ben@backstube-moewe.test$/])
         await list(page, "Aktuelles").getByRole("link", { name: "Bens Neuigkeit" }).click()
-        await expect(main(page).getByRole("heading", { name: "Neue Seite von ben" })).toBeVisible()
+        await expect(main(page).getByRole("heading", { name: "Neue Seite von ben@backstube-moewe.test" })).toBeVisible()
       })
 
       test("Pages hardly anyone opens fold away, and a section starts a new Page in itself", async ({ page, site }) => {

@@ -1,7 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { type FormEvent, useContext, useEffect, useState } from "react"
+import { type FormEvent, useContext, useEffect, useId, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
+import { MomentBox, momentOf } from "./DateInput.tsx"
 import { useNarrow } from "./Dock.tsx"
 import { Editor } from "./Editor.ts"
 import { Icon } from "./Icon.tsx"
@@ -78,14 +79,17 @@ function Times(props: {
   readonly onClose: () => void
 }) {
   const zone = useAtomValue(Schedule.listAtom)?.zone
+  const id = useId()
   const [start, setStart] = Typed.useTyped(`${props.name} beginn`, props.start)
   const [end, setEnd] = Typed.useTyped(`${props.name} ende`, props.end)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const submit = (event: FormEvent) => {
     event.preventDefault()
+    const [from, until] = [start === null ? null : (momentOf(start) ?? undefined), start === null ? (momentOf(end) ?? undefined) : momentOf(end)]
+    if (from === undefined || until === undefined) return setProblem("Bitte gib Datum und Uhrzeit an, zum Beispiel 11.02.2027 und 14:30.")
     setBusy(true)
-    void props.onSubmit(start, end === "" ? null : end).then((refused) => {
+    void props.onSubmit(from, until).then((refused) => {
       setBusy(false)
       setProblem(refused)
     })
@@ -94,15 +98,20 @@ function Times(props: {
     <form className="gpl-times" onSubmit={submit}>
       <div className="gpl-fields">
         {start !== null && (
-          <label className="fld">
-            <span className="fld-l">{props.offline === true ? "Nicht mehr online ab" : "Online ab"}</span>
-            <input className="in" type="datetime-local" value={start} required autoFocus onChange={(event) => setStart(event.currentTarget.value)} />
-          </label>
+          <div className="fld">
+            <label className="fld-l" htmlFor={`${id}-start`}>
+              {props.offline === true ? "Nicht mehr online ab" : "Online ab"}
+            </label>
+            <MomentBox id={`${id}-start`} timeLabel="Uhrzeit zum Beginn" value={start} focused onChange={setStart} />
+          </div>
         )}
-        <label className="fld">
-          <span className="fld-l">{props.offline === true ? "Wieder online ab" : "Wieder zurück am"}{start === null ? "" : " (freiwillig)"}</span>
-          <input className="in" type="datetime-local" value={end} required={start === null} onChange={(event) => setEnd(event.currentTarget.value)} />
-        </label>
+        <div className="fld">
+          <label className="fld-l" htmlFor={`${id}-end`}>
+            {props.offline === true ? "Wieder online ab" : "Wieder zurück am"}
+            {start === null ? "" : " (freiwillig)"}
+          </label>
+          <MomentBox id={`${id}-end`} timeLabel="Uhrzeit zum Ende" value={end} onChange={setEnd} />
+        </div>
       </div>
       {zone !== undefined && <p className="gpl-hint">Es gilt die Uhr der Website: {zone}.</p>}
       {problem !== null && (

@@ -43,7 +43,7 @@ final class HistoryApiTest extends TestCase
         $history = $this->history();
 
         self::assertSame([
-            ['record' => self::KONTAKT, 'kind' => 'page', 'title' => 'Kontakt und Anfahrt', 'who' => ['id' => $benId, 'name' => 'ben.otto'], 'what' => ['Titel: „Kontakt und Anfahrt“ statt „Kontakt“']],
+            ['record' => self::KONTAKT, 'kind' => 'page', 'title' => 'Kontakt und Anfahrt', 'who' => ['id' => $benId, 'name' => 'ben.otto@backstube-moewe.test'], 'what' => ['Titel: „Kontakt und Anfahrt“ statt „Kontakt“']],
             ['record' => self::KURS, 'kind' => 'page', 'title' => 'Brotbackkurs am Hafen', 'who' => ['id' => $this->annaId, 'name' => 'Anna Möwe'], 'what' => ['Titel: „Brotbackkurs am Hafen“ statt „Brotbackkurs“', 'Raum: „Keller“ statt „Backstube“']],
         ], array_map(static fn (array $entry): array => array_diff_key($entry, ['at' => true, 'seq' => true]), $history));
         self::assertSame($this->logEntry(1)['appliedAt'] ?? null, $history[1]['at']);
@@ -239,7 +239,7 @@ final class HistoryApiTest extends TestCase
     {
         $this->publishSet('mcp:tk_01JFQCTAKEN000000000000000', [[self::KURS, 'raum', 'Backstube', 'Keller']], more: ['approvedBy' => "user:$this->annaId"]);
 
-        self::assertSame([['id' => $this->annaId, 'name' => 'anna'], ['Raum: „Keller“ statt „Backstube“'], true], [$this->history()[0]['who'], $this->history()[0]['what'], $this->history()[0]['helped'] ?? null]);
+        self::assertSame([['id' => $this->annaId, 'name' => 'anna@backstube-moewe.test'], ['Raum: „Keller“ statt „Backstube“'], true], [$this->history()[0]['who'], $this->history()[0]['what'], $this->history()[0]['helped'] ?? null]);
     }
 
     public function testFilesSentTogetherAreOneEntry(): void
@@ -347,7 +347,7 @@ final class HistoryApiTest extends TestCase
         self::assertSame([4, 3, 2], $seqs('?record=' . self::KURS));
         self::assertSame([3], $seqs("?who=$benId&record=" . self::KURS));
         self::assertSame([4], $seqs('?who=technik'));
-        self::assertSame([['id' => 'technik', 'name' => 'Website-Betreuung'], ['id' => $this->annaId, 'name' => 'anna'], ['id' => $benId, 'name' => 'ben.otto']], $this->answer('')['people']);
+        self::assertSame([['id' => 'technik', 'name' => 'Website-Betreuung'], ['id' => $this->annaId, 'name' => 'anna@backstube-moewe.test'], ['id' => $benId, 'name' => 'ben.otto@backstube-moewe.test']], $this->answer('')['people']);
         self::assertSame(400, $this->api('GET', 'history?before=x')['status']);
     }
 

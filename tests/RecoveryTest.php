@@ -51,7 +51,7 @@ final class RecoveryTest extends TestCase
         $body = self::decode($recovered['body']);
         self::assertIsArray($body['account'] ?? null);
         self::assertSame('invited', $body['account']['status'] ?? null);
-        self::assertSame('anna', is_array($body['account']['recovered'] ?? null) ? $body['account']['recovered']['by'] ?? null : null, 'The team sees who did it.');
+        self::assertSame('anna@backstube-moewe.test', is_array($body['account']['recovered'] ?? null) ? $body['account']['recovered']['by'] ?? null : null, 'The team sees who did it.');
         self::assertEqualsWithDelta(72 * 3600, self::linkSeconds($body), 60, 'It opens an account in use without anything else, so it stays short.');
         self::assertEqualsWithDelta(72 * 3600, self::linkSeconds(self::decode($again = $this->api('POST', "accounts/$this->bensId/link", $this->anna)['body'])), 60, 'So does the one that replaces it.');
         $body = self::decode($again);
