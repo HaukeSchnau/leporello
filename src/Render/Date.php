@@ -46,6 +46,8 @@ final readonly class Date implements \Stringable
             ? "$day. " . self::MONTHS['de'][$month - 1] . " $year" . ($time === '' ? '' : ", $time Uhr")
             : "$day " . self::MONTHS['en'][$month - 1] . " $year" . ($time === '' ? '' : ", $time");
 
+        $this->tags?->note($this->field, $text);
+
         return $this->tags?->mark($this->field, $text) ?? $text;
     }
 

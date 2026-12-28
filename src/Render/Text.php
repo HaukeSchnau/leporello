@@ -24,11 +24,13 @@ final readonly class Text implements \Stringable
     /** The unescaped value, for code that escapes it itself. An empty value is ''. */
     public function raw(): string
     {
+        $this->tags?->note($this->field, $this->value ?? '');
+
         return $this->value ?? '';
     }
 
     public function isEmpty(): bool
     {
-        return $this->raw() === '';
+        return ($this->value ?? '') === '';
     }
 }

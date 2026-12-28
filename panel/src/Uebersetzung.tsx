@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { type RefObject, useContext, useEffect, useMemo, useRef } from "react"
 import { Api } from "./Api.ts"
+import { Caret } from "./Caret.ts"
 import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
@@ -400,7 +401,11 @@ export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | nu
       box.current?.scrollIntoView({ block: "center" })
       // A rich text's tools stand before its text, and an empty list or picture has only the button that fills it.
       const target = [input, "select", "button"].map((selector) => box.current?.querySelector<HTMLElement>(selector)).find((element) => element != null)
+      const clicked = registry.get(Editor.clickedAtom)
+      registry.set(Editor.clickedAtom, null)
+      if (clicked === "beside") return
       target?.focus({ preventScroll: true })
+      if (clicked !== null && target !== undefined) Caret.put(target, clicked)
     })
     return () => cancelAnimationFrame(frame)
   }, [wanted, registry, box, input])

@@ -79,7 +79,7 @@ test.describe("on a phone", () => {
     await expect(card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)" })).toBeInViewport({ ratio: 1 })
   })
 
-  test("the format toolbar stands clear of the text being edited, with the keyboard open too", async ({ page, site }) => {
+  test("the format toolbar stands clear of the line being edited, with the keyboard open too", async ({ page, site }) => {
     await open(page, site)
     const text = canvas(page).locator("section.text [data-leporello-field$='/text']")
     // The text starts right under the screen's top, where the toolbar would lie on its first lines.
@@ -90,9 +90,14 @@ test.describe("on a phone", () => {
     await text.locator("p").first().tap({ position: { x: 150, y: 60 } })
     const toolbar = page.getByRole("toolbar", { name: "Text formatieren" }).first()
     await expect(toolbar).toBeVisible()
+    // The line that was tapped. The page stays where it is, so the first ones may lie under the bar as when it scrolls.
     const clear = async () => {
-      const [tools, lines] = [await box(toolbar), await box(text)]
-      return lines.y - (tools.y + tools.height)
+      const tools = await box(toolbar)
+      const caret = await text.evaluate((element) => {
+        const at = element.ownerDocument.getSelection()?.getRangeAt(0).getClientRects()[0]?.top ?? Number.NEGATIVE_INFINITY
+        return at + (element.ownerDocument.defaultView?.frameElement?.getBoundingClientRect().top ?? 0)
+      })
+      return caret - (tools.y + tools.height)
     }
     await expect.poll(clear).toBeGreaterThanOrEqual(0)
 

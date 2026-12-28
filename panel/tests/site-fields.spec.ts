@@ -56,10 +56,14 @@ for (const width of [1440, 390]) {
       expect(await (await page.request.get(`${site.url}/termine/`)).text()).toContain("+49 4651 000000")
     })
 
-    test("a click on one in a Page's preview opens it with the cursor in it", async ({ page, site }) => {
+    test("a click on one in a Page's preview says where it is kept, and leads there with the cursor in it", async ({ page, site }) => {
       await logIn(page, site)
       await openPage(page, "Termine", true)
       await preview(page).locator("footer").getByText("+49 4651 000000").click()
+      const note = page.getByRole("group", { name: "Woher dieser Text kommt" })
+      await expect(note).toContainText("Steht in Name und Kontakt, für alle Seiten")
+      await shot(page, "site-note", width)
+      await note.getByRole("button", { name: "Dort ändern" }).click()
 
       await expect(form(page).getByRole("heading", { name: "Name und Kontakt" })).toBeVisible()
       await expect(phone(page)).toBeFocused()

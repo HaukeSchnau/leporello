@@ -236,6 +236,34 @@ final class PanelPreviewTest extends TestCase
         self::assertDoesNotMatchRegularExpression(self::NONCHARACTERS, $html);
     }
 
+    /** The panel leads from a text the template altered, or one of another Page, to where it is kept. */
+    public function testThePreviewSaysWhereEachTextATemplateReadIsKept(): void
+    {
+        file_put_contents($this->release() . '/site/templates/seite.php', <<<'PHP'
+            <h1><?= mb_strtoupper($page->title->raw()) ?></h1>
+            <?php foreach ($pages->of(\Site\TerminPage::class) as $termin): ?>
+            <p class="termin"><?= $termin->title ?>, <?= $termin->start->format('j. F') ?>, <?= $termin->kategorie?->label() ?>, <?= $termin->preis ?></p>
+            <?php endforeach ?>
+            PHP);
+        $contact = 'pg_01JFQ9K0NTAKT0000000000000';
+        $class = 'pg_01JFQ9BR0T0000000000000000';
+
+        $html = $this->api('GET', "pages/$contact/preview")['body'];
+
+        if (preg_match('~<script type="application/json" data-leporello-texts>(.*?)</script>~s', $html, $match) !== 1) {
+            self::fail("The preview carries no texts: $html");
+        }
+        $texts = json_decode($match[1], true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($texts);
+        self::assertContains(['title', 'Kontakt'], $texts, 'The open Page\'s own, though the template altered it.');
+        foreach (['title' => 'Brotbackkurs', 'start' => '14. Februar', 'kategorie' => 'Kurs'] as $field => $text) {
+            self::assertContains(["$class/$field", $text], $texts);
+        }
+        self::assertStringContainsString('<p class="termin">Brotbackkurs, 14. Februar, Kurs, ', $html, 'What another Page says has no tag and no marker.');
+        self::assertDoesNotMatchRegularExpression(self::NONCHARACTERS, $html);
+        self::assertStringNotContainsString('leporello-texts', $this->get('/kontakt/')['body'], 'No visitor gets them.');
+    }
+
     public function testFieldTagsNeverLeaveThePreview(): void
     {
         $saved = $this->api('PUT', 'pages/' . self::BACKSTUBE . '/change-set', ['rev' => 0, 'changes' => [['field' => 'title', 'after' => 'Neue Backstube']]]);

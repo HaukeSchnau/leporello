@@ -143,6 +143,12 @@ export const fieldAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 export const languageAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
 /** The path of the Field to put the cursor in once it shows, such as one picked from the list of what to translate. */
 export const focusAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/**
+ * What someone clicked on the page to get there: the words whose place in that Field the cursor goes to, or
+ * `beside` for a word of the template, which shows the Field and leaves the keyboard alone.
+ */
+export type Clicked = { readonly shown: string; readonly offset: number } | "beside" | null
+export const clickedAtom = Atom.make<Clicked>(null).pipe(Atom.keepAlive)
 /** Whether the open record is being read again, after a Publish for one: it stays on the screen meanwhile, and takes no edits. */
 export const reopeningAtom = Atom.make(false).pipe(Atom.keepAlive)
 /**
@@ -571,6 +577,9 @@ export const hasProblemsAtom = Atom.make((get) => get(obstaclesAtom).length > 0)
 const isSendable = (open: Editing, field: string, value: unknown): boolean =>
   isValid(open, field, value) && (open.created || open.fields.every((sub) => (sub.when?.field !== field && (sub.type !== "date" || sub.after !== field)) || isSendable(open, sub.name, open.draft.values[sub.name] ?? null)))
 
+/** Whether a new Section has all its Fields need, so the page shows it after the next save. */
+export const isComplete = (open: Editing, field: string, section: unknown): boolean => isValid(open, field, [section])
+
 const requestOf = (open: Editing) => Draft.request(open.draft, (field, value) => isSendable(open, field, value))
 
 /** Where the draft's last edits are. `saved` only while the server holds everything in it. */
@@ -711,6 +720,12 @@ export const make = (options: {
   const { registry, csrf } = options
   const embeds = options.dump.embeds
   let timer: ReturnType<typeof setTimeout> | undefined
+  // Where someone wants to be in the record they are on their way to. The one still open may have a Field of that name.
+  let aim: { readonly record: string; readonly take: () => void } | null = null
+  // Whether the preview of the record that opens may be older than the record.
+  let rendersAgain = false
+  // When the oldest edit that waits for a save has waited long enough.
+  let due: number | undefined
   let running: Promise<string | null> | undefined
   let again = false
   // The autosave sent last, while the tab has not heard whether the server took it: on its way, or its
@@ -964,8 +979,9 @@ export const make = (options: {
       else if (!copy.offered && !unsorted.has(copy.key)) writeCopy({ ...copy, offered: true })
     }
     registry.set(reopeningAtom, false)
-    // A record that stayed on the screen may show other values now, so its preview renders again.
-    registry.update(savesAtom, (saves) => saves + 1)
+    // The preview is asked for beside the record. One of a record that stayed on the screen, or that a save was still
+    // on its way for, may show other values than it holds now, so it renders again.
+    if (rendersAgain) registry.update(savesAtom, (saves) => saves + 1)
     registry.set(savingAtom, "saved")
     registry.set(noticeAtom, restored ? "Deine letzten Änderungen waren noch nicht gespeichert. Sie sind wieder da." : notice)
     if (restored || (behind && isSafe)) schedule()
@@ -1040,8 +1056,12 @@ export const make = (options: {
     const reopening = current()?.page === page && seen.has(page)
     registry.set(reopeningAtom, reopening)
     if (!reopening) registry.set(openAtom, { kind: "loading", page })
+    if (aim?.record === page) aim.take()
+    aim = null
     // What the person left a moment ago is on the server before it is read again.
-    await flying.get(page)
+    const left = flying.get(page)
+    rendersAgain = reopening || left !== undefined
+    await left
     if (!here()) return
     if (page.startsWith("md_")) return openMedia(page, notice, here)
     const result = await run(Api.page(page))
@@ -1255,6 +1275,7 @@ export const make = (options: {
   /** Saves the draft now. The answer is why the last autosave failed, or null. */
   const flush = (): Promise<string | null> => {
     clearTimeout(timer)
+    due = undefined
     // A save now could land behind the answer that is about to show. The edits wait in the browser and come back with it.
     if (publishing || registry.get(reopeningAtom)) return Promise.resolve(null)
     if (running !== undefined) {
@@ -1274,10 +1295,12 @@ export const make = (options: {
     return running
   }
 
-  /** Saves the draft when typing pauses. */
+  /** Saves the draft when typing pauses, and once a second while it doesn't: the page beside the form shows what is saved. */
   const schedule = () => {
     clearTimeout(timer)
-    timer = setTimeout(() => void flush(), 600)
+    const now = Date.now()
+    due ??= now + 1000
+    timer = setTimeout(() => void flush(), Math.max(0, Math.min(600, due - now)))
   }
 
   /**
@@ -1770,19 +1793,31 @@ export const make = (options: {
   }
 
   /** Shows the Field a path names, in German or another language, and puts the cursor in it. A list item around it opens. */
-  const goTo = (path: string) => {
+  const goTo = (path: string, clicked: Clicked = null) => {
     registry.set(languageAtom, FieldPath.translation(path)?.lang ?? null)
     selectField(path)
+    registry.set(clickedAtom, clicked)
     registry.set(focusAtom, path)
   }
 
-  /** Opens the Site Fields at the one a Page shows, in the language the person works in. */
-  const openSiteField = (path: string) => {
-    const lang = registry.get(languageAtom)
-    window.location.hash = `#/seiten/${Api.SITE}`
-    registry.set(fieldAtom, path)
-    registry.set(focusAtom, lang === null ? path : Draft.key(path, lang))
+  /** Opens another record, at the Field a Page shows of it, in the language the person works in. */
+  const openAt = (record: string, path: string | null, clicked: Clicked = null) => {
+    const take = () => {
+      if (path === null) return
+      const lang = registry.get(languageAtom)
+      // An Embed's Fields have no inputs in the card, but the rich text that holds it has.
+      const field = path.split("/em_", 1)[0] ?? path
+      const [stack, section] = field.split("/")
+      registry.set(selectionAtom, section?.startsWith("se_") === true ? `${stack}/${section}` : null)
+      registry.set(fieldAtom, field)
+      registry.set(clickedAtom, clicked)
+      registry.set(focusAtom, lang === null ? field : Draft.key(field, lang))
+    }
+    if (current()?.page === record) return take()
+    aim = { record, take }
+    window.location.hash = record.startsWith("md_") ? `#/medien/${record}` : `#/seiten/${record}`
   }
+  const openSiteField = (path: string) => openAt(Api.SITE, path)
 
   const undo = () => {
     const open = current()
@@ -2063,6 +2098,7 @@ export const make = (options: {
     confirmTranslation,
     goTo,
     openSiteField,
+    openAt,
     undo,
     redo,
     onHistoryKey,

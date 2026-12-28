@@ -27,6 +27,7 @@ final readonly class RichText implements \Stringable
     public function __toString(): string
     {
         $html = $this->blocks($this->document->content ?? null);
+        $this->tags?->note($this->field, self::lines($this->document->content ?? null));
 
         return $this->tags?->mark($this->field, $html, blocks: true) ?? $html;
     }
@@ -44,6 +45,7 @@ final readonly class RichText implements \Stringable
      */
     public function headings(): array
     {
+        $this->tags?->note($this->field, self::lines($this->document->content ?? null));
         $headings = [];
         $nodes = $this->document->content ?? null;
         foreach (is_array($nodes) ? $nodes : [] as $node) {
@@ -66,6 +68,20 @@ final readonly class RichText implements \Stringable
         }
 
         return false;
+    }
+
+    /** Its words, a paragraph, a heading and a list item each on a line of its own. */
+    private static function lines(mixed $nodes): string
+    {
+        $lines = '';
+        foreach (is_array($nodes) ? $nodes : [] as $node) {
+            if ($node instanceof \stdClass) {
+                $text = self::text($node);
+                $lines .= $text === '' ? self::lines($node->content ?? null) : "$text\n";
+            }
+        }
+
+        return $lines;
     }
 
     /** The words of a text node, or of the text nodes in a heading. */

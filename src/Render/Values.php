@@ -196,14 +196,14 @@ final readonly class Values
                 ? new Image($id, $path, $value, new Url($id, $path, $this->links->media($value), $this->pages->origin), $this->links->picture($value), $this->links->file($value), $this->tags)
                 : new Image($id, $path, null, new Url($id, $path, null), null, null),
             $type === 'file' && ($value === null || is_string($value)) => $value === null ? null : $this->links->file($value),
-            $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $value,
+            $type === 'number' && ($value === null || is_int($value) || is_float($value)) => $this->noted($path, $value),
             $type === 'toggle' && ($value === null || is_bool($value)) => $value === true,
             $type === 'select' && ($field['multiple'] ?? false) === true && ($value === null || is_array($value)) => array_map(
-                fn (string $option): \BackedEnum => $this->option(TemplateClasses::option($owner, $name), $option, $path),
+                fn (string $option): \BackedEnum => $this->chosen($field, TemplateClasses::option($owner, $name), $option, $path),
                 self::strings($value),
             ),
             $type === 'colour' && ($value === null || is_string($value)) => new Colour($id, $path, $value === null ? null : $this->colour($value, $path)),
-            $type === 'select' && ($field['multiple'] ?? false) !== true && ($value === null || is_string($value)) => $value === null ? null : $this->option(TemplateClasses::option($owner, $name), $value, $path),
+            $type === 'select' && ($field['multiple'] ?? false) !== true && ($value === null || is_string($value)) => $value === null ? null : $this->chosen($field, TemplateClasses::option($owner, $name), $value, $path),
             $type === 'list' && ($value === null || is_array($value)) => $this->items(TemplateClasses::item($owner, $name), $path, $value ?? [], self::fields($field), $isTranslated),
             $type === 'sections' && ($value === null || is_array($value)) => $this->sections($path, $value ?? [], self::strings($field['allow'] ?? [])),
             $this->schema->hasFieldType($type) => $this->custom($type, $path, $value),
@@ -242,6 +242,30 @@ final readonly class Values
         $tone = $chosen ?? $template['tone'] ?? null;
 
         return is_string($tone) ? $tone : $this->schema->toneNames()[0] ?? '';
+    }
+
+    private function noted(string $path, int|float|null $value): int|float|null
+    {
+        $this->tags?->note($path, (string) $value);
+
+        return $value;
+    }
+
+    /**
+     * An option of a select Field, which a template shows by its label.
+     *
+     * @param array<mixed> $field the Field's entry in the dump
+     * @param class-string<\BackedEnum> $enum
+     */
+    private function chosen(array $field, string $enum, string $value, string $path): \BackedEnum
+    {
+        foreach (is_array($field['options'] ?? null) ? $field['options'] : [] as $option) {
+            if (is_array($option) && ($option['value'] ?? null) === $value && is_string($option['label'] ?? null)) {
+                $this->tags?->note($path, $option['label']);
+            }
+        }
+
+        return $this->option($enum, $value, $path);
     }
 
     /** @param class-string<\BackedEnum> $enum */
@@ -285,7 +309,7 @@ final readonly class Values
             throw new SectionError($path, $e);
         }
 
-        $tag = $this->tags !== null ? sprintf(' data-section="%s"', self::escape($path)) : '';
+        $tag = $this->tags?->marks === true ? sprintf(' data-section="%s"', self::escape($path)) : '';
 
         return sprintf('<section id="%s" class="%s" data-variant="%s" data-tone="%s"%s>%s</section>', self::escape($id), self::escape($type), self::escape($variant), self::escape($tone), $tag, $html);
     }

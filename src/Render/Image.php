@@ -32,12 +32,12 @@ final readonly class Image implements \Stringable
 
     public function __toString(): string
     {
-        return (string) $this->url;
+        return (string) $this->url();
     }
 
     public function raw(): string
     {
-        return $this->url->raw();
+        return $this->url()->raw();
     }
 
     public function isEmpty(): bool
@@ -48,6 +48,8 @@ final readonly class Image implements \Stringable
     /** Its master's URL. `url()->absolute()` is the one for Open Graph. */
     public function url(): Url
     {
+        $this->tags?->note($this->field, $this->url->raw());
+
         return $this->url;
     }
 
@@ -119,6 +121,8 @@ final readonly class Image implements \Stringable
             }
         }
 
+        // The panel finds a picture by its address, as it finds a text by its words.
+        $this->tags?->note($this->field, $src);
         $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority, 'data-crop' => $crop?->value, 'style' => $picture->focus === null ? null : "object-position: $picture->focus"];
         $more = '';
         foreach (array_filter($attributes, is_string(...)) as $name => $value) {

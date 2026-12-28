@@ -1,8 +1,8 @@
 import { useAtomValue } from "@effect/atom-react"
 import { useLayoutEffect, useState } from "react"
-import { Canvas } from "./Canvas.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import type { Origin } from "./Origin.ts"
 
 // Adds an entry to a list where the person looks at it, on the page: under the entry or the group they
 // clicked, so that nobody opens somebody else's entry to add their own.
@@ -22,8 +22,8 @@ const listAround = (open: Editor.Editing, path: string): { readonly path: string
   return undefined
 }
 
-export function ListAdd(props: { readonly document: Document; readonly frame: { readonly current: HTMLIFrameElement | null }; readonly controller: Editor.Controller }) {
-  const { document, frame, controller } = props
+export function ListAdd(props: { readonly document: Document; readonly origins: Origin.Origins; readonly frame: { readonly current: HTMLIFrameElement | null }; readonly controller: Editor.Controller }) {
+  const { document, origins, frame, controller } = props
   const open = useAtomValue(Editor.openAtom)
   const lang = useAtomValue(Editor.languageAtom)
   const field = useAtomValue(Editor.selectedFieldAtom)
@@ -33,7 +33,7 @@ export function ListAdd(props: { readonly document: Document; readonly frame: { 
   useLayoutEffect(() => {
     if (around === undefined) return setPlace(null)
     const measure = () => {
-      const boxes = Canvas.fieldsWithin(document, around).map((element) => element.getBoundingClientRect())
+      const boxes = origins.shown(around).map((element) => element.getBoundingClientRect())
       const shown = boxes.filter((box) => box.width > 0 && box.height > 0)
       setPlace(shown.length === 0 ? null : { top: (frame.current?.offsetTop ?? 0) + Math.max(...shown.map((box) => box.bottom)) + 8, left: Math.max(8, Math.min(...shown.map((box) => box.left))) })
     }
@@ -46,7 +46,7 @@ export function ListAdd(props: { readonly document: Document; readonly frame: { 
       resized.disconnect()
       changed.disconnect()
     }
-  }, [document, frame, around])
+  }, [document, origins, frame, around])
   if (found === undefined || place === null) return null
   return (
     <button className="btn-sm la" type="button" style={place} aria-label={`Eintrag zu „${found.list.label}“ hinzufügen`} onClick={() => controller.addItem(found.path, found.list)}>

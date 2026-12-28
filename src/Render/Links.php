@@ -25,6 +25,7 @@ final class Links
         private readonly string $lang,
         private readonly Library $library,
         private readonly Replacements $replacements,
+        private readonly ?FieldTags $tags = null,
     ) {}
 
     /**
@@ -62,7 +63,7 @@ final class Links
         $this->read[$id] = true;
         $file = $this->library->get($id);
 
-        return $file === null ? null : new File($file, new Url($id, '$file', $this->media($id), $this->tree->origin), $this->lang, fn (): ?string => $this->replacements->of($id));
+        return $file === null ? null : new File($file, new Url($id, '$file', $this->media($id), $this->tree->origin), $this->lang, fn (): ?string => $this->replacements->of($id), $this->tags?->noting($id));
     }
 
     /** The image as a page in the text's language shows it, or null when no image in the library has the ID. */

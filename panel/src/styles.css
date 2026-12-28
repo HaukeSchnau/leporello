@@ -2559,7 +2559,7 @@ video.player {
 
 .canvas-bar {
   position: sticky;
-  top: 12px;
+  top: calc(var(--bar, 0px) + 12px);
   width: fit-content;
   max-width: calc(100% - 16px);
   padding: 0 6px;
