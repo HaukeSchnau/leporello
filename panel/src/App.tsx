@@ -26,13 +26,14 @@ import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
 import { Nav } from "./Nav.ts"
 import { NewPage } from "./NewPage.tsx"
-import { draftAge, opened } from "./PageList.tsx"
+import { draftAge } from "./PageList.tsx"
 import { Panel } from "./Panel.ts"
 import { Papierkorb } from "./Papierkorb.tsx"
 import { Library } from "./Library.ts"
 import { MediaWorkspace } from "./Datei.tsx"
 import { Mediathek } from "./Mediathek.tsx"
 import { Rail, Tabs } from "./Rail.tsx"
+import { Recent } from "./Recent.ts"
 import { Route } from "./Route.ts"
 import { RevertButton } from "./Rueckgaengig.tsx"
 import { Schedule } from "./Schedule.ts"
@@ -42,6 +43,7 @@ import { Seite } from "./Seite.tsx"
 import { Seiten } from "./Seiten.tsx"
 import { Server } from "./Server.tsx"
 import { Start } from "./Start.tsx"
+import { Suche } from "./Suche.tsx"
 import { Teilen } from "./Teilen.tsx"
 import { Toast } from "./Toast.tsx"
 import { labelAt, LanguageSwitch } from "./Uebersetzung.tsx"
@@ -140,7 +142,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   useEffect(() => {
     if (page === null) controller.close()
     else void controller.open(page)
-    if (page !== null) opened(session.account.id, page)
+    if (page !== null) Recent.note(session.account.id, page)
     registry.set(Schedule.planningAtom, false)
     registry.set(Versions.shownAtom, false)
     // The lists show each draft's age. Refreshing them on the way between Pages, never while one is
@@ -281,6 +283,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
         </main>
       </div>
       {narrow && page === null && <Tabs nav={nav} place={place} />}
+      <Suche dump={dump} session={session} pages={pages} site={site} today={today} nav={nav} controller={controller} />
     </div>
   )
 }

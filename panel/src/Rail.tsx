@@ -3,6 +3,7 @@ import type { Areas } from "./Areas.ts"
 import { Areas as AreaLinks } from "./Areas.ts"
 import { Icon } from "./Icon.tsx"
 import type { Nav } from "./Nav.ts"
+import { SearchEntry, SearchTab } from "./Suche.tsx"
 
 export function NavLink({ item, current }: { readonly item: Nav.Item; readonly current: boolean }) {
   return (
@@ -32,7 +33,12 @@ export function Rail(props: {
   return (
     <nav className="rail" aria-label="Bereiche">
       {props.brand}
-      <ul>{[nav.start, ...nav.work].map(link)}</ul>
+      <ul>
+        <li>
+          <SearchEntry />
+        </li>
+        {[nav.start, ...nav.work].map(link)}
+      </ul>
       {props.children}
       <ul className="rail-foot">
         {nav.foot.map(link)}
@@ -68,6 +74,7 @@ export function Tabs({ nav, place }: { readonly nav: Nav.Nav; readonly place: st
         </a>
       )}
       {others.map(tab)}
+      <SearchTab />
     </nav>
   )
 }

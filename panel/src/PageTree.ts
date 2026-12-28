@@ -78,15 +78,29 @@ export const datePrefix = (word: string): string | undefined => {
   return typed === null ? undefined : [typed[3], typed[2]?.padStart(2, "0"), typed[1]?.padStart(2, "0")].filter((part) => part !== undefined).join("-")
 }
 
+type Searched = Pick<Api.PageSummary, "title" | "path" | "date">
+
+const texts = new WeakMap<Searched, string>()
+/** What a Page is found by, made once: a search asks for it with every key. */
+const textOf = (page: Searched): string => {
+  const known = texts.get(page)
+  if (known !== undefined) return known
+  const text = plain(`${page.title ?? ""} ${url(page.path)}${page.path === "home" ? " Startseite" : ""}`)
+  texts.set(page, text)
+  return text
+}
+
 /** Whether a Page holds each word a person typed in its title or address, or in the date its Template lists it by. */
-export const finds = (page: Pick<Api.PageSummary, "title" | "path" | "date">, query: string): boolean =>
-  query
+export const finds = (page: Searched, query: string): boolean => {
+  const text = textOf(page)
+  return query
     .trim()
     .split(/\s+/)
     .every((word) => {
       const date = datePrefix(word)
-      return (date !== undefined && page.date?.startsWith(date) === true) || matches(word, page.title ?? "", url(page.path))
+      return (date !== undefined && page.date?.startsWith(date) === true) || text.includes(plain(word))
     })
+}
 
 /** The Pages a person looks for, those with the very title they typed before the others. */
 export const search = (pages: ReadonlyArray<Api.PageSummary>, query: string): ReadonlyArray<Api.PageSummary> => {
