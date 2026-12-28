@@ -11,7 +11,8 @@ $path = is_string($uri) ? parse_url($uri, PHP_URL_PATH) : null;
 if (!is_string($docroot)) {
     throw new LogicException('PHP\'s built-in server sets the document root.');
 }
-if (is_string($path) && !str_contains($path, '..') && is_file($docroot . $path)) {
+require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
+if (is_string($path) && !str_contains($path, '..') && is_file($docroot . $path) && !Leporello\Media\Library::isOld($docroot . $path)) {
     if (preg_match('~\A/media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}\.pdf\z~', $path) === 1) {
         header('Content-Type: application/pdf');
         header('Content-Disposition: attachment');
@@ -22,7 +23,6 @@ if (is_string($path) && !str_contains($path, '..') && is_file($docroot . $path))
     }
     if (preg_match('~\A/media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:jpg|png|webp|gif|mp3|m4a|wav|mp4)\z~', $path) === 1) {
         // PHP's own server sends no ranges, without which a player cannot seek.
-        require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
         Leporello\Serve::send($docroot . $path);
 
         return true;

@@ -13,7 +13,7 @@ use Leporello\Render\Feed;
  * The webspace's `.htaccess`, which Leporello owns and rewrites from this template. Its rules run
  * in order: refuse hosts the Site does not allow, serve media files and the search index, serve the
  * HTML cache, and send every other request to PHP. Only a media file or a file of the search index
- * is served by its own name, and only under a name Leporello chose with an allowlisted extension,
+ * is served by its own name, a media file while its version is the current one, and only under a name Leporello chose with an allowlisted extension,
  * so the web root is default-deny and nothing in `media/` or `search/` ever runs.
  *
  * Four things keep the rules working on shared hosts that map the domain to the webspace with
@@ -100,10 +100,12 @@ final readonly class Htaccess
             RewriteRule ^index\\.php$ - [E=$cacheGone:1]
 
             # A media file of the library, or one of the widths written beside an image, by the name it
-            # was stored under, while its record exists beside it.
+            # was stored under, while its record exists beside it and no mark says that the version is an old
+            # one. PHP leads whoever asks for an old one to the current one.
             RewriteCond %{REQUEST_FILENAME} -f
-            RewriteCond %{REQUEST_FILENAME} ^(.+/)[^/]+$
+            RewriteCond %{REQUEST_FILENAME} ^(.+/)([0-9a-f]{16})[^/]*$
             RewriteCond %1media.json -f
+            RewriteCond %1%2.old !-f
             RewriteRule ^media/md_[0-9A-HJKMNP-TV-Z]{26}/[0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\\.(?:$mediaExtensions)$ - [L]
 
             # The search index: each language's manifest, and the gzip files of its versions.
@@ -165,6 +167,12 @@ final readonly class Htaccess
     public static function feedTypes(): string
     {
         return implode("\n", array_map(static fn (string $format, string $type): string => "AddType \"$type\" .$format", array_keys(Feed::TYPES), Feed::TYPES));
+    }
+
+    /** Whether the rules in the docroot keep old versions of media files from visitors. Those of a release before this one don't, and it marked none. */
+    public static function hidesOldVersions(string $docroot): bool
+    {
+        return str_contains((string) @file_get_contents("$docroot/.htaccess"), 'RewriteCond %1%2.old !-f');
     }
 
     public function isWrittenTo(string $docroot): bool

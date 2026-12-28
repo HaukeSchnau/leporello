@@ -230,14 +230,22 @@ final readonly class ChangeSet
     }
 
     /**
-     * The record that a `redact` ran, by `system:cli`. It changes no Field: it goes to the log so that
+     * The record that a `redact` ran, by $by. It changes no Field: it goes to the log so that
      * history says what was rewritten and why, and so that a copy of the log learns which entries changed.
      *
      * @param array{page: string, field: string, reason: string, seqs: list<int>, purged: list<string>} $redaction
      */
-    public static function redaction(string $id, int $format, array $redaction): self
+    public static function redaction(string $id, int $format, array $redaction, string $by = 'system:cli'): self
     {
-        return new self($id, 'approved', $format, 'system:cli', [], [], redaction: (object) $redaction);
+        return new self($id, 'approved', $format, $by, [], [], redaction: (object) $redaction);
+    }
+
+    /** The deleted Page or media file that a `redact` erased whole, by the record of it in the log, or null for any other set. */
+    public function erases(): ?string
+    {
+        $page = $this->redaction->page ?? null;
+
+        return is_string($page) && in_array($this->redaction->field ?? null, ['$page', '$media'], true) ? $page : null;
     }
 
     /** The format a content format step goes to, or null for any other set. */

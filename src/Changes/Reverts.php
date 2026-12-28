@@ -153,6 +153,10 @@ final readonly class Reverts
                 // It may have left every place this order gave, and still be another order.
                 return ['result' => 'orderMoved', 'id' => $id];
             }
+            if ($later?->erases() !== null && in_array($later->erases(), array_column($live->changes, 'page'), true)) {
+                // Nothing is left of what it would bring back, or of one of several files that went together.
+                return ['result' => 'cannot', 'id' => $id];
+            }
             $to = $later?->migratesTo();
             if ($later !== null && $to !== null) {
                 $last = end($steps);

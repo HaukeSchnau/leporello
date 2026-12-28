@@ -20,6 +20,8 @@ final class PastPicturesApacheTest extends TestCase
         setUp as private setUpWebspace;
     }
 
+    private const bool SERVES_MEDIA = true;
+
     protected function setUp(): void
     {
         $this->setUpWebspace();

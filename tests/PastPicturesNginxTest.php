@@ -20,6 +20,8 @@ final class PastPicturesNginxTest extends TestCase
         setUp as private setUpWebspace;
     }
 
+    private const bool SERVES_MEDIA = false;
+
     protected function setUp(): void
     {
         $this->setUpWebspace();

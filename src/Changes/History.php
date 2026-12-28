@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
+use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\ContentError;
@@ -21,7 +22,7 @@ use Leporello\SiteFiles;
  * it up at once write the same, and a `redact` leaves nothing in it. What a record held comes from the
  * log each time, backwards from the record as it is now: each entry since gives its `before` back.
  *
- * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>}
+ * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>, erased: list<string>}
  */
 final class History
 {
@@ -52,18 +53,36 @@ final class History
         return array_reverse($this->index()['records'][$record] ?? []);
     }
 
-    /** @return array<string, int> each Page and media file that is deleted, with the entry that did it, the last one deleted first */
+    /**
+     * Each Page and media file that is deleted, with the entry that did it, the last one deleted first. One that was
+     * erased is among them until nothing of it is left, so a run that was cut short can be started again.
+     *
+     * @return array<string, int>
+     */
     public function deleted(): array
     {
-        $deleted = $this->index()['deleted'];
+        $deleted = array_diff_key($this->index()['deleted'], array_flip(array_filter($this->index()['erased'], $this->isBlank(...))));
         arsort($deleted);
 
         return $deleted;
     }
 
+    /** Whether the entry that deleted $record holds no value of it any more. */
+    private function isBlank(string $record): bool
+    {
+        foreach ($this->set($this->index()['deleted'][$record] ?? 0)->changes ?? [] as $change) {
+            if ($change->page === $record && $change->before instanceof \stdClass && $change->before->fields instanceof \stdClass) {
+                return array_filter(get_object_vars($change->before->fields), static fn (mixed $value): bool => $value !== null) === []
+                    && (Ids::isPage($record) || $this->library->oldBytes($record) === []);
+            }
+        }
+
+        return true;
+    }
+
     public function set(int $seq): ?ChangeSet
     {
-        return $this->log->changeSet($seq);
+        return $seq === 0 ? null : $this->log->changeSet($seq);
     }
 
     /** Whether the oldest entry of $record leaves open what was there before it, so that this is a version too. */
@@ -247,7 +266,7 @@ final class History
         $oldest = $this->log->oldest();
         $index = $this->stored($head, $oldest);
         $fresh = $index === null;
-        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => []];
+        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => [], 'erased' => []];
         for ($seq = $index['seq'] + 1; $seq <= $head; $seq++) {
             $set = $this->log->changeSet($seq);
             if ($set === null) {
@@ -283,6 +302,10 @@ final class History
 
             return $index;
         }
+        $erased = $set->erases();
+        if ($erased !== null) {
+            $index['erased'][] = $erased;
+        }
         foreach ($set->changes as $change) {
             if (($index['records'][$change->page][count($index['records'][$change->page] ?? []) - 1] ?? null) !== $seq) {
                 $index['records'][$change->page][] = $seq;
@@ -303,7 +326,7 @@ final class History
     {
         $json = @file_get_contents($this->file);
         $index = $json === false ? null : json_decode($json, true);
-        if (!is_array($index) || !is_int($index['seq'] ?? null) || !is_string($index['id'] ?? null) || !is_array($index['records'] ?? null) || !is_array($index['deleted'] ?? null) || !is_array($index['steps'] ?? null)) {
+        if (!is_array($index) || !is_int($index['seq'] ?? null) || !is_string($index['id'] ?? null) || !is_array($index['records'] ?? null) || !is_array($index['deleted'] ?? null) || !is_array($index['steps'] ?? null) || !is_array($index['erased'] ?? null)) {
             return null;
         }
         if ($index['seq'] > $head || $index['seq'] < $oldest || $this->log->changeSet($index['seq'])?->id !== $index['id']) {

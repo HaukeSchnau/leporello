@@ -171,6 +171,34 @@ test("a page whose page above is gone too says so, and comes back with it", asyn
   expect((await page.request.get(`${site.url}/termine/brotbackkurs/`)).status()).toBe(200)
 })
 
+test("an admin deletes something for good after one question, and an editor can't", async ({ browser, page, site }) => {
+  await logIn(page, site)
+  await open(page, site, KONTAKT)
+  await page.getByRole("button", { name: "Seite löschen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await expect(page.getByText("Sie liegt im Papierkorb.")).toBeVisible()
+  await site.createEditor("ben@backstube-moewe.test", "Roggen und Dinkel 42")
+  const ben = await (await browser.newContext({ locale: "de-DE" })).newPage()
+  await ben.goto(`${site.url}/panel/#/papierkorb`)
+  await ben.getByLabel("E-Mail-Adresse").fill("ben@backstube-moewe.test")
+  await ben.getByLabel("Passwort").fill("Roggen und Dinkel 42")
+  await ben.getByRole("button", { name: "Anmelden" }).click()
+  await expect(ben.getByRole("button", { name: "„Kontakt“ zurückholen" })).toBeVisible()
+  await expect(ben.getByRole("button", { name: /endgültig löschen/i })).toHaveCount(0)
+  await ben.context().close()
+
+  await page.goto(`${site.url}/panel/#/papierkorb`)
+  await page.getByRole("button", { name: "„Kontakt“ endgültig löschen" }).click()
+  const dialog = page.getByRole("dialog", { name: "„Kontakt“ endgültig löschen?" })
+  await dialog.getByRole("button", { name: "Abbrechen" }).click()
+  await expect(page.getByRole("button", { name: "„Kontakt“ zurückholen" })).toBeVisible()
+  await page.getByRole("button", { name: "„Kontakt“ endgültig löschen" }).click()
+  await dialog.getByRole("button", { name: "Endgültig löschen" }).click()
+
+  await expect(page.getByRole("status").filter({ hasText: "„Kontakt“ ist endgültig gelöscht." })).toBeVisible()
+  await expect(page.getByText("Der Papierkorb ist leer.")).toBeVisible()
+})
+
 test.describe("on the starter", () => {
   test.use({ fixture: "starter" })
 
