@@ -38,6 +38,10 @@ export interface Doc extends Schema.Schema.Type<typeof Doc> {}
 const isDoc = Schema.is(Doc)
 const decodeDoc = Schema.decodeUnknownSync(Doc)
 
+/** The blocks of a rich text, each with its text and whether it is a heading. */
+export const blocks = (value: unknown): ReadonlyArray<{ readonly text: string; readonly isHeading: boolean }> =>
+  isDoc(value) ? value.content.map((node) => ({ text: textOf(node), isHeading: node.type === "heading" })) : []
+
 /** What an editor can hold: the nodes, marks and heading levels it knows, and whether it knows Embeds. */
 export interface Holds {
   readonly nodes: ReadonlyArray<string>

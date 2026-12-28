@@ -35,7 +35,7 @@ const changes = (page: Page) =>
 
 const liveFields = async (site: Site): Promise<Record<string, unknown>> => JSON.parse(await site.read("content/termine/brotbackkurs/page.json")).fields
 
-const values = (inputs: Locator) => inputs.evaluateAll((elements) => elements.map((element) => (element instanceof HTMLInputElement ? element.value : null)))
+const values = (inputs: Locator) => inputs.evaluateAll((elements) => elements.map((element) => (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : null)))
 
 const ULID = /^it_[0-9A-HJKMNP-TV-Z]{26}$/
 const ulidTime = (id: string) => [...id.slice(3, 13)].reduce((ms, char) => ms * 32 + "0123456789ABCDEFGHJKMNPQRSTVWXYZ".indexOf(char), 0)
@@ -59,10 +59,12 @@ for (const width of [1440, 390]) {
       await field("Ende").fill("2027-03-01")
       await field("Einlass").fill("18:00")
       await field("Preis").fill("12,345")
+      await field("Preis").blur()
       await expect(field("Preis")).toHaveAccessibleDescription("Höchstens 2 Nachkommastellen.")
       await field("Preis").fill("55,5")
       // JavaScript would round this one, so it is refused rather than stored as another number.
       await field("Plätze").fill("9007199254740993")
+      await field("Plätze").blur()
       await expect(field("Plätze")).toHaveAccessibleDescription("Bitte gib eine Zahl ein.")
       await field("Plätze").fill("10")
       await formular.getByRole("combobox", { name: "Kategorie" }).selectOption({ label: "Fest" })
@@ -70,7 +72,7 @@ for (const width of [1440, 390]) {
       await field("Telefon").fill("+49 4298 999")
       await field("E-Mail").fill("abends@example.org")
       await formular.getByRole("group", { name: "Eintrag 2" }).getByLabel("Schritt (Pflichtfeld)").fill("Brote formen und backen")
-      await expect(status(page)).toContainText("13 Änderungen, nicht veröffentlicht")
+      await expect(status(page)).toContainText("13 Änderungen warten")
 
       await publish(page)
       expect(await liveFields(site)).toMatchObject({
@@ -201,7 +203,8 @@ for (const width of [1440, 390]) {
       await formular.getByLabel("Raum", { exact: true }).blur()
       await expect(status(page)).toContainText("Noch nicht alles gespeichert")
       expect(await changes(page)).toEqual([{ field: "raum", before: "Backstube", after: "Keller" }])
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(email, "The press leads to what is wrong.").toBeFocused()
 
       await email.fill("anna@backstube.test")
       await email.blur()

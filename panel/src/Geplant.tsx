@@ -37,6 +37,11 @@ const sentence = (entry: Api.Scheduled): string => {
       entry.by === "assistant" ? "zurück zur Prüfung" : "in den Entwurf. Dort siehst du, was darin stand, und alles andere kannst du neu einplanen"
     }.`
   }
+  if (entry.offline === true && state !== "stuck") {
+    if (entry.kind === "revert" && state !== "conflict" && state !== "missed") return `Ist nicht online und kommt am ${end} wieder.${state === "warning" ? " Jemand hat das inzwischen anders eingestellt. So bleibt am Ende alles, wie es ist." : ""}`
+    if (entry.kind === "change" && (state === "planned" || state === "warning"))
+      return `Ist ab ${start} nicht mehr online${entry.end === null ? "" : ` und kommt am ${end} wieder`}.${state === "warning" ? " Jemand hat dieselben Felder inzwischen geändert. So bleibt die Seite online." : ""}`
+  }
   if (entry.kind === "revert") {
     if (state === "conflict") return `Sollte am ${end} wieder zurückgenommen werden. Jemand hat dieselben Felder inzwischen geändert, deshalb ist alles online geblieben, wie es war.`
     if (state === "stuck") return `Sollte am ${end} wieder zurückgenommen werden, das lässt sich aber nicht veröffentlichen.`
@@ -54,6 +59,8 @@ const sentence = (entry: Api.Scheduled): string => {
 function Times(props: {
   /** What tells this form from the same one elsewhere. */
   readonly name: string
+  /** Whether the change takes a Page off the Website. */
+  readonly offline?: boolean
   readonly start: string | null
   readonly end: string
   readonly submit: string
@@ -78,12 +85,12 @@ function Times(props: {
       <div className="gpl-fields">
         {start !== null && (
           <label className="fld">
-            <span className="fld-l">Online ab</span>
+            <span className="fld-l">{props.offline === true ? "Nicht mehr online ab" : "Online ab"}</span>
             <input className="in" type="datetime-local" value={start} required autoFocus onChange={(event) => setStart(event.currentTarget.value)} />
           </label>
         )}
         <label className="fld">
-          <span className="fld-l">Wieder zurück am{start === null ? "" : " (freiwillig)"}</span>
+          <span className="fld-l">{props.offline === true ? "Wieder online ab" : "Wieder zurück am"}{start === null ? "" : " (freiwillig)"}</span>
           <input className="in" type="datetime-local" value={end} required={start === null} onChange={(event) => setEnd(event.currentTarget.value)} />
         </label>
       </div>
@@ -221,13 +228,19 @@ export function GeplantOnPage(props: { readonly controller: Editor.Controller; r
   const entries = useAtomValue(Schedule.onOpenAtom)
   const count = useAtomValue(Editor.countAtom)
   const record = useAtomValue(Editor.recordAtom)
-  const close = () => registry.set(Schedule.planningAtom, false)
+  const live = useAtomValue(Editor.liveAtom)
+  const wants = useAtomValue(Editor.valueAtom("$status"))
+  const offline = live !== "draft" && live !== null && wants === "draft"
+  const close = () => {
+    registry.set(Schedule.planningAtom, false)
+    if (offline) props.controller.planOffline(false)
+  }
   return (
     <>
-      {planning && count > 0 && (
+      {planning && (count > 0 || live === "draft") && (
         <section className="card gpl-card" aria-label="Einplanen">
-          <h2 className="card-t">Wann sollen deine Änderungen online gehen?</h2>
-          <Times name={`einplanen ${record}`} start="" end="" submit="Einplanen" onSubmit={props.controller.publishLater} onClose={close} />
+          <h2 className="card-t">{offline ? "Wann soll die Seite von der Website?" : live === "draft" ? "Wann soll die Seite wieder online gehen?" : "Wann sollen deine Änderungen online gehen?"}</h2>
+          <Times name={`einplanen ${record}`} offline={offline} start="" end="" submit="Einplanen" onSubmit={props.controller.publishLater} onClose={close} />
         </section>
       )}
       {entries.length > 0 && (
@@ -244,11 +257,11 @@ export function GeplantOnPage(props: { readonly controller: Editor.Controller; r
 }
 
 /** Opens the form that schedules the draft. */
-export function PlanButton(props: { readonly disabled: boolean }) {
+export function PlanButton(props: { readonly disabled: boolean; /** Asked on a press: nothing is planned while something is missing, which this shows. */ readonly isReady: () => boolean }) {
   const registry = useContext(RegistryContext)
   const planning = useAtomValue(Schedule.planningAtom)
   return (
-    <button className="btn-sec btn-names" type="button" aria-expanded={planning && !props.disabled} disabled={props.disabled} onClick={() => registry.update(Schedule.planningAtom, (open) => !open)}>
+    <button className="btn-sec btn-names" type="button" aria-expanded={planning && !props.disabled} disabled={props.disabled} onClick={() => (planning || props.isReady()) && registry.update(Schedule.planningAtom, (open) => !open)}>
       Einplanen
     </button>
   )

@@ -12,8 +12,10 @@ import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { useAboveKeyboard } from "./Keyboard.ts"
+import { ListAdd } from "./ListAdd.tsx"
 import { useAfterPress } from "./Scroll.ts"
 import { SectionControls } from "./SectionControls.tsx"
+import { Jump, useDesk, ViewSwitch, viewAtom, WriteHint } from "./View.tsx"
 
 // Auf der Seite: the page canvas, the Site's own render of the Page with the saved draft applied. A
 // click selects the Section and the Field it hits, for the outline rail and the fields card too, and
@@ -132,6 +134,9 @@ export function Seite(props: {
     [controller, refresh],
   )
   const done = useCallback(() => setSession(null), [])
+  // Leaving the text on the page is leaving its Field.
+  const edited = session?.path
+  useEffect(() => (edited === undefined ? undefined : () => controller.leaveField(edited)), [edited, controller])
   // A render still on its way is of the language the person just left.
   useEffect(() => {
     asked.current++
@@ -161,6 +166,12 @@ export function Seite(props: {
     }
   }, [document, render, fit])
 
+  const view = useAtomValue(viewAtom)
+  useDesk(view, frame, document, fit)
+  useEffect(() => {
+    if (view === "desk") setSession(null)
+  }, [view])
+
   // Takes clicks and the undo keys.
   useEffect(() => {
     if (document === null) return
@@ -169,6 +180,14 @@ export function Seite(props: {
       // <summary> that is being edited arrives as a click too, one without a count.
       event.preventDefault()
       if (event.detail === 0) return
+      // As on a computer the page is only looked at. The click takes the person back to where they can edit what they hit.
+      if (registry.get(viewAtom) === "desk") {
+        registry.set(viewAtom, "work")
+        const at = Canvas.fieldAt(event.target)?.path
+        if (at !== undefined && !at.startsWith(Canvas.SITE)) controller.selectField(at)
+        else controller.select(Canvas.sectionAt(event.target))
+        return
+      }
       const shownField = Canvas.fieldAt(event.target)?.path
       if (shownField?.startsWith(Canvas.SITE) === true) {
         // It is on every Page and belongs to none, so it is edited where the Site Fields are.
@@ -353,10 +372,16 @@ export function Seite(props: {
   const editable = session === null || open.kind !== "editing" ? undefined : Editor.fieldOf(open, session.path)
 
   return (
-    <div className="seite" data-loading={fitted ? undefined : ""}>
-      <div ref={header}>{props.header}</div>
+    <div className="seite" data-loading={fitted ? undefined : ""} data-view={view}>
+      <div ref={header} className="seite-h">
+        {props.header}
+        <ViewSwitch />
+        {view !== "desk" && <WriteHint writes={session !== null} />}
+      </div>
+      <Jump frame={frame} />
       <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox={Canvas.sandbox()} />
-      {document !== null && <SectionControls document={document} frame={frame} controller={controller} />}
+      {document !== null && view !== "desk" && <SectionControls document={document} frame={frame} controller={controller} />}
+      {document !== null && view !== "desk" && <ListAdd document={document} frame={frame} controller={controller} />}
       {session !== null && editable !== undefined && isText(editable) && (
         <CanvasEditor
           key={session.path}

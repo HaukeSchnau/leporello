@@ -14,19 +14,17 @@ import { Draft } from "./Draft.ts"
 import { Dockable, useDock, useNarrow } from "./Dock.tsx"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
-import { FieldPath } from "./FieldPath.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { GoneFields } from "./GoneFields.tsx"
-import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage, PlanButton } from "./Geplant.tsx"
+import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage } from "./Geplant.tsx"
 import { Login } from "./Login.tsx"
 import { Logout } from "./Logout.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
 import { Nav } from "./Nav.ts"
 import { NewPage } from "./NewPage.tsx"
-import { draftAge } from "./PageList.tsx"
 import { Panel } from "./Panel.ts"
 import { Papierkorb } from "./Papierkorb.tsx"
 import { Library } from "./Library.ts"
@@ -35,25 +33,24 @@ import { Mediathek } from "./Mediathek.tsx"
 import { Rail, Tabs } from "./Rail.tsx"
 import { Recent } from "./Recent.ts"
 import { Route } from "./Route.ts"
-import { RevertButton } from "./Rueckgaengig.tsx"
 import { Schedule } from "./Schedule.ts"
-import { useShowWhyNot } from "./Scroll.ts"
 import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Seiten } from "./Seiten.tsx"
 import { Server } from "./Server.tsx"
+import { labelOf, Status } from "./Stand.tsx"
 import { Start } from "./Start.tsx"
 import { Suche } from "./Suche.tsx"
 import { Teilen } from "./Teilen.tsx"
 import { Toast } from "./Toast.tsx"
-import { labelAt, LanguageSwitch } from "./Uebersetzung.tsx"
-import { UploadsLeft, UploadSign, useComing } from "./UploadList.tsx"
+import { LanguageSwitch } from "./Uebersetzung.tsx"
+import { UploadsLeft, UploadSign } from "./UploadList.tsx"
 import { Unbroken } from "./Unbroken.tsx"
-import { choiceAt } from "./VariantAndTone.tsx"
-import { Verlauf, VerlaufButton } from "./Verlauf.tsx"
+import { Verlauf } from "./Verlauf.tsx"
 import { Versions } from "./Versions.ts"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
-import { SeeOnline, WebsiteLink } from "./Website.tsx"
+import { viewAtom } from "./View.tsx"
+import { WebsiteLink } from "./Website.tsx"
 import type { Context } from "./Wert.tsx"
 import { Welcome } from "./Welcome.tsx"
 import { Worded } from "./Worded.tsx"
@@ -305,6 +302,7 @@ function Workspace(props: {
   const narrow = useNarrow()
   const selected = useAtomValue(Editor.selectedAtom)
   const reopening = useAtomValue(Editor.reopeningAtom)
+  const view = useAtomValue(viewAtom)
   const hasSections = props.editing.fields.some((field) => field.type === "sections")
   const dock = useDock()
   const [shown, setShown] = useState<Document | null>(null)
@@ -313,7 +311,7 @@ function Workspace(props: {
   const card = narrow || !hasSections ? formular : <Dockable dock={dock}>{formular}</Dockable>
   const anchored = !docked && selected !== null
   return (
-    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""} inert={reopening}>
+    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""} data-view={view} inert={reopening}>
       <LanguageSwitch editing={props.editing} />
       {hasSections && !narrow && <Abschnitte editing={props.editing} controller={props.controller} />}
       {hasSections && narrow && <Minimap editing={props.editing} controller={props.controller} page={shown} />}
@@ -333,84 +331,6 @@ function Workspace(props: {
       />
     </div>
   )
-}
-
-const SAVING = { saving: "Wird gespeichert …", failed: "Nicht gespeichert, neuer Versuch gleich", incomplete: "Noch nicht alles gespeichert", saved: "Gespeichert" } as const
-
-const plural = (n: number) => `${n} ${n === 1 ? "Änderung" : "Änderungen"}`
-
-function Status({ controller, title, page, editing }: { readonly controller: Editor.Controller; readonly title: string | null; readonly page: Api.PageSummary | undefined; readonly editing: Editor.Editing }) {
-  const count = useAtomValue(Editor.countAtom)
-  const outcome = useAtomValue(Editor.outcomeAtom)
-  const moved = useAtomValue(Editor.movedAtom)
-  const revert = useAtomValue(Editor.revertAtom)
-  const days = useAtomValue(Editor.daysAtom)
-  const saving = useAtomValue(Editor.statusAtom)
-  const canUndo = useAtomValue(Editor.canUndoAtom)
-  const obstacle = useAtomValue(Editor.obstacleAtom)
-  const hasProblems = obstacle !== null
-  const pageChange = useAtomValue(Editor.pageChangeAtom)
-  const media = useAtomValue(Editor.isMediaAtom)
-  const scheduled = useAtomValue(Schedule.onOpenAtom).length > 0
-  const showWhyNot = useShowWhyNot()
-  const [state, label] = ((): readonly [string, string] => {
-    if (revert !== null) return ["conf", "Rückgängig wartet auf deine Entscheidung"]
-    if (count > 0 && moved.length > 0) return ["conf", `${plural(count)}, inzwischen online geändert`]
-    if (pageChange === "create") return ["edit", "Neue Seite, nicht veröffentlicht"]
-    if (pageChange === "delete") return ["edit", "Wird beim Veröffentlichen gelöscht"]
-    if (count > 0) return ["edit", `${plural(count)}, nicht veröffentlicht`]
-    if (outcome?.kind === "published") return ["pub", `Veröffentlicht. ${media ? "Die Datei ist so online." : page?.id === Api.SITE ? "Alle Seiten zeigen es so." : outcome.draft.draft.values["$status"] === "draft" ? "Besucher sehen die Seite nicht." : "Die Seite ist online."}`]
-    if (outcome?.kind === "reverted") return ["pub", `Rückgängig gemacht. ${media ? "Die Datei ist" : page?.id === Api.SITE ? "Alle Seiten sind" : "Die Seite ist"} wieder wie vorher.`]
-    if (scheduled) return ["clean", "Kein Entwurf, Änderung geplant"]
-    return ["clean", "Alles ist veröffentlicht"]
-  })()
-  const coming = useComing(useAtomValue(Editor.recordAtom))
-  const saved = coming !== null && (saving === "saved" || saving === "saving") ? coming : SAVING[saving]
-  // Undo before Publish steps back through the draft; after it, "Rückgängig" takes the Publish back.
-  const published = count === 0 && outcome?.kind === "published" && revert === null ? outcome : null
-
-  return (
-    <>
-      <div className="bar-status" data-state={state} role="status">
-        <i className="dot" aria-hidden="true" />
-        <span>{label}</span>
-        {published !== null && !media && <SeeOnline page={page} />}
-        {(count > 0 || coming !== null) && <small>{days !== null && days > 0 && count > 0 ? `${saved} · ${draftAge(days)}` : saved}</small>}
-        {count > 0 && obstacle !== null && (
-          <button className="bar-why chipbtn" type="button" onClick={() => controller.goTo(obstacle.path)}>
-            „{obstacleLabel(editing, obstacle.path)}“ {obstacle.missing ? "fehlt noch" : "stimmt noch nicht"}
-          </button>
-        )}
-      </div>
-      <div className="bar-acts">
-        {published !== null ? (
-          <RevertButton published={published} title={title} controller={controller} />
-        ) : (
-          <button className="btn-sec" type="button" onClick={controller.undo} disabled={!canUndo}>
-            Schritt zurück
-          </button>
-        )}
-        <VerlaufButton editing={editing} />
-        <PlanButton disabled={count === 0 || hasProblems || moved.length > 0} />
-        <button className="btn-pub" type="button" onClick={() => void controller.publish().then(showWhyNot)} disabled={count === 0 || hasProblems || moved.length > 0}>
-          Veröffentlichen
-        </button>
-      </div>
-    </>
-  )
-}
-
-/** A Field's label in the Formular, with its language when it is a Translation. */
-const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $sort: "Reihenfolge", $slug: "Adresse", $status: "Sichtbarkeit", $file: "Fassung", $media: "Datei" }
-const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
-  page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? labelAt(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
-
-/** The name of the place an obstacle is at, whose path carries its language. */
-const obstacleLabel = (editing: Editor.Editing, path: string) => {
-  const translation = FieldPath.translation(path)
-  if (translation !== undefined) return `${labelAt(editing, path)} (${translation.lang})`
-  const colon = path.indexOf(":")
-  return colon === -1 ? labelOf(editing, path, undefined) : labelOf(editing, path.slice(colon + 1), path.slice(0, colon))
 }
 
 /** The draft's Fields a colleague published since: the editor decides for each before Publish. */
@@ -553,10 +473,19 @@ function Discarded(props: { readonly account: string; readonly discarded: Readon
 function Notice({ controller }: { readonly controller: Editor.Controller }) {
   const notice = useAtomValue(Editor.noticeAtom)
   const gone = useAtomValue(Editor.goneAtom)
+  const discarded = useAtomValue(Editor.discardedAtom)
   return notice === null ? null : (
     <p className="notice notice-now" role="status">
       <Worded text={notice} />
-      {gone !== null && (
+      {discarded?.notice === notice && (
+        <>
+          {" "}
+          <button className="chipbtn" type="button" onClick={() => void controller.restoreDiscarded()}>
+            Rückgängig
+          </button>
+        </>
+      )}
+      {gone !== null && discarded?.notice !== notice && (
         <>
           {" "}
           <button className="chipbtn" type="button" onClick={() => void controller.revertGone()}>

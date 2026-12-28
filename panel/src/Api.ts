@@ -200,6 +200,8 @@ const Page = Schema.Struct({
   revert: Schema.NullOr(Revert),
   /** The editor's set creates the Page, and `page` is how it would go live. */
   created: Schema.optionalKey(Schema.Boolean),
+  /** What the Status of a Page that is offline was before. */
+  cameFrom: Schema.optionalKey(Schema.String),
 })
 export interface Page extends Schema.Schema.Type<typeof Page> {}
 
@@ -746,8 +748,8 @@ export const revokePreviewLink = (options: { readonly csrf: string; readonly pag
     Effect.map((answer) => answer.links),
   )
 
-const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet), translations: Schema.optionalKey(TranslationStates) })
-/** The editing set as the server holds it, and for a Page what is left to translate. */
+const ChangeSetBody = Schema.Struct({ changeSet: Schema.NullOr(ChangeSet), translations: Schema.optionalKey(TranslationStates), status: Schema.optionalKey(Schema.String) })
+/** The editing set as the server holds it, and for a Page what is left to translate and, once it is live, its Status there. */
 export interface Saved extends Schema.Schema.Type<typeof ChangeSetBody> {}
 
 /** Where a record's editing set lives: a Page's under pages/, a media file's under media/. A Proposal's own routes sit under proposals/. */
@@ -784,6 +786,27 @@ export const publish = (options: { readonly csrf: string; readonly page: string;
   send("POST", `${at(options.page)}/change-set/publish`, { csrf: options.csrf, body: options.seen }).pipe(
     Effect.flatMap(decode(Published)),
     Effect.map((answer) => answer.id),
+  )
+
+/** Takes a Page off the Website at once. The answer is the ID that went live with, or null when it was offline already. */
+export const takeOffline = (options: { readonly csrf: string; readonly page: string }) =>
+  send("POST", `pages/${options.page}/offline`, { csrf: options.csrf, body: {} }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "unchanged"]), id: Schema.optionalKey(Schema.String) }))),
+    Effect.map((answer) => answer.id ?? null),
+  )
+
+/** Discards the editing Change set. Its ID brings it back. */
+export const discardDraft = (options: { readonly csrf: string; readonly page: string; readonly seen: Seen }) =>
+  send("POST", `${at(options.page)}/change-set/discard`, { csrf: options.csrf, body: options.seen }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ id: Schema.String }))),
+    Effect.asVoid,
+  )
+
+/** Brings the discarded Change set `id` back as the draft it was. */
+export const restoreDraft = (options: { readonly csrf: string; readonly page: string; readonly id: string }) =>
+  send("POST", `${at(options.page)}/change-set/restore`, { csrf: options.csrf, body: { id: options.id } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ result: Schema.Literal("restored") }))),
+    Effect.asVoid,
   )
 
 /** What the person picked for a Field that conflicts. */
@@ -943,6 +966,8 @@ const Scheduled = Schema.Struct({
   moved: Schema.Number,
   /** What it fills that an update of the Site removed, which keeps all of it from going live. */
   lost: Schema.Array(Schema.String),
+  /** Whether it takes a Page off the Website, or for an end, puts one back that is off it. */
+  offline: Schema.optionalKey(Schema.Boolean),
 })
 /** A change that goes live, or back, by itself. */
 export interface Scheduled extends Schema.Schema.Type<typeof Scheduled> {}

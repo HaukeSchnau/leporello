@@ -1,5 +1,5 @@
 import type { Browser, BrowserContext, Page } from "@playwright/test"
-import { EMAIL, expect, KURS, logOut, openPage, PASSWORD, places, type Site, test } from "./site.ts"
+import { EMAIL, expect, KURS, logOut, openPage, openSettings, PASSWORD, places, type Site, test } from "./site.ts"
 
 // Two people on one Page: Anna's tab shows what was live when she opened it, and Jonas publishes in the
 // meantime. Whatever she then edits, moves or deletes, she sees his version beside hers before either
@@ -92,7 +92,6 @@ for (const width of [1440, 390]) {
       await titel(page).fill("Brotbackkurs am Hafen")
       await expect(theirs(page, "Titel")).toContainText("Brotbackkurs (ausgebucht)")
       await expect(mine(page, "Titel")).toContainText("Brotbackkurs am Hafen")
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       expect((await kurs(site)).fields.title).toBe("Brotbackkurs (ausgebucht)")
       await shot(page, "feld")
 
@@ -119,7 +118,7 @@ for (const width of [1440, 390]) {
       await theirs(page, "Abschnitt „Titelbild“").click()
       await decide(page)
 
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
       expect((await inhalt(site))[0]).toMatchObject({ id: HERO, fields: { titel: "Brot vom Deich" } })
       await openSection(page, 1)
       await expect(card(page).getByRole("textbox", { name: "Überschrift (Pflichtfeld)", exact: true })).toHaveValue("Brot vom Deich")
@@ -153,6 +152,7 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       await site.publishAsColleague(KURS, { raum: ["Backstube", "Keller"] })
+      await openSettings(page)
       await page.getByRole("button", { name: "Seite löschen" }).click()
 
       await expect(theirs(page, "Seite")).toContainText("Raum")
@@ -163,7 +163,7 @@ for (const width of [1440, 390]) {
       await theirs(page, "Seite").click()
       await decide(page)
 
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
       await expect(page.getByRole("textbox", { name: "Raum", exact: true })).toHaveValue("Keller")
       expect((await kurs(site)).fields).toMatchObject({ title: "Brotbackkurs", raum: "Keller" })
     })

@@ -50,6 +50,7 @@ for (const width of [1440, 390]) {
 
         // A day the shape requires, left empty, shows at that day.
         await von.fill("")
+        await von.blur()
         await expect(von).toHaveAccessibleDescription("Bitte füll das aus.")
         await expect(bis).toHaveAccessibleDescription("")
         if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${shots}/starter-von-${width}.png` })
@@ -126,6 +127,8 @@ test.describe("at 1440 px", () => {
     const notiz = lieferung.getByLabel("Notiz")
     await expect(notiz).toHaveAccessibleDescription("Kurz, für den Fahrer.")
     await lieferung.getByLabel("Art (Pflichtfeld)").selectOption("bringen")
+    await notiz.focus()
+    await notiz.blur()
     const tage = lieferung.getByRole("group", { name: "Tage (Pflichtfeld)" })
     await expect(tage).toHaveAccessibleDescription("Bitte füll das aus.")
     await tage.getByRole("button", { name: "Eintrag hinzufügen" }).click()

@@ -62,14 +62,13 @@ for (const width of [1440, 390]) {
 
       await expect(description(page)).toBeVisible()
       await expect(bild(page).getByRole("alert")).toContainText("Bitte beschreib das Foto kurz.")
-      await expect(publishButton(page)).toBeDisabled()
       await expect(status(page)).toContainText("Noch nicht alles gespeichert")
       await description(page).scrollIntoViewIfNeeded()
       await shot(page, "photo-missing", width)
 
       await description(page).fill(DESCRIPTION)
       await expect(bild(page).getByRole("alert")).toHaveCount(0)
-      await expect(status(page)).toContainText("2 Änderungen, nicht veröffentlicht")
+      await expect(status(page)).toContainText("2 Änderungen warten")
       await expect(status(page)).toContainText("Gespeichert")
       // The page preview shows the photo with its description before it is online.
       await expect(page.frameLocator(".seite-frame").getByRole("img", { name: DESCRIPTION })).toBeVisible()
@@ -111,7 +110,6 @@ test("Schritt zurück takes back the description, then the photo, and an emptied
 
   await description(page).fill("")
   await expect(bild(page).getByRole("alert")).toContainText("Bitte beschreib das Foto kurz.")
-  await expect(publishButton(page)).toBeDisabled()
   await description(page).blur()
   await page.waitForTimeout(1500)
   expect(saves.length, "A refused value is not sent over and over.").toBeLessThanOrEqual(1)
@@ -123,7 +121,7 @@ test("Schritt zurück takes back the description, then the photo, and an emptied
   await expect(description(page)).toHaveValue("")
   await back.click()
   await expect(bild(page)).not.toContainText("dinkelbrot")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
 })
 
 test("a description typed while the server still refuses the photo without one goes out with it", async ({ page, site }) => {
@@ -159,7 +157,7 @@ test("a photo and its description survive a reload, and a description without it
   await expect(status(page)).toContainText("2 Änderungen")
 
   await bild(page).getByRole("button", { name: "Entfernen" }).click()
-  await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+  await expect(status(page)).toContainText("1 Änderung wartet")
   await expect(status(page)).toContainText("Gespeichert")
   await publishButton(page).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
@@ -169,9 +167,8 @@ test("a photo and its description survive a reload, and a description without it
 test("a new Page goes online with its photo and the description, in one go", async ({ page, site }) => {
   await logIn(page, site)
   await newPage(page)
-  await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Seite" })
   await page.getByRole("textbox", { name: "Titel" }).fill("Osterbacken")
-  await page.getByRole("button", { name: "Anlegen" }).click()
+  await page.getByRole("button", { name: "Weiter" }).click()
   await page.getByRole("button", { name: "Abschnitt hinzufügen" }).click()
   await page.getByRole("menuitem", { name: /^Bild(?!reihe)/ }).click()
   await bild(page).getByLabel("Foto hochladen").setInputFiles(await site.photo("dinkelbrot.jpg", 1200, 800))

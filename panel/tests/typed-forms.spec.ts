@@ -1,7 +1,7 @@
 import { readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KURS, logOut, PASSWORD, type Site, test } from "./site.ts"
+import { chooseKind, EMAIL, expect, KURS, logOut, PASSWORD, type Site, test } from "./site.ts"
 
 // Forms that have no draft on the server, such as "Neue Seite", keep what was typed when the session runs
 // out, until the same person is back. Nobody else sees it, and logging out drops it.
@@ -28,18 +28,16 @@ const runOut = async (site: Site) => {
 
 const ranOut = (page: Page) => page.getByText("Deine Sitzung ist abgelaufen.")
 const title = (page: Page) => page.getByRole("textbox", { name: "Titel" })
-const create = (page: Page) => page.getByRole("button", { name: "Anlegen" })
+const kinds = (page: Page) => page.getByRole("radiogroup", { name: "Was wird es?" })
+const create = (page: Page) => page.getByRole("button", { name: "Weiter" })
 
 for (const width of [1440, 390]) {
   test(`at ${width} px, a new Page's form is as it was after the session ran out`, async ({ page, site }) => {
     await page.setViewportSize({ width, height: 900 })
     await page.goto(`${site.url}/panel/#/seiten/neu`)
     await logIn(page, site)
-    await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Termin" })
+    await chooseKind(page, "Termin")
     await title(page).fill("Osterbacken für Kinder")
-    await page.getByRole("combobox", { name: "Liegt unter" }).fill("Kontakt")
-    await page.getByRole("option", { name: /^Kontakt/ }).click()
-    await page.getByRole("textbox", { name: "Adresse" }).fill("ostern")
     await runOut(site)
     await create(page).click()
     await expect(ranOut(page)).toBeVisible()
@@ -47,9 +45,7 @@ for (const width of [1440, 390]) {
     await logIn(page, site)
 
     await expect(title(page)).toHaveValue("Osterbacken für Kinder")
-    await expect(page.getByRole("combobox", { name: "Vorlage" })).toHaveValue("termin")
-    await expect(page.locator(".addr-pre")).toHaveText("/kontakt/")
-    await expect(page.getByRole("textbox", { name: "Adresse" })).toHaveValue("ostern")
+    await expect(kinds(page).getByRole("radio", { name: "Termin", exact: true })).toBeChecked()
     if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/neue-seite-wieder-da-${width}.png` })
     await create(page).click()
     await expect(page.getByRole("region", { name: "Formular" }).getByRole("heading", { name: "Osterbacken für Kinder" })).toBeVisible()
@@ -134,15 +130,14 @@ test("logging out drops a form that closes before the server has answered", asyn
   await expect(ranOut(page)).toHaveCount(0)
 
   await logIn(page, site)
-  await expect(page.getByRole("combobox", { name: "Vorlage" })).toBeVisible()
+  await expect(kinds(page)).toBeVisible()
   await expect(title(page)).toHaveValue("")
 })
 
 test("a kind of Page that an update removed meanwhile gives way to one there is, and the rest is kept", async ({ page, site }) => {
   await page.goto(`${site.url}/panel/#/seiten/neu`)
   await logIn(page, site)
-  const kind = page.getByRole("combobox", { name: "Vorlage" })
-  await kind.selectOption({ label: "Artikel" })
+  await chooseKind(page, "Artikel")
   await title(page).fill("Neues vom Hafen")
   await runOut(site)
   await create(page).click()
@@ -156,7 +151,8 @@ test("a kind of Page that an update removed meanwhile gives way to one there is,
 
   await logIn(page, site)
   await expect(title(page)).toHaveValue("Neues vom Hafen")
-  await expect(kind).not.toHaveValue("artikel")
+  await expect(kinds(page).getByRole("radio", { name: "Artikel" })).toHaveCount(0)
+  await expect(kinds(page).getByRole("radio", { checked: true })).toHaveCount(1)
   await create(page).click()
   await expect(page.getByRole("region", { name: "Formular" }).getByRole("heading", { name: "Neues vom Hafen" })).toBeVisible()
 })

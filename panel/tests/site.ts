@@ -596,3 +596,9 @@ export const chooseTarget = async (field: Locator, query: string, name: string |
 export const targetOf = (field: Locator) => field.getByRole("group", { name: "Führt zu" })
 
 export { expect } from "@playwright/test"
+
+/** Picks what a new Page becomes, where the Site has more than one kind. */
+export const chooseKind = (page: Page, label: string) => page.getByRole("radiogroup", { name: "Was wird es?" }).getByRole("radio", { name: label, exact: true }).check()
+
+/** Opens what is about the open Page rather than on it: its address, where it lies and who sees it. */
+export const openSettings = (page: Page) => page.getByRole("tab", { name: "Einstellungen" }).click()

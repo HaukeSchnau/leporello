@@ -188,13 +188,20 @@ const synced = (draft: Draft, changeSet: ChangeSet | null, adopt: boolean): Draf
  * Sets a key's value. Typing on at the same `path`, such as one Field inside a list item, adds to
  * the open step; `path` defaults to the key.
  */
-export const edit = (draft: Draft, key: string, value: unknown, path: string = key): Draft => ({
-  ...draft,
-  values: { ...draft.values, [key]: value },
-  steps: draft.typing === path ? draft.steps : [...draft.steps, { values: { [key]: draft.values[key] } }],
-  undone: [],
-  typing: path,
-})
+export const edit = (draft: Draft, key: string, value: unknown, path: string = key): Draft => editAlong(draft, { [key]: value }, path)
+
+/** Sets several keys in one undo step that typing on at `path` adds to, such as a date and the end that moves with it. */
+export const editAlong = (draft: Draft, values: Values, path: string): Draft => {
+  const before = Object.fromEntries(Object.keys(values).map((key) => [key, draft.values[key]]))
+  const open = draft.typing === path ? draft.steps.at(-1) : undefined
+  return {
+    ...draft,
+    values: { ...draft.values, ...values },
+    steps: open === undefined ? [...draft.steps, { values: before }] : [...draft.steps.slice(0, -1), { ...open, values: { ...before, ...open.values } }],
+    undone: [],
+    typing: path,
+  }
+}
 
 /**
  * The draft with keys it did not have yet, each with its live value: changes on media files a
@@ -204,6 +211,12 @@ export const withKeys = (draft: Draft, live: Values): Draft => {
   const added = Object.fromEntries(Object.entries(live).filter(([key]) => !(key in draft.before)))
   return { ...draft, before: { ...draft.before, ...added }, values: { ...added, ...draft.values } }
 }
+
+/** The draft once the live value at a key is `now`. Where the person changed it, their value and its `before` stay, so it conflicts. */
+export const withLive = (draft: Draft, key: string, now: unknown): Draft =>
+  !(key in draft.before) || key in draft.saved || !equal(draft.values[key], draft.before[key]) || equal(draft.before[key], now)
+    ? draft
+    : { ...draft, before: { ...draft.before, [key]: now }, values: { ...draft.values, [key]: now } }
 
 /** Sets several keys as one undo step, such as deleting the Page, which nulls `$page` and `$path`. */
 export const editAll = (draft: Draft, values: Values): Draft => ({

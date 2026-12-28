@@ -285,6 +285,7 @@ for (const width of [1440, 390]) {
       await expect(gallery.locator(".li .li-name")).toHaveText(["Null"])
       await gallery.locator(".li-t").click()
       await gallery.getByRole("group", { name: "Foto (Pflichtfeld)" }).getByRole("button", { name: "Entfernen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(status(page)).toContainText("fehlt noch")
       await gallery.getByRole("button", { name: "Eintrag 1 entfernen" }).click()
 

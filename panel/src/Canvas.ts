@@ -294,4 +294,7 @@ export const arrange = (page: Document, stacks: ReadonlyArray<ReadonlyArray<Draf
   }
 }
 
+/** Every element that shows a Field at or below `path`. */
+export const fieldsWithin = (page: Document, path: string): ReadonlyArray<Element> => [...page.querySelectorAll(`[${FIELD}^="${CSS.escape(path)}/"]`)]
+
 export * as Canvas from "./Canvas.ts"

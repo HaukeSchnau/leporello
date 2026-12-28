@@ -61,7 +61,7 @@ test.describe("on a phone", () => {
     await expect.poll(async () => (await box(canvas(page).locator("[data-section]").nth(4))).y).toBeGreaterThanOrEqual(publish.y + publish.height)
 
     await button(page, "Schritt zurück").tap()
-    await expect(status(page)).toContainText("Alles ist veröffentlicht")
+    await expect(status(page)).toHaveText("Online")
   })
 
   test("Seite in the outline rail shows the Page's card from anywhere", async ({ page, site }) => {

@@ -353,7 +353,7 @@ function PageLink(props: { readonly page: Api.PageSummary; readonly current: str
       {props.children}
       {page.status !== "listed" && (
         <small className="ri-draft">
-          <i className={page.status === "draft" ? "mk-gone" : "mk-link"} aria-hidden="true" /> {Visibility.label(page.status)}
+          <i className={page.status === "draft" ? "mk-gone" : "mk-link"} aria-hidden="true" /> {Visibility.mark(page)}
         </small>
       )}
       <DraftMark page={page} />

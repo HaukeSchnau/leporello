@@ -209,7 +209,7 @@ test("rich text is translated whole, and an unpublished Translation is there aft
   await expect(status(page)).toContainText("Gespeichert")
 
   await page.reload()
-  await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+  await expect(status(page)).toContainText("1 Änderung wartet")
   await language(page, "Englisch").click()
   await outline(page).getByRole("button", { name: /^Abschnitt 1:/ }).click()
   await expect(text).toHaveText("Two days of sourdough.")
@@ -221,7 +221,7 @@ test("rich text is translated whole, and an unpublished Translation is there aft
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("Two days of sourdough.")
   await page.keyboard.press("Delete")
   await expect(field(page, "Text")).toContainText("Fehlt")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
 })
 
 test.describe("on the fixture Site", () => {

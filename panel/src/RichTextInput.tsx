@@ -34,6 +34,16 @@ export interface Hooks {
   readonly editEmbed: (id: string) => void
 }
 
+const SIZES = ["Große Überschrift", "Mittlere Überschrift", "Kleine Überschrift"]
+
+/** What a heading looks like beside the others there are, instead of its number in the outline of the page. */
+const headingName = (level: number, levels: ReadonlyArray<number>): string => {
+  const at = levels.toSorted((a, b) => a - b).indexOf(level)
+  if (levels.length === 1) return "Überschrift"
+  if (levels.length === 2) return at === 0 ? "Große Überschrift" : "Kleine Überschrift"
+  return SIZES[at] ?? "Sehr kleine Überschrift"
+}
+
 const isLevel = (level: number): level is Level => Number.isInteger(level) && level >= 1 && level <= 6
 
 function EmbedCard(props: { readonly view: ReactNodeViewProps; readonly embeds: Dump.Embeds; readonly hooks: { readonly current: Hooks } }) {
@@ -424,7 +434,7 @@ export function RichTextTools(
             <option value="p">Absatz</option>
             {levels.map((level) => (
               <option key={level} value={String(level)}>
-                Überschrift {level}
+                {headingName(level, levels)}
               </option>
             ))}
           </select>

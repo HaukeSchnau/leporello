@@ -11,17 +11,11 @@ export const useWebsiteUrl = (page: Api.PageSummary | undefined): string | undef
   return (lang === null ? undefined : page?.urls[lang]) ?? Object.values(page?.urls ?? {})[0]
 }
 
-/** Above the page preview: opens the public Page, or says why there is none to open. */
+/** Above the page preview: opens the public Page while there is one. */
 export function WebsiteLink(props: { readonly page: Api.PageSummary | undefined }) {
   const url = useWebsiteUrl(props.page)
-  const count = useAtomValue(Editor.countAtom)
-  if (props.page === undefined) return null
-  if (url === undefined)
-    return (
-      <p className="web hint">
-        {props.page.created === true ? "Diese Seite ist noch nicht auf der Website. Sobald du sie veröffentlichst, kannst du sie hier öffnen." : "Diese Seite ist auf der Website gerade nicht zu sehen."}
-      </p>
-    )
+  // The bar says whether the Page is online.
+  if (props.page === undefined || url === undefined) return null
   return (
     <p className="web">
       <a className="btn-sm web-a" href={url} target="_blank" rel="noreferrer">
@@ -31,7 +25,6 @@ export function WebsiteLink(props: { readonly page: Api.PageSummary | undefined 
         {window.location.host}
         {url}
       </span>
-      {count > 0 && <span className="web-note hint">Deine Änderungen siehst du dort erst nach dem Veröffentlichen.</span>}
     </p>
   )
 }

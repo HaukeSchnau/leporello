@@ -69,7 +69,7 @@ final class HistoryApiTest extends TestCase
         self::assertSame([
             'Titel, Raum, Plätze und 2 weitere geändert',
             'Adresse geändert',
-            'auf „Nicht öffentlich“ gestellt',
+            'von der Website genommen',
             'Abschnitte umsortiert',
             'Abschnitt „Titelbild“ entfernt',
             'Abschnitt „Titelbild“ hinzugefügt',

@@ -166,7 +166,7 @@ for (const width of [1440, 390]) {
       await page.clock.pauseAt(Date.now() + 60_000)
       await titel(page).fill("Brotbackkurs am Hafen")
 
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
       await expect(status(page)).toContainText("Wird gespeichert …")
       expect(await draftTitle(page)).toBeUndefined()
 
@@ -622,7 +622,7 @@ test("what was typed in a Section's Field the website has no more is shown to co
 
   const gone = page.getByRole("region", { name: "Das Feld „Überschrift“ gibt es so nicht mehr" })
   await expect(gone).toContainText("Offen ab sechs")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
   await titel(page).fill("Die Backstube")
   await expect(status(page)).toContainText("Gespeichert")
 })

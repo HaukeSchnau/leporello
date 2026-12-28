@@ -126,6 +126,8 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await open(page, "Brotbackkurs")
       const tage = formular(page).getByRole("group", { name: "Tage (Pflichtfeld)" })
+      await tage.getByRole("checkbox", { name: "Montag" }).focus()
+      await tage.getByRole("checkbox", { name: "Montag" }).blur()
       await expect(tage).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
 
       await tage.getByRole("checkbox", { name: "Freitag" }).focus()
@@ -150,11 +152,13 @@ for (const width of [1440, 390]) {
       const name = formular(page).getByLabel("Name des Ortes (Pflichtfeld)")
       await expect(ort).toBeVisible()
       await expect(name).toHaveCount(0)
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
 
       await ort.selectOption("Anderer Ort")
       await expect(name).toBeVisible()
       const missing = page.getByRole("button", { name: "„Name des Ortes“ fehlt noch" })
+      await expect(missing, "What just appeared is no mistake yet.").toHaveCount(0)
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(missing).toBeVisible()
       await shot(page, "feld-erscheint", width)
       await missing.press("Enter")
@@ -165,6 +169,7 @@ for (const width of [1440, 390]) {
       expect(await fieldsOf(site, "termine/brotbackkurs")).toMatchObject({ ort: "anderer", ortsname: "Rathaus" })
 
       await name.fill("")
+      await name.blur()
       await expect(missing).toBeVisible()
       await ort.selectOption("Backstube")
       await expect(name).toHaveCount(0)
@@ -283,6 +288,7 @@ for (const width of [1440, 390]) {
       await withTime.check()
       await formular(page).getByRole("group", { name: "Uhrzeit für „Gilt ab“" }).getByLabel("Uhrzeit", { exact: true }).fill("19:30")
       await day.fill("")
+      await day.blur()
       await expect(withTime, "A day that is typed anew keeps its time.").toBeChecked()
 
       await rail.getByRole("button", { name: /^Abschnitt 2:/ }).click()
@@ -316,11 +322,12 @@ for (const width of [1440, 390]) {
       await expect(wants).not.toBeChecked()
 
       await wants.check()
-      await expect(status(page), "An empty time is no change.").toContainText("Alles ist veröffentlicht")
+      await expect(status(page), "An empty time is no change.").toHaveText("Online")
       await page.keyboard.press("Tab")
       await expect(time).toBeFocused()
       await time.fill("18:30")
       await day.fill("")
+      await day.blur()
       await expect(day).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
       await day.fill("2027-02-15")
       await expect(time, "A day typed anew keeps the time.").toHaveValue("18:30")
@@ -342,7 +349,7 @@ for (const width of [1440, 390]) {
       const video = formular(page).getByRole("group", { name: "Video", exact: true })
       await expect(video).toBeVisible()
       await expect(format).toHaveCount(0)
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
 
       await video.scrollIntoViewIfNeeded()
       await shot(page, "video-leer", width)

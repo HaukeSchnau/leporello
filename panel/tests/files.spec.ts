@@ -132,7 +132,7 @@ for (const width of [1440, 390]) {
       await earlier.getByRole("button", { name: "Zurückholen" }).click()
       await expect(toast(page)).toContainText("Die frühere Fassung ist wieder online")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
-      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Alles ist veröffentlicht")
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toHaveText("Online")
     })
 
     test("many documents go at once with their list entries, one a text links stays, and all come back", async ({ page, site }) => {
@@ -191,7 +191,7 @@ for (const width of [1440, 390]) {
       await page.reload()
       await expect(photo).toHaveAccessibleName(/20 % von links, 10 % von oben/)
       await expect(page.getByText("gibt es so nicht mehr")).toHaveCount(0)
-      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("1 Änderung wartet")
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("online")
       expect(await (await fetch(`${site.url}/album/`)).text()).toMatch(/data-crop="karte" style="object-position: 20% 10%"/)

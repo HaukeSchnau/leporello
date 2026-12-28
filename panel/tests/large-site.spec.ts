@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
 import { CLASS_7B, dayOf, makeLarge, NEWS } from "./large-site.ts"
-import { EMAIL, expect, go, leave, newPage, PASSWORD, places, type Site, test, tree, unfold } from "./site.ts"
+import { EMAIL, expect, go, leave, openSettings, PASSWORD, places, type Site, test, tree, unfold } from "./site.ts"
 
 // The lists on a Site with about 300 Pages: folded away, searched, by date and by number.
 
@@ -215,13 +215,17 @@ for (const width of [1440, 390]) {
       await toList(page, site)
       await search(page).fill("heft 3")
       await row(page, "Heft 3 publikationen").click()
-      const under = card(page).getByRole("combobox", { name: "Liegt unter" })
-      await expect(under).toHaveValue("publikationen")
+      await openSettings(page)
+      const place = card(page).getByRole("combobox", { name: "Liegt unter" })
+      await expect(place).toHaveValue("publikationen")
 
-      await newPage(page)
-      await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Seite" })
+      // Beside an open Page a new one starts where that lies.
+      await page.goto(`${site.url}/panel/#/seiten/neu/publikationen/heft-3`)
+      await expect(page.getByText("Liegt unter „publikationen“.")).toBeVisible()
       await page.getByRole("textbox", { name: "Titel" }).fill("Heft 31")
-      const place = page.getByRole("combobox", { name: "Liegt unter" })
+      await page.getByRole("button", { name: "Weiter" }).click()
+      await expect(card(page).getByRole("heading", { name: "Heft 31" })).toBeVisible()
+      await openSettings(page)
       await place.focus()
       await expect(page.getByRole("option", { name: "Oberste Ebene" })).toBeVisible()
       await expect(page.getByRole("option", { name: /^Meldung/ }), "Nothing lies under a piece of news.").toHaveCount(0)
@@ -231,10 +235,7 @@ for (const width of [1440, 390]) {
       await place.fill("publi")
       await page.keyboard.press("ArrowDown")
       await page.keyboard.press("Enter")
-      await expect(place).toHaveValue("publikationen")
       await expect(places).toHaveCount(0)
-      await page.getByRole("button", { name: "Anlegen" }).click()
-      await expect(card(page).getByRole("heading", { name: "Heft 31" })).toBeVisible()
       await expect(card(page).getByRole("combobox", { name: "Liegt unter" })).toHaveValue("publikationen")
     })
   })

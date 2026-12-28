@@ -57,8 +57,8 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
 
       const formular = await create(page, "Neuer Termin", "Plätzchen backen für Kinder")
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       await formular.getByLabel("Beginn (Pflichtfeld)").fill(`${first.value}T15:00`)
+      await formular.getByRole("button", { name: "Dauert mehrere Tage" }).click()
       await formular.getByLabel("Letzter Tag").fill(last.value)
       await formular.getByLabel("Kurztext").fill("Mit Ausstechern, Zuckerguss und viel Mehl.")
       await shoot(page, `termin-panel-${width}`)

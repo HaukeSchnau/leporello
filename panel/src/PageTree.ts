@@ -173,6 +173,19 @@ export const freeSlug = (pages: ReadonlyArray<Api.PageSummary>, under: string | 
   return free
 }
 
+/** The next address to try when `slug` is taken by a Page the list doesn't know, such as a colleague's. */
+export const nextSlug = (slug: string): string => {
+  const [, name = slug, number] = /^(.+?)(?:-(\d+))?$/.exec(slug) ?? []
+  // A year at the end belongs to the name.
+  return number === undefined || number.length > 3 ? `${slug}-2` : `${name}-${Number(number) + 1}`
+}
+
+/** Whether an address comes from a title, with a number behind it or without. */
+export const isMadeFrom = (slug: string, title: string): boolean => {
+  const own = slugFor(title)
+  return own === "" || slug === own || (slug.startsWith(`${own}-`) && /^\d+$/.test(slug.slice(own.length + 1)))
+}
+
 const UMLAUTS: Readonly<Record<string, string>> = { ä: "ae", ö: "oe", ü: "ue", ß: "ss" }
 
 /** A slug for a title, as a person would write it: "Osterbacken für Kinder" is osterbacken-fuer-kinder. */

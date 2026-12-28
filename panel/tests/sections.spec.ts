@@ -139,7 +139,7 @@ test.describe("at 1440 px", () => {
     await announced(page, "Abschnitt 1 an Stelle 2 abgelegt.")
     await expect(entries(page)).toHaveText([/Öffnungszeiten/, /Titelbild/, /Text/])
     await expect.poll(() => shown(page)).toEqual([`inhalt/${ZEITEN}`, `inhalt/${HERO}`, `inhalt/${TEXT}`])
-    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await expect(status(page)).toContainText("1 Änderung wartet")
   })
 
   test("a click on a Section in the preview selects it in the rail and the card, and a click in the rail selects it on the page", async ({ page, site }) => {
@@ -172,7 +172,7 @@ test.describe("at 1440 px", () => {
     const titel = card(page).getByRole("textbox", { name: "Überschrift (Pflichtfeld)", exact: true })
     await titel.fill("Brot vom Deich")
     await titel.blur()
-    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await expect(status(page)).toContainText("1 Änderung wartet")
     await outline(page).getByRole("button", { name: "Abschnitt 3 verschieben" }).focus()
     await page.keyboard.press("Space")
     await announced(page, "Abschnitt 3 ist jetzt an Stelle 3.")
@@ -182,12 +182,12 @@ test.describe("at 1440 px", () => {
     await announced(page, "Abschnitt 3 ist jetzt an Stelle 2.")
     await page.keyboard.press("Space")
     await expect(entries(page)).toHaveText([/Titelbild/, /Text/, /Öffnungszeiten/])
-    await expect(status(page)).toContainText("2 Änderungen, nicht veröffentlicht")
+    await expect(status(page)).toContainText("2 Änderungen warten")
 
     await page.keyboard.press("Control+z")
 
     await expect(entries(page)).toHaveText([/Titelbild/, /Öffnungszeiten/, /Text/])
-    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await expect(status(page)).toContainText("1 Änderung wartet")
     await expect(entry(page, 1)).toHaveAttribute("aria-current", "true")
     await expect(titel).toHaveValue("Brot vom Deich")
     await expect(previewSections(page).first()).toContainText("Brot vom Deich")
@@ -195,7 +195,7 @@ test.describe("at 1440 px", () => {
     await page.getByRole("button", { name: "Schritt zurück" }).click()
 
     await expect(titel).toHaveValue("Brot vom Hafen")
-    await expect(status(page)).toContainText("Alles ist veröffentlicht")
+    await expect(status(page)).toHaveText("Online")
     await expect(previewSections(page).first()).toContainText("Brot vom Hafen")
   })
 

@@ -56,7 +56,7 @@ export const stateOf = (page: Api.PageSummary, waiting: Waiting): State => {
   const start = waiting.scheduled.find((entry) => entry.record === page.id && entry.kind === "change")?.start
   if (start != null) return { kind: "planned", text: `Geplant für ${Schedule.shown(start)}` }
   if (page.status === "listed") return { kind: "online", text: "Online" }
-  return { kind: page.status === "draft" ? "hidden" : "link", text: Visibility.label(page.status) }
+  return { kind: page.status === "draft" ? "hidden" : "link", text: Visibility.mark(page) ?? "Online" }
 }
 
 /** One line of an Area's list. */

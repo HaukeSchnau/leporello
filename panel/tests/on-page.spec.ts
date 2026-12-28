@@ -68,7 +68,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.type("Frisches ")
       await expect(shows(page, `${HERO}/titel`)).toHaveText("Frisches Brot vom Hafen")
       expect(await input(page, "Überschrift (Pflichtfeld)").inputValue(), "The card shows it at once.").toBe("Frisches Brot vom Hafen")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
 
       // Another text: the Field of a list's item, in another Section.
       await shows(page, `${ZEITEN}/zeiten/it_01JFQA0Z1T0000000000000000/tage`).click()
@@ -121,7 +121,7 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(shows(page, `${HERO}/titel`)).toHaveText("Brot vom Hafen")
       await expect(titel).toHaveValue("Brot vom Hafen")
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
       await expect(page.getByRole("button", { name: "Schritt zurück" })).toBeDisabled()
     })
 
@@ -134,7 +134,7 @@ for (const width of [1440, 390]) {
       await expect(entry(page, 3)).toHaveAttribute("aria-current", "true")
       const bar = tools(page).getByRole("toolbar", { name: "Text formatieren" })
       await expect(bar.getByRole("button")).toHaveText(["Fett", "Link", "Einfügen"])
-      await expect(bar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Überschrift 2", "Überschrift 3"])
+      await expect(bar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Große Überschrift", "Kleine Überschrift"])
       await expect(bar.getByRole("button", { name: "Fett" })).toHaveAttribute("aria-pressed", "true")
       // The Embed stays as the Site renders it, between the text.
       await expect(edited(page).locator("aside.hinweis")).toHaveText("Montags backen wir nur Brot.")
@@ -189,7 +189,7 @@ for (const width of [1440, 390]) {
       }
 
       expect(await canvas(page).locator("body").innerText()).toBe(before)
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
     })
   })
 }

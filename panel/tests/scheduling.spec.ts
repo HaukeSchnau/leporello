@@ -89,7 +89,7 @@ for (const width of [1440, 390]) {
 
       await onPage(page).getByRole("button", { name: "Zurück in den Entwurf" }).click()
       await expect(titel(page)).toHaveValue("Brotbackkurs im Advent")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
       await expect(onPage(page)).toHaveCount(0)
       expect((await pending(site))[0]).toMatchObject({ status: "editing" })
     })

@@ -1,7 +1,7 @@
 import { access, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, openPage, PASSWORD, type Site, test, toLibrary } from "./site.ts"
+import { EMAIL, expect, KONTAKT, openPage, openSettings, PASSWORD, type Site, test, toLibrary } from "./site.ts"
 
 // The media library in the panel. The fixture's photo "Ein Laib Brot" is the Brotbackkurs's image
 // and the Titelbild of "Über die Backstube"; its "Preisliste" PDF is on no Page. A file opens like a
@@ -126,7 +126,7 @@ for (const width of [1440, 390]) {
       await german.getByLabel("Beschreibung (Pflichtfeld)").fill("Ein Laib Roggenbrot")
       await german.getByLabel("Foto oder Grafik von").fill("Foto: Backstube Möwe")
       await english.getByLabel("Beschreibung (Englisch)").fill("A loaf of rye bread")
-      await expect(status(page)).toContainText("3 Änderungen, nicht veröffentlicht")
+      await expect(status(page)).toContainText("3 Änderungen warten")
       await saved(page)
       expect((await record(site, BROT)).fields.alt).toBe("Ein Laib Brot")
       await shot(page, "metadata", width)
@@ -139,8 +139,8 @@ for (const width of [1440, 390]) {
 
       // The Brotbackkurs requires alt text, so the file can't lose it.
       await german.getByLabel("Beschreibung (Pflichtfeld)").fill("")
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(german.getByRole("alert")).toBeVisible()
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(german.getByLabel("Beschreibung (Pflichtfeld)")).toHaveValue("Ein Laib Roggenbrot")
     })
@@ -153,7 +153,7 @@ for (const width of [1440, 390]) {
       await expect(stays).toContainText("„Ein Laib Brot“ wird im Inhalt gebraucht. Nimm es dort zuerst heraus: Über die Backstube, Brotbackkurs.")
       await shot(page, "delete-blocked", width)
       await stays.getByRole("button", { name: "Verstanden" }).click()
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
 
       // The Brotbackkurs gets a photo of its own, which no other Page uses.
       await open(page, "Brotbackkurs")
@@ -163,14 +163,15 @@ for (const width of [1440, 390]) {
       await publish(page, "Veröffentlicht. Die Seite ist online.")
       const [id] = await uploaded(site)
 
+      await openSettings(page)
       await formular(page).getByRole("button", { name: "Seite löschen" }).click()
       const offer = formular(page).getByRole("group", { name: "Diese Dateien verwendet nur diese Seite. Sollen sie mit gelöscht werden?" })
       await expect(offer.getByRole("checkbox")).toHaveCount(1)
       await offer.getByRole("checkbox", { name: "Kursbild" }).check()
-      await expect(status(page)).toContainText("Wird beim Veröffentlichen gelöscht")
+      await expect(status(page)).toContainText("Online, soll gelöscht werden")
       await shot(page, "delete-page-offer", width)
       await saved(page)
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Seite löschen" }).click()
       await expect(page.getByRole("status").filter({ hasText: "Die Seite ist gelöscht." })).toBeVisible()
       expect(await exists(join(site.root, "content/termine/brotbackkurs/page.json"))).toBe(false)
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(false)
@@ -244,7 +245,7 @@ test("a new version that arrives after the person opened another file goes to it
   await expect(page.getByText("Die neue Fassung ist online")).toBeVisible()
   expect((await record(site, BROT)).file.name).not.toBe(before)
   await expect(fileView(page).getByRole("heading", { level: 1 })).toHaveText("Preisliste")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
 })
 
 test("a PDF uploaded to the library has its text read, and one that can't be read is still added with a note", async ({ page, site }) => {

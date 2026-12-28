@@ -87,7 +87,7 @@ for (const width of [1440, 390]) {
 
       await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
       await expect(field(page, "Titel (Pflichtfeld)")).toHaveValue("Kurs am Hafen")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
       await shot(page, "entwurf-feld-weg")
       await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
       await publish(page)
@@ -145,7 +145,7 @@ for (const [name, instead] of [
     await update(page, site, { [TEXT_FIELD]: instead })
 
     await field(page, "Titel (Pflichtfeld)").fill("Die Backstube")
-    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await expect(status(page)).toContainText("1 Änderung wartet")
     await page.getByRole("button", { name: /^Abschnitt 3:/ }).first().click()
     const text = formular(page).getByRole("textbox", { name: "Text" })
     await expect(text).toContainText("Unser Brot")
@@ -405,7 +405,7 @@ test("a Page with a Section whose type is gone is edited and published as ever",
 
   await expect(gone(page)).toContainText("Kuchen vom Hafen")
   await expect(gone(page)).toContainText("Kuchen vom Deich")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
   await expect.poll(() => pending(site)).toEqual([])
   await field(page, "Titel (Pflichtfeld)").fill("Die Backstube")
   await page.getByRole("button", { name: /^Abschnitt 2:/ }).first().click()

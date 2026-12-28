@@ -39,7 +39,7 @@ for (const width of [1440, 390]) {
       await expect(form(page).getByLabel("Liegt unter")).toHaveCount(0)
       await expect(page.getByRole("button", { name: "Seite löschen" })).toHaveCount(0)
       await phone(page).fill("+49 4651 111111")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
       await expect(preview(page).locator("footer")).toContainText("+49 4651 111111")
       await expect(preview(page).getByRole("heading", { level: 1 })).toBeVisible()
       await shot(page, "site-draft", width)

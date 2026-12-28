@@ -21,6 +21,7 @@ const REASONS: ReadonlyArray<readonly [RegExp, (...found: ReadonlyArray<string>)
   [/^at most (\d+) decimals, got/, (most) => `Höchstens ${most} Nachkommastellen.`],
   [/^must be a date as YYYY-MM-DDTHH:MM, got/, () => "Bitte gib Datum und Uhrzeit an."],
   [/^must be a date as YYYY-MM-DD(?: or YYYY-MM-DDTHH:MM)?, got/, () => "Bitte gib ein Datum an."],
+  [/^lies before \w+, which is /, () => "Das liegt vor dem Anfang."],
   [/^must be a time as HH:MM, got/, () => "Bitte gib eine Uhrzeit wie 09:45 an."],
   [/^must be an email address, got/, () => "Bitte gib eine E-Mail-Adresse wie name@beispiel.de an."],
   [/^must be a phone number, got/, () => "Bitte nur Ziffern, Leerzeichen und + / - ( )."],
@@ -29,7 +30,7 @@ const REASONS: ReadonlyArray<readonly [RegExp, (...found: ReadonlyArray<string>)
   [/^(?:must be one of|may hold only) .*, got/, () => "Bitte wähl eine der Möglichkeiten."],
   [/^only http, https, mailto and tel links/, () => "Erlaubt sind Links mit https://, http://, mailto: oder tel:."],
   [/^must be a media ID/, () => "Bitte wähl eine Datei aus."],
-  [/: heading level (\d) is not allowed; allowed: ([\d, ]+)$/, (level, allowed = "") => `„Überschrift ${level}“ ist in diesem Text nicht erlaubt. Setz den Cursor hinein und wähl oben „Absatz“ oder Überschrift ${allowed.replace(/, (?=\d+$)/, " oder ")}.`],
+  [/: heading level \d is not allowed; allowed:/, () => "Diese Überschrift gibt es in diesem Text nicht. Setz den Cursor hinein und wähl oben eine andere oder „Absatz“."],
   [/: (\w+) is not allowed here; allowed:/, (what = "") => (Object.hasOwn(NODES, what) ? NODES[what] : Object.hasOwn(MARKS, what) ? `„${MARKS[what]}“ ist in diesem Text nicht erlaubt. Markier die Stelle und klick oben auf „${MARKS[what]}“.` : undefined)],
 ]
 

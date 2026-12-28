@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, go, KONTAKT, KURS, openPage, PASSWORD, type Site, test, tree, unfold } from "./site.ts"
+import { EMAIL, expect, go, KONTAKT, KURS, openPage, openSettings, PASSWORD, type Site, test, tree, unfold } from "./site.ts"
 
 // "Rückgängig" after Publish, conflicts resolved Field by Field, the warning before Publish when the
 // live Site moved under a draft, old drafts, and the undo history on the keyboard.
@@ -150,10 +150,11 @@ for (const width of [1440, 390]) {
     test("Rückgängig after deleting a Page brings the Page back and opens it", async ({ page, site }) => {
       await logIn(page, site)
       await openPage(page, "Kontakt")
+      await openSettings(page)
       await page.getByRole("button", { name: "Seite löschen" }).click()
-      await expect(status(page)).toContainText("Wird beim Veröffentlichen gelöscht")
+      await expect(status(page)).toContainText("Online, soll gelöscht werden")
       const before = await site.read("content/kontakt/page.json")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Seite löschen" }).click()
       const notice = page.getByRole("status").filter({ hasText: "Die Seite ist gelöscht." })
       await expect(notice).toBeVisible()
       expect((await fetch(`${site.url}/kontakt/`)).status).toBe(410)
@@ -191,7 +192,8 @@ for (const width of [1440, 390]) {
       await expect(warning).toBeVisible()
       await expect(warning.getByRole("radiogroup")).toHaveCount(1)
       await expect(choose(page, "Titel", "Diese Fassung behalten")).toContainText("Brotbackkurs (ausgebucht)")
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(warning).toBeInViewport()
       expect((await live(site)).title).toBe("Brotbackkurs (ausgebucht)")
       expect(reads).not.toContain(`/panel/api/pages/${KURS}`)
       expect(publishes, "The warning comes before any Publish.").toEqual([])
@@ -301,7 +303,7 @@ for (const width of [1440, 390]) {
 
       await rail.getByRole("link", { name: "Brotbackkurs" }).click()
       await expect(titel(page)).toHaveValue("Brotbackkurs")
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
       await notice.first().getByRole("button", { name: "Ausblenden" }).click()
       await expect(notice).toHaveCount(1)
       await notice.first().getByRole("button", { name: "Ausblenden" }).click()
@@ -330,7 +332,7 @@ test("Ctrl+Z walks the panel's one undo history, a whole typing session at a tim
   await expect(raum(page)).toHaveValue("Backstube")
   await raum(page).press("ControlOrMeta+z")
   await expect(titel(page)).toHaveValue("Brotbackkurs")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
 
   await raum(page).press("ControlOrMeta+Shift+z")
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")

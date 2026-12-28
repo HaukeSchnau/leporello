@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, newPage, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { chooseKind, EMAIL, expect, newPage, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // The way from the panel to the website: the public Page at the address visitors use, and no link
 // while visitors can't see it. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -57,10 +57,10 @@ for (const width of [1440, 390]) {
     test("a new Page offers no link until it is online, and Rückgängig says it goes away again", async ({ page, site }) => {
       await logIn(page, site)
       await newPage(page)
-      await page.getByRole("combobox", { name: "Vorlage" }).selectOption({ label: "Seite" })
+      await chooseKind(page, "Seite")
       await page.getByRole("textbox", { name: "Titel" }).fill("Osterbacken")
-      await page.getByRole("button", { name: "Anlegen" }).click()
-      await expect(page.getByText("Diese Seite ist noch nicht auf der Website.")).toBeVisible()
+      await page.getByRole("button", { name: "Weiter" }).click()
+      await expect(status(page)).toContainText("Entwurf, noch nicht online")
       await expect(website(page)).toHaveCount(0)
 
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
@@ -82,6 +82,6 @@ test("a Page visitors can't see has no link", async ({ page, site }) => {
   await site.write(file, (await site.read(file)).replace('"status": "listed"', '"status": "draft"'))
   await logIn(page, site)
   await open(page, "Kontakt")
-  await expect(page.getByText("Diese Seite ist auf der Website gerade nicht zu sehen.")).toBeVisible()
+  await expect(status(page)).toHaveText("Nicht online")
   await expect(website(page)).toHaveCount(0)
 })

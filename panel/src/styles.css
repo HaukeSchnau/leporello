@@ -3852,9 +3852,6 @@ fieldset.lk-f {
   color: var(--c-mute);
   overflow-wrap: anywhere;
 }
-.web-note {
-  flex-basis: 100%;
-}
 .web-see {
   white-space: nowrap;
   text-underline-offset: 3px;
@@ -4626,5 +4623,258 @@ a.row-a:hover,
     border-radius: 14px;
     background: var(--c-acc);
     color: var(--c-acc-ink);
+  }
+}
+
+/* ---------- the editor: two tabs, groups, and texts that show whole ---------- */
+
+.form-tabs {
+  display: flex;
+  gap: 18px;
+  margin: 0 0 16px;
+  border-bottom: 1px solid var(--c-line);
+}
+.form-tabs button {
+  min-height: 34px;
+  margin-bottom: -1px;
+  padding: 4px 0 7px;
+  font-size: calc(13.5px + var(--up));
+  color: var(--c-mute);
+  border-bottom: 2px solid transparent;
+}
+.form-tabs button[aria-selected="true"] {
+  color: var(--c-ink);
+  font-weight: 500;
+  border-bottom-color: var(--c-ink);
+}
+.grp {
+  margin: 6px 0 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--c-line);
+}
+/* A list inside an entry takes the entry's whole width, as a group does. */
+.li-fs > :is(.grp, .fe:has(> .lst)) {
+  grid-column: 1 / -1;
+}
+/* A group whose Fields all hide has nothing to head. */
+.grp:not(:has(> .fe)) {
+  display: none;
+}
+.grp-h {
+  margin: 0 0 12px;
+  font-size: calc(13px + var(--up));
+  font-weight: 600;
+}
+.page-set {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.addr + .fld-about + .fld-l {
+  margin-top: 12px;
+}
+/* The text behind the box gives it its height, so it never hides a line. */
+.grow {
+  display: grid;
+}
+.grow::after {
+  content: attr(data-text) " ";
+  visibility: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 5px 0 6px;
+  border-bottom: 1px solid transparent;
+  font-size: calc(14.5px + var(--up));
+  line-height: 1.4;
+}
+.grow[data-lines]::after {
+  min-height: 5.1em;
+}
+.grow::after,
+.grow > textarea.in {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.grow > textarea.in {
+  resize: none;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+/* Under a finger a text box is a fingertip high too, and the text behind it as large as its own. */
+@media (pointer: coarse) {
+  .grow::after {
+    font-size: 16px;
+    min-height: 44px;
+    box-sizing: border-box;
+  }
+}
+.in-title {
+  font-size: calc(18px + var(--up));
+  font-weight: 600;
+}
+.end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  min-height: 2.4em;
+}
+.end .end-time {
+  width: auto;
+}
+.end-day {
+  justify-self: start;
+}
+.li-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.la {
+  position: absolute;
+  z-index: 1;
+  background: var(--c-surf);
+  color: var(--c-ink);
+}
+
+/* ---------- the page as on a phone and as on a computer ---------- */
+
+.view {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin: 0 0 12px;
+}
+.view > [aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1.5px var(--c-ink);
+  font-weight: 500;
+}
+.seite-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+}
+.seite-h > .web {
+  flex: 1 1 auto;
+}
+.seite-h > .teilen {
+  order: 1;
+  flex: 1 1 100%;
+}
+.seite-h > .view-hint {
+  order: 2;
+  flex: 1 1 100%;
+  margin: 0 0 12px;
+}
+@media (min-width: 900px) {
+  .seite[data-view="phone"] {
+    width: 390px;
+    justify-self: center;
+  }
+  .ws[data-view="desk"],
+  .ws[data-view="desk"]:has(> .ue-bar) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "lang" "seite";
+  }
+  .ws[data-view="desk"] > :is(.outline, .ws-card),
+  .ws[data-view="desk"] .seite-card {
+    display: none;
+  }
+}
+/* Above the strip at the bottom where Safari takes the first tap for its own bar. */
+.jump {
+  position: fixed;
+  right: 12px;
+  bottom: calc(64px + env(safe-area-inset-bottom));
+  z-index: 4;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 22px;
+  background: var(--c-surf);
+  color: var(--c-ink);
+  font-size: 14px;
+  font-weight: 500;
+  box-shadow:
+    inset 0 0 0 1px var(--c-line),
+    0 4px 16px rgb(0 0 0 / 0.18);
+}
+@media (max-width: 899px) {
+  .form-tabs button {
+    min-height: 44px;
+  }
+}
+
+/* ---------- the outline by names: two lines of them, with the actions over their end while one is pointed at ---------- */
+
+.ol-pick .ol-t {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) and (pointer: fine) {
+  .ol-row > .ol-acts {
+    position: absolute;
+    top: 2px;
+    right: 0;
+    opacity: 0;
+    background: var(--c-bg);
+  }
+  .ol-row:is(:hover, :focus-within) > .ol-acts {
+    opacity: 1;
+  }
+}
+
+/* ---------- the bar on a wide screen: what it says stands on two lines, so its buttons never move under a press ---------- */
+
+@media (min-width: 900px) {
+  .bar:has(.bar-acts) {
+    flex-wrap: nowrap;
+    min-height: 60px;
+    padding-block: 6px;
+  }
+  .bar:has(.bar-acts) > .bar-page {
+    flex: 0 1 auto;
+  }
+  .bar-status {
+    flex: 1 1 0;
+    min-width: 150px;
+    display: grid;
+    grid-template-columns: auto minmax(0, max-content);
+    justify-content: end;
+    align-content: center;
+    gap: 1px 8px;
+    line-height: 1.3;
+  }
+  .bar-status > :not(.dot) {
+    grid-column: 2;
+    justify-self: start;
+  }
+  .bar-status > .dot + span {
+    grid-row: 1;
+  }
+  /* What to do next says more there than how much is saved. */
+  .bar-status:has(> .bar-why) > small {
+    display: none;
+  }
+  .bar-why {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .bar-acts {
+    flex: none;
+  }
+}
+
+/* With a draft the row of names has three ways to go, and the form right below says what the Page is called. */
+@media (max-width: 899px) {
+  .bar:has(.btn-names ~ .btn-names ~ .btn-names) > .bar-page {
+    visibility: hidden;
   }
 }

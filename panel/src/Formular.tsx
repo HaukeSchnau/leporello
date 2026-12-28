@@ -8,6 +8,7 @@ import { Api } from "./Api.ts"
 import { AddFiles } from "./AddFiles.tsx"
 import { ColourInput } from "./ColourInput.tsx"
 import { CustomInput } from "./CustomField.tsx"
+import { DateInput } from "./DateInput.tsx"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
@@ -15,8 +16,9 @@ import { parseNumber, showNumber } from "./GermanNumber.ts"
 import { Library } from "./Library.ts"
 import { LinkPicker } from "./LinkPicker.tsx"
 import { MediaInput } from "./MediaInput.tsx"
+import { Names } from "./Names.ts"
 import { PagesInput } from "./PagesInput.tsx"
-import { Deleting, PageSettings } from "./PageSettings.tsx"
+import { Deleting, hasSettings, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
 import { Sections } from "./Sections.ts"
@@ -44,25 +46,102 @@ export function Formular(props: {
   const lang = useAtomValue(Editor.languageAtom)
   if (lang !== null && pageChange !== "delete") return <TranslationCard editing={editing} controller={controller} lang={lang} title={props.title} />
   if (selected !== null && pageChange !== "delete") return <SectionCard editing={editing} controller={controller} path={selected} />
+  const summary = props.pages.find((page) => page.id === editing.page)
   return (
     <section className="card formular" aria-label="Formular">
       <header className="card-h">
         <h1 className="card-t">{props.title ?? editing.path}</h1>
         {editing.page === Api.SITE ? (
           <span className="card-sub">Gilt für die ganze Website. Die Vorschau zeigt die Startseite.</span>
-        ) : editing.created ? <span className="card-sub">Neue Seite, noch nicht online</span> : <Address page={props.pages.find((page) => page.id === editing.page)} path={editing.path} />}
+        ) : (
+          !editing.created && <Address page={summary} path={editing.path} />
+        )}
       </header>
-      {pageChange === "delete" ? (
-        <Deleting editing={editing} controller={controller} />
-      ) : (
-        <>
-          <PageSettings editing={editing} controller={controller} pages={props.pages} dump={props.dump} />
-          {editing.fields.map((field) => (
-            <FieldEditor key={field.name} field={field} path={field.name} controller={controller} />
-          ))}
-        </>
-      )}
+      {pageChange === "delete" ? <Deleting editing={editing} controller={controller} /> : <PageFields {...props} template={props.dump.templates[summary?.template ?? ""]} />}
     </section>
+  )
+}
+
+type Tab = "page" | "settings"
+
+/**
+ * What the Page is about, and beside it what is about the Page: two tabs, the first with the name of its
+ * Template. Whatever leads to a Field, such as the bar or a click on the page, opens the tab it is on.
+ */
+function PageFields(props: Parameters<typeof Formular>[0] & { readonly template: Dump.Template | undefined }) {
+  const { editing, controller, template } = props
+  const inMenu = template?.menuField?.field
+  const fields = editing.fields.filter((field) => field.name !== inMenu)
+  const settings = fields.filter((field) => field.setting === true)
+  // What the Page is called comes first, wherever the Schema has it.
+  const own = fields.filter((field) => field.setting !== true).toSorted((a, b) => Number(b.name === "title") - Number(a.name === "title"))
+  const isTabbed = settings.length > 0 || hasSettings(editing)
+  const focused = useAtomValue(Editor.focusAtom)
+  const selected = useAtomValue(Editor.selectedFieldAtom)
+  const at = focused ?? selected
+  const [tab, setTab] = useState<Tab>("page")
+  const [seen, setSeen] = useState<string | null>(null)
+  if (at !== seen) {
+    setSeen(at)
+    if (at !== null) setTab(at.startsWith("$") || at.endsWith(":$slug") || settings.some((field) => field.name === FieldPath.field(at)) ? "settings" : "page")
+  }
+  const id = useId()
+  const buttons = useRef<HTMLDivElement>(null)
+  if (!isTabbed) return <FieldList fields={own} at={(name) => name} controller={controller} />
+  const tabs = [
+    { name: "page", label: template?.label ?? "Seite" },
+    { name: "settings", label: "Einstellungen" },
+  ] as const
+  return (
+    <>
+      <div
+        className="form-tabs"
+        role="tablist"
+        aria-label={tabs[0].label}
+        ref={buttons}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return
+          setTab(tab === "page" ? "settings" : "page")
+          buttons.current?.querySelector<HTMLElement>('[aria-selected="false"]')?.focus()
+        }}
+      >
+        {tabs.map(({ name, label }) => (
+          <button key={name} type="button" role="tab" id={`${id}-${name}`} aria-selected={tab === name} aria-controls={`${id}-panel`} tabIndex={tab === name ? 0 : -1} onClick={() => setTab(name)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${tab}`}>
+        {tab === "page" ? (
+          <FieldList fields={own} at={(name) => name} controller={controller} />
+        ) : (
+          <PageSettings editing={editing} controller={controller} pages={props.pages} template={template}>
+            <FieldList fields={settings} at={(name) => name} controller={controller} />
+          </PageSettings>
+        )}
+      </div>
+    </>
+  )
+}
+
+/** Fields in the Schema's order, those of one group together under its heading. */
+function FieldList(props: { readonly fields: ReadonlyArray<Dump.Field>; /** The path of the Field a name says. */ readonly at: (name: string) => string; readonly controller: Editor.Controller }) {
+  const groups: Array<{ readonly heading: string | undefined; readonly fields: Array<Dump.Field> }> = []
+  for (const field of props.fields) {
+    const last = groups.at(-1)
+    if (last === undefined || last.heading !== field.group) groups.push({ heading: field.group, fields: [field] })
+    else last.fields.push(field)
+  }
+  const show = (field: Dump.Field) => <FieldEditor key={field.name} field={field} path={props.at(field.name)} controller={props.controller} />
+  return groups.map(({ heading, fields }) =>
+    heading === undefined ? (
+      fields.map(show)
+    ) : (
+      <div className="grp" role="group" aria-label={heading} key={`${heading} ${fields[0]?.name}`}>
+        <h2 className="grp-h">{heading}</h2>
+        {fields.map(show)}
+      </div>
+    ),
   )
 }
 
@@ -87,9 +166,7 @@ function SectionCard(props: { readonly editing: Editor.Editing; readonly control
       ) : (
         <>
           <VariantAndTone type={type} tones={props.editing.tones} path={props.path} controller={props.controller} />
-          {type.fields.map((sub) => (
-            <FieldEditor key={sub.name} field={sub} path={`${props.path}/${sub.name}`} controller={props.controller} />
-          ))}
+          <FieldList fields={type.fields} at={(name) => `${props.path}/${name}`} controller={props.controller} />
         </>
       )}
     </section>
@@ -132,6 +209,10 @@ export function FieldEditor(props: EditorProps<Dump.Field>) {
         // A list's item and an Embed hold Field editors of their own.
         if (event.target.closest(".fe") === event.currentTarget) controller.selectField(path)
       }}
+      onBlur={(event) => {
+        // Only now is what is missing or wrong here a mistake, and not the start of something.
+        if (event.target.closest(".fe") === event.currentTarget && !event.currentTarget.contains(event.relatedTarget)) controller.leaveField(path)
+      }}
     >
       <FieldInput {...props} />
     </div>
@@ -153,11 +234,7 @@ function FieldInput({ field, path, controller }: EditorProps<Dump.Field>) {
     case "time":
       return <StringInput field={field} path={path} controller={controller} type="time" />
     case "date":
-      return field.withTime === "optional" ? (
-        <DayInput key={path} field={field} path={path} controller={controller} />
-      ) : (
-        <StringInput field={field} path={path} controller={controller} type={field.withTime === true ? "datetime-local" : "date"} />
-      )
+      return <DateField key={path} field={field} path={path} controller={controller} />
     case "number":
       return <NumberInput field={field} path={path} controller={controller} />
     case "select":
@@ -241,7 +318,6 @@ export const useInput = (path: string, controller: Editor.Controller) => {
 function TextInput({ field, path, controller }: EditorProps<Dump.TextField>) {
   const { value, props, write } = useInput(path, controller)
   const text = Predicate.isString(value) ? value : ""
-  const inputProps = { ...props, value: text, onChange: (event: { readonly currentTarget: { readonly value: string } }) => write(event.currentTarget.value) }
   return (
     <Labeled
       id={props.id}
@@ -255,7 +331,19 @@ function TextInput({ field, path, controller }: EditorProps<Dump.TextField>) {
         )
       }
     >
-      {field.multiline === true ? <textarea rows={3} {...inputProps} /> : <input type="text" {...inputProps} />}
+      {/* It grows with its text, so a long sentence is there whole while someone writes it. */}
+      <span className="grow" data-text={text} data-lines={field.multiline === true ? "" : undefined}>
+        <textarea
+          rows={1}
+          {...props}
+          value={text}
+          aria-multiline={field.multiline === true}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && field.multiline !== true) event.preventDefault()
+          }}
+          onChange={(event) => write(field.multiline === true ? event.currentTarget.value : event.currentTarget.value.replace(/\s*[\r\n]+\s*/g, " "))}
+        />
+      </span>
     </Labeled>
   )
 }
@@ -274,48 +362,20 @@ function StringInput(props: EditorProps<Dump.EditableField> & { readonly type: s
   )
 }
 
-/** The two boxes of a date whose time may be left out. The time is null while none is wanted. */
-const dayAndTime = (value: unknown): { readonly day: string; readonly time: string | null } => {
-  const [day = "", time = null] = Predicate.isString(value) ? value.split("T") : []
-  return { day, time }
-}
-
-/** A date with a time of day only when the person wants one: a browser's own box for both can't leave the time out. */
-function DayInput({ field, path, controller }: EditorProps<Dump.DateField>) {
-  const { value, setValue, props } = useInput(path, controller)
-  // What the boxes hold is more than the value: a day that is being typed anew is none for a moment, and keeps its time.
-  const [typed, setTyped] = useState(() => dayAndTime(value))
-  const [shown, setShown] = useState(value)
-  if (shown !== value) {
-    setShown(value)
-    setTyped(dayAndTime(value))
-  }
-  const write = (next: typeof typed) => {
-    const joined = next.day === "" ? null : next.time ? `${next.day}T${next.time}` : next.day
-    setTyped(next)
-    setShown(joined)
-    setValue(joined)
-    controller.schedule()
-  }
-  const { id, ...box } = props
+function DateField({ field, path, controller }: EditorProps<Dump.DateField>) {
+  const { props } = useInput(path, controller)
   return (
-    <Labeled id={id} field={field} path={path}>
-      <input type="date" id={id} {...box} value={typed.day} onChange={(event) => write({ ...typed, day: event.currentTarget.value })} />
-      <div className="day-time" role="group" aria-label={`Uhrzeit für „${field.label}“`}>
-        <label className="chk">
-          <input
-            type="checkbox"
-            checked={typed.time !== null}
-            onChange={(event) => {
-              write({ ...typed, time: event.currentTarget.checked ? "" : null })
-              controller.settle()
-            }}
-          />
-          Mit Uhrzeit
-        </label>
-        {typed.time !== null && <input type="time" {...box} aria-label="Uhrzeit" value={typed.time} onChange={(event) => write({ ...typed, time: event.currentTarget.value })} />}
-      </div>
-    </Labeled>
+    <DateInput
+      field={field}
+      path={path}
+      controller={controller}
+      box={props}
+      labeled={(boxes) => (
+        <Labeled id={props.id} field={field} path={path}>
+          {boxes}
+        </Labeled>
+      )}
+    />
   )
 }
 
@@ -464,10 +524,6 @@ const LONG = 8
 /** Whether a list's items show folded until the person opens one: tall ones as a line, those of a grid as a picture. */
 const folds = (list: Dump.ListField) => Dump.pictureOf(list) !== undefined || list.fields.length > 2 || list.fields.some((sub) => sub.type === "richtext" || sub.type === "list")
 
-/** What an item is called: its first text, or undefined while it has none. */
-const itemName = (list: Dump.ListField, item: FieldPath.Item) =>
-  list.fields.filter((sub) => sub.type === "text").map((sub) => item.fields[sub.name]).find((value): value is string => Predicate.isString(value) && value.trim() !== "")
-
 function ListInput({ field, path, controller }: EditorProps<Dump.ListField>) {
   const registry = useContext(RegistryContext)
   const id = useId()
@@ -580,7 +636,8 @@ function ItemCard(props: {
   const label = itemLabel(props.position)
   const picture = Dump.pictureOf(props.list)
   const file = useFile(picture === undefined ? null : props.item.fields[picture.name])
-  const name = itemName(props.list, props.item) ?? file?.title ?? undefined
+  const name = Names.ofItem(props.list, props.item) ?? file?.title ?? undefined
+  const inner = props.list.fields.find((sub): sub is Dump.ListField => sub.type === "list")
   const at = FieldPath.item(props.path, props.item.id)
   const selected = useAtomValue(Editor.itemSelectedAtom(at))
   const incomplete = useAtomValue(Editor.itemIncompleteAtom(at))
@@ -627,7 +684,13 @@ function ItemCard(props: {
             {!open && incomplete && <span className="li-bad"> (unvollständig)</span>}
           </button>
         ) : (
-          <span className="li-n">{label}</span>
+          <span className="li-n li-name">{name ?? label}</span>
+        )}
+        {/* A group takes another entry without being opened first. */}
+        {inner !== undefined && !open && (
+          <button className="li-x" type="button" aria-label={`Eintrag zu „${inner.label}“ in „${name ?? label}“ hinzufügen`} onClick={() => props.controller.addItem(FieldPath.join(props.path, props.item.id, inner.name), inner)}>
+            + Eintrag
+          </button>
         )}
         {!isTile && (
           <button
@@ -642,9 +705,7 @@ function ItemCard(props: {
       </div>
       {open && (
         <div className="li-fs" ref={fields}>
-          {props.list.fields.map((sub) => (
-            <FieldEditor key={sub.name} field={sub} path={FieldPath.join(props.path, props.item.id, sub.name)} controller={props.controller} />
-          ))}
+          <FieldList fields={props.list.fields} at={(name) => FieldPath.join(props.path, props.item.id, name)} controller={props.controller} />
         </div>
       )}
     </li>
@@ -655,7 +716,7 @@ function ItemCard(props: {
 export function ItemName({ list, item, position }: { readonly list: Dump.ListField; readonly item: FieldPath.Item; readonly position: number }) {
   const picture = Dump.pictureOf(list)
   const file = useFile(picture === undefined ? null : item.fields[picture.name])
-  return itemName(list, item) ?? file?.title ?? itemLabel(position)
+  return Names.ofItem(list, item) ?? file?.title ?? itemLabel(position)
 }
 
 function RichTextField({ field, path, controller }: EditorProps<Dump.RichTextField>) {

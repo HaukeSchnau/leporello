@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, go, KURS, leave, openPage, PASSWORD, places, type Site, test } from "./site.ts"
+import { EMAIL, expect, go, KURS, leave, openPage, openSettings, PASSWORD, places, type Site, test } from "./site.ts"
 
 // The panel's frame: the start page, the Areas the Schema declares, the rail and the phone's tabs, and the way
 // back from an open record. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -87,6 +87,7 @@ for (const width of [1440, 390]) {
         await page.keyboard.type("Hoffest")
         await page.keyboard.press("Enter")
         await expect(card(page).getByRole("heading", { name: "Hoffest" })).toBeVisible()
+        await openSettings(page)
         await expect(card(page).getByRole("textbox", { name: "Adresse", exact: true })).toHaveValue("hoffest-2")
       })
 
@@ -154,7 +155,7 @@ for (const width of [1440, 390]) {
 
         await tree.getByRole("button", { name: "in „Backstube“" }).click()
         await tree.getByRole("link", { name: "+ Neue Seite unter „Backstube“" }).click()
-        await expect(page.getByRole("combobox", { name: "Liegt unter" })).toHaveValue("Backstube")
+        await expect(page.getByText("Liegt unter „Backstube“.")).toBeVisible()
       })
 
       test("every place is one press away, by the names the Schema and the Site give", async ({ page, site }) => {

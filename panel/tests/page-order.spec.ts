@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, go, KONTAKT, PASSWORD, type Site, test, tree, unfold } from "./site.ts"
+import { EMAIL, expect, go, KONTAKT, openSettings, PASSWORD, type Site, test, tree, unfold } from "./site.ts"
 
 // The list of Pages: a handle moves a Page among its siblings, and the new order is online at once.
 
@@ -139,9 +139,10 @@ test("a sorted Page can be deleted", async ({ page, site }) => {
   await site.publishAsColleague(KONTAKT, { $sort: [null, 1] })
   await logIn(page, site)
   await row(page, "Kontakt").click()
+  await openSettings(page)
   await page.getByRole("button", { name: "Seite löschen" }).click()
-  await expect(page.getByText("Wird beim Veröffentlichen gelöscht")).toBeVisible()
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await expect(page.getByText("Online, soll gelöscht werden")).toBeVisible()
+  await page.getByRole("button", { name: "Seite löschen" }).click()
   await expect(page.getByText("Die Seite ist gelöscht.")).toBeVisible()
   expect((await page.request.get(`${site.url}/kontakt/`)).status()).toBe(410)
 })

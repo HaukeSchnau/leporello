@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, places, type Site, test } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, openSettings, PASSWORD, places, type Site, test } from "./site.ts"
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -50,7 +50,7 @@ for (const width of [1440, 390]) {
       await bringBack(page).click()
 
       await expect(titel(page)).toHaveValue("Brotbackkurs")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
       expect(await live(page, site, "/termine/brotbackkurs/"), "Nothing changes online until the person publishes.").toContain("am Deich")
       await publish(page)
       expect(await live(page, site, "/termine/brotbackkurs/")).not.toContain("am Deich")
@@ -81,9 +81,10 @@ for (const width of [1440, 390]) {
     test("a deleted page lies in the trash and comes back from there", async ({ page, site }) => {
       await logIn(page, site)
       await open(page, site, KONTAKT)
+      await openSettings(page)
       await page.getByRole("button", { name: "Seite löschen" }).click()
       await expect(page.getByText("Danach liegt sie im Papierkorb.")).toBeVisible()
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Seite löschen" }).click()
       await expect(page.getByText("Die Seite ist gelöscht. Sie liegt im Papierkorb.")).toBeVisible()
       expect((await page.request.get(`${site.url}/kontakt/`)).status()).toBe(410)
 
@@ -112,7 +113,6 @@ test("what a colleague published after the old version was brought back conflict
 
   await expect(status(page)).toContainText("inzwischen online geändert")
   await expect(page.getByRole("heading", { name: "Inzwischen online geändert" })).toBeVisible()
-  await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
   expect(await live(page, site, "/termine/brotbackkurs/")).toContain("Kurs für Kinder")
 })
 
@@ -156,8 +156,9 @@ test("a page whose page above is gone too says so, and comes back with it", asyn
   await logIn(page, site)
   for (const id of [KURS, "pg_01JFQ9TERM0000000000000000"]) {
     await open(page, site, id)
+    await openSettings(page)
     await page.getByRole("button", { name: "Seite löschen" }).click()
-    await page.getByRole("button", { name: "Veröffentlichen" }).click()
+    await page.locator(".bar").getByRole("button", { name: "Seite löschen" }).click()
     await expect(page.getByText("Die Seite ist gelöscht. Sie liegt im Papierkorb.")).toBeVisible()
   }
   await page.goto(`${site.url}/panel/#/papierkorb`)
@@ -174,8 +175,9 @@ test("a page whose page above is gone too says so, and comes back with it", asyn
 test("an admin deletes something for good after one question, and an editor can't", async ({ browser, page, site }) => {
   await logIn(page, site)
   await open(page, site, KONTAKT)
+  await openSettings(page)
   await page.getByRole("button", { name: "Seite löschen" }).click()
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.locator(".bar").getByRole("button", { name: "Seite löschen" }).click()
   await expect(page.getByText("Sie liegt im Papierkorb.")).toBeVisible()
   await site.createEditor("ben@backstube-moewe.test", "Roggen und Dinkel 42")
   const ben = await (await browser.newContext({ locale: "de-DE" })).newPage()

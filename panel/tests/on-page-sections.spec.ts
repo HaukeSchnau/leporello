@@ -75,7 +75,7 @@ test.describe("at 1440 px", () => {
     await expect(entries(page)).toHaveCount(4)
     await page.keyboard.press("ControlOrMeta+z")
     await expect(entries(page)).toHaveText([/Titelbild/, /Öffnungszeiten/, /Text/])
-    await expect(status(page)).toContainText("Alles ist veröffentlicht")
+    await expect(status(page)).toHaveText("Online")
     await expect.poll(() => shown(page)).toEqual([HERO, ZEITEN, TEXT])
   })
 
@@ -119,11 +119,11 @@ test.describe("at 1440 px", () => {
 
     await expect(entries(page)).toHaveText([/Öffnungszeiten/, /Text/, /Titelbild/])
     await expect.poll(() => shown(page)).toEqual([ZEITEN, TEXT, HERO])
-    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await expect(status(page)).toContainText("1 Änderung wartet")
 
     await page.getByRole("button", { name: "Schritt zurück" }).click()
     await expect(entries(page)).toHaveText([/Titelbild/, /Öffnungszeiten/, /Text/])
-    await expect(status(page)).toContainText("Alles ist veröffentlicht")
+    await expect(status(page)).toHaveText("Online")
   })
 
   test("a Section moves by keyboard on the page, and a screen reader hears where it went", async ({ page, site }) => {
@@ -149,7 +149,7 @@ test.describe("at 1440 px", () => {
 
     await page.keyboard.press("ControlOrMeta+z")
     await expect(entries(page)).toHaveText([/Titelbild/, /Öffnungszeiten/, /Text/])
-    await expect(status(page)).toContainText("Alles ist veröffentlicht")
+    await expect(status(page)).toHaveText("Online")
   })
 
   test("a new Section holds its place on the page until its required Fields are filled in, and the others still move", async ({ page, site }) => {

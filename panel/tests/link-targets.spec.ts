@@ -101,7 +101,7 @@ for (const width of [1440, 390]) {
 
       await expect.poll(() => drafted(page)).toBe(KONTAKT)
       await page.getByRole("button", { name: "Schritt zurück" }).click()
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
       await expect.poll(() => drafted(page)).toBeUndefined()
       await setLive(site, "md_01JFQ9WEG00000000000000000")
       await page.reload()

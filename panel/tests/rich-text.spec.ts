@@ -69,7 +69,7 @@ for (const width of [1440, 390]) {
 
       await expect(editor).toContainText("Brot wie früher")
       await expect(toolbar.getByRole("button")).toHaveText(["Fett", "Kursiv", "Link", "Liste"])
-      await expect(toolbar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Überschrift 2", "Überschrift 3"])
+      await expect(toolbar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Große Überschrift", "Kleine Überschrift"])
 
       await clear(page, editor)
       await paste(
@@ -115,7 +115,7 @@ for (const width of [1440, 390]) {
       await publish(page)
       await page.reload()
       await expect(editor.locator("p").first().locator("br:not(.ProseMirror-trailingBreak)")).toHaveCount(2)
-      await expect(status(page), "Opening the text again changes nothing.").toContainText("Alles ist veröffentlicht")
+      await expect(status(page), "Opening the text again changes nothing.").toHaveText("Online")
       expect((await live(site, "termine/brotbackkurs")).teaser).toEqual(stored)
       expect(await site.check()).toEqual([])
     })
@@ -265,7 +265,11 @@ for (const width of [1440, 390]) {
       await formular.getByRole("menuitem", { name: "Hinweis" }).click()
 
       const dialog = page.getByRole("dialog", { name: "Hinweis" })
-      await expect(dialog.getByLabel("Text (Pflichtfeld)")).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
+      const needed = dialog.getByLabel("Text (Pflichtfeld)")
+      await expect(needed, "What someone is about to write is no mistake.").toHaveAccessibleDescription("")
+      await needed.focus()
+      await needed.blur()
+      await expect(needed).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
       await dialog.getByLabel("Text (Pflichtfeld)").fill("Montags geschlossen")
       await dialog.getByRole("button", { name: "Fertig" }).click()
       await expect(dialog).toBeHidden()
@@ -299,7 +303,7 @@ for (const width of [1440, 390]) {
       const toolbar = formular.getByRole("toolbar", { name: "Text formatieren" })
       await clear(page, editor)
 
-      await toolbar.getByRole("combobox", { name: "Textart" }).selectOption({ label: "Überschrift 2" })
+      await toolbar.getByRole("combobox", { name: "Textart" }).selectOption({ label: "Große Überschrift" })
       await page.keyboard.type("Brot")
       await page.keyboard.press("Enter")
       await page.keyboard.type("Ab ")
