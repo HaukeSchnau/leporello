@@ -5,6 +5,7 @@ import * as Result from "effect/Result"
 import { type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { Api } from "./Api.ts"
+import { Arrival } from "./Arrival.ts"
 import { covered, slotAtom } from "./Bar.tsx"
 import { Canvas } from "./Canvas.ts"
 import { CanvasEditor, isText, type Session } from "./CanvasEditor.tsx"
@@ -453,6 +454,23 @@ export function Seite(props: {
     clicked.current = undefined
     if (!here) afterPress(() => Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" }))
   }, [selected, document, afterPress])
+  // From "Seite bearbeiten" on the website the person comes to what they looked at there.
+  useEffect(() => {
+    if (document === null || !fitted) return
+    const arrive = () => {
+      const arrival = Arrival.at(page, document)
+      if (arrival === undefined) return
+      const section = docked ? Canvas.sectionAt(arrival.element) : null
+      if (section !== null) {
+        clicked.current = section
+        controller.select(section)
+      }
+      window.scrollBy({ top: topOf(arrival.element) - Math.max(arrival.top, covered() + 40), behavior: "instant" })
+    }
+    arrive()
+    return Arrival.onAgain(arrive)
+  }, [document, fitted, page, docked, controller])
+
   // The Site Fields show on the start page, and most of them at its end.
   const opening = useMemo(() => {
     const open = registry.get(Editor.openAtom)

@@ -20,9 +20,12 @@ use Leporello\Users\Stage;
  * look for, so the button ends with it. A request with a cookie never gets a Page from the HTML cache nor
  * stores one, so no visitor's Page holds the button.
  *
- * It must not disturb the Page. It has no script and no inline style, which the Site's
+ * It must not disturb the Page. It has no inline script and no inline style, which the Site's
  * Content-Security-Policy may refuse, it lies outside the Page's flow, and its shadow root keeps the
  * Site's styles out. Without its stylesheet it stays hidden.
+ *
+ * Its script runs only when someone presses the button. It leaves the words in the middle of the screen in this
+ * browser's storage, and the panel opens the Page there (panel/src/Arrival.ts). Without it the Page opens at its top.
  */
 final readonly class EditButton
 {
@@ -49,6 +52,43 @@ final readonly class EditButton
         @media print{leporello-edit,:host .bar{display:none!important}}
         CSS;
 
+    private const string SCRIPT = <<<'JS'
+        (() => {
+          const link = document.currentScript.parentElement.shadowRoot?.querySelector('a')
+          const note = () => {
+            const middle = innerHeight * 0.4
+            const seen = new Map()
+            const found = []
+            const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+            while (walk.nextNode()) {
+              const words = walk.currentNode.data.replace(/\s+/g, ' ').trim()
+              let around = walk.currentNode.parentElement
+              if (words === '' || around.closest('script, style, noscript, template')) continue
+              const nth = seen.get(words) ?? 0
+              seen.set(words, nth + 1)
+              const range = document.createRange()
+              range.selectNodeContents(walk.currentNode)
+              const { left, right, top, bottom } = range.getBoundingClientRect()
+              if (!/[\p{L}\p{N}]{2}/u.test(words) || top < 0 || bottom > innerHeight || right - left < 3) continue
+              // What lies under a menu that stays, or in it, is not what someone reads.
+              const hit = document.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+              if (hit === null || !(around.contains(hit) || hit.contains(around))) continue
+              while (around && !['fixed', 'sticky'].includes(getComputedStyle(around).position)) around = around.parentElement
+              if (!around) found.push({ words, nth, top: Math.round(top) })
+            }
+            found.sort((a, b) => Math.abs(a.top - middle) - Math.abs(b.top - middle))
+            try {
+              if (scrollY < 80) localStorage.removeItem('leporello.arrival')
+              else localStorage.setItem('leporello.arrival', JSON.stringify({ page: link.hash.split('/').at(-1), at: Date.now(), places: found.slice(0, 8) }))
+            } catch {
+              // The Page opens at its top then.
+            }
+          }
+          link?.addEventListener('click', note)
+          link?.addEventListener('auxclick', note)
+        })()
+        JS;
+
     public function __construct(private SiteFiles $site) {}
 
     /** The Set-Cookie value that marks this browser until the session $id ends by itself. */
@@ -70,7 +110,7 @@ final readonly class EditButton
     }
 
     /**
-     * The button's stylesheet, or its own form's post, which puts it away until midnight.
+     * The button's stylesheet or script, or its own form's post, which puts it away until midnight.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -79,6 +119,9 @@ final readonly class EditButton
         $file = substr($path, strlen(self::PREFIX));
         if ($file === self::stylesheet() && $method === 'GET') {
             return [200, self::STYLES, ['Content-Type' => 'text/css; charset=utf-8', 'Cache-Control' => 'public, max-age=31536000, immutable']];
+        }
+        if ($file === self::script() && $method === 'GET') {
+            return [200, self::SCRIPT, ['Content-Type' => 'text/javascript; charset=utf-8', 'Cache-Control' => 'public, max-age=31536000, immutable']];
         }
         if ($file !== self::AWAY || $method !== 'POST') {
             return [404, '', ['Cache-Control' => 'no-store']];
@@ -124,7 +167,7 @@ final readonly class EditButton
             . "<a href=\"/panel/#/seiten/$page\" target=\"" . self::TAB . "\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z\"/></svg>Seite bearbeiten</a>"
             . '<form method="post" action="' . self::PREFIX . self::AWAY . "\"><input type=\"hidden\" name=\"zurueck\" value=\"$back\">"
             . '<button aria-label="Für heute ausblenden" title="Für heute ausblenden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></form>'
-            . '</div></template></leporello-edit>';
+            . '</div></template><script src="' . self::PREFIX . self::script() . '"></script></leporello-edit>';
         // In the head too, so the browser waits for it and the empty element never takes room in the Page.
         $head = stripos($html, '</head>');
         if ($head !== false) {
@@ -138,6 +181,11 @@ final readonly class EditButton
     private static function stylesheet(): string
     {
         return substr(hash('sha256', self::STYLES), 0, 16) . '.css';
+    }
+
+    private static function script(): string
+    {
+        return substr(hash('sha256', self::SCRIPT), 0, 16) . '.js';
     }
 
     private static function cookie(string $value, int $maxAge): string
