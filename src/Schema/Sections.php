@@ -9,11 +9,23 @@ final class Sections extends Field
 {
     /** @var list<string> */
     private array $allow = [];
+    private ?string $startsWith = null;
 
     /** The names of the Section types this Field may hold. */
     public function allow(string ...$types): static
     {
         $this->allow = array_values($types);
+
+        return $this;
+    }
+
+    /**
+     * The Section type a new Page starts with, so that whoever makes one writes at once. The panel offers the
+     * Section, and one that nobody writes in is none.
+     */
+    public function startsWith(string $type): static
+    {
+        $this->startsWith = $type;
 
         return $this;
     }
@@ -34,13 +46,16 @@ final class Sections extends Field
                 $problems[] = ['path' => $path, 'message' => "allows the Section type $type, which the Kit does not have"];
             }
         }
+        if ($this->startsWith !== null && !in_array($this->startsWith, $this->allow, true)) {
+            $problems[] = ['path' => $path, 'message' => "starts with the Section type $this->startsWith, which it does not allow"];
+        }
 
         return $problems;
     }
 
     protected function rules(): array
     {
-        return ['allow' => $this->allow];
+        return ['allow' => $this->allow] + ($this->startsWith === null ? [] : ['startsWith' => $this->startsWith]);
     }
 
     protected function problemsAt(string $path, mixed $value, Site $site): array

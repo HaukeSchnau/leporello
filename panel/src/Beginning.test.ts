@@ -43,3 +43,16 @@ test.each([
 ])("a new Page asked for at %s", (at, name, under) => {
   expect(Beginning.beside(dump, pages, at)).toEqual({ template: name, under })
 })
+
+test("the cursor on a new Page: first what it needs, then the Section it starts with", () => {
+  const text = { type: "text", name: "einleitung", label: "Einleitung" } as const
+  const inhalt = { type: "sections", name: "inhalt", label: "Inhalt", allow: ["text"] } as const
+  const start = { type: "date", name: "start", label: "Beginn", required: true } as const
+  const title = { type: "text", name: "title", label: "Titel", required: true } as const
+  const first = (...fields: ReadonlyArray<Dump.Field>) => Beginning.firstField(template("Seite", { fields: [title, ...fields] }))
+  expect(first(text, inhalt)).toBe("einleitung")
+  expect(first(text, { ...inhalt, startsWith: "text" })).toBe("inhalt")
+  expect(first(text, start, { ...inhalt, startsWith: "text" })).toBe("start")
+  expect(first({ ...start, default: "today" }, { ...inhalt, startsWith: "text" })).toBe("inhalt")
+  expect(first(inhalt)).toBeUndefined()
+})

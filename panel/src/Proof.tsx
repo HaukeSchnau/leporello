@@ -5,6 +5,7 @@ import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Panel } from "./Panel.ts"
 import { Passkey } from "./Passkey.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 
 /** Asks whoever is logged in to prove again who they are, for what a panel left open must not be enough for. */
@@ -64,14 +65,14 @@ export function Proof(props: {
       <Problem problem={problem ?? props.problem} />
       <div className="dlg-b">
         {password && (
-          <button className="btn-pri" type="submit" disabled={busy}>
+          <Press className="btn-pri" type="submit" running={busy}>
             {props.confirm}
-          </button>
+          </Press>
         )}
         {passkey && (
-          <button className={password ? "btn-sec" : "btn-pri"} type="button" disabled={busy} onClick={() => void byPasskey()}>
+          <Press className={password ? "btn-sec" : "btn-pri"} disabled={busy} onPress={() => byPasskey()}>
             {Passkey.CONFIRM}
-          </button>
+          </Press>
         )}
         <button className="btn-sm" type="button" onClick={props.onCancel}>
           Abbrechen

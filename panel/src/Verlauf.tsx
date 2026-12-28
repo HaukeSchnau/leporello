@@ -8,6 +8,8 @@ import { Editor } from "./Editor.ts"
 import { Kind } from "./Kind.ts"
 import { Lines } from "./Kollegen.tsx"
 import { Panel } from "./Panel.ts"
+import { People } from "./People.ts"
+import { Press } from "./Press.tsx"
 import { Modal } from "./RichTextInput.tsx"
 import { Said } from "./Said.ts"
 import { useShowWhyNot } from "./Scroll.ts"
@@ -31,8 +33,8 @@ export function VerlaufButton({ editing }: { readonly editing: Editor.Editing })
   )
 }
 
-const nameOf = (entry: Api.VersionEntry) => (entry.at === null ? "Ältester Stand" : When.said(entry.at))
-const byOf = (entry: Api.VersionEntry) => (entry.who === null ? "" : `${entry.who.name}${entry.helped === true ? " mit Assistent" : ""}`)
+const nameOf = (entry: Api.VersionEntry) => (entry.at === null ? "Älteste Fassung" : When.said(entry.at))
+const byOf = (entry: Api.VersionEntry) => (entry.who === null ? "" : People.whose({ ...entry, who: entry.who }))
 
 export function Verlauf({ editing, controller, at }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; /** The entry to start at. */ readonly at: number | null }) {
   const registry = useContext(RegistryContext)
@@ -108,9 +110,9 @@ export function Verlauf({ editing, controller, at }: { readonly editing: Editor.
       {entries === null && problem === null && <p className="hint" aria-busy="true">Der Verlauf wird geladen …</p>}
       {entries?.length === 0 && <p className="hint">Hier hat noch niemand etwas geändert.</p>}
       {!isAll && (
-        <button className="btn-sm" type="button" onClick={() => void Attempt.run(Api.versions(page), (answer) => (setEntries(answer.versions), setMore(answer.more)), failed)}>
+        <Press className="btn-sm" onPress={() => Attempt.run(Api.versions(page), (answer) => (setEntries(answer.versions), setMore(answer.more)), failed)}>
           Neuere zeigen
-        </button>
+        </Press>
       )}
       <ol className="vl-list">
         {entries?.map((entry) => (
@@ -127,9 +129,9 @@ export function Verlauf({ editing, controller, at }: { readonly editing: Editor.
         ))}
       </ol>
       {more && (
-        <button className="btn-sm" type="button" onClick={() => void older()}>
+        <Press className="btn-sm" onPress={() => older()}>
           Ältere zeigen
-        </button>
+        </Press>
       )}
     </section>
   )
@@ -150,7 +152,6 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
   const [version, setVersion] = useState<Api.RecordVersion | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [asking, setAsking] = useState<"replace" | "undo" | null>(null)
-  const [busy, setBusy] = useState(false)
   const showWhyNot = useShowWhyNot()
   // What of the version could not come along, once it is in the draft.
   const [brought, setBrought] = useState<ReadonlyArray<string> | null>(null)
@@ -179,28 +180,24 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
     setBrought(controller.bringBack(version))
   }
   const undo = async () => {
-    setBusy(true)
     if (entry.id !== null) await controller.revert(undefined, entry.id)
-    setBusy(false)
     setAsking(null)
     showWhyNot()
   }
   const publish = async () => {
-    setBusy(true)
     await controller.publish()
-    setBusy(false)
     showWhyNot()
   }
 
   return (
     <div className="vl-page">
-      <section className="card vl-about" aria-label="Diese Änderung">
+      <section className="card vl-about" aria-label="Diese Veröffentlichung">
         {props.onBack !== undefined && (
           <button className="btn-sm" type="button" onClick={props.onBack}>
             Zurück zum Verlauf
           </button>
         )}
-        <h3 className="vl-title">{entry.at === null ? "Ältester Stand" : `${byOf(entry)}, ${When.said(entry.at)}`}</h3>
+        <h3 className="vl-title">{entry.at === null ? "Älteste Fassung" : `${byOf(entry)}, ${When.said(entry.at)}`}</h3>
         {entry.at !== null && <Lines lines={entry.what} label="Was geändert wurde" />}
         {problem !== null && (
           <p className="problem" role="alert">
@@ -212,7 +209,7 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
             <div className="vl-acts">
               {entry.undo === "can" && (
                 <button className={entry.undoes === true ? "btn-sec" : "btn-pri"} type="button" aria-haspopup="dialog" onClick={() => setAsking("undo")}>
-                  {entry.undoes === true ? "Doch wieder so wie davor" : "Diese Änderung zurücknehmen"}
+                  {entry.undoes === true ? "Doch wieder veröffentlichen" : "Veröffentlichung zurücknehmen"}
                 </button>
               )}
               {!isNow && version !== null && version.what.length > 0 && (
@@ -221,14 +218,14 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
                 </button>
               )}
             </div>
-            {entry.undo === "done" && <p className="hint">Diese Änderung ist schon zurückgenommen.</p>}
+            {entry.undo === "done" && <p className="hint">Das ist schon zurückgenommen.</p>}
             {isNow ? (
               <p className="hint">So ist es jetzt online.</p>
             ) : (
               version !== null && (
                 <>
                   <p className="hint">
-                    {entry.at === null ? "So war es am Anfang." : "So war es danach."}
+                    {entry.at === null ? "So war es zuerst." : "So war es danach."}
                     {version.what.length === 0 && " Der Inhalt ist derselbe wie jetzt."}
                     {version.what.length > 0 && editing.media === null && (
                       <>
@@ -258,9 +255,9 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
                 </p>
               ))}
             <div className="vl-acts">
-              <button className="btn-pri" type="button" disabled={busy || count === 0} onClick={() => void publish()}>
-                Jetzt veröffentlichen
-              </button>
+              <Press className="btn-pri" disabled={count === 0} onPress={publish}>
+                Veröffentlichen
+              </Press>
               <button
                 className="btn-sec"
                 type="button"
@@ -281,13 +278,13 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
         version?.kind === "media" && <Datei version={version} />
       )}
       {asking === "undo" && (
-        <Modal title={entry.undoes === true ? "Doch wieder so wie davor?" : "Diese Änderung zurücknehmen?"} onClose={() => setAsking(null)}>
-          <Lines lines={entry.what} label="Was zurückgenommen wird" />
-          <p className="rg-p">Auf der Website steht dann sofort wieder, was vorher dort stand. Was danach geändert wurde, bleibt.</p>
+        <Modal title={entry.undoes === true ? "Doch wieder veröffentlichen?" : "Veröffentlichung zurücknehmen?"} onClose={() => setAsking(null)}>
+          <Lines lines={entry.what} label={entry.undoes === true ? "Was wieder online geht" : "Was zurückgenommen wird"} />
+          <p className="rg-p">{entry.undoes === true ? "Das steht dann sofort wieder auf der Website." : "Auf der Website steht dann sofort wieder, was vorher dort stand."} Was danach geändert wurde, bleibt.</p>
           <div className="dlg-b">
-            <button className="btn-pri" type="button" disabled={busy} onClick={() => void undo()}>
-              {entry.undoes === true ? "Ja, so wie davor" : "Ja, zurücknehmen"}
-            </button>
+            <Press className="btn-pri" onPress={undo}>
+              {entry.undoes === true ? "Ja, wieder veröffentlichen" : "Ja, zurücknehmen"}
+            </Press>
             <button className="btn-sm" type="button" onClick={() => setAsking(null)}>
               Abbrechen
             </button>

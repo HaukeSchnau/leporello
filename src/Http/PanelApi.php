@@ -46,6 +46,7 @@ use Leporello\Render\UrlState;
 use Leporello\Render\UrlTree;
 use Leporello\Schema\Field;
 use Leporello\Schema\Template;
+use Leporello\Search\PageText;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\Account;
@@ -304,10 +305,11 @@ final readonly class PanelApi
                 stages: Doctor::report($this->site) === null ? $enrolling : [Stage::Full],
             ),
             ['GET', 'history'] => $read(fn (): array => (new HistoryApi($this->site))->recent($request)),
+            ['GET', 'pages/{page}/leftovers'] => $read(fn (Account $account): array => (new SearchApi($this->site))->leftovers($request, self::author($account), (string) $page)),
             ['GET', 'pages/{page}/history'] => $read(fn (): array => (new HistoryApi($this->site))->versions($request, (string) $page)),
             ['GET', 'pages/{page}/history/{seq}'] => $read(fn (): array => (new HistoryApi($this->site))->version((string) $page, (int) $version)),
             ['GET', 'pages/{page}/history/{seq}/preview'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->preview($request, $account, (string) $page, (int) $version)),
-            ['GET', 'trash'] => $read(fn (): array => (new HistoryApi($this->site))->trash()),
+            ['GET', 'trash'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->trash((new DraftsApi($this->site))->dropped($account))),
             ['DELETE', 'trash/{record}'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => (new HistoryApi($this->site))->erase((string) $deleted, self::author($account)))),
             ['POST', 'trash/{record}'] => $write(fn (Account $account): array => (new HistoryApi($this->site))->bringBack($request, (string) $deleted, self::author($account))),
             ['GET', 'search'] => $read(fn (Account $account): array => (new SearchApi($this->site))->find($request, self::author($account))),
@@ -956,7 +958,7 @@ final readonly class PanelApi
         if (!($under === null || (is_string($under) && Pages::isPath($under))) || $pages !== $sent) {
             return self::json(400, ['error' => 'Die Reihenfolge braucht under, einen Ordner oder null, und pages, die IDs seiner Seiten.']);
         }
-        $answer = (new PageOrder($this->site->content, $this->site->schema(), Publish::of($this->site, $this->site->schema())))(self::author($account), $under, $pages);
+        $answer = (new PageOrder($this->site->content, $this->site->schema(), Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))))(self::author($account), $under, $pages);
 
         return match ($answer['result']) {
             'unchanged' => self::json(200, $answer),
@@ -1055,7 +1057,7 @@ final readonly class PanelApi
         $path = $pages->pathOf($id);
         if ($path !== null) {
             $page = $pages->get($id);
-            $cameFrom = $page->status === 'draft' ? ['cameFrom' => PageOffline::cameFrom(new History($this->site, Publish::of($this->site, $this->site->schema())), $id)] : [];
+            $cameFrom = $page->status === 'draft' ? ['cameFrom' => PageOffline::cameFrom(new History($this->site, Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))), $id)] : [];
 
             return self::json(200, ['path' => $path, 'page' => Json::decode($page->toJson())] + $editing + $cameFrom);
         }
@@ -1109,11 +1111,11 @@ final readonly class PanelApi
     {
         $set = $this->editingSets()->of(self::author($account), $page);
 
-        return self::json(200, ['links' => $set === null ? [] : array_map(static fn (PreviewLink $link): array => $link->toJson(), PreviewLinks::of($this->site)->to($set->id))]);
+        return self::json(200, ['links' => $set === null ? [] : array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id))]);
     }
 
     /**
-     * A new preview link to the editor's draft of the Page. The token is in this answer and nowhere else.
+     * A new preview link to the editor's draft of the Page.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -1124,9 +1126,8 @@ final readonly class PanelApi
             return self::json(409, ['error' => 'Hier gibt es noch nichts Unveröffentlichtes zu zeigen.', 'code' => 'noDraft']);
         }
         $this->bring(self::author($account), $set->toJson());
-        [$token, $link] = PreviewLinks::of($this->site)->create($set, self::author($account));
 
-        return self::json(201, ['link' => $link->toJson() + ['url' => $this->site->config()->origin() . Preview::PREFIX . $token]]);
+        return self::json(201, ['link' => Preview::linked($this->site, PreviewLinks::of($this->site)->create($set, self::author($account)))]);
     }
 
     /** @return array{int, string, array<string, string>} the links that remain */
@@ -1247,7 +1248,7 @@ final readonly class PanelApi
             'media' => self::mediaEntry($library, $file),
             'record' => $file->decoded(),
             'fields' => $fields,
-            'uses' => $this->usedOn($this->livePages()->all($this->site->schema()), $this->uses()[$id] ?? []),
+            'uses' => $this->usedWith($id),
             'versions' => array_map(static fn (array $entry): array => $entry + $library->urls($id, $entry['version']), $files->versions($id)),
             'shapes' => $this->shapes($id),
             'next' => $next === null ? null : ['version' => $next, 'called' => $library->nameOf($id, $next['name'])] + $library->urls($id, $next),
@@ -1255,6 +1256,18 @@ final readonly class PanelApi
             'revert' => $revert === null ? null : $this->revertView($sets, $revert),
             ...$this->beside($account, $id),
         ]);
+    }
+
+    /** @return list<array{page: string, path: string, title: ?string, says: list<array{field: string, text: string}>}> the Pages the file is on, each with what it says beside it */
+    private function usedWith(string $id): array
+    {
+        $pages = $this->livePages();
+        $text = new PageText(Renderer::dump($this->site->schema()), forTeam: true);
+
+        return array_map(
+            static fn (array $use): array => $use + ['says' => $text->beside($pages->get($use['page']), $id)],
+            $this->usedOn($pages->all($this->site->schema()), $this->uses()[$id] ?? []),
+        );
     }
 
     /** @return list<string> the shapes the Site cuts the photo to on the Pages that use it, by name */
@@ -1275,7 +1288,7 @@ final readonly class PanelApi
     {
         $uses = new Uses($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
 
-        return Publish::of($this->site, $this->site->schema())->hold(static fn (): array => $uses->refresh())['uses'];
+        return Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))->hold(static fn (): array => $uses->refresh())['uses'];
     }
 
     /**
@@ -1421,7 +1434,7 @@ final readonly class PanelApi
             echo $body;
         });
         if ($read) {
-            Publish::of($this->site, $this->site->schema())->hold(static fn () => null);
+            Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))->hold(static fn () => null);
         }
 
         return ['text' => $read];
@@ -1478,7 +1491,7 @@ final readonly class PanelApi
         }
         $receipts = new Receipts($this->site, self::author($account));
         // Under the Site lock, which first finishes what a request that died had put online.
-        $holds = fn (string $id): bool => Publish::of($this->site, $this->site->schema())->hold(
+        $holds = fn (string $id): bool => Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))->hold(
             fn (): bool => Library::of($this->site)->holds($id) || in_array($id, array_column($this->editingSets()->arriving(self::author($account)), 'page'), true),
         );
 
@@ -1509,7 +1522,7 @@ final readonly class PanelApi
     private function publishWaiting(string $author): array
     {
         [$id, $lost] = $this->editingSets()->partArriving($author);
-        $answer = $id === null ? ['result' => 'nothing'] : Publish::of($this->site, $this->site->schema())($id);
+        $answer = $id === null ? ['result' => 'nothing'] : Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))($id);
 
         return in_array($answer['result'], ['nothing', 'live', 'already'], true) ? self::json(200, $answer + ['lost' => $lost]) : self::published($answer);
     }
@@ -1684,7 +1697,7 @@ final readonly class PanelApi
 
     private function offline(): PageOffline
     {
-        return new PageOffline($this->site->content, $this->site->schema(), Publish::of($this->site, $this->site->schema()));
+        return new PageOffline($this->site->content, $this->site->schema(), Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...)));
     }
 
     /**
@@ -1860,7 +1873,7 @@ final readonly class PanelApi
         }
 
         $this->bring(self::author($account), $set->toJson());
-        $answer = Publish::of($this->site, $this->site->schema())($set->id, $seen[1]);
+        $answer = Publish::of($this->site, $this->site->schema(), AfterTheAnswer::index(...))($set->id, $seen[1]);
 
         return match ($answer['result']) {
             'stale' => $stale(),
@@ -1898,7 +1911,8 @@ final readonly class PanelApi
     }
 
     /**
-     * "Rückgängig": reverts the Change set `{id}` from the log by a new one, published at once. When a
+     * Takes a Publish back: reverts the Change set `{id}` from the log by a new one, published at once. With
+     * `alone`, only what it changed on this record. When a
      * colleague changed one of its Fields since, nothing is overwritten: the answer is 409 with the
      * conflicts, and the editor sends `{id, resolutions}` to resolve each Field and publish it.
      *
@@ -1913,15 +1927,15 @@ final readonly class PanelApi
         $id = $input->id ?? null;
         $resolutions = property_exists($input, 'resolutions') ? self::resolutions($input->resolutions) : null;
         if (!is_string($id) || !Ids::isChangeSet($id) || is_string($resolutions)) {
-            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Rückgängig braucht die ID einer Änderung.']);
+            return self::json(400, ['error' => is_string($resolutions) ? $resolutions : 'Zurücknehmen braucht die ID einer Änderung.']);
         }
         $sets = $this->editingSets();
         $reverts = $this->reverts($sets);
-        $answer = $reverts->revert(self::author($account), $page, $id, $resolutions);
+        $answer = $reverts->revert(self::author($account), $page, $id, $resolutions, ($input->alone ?? false) === true);
 
-        if ($answer['result'] === 'conflicted' && $reverts->pending(self::author($account), $id)?->ordersPages() === true) {
+        if ($answer['result'] === 'conflicted' && $reverts->pending(self::author($account), $id, $page)?->ordersPages() === true) {
             // An order is one thing: there are no Fields to choose from, so the newer order stays.
-            $reverts->cancel(self::author($account), $id);
+            $reverts->cancel(self::author($account), $page, $id);
             $answer = ['result' => 'orderMoved', 'id' => $id];
         }
 
@@ -1929,12 +1943,12 @@ final readonly class PanelApi
             'conflicted' => self::json(409, [
                 'error' => 'Jemand hat dieselben Felder inzwischen geändert. Entscheide bei jedem, welche Fassung gilt.',
                 'code' => 'conflicted',
-                'revert' => $this->revertView($sets, $reverts->pending(self::author($account), $id) ?? throw new \LogicException('A conflicted revert stays pending.')),
+                'revert' => $this->revertView($sets, $reverts->pending(self::author($account), $id, $page) ?? throw new \LogicException('A conflicted revert stays pending.')),
             ]),
             'orderMoved' => self::json(409, ['error' => 'Die Reihenfolge hat sich seitdem noch einmal geändert. Es bleibt alles, wie es jetzt ist.', 'code' => 'orderMoved']),
             'unknown' => self::json(404, ['error' => 'Diese Änderung ist nicht veröffentlicht.', 'code' => 'unknown']),
-            'cannot' => self::json(422, ['error' => 'Diese Änderung lässt sich hier nicht rückgängig machen.', 'code' => 'cannot']),
-            'alreadyReverted' => self::json(409, ['error' => 'Diese Änderung wurde schon rückgängig gemacht.', 'code' => 'alreadyReverted'] + $answer),
+            'cannot' => self::json(422, ['error' => 'Das lässt sich hier nicht zurücknehmen.', 'code' => 'cannot']),
+            'alreadyReverted' => self::json(409, ['error' => 'Das ist schon zurückgenommen.', 'code' => 'alreadyReverted'] + $answer),
             'nothing' => self::json(200, $answer),
             default => self::published($answer),
         };
@@ -1952,9 +1966,9 @@ final readonly class PanelApi
             return self::json(400, ['error' => 'Abbrechen braucht die ID einer Änderung.']);
         }
 
-        return $this->reverts($this->editingSets())->cancel(self::author($account), $id)
+        return $this->reverts($this->editingSets())->cancel(self::author($account), $page, $id)
             ? self::json(200, ['result' => 'cancelled', 'id' => $id])
-            : self::json(404, ['error' => 'Hier wartet nichts darauf, rückgängig gemacht zu werden.', 'code' => 'unknown']);
+            : self::json(404, ['error' => 'Hier wartet nichts darauf, zurückgenommen zu werden.', 'code' => 'unknown']);
     }
 
     /**
@@ -2061,14 +2075,14 @@ final readonly class PanelApi
     {
         $schema = $this->site->schema();
 
-        return new Reverts($this->site->content, $schema, Publish::of($this->site, $schema), $sets);
+        return new Reverts($this->site->content, $schema, Publish::of($this->site, $schema, AfterTheAnswer::index(...)), $sets);
     }
 
     private function editingSets(): EditingChangeSets
     {
         $schema = $this->site->schema();
 
-        return new EditingChangeSets($this->site->content, $schema, Publish::of($this->site, $schema));
+        return new EditingChangeSets($this->site->content, $schema, Publish::of($this->site, $schema, AfterTheAnswer::index(...)));
     }
 
     private function livePages(): Pages

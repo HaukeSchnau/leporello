@@ -44,15 +44,15 @@ for (const width of [1440, 390]) {
       await expect(preview(page).getByRole("heading", { level: 1 })).toBeVisible()
       await shot(page, "site-draft", width)
 
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Alle Seiten zeigen es so.")
       for (const path of ["/", "/termine/", "/en/"]) expect(await (await page.request.get(`${site.url}${path}`)).text()).toContain("+49 4651 111111")
 
-      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
       await expect(asks).toContainText("Du hast „Name und Kontakt“ heute, ")
       await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
-      await expect(status(page)).toContainText("Rückgängig gemacht. Alle Seiten sind wieder wie vorher.")
+      await expect(status(page)).toContainText("Zurückgenommen. Alle Seiten sind wieder wie vorher.")
       expect(await (await page.request.get(`${site.url}/termine/`)).text()).toContain("+49 4651 000000")
     })
 

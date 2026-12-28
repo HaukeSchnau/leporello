@@ -11,17 +11,20 @@ import { Kind } from "./Kind.ts"
 import { Language } from "./Language.ts"
 import { Link } from "./Link.ts"
 import { Deletion } from "./Loeschen.tsx"
+import { OneTab } from "./OneTab.ts"
 import { PageTree } from "./PageTree.ts"
 import { PdfPage } from "./PdfPage.tsx"
 import { PhotoPoint } from "./PhotoPoint.tsx"
 import { Player, Thumb } from "./Player.tsx"
+import { Press } from "./Press.tsx"
 import { TranslationInput } from "./Uebersetzung.tsx"
 import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
+import { useWebsiteUrl } from "./Website.tsx"
 import { When } from "./When.ts"
 
 /** One file, opened in the Editor like a Page: what it says about itself and a new version of it are the person's draft. */
-export function MediaWorkspace({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
+export function MediaWorkspace({ editing, pages, controller }: { readonly editing: Editor.Editing; readonly pages: ReadonlyArray<Api.PageSummary>; readonly controller: Editor.Controller }) {
   const media = editing.media
   const deleting = useAtomValue(Editor.pageChangeAtom) === "delete"
   const exchanging = useAtomValue(Uploads.exchangingAtom(editing.page))
@@ -30,7 +33,7 @@ export function MediaWorkspace({ editing, controller }: { readonly editing: Edit
   const fields = Kind.of(media.record.file.type) === "image" ? editing.fields.toSorted((a, b) => Number(b.name === "alt") - Number(a.name === "alt")) : editing.fields
   return (
     <div className="ws ws-media">
-      <FileCard editing={editing} media={media} controller={controller} deleting={deleting} />
+      <FileCard editing={editing} media={media} pages={pages} controller={controller} deleting={deleting} />
       <div className="ws-card">
         {/* The server writes the draft once it has the new version, so nobody else does meanwhile. */}
         <section className="card formular" aria-label="Formular" inert={exchanging}>
@@ -60,7 +63,7 @@ export function MediaWorkspace({ editing, controller }: { readonly editing: Edit
   )
 }
 
-function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api.MediaDetail; readonly controller: Editor.Controller; readonly deleting: boolean }) {
+function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api.MediaDetail; readonly pages: ReadonlyArray<Api.PageSummary>; readonly controller: Editor.Controller; readonly deleting: boolean }) {
   const { editing, media, controller } = props
   const [asking, setAsking] = useState(false)
   const file = media.media.id
@@ -74,6 +77,11 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
   const next = media.next !== null && Predicate.hasProperty(drafted, "name") && drafted.name === media.next.version.name ? media.next : null
   const earlier = media.versions.filter((entry) => entry !== current && entry.version.name !== next?.version.name)
   const exchanged = { file, title: name }
+  // The day a version went is always known, and the day it came is not when the file was there before the history.
+  const onlineUntil = (entry: (typeof media.versions)[number]) => {
+    const end = media.versions[media.versions.indexOf(entry) - 1]?.at ?? null
+    return end === null ? "Älteste Fassung" : `Online bis ${When.said(end)}`
+  }
   useDrop(([chosen]) => chosen !== undefined && !props.deleting && controller.files.replace(chosen, exchanged))
 
   return (
@@ -138,13 +146,11 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
       )}
       <h2 className="fld-l media-h">{next === null || media.uses.length === 0 ? "Steht auf" : "Wird mit „Veröffentlichen“ ausgetauscht auf"}</h2>
       {media.uses.length === 0 ? (
-        <p className="hint">Auf keiner Seite.</p>
+        <p className="hint">Auf keiner Seite. Wer die Adresse der Datei kennt, kann sie trotzdem öffnen.</p>
       ) : (
         <ul className="media-uses" aria-label="Steht auf">
           {media.uses.map((use) => (
-            <li key={use.page}>
-              <a href={`#/seiten/${use.page}`}>{use.title ?? PageTree.url(use.path)}</a> {use.page !== Api.SITE && <small className="hint">{PageTree.url(use.path)}</small>}
-            </li>
+            <Use key={use.page} use={use} page={props.pages.find((page) => page.id === use.page)} controller={controller} />
           ))}
         </ul>
       )}
@@ -156,18 +162,18 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
               <li key={entry.version.name}>
                 {kind === "image" && <Thumb type={entry.version.type} src={entry.thumbnail} />}
                 <span className="fv-t">
-                  {entry.called ?? (entry.at === null ? "Von Anfang an dabei" : since(entry))}
+                  {entry.called ?? onlineUntil(entry)}
                   <small className="hint">
                     {Kind.measures(entry.version)}
-                    {entry.called !== null && entry.at !== null && `, ${since(entry)}`}
+                    {entry.called !== null && `, ${onlineUntil(entry)}`}
                   </small>
                 </span>
                 <a className="chipbtn" href={entry.url} target="_blank" rel="noreferrer">
                   Ansehen
                 </a>
-                <button className="chipbtn" type="button" onClick={() => void controller.files.bringBack(exchanged, entry.version)}>
+                <Press className="chipbtn" onPress={() => controller.files.bringBack(exchanged, entry.version)}>
                   Zurückholen
-                </button>
+                </Press>
               </li>
             ))}
           </ul>
@@ -182,6 +188,37 @@ function FileCard(props: { readonly editing: Editor.Editing; readonly media: Api
       )}
       {asking && <Deletion files={[file]} controller={controller} next={kind === "image" ? "#/fotos" : "#/dokumente"} onClose={() => setAsking(false)} />}
     </section>
+  )
+}
+
+/** A Page the file stands on: the way to where visitors see it, what is written beside it there, and the way to change that. */
+function Use({ use, page, controller }: { readonly use: Api.FileUse; readonly page: Api.PageSummary | undefined; readonly controller: Editor.Controller }) {
+  const url = useWebsiteUrl(page)
+  const name = use.title ?? PageTree.url(use.path)
+  const edit = (field: string | null) => controller.openAt(use.page, field, null, null)
+  return (
+    <li>
+      <span className="use-h">
+        {url === undefined ? <b>{name}</b> : (
+          <a href={url} target={OneTab.WEBSITE} title="Auf der Website ansehen">
+            {name}
+          </a>
+        )}
+        {use.says.length === 0 && (
+          <button className="chipbtn" type="button" aria-label={`„${name}“ bearbeiten`} onClick={() => edit(null)}>
+            Bearbeiten
+          </button>
+        )}
+      </span>
+      {use.says.map(({ field, text }) => (
+        <span className="use-t" key={`${field} ${text}`}>
+          <small>Dort steht: „{text}“</small>
+          <button className="chipbtn" type="button" aria-label={`Text auf „${name}“ ändern`} onClick={() => edit(field)}>
+            Ändern
+          </button>
+        </span>
+      ))}
+    </li>
   )
 }
 

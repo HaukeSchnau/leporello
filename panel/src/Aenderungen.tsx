@@ -7,6 +7,7 @@ import { Latest } from "./Latest.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { People } from "./People.ts"
+import { Press } from "./Press.tsx"
 import { Row } from "./Row.tsx"
 import { Said } from "./Said.ts"
 
@@ -20,10 +21,10 @@ export function ChangeRow({ entry, me, href }: { readonly entry: Api.HistoryEntr
   return (
     <Row
       href={href}
-      lead={<span className="who" aria-hidden="true">{People.initials(entry.who.name)}</span>}
+      lead={<span className="who" aria-hidden="true">{People.initials((entry.wrote ?? entry.who).name)}</span>}
       title={entry.title}
       detail={Said.short(entry.what)}
-      note={`${entry.who.id === me ? "Du" : entry.who.name}${entry.helped === true ? " mit Assistent" : ""}, ${Days.ago(entry.at)}`}
+      note={`${People.whose(entry, me)}, ${Days.ago(entry.at)}`}
     />
   )
 }
@@ -100,9 +101,9 @@ export function Aenderungen(props: { readonly me: string; readonly pages: Readon
         </ul>
       )}
       {more && (
-        <button className="more" type="button" onClick={() => void read(entries?.at(-1)?.seq)}>
+        <Press className="more" onPress={() => read(entries?.at(-1)?.seq)}>
           Ältere zeigen
-        </button>
+        </Press>
       )}
     </section>
   )

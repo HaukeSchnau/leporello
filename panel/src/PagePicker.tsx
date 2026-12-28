@@ -35,6 +35,7 @@ export function PagePicker(props: {
     <span className="pk">
       <input
         {...shared}
+        className={`${shared.className} pk-in`}
         role="combobox"
         autoComplete="off"
         aria-autocomplete="list"

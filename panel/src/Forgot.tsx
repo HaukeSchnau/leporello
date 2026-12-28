@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import { type FormEvent, type ReactNode, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 
 type State =
@@ -79,9 +80,9 @@ export function Forgot() {
             <input className="in" name="email" type="email" autoComplete="username" required />
           </label>
           <Problem problem={state.kind === "asking" ? state.problem : null} />
-          <button className="btn-pri" type="submit" disabled={state.kind === "busy"}>
+          <Press className="btn-pri" type="submit" running={state.kind === "busy"}>
             Link anfordern
-          </button>
+          </Press>
         </form>,
       )
   }

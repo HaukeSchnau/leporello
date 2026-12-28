@@ -61,8 +61,11 @@ final readonly class Publish
     private MediaChanges $media;
     private Uses $uses;
 
-    /** @param string $content the Site's `content/` folder */
-    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true)
+    /**
+     * @param string $content the Site's `content/` folder
+     * @param ?\Closure(\Closure(): void): void $later runs the build of the search index, for a caller that answers first
+     */
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -99,10 +102,12 @@ final readonly class Publish
     /**
      * The Publish of the Site's live Content, which lets go of the cached Pages it touches when the Site has
      * an HTML cache, and rebuilds the search index.
+     *
+     * @param ?\Closure(\Closure(): void): void $later runs the build of the search index, for a caller that answers first
      */
-    public static function of(SiteFiles $site, Site $schema): self
+    public static function of(SiteFiles $site, Site $schema, ?\Closure $later = null): self
     {
-        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site));
+        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later);
     }
 
     /** For a caller that only asks, such as lost(): it creates no folder, so it works on Content nobody may write to. */
@@ -333,7 +338,11 @@ final readonly class Publish
     private function held(\Closure $work): array
     {
         [$result, $wakeUp, $rest] = $this->lock->hold($this->underLock($work));
-        $rest?->__invoke();
+        if ($rest !== null && $this->later !== null) {
+            ($this->later)($rest);
+        } else {
+            $rest?->__invoke();
+        }
 
         return [$result, $wakeUp];
     }

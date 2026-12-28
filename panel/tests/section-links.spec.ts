@@ -24,7 +24,7 @@ const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const block = (page: Page, position: number) => page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: new RegExp(`^Abschnitt ${position}:`) })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("online.")
 }
 const homeId = async (site: Site): Promise<string> => JSON.parse(await site.read(FILE)).id
@@ -60,7 +60,7 @@ for (const width of [1440, 390]) {
       const place = dialog.getByRole("combobox", { name: "Stelle auf der Seite" })
       await expect(place.locator("option:checked")).toHaveText("Anfang der Seite")
       await place.selectOption({ label: "Kontakt" })
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect(editor.getByRole("link", { name: "Kontakt" })).toBeVisible()
       await publish(page)
 

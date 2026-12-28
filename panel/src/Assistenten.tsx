@@ -4,6 +4,7 @@ import { type FormEvent, useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 import { Proof } from "./Proof.tsx"
 import { Typed } from "./Typed.ts"
@@ -13,7 +14,7 @@ import { Typed } from "./Typed.ts"
 // "Zugang", since a client has no use for the word token.
 
 const kindLabel = { connection: "Verbindung", personal: "Eigener Zugang" } as const
-const stateLabel = { active: "Aktiv", blocked: "Gesperrt", expired: "Abgelaufen", revoked: "Widerrufen" } as const
+const stateLabel = { active: "Aktiv", blocked: "Gesperrt", expired: "Abgelaufen", revoked: "Beendet" } as const
 
 /** An account's tokens. The own account comes first. */
 interface Owned {
@@ -97,7 +98,7 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
     run(Api.revokeAssistantToken({ csrf, account, id }), (token) => {
       setConfirming((now) => (now === id ? null : now))
       setCreated((now) => (now?.token.id === id ? null : now))
-      setDone(`„${token.name}“ ist widerrufen und kommt nicht mehr an die Website.`)
+      setDone(`„${token.name}“ kommt nicht mehr an die Website.`)
       replace(account, token)
     })
 
@@ -130,9 +131,9 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
                     <span className="ast-sw">Darf veröffentlichen</span>
                   </label>
                 )}
-                <button className="btn-sm" type="button" disabled={busy} aria-label={`${token.name} widerrufen`} onClick={() => void revoke(account, token.id)}>
-                  Widerrufen
-                </button>
+                <Press className="btn-sm" disabled={busy} aria-label={`${token.name} beenden`} onPress={() => revoke(account, token.id)}>
+                  Zugang beenden
+                </Press>
               </div>
               {confirming === token.id && (
                 <Proof
@@ -203,15 +204,15 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
           <span className="fld-l">Name, zum Beispiel „Claude auf dem Laptop“</span>
           <input className="in" autoComplete="off" maxLength={80} pattern=".*\S.*" required value={name} onChange={(event) => setName(event.currentTarget.value)} />
         </label>
-        <button className="btn-pri" type="submit" disabled={busy || own === undefined}>
+        <Press className="btn-pri" type="submit" running={busy} disabled={own === undefined}>
           Zugang anlegen
-        </button>
+        </Press>
       </form>
 
       {others.length > 0 && (
         <div className="ast-others">
           <h2 className="card-t">Zugänge der anderen</h2>
-          <p className="card-lead">Du kannst sie widerrufen und ihnen das Veröffentlichen nehmen. Erlauben kann es nur die Person selbst.</p>
+          <p className="card-lead">Du kannst ihren Zugang beenden und ihnen das Veröffentlichen nehmen. Erlauben kann es nur die Person selbst.</p>
           {others.map((owner) => (
             <div key={owner.account}>
               <h3 className="ast-owner">{owner.owner}</h3>
@@ -223,8 +224,8 @@ export function Assistenten({ session }: { readonly session: Api.Session }) {
 
       {revoked.length > 0 && (
         <details className="ast-gone">
-          <summary>Widerrufene Zugänge ({revoked.length})</summary>
-          <ul className="ast-list" aria-label="Widerrufene Zugänge">
+          <summary>Beendete Zugänge ({revoked.length})</summary>
+          <ul className="ast-list" aria-label="Beendete Zugänge">
             {revoked.map(({ token, owner }) => (
               <li className="ast" key={token.id}>
                 <Entry token={token} owner={owner} />
@@ -252,7 +253,7 @@ function Entry({ token, owner = null }: { readonly token: Api.AssistantToken; re
       <span className="ast-facts">
         {owner !== null && <>{owner} · </>}
         {usedAt(token)} · {token.kind === "connection" ? "Verbunden" : "Angelegt"} am {date.format(new Date(token.createdAt))}
-        {token.revokedAt !== null && ` · Widerrufen am ${date.format(new Date(token.revokedAt))}`}
+        {token.revokedAt !== null && ` · Beendet am ${date.format(new Date(token.revokedAt))}`}
         {token.expiresAt !== null && (token.state === "active" || token.state === "blocked") && ` · Läuft ohne Nutzung am ${date.format(new Date(token.expiresAt))} ab`}
       </span>
       {token.state === "blocked" && <span className="ast-facts">Die Person kommt gerade nicht hinein. Lässt du sie wieder zu, gilt auch dieser Zugang wieder.</span>}
@@ -280,7 +281,7 @@ function Secret({ created }: { readonly created: Api.NewAssistantToken }) {
       </label>
       <p className="card-lead">Du siehst den Schlüssel nur jetzt. Trag ihn im Programm als Bearer-Token ein und gib ihn niemandem weiter.</p>
       <button className="btn-sm" type="button" onClick={() => void copy()}>
-        {copied ? "Kopiert" : "Schlüssel kopieren"}
+        {copied ? "Schlüssel kopiert" : "Schlüssel kopieren"}
       </button>
     </div>
   )

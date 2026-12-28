@@ -7,7 +7,7 @@ import { Api } from "./Api.ts"
 // What the one search finds in the text of Pages (src/Search/TeamSearch.php). The server reads them, so this comes a
 // moment after the hits by name, which the panel has loaded.
 
-const TextHit = Schema.Struct({
+export const TextHit = Schema.Struct({
   page: Schema.String,
   /** The Field the text is edited in. */
   field: Schema.String,
@@ -19,6 +19,9 @@ const TextHit = Schema.Struct({
 export interface TextHit extends Schema.Schema.Type<typeof TextHit> {}
 
 const Answer = Schema.Struct({ total: Schema.Number, hits: Schema.Array(TextHit) })
+
+/** The cursor's place in a Field at the first match: the words around it, and how far into them it is. */
+export const aim = ([before = "", ...rest]: ReadonlyArray<string>) => ({ shown: [before, ...rest].join("").replaceAll("…", ""), offset: before.replace("…", "").length })
 
 /** The answer to one query. */
 export interface Found extends Schema.Schema.Type<typeof Answer> {

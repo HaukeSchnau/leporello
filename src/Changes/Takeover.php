@@ -59,7 +59,7 @@ final readonly class Takeover
                 if (!$this->isSound($changes, $own, $draft)) {
                     return ['result' => 'unfit'];
                 }
-                $next = $own->edited($changes, TestHooks::now())->on($record);
+                $next = $own->edited($changes, TestHooks::now())->with($draft)->on($record);
             }
             // The new one first: a request that dies in between leaves the changes twice, and never nowhere.
             $this->write($next);

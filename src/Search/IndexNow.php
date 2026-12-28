@@ -9,7 +9,7 @@ use Leporello\Changes\ChangeLog;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\FieldChange;
 use Leporello\Changes\SiteLock;
-use Leporello\Content\Page;
+use Leporello\Content\Pages;
 use Leporello\Http\AfterTheAnswer;
 use Leporello\Http\Outbound;
 use Leporello\Render\Renderer;
@@ -68,7 +68,7 @@ final readonly class IndexNow
 
     /**
      * The addresses whose answer differs from what it was at $seq: of each Page that changed, where it is
-     * and where it was, and of each Page that moved along. An address no visitor could ever open is not among them.
+     * and where it was, and of each Page that moved along. An address no visitor could ever open is not among them, nor that of an unlisted Page, which is for whoever has its link.
      *
      * @return list<string>
      */
@@ -87,7 +87,7 @@ final readonly class IndexNow
                 if ($change->field === '$status' && $change->before !== 'draft') {
                     $hidden[$change->page] = true;
                 }
-                if (self::deletesDraft($change)) {
+                if (self::deletesUnknown($change)) {
                     $neverSeen[$change->page] = true;
                 }
             }
@@ -95,10 +95,16 @@ final readonly class IndexNow
         }
         [$now, $before] = [self::byId($now), self::byId($before)];
         $renderer = new Renderer($this->site);
+        $unlisted = [];
+        foreach ((new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp")))->all($this->site->schema()) as $page) {
+            if ($page->status === 'unlisted') {
+                $unlisted[$page->id] = true;
+            }
+        }
         $urls = [];
         foreach ($now + $before as $id => $_) {
             $here = [...$now[$id] ?? [], ...$before[$id] ?? []];
-            if (isset($neverSeen[$id]) || (!($touched[$id] ?? false) && ($now[$id] ?? []) === ($before[$id] ?? []))) {
+            if (isset($neverSeen[$id]) || isset($unlisted[$id]) || (!($touched[$id] ?? false) && ($now[$id] ?? []) === ($before[$id] ?? []))) {
                 continue;
             }
             foreach (array_unique($here) as $url) {
@@ -111,9 +117,9 @@ final readonly class IndexNow
         return array_map(strval(...), array_keys($urls));
     }
 
-    private static function deletesDraft(FieldChange $change): bool
+    private static function deletesUnknown(FieldChange $change): bool
     {
-        return $change->field === '$page' && $change->after === null && $change->before instanceof \stdClass && ($change->before->status ?? null) === 'draft';
+        return $change->field === '$page' && $change->after === null && $change->before instanceof \stdClass && in_array($change->before->status ?? null, ['draft', 'unlisted'], true);
     }
 
     /** @return array<string, list<string>> each Page's URLs by its ID */

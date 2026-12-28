@@ -1,14 +1,14 @@
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { useContext, useEffect, useId, useMemo, useState } from "react"
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import type { Api } from "./Api.ts"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import { FileWindow } from "./FileWindow.tsx"
 import { PhotoDetails } from "./ImageDescription.tsx"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
 import { Player, Thumb } from "./Player.tsx"
-import { Shelf, START } from "./Shelf.tsx"
 import { Shown } from "./Shown.ts"
 import { UploadList } from "./UploadList.tsx"
 import { Uploads } from "./Uploads.ts"
@@ -28,7 +28,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
   const problem = useAtomValue(Editor.problemAtom(path))
   const library = useAtomValue(Library.libraryAtom)
   const [picking, setPicking] = useState(false)
-  const [view, setView] = useState(START)
+  const pick = useRef<HTMLButtonElement>(null)
   const place = Uploads.at(useAtomValue(Editor.recordAtom), path)
   const busy = useAtomValue(Uploads.uploadsAtom).some((upload) => upload.place === place && Uploads.isActive(upload))
   useEffect(() => Library.load(registry), [registry])
@@ -40,7 +40,11 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
   const choose = (next: string | null) => {
     setValue(next)
     controller.settle()
+  }
+  const close = () => {
     setPicking(false)
+    // Once the window is gone, since it keeps the focus to itself.
+    requestAnimationFrame(() => pick.current?.focus({ preventScroll: true }))
   }
   const send = (file: File) => {
     const record = registry.get(Editor.recordAtom)
@@ -99,10 +103,11 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
           />
           {value === null ? (onlyImages ? "Foto hochladen" : "Datei hochladen") : onlyImages ? "Anderes Foto hochladen" : "Andere Datei hochladen"}
         </label>
-        <button className="btn-sm" type="button" aria-expanded={picking} aria-controls={`${id}-library`} onClick={() => setPicking(!picking)}>
+        <button ref={pick} className="btn-sm" type="button" aria-haspopup="dialog" onClick={() => setPicking(true)}>
           {onlyImages ? "Aus den Fotos wählen" : "Aus den Dokumenten wählen"}
         </button>
-        {value !== null && (
+        {/* One that must be there is exchanged, and goes with what it belongs to. */}
+        {value !== null && field.required !== true && (
           <button className="btn-sm" type="button" onClick={() => choose(null)}>
             Entfernen
           </button>
@@ -110,40 +115,55 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
       </div>
       <UploadList uploads={controller.uploads} place={place} />
       {picking && (
-        <div className="img-shelf" id={`${id}-library`} role="radiogroup" aria-label={onlyImages ? "Fotos" : "Dokumente"}>
-          {library.kind === "loading" && <span className="hint">{onlyImages ? "Die Fotos" : "Die Dokumente"} werden geladen …</span>}
-          {library.kind === "loaded" && files.length === 0 && (
-            <span className="hint">{onlyImages ? "Es gibt noch keine Fotos." : "Es gibt noch keine Dateien, die hierher passen."}</span>
+        <FileWindow
+          photos={onlyImages}
+          files={files}
+          note={
+            library.kind === "loading"
+              ? `${onlyImages ? "Die Fotos" : "Die Dokumente"} werden geladen …`
+              : library.kind === "loaded" && files.length === 0
+                ? onlyImages
+                  ? "Es gibt noch keine Fotos."
+                  : "Es gibt noch keine Dateien, die hierher passen."
+                : undefined
+          }
+          onClose={close}
+        >
+          {(shown) => (
+            <div className={onlyImages ? "img-lib" : "img-lib img-rows"} role="radiogroup" aria-label={onlyImages ? "Fotos" : "Dokumente"}>
+              {shown.map((file) => (
+                <div className="img-row" key={file.id}>
+                  <label className="img-pick">
+                    <input
+                      type="radio"
+                      name={`${id}-library`}
+                      checked={file.id === value}
+                      onChange={() => {
+                        choose(file.id)
+                        close()
+                      }}
+                    />
+                    <Thumb type={file.type} src={file.thumbnail} />
+                    <span>
+                      {nameOf(file)}
+                      {!onlyImages && <small> {Kind.measures(file.record.file)}</small>}
+                    </span>
+                  </label>
+                  {file.url !== null && <Player type={file.type} url={file.url} name={nameOf(file)} inList />}
+                </div>
+              ))}
+            </div>
           )}
-          <Shelf files={files} view={view} onView={setView} startsWithSearch search={onlyImages ? "Foto suchen" : "Dokument suchen"}>
-            {(shown) => (
-              <div className={onlyImages ? "img-lib" : "img-lib img-rows"}>
-                {shown.map((file) => (
-                  <div className="img-row" key={file.id}>
-                    <label className="img-pick">
-                      <input type="radio" name={`${id}-library`} checked={file.id === value} onChange={() => choose(file.id)} />
-                      <Thumb type={file.type} src={file.thumbnail} />
-                      <span>
-                        {nameOf(file)}
-                        {!onlyImages && <small> {Kind.measures(file.record.file)}</small>}
-                      </span>
-                    </label>
-                    {file.url !== null && <Player type={file.type} url={file.url} name={nameOf(file)} inList />}
-                  </div>
-                ))}
-              </div>
-            )}
-          </Shelf>
-        </div>
+        </FileWindow>
       )}
       {/* Below the buttons: it comes with the library, and must not push them away from under a press. While another
           photo is on its way, what someone types would describe the one that goes. */}
-      {isPhoto && !picking && !busy && isElsewhere && (
+      {isPhoto && !busy && isElsewhere && (
         <p className="hint" role="note">
           Auf dieser Seite selbst ist das Foto nicht zu sehen{(field.crops ?? []).length > 0 && ", nur dort, wo andere Seiten sie ankündigen"}.
         </p>
       )}
-      {isPhoto && !picking && !busy && <PhotoDetails key={chosen.id} file={chosen} shapes={field.crops ?? []} required={field.requireAlt === true} controller={controller} />}
+      {isPhoto && !busy && <PhotoDetails key={chosen.id} file={chosen} shapes={field.crops ?? []} required={field.requireAlt === true} controller={controller} />}
       <div className="fld-about" id={`${id}-about`}>
         {message !== undefined ? (
           <span className="problem" role="alert">

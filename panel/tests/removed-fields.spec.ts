@@ -27,7 +27,7 @@ const status = (page: Page) => page.getByRole("status").filter({ has: page.locat
 const gone = (page: Page) => page.getByRole("region", { name: /gibt es so nicht mehr/ })
 const publish = async (page: Page) => {
   await expect(status(page).locator("small")).toHaveText(/^Gespeichert/)
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht.")
 }
 
@@ -108,9 +108,9 @@ for (const width of [1440, 390]) {
       await field(page, "Raum").fill("Hafenspeicher")
       await field(page, "Titel (Pflichtfeld)").fill("Kurs am Hafen")
       await expect(status(page).locator("small")).toHaveText(/^Gespeichert/)
-      await page.getByRole("button", { name: "Einplanen" }).click()
+      await page.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
       await page.getByLabel("Online ab").fill("2099-12-20T08:00")
-      await page.getByRole("region", { name: "Einplanen" }).getByRole("button", { name: "Einplanen" }).click()
+      await page.getByRole("region", { name: "Später veröffentlichen" }).getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
       await expect(page.getByRole("region", { name: "Auf dieser Seite geplant" })).toBeVisible()
 
       await update(page, site, { [RAUM]: "" })
@@ -351,7 +351,7 @@ test("in a browser that keeps nothing, what was typed stays on the server until 
   await page.reload()
   await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
   await expect(field(page, "Untertitel")).toHaveValue("Mit Blick aufs Wasser")
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(page.getByText("Noch nicht veröffentlicht. Hier steht noch etwas aus einem Feld, das es so nicht mehr gibt.")).toBeVisible()
   expect((await live(site, "termine/brotbackkurs")).title).toBe("Brotbackkurs")
 

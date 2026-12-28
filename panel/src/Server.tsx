@@ -8,6 +8,7 @@ import { Health } from "./Health.ts"
 import { Icon } from "./Icon.tsx"
 import { Kind } from "./Kind.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 
 // The admin's Technik screen: whether everything is all right, in one sentence, what to do when it isn't,
@@ -18,7 +19,7 @@ type Seen = { readonly doctor: Api.Doctor | null; readonly warnings: ReadonlyArr
 /** The last report and the warnings as of now. */
 const read = Effect.all({ doctor: Api.doctor, warnings: Api.warnings })
 
-const icons = { fine: "check", help: "alert", partly: "check" } as const satisfies Record<Health.Health["verdict"], string>
+const icons = { fine: "check", help: "alert", ask: "alert", partly: "check" } as const satisfies Record<Health.Health["verdict"], string>
 
 export function Server({ session }: { readonly session: Api.Session }) {
   const registry = useContext(RegistryContext)
@@ -84,12 +85,10 @@ export function Server({ session }: { readonly session: Api.Session }) {
             </p>
             <p className="health-when">
               Geprüft: {Days.ago(seen.doctor?.checkedAt ?? "")}.{" "}
-              {seen.doctor?.backupStoredAt == null
-                ? "Von einer Sicherung ist hier nichts bekannt. Frag, wer eure Website betreut, ob es eine gibt."
-                : `Letzte Sicherung: ${Days.ago(seen.doctor.backupStoredAt)}.`}
+              {seen.doctor?.backupStoredAt != null && `Letzte Sicherung: ${Days.ago(seen.doctor.backupStoredAt)}.`}
             </p>
             {health.help.length > 0 && (
-              <ul className="health-l" aria-label="Braucht Hilfe">
+              <ul className="health-l" aria-label={health.verdict === "ask" ? "Zu klären" : "Braucht Hilfe"}>
                 {health.help.map((finding, index) => (
                   <li key={index}>
                     <b>{finding.title}</b>
@@ -102,12 +101,12 @@ export function Server({ session }: { readonly session: Api.Session }) {
             {forOthers && (
               <>
                 <p>
-                  {health.verdict === "help"
-                    ? "Beheben kann das, wer euren Server betreut. Kopier den Text und schick ihn dorthin."
-                    : "Du musst nichts tun. Den Rest kann nur ansehen, wer euren Server betreut. Dafür ist der Text zum Kopieren."}
+                  {health.verdict === "partly"
+                    ? "Du musst nichts tun. Den Rest kann nur ansehen, wer eure Website betreut. Dafür ist der Text zum Kopieren."
+                    : health.verdict === "ask" ? "Für die Frage gibt es einen Text zum Kopieren." : "Beheben kann das, wer eure Website betreut. Kopier den Text und schick ihn dorthin."}
                 </p>
                 <div className="dlg-b">
-                  <button className={health.verdict === "help" ? "btn-pri" : "btn-sec"} type="button" onClick={() => void copy()}>
+                  <button className={health.verdict === "partly" ? "btn-sec" : "btn-pri"} type="button" onClick={() => void copy()}>
                     {copied === "yes" ? "Text kopiert" : "Text kopieren"}
                   </button>
                 </div>
@@ -123,9 +122,9 @@ export function Server({ session }: { readonly session: Api.Session }) {
         )}
         <Problem problem={problem} />
         {(seen !== null || problem !== null) && !running && (
-          <button className="btn-sm" type="button" onClick={() => void check()}>
+          <Press className="btn-sm" onPress={() => check()}>
             Noch einmal prüfen
-          </button>
+          </Press>
         )}
       </div>
       {health !== null && !running && seen?.doctor != null && <Details health={health} doctor={seen.doctor} />}
@@ -137,7 +136,7 @@ export function Server({ session }: { readonly session: Api.Session }) {
 function Details({ health, doctor }: { readonly health: Health.Health; readonly doctor: Api.Doctor }) {
   const budget = doctor.checks.memory?.pixelBudgetMp
   const groups = [
-    ["Braucht Hilfe", health.help],
+    [health.verdict === "ask" ? "Zu klären" : "Braucht Hilfe", health.help],
     ["Geht nur eingeschränkt", health.limits],
     ["Ließ sich nicht prüfen", health.unseen],
   ] as const

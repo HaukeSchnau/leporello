@@ -12,6 +12,7 @@ import { FieldPath } from "./FieldPath.ts"
 import { Files } from "./Files.ts"
 import type { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
+import { Link } from "./Link.ts"
 import { Lists } from "./Lists.ts"
 import { Lost } from "./Lost.ts"
 import type { Names } from "./Names.ts"
@@ -159,8 +160,15 @@ export const clickedAtom = Atom.make<Clicked>(null).pipe(Atom.keepAlive)
 
 /** The path of the list item just added, or of the list of lines that is to begin one, until it has come into view and taken the cursor. */
 export const addedAtom = Atom.make<string | null>(null).pipe(Atom.keepAlive)
+/** The count of `savesAtom` that the page beside the form shows, or null while there is no such page. */
+export const renderedAtom = Atom.make<number | null>(null).pipe(Atom.keepAlive)
+/** Where an undo, a redo or a discarded draft last changed the open record, a new value each time. */
+export const broughtBackAtom = Atom.make<{ readonly path: string } | null>(null).pipe(Atom.keepAlive)
 /** Whether the open record is being read again, after a Publish for one: it stays on the screen meanwhile, and takes no edits. */
 export const reopeningAtom = Atom.make(false).pipe(Atom.keepAlive)
+/** What a press is doing to the open record until the server has answered, for the bar to say at once. */
+export type Doing = "publish" | "plan" | "revert" | "offline" | "online" | "discard"
+export const doingAtom = Atom.make<Doing | null>(null).pipe(Atom.keepAlive)
 /**
  * The Field paths and draft keys the person has left once, or was led to: only there does the card say what is
  * wrong. What someone is about to write is no mistake yet.
@@ -240,14 +248,25 @@ export const valueAtom = Atom.family((path: string) =>
   ),
 )
 
-/** The date that the one at a path is the end of, or null while there is none. */
+/** The date that the one at a path is the end of, "" while that is empty, or null for a date that ends none. */
 export const startAtom = Atom.family((path: string) =>
   Atom.make((get): string | null => {
     const open = editing(get(openAtom))
     const field = open === undefined || FieldPath.translation(path) !== undefined ? undefined : fieldOf(open, path)
     if (open === undefined || field?.type !== "date" || field.after === undefined || isHidden(open, siblingOf(path, field.after))) return null
     const start = valueAt(open, siblingOf(path, field.after))
-    return Predicate.isString(start) ? start : null
+    return Predicate.isString(start) ? start : ""
+  }),
+)
+
+/** Whether the other entries of the list around a link Field all lead to other websites, so that this one most likely does. */
+export const besideWebsitesAtom = Atom.family((path: string) =>
+  Atom.make((get): boolean => {
+    const [, list, item, name] = /^(.+)\/(it_[^/]+)\/([^/]+)$/.exec(path) ?? []
+    const open = editing(get(openAtom))
+    if (open === undefined || list === undefined || name === undefined) return false
+    const others = FieldPath.items(valueAt(open, list)).flatMap((other) => (other.id === item || typeof other.fields[name] !== "string" ? [] : [other.fields[name]]))
+    return others.length > 0 && others.every((href) => Link.kindOf(href) === "web")
   }),
 )
 
@@ -424,10 +443,43 @@ const isTooLong = (field: Dump.Field, value: unknown) =>
   (field.type === "text" && field.maxLength !== undefined && Predicate.isString(value) && [...value].length > field.maxLength) ||
   (field.type === "richtext" && field.maxLength !== undefined && RichText.length(value) > field.maxLength)
 
+/** The Section a stack of a new Page started with, by its path, while nobody has written in it. */
+const unwritten = (open: Pick<Editing, "draft">, stack: string): { readonly path: string; readonly section: Sections.Section } | undefined => {
+  const first = Sections.of([open.draft.begun[stack]])[0]
+  return first !== undefined && Sections.of(open.draft.values[stack]).some((section) => Draft.equal(section, first)) ? { path: `${stack}/${first.id}`, section: first } : undefined
+}
+
+/** The Section that the stack of a sections Field starts with on a new Page, where the Schema names one. */
+const firstSection = (field: Dump.Field, kit: Dump.Kit): ReadonlyArray<readonly [string, Sections.Section]> => {
+  const name = field.type === "sections" ? field.startsWith : undefined
+  const type = name === undefined ? undefined : kit[name]
+  return name === undefined || type === undefined ? [] : [[field.name, Sections.make(name, type)]]
+}
+
+/**
+ * Where someone writes first in a Section: the text it can't be without, or else one it starts with. Any other Section is
+ * its path alone, for there is something to choose first.
+ */
+const writingIn = (kit: Dump.Kit, path: string, type: string): string => {
+  const fields = kit[type]?.fields ?? []
+  const first = fields.find((field) => field.required === true) ?? fields[0]
+  return first?.type === "text" || first?.type === "richtext" ? `${path}/${first.name}` : path
+}
+
+/** Where a new Page waits for its first words, or undefined once it has some. */
+export const beginningOf = (open: Editing): string | undefined => {
+  const [first] = Object.keys(open.draft.begun).flatMap((stack) => unwritten(open, stack) ?? [])
+  return first === undefined ? undefined : writingIn(open.kit, first.path, first.section.type)
+}
+
 export const problemAtom = Atom.family((path: string) =>
   Atom.make((get) => {
     const open = editing(get(openAtom))
-    return open === undefined ? undefined : problemOf(open, path, valueAt(open, path), get(leftFieldsAtom).has(path))
+    if (open === undefined) return undefined
+    const stack = FieldPath.field(path)
+    const first = open.fields.find((field) => field.name === stack)?.required === true ? undefined : unwritten(open, stack)
+    // A Page may stay without the Section it was offered.
+    return problemOf(open, path, valueAt(open, path), get(leftFieldsAtom).has(path) && !(first !== undefined && path.startsWith(`${first.path}/`)))
   }),
 )
 
@@ -539,7 +591,30 @@ export const movedAtom = Atom.make((get) => editing(get(openAtom))?.moved ?? [])
 
 export const revertAtom = Atom.make((get) => editing(get(openAtom))?.revert ?? null)
 
-export const outcomeAtom = Atom.make((get) => editing(get(openAtom))?.outcome ?? null)
+/** What the last act did, until the next edit: once the person has gone on, taking that back is for the history. */
+export const outcomeAtom = Atom.make((get) => {
+  const open = editing(get(openAtom))
+  return open === undefined || Draft.canUndo(open.draft) || Draft.canRedo(open.draft) ? null : open.outcome
+})
+
+/** The photos that the draft, or what was published from it just now, put on the Page and that have no description. */
+const undescribedAtom = Atom.make((get): ReadonlyArray<AltText.Photo> => {
+  const open = editing(get(openAtom))
+  const library = get(Library.libraryAtom)
+  if (open === undefined || open.media !== null || library.kind !== "loaded" || Draft.deletes(open.draft)) return []
+  const outcome = get(outcomeAtom)
+  const { values, before } = outcome?.kind === "published" ? outcome.draft.draft : open.draft
+  const had = new Set(AltText.photos(open, before).map(({ file }) => file))
+  const says = (file: string) => {
+    const key = AltText.key(file)
+    return (key in open.draft.values ? open.draft.values[key] : Library.alt(library, file)) ?? ""
+  }
+  const seen = new Set<string>()
+  return AltText.photos(open, values).filter(({ file }) => !had.has(file) && says(file) === "" && seen.size < seen.add(file).size)
+})
+export const undescribedCountAtom = Atom.make((get) => get(undescribedAtom).length)
+/** Where the first of them is. */
+export const undescribedPathAtom = Atom.make((get) => get(undescribedAtom)[0]?.path ?? null)
 
 export const daysAtom = Atom.make((get) => editing(get(openAtom))?.days ?? null)
 
@@ -564,7 +639,7 @@ export const obstaclesAtom = Atom.make((get): ReadonlyArray<Obstacle> => {
   const { values } = open.draft
   const order = [...Object.keys(values).filter((key) => key.startsWith("$") || key.endsWith(":$slug")), ...open.fields.map((field) => field.name).filter((name) => name in values)]
   return [...new Set([...order, ...Object.keys(values)])]
-    .filter((key) => !isValid(open, key, values[key]))
+    .filter((key) => !isValid(open, key, Draft.meant(open.draft, key)))
     .flatMap((key) => obstaclesIn(open, key))
     // What waits for the person to dismiss it can't be put right in its Field.
     .filter((obstacle) => !open.holdsGone || !open.gone.some(({ path }) => path === obstacle.path))
@@ -591,7 +666,8 @@ const obstaclesIn = (open: Editing, key: string): ReadonlyArray<Obstacle> => {
   })
   const translated = FieldPath.translation(key) === undefined ? undefined : fieldOf(open, key)
   const [shown, value] = translated?.type === "list" ? [translated, translatedValue(values[key])] : [field, values[key]]
-  const own = shown === undefined ? [] : Dump.problemPaths(shown, value, key, open.embeds, open.kit)
+  // A stack that must hold a Section lacks the words of the one it started with.
+  const own = shown === undefined ? [] : Dump.problemPaths(shown, Draft.meant(open.draft, key, value) ?? value, key, open.embeds, open.kit)
   const paths = [...refused, ...own.filter((path) => !refused.includes(path))]
   return (paths.length === 0 ? [key] : paths).map((path) => {
     const missing = valueAt(open, path) === null
@@ -1001,11 +1077,21 @@ export const make = (options: {
     const copies = sorted.flatMap(({ copy }) => copy ?? [])
     const gone = [...fromSet, ...sorted.flatMap((one) => one.gone), ...keysOf(loaded.page).filter((key) => key.endsWith(GONE)).flatMap(readGone)]
     const own = copies.findLast((copy) => !copy.offered && copy.changeSet === live.changeSet && copy.rev === live.rev)
-    const draft = own === undefined ? live : Draft.restored(live, own)
-    const restored = draft !== live
-    const offered = copies.filter((copy) => copy !== own && Draft.differences(draft, Draft.restored(draft, copy)).length > 0)
+    const held = own === undefined ? live : Draft.restored(live, own)
+    const restored = held !== live
+    const offered = copies.filter((copy) => copy !== own && Draft.differences(held, Draft.restored(held, copy)).length > 0)
+    const draft = loaded.created ? Draft.begin(held, Object.fromEntries(loaded.fields.flatMap((field) => firstSection(field, loaded.kit)))) : held
     // What came back is kept under a new key before the old ones go.
     ownKeys.delete(loaded.page)
+    const wanted = registry.get(focusAtom)
+    // Whoever made the Page writes in the Section it starts with, which has its ID only now.
+    const first = wanted === null ? undefined : unwritten({ ...loaded, draft }, wanted)
+    if (first !== undefined) {
+      const at = writingIn(loaded.kit, first.path, first.section.type)
+      registry.set(selectionAtom, first.path)
+      registry.set(fieldAtom, at === first.path ? null : at)
+      registry.set(focusAtom, at === first.path ? null : at)
+    }
     registry.set(openAtom, { ...loaded, draft, offered, gone: gone.filter((entry, at) => gone.findIndex((other) => other.path === entry.path && Draft.equal(other.value, entry.value)) === at), holdsGone: !isSafe })
     registry.update(leftAtom, (left) => left.filter(({ page }) => page !== loaded.page))
     for (const copy of copies) {
@@ -1086,6 +1172,7 @@ export const make = (options: {
     // Publishing reopens the same record, which keeps what the person worked on.
     if (current()?.page !== page) {
       registry.set(selectionAtom, null)
+      registry.set(fieldAtom, null)
       registry.set(leftFieldsAtom, new Set())
     }
     // What this session has open stays on the screen; what an earlier login left may be another account's.
@@ -1483,10 +1570,28 @@ export const make = (options: {
     return true
   }
 
+  /** Runs what a press asks for, and nothing while another one runs. The bar says what it is from the first moment. */
+  const doing = async <A>(what: Doing, work: () => Promise<A>): Promise<A | undefined> => {
+    if (registry.get(doingAtom) !== null) return undefined
+    registry.set(doingAtom, what)
+    try {
+      return await work()
+    } finally {
+      registry.set(doingAtom, null)
+    }
+  }
+
   /** What the button in the bar does: puts the draft online, and with it a Page that is not. */
   const publish = async (): Promise<void> => {
+    const open = current()
+    if (open === undefined || showObstacles()) return
+    const deletes = Draft.deletes(open.draft)
+    await doing(!deletes && open.live !== null && open.live !== "draft" && open.draft.values["$status"] === "draft" ? "offline" : "publish", putDraftOnline)
+  }
+
+  const putDraftOnline = async (): Promise<void> => {
     const before = current()
-    if (before === undefined || showObstacles()) return
+    if (before === undefined) return
     const status = Online.published(before.live, before.draft.values["$status"], before.cameFrom)
     if (!Draft.deletes(before.draft) && !Draft.equal(status, before.draft.values["$status"] ?? null) && "$status" in before.draft.values)
       registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), "$status", status))))
@@ -1514,7 +1619,13 @@ export const make = (options: {
       const published = { kind: "published", id: result.success, at: Date.now(), draft: { ...target, outcome: null } } as const
       // What was typed since was typed on what just went online, so it is no conflict with it.
       const onLive = (draft: Draft) => Draft.published(draft, target.draft)
-      registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, draft: onLive(editing.draft) })))
+      // It is online now, so the bar says so, though what else changed by that is still to be read. A new Page is more than its draft.
+      registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => {
+        const draft = onLive(editing.draft)
+        // Reading the record again forgets its steps too, unless the person has typed on.
+        return { ...editing, draft: Draft.count(draft) === 0 ? Draft.withoutSteps(draft) : draft, outcome: target.created ? null : published }
+      }))
+      if (!target.created) registry.set(doingAtom, null)
       updateLeft(target.page, onLive)
       if (here()) {
         await open(target.page)
@@ -1534,7 +1645,7 @@ export const make = (options: {
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
-        if (here() && tryNextAddress(target, result.failure.problems)) return publish()
+        if (here() && tryNextAddress(target, result.failure.problems)) return putDraftOnline()
         return registry.set(noticeAtom, `Veröffentlichen ging nicht: ${listed(current(), result.failure.problems)}`)
       case "Api.Offline":
         return registry.set(noticeAtom, "Veröffentlichen hat nicht geklappt. Versuch es gleich noch einmal.")
@@ -1542,7 +1653,7 @@ export const make = (options: {
   }
 
   /** Takes the open Page off the Website at once. What waits in the draft goes on waiting. */
-  const takeOffline = async () => {
+  const takeOffline = () => doing("offline", async () => {
     clearTimeout(timer)
     const here = look()
     await flush()
@@ -1559,7 +1670,7 @@ export const make = (options: {
       if (id !== null) registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: { kind: "offline", id } })))
     }
     options.onPublished()
-  }
+  })
 
   /** Has the draft take the Page off the Website, for a schedule to do it at its time, or no more. */
   const planOffline = (plans = true) => {
@@ -1571,21 +1682,23 @@ export const make = (options: {
    * Schedules the draft to go live at `start` and back at `end`, on the Site's wall clock. The answer
    * is what to tell the person at the times they entered, or null when there is nothing to say there.
    */
-  const publishLater = async (start: string | null, end: string | null): Promise<string | null> => {
+  const publishLater = async (start: string | null, end: string | null): Promise<string | null> => (await doing("plan", () => plan(start, end))) ?? null
+
+  const plan = async (start: string | null, end: string | null): Promise<string | null> => {
     const before = current()
     const status = before === undefined ? null : Online.published(before.live, before.draft.values["$status"], before.cameFrom)
     if (before !== undefined && !Draft.deletes(before.draft) && "$status" in before.draft.values && !Draft.equal(status, before.draft.values["$status"] ?? null))
       registry.update(openAtom, (open) => updateDraft(open, (draft) => Draft.settle(Draft.edit(Draft.settle(draft), "$status", status))))
     const target = await ready()
     if (target === undefined) return null
-    if (target.kind === "unsaved") return `Noch nicht eingeplant. ${target.why}`
+    if (target.kind === "unsaved") return `Noch nicht geplant. ${target.why}`
     const moved = "Jemand hat inzwischen Felder deines Entwurfs geändert. Entscheide zuerst, welche Fassung gilt."
     if (target.kind === "moved") return moved
     const here = look()
     const result = await putOnline(Api.schedulePublish({ csrf, page: target.page, seen: Draft.seen(target.draft), start, end }))
     if (Result.isSuccess(result)) {
       options.onPublished()
-      const notice = "Eingeplant. Deine Änderungen gehen von selbst online."
+      const notice = "Geplant. Deine Änderungen gehen von selbst online."
       // What was typed since was typed on the set that is scheduled now, so it is a new draft.
       updateLeft(target.page, Draft.scheduled)
       if (!here()) {
@@ -1617,9 +1730,9 @@ export const make = (options: {
       case "Api.Refused":
         return result.failure.message
       case "Api.Invalid":
-        return `Einplanen ging nicht: ${listed(current(), result.failure.problems)}`
+        return `Das ließ sich nicht planen: ${listed(current(), result.failure.problems)}`
       case "Api.Offline":
-        return "Einplanen hat nicht geklappt. Versuch es gleich noch einmal."
+        return "Das hat nicht geklappt. Versuch es gleich noch einmal."
     }
   }
 
@@ -1667,15 +1780,15 @@ export const make = (options: {
   }
 
   /**
-   * "Rückgängig": takes the last Publish back, or the one the history names as `earlier`, through a Change set that
+   * Takes the last Publish back, or the one the history names as `earlier`, through a Change set that
    * reverts it, or resolves and publishes the revert that conflicted.
    */
-  const revert = async (choices?: ReadonlyArray<Api.Choice>, earlier?: string) => {
+  const revert = (choices?: ReadonlyArray<Api.Choice>, earlier?: string) => doing(earlier === undefined && choices === undefined && current()?.outcome?.kind === "offline" ? "online" : "revert", async () => {
     const target = current()
     const id = earlier ?? target?.revert?.reverts ?? (target?.outcome?.kind === "published" || target?.outcome?.kind === "offline" ? target.outcome.id : undefined)
     if (target === undefined || id === undefined) return
     const here = look()
-    const result = await run(Api.revert({ csrf, page: target.page, id, ...(choices === undefined ? {} : { resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) }) }))
+    const result = await run(Api.revert({ csrf, page: target.page, id, alone: earlier !== undefined, ...(choices === undefined ? {} : { resolutions: Api.resolutions(choices, target.revert?.conflicts ?? []) }) }))
     if (Result.isSuccess(result)) {
       if (here()) {
         await open(target.page)
@@ -1694,12 +1807,12 @@ export const make = (options: {
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
-        return registry.set(noticeAtom, `Rückgängig ging nicht: ${listed(current(), result.failure.problems)}`)
+        return registry.set(noticeAtom, `Zurücknehmen ging nicht: ${listed(current(), result.failure.problems)}`)
       case "Api.Stale":
       case "Api.Offline":
-        return registry.set(noticeAtom, "Rückgängig hat nicht geklappt. Versuch es gleich noch einmal.")
+        return registry.set(noticeAtom, "Zurücknehmen hat nicht geklappt. Versuch es gleich noch einmal.")
     }
-  }
+  })
 
   /** "Rückgängig" for a Page the last Publish deleted: the Page comes back, and the panel opens it. */
   const revertGone = async () => {
@@ -1716,7 +1829,7 @@ export const make = (options: {
     noLonger.delete(gone.page)
     options.onPublished()
     const media = gone.page.startsWith("md_")
-    const notice = `Rückgängig gemacht. ${media ? "Die Datei" : "Die Seite"} ist wieder da.`
+    const notice = `${media ? "Die Datei" : "Die Seite"} ist wieder da.`
     if (!here()) return registry.set(noticeAtom, notice)
     // The route opens the record; the notice waits for it.
     arriving = notice
@@ -1748,7 +1861,7 @@ export const make = (options: {
       const key = FieldPath.field(path)
       const ends = (beside?.fields ?? []).flatMap((field) => {
         const end = beside?.values[field.name]
-        const moved = field.type === "date" && field.after === name && value !== null && Predicate.isString(was) && Predicate.isString(end) ? movedBy(end, was, value) : undefined
+        const moved = field.type === "date" && field.after === name && value !== null && Predicate.isString(end) ? endFor(end, was, value) : undefined
         return moved === undefined ? [] : [{ path: siblingOf(path, field.name), moved }]
       })
       const values = ends.reduce<Readonly<Record<string, unknown>>>((all, end) => {
@@ -1836,6 +1949,16 @@ export const make = (options: {
     void flush()
   }
 
+  /** Adds a new Section of a type at `position`, counted from 0, or at the end. Whoever adds a text writes it. */
+  const addSection = (field: string, name: string, type: Dump.SectionType, position?: number) => {
+    const section = Sections.make(name, type)
+    const path = `${field}/${section.id}`
+    changeSections(field, (now) => now.toSpliced(position ?? now.length, 0, section))
+    const at = writingIn({ [name]: type }, path, name)
+    if (at === path) select(path)
+    else goTo(at)
+  }
+
   const select = (path: string | null) => {
     registry.set(selectionAtom, path)
     registry.set(fieldAtom, null)
@@ -1895,10 +2018,19 @@ export const make = (options: {
   }
   const openSiteField = (path: string) => openAt(Api.SITE, path)
 
+  /** Says where the open record changed since `before`, for the page to show it. */
+  const tellBroughtBack = (before: Editing | undefined) => {
+    const now = current()
+    if (before === undefined || now?.page !== before.page) return
+    const first = Draft.differences(before.draft, now.draft).find((difference) => difference.page === undefined && !difference.field.startsWith("$"))
+    if (first !== undefined) registry.set(broughtBackAtom, { path: first.field })
+  }
+
   const undo = () => {
     const open = current()
     const batch = open === undefined ? undefined : Draft.lastBatch(open.draft)
     registry.update(openAtom, (now) => updateDraft(now, Draft.undo))
+    tellBroughtBack(open)
     // The step took the entries of files chosen at once, so none of those files adds another.
     const stopped = batch === undefined ? 0 : uploads.giveUp(batch)
     if (stopped > 0) registry.set(noticeAtom, `${stopped === 1 ? "1 Datei, die noch unterwegs war, kommt" : `${stopped} Dateien, die noch unterwegs waren, kommen`} nicht mehr in die Liste.`)
@@ -1906,7 +2038,9 @@ export const make = (options: {
   }
 
   const redo = () => {
-    registry.update(openAtom, (open) => updateDraft(open, Draft.redo))
+    const open = current()
+    registry.update(openAtom, (now) => updateDraft(now, Draft.redo))
+    tellBroughtBack(open)
     schedule()
   }
 
@@ -1980,8 +2114,22 @@ export const make = (options: {
     void flush()
   }
 
+  /** Waits until the page beside the form shows what is saved, for a moment at most. */
+  const rendered = () =>
+    new Promise<void>((done) => {
+      const isDone = () => (registry.get(renderedAtom) ?? Infinity) >= registry.get(savesAtom)
+      if (isDone()) return done()
+      const end = () => {
+        clearTimeout(limit)
+        stop()
+        done()
+      }
+      const limit = setTimeout(end, 2000)
+      const stop = registry.subscribe(renderedAtom, () => isDone() && end())
+    })
+
   /** Discards the draft, or a new Page before it ever went live, and says so with the way back. */
-  const discard = async () => {
+  const discard = () => doing("discard", async () => {
     const here = look()
     // What the server can take is on it first, so the way back brings it too.
     await flush()
@@ -1998,15 +2146,27 @@ export const make = (options: {
         return registry.set(noticeAtom, "Verwerfen hat nicht geklappt. Versuch es gleich noch einmal.")
       }
     }
-    seen.delete(target.page)
+    // A record that stays open is read again on the screen, and its page with it.
+    if (target.created || !here()) seen.delete(target.page)
     dropCopy(ownKey(target.page))
     const notice = target.created ? "Der Entwurf ist verworfen." : "Deine Änderungen sind verworfen. Online ist alles so, wie es war."
-    registry.set(discardedAtom, { page: target.page, id, rev, unsaved, notice })
-    if (target.created) return gone(here(), notice, target.page)
+    const tell = () => registry.set(discardedAtom, { page: target.page, id, rev, unsaved, notice })
+    if (target.created) {
+      tell()
+      return gone(here(), notice, target.page)
+    }
     options.onPublished()
-    if (here()) await open(target.page, notice)
-    else registry.set(noticeAtom, notice)
-  }
+    if (here()) {
+      await open(target.page)
+      const again = look()
+      tellBroughtBack(target)
+      // What the message says and what the page shows belong together.
+      await rendered()
+      if (!again()) return tell()
+    }
+    tell()
+    registry.set(noticeAtom, notice)
+  })
 
   /** Has the draft back that was discarded last, as it was. */
   const restoreDiscarded = async () => {
@@ -2191,6 +2351,7 @@ export const make = (options: {
     addItem,
     moveItem,
     changeSections,
+    addSection,
     startList,
     dropList,
     select,
@@ -2235,6 +2396,13 @@ const keep = (draft: Draft) =>
         .map((key) => [key, draft.before[key]]),
     ),
   )
+
+/** The end that goes with the start `now`, or undefined when it stays: a time typed before the start had a day is on that day. */
+const endFor = (end: string, was: unknown, now: string): string | undefined => {
+  if (now.startsWith("T")) return undefined
+  if (end.startsWith("T")) return `${now.slice(0, 10)}${end}`
+  return Predicate.isString(was) ? movedBy(end, was, now) : undefined
+}
 
 /** The date `end` as many days on as `now` is from `was`, or undefined when they are on one day. */
 const movedBy = (end: string, was: string, now: string): string | undefined => {

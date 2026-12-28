@@ -29,6 +29,8 @@ const NOT_IN_MENU = "Nicht im Menü"
  */
 export const choices = (template: Dump.Template | undefined): ReadonlyArray<Choice> => {
   const isSearched = template?.search !== false
+  // The switch is no Field of the form, so its help is where the Site says what else becomes of the Page there.
+  const own = template?.fields.find(({ name }) => name === template.menuField?.field)?.help ?? ""
   const all = (first: ReadonlyArray<string>) => {
     const places = [...first, "Übersichten", ...(isSearched ? ["die Suche"] : [])]
     return places.length === 1 ? places.join("") : `${places.slice(0, -1).join(", ")} und ${places.at(-1)}`
@@ -38,10 +40,9 @@ export const choices = (template: Dump.Template | undefined): ReadonlyArray<Choi
       ? [{ status: "listed", label: label("listed"), says: `${all([])} zeigen sie.` }]
       : [
           { status: "listed", inMenu: true, label: "Im Menü", says: `${all([])} zeigen sie auch.` },
-          { status: "listed", inMenu: false, label: NOT_IN_MENU, says: `${all([])} zeigen sie weiter.` },
+          { status: "listed", inMenu: false, label: NOT_IN_MENU, says: [`${all([])} zeigen sie weiter.`, own].join(" ").trim() },
         ]
-  const hidden = template?.search === "unlisted" ? "Menü und Übersichten lassen sie weg, die Suche findet sie." : `${all(["Menü"])} lassen sie weg.`
-  return [...shown, { status: "unlisted", label: label("unlisted"), says: `${hidden} Den Link gibst du weiter. Geheim ist sie nicht.` }]
+  return [...shown, { status: "unlisted", label: label("unlisted"), says: "Steht nirgends, auch nicht in der Suche. Wer den Link hat, kann sie öffnen und weitergeben." }]
 }
 
 /** What the list of Pages says beside one that not everybody finds. */

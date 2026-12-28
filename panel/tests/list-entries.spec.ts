@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, removeEntry, type Site, test } from "./site.ts"
 
 // Lists that say what they hold: one word for an entry, a list of lines typed like one in a letter, a new entry in
 // front of the person, photos described where they stand, and an entry that moves to another group. With
@@ -32,7 +32,7 @@ const logIn = async (page: Page, site: Site) => {
 
 const publish = async (page: Page) => {
   await expect(status(page)).toContainText("Gespeichert")
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("online")
 }
 
@@ -168,7 +168,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.type("Jorid")
       await shot(page, "person")
 
-      await leute.getByRole("button", { name: "Person 1 entfernen" }).click()
+      await removeEntry(leute, "Person 1")
       await expect(gone(leute)).toContainText("Person „Meike“ entfernt.")
       await expect(leute.locator(".lst-items > li").first(), "The message stands where the entry stood.").toContainText("entfernt")
       await expect(leute.getByRole("button", { name: "Rückgängig" })).toBeFocused()
@@ -177,7 +177,7 @@ for (const width of [1440, 390]) {
       await expect(leute.locator(".li-name")).toHaveText(["Meike", "Jorid"])
       await expect(gone(leute)).toHaveCount(0)
 
-      await leute.getByRole("button", { name: "Person 1 entfernen" }).click()
+      await removeEntry(leute, "Person 1")
       await leute.getByRole("button", { name: "Jorid", exact: true }).click()
       await leute.getByLabel("Aufgabe").fill("Theke")
       await expect(gone(leute), "Rückgängig would take back something else by now.").toHaveCount(0)
@@ -242,7 +242,7 @@ for (const width of [1440, 390]) {
       const added = links.getByRole("group", { name: "Link 5" })
       await expect(added.getByLabel("Name (Pflichtfeld)")).toBeFocused()
       await expect(added.getByRole("group", { name: "Logo" }), "Three of four are not nearly all.").not.toContainText("Fast alle anderen")
-      await links.getByRole("button", { name: "Link 5 entfernen" }).click()
+      await removeEntry(links, "Link 5")
       await links.getByRole("button", { name: /^Link 4/, expanded: false }).click()
       await expect(links.getByRole("group", { name: "Link 4" }).getByRole("group", { name: "Logo" })).toContainText("Fast alle anderen haben hier ein Foto.")
       await shot(page, "links")

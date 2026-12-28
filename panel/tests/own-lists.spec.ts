@@ -3,7 +3,7 @@ import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Page } from "@playwright/test"
 import * as Schema from "effect/Schema"
-import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, removeEntry, type Site, test } from "./site.ts"
 
 // A list that each language has of its own (perLanguage() in the Schema): English starts as a copy of the
 // German list, then holds other entries in another order. With LEPORELLO_SHOTS set to a folder, each run
@@ -28,7 +28,7 @@ const days = (page: Page) => preview(page).locator("dt")
 
 const publish = async (page: Page) => {
   await saved(page)
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht")
 }
 
@@ -104,17 +104,17 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Space")
       await expect(item(1).getByLabel("Tage")).toHaveValue("Sundays")
       await expect(days(page)).toHaveText(["Sundays", "Weekdays"])
-      await item(2).getByRole("button", { name: "Eintrag 2 entfernen" }).click()
+      await removeEntry(formular(page).getByRole("group", { name: "Zeiten", exact: true }), "Eintrag 2")
       await list.getByRole("button", { name: "Zu „Zeiten (Englisch)“ hinzufügen" }).click()
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(page.getByRole("button", { name: /Tage.* fehlt noch/ })).toBeVisible()
       await item(2).getByLabel("Tage").fill("Holidays")
       await expect(days(page)).toHaveText(["Sundays", "Holidays"])
 
       // What only the German list has can come over at any time, and goes again with one step back.
-      const absent = list.getByRole("listitem").filter({ hasText: "Übernehmen" })
-      await expect(absent).toHaveText(["Mo–FrÜbernehmen"])
-      await absent.getByRole("button", { name: "Übernehmen" }).click()
+      const absent = list.getByRole("listitem").filter({ hasText: "Hinzufügen" })
+      await expect(absent).toHaveText(["Mo–FrHinzufügen"])
+      await absent.getByRole("button", { name: "Hinzufügen" }).click()
       await expect(item(3).getByLabel("Tage")).toHaveValue("Mo–Fr")
       await expect(absent).toHaveCount(0)
       await page.getByRole("button", { name: "Schritt zurück" }).click()
@@ -140,7 +140,7 @@ for (const width of [1440, 390]) {
       // The click opened the very entry of the English list.
       await expect(item(2).getByLabel("Tage")).toBeFocused()
       await expect(list).toContainText("Veraltet")
-      await expect(absent).toHaveText(["Mo–FrÜbernehmen", "FeiertagsÜbernehmen"])
+      await expect(absent).toHaveText(["Mo–FrHinzufügen", "FeiertagsHinzufügen"])
       await shot(page, "own-list-stale", width)
       await list.getByRole("button", { name: "Liste passt noch" }).click()
       await expect(list).toContainText("Aktuell")
@@ -164,7 +164,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByText("Zeiten (Englisch)")).toBeVisible()
       await expect(page.getByText("Saturdays").first()).toBeVisible()
       await shot(page, "own-list-proposal", width)
-      await page.getByRole("button", { name: "Freigeben" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect.poll(async () => (await english(site))[LIST]?.value.map(({ fields }) => fields.tage)).toEqual(["Saturdays", "Mon–Fri"])
     })
 
@@ -196,7 +196,7 @@ for (const width of [1440, 390]) {
       // The new photo has no alt text yet, which the Schema asks for: the bar leads to its entry.
       await page.locator(".bar-why").click()
       await expect(list.getByRole("group", { name: "Eintrag 3", exact: true }).getByRole("button", { name: "Aus den Fotos wählen" })).toBeVisible()
-      await list.getByRole("button", { name: "Eintrag 3 entfernen" }).click()
+      await removeEntry(list, "Eintrag 3")
       await publish(page)
 
       const stored = Object.values(await english(site))

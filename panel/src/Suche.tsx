@@ -10,6 +10,7 @@ import { Finder } from "./Finder.ts"
 import { Icon, type IconName } from "./Icon.tsx"
 import { Library } from "./Library.ts"
 import type { Nav } from "./Nav.ts"
+import { PageTree } from "./PageTree.ts"
 import { Recent } from "./Recent.ts"
 import { OneTab } from "./OneTab.ts"
 import { type Tab, TargetSearch } from "./TargetSearch.tsx"
@@ -20,7 +21,8 @@ import { Versions } from "./Versions.ts"
 // the Site Fields hold, and what a person can do. It answers from what the panel has loaded (Finder.ts), and a
 // moment later with what the texts of Pages hold (Texts.ts).
 
-export const searchingAtom = Atom.make(false).pipe(Atom.keepAlive)
+/** Whether it is open: for everything, or for a text on the website that the person wants to change. */
+export const searchingAtom = Atom.make<"everything" | "change" | null>(null).pipe(Atom.keepAlive)
 
 /** What the Site Fields hold online, read when the search first opens and again each time it does. */
 const siteAtom = Atom.make<Readonly<Record<string, unknown>> | null>(null).pipe(Atom.keepAlive)
@@ -31,7 +33,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 export function SearchEntry() {
   const [, setSearching] = useAtom(searchingAtom)
   return (
-    <button className="ri ri-find" type="button" title="Suchen" onClick={() => setSearching(true)}>
+    <button className="ri ri-find" type="button" title="Suchen" onClick={() => setSearching("everything")}>
       <Icon name="find" />
       <span className="ri-l">Suchen</span>
       <kbd aria-hidden="true">{isMac ? "⌘K" : "Strg K"}</kbd>
@@ -43,7 +45,7 @@ export function SearchEntry() {
 export function SearchTab() {
   const [, setSearching] = useAtom(searchingAtom)
   return (
-    <button className="tab" type="button" onClick={() => setSearching(true)}>
+    <button className="tab" type="button" onClick={() => setSearching("everything")}>
       <Icon name="find" />
       <span>Suchen</span>
     </button>
@@ -62,16 +64,18 @@ export function Suche(props: Props) {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "k") return
       event.preventDefault()
-      setSearching(true)
+      setSearching("everything")
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [setSearching])
-  return searching ? <Palette {...props} onClose={() => setSearching(false)} /> : null
+  return searching === null ? null : <Palette key={searching} {...props} changes={searching === "change"} onClose={() => setSearching(null)} />
 }
 
 const DO = "Tun"
 const GO = "Gehe zu"
+const PAGES = "Seiten"
+const CHANGE = "Was möchtest du ändern?"
 const NONE: ReadonlyArray<Api.MediaFile> = []
 
 /** What a person can start, and where they can go, by the words they may use for it. */
@@ -94,8 +98,18 @@ const actions = (nav: Nav.Nav, admin: boolean): { readonly toDo: ReadonlyArray<F
   }
 }
 
-function Palette(props: Props & { readonly onClose: () => void }) {
-  const { nav, dump, pages, site, today, session, controller, onClose } = props
+/** What someone who wants to change something finds before they type: the Pages nearly everyone looks for. */
+const places = (nav: Nav.Nav, pages: ReadonlyArray<Api.PageSummary>): ReadonlyArray<Finder.Action> => {
+  const home = pages.find((page) => page.path === "home")
+  const site = nav.work.find((item) => item.key === "$site")
+  return [
+    ...(home === undefined ? [] : [{ id: home.id, group: PAGES, title: PageTree.called(home), href: `#/seiten/${home.id}`, icon: "home", also: "home anfang" } as const]),
+    ...(site === undefined ? [] : [{ id: site.href, group: PAGES, title: site.label, href: site.href, icon: site.icon, also: "" }]),
+  ]
+}
+
+function Palette(props: Props & { readonly changes: boolean; readonly onClose: () => void }) {
+  const { nav, dump, pages, site, today, session, controller, changes, onClose } = props
   const registry = useContext(RegistryContext)
   const dialog = useRef<HTMLDialogElement>(null)
   const library = useAtomValue(Library.libraryAtom)
@@ -117,10 +131,10 @@ function Palette(props: Props & { readonly onClose: () => void }) {
         today,
         files,
         site: values === null ? [] : Finder.siteHits(site?.title ?? "Auf allen Seiten", dump.site?.fields ?? [], values),
-        ...actions(nav, session.account.role === "admin"),
-        recent,
+        ...(changes ? { toDo: places(nav, pages), toGo: [] } : actions(nav, session.account.role === "admin")),
+        recent: changes ? recent.filter((id) => pages.some((page) => page.id === id && page.path !== "home")) : recent,
       }),
-    [nav, pages, today, files, values, site?.title, dump.site, session.account.role, recent],
+    [nav, pages, today, files, values, site?.title, dump.site, session.account.role, changes, recent],
   )
   const [query, setQuery] = useState("")
   const texts = Texts.useTexts(query)
@@ -133,24 +147,34 @@ function Palette(props: Props & { readonly onClose: () => void }) {
     onClose()
     if (hit.at !== undefined) {
       registry.set(Versions.shownAtom, false)
-      controller.openAt(hit.at.page, hit.at.field, null, hit.at.lang)
+      controller.openAt(hit.at.page, hit.at.field, Texts.aim(hit.excerpt ?? []), hit.at.lang)
     } else if (hit.field !== undefined) controller.openSiteField(hit.field)
     else if (hit.outside === true) window.open(hit.href, OneTab.WEBSITE)
     else window.location.hash = hit.href
   }
   return (
-    <dialog className="find" ref={dialog} aria-label="Suchen" onClose={onClose} onClick={(event) => event.target === dialog.current && onClose()}>
+    <dialog className="find" ref={dialog} aria-label={changes ? CHANGE : "Suchen"} onClose={onClose} onClick={(event) => event.target === dialog.current && onClose()}>
+      {changes && <h2 className="find-h">{CHANGE}</h2>}
       <TargetSearch
         tabs={tabs}
         label="Suchen"
-        placeholder="Wort, Name, Datum, Telefonnummer …"
+        placeholder={changes ? "Ein Wort, das dort steht" : "Wort, Name, Datum, Telefonnummer …"}
         onQuery={setQuery}
         note={texts === "failed" ? "In den Texten ließ sich gerade nicht suchen." : texts === null && isEmpty ? "Sucht in Texten und Fotos …" : undefined}
         onChoose={choose}
         onClose={onClose}
         close="Schließen"
       />
-      {library.kind === "loading" && <p className="hint find-wait">Dokumente und Fotos kommen gleich dazu.</p>}
+      {library.kind === "loading" && !changes && <p className="hint find-wait">Dokumente und Fotos kommen gleich dazu.</p>}
+      {changes && (
+        <a className="find-site" href={OneTab.TO_CLICK} target={OneTab.WEBSITE} onClick={onClose}>
+          <Icon name="website" />
+          <span>
+            Auf der Website hinklicken
+            <small>Dort drückst du auf der Seite „Seite bearbeiten“.</small>
+          </span>
+        </a>
+      )}
     </dialog>
   )
 }

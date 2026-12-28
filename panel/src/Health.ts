@@ -18,8 +18,8 @@ export interface Finding {
 }
 
 export interface Health {
-  /** `partly` when nothing is wrong that the check could see, and it could not see everything. */
-  readonly verdict: "fine" | "help" | "partly"
+  /** `ask` when all that is open is whether there is a backup, and `partly` when nothing is wrong that the check could see, and it could not see everything. */
+  readonly verdict: "fine" | "help" | "ask" | "partly"
   readonly help: ReadonlyArray<Finding>
   readonly limits: ReadonlyArray<Finding>
   /** The checks that got no answer, by what they are about. */
@@ -66,6 +66,14 @@ const warnings: Readonly<Record<string, (warning: Api.Warning) => Said>> = {
   backupLate: ({ message }) => trouble("Es kommen keine Sicherungen mehr an", message),
 }
 
+/** The Site only hears of backups made with its own tools, so there may be others: that is for a person to ask. */
+const NO_BACKUP: Finding = {
+  title: "Von einer Sicherung ist hier nichts bekannt",
+  means: "Frag, wer eure Website betreut, ob es eine gibt. Ohne sie ist nach einem Ausfall des Servers alles weg.",
+  urgent: true,
+  technical: "Es hat sich noch keine Sicherung gemeldet. Gibt es eine auf anderem Weg?",
+}
+
 /** What each check is about, for the list of those that went well or got no answer. */
 export const topics: Readonly<Record<string, string>> = {
   php: "Version von PHP",
@@ -85,21 +93,23 @@ export const topics: Readonly<Record<string, string>> = {
 }
 
 export const of = (doctor: Api.Doctor | null, warned: ReadonlyArray<Api.Warning>): Health => {
+  const isUnknown = doctor !== null && doctor.backupStoredAt == null && !warned.some(({ code }) => code === "backupLate")
   const found = [
     ...warned.map((warning): Finding => ({ ...(warnings[warning.code]?.(warning) ?? trouble("Ein Hinweis der Website", warning.message)), technical: warning.message })),
     ...Object.entries(doctor?.checks ?? {})
       // The Site warns of a wrong clock by itself, and once is enough.
       .filter(([name, check]) => check.ok === false && !warned.some(({ code }) => code === name))
       .map(([name, check]): Finding => ({ ...(checks[name]?.(check) ?? trouble(topics[name] ?? name, "")), technical: check.message ?? "" })),
+    ...(isUnknown ? [NO_BACKUP] : []),
   ]
   const unseen = Object.entries(doctor?.checks ?? {})
     .filter(([, check]) => check.ok === null)
     .map(([name, check]): Finding => ({ title: topics[name] ?? name, means: "", urgent: false, technical: check.message ?? "" }))
   const help = found.filter(({ urgent }) => urgent)
-  return { verdict: help.length > 0 ? "help" : unseen.length > 0 ? "partly" : "fine", help, limits: found.filter(({ urgent }) => !urgent), unseen }
+  return { verdict: help.some((finding) => finding !== NO_BACKUP) ? "help" : isUnknown ? "ask" : unseen.length > 0 ? "partly" : "fine", help, limits: found.filter(({ urgent }) => !urgent), unseen }
 }
 
-export const verdicts = { fine: "Alles in Ordnung", help: "Etwas braucht Hilfe", partly: "Soweit prüfbar, ist alles in Ordnung" } as const satisfies Record<Health["verdict"], string>
+export const verdicts = { fine: "Alles in Ordnung", help: "Etwas braucht Hilfe", ask: "Gibt es eine Sicherung?", partly: "Soweit prüfbar, ist alles in Ordnung" } as const satisfies Record<Health["verdict"], string>
 
 /** How old a report may be to answer for today. */
 const FRESH = 24 * 3600 * 1000
@@ -116,7 +126,7 @@ export const letter = (health: Health, doctor: Api.Doctor | null, website: strin
     "",
     `kannst du dir bitte unsere Website ${website} ansehen? Das hat ihre eigene Prüfung gemeldet${doctor === null ? "" : ` (${Days.ago(doctor.checkedAt)})`}:`,
     "",
-    ...lines("Braucht Hilfe:", health.help),
+    ...lines(health.verdict === "ask" ? "Bitte klären:" : "Braucht Hilfe:", health.help),
     ...lines("Ließ sich nicht prüfen:", health.unseen),
     ...lines("Geht nur eingeschränkt:", health.limits),
     `Die Website läuft mit Leporello${version === undefined ? "" : ` auf PHP ${version}`}.`,

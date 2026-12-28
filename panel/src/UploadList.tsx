@@ -101,8 +101,8 @@ export function UploadsLeft({ uploads }: { readonly uploads: Uploads.Controller 
       {left.map((sentence) => (
         <p key={sentence}>{sentence}</p>
       ))}
-      <button className="chipbtn" type="button" onClick={uploads.read}>
-        Ausblenden
+      <button className="chipbtn" type="button" aria-label="Meldung schließen" onClick={uploads.read}>
+        ×
       </button>
     </div>
   )

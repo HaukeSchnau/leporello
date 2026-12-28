@@ -1,15 +1,17 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
-import { useCallback, useContext, useEffect, useState } from "react"
+import { useCallback, useContext, useEffect, useId, useState } from "react"
 import { Api } from "./Api.ts"
 import { Editor } from "./Editor.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
+import { Problem } from "./Problem.tsx"
 
 const when = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" })
 const at = (time: string) => when.format(new Date(time))
 
-/** Preview links to the editor's draft of the open Page. */
+/** Who may look at the editor's draft of the open Page before it is online, and how. */
 export function Teilen(props: { readonly page: string; readonly csrf: string }) {
   // Only a draft the server holds can be shared; the first autosave may still be on its way.
   const hasDraft = useAtomValue(Editor.heldAtom)
@@ -18,7 +20,7 @@ export function Teilen(props: { readonly page: string; readonly csrf: string }) 
     <PreviewLinks
       record={props.page}
       csrf={props.csrf}
-      shareable
+      team="Dein Team braucht keinen Link: Jeder findet deinen Entwurf auf der Startseite unter „Noch nicht online“."
       shows="die Website mit deinen Änderungen"
       ends="oder bis du veröffentlichst"
     />
@@ -28,32 +30,29 @@ export function Teilen(props: { readonly page: string; readonly csrf: string }) 
 /**
  * Preview links to an unpublished Change set, a Page's draft or a Proposal: whoever has one sees the
  * whole Site with the set applied, without logging in, for 7 days, until it is revoked or the set is
- * published or dropped.
+ * published or dropped. The link stands here for as long as it lives.
  */
 export function PreviewLinks(props: {
   /** The Page whose draft it is, or the Proposal. */
   readonly record: string
   readonly csrf: string
-  /** Whether there is something to share now. */
-  readonly shareable: boolean
-  readonly hint?: string
+  /** Who sees it without a link. */
+  readonly team?: string
   /** What the link shows, and what ends it early, in the sentence that hands it over. */
   readonly shows: string
   readonly ends: string
 }) {
   const registry = useContext(RegistryContext)
-  const [links, setLinks] = useState<ReadonlyArray<Api.PreviewLink>>([])
-  const [handed, setHanded] = useState<Api.NewPreviewLink | null>(null)
-  const [copied, setCopied] = useState(false)
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const [links, setLinks] = useState<ReadonlyArray<Api.PreviewLink> | null>(null)
+  const [copied, setCopied] = useState<string | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const { record: page, csrf, shareable: hasDraft } = props
+  const { record: page, csrf } = props
 
   const run = useCallback(
     async <A,>(effect: Effect.Effect<A, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline>, then: (value: A) => void) => {
-      setBusy(true)
       const result = await Effect.runPromise(Effect.result(effect))
-      setBusy(false)
       if (Result.isSuccess(result)) {
         setProblem(null)
         return then(result.success)
@@ -70,77 +69,68 @@ export function PreviewLinks(props: {
     [registry],
   )
 
-  // A draft that went live or was undone takes its links with it; the next draft starts without any.
   useEffect(() => {
     let current = true
-    setHanded(null)
-    if (hasDraft) void run(Api.previewLinks(page), (now) => current && setLinks(now))
-    else setLinks([])
+    if (open) void run(Api.previewLinks(page), (now) => current && setLinks(now))
     return () => {
       current = false
     }
-  }, [run, page, hasDraft])
+  }, [run, page, open])
 
-  const create = () =>
-    void run(Api.createPreviewLink({ csrf, page }), (link) => {
-      setCopied(false)
-      setHanded(link)
-      setLinks((now) => [...now, { id: link.id, createdAt: link.createdAt, expiresAt: link.expiresAt }])
-    })
-  const revoke = (id: string) =>
-    void run(Api.revokePreviewLink({ csrf, page, id }), (remaining) => {
-      setLinks(remaining)
-      if (handed?.id === id) setHanded(null)
-    })
-  const copy = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
-  }
+  const create = () => run(Api.createPreviewLink({ csrf, page }), (link) => setLinks((now) => [...(now ?? []), link]))
+  const revoke = (link: string) => run(Api.revokePreviewLink({ csrf, page, id: link }), setLinks)
+  const copy = (url: string) =>
+    navigator.clipboard.writeText(url).then(
+      () => setCopied(url),
+      () => setCopied(null),
+    )
 
   return (
-    <section className="teilen" aria-label="Vorschau teilen">
+    <section className="teilen" aria-label="Jemandem zeigen">
       <div className="teilen-row">
-        <button className="btn-sm" type="button" onClick={create} disabled={!hasDraft || busy}>
-          Vorschau-Link erstellen
+        <button className="btn-sm" type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+          Jemandem zeigen
         </button>
-        {props.hint !== undefined && <span className="teilen-hint">{props.hint}</span>}
       </div>
-      {problem !== null && (
-        <p className="problem" role="alert">
-          <span className="problem-mk" aria-hidden="true">!</span> {problem}
-        </p>
-      )}
-      {handed !== null && (
-        <div className="teilen-new" role="status">
-          <label className="fld">
-            <span className="fld-l">Vorschau-Link</span>
-            <input className="in" readOnly value={handed.url} onFocus={(event) => event.currentTarget.select()} />
-          </label>
-          <p className="card-lead">
-            Wer den Link hat, sieht {props.shows} bis {at(handed.expiresAt)}, {props.ends}. Du siehst den Link nur jetzt.
-          </p>
-          <button className="btn-sm" type="button" onClick={() => void copy(handed.url)}>
-            {copied ? "Kopiert" : "Link kopieren"}
-          </button>
-        </div>
-      )}
-      {links.length > 0 && (
-        <ul className="teilen-list" aria-label="Aktive Vorschau-Links">
-          {links.map((link) => (
-            <li key={link.id}>
-              <span>
-                Link vom {at(link.createdAt)}, gilt bis {at(link.expiresAt)}
-              </span>
-              <button className="btn-sm" type="button" disabled={busy} aria-label={`Link vom ${at(link.createdAt)} widerrufen`} onClick={() => revoke(link.id)}>
-                Widerrufen
-              </button>
-            </li>
+      {open && (
+        <div className="teilen-new" id={id}>
+          {props.team !== undefined && <p>{props.team}</p>}
+          <Problem problem={problem} />
+          {links?.map((link) => (
+            <div className="teilen-link" key={link.id}>
+              {link.url === null ? (
+                <p>
+                  Ein Link vom {at(link.createdAt)} gilt noch bis {at(link.expiresAt)}.
+                </p>
+              ) : (
+                <>
+                  <label className="fld">
+                    <span className="fld-l">Vorschau-Link für alle anderen</span>
+                    <input className="in" readOnly value={link.url} onFocus={(event) => event.currentTarget.select()} />
+                  </label>
+                  <p className="hint">
+                    Wer den Link hat, sieht {props.shows}, ohne Anmeldung, bis {at(link.expiresAt)} {props.ends}.
+                  </p>
+                </>
+              )}
+              <div className="teilen-row">
+                {link.url !== null && (
+                  <button className="btn-sm" type="button" onClick={() => link.url !== null && void copy(link.url)}>
+                    {copied === link.url ? "Link kopiert" : "Link kopieren"}
+                  </button>
+                )}
+                <Press className="btn-sm" aria-label="Link ungültig machen" onPress={() => revoke(link.id)}>
+                  Ungültig machen
+                </Press>
+              </div>
+            </div>
           ))}
-        </ul>
+          {links !== null && !links.some(({ url }) => url !== null) && (
+            <Press className="btn-sm" onPress={create}>
+              Vorschau-Link für alle anderen erstellen
+            </Press>
+          )}
+        </div>
       )}
     </section>
   )

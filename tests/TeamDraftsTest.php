@@ -89,6 +89,40 @@ final class TeamDraftsTest extends TestCase
         self::assertSame(404, $this->api('POST', "drafts/$theirs/take")['status']);
     }
 
+    public function testTheHistoryNamesWhoWroteATakenDraftAndWhoPutItOnline(): void
+    {
+        $this->asBen(fn () => $this->save(self::KURS, 0, ['title' => 'Kurs am Hafen']));
+        $this->take($this->id($this->others(self::KURS)[0]));
+        $saved = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['changeSet' => $this->setOf('pages/' . self::KURS), 'rev' => 1, 'changes' => [['field' => 'title', 'after' => 'Kurs am Hafen'], ['field' => 'raum', 'after' => 'Keller']]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+
+        $this->publish(self::KURS, 2);
+
+        $entry = self::rows(self::body($this->api('GET', 'history'))['history'])[0];
+        self::assertSame(['anna', 'ben.otto'], [self::map($entry['who'])['name'], self::map($entry['wrote'])['name']]);
+        $version = self::rows(self::body($this->api('GET', 'pages/' . self::KURS . '/history'))['versions'])[0];
+        self::assertSame(['anna', 'ben.otto'], [self::map($version['who'])['name'], self::map($version['wrote'])['name']]);
+        foreach ([$entry['who'], $entry['wrote']] as $person) {
+            self::assertSame([$entry['seq']], array_column(self::rows(self::body($this->api('GET', 'history?who=' . self::string(self::map($person)['id'])))['history']), 'seq'), 'Both find it under their name.');
+        }
+    }
+
+    public function testADraftThatTookInAColleaguesNamesThemTooAlsoWhenItGoesOnlineLater(): void
+    {
+        $this->save(self::KURS, 0, ['title' => 'Kurs am Deich']);
+        $this->asBen(fn () => $this->save(self::KURS, 0, ['raum' => 'Keller']));
+        $this->take($this->id($this->others(self::KURS)[0]));
+        $scheduled = $this->api('POST', 'pages/' . self::KURS . '/change-set/schedule', ['changeSet' => $this->setOf('pages/' . self::KURS), 'rev' => 2, 'start' => date('Y-m-d\TH:i', time() + 7 * 86400), 'end' => null]);
+        self::assertSame(200, $scheduled['status'], $scheduled['body']);
+        $back = $this->api('POST', 'scheduled/' . self::string(self::body($scheduled)['id']) . '/draft');
+        self::assertSame(200, $back['status'], $back['body']);
+
+        $this->publish(self::KURS, 3);
+
+        $entry = self::rows(self::body($this->api('GET', 'history'))['history'])[0];
+        self::assertSame(['anna', 'ben.otto'], [self::map($entry['who'])['name'], self::map($entry['wrote'])['name']]);
+    }
+
     public function testWhatIsTypedAfterATakeoverIsRefusedAsStaleAndNamesWhoTookIt(): void
     {
         $this->asBen(fn () => $this->save(self::KURS, 0, ['raum' => 'Keller']));

@@ -53,7 +53,9 @@ final class MediaLibraryTest extends TestCase
         self::assertSame($media, self::decode((string) gzdecode($packed['body']))['media']);
 
         $file = self::body($this->api('GET', 'media/' . self::BROT));
-        self::assertSame(self::at($media, 1, 'uses'), $file['uses']);
+        $uses = array_map(static fn (mixed $use): array => (array) $use, self::list($file['uses']));
+        self::assertSame(self::at($media, 1, 'uses'), array_map(static fn (array $use): array => array_diff_key($use, ['says' => 0]), $uses));
+        self::assertSame([[['field' => 'inhalt/se_01JFQA0HER0000000000000000/titel', 'text' => 'Brot vom Hafen']], []], array_column($uses, 'says'), 'What stands beside it there, and nothing where the Page is all there is around it.');
         self::assertSame(['title', 'alt', 'caption', 'credit'], array_column(self::list($file['fields']), 'name'));
         self::assertNull($file['changeSet']);
     }
@@ -160,7 +162,7 @@ final class MediaLibraryTest extends TestCase
         $id = self::at(self::body($this->upload('Kontaktbild.jpg', self::photo(800, 600))), 'media', 'id');
         self::assertIsString($id);
         $this->publishAsAnna(['bild' => $id]);
-        self::assertSame([['page' => self::KURS, 'path' => 'termine/brotbackkurs', 'title' => 'Brotbackkurs']], self::at(self::body($this->api('GET', "media/$id")), 'uses'));
+        self::assertSame([['page' => self::KURS, 'path' => 'termine/brotbackkurs', 'title' => 'Brotbackkurs', 'says' => []]], self::at(self::body($this->api('GET', "media/$id")), 'uses'));
 
         $saved = $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 0, 'changes' => [
             ['field' => '$page', 'after' => null],

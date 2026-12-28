@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
 import { type RefObject, useContext, useEffect, useMemo, useRef } from "react"
 import { Api } from "./Api.ts"
+import { Card } from "./Card.ts"
 import { Caret } from "./Caret.ts"
 import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
@@ -131,26 +132,34 @@ interface Place {
   readonly label: string
 }
 
-const labelIn = (fields: ReadonlyArray<Dump.Field>, path: string, value: unknown): string => {
+const labelIn = (fields: ReadonlyArray<Dump.Field>, path: string, value: unknown, embeds: Dump.Embeds): string => {
   const [name = path, id, ...rest] = path.split("/")
   const field = fields.find((candidate) => candidate.name === name)
+  if (field?.type === "richtext" && id !== undefined) {
+    // People look for the picture in the text, not for the text. "Bild: Bild" would say it twice.
+    const node = FieldPath.embeds(value).find(({ attrs }) => attrs.id === id)
+    const embed = embeds[node?.attrs.type ?? ""]
+    if (node === undefined || embed === undefined) return field.label
+    const inner = labelIn(embed.fields, rest.join("/"), node.attrs.fields[rest[0] ?? ""], embeds)
+    return inner === embed.label || rest.length === 0 ? embed.label : `${embed.label}: ${inner}`
+  }
   if (field?.type !== "list" || id === undefined) return field?.label ?? name
   const items = FieldPath.items(value)
   const at = items.findIndex((item) => item.id === id)
-  return `${field.label}, ${Lists.nth(field, at + 1)}: ${labelIn(field.fields, rest.join("/"), items[at]?.fields[rest[0] ?? ""])}`
+  return `${field.label}, ${Lists.nth(field, at + 1)}: ${labelIn(field.fields, rest.join("/"), items[at]?.fields[rest[0] ?? ""], embeds)}`
 }
 
 const placeOf = (editing: Editor.Editing, path: string): Place => {
   const [stack = path, id, ...rest] = path.split("/")
   const value = editing.draft.values[stack]
-  if (editing.fields.find((field) => field.name === stack)?.type !== "sections" || id === undefined) return { section: null, label: labelIn(editing.fields, path, value) }
+  if (editing.fields.find((field) => field.name === stack)?.type !== "sections" || id === undefined) return { section: null, label: labelIn(editing.fields, path, value, editing.embeds) }
   const sections = Sections.of(value)
   const at = sections.findIndex((section) => section.id === id)
   const section = sections[at]
   const type = section === undefined ? undefined : editing.kit[section.type]
   return {
-    section: { path: `${stack}/${id}`, label: `Abschnitt ${at + 1}: ${type?.label ?? section?.type ?? ""}`, says: (section === undefined ? undefined : Names.words(type?.fields ?? [], section.fields)) ?? type?.label ?? "" },
-    label: labelIn(type?.fields ?? [], rest.join("/"), section?.fields[rest[0] ?? ""]),
+    section: { path: `${stack}/${id}`, label: `Abschnitt ${at + 1}: ${type?.label ?? section?.type ?? ""}`, says: (section === undefined ? undefined : Names.ofSection(type?.fields ?? [], section.fields)) ?? type?.label ?? "" },
+    label: labelIn(type?.fields ?? [], rest.join("/"), section?.fields[rest[0] ?? ""], editing.embeds),
   }
 }
 
@@ -158,7 +167,7 @@ const labelledAt = (editing: Editor.Editing, path: string): Place => {
   const translation = FieldPath.translation(path)
   const place = placeOf(editing, translation?.field ?? path)
   const field = translation === undefined ? undefined : Editor.fieldOf(editing, translation.key)
-  return translation === undefined || field === undefined ? place : { ...place, label: labelIn([{ ...field, name: FieldPath.VALUE }], translation.inner, Draft.translatedValue(editing.draft.values[translation.key])) }
+  return translation === undefined || field === undefined ? place : { ...place, label: labelIn([{ ...field, name: FieldPath.VALUE }], translation.inner, Draft.translatedValue(editing.draft.values[translation.key]), editing.embeds) }
 }
 
 /** A Field path in words, such as "Abschnitt 2: Öffnungszeiten, Überschrift". In another language it may lie in a list of its own, whose entries count. */
@@ -312,7 +321,7 @@ function OwnList({ field, path, lang, controller }: TranslatedProps<Dump.ListFie
                       <ItemName list={field} item={item} position={position} />
                     </span>
                     <button className="chipbtn" type="button" onClick={() => controller.changeItems(at, (now) => [...now, item])}>
-                      Übernehmen
+                      Hinzufügen
                     </button>
                   </li>
                 ))}
@@ -408,18 +417,31 @@ export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | nu
   const wanted = useAtomValue(Editor.focusAtom) === path && path !== null
   useEffect(() => {
     if (!wanted) return
-    // On a narrow screen the card shows only once it is placed under its Section.
-    const frame = requestAnimationFrame(() => {
+    let frame = 0
+    const put = () => {
+      // On a narrow screen the card shows only once it is placed under its Section, which waits for the page.
+      if (box.current?.checkVisibility({ visibilityProperty: true }) === false) {
+        frame = requestAnimationFrame(put)
+        return
+      }
       registry.set(Editor.focusAtom, null)
-      box.current?.scrollIntoView({ block: "center" })
-      // A rich text's tools stand before its text, and an empty list or picture has only the button that fills it.
-      const target = [input, "select", "button"].map((selector) => box.current?.querySelector<HTMLElement>(selector)).find((element) => element != null)
+      const card = box.current === null ? null : Card.around(box.current)
+      if (card !== null && box.current !== null) Card.show(card, box.current.getBoundingClientRect())
+      else if (box.current !== null) Card.showInFlow(box.current)
       const clicked = registry.get(Editor.clickedAtom)
+      // A rich text's tools stand before its text, and an empty list or picture has only the button that fills it.
+      const first = [input, "select", "button"].map((selector) => box.current?.querySelector<HTMLElement>(selector)).find((element) => element != null)
+      const target = first instanceof HTMLInputElement && first.type === "checkbox" && box.current !== null ? (Caret.tick(box.current, clicked === null || clicked === "beside" ? null : clicked.shown) ?? first) : first
       registry.set(Editor.clickedAtom, null)
       if (clicked === "beside") return
       target?.focus({ preventScroll: true })
-      if (clicked !== null && target !== undefined) Caret.put(target, clicked)
-    })
+      if (clicked === null || target === undefined) return
+      Caret.put(target, clicked)
+      // In a long text the words that were clicked may lie far below its start.
+      const caret = target?.isContentEditable === true ? document.getSelection()?.getRangeAt(0).getBoundingClientRect() : undefined
+      if (card !== null && caret !== undefined && caret.height > 0) Card.show(card, caret)
+    }
+    frame = requestAnimationFrame(put)
     return () => cancelAnimationFrame(frame)
   }, [wanted, registry, box, input])
 }

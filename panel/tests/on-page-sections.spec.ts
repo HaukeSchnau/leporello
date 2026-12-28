@@ -65,7 +65,7 @@ test.describe("at 1440 px", () => {
     expect((await shown(page)).toSpliced(1, 1)).toEqual([HERO, ZEITEN, TEXT])
 
     // The controls outlive the render that brought the new Section: the last one puts a Section at the end.
-    await insert(page, 5).click()
+    await page.getByRole("group", { name: "Abschnitte auf der Seite" }).getByRole("button", { name: "Abschnitt hinzufügen" }).click()
     await kit(page).getByRole("menuitem", { name: /^Titelbild/ }).click()
     await expect(sections(page)).toHaveCount(5)
     await expect(sections(page).nth(4)).toHaveAttribute("data-selected", "")

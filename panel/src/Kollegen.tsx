@@ -1,10 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useRef, useState } from "react"
+import { useContext, useEffect, useRef } from "react"
 import { Api } from "./Api.ts"
 import { Drafts } from "./Drafts.ts"
 import { Editor } from "./Editor.ts"
 import { Kind } from "./Kind.ts"
 import { People } from "./People.ts"
+import { Press } from "./Press.tsx"
 import { When } from "./When.ts"
 import { Vergleich } from "./Vergleich.tsx"
 
@@ -12,19 +13,10 @@ import { Vergleich } from "./Vergleich.tsx"
 // one to take it over. Nobody is locked out, and nothing of anyone's goes online with somebody else's Publish.
 
 function Take(props: { readonly draft: Api.TeamDraft; readonly controller: Editor.Controller; readonly className: string }) {
-  const [busy, setBusy] = useState(false)
   return (
-    <button
-      className={props.className}
-      type="button"
-      disabled={busy}
-      onClick={() => {
-        setBusy(true)
-        void props.controller.takeOver(props.draft).finally(() => setBusy(false))
-      }}
-    >
-      Übernehmen
-    </button>
+    <Press className={props.className} onPress={() => props.controller.takeOver(props.draft)}>
+      Entwurf übernehmen
+    </Press>
   )
 }
 
@@ -75,7 +67,8 @@ export function Entwurf(props: { readonly draft: Api.TeamDraft; readonly control
           <p className="hint">{draft.writing ? `${draft.by} schreibt gerade daran.` : draft.at === null ? "" : `Zuletzt gespeichert ${When.said(draft.at)}.`}</p>
           {!isNew && <Lines lines={draft.what} label="Was sich ändern würde" />}
           <div className="vl-acts">
-            <Take draft={draft} controller={controller} className="btn-pri" />
+            {/* While its author is at it, taking it over is the last thing to press. */}
+            <Take draft={draft} controller={controller} className={draft.writing ? "btn-sec" : "btn-pri"} />
             <p className="hint">Danach ist es dein Entwurf: Du schreibst ihn fertig und veröffentlichst ihn. {draft.by} erfährt davon.</p>
           </div>
         </section>

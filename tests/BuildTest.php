@@ -92,6 +92,22 @@ final class BuildTest extends TestCase
         ], $this->template('termin'));
     }
 
+    public function testTheDumpSaysWhatATemplateIsForAndWhichLinkTakesAWebsiteAlone(): void
+    {
+        $schema = "$this->site/site/schema.php";
+        file_put_contents($schema, str_replace(
+            ["Template::make('termin', 'Termin')", "Link::make('anmeldung', 'Anmeldung')"],
+            ["Template::make('termin', 'Termin')->description('Kurse und Feste')", "Link::make('anmeldung', 'Anmeldung')->website()"],
+            (string) file_get_contents($schema),
+        ));
+
+        $this->leporello(['build']);
+
+        $template = $this->template('termin');
+        self::assertSame('Kurse und Feste', $template['description']);
+        self::assertContains(['name' => 'anmeldung', 'type' => 'link', 'label' => 'Anmeldung', 'website' => true], self::array($template['fields']));
+    }
+
     public function testAPresetUsedTwiceDumpsAsTwoFullyConfiguredFields(): void
     {
         $this->leporello(['build']);

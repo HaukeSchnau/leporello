@@ -6,8 +6,10 @@ namespace Leporello\Changes;
 
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Json;
+use Leporello\Media\Uses;
 use Leporello\Schema\Site;
 use Leporello\TestHooks;
 
@@ -15,7 +17,8 @@ use Leporello\TestHooks;
  * "Rückgängig" after a Publish: a new Change set that `reverts` one in the log, by the person who
  * asked, published at once. Its `before` values are the `after` values it undoes, so when a colleague
  * changed one of those Fields since, Publish finds it conflicted and nothing is overwritten, unless it was
- * another paragraph of a text or another entry of a list (Merge). The
+ * another paragraph of a text or another entry of a list (Merge). A record's history undoes
+ * only what the entry changed on that record, whatever else went online with it. The
  * conflicted revert stays pending for its author, who resolves it Field by Field: keeping theirs
  * drops the Field, keeping mine takes the live value as its new `before`. Then it is approved again
  * and published. A choice counts only against the live value its author saw: when that moved again,
@@ -44,12 +47,13 @@ final readonly class Reverts
      * record, a migration, or an adoption, which would delete what it recorded, `cannot` be. An order of Pages is on no one record, so any Page will do.
      *
      * @param ?list<Resolution> $resolutions how $author resolves each Field that conflicts, if they did
+     * @param bool $alone whether only what the set changed on $page is undone (own()), as its history offers
      * @return Answer|Refused
      */
-    public function revert(string $author, string $page, string $id, ?array $resolutions): array
+    public function revert(string $author, string $page, string $id, ?array $resolutions, bool $alone = false): array
     {
-        return $this->publish->write(function () use ($author, $page, $id, $resolutions): ChangeSet|array {
-            $set = $this->pending($author, $id) ?? $this->fromLog($author, $page, $id);
+        return $this->publish->write(function () use ($author, $page, $id, $resolutions, $alone): ChangeSet|array {
+            $set = $this->pending($author, $id, $page) ?? $this->fromLog($author, $page, $id, $alone);
             if (!$set instanceof ChangeSet) {
                 return $set;
             }
@@ -77,10 +81,10 @@ final readonly class Reverts
     }
 
     /** Drops $author's conflicted revert of $id, under the Site lock. Nothing on the live Site changes. */
-    public function cancel(string $author, string $id): bool
+    public function cancel(string $author, string $page, string $id): bool
     {
-        return $this->publish->hold(function () use ($author, $id): bool {
-            $set = $this->pending($author, $id);
+        return $this->publish->hold(function () use ($author, $page, $id): bool {
+            $set = $this->pending($author, $id, $page);
             if ($set === null) {
                 return false;
             }
@@ -92,11 +96,11 @@ final readonly class Reverts
         });
     }
 
-    /** $author's pending revert of the Change set $id: one that conflicted. */
-    public function pending(string $author, string $id): ?ChangeSet
+    /** $author's pending revert, asked for from the record $page, of the Change set $id: one that conflicted. */
+    public function pending(string $author, string $id, string $page): ?ChangeSet
     {
         foreach ($this->sets->pending() as $set) {
-            if ($set->isRevertBy($author, $id)) {
+            if ($set->isRevertBy($author, $id) && (!Ids::isMedia($page) || in_array($page, array_column($set->changes, 'page'), true))) {
                 return $set;
             }
         }
@@ -121,16 +125,71 @@ final readonly class Reverts
         return $reverts;
     }
 
-    /** Whether a set in the log can be undone from the record $page at all, whatever happened since. */
-    private static function reverts(ChangeSet $live, string $page): bool
+    /**
+     * What of a set in the log can be undone from the record $page at all, whatever happened since.
+     *
+     * @return list<FieldChange>
+     */
+    private static function scope(ChangeSet $live, string $page): array
     {
-        return $live->migratesTo() === null && !ChangeSet::isAdoption($live->id) && ($live->edits($page) || $live->ordersPages() || $live->describesFiles());
+        if ($live->migratesTo() !== null || ChangeSet::isAdoption($live->id)) {
+            return [];
+        }
+
+        return $live->edits($page) || $live->ordersPages() || $live->describesFiles() ? $live->changes : [];
     }
 
-    /** Whether the history of $page offers to undo $live. Undoing the entry that created the record would delete it, which nobody means by that. */
-    public static function undoes(ChangeSet $live, string $page): bool
+    /**
+     * What of $set is the own of $record: of a media file what was changed on it alone, and of a Page, when nothing but
+     * photos was described, those it shows. A file that went or came with others is one thing with them.
+     *
+     * @param ?Page $page the live Page, for one that has the ID $record
+     */
+    public static function own(ChangeSet $set, string $record, ?Page $page): ChangeSet
     {
-        return self::reverts($live, $page) && array_filter($live->changes, static fn (FieldChange $change): bool => $change->page === $page && in_array($change->field, ['$page', '$media'], true)) === [];
+        $shown = match (true) {
+            Ids::isMedia($record) => [$record => true],
+            $page !== null && $set->describesFiles() => Uses::inPage($page),
+            default => null,
+        };
+
+        return $shown === null ? $set : $set->withChanges(array_values(array_filter($set->changes, static fn (FieldChange $change): bool => isset($shown[$change->page]))));
+    }
+
+    /**
+     * What of $changes none of $reverts has undone. Each of those undid the whole set they are from, or, from the history
+     * of one record, what the set said about files there.
+     *
+     * @param list<FieldChange> $changes
+     * @param list<ChangeSet> $reverts
+     * @return list<FieldChange>
+     */
+    private static function left(array $changes, array $reverts): array
+    {
+        if (array_filter($reverts, static fn (ChangeSet $revert): bool => !$revert->describesFiles()) !== []) {
+            return [];
+        }
+        $undone = array_merge([], ...array_map(static fn (ChangeSet $revert): array => array_column($revert->changes, 'page'), $reverts));
+
+        return array_values(array_filter($changes, static fn (FieldChange $change): bool => !in_array($change->page, $undone, true)));
+    }
+
+    /**
+     * Whether the history of $page offers to undo $live, its own() part of a set, or says that it is undone. Undoing the entry that created the
+     * record would delete it, which nobody means by that.
+     *
+     * @param list<ChangeSet> $reverts those that undid it or a part of it
+     * @return 'can'|'done'|null
+     */
+    public static function offer(ChangeSet $live, string $page, array $reverts): ?string
+    {
+        $scope = self::scope($live, $page);
+        if ($scope !== [] && self::left($scope, $reverts) === []) {
+            return 'done';
+        }
+        $isWhole = array_filter($live->changes, static fn (FieldChange $change): bool => $change->page === $page && in_array($change->field, ['$page', '$media'], true)) !== [];
+
+        return $scope === [] || $isWhole ? null : 'can';
     }
 
     /** The folder whose Pages $order puts in order, null when the Page it starts with is gone. */
@@ -142,7 +201,7 @@ final readonly class Reverts
     }
 
     /** @return ChangeSet|Refused a fresh revert of the set $id in the log, at the format the Site is at */
-    private function fromLog(string $author, string $page, string $id): ChangeSet|array
+    private function fromLog(string $author, string $page, string $id, bool $alone): ChangeSet|array
     {
         $log = new ChangeLog("$this->changes/log", $this->files);
         $seq = $log->seqOf($id);
@@ -152,16 +211,25 @@ final readonly class Reverts
         }
         // A set that created, moved or deleted the Page reverts like any other: its inverse puts the Page
         // back, with the files the set deleted along with it.
-        if (!self::reverts($live, $page)) {
+        if ($alone) {
+            $pages = new Pages($this->content, $this->files);
+            $live = self::own($live, $page, $pages->pathOf($page) === null ? null : $pages->get($page));
+        }
+        $scope = self::scope($live, $page);
+        if ($scope === []) {
             return ['result' => 'cannot', 'id' => $id];
         }
+        $reverts = [];
         $folder = $live->ordersPages() ? $this->folderOf($live) : null;
         $head = $log->head();
         $steps = [];
         for ($next = $seq + 1; $next <= $head; $next++) {
             $later = $log->changeSet($next);
             if ($later?->reverts() === $id) {
-                return ['result' => 'alreadyReverted', 'id' => $id, 'seq' => $next];
+                $reverts[] = $later;
+                if (self::left($scope, $reverts) === []) {
+                    return ['result' => 'alreadyReverted', 'id' => $id, 'seq' => $next];
+                }
             }
             if ($folder !== null && $later?->ordersPages() === true && $this->folderOf($later) === $folder) {
                 // It may have left every place this order gave, and still be another order.
@@ -182,6 +250,7 @@ final readonly class Reverts
                 }
             }
         }
+        $live = $live->withChanges(self::left($scope, $reverts));
         foreach ($steps as [$step, $from, $to]) {
             $live = Migrations::shipped()->step($from, $to)->rewritten($live, $step);
             if ($live === null) {

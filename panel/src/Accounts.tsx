@@ -7,6 +7,7 @@ import { type Handed, HandOver } from "./Blatt.tsx"
 import { Icon } from "./Icon.tsx"
 import { Panel } from "./Panel.ts"
 import { People } from "./People.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 import { Proof } from "./Proof.tsx"
 import { Modal } from "./RichTextInput.tsx"
@@ -76,17 +77,17 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
       hand("invite")(made)
     })
   }
-  const newLink = (account: Api.AccountEntry) => void run(Api.newLink({ csrf, account: account.id }), hand(reasonOf(account)))
+  const newLink = (account: Api.AccountEntry) => run(Api.newLink({ csrf, account: account.id }), hand(reasonOf(account)))
   const setDisabled = (account: string, disabled: boolean) =>
-    void run(Api.setDisabled({ csrf, account, disabled }), (entry) => {
+    run(Api.setDisabled({ csrf, account, disabled }), (entry) => {
       replace(entry)
       setAsked(null)
     })
 
-  const button = (label: string, onClick: () => void) => (
-    <button className="btn-sm" type="button" disabled={busy} onClick={onClick}>
+  const button = (label: string, onPress: () => unknown) => (
+    <Press className="btn-sm" disabled={busy} onPress={onPress}>
       {label}
-    </button>
+    </Press>
   )
   /** The sheet someone still holds: what it is for, until when it is valid, and what can be done about it. */
   const sheetOf = (account: Api.AccountEntry): ReactNode => {
@@ -101,7 +102,7 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
         </span>
         <span className="acc-acts">
           {button(open ? "Durch ein neues ersetzen" : "Neues Blatt", () => newLink(account))}
-          {account.status === "active" && button(open ? "Ungültig machen" : "Nicht mehr nötig", () => void run(Api.endLink({ csrf, account: account.id }), replace))}
+          {account.status === "active" && button(open ? "Ungültig machen" : "Nicht mehr nötig", () => run(Api.endLink({ csrf, account: account.id }), replace))}
         </span>
       </span>
     )
@@ -195,17 +196,20 @@ export function Accounts({ session, siteName }: { readonly session: Api.Session;
               <legend className="fld-l">Darf</legend>
               {(["editor", "admin"] as const).map((each) => (
                 <label key={each}>
-                  <input type="radio" name="role" value={each} checked={role === each} onChange={() => setRole(each)} />
-                  {People.may[each]}
+                  <input type="radio" name="role" value={each} aria-labelledby={`may-${each}`} aria-describedby={`means-${each}`} checked={role === each} onChange={() => setRole(each)} />
+                  <span>
+                    <span id={`may-${each}`}>{People.may[each]}</span>
+                    <small id={`means-${each}`}>{People.means[each]}</small>
+                  </span>
                 </label>
               ))}
             </fieldset>
             <p className="hint">Du bekommst ein Blatt zum Ausdrucken mit einem QR-Code. Es gilt 30 Tage und nur einmal. Das Passwort wählt die Person selbst.</p>
             <Problem problem={problem} />
             <div className="dlg-b">
-              <button className="btn-pri" type="submit" disabled={busy}>
+              <Press className="btn-pri" type="submit" running={busy}>
                 Einladung erstellen
-              </button>
+              </Press>
               <button className="btn-sm" type="button" onClick={() => setInviting(false)}>
                 Abbrechen
               </button>
@@ -254,9 +258,9 @@ function Question(props: {
   readonly busy: boolean
   readonly problem: string | null
   readonly onClose: () => void
-  readonly onPassword: (account: Api.AccountEntry) => void
+  readonly onPassword: (account: Api.AccountEntry) => unknown
   readonly onPhone: (account: Api.AccountEntry, proof: Api.Proof) => void
-  readonly onEnd: (account: Api.AccountEntry) => void
+  readonly onEnd: (account: Api.AccountEntry) => unknown
 }) {
   const { asked, busy, problem, onClose } = props
   if (asked.kind === "sheet") return <HandOver handed={asked.handed} siteName={props.siteName} onDone={onClose} />
@@ -271,13 +275,13 @@ function Question(props: {
         <p className="rg-p">Gib das Blatt {name} am besten persönlich. Bestätige vorher, dass du es bist.</p>
       </Proof>
     )
-  const confirm = (label: string, onClick: () => void) => (
+  const confirm = (label: string, onPress: () => unknown) => (
     <>
       <Problem problem={problem} />
       <div className="dlg-b">
-        <button className="btn-pri" type="button" disabled={busy} onClick={onClick}>
+        <Press className="btn-pri" disabled={busy} onPress={onPress}>
           {label}
-        </button>
+        </Press>
         <button className="btn-sm" type="button" onClick={onClose}>
           Abbrechen
         </button>

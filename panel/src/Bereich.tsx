@@ -14,8 +14,8 @@ interface View {
 }
 const START: View = { only: { kind: "all" }, query: "" }
 
-/** What the person looked for in each Area, kept while they open an entry and come back. */
-const viewsAtom = Atom.make<Readonly<Record<string, View>>>({}).pipe(Atom.keepAlive)
+/** What the person looked for in each Area, kept while they open an entry and come back (Narrowed.ts). */
+export const viewsAtom = Atom.make<Readonly<Record<string, View>>>({}).pipe(Atom.keepAlive)
 
 /** Who has something waiting on which Page, for the words of a list. */
 export const useWaiting = (drafts: ReadonlyArray<Api.TeamDraft>): Areas.Waiting => {
@@ -53,7 +53,7 @@ export function AreaRow({ area, row, today }: { readonly area: Areas.Area; reado
 }
 
 /** The Pages of an Area as a list: narrowed by an option or to what is not online, and searched by all its lines show. */
-export function Bereich(props: { readonly area: Areas.Area; readonly pages: ReadonlyArray<Api.PageSummary>; readonly drafts: ReadonlyArray<Api.TeamDraft>; readonly today: string }) {
+export function Bereich(props: { readonly area: Areas.Area; /** The Page its entries lie below, which shows them to visitors. */ readonly above: Api.PageSummary | undefined; readonly pages: ReadonlyArray<Api.PageSummary>; readonly drafts: ReadonlyArray<Api.TeamDraft>; readonly today: string }) {
   const { area, pages, today } = props
   const waiting = useWaiting(props.drafts)
   const [views, setViews] = useAtom(viewsAtom)
@@ -74,7 +74,14 @@ export function Bereich(props: { readonly area: Areas.Area; readonly pages: Read
     </ul>
   )
   const chip = (label: string, value: Areas.Only) => (
-    <button className="chip" type="button" key={label} aria-pressed={JSON.stringify(value) === JSON.stringify(only)} onClick={() => setView({ ...view, only: value })}>
+    <button
+      className="chip"
+      type="button"
+      key={label}
+      // "Alle" is all of them, so it lets go of what was typed as well.
+      aria-pressed={JSON.stringify(value) === JSON.stringify(only) && (value.kind !== "all" || !isNarrowed)}
+      onClick={() => setView(value.kind === "all" ? START : { ...view, only: value })}
+    >
       {label}
     </button>
   )
@@ -87,6 +94,12 @@ export function Bereich(props: { readonly area: Areas.Area; readonly pages: Read
           <Icon name="plus" />
           {area.start}
         </a>
+        {props.above !== undefined && (
+          <p className="screen-to">
+            Hier stehen die Einträge. Besucher sehen sie auf der{" "}
+            <a href={`#/seiten/${props.above.id}`}>Seite „{props.above.title ?? "Ohne Titel"}“</a>
+          </p>
+        )}
       </header>
       <div className="narrows">
         {(area.options.size > 0 || isWaiting > 0) && (
@@ -105,8 +118,13 @@ export function Bereich(props: { readonly area: Areas.Area; readonly pages: Read
           onChange={(event) => setView({ ...view, query: event.currentTarget.value })}
         />
       </div>
-      <p className="hint found" role="status">
-        {isNarrowed && (found.length === 0 ? "Nichts gefunden." : `${found.length.toLocaleString("de-DE")} gefunden`)}
+      <p className="hint found">
+        <span role="status">{isNarrowed && (found.length === 0 ? "Nichts gefunden." : `${found.length.toLocaleString("de-DE")} von ${all.length.toLocaleString("de-DE")}`)}</span>{" "}
+        {isNarrowed && (
+          <button className="chipbtn" type="button" onClick={() => setView(START)}>
+            Alle zeigen
+          </button>
+        )}
       </p>
       {all.length === 0 && <p className="nothing">Hier ist noch nichts.</p>}
       {area.looksAhead && ahead.length > 0 && <h2>Kommen noch</h2>}

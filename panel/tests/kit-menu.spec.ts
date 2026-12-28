@@ -52,7 +52,7 @@ for (const [width, height] of [
 
     test("the menu in the rail and the one on the page fit the window and scroll inside", async ({ page, site }) => {
       await logIn(page, site)
-      const add = page.getByRole("button", { name: "Abschnitt hinzufügen" })
+      const add = page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: "Abschnitt hinzufügen" })
       // On a phone the rail is the minimap, and the whole outline opens over the page.
       const openOutline = async () => {
         if (width < 900) await page.getByRole("button", { name: "Alle Abschnitte" }).click()
@@ -67,8 +67,9 @@ for (const [width, height] of [
       await expect(add).toBeFocused()
       if (width < 900) await page.getByRole("button", { name: "Schließen" }).click()
 
-      for (const position of [1, 5, 10]) {
-        const plus = page.getByRole("button", { name: `Abschnitt an Stelle ${position} einfügen` })
+      const onPage = page.getByRole("group", { name: "Abschnitte auf der Seite" })
+      for (const position of [1, 5, "end"]) {
+        const plus = onPage.getByRole("button", { name: position === "end" ? "Abschnitt hinzufügen" : `Abschnitt an Stelle ${position} einfügen` })
         await plus.scrollIntoViewIfNeeded()
         await plus.focus()
         await page.keyboard.press("Enter")
@@ -84,7 +85,7 @@ for (const [width, height] of [
       const last = page.getByRole("menu").getByRole("menuitem").last()
       const label = (await last.innerText()).split("\n")[0] ?? ""
       await last.click()
-      await expect(page.getByRole("region", { name: "Formular" }).getByRole("heading", { level: 1 })).toHaveText(label)
+      await expect(page.getByRole("region", { name: "Formular" }).getByRole("heading", { level: 2 }).first()).toHaveText(label)
     })
   })
 }

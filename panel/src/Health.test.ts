@@ -2,7 +2,7 @@ import { expect, test } from "vitest"
 import type { Api } from "./Api.ts"
 import { Health } from "./Health.ts"
 
-const report = (checks: Api.Doctor["checks"]): Api.Doctor => ({ checkedAt: "2026-01-05T07:00:00Z", backupStoredAt: null, checks: { php: { ok: true, version: "8.3.1" }, ...checks } })
+const report = (checks: Api.Doctor["checks"]): Api.Doctor => ({ checkedAt: "2026-01-05T07:00:00Z", backupStoredAt: "2026-01-05T03:00:00Z", checks: { php: { ok: true, version: "8.3.1" }, ...checks } })
 const verdict = (checks: Api.Doctor["checks"], warnings: ReadonlyArray<Api.Warning> = []) => Health.of(report(checks), warnings).verdict
 
 test("what the host does another way, or only slower, is no reason to call anyone", () => {
@@ -35,4 +35,13 @@ test("the text for whoever looks after the server has the check's own words and 
 test("a report counts for a day", () => {
   const doctor = report({})
   expect([Health.outdated(null), Health.outdated(doctor, new Date("2026-01-06T06:00:00Z")), Health.outdated(doctor, new Date("2026-01-06T08:00:00Z"))]).toEqual([true, false, true])
+})
+
+test("a Site that knows of no backup is not fine: the panel asks, and hands over the question", () => {
+  const unknown = { ...report({}), backupStoredAt: null }
+  const health = Health.of(unknown, [])
+  expect(health.verdict).toBe("ask")
+  expect(health.help.map(({ title }) => title)).toEqual(["Von einer Sicherung ist hier nichts bekannt"])
+  expect(Health.letter(health, unknown, "backstube-moewe.test")).toContain("Gibt es eine auf anderem Weg?")
+  expect(Health.of({ ...report({ htaccessDeny: { ok: false } }), backupStoredAt: null }, []).verdict).toBe("help")
 })

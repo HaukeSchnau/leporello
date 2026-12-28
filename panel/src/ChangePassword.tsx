@@ -4,6 +4,7 @@ import * as Result from "effect/Result"
 import { type FormEvent, useContext, useState } from "react"
 import { Api } from "./Api.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 
 type State = { readonly kind: "editing"; readonly problem: string | null } | { readonly kind: "busy" } | { readonly kind: "changed" }
@@ -53,9 +54,9 @@ export function ChangePassword({ session }: { readonly session: Api.Session }) {
       </label>
       <p className="card-lead">Mindestens 12 Zeichen. Danach bist du auf allen anderen Geräten abgemeldet.</p>
       <Problem problem={state.kind === "editing" ? state.problem : null} />
-      <button className="btn-pri" type="submit" disabled={state.kind === "busy"}>
+      <Press className="btn-pri" type="submit" running={state.kind === "busy"}>
         Passwort ändern
-      </button>
+      </Press>
     </form>
   )
 }

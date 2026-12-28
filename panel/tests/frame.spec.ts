@@ -68,7 +68,8 @@ for (const width of [1440, 390]) {
         await page.keyboard.type("Der Ofen ist repariert")
         await shot(page, "neue-neuigkeit")
         await page.keyboard.press("Enter")
-        await expect(card(page).getByRole("heading", { name: "Der Ofen ist repariert" })).toBeVisible()
+        // On a phone the new Page opens in its first Section, and the bar alone says what it is called.
+        await expect(page.getByRole("banner")).toContainText("Der Ofen ist repariert")
 
         // It is in its list, and on the start page of whoever comes back later.
         await leave(page)
@@ -121,8 +122,8 @@ for (const width of [1440, 390]) {
         await expect(card(ben)).toBeVisible()
         await openPage(ben, "Termine", true)
         await card(ben).getByRole("textbox", { name: "Titel (Pflichtfeld)" }).fill("Termine und Feste")
-        await ben.getByRole("button", { name: "Veröffentlichen" }).click()
-        await expect(ben.getByRole("button", { name: "1 Änderung rückgängig machen" })).toBeVisible()
+        await ben.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+        await expect(ben.getByRole("button", { name: "Veröffentlichung zurücknehmen" })).toBeVisible()
         await ben.context().close()
 
         await logIn(page, site)
@@ -151,7 +152,7 @@ for (const width of [1440, 390]) {
         const tree = page.getByRole("navigation", { name: "Seiten" })
         await expect(tree.getByRole("link", { name: "Startseite" })).toBeVisible()
         await expect(tree.getByRole("link", { name: "Impressum" })).toBeHidden()
-        await tree.getByText("Selten gebraucht").click()
+        await tree.getByText("Impressum und Hinweis bei falscher Adresse").click()
         await expect(tree.getByRole("link", { name: "Impressum" })).toBeVisible()
         await expect(tree.getByRole("link", { name: "Hinweis bei falscher Adresse Nicht gefunden" })).toBeVisible()
         await shot(page, "seiten")
@@ -225,7 +226,7 @@ test("on a wide screen the bar stays while the page scrolls, and the card scroll
   await page.mouse.move(700, 400)
   await page.mouse.wheel(0, 400)
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100)
-  for (const name of ["Veröffentlichen", "Schritt zurück"]) await expect(page.getByRole("button", { name })).toBeInViewport({ ratio: 1 })
+  for (const name of ["Veröffentlichen", "Schritt zurück"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 })
   await expect(page.getByRole("link", { name: "Seiten" }).first()).toBeInViewport({ ratio: 1 })
   const last = card(page).getByRole("textbox", { name: "E-Mail", exact: true })
   await expect(last).not.toBeInViewport()

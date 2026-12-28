@@ -2,6 +2,7 @@ import type * as Effect from "effect/Effect"
 import { type FormEvent, type ReactNode, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 import { QrCode } from "./QrCode.tsx"
 
@@ -50,9 +51,9 @@ export function TotpSetup(props: {
     <div className="totp">
       {started === null ? (
         <>
-          <button className={props.first === true ? "btn-pri" : "btn-sec"} type="button" disabled={busy} onClick={() => void run(Api.startTotp(props.csrf), setStarted)}>
+          <Press className={props.first === true ? "btn-pri" : "btn-sec"} disabled={busy} onPress={() => run(Api.startTotp(props.csrf), setStarted)}>
             Code vom Handy einrichten
-          </button>
+          </Press>
           {props.children}
         </>
       ) : (
@@ -89,9 +90,9 @@ export function TotpSetup(props: {
             <span className="fld-l">Sechs Ziffern vom Handy</span>
             <input className="in" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]*" required />
           </label>
-          <button className="btn-pri" type="submit" disabled={busy}>
+          <Press className="btn-pri" type="submit" running={busy}>
             Bestätigen
-          </button>
+          </Press>
         </form>
       )}
       <Problem problem={problem} />

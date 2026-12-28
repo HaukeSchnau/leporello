@@ -87,6 +87,7 @@ A phone number, an address, footer links, a slogan, social profiles, a banner: w
 | One background for the whole Page | Leave `tones()` off the Section types, and set the Tone on the Template: `->tone('dunkel')`, or `->toneField('grund')` for a select whose options are Tones. `<body data-tone="<?= $page->tone() ?>">` gives it to the layout. Such a Section then paints no background of its own, so `body[data-tone="dunkel"] { background: var(--himmel) }` in `site/theme.css` shows behind it |
 | A list of anything | `Items::make('personen', 'Personen')->entry('Person')->fields(…)`. `entry()` is the word for one of them, and the button says "Person hinzufügen" |
 | A list of sentences or words | `Items::make('punkte', 'Punkte')->fields(Text::make('satz', 'Satz')->required())`: one `Text` of one line and nothing else. It is typed like a list, Enter for the next one. Don't use a multiline `Text` with one per line |
+| The address of another website, such as a social network | `Link::make('ziel', 'Adresse')->website()`. It takes nothing else, and the panel asks for the address alone |
 | Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid, with each required `Text` or else the description below its picture |
 | A list with other entries or another order per language | `Items::make('logos', 'Logos')->perLanguage()->fields(…)`. English shows the German list until someone gives it its own in the panel. The template prints it like any list |
 | A table | `Items` with a Field for each column, printed as a `<table>`. There is no table Field |
@@ -199,6 +200,7 @@ Template::make('neuigkeit', 'Neuigkeit')->under('aktuelles')->newestFirst('datum
 - `->under('aktuelles')` keeps its Pages right under `content/aktuelles/`, so "+ Neue Seite" doesn't ask the client where news belongs. If a client moves that folder, a new Page may lie anywhere until you name the new path.
 - `->newestFirst('datum')` lists them by that date Field in the panel, `$pages->of()`, `children()` and the menu. Without it, Pages stand as the client drags them and then by folder name, `jahrgang-5` before `jahrgang-10`.
 - `->once()` is for a Template with one Page, such as the home Page or the legal notice.
+- `->description('…')` says what its Pages are for, in a few words. The panel shows it where a new Page may become one of several kinds.
 - `->default(…)` on a Field of a Template is what a new Page starts with. A date Field takes `'today'`.
 
 The Sections `termine` and `aktuelles` list the Pages, the events from the next one on:
@@ -208,7 +210,7 @@ $termine = array_filter($pages->of(\Site\TerminPage::class), static fn ($termin)
 usort($termine, static fn ($a, $b): int => $a->start->raw() <=> $b->start->raw());
 ```
 
-- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them, and with `newestFirst()` by that date across all folders. Drafts and unlisted Pages stay out, of the search too. `->search(unlisted: true)` on a Template lets the search find its unlisted Pages, such as an imprint that is in no menu, and the panel tells the client so. `->search(false)` keeps all its Pages out of the search. Filter in the template, and sort there only when a list needs another order.
+- `$pages->of()` gives the listed Pages of one Template that exist in the language being rendered, in the order the panel shows them, and with `newestFirst()` by that date across all folders. Drafts and unlisted Pages stay out, of the search too. An unlisted Page, "Nur mit Link" in the panel, is named nowhere, in no menu, list, search or sitemap. A Page that only the menu lacks, such as an imprint, is listed, with `->menuField('imMenue')` for a toggle of the Site's own that the layout reads; what else the templates do with it goes into the toggle's `help()`, which the panel shows where someone chooses. `->search(false)` keeps all its Pages out of the search. Filter in the template, and sort there only when a list needs another order.
 - Each entry is that Page, typed as in its own template, and `$termin->url()` links to it.
 - A date Field prints in the Page's language. `raw()` is the stored value, for `<time datetime>` and for sorting.
 - Leporello renders the list again when one of the Pages changes and when a date it compared passes. You don't clear any cache.

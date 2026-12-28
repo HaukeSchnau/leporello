@@ -167,7 +167,7 @@ a {
   text-align: left;
 }
 
-/* The marker's shape differs per state too, so it never depends on colour alone. */
+/* The marker's shape differs per state too, so it never depends on colour alone. Each state has the mark it has in the lists (.st-mk). */
 .dot {
   width: 8px;
   height: 8px;
@@ -177,8 +177,22 @@ a {
   transition: background-color var(--fade), box-shadow var(--fade);
 }
 
+[data-state="online"] > .dot {
+  background: var(--c-ok);
+  box-shadow: none;
+}
+
+[data-state="offline"] > .dot {
+  background: linear-gradient(135deg, transparent 43%, var(--c-mute) 43% 57%, transparent 57%);
+}
+
+[data-state="draft"] > .dot {
+  box-shadow: inset 0 0 0 2px var(--c-edit);
+}
+
 [data-state="edit"] > .dot {
   background: var(--c-edit);
+  border-radius: 1px;
   box-shadow: none;
 }
 
@@ -222,6 +236,26 @@ a {
 .btn-pri:disabled,
 .btn-sec:disabled {
   opacity: 0.4;
+}
+
+/* A press the server has not answered yet (Press.tsx). The button keeps its size, so nothing moves under the pointer. */
+button[aria-busy="true"]:has(> .press-r) {
+  position: relative;
+  cursor: progress;
+}
+.press-l {
+  display: contents;
+  visibility: hidden;
+}
+.press-l * {
+  visibility: hidden;
+}
+.press-r {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
 }
 
 /* ---------- rail ---------- */
@@ -809,14 +843,12 @@ input.in[type="time"] {
 
 .day-time {
   display: flex;
-  align-items: center;
   gap: 14px;
-  /* As high as with the time's box, so ticking it moves nothing. */
-  min-height: 2.6em;
 }
 
-.day-time .in {
-  width: auto;
+.in.time {
+  flex: none;
+  width: 5.5em;
 }
 
 .unit-wrap {
@@ -1676,6 +1708,16 @@ p.hint {
   outline: 0;
 }
 
+/* A text grows by several lines at once, so that what stands below it seldom moves. Where the browser can't, by each line. */
+@supports (height: calc-size(auto, round(up, size, 1px))) {
+  .rt-body {
+    height: calc-size(auto, round(up, size, 4lh));
+  }
+  .grow[data-lines]::after {
+    height: calc-size(auto, round(up, size, 4lh));
+  }
+}
+
 .rt-body > :first-child {
   margin-top: 0;
 }
@@ -1776,6 +1818,46 @@ p.hint {
   color: var(--c-ink);
   background: var(--c-surf);
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+  overscroll-behavior: contain;
+}
+
+/* Choosing among many: as high from the start as it gets, so that a search moves nothing. */
+.dlg-files[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, calc(100vw - 32px));
+  height: min(760px, calc(100dvh - 32px));
+  max-height: none;
+}
+
+.dlg-scroll {
+  flex: 1;
+  min-height: 0;
+  /* Room for the ring around a chosen photo. */
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dlg-scroll .lib-search {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--c-surf);
+}
+
+.dlg-scroll .img-lib {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  margin: 0 0 8px;
+}
+
+.dlg-scroll .img-pick {
+  align-content: start;
+}
+
+.dlg-scroll .img-rows {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .dlg::backdrop {
@@ -1991,6 +2073,8 @@ fieldset.img > legend {
   top: calc(var(--bar, 0px) + 4px);
   max-height: calc(100dvh - var(--bar, 0px) - 16px);
   overflow: auto;
+  /* The wheel over it moves it alone, also at its end. */
+  overscroll-behavior: contain;
 }
 
 .outline {
@@ -2147,7 +2231,25 @@ fieldset.img > legend {
 }
 
 .pk {
+  position: relative;
   display: block;
+}
+.pk-in {
+  padding-right: 22px;
+  cursor: pointer;
+}
+/* The arrow of a choice, as a select has it. */
+.pk::after {
+  content: "";
+  position: absolute;
+  right: 5px;
+  top: calc(50% - 6px);
+  width: 7px;
+  height: 7px;
+  border: solid var(--c-ink);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  pointer-events: none;
 }
 .menu-i[role="option"] {
   cursor: pointer;
@@ -2185,31 +2287,26 @@ fieldset.img > legend {
   font-size: calc(13px + var(--up));
 }
 
-.teilen-row,
-.teilen-list li {
+.teilen-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
 }
 
-.teilen-hint,
-.teilen-list {
-  color: var(--c-mute);
-}
-
-.teilen-list {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.teilen-new {
+.teilen-new,
+.teilen-link {
   display: grid;
   gap: 8px;
   justify-items: start;
+}
+
+.teilen-new p {
+  margin: 0;
+}
+
+.teilen-link {
+  width: 100%;
 }
 
 .teilen-new .fld {
@@ -2439,7 +2536,7 @@ fieldset.img > legend {
 .lib-search {
   margin-bottom: 14px;
 }
-.lib-found:not(:empty) {
+.lib-found:has(button) {
   margin-bottom: 12px;
 }
 .lib-more {
@@ -2447,12 +2544,6 @@ fieldset.img > legend {
   align-items: center;
   gap: 12px;
   margin-top: 18px;
-}
-.img-shelf {
-  margin-top: 10px;
-}
-.img-shelf .img-lib {
-  margin-top: 0;
 }
 /* Dragging a file needs a mouse. */
 @media (hover: none) {
@@ -2716,6 +2807,16 @@ video.player {
   pointer-events: auto;
 }
 
+.canvas-tools[data-below] {
+  display: flex;
+  flex-direction: column;
+  justify-content: end;
+}
+.canvas-tools[data-below] > .canvas-bar {
+  top: auto;
+  bottom: 12px;
+}
+
 .canvas-bar .rt-tools {
   padding: 5px 0;
 }
@@ -2818,6 +2919,16 @@ video.player {
 }
 .ws[data-outline]:has(> .ue-bar) {
   grid-template-areas: "lang lang lang" "outline seite card";
+}
+/* The languages stand above them until the page scrolls. */
+@media (min-width: 900px) {
+  /* At the end of a page they reach into the margin below it, or their heads would slide under the bar. */
+  .ws > :is(.outline, .ws-card) {
+    margin-bottom: -40px;
+  }
+  .ws:has(> .ue-bar) > :is(.outline, .ws-card) {
+    max-height: calc(100dvh - var(--bar, 0px) - 76px);
+  }
 }
 @media (max-width: 899px) {
   .ws:has(> .ue-bar),
@@ -3588,8 +3699,21 @@ dl.vs-times dd {
   top: -14px;
 }
 /* The card opens right below the last Section on a phone. */
-.sc-insert[data-end] .sc-plus {
+.sc-insert[data-end="card"] .sc-plus {
   top: -32px;
+}
+/* After the last Section the button has room of its own and says what it does. */
+.sc-insert[data-end="room"] .sc-plus {
+  right: auto;
+  left: 50%;
+  top: 14px;
+  height: 32px;
+  padding: 0 14px 0 10px;
+  border-radius: 16px;
+  font-size: calc(13.5px + var(--up));
+  white-space: nowrap;
+  translate: -50% 0;
+  opacity: 1;
 }
 .sc-handle {
   top: 20px;
@@ -3668,49 +3792,6 @@ dl.vs-times dd {
 
 /* ---------- where the card sits, and the minimap rail on a narrow screen ---------- */
 
-.dock {
-  position: relative;
-}
-.dock-btn {
-  position: absolute;
-  top: 14px;
-  right: 16px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 0;
-  font-size: calc(12px + var(--up));
-  color: var(--c-mute);
-}
-.dock-btn:hover {
-  color: var(--c-ink);
-}
-.dock-btn svg {
-  width: 14px;
-  height: 14px;
-}
-.dock .card-h {
-  padding-right: 150px;
-}
-@media (min-width: 900px) {
-  .ws[data-flow],
-  .ws[data-flow]:has(> .ue-bar) {
-    grid-template-columns: 196px minmax(0, 1fr);
-    grid-template-areas: "lang lang" "outline card" "outline seite";
-  }
-  /* In the flow the page scrolls, not the card. */
-  .ws[data-flow] > .ws-card {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    padding: 0;
-    margin: 0;
-  }
-  .ws[data-flow] .dock {
-    max-width: 640px;
-    margin: 0 auto;
-  }
-}
 @media (max-width: 899px) {
   /* The rail takes the mat's margin, so the page keeps its width. */
   .ws[data-outline],
@@ -3882,10 +3963,6 @@ html:has(.mm-outline) {
     width: 44px;
     height: 44px;
   }
-  .dock-btn {
-    top: 4px;
-    min-height: 44px;
-  }
   .ol-page,
   .ol-pick {
     align-items: center;
@@ -3915,6 +3992,9 @@ fieldset.lk-f {
 .lk .in {
   width: 100%;
   min-width: 0;
+}
+.lk > .fld-l {
+  margin: 6px 0 0;
 }
 
 /* ---------- what an image shows, under its buttons ---------- */
@@ -4087,7 +4167,7 @@ html {
     order: 5;
   }
   /* Right after Publish there is nothing to publish, and the message needs the room. */
-  .bar-status[data-state="pub"] ~ .bar-acts > .btn-pub:disabled {
+  .bar-status[data-state="pub"] ~ .bar-acts > :is(.btn-pub, .btn-sec:not(.btn-names)):disabled {
     display: none;
   }
   .bar-status {
@@ -4114,6 +4194,10 @@ html {
   }
   .bar-status small {
     font-size: 14px;
+  }
+  /* Beside a draft there is no room for it. Once that is online there is. */
+  .bar-status:not([data-state="pub"]) .bar-photos {
+    display: none;
   }
   /* What to do next says more there than how much is saved. */
   .bar-status:has(> .bar-why) > small {
@@ -4739,6 +4823,29 @@ a.row-a:hover,
   margin: 0 0 16px;
   border-bottom: 1px solid var(--c-line);
 }
+/* Beside the page the card scrolls below them. */
+@media (min-width: 900px) {
+  .ws-card .form-tabs {
+    position: sticky;
+    top: -4px;
+    z-index: 2;
+    background: var(--c-surf);
+  }
+}
+/* Under a Section the card is about that alone. */
+.seite-card .formular:has(.card-sec) > .card-h {
+  display: none;
+}
+/* Below the page it is the last thing there is, and still comes up to the bar. */
+.seite-card[data-below] {
+  padding-bottom: 50dvh;
+}
+.card-sec {
+  margin-bottom: 14px;
+}
+.card-sec .card-t {
+  margin: 0;
+}
 .form-tabs button {
   min-height: 34px;
   margin-bottom: -1px;
@@ -4825,11 +4932,9 @@ a.row-a:hover,
   gap: 4px 14px;
   min-height: 2.4em;
 }
-.end .end-time {
-  width: auto;
-}
-.end-day {
-  justify-self: start;
+.li-until {
+  grid-column: 1 / -1;
+  margin: 0 0 12px;
 }
 .li-name {
   overflow: hidden;
@@ -4862,11 +4967,18 @@ a.row-a:hover,
   align-items: center;
   column-gap: 8px;
 }
+/* Its button stays in the row under the pointer, and what it opens lies below the row. */
 .seite-h > .teilen {
-  order: 1;
+  display: contents;
 }
-.seite-h > .teilen:has(.teilen-new, .teilen-list, .problem) {
+.seite-h > .teilen > .teilen-row {
+  order: 1;
+  margin-bottom: 12px;
+}
+.seite-h > .teilen > .teilen-new {
+  order: 1;
   flex: 1 1 100%;
+  margin-bottom: 12px;
 }
 .seite-h > .view-hint {
   order: 2;
@@ -4901,7 +5013,22 @@ a.row-a:hover,
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  hyphens: auto;
+}
+/* A long outline scrolls, and the button at its end stays in sight. */
+.outline > .ol-stack:last-child > .ol-kit {
+  position: sticky;
+  bottom: -12px;
+  z-index: 1;
+  padding: 8px 0 12px;
+  background: var(--c-bg);
+}
+/* Where nothing hovers, the rail shows for the selected Section alone what can be done with it, so the names have room. */
+@media (min-width: 900px) and (not ((hover: hover) and (pointer: fine))) {
+  .ol-row:not(:has(> [aria-current])) > .ol-acts {
+    display: none;
+  }
 }
 @media (hover: hover) and (pointer: fine) {
   .ol-row > .ol-acts {
@@ -4924,11 +5051,13 @@ a.row-a:hover,
     min-height: 60px;
     padding-block: 6px;
   }
+  /* The name gives way first: the card below says it whole, and what visitors see is said nowhere else. */
   .bar:has(.bar-acts) > .bar-page {
-    flex: 0 1 auto;
+    flex: 0 999 auto;
+    min-width: 0;
   }
   .bar-status {
-    flex: 1 1 0;
+    flex: 1 1 250px;
     min-width: 150px;
     display: grid;
     grid-template-columns: auto minmax(0, max-content);

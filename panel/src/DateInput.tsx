@@ -6,13 +6,23 @@ import { Editor } from "./Editor.ts"
 
 // Dates: a day, with a time of day where the Schema wants one, and the end of what another date begins.
 
-/** The two boxes of a date. The time is null while none is wanted. */
-const dayAndTime = (value: unknown): { readonly day: string; readonly time: string | null } => {
-  const [day = "", time = null] = Predicate.isString(value) ? value.split("T") : []
-  return { day, time }
+/** The two boxes of a date, each "" while it is empty. A time may stand there before its day does. */
+const dayAndTime = (value: unknown): { readonly day: string; readonly time: string } => {
+  const text = Predicate.isString(value) ? value : ""
+  const at = text.indexOf("T")
+  return at === -1 ? { day: text, time: "" } : { day: text.slice(0, at), time: text.slice(at + 1) }
 }
 
-const joined = (day: string, time: string | null) => (day === "" ? null : time ? `${day}T${time}` : day)
+const joined = (day: string, time: string) => (time !== "" ? `${day}T${time}` : day === "" ? null : day)
+
+/** The time someone wrote as "14", "14:30", "14.30", "1430" or "14 Uhr", or undefined for what is none. */
+const readTime = (text: string): string | undefined => {
+  const match = /^(\d{1,2})(?:\s*(?:[:.,h]|uhr)?\s*(\d{2}))?\s*(?:uhr|h)?$/i.exec(text.trim())
+  return match === null || Number(match[1]) > 23 || Number(match[2] ?? 0) > 59 ? undefined : `${match[1]?.padStart(2, "0")}:${match[2] ?? "00"}`
+}
+
+/** Whether a time being typed may be all of it. "1" and "143" are on the way to more, and count once the person leaves. */
+const mayBeWhole = (text: string) => /^\d\d$|^\d{4}$|^\d{1,2}[:.,]\d\d$/.test(text.trim())
 
 /** What a browser gives while someone types a year: 2027 goes through 0002, 0020 and 0202. None of them is meant. */
 const isTyping = (value: string) => value.startsWith("0")
@@ -21,11 +31,50 @@ const isTyping = (value: string) => value.startsWith("0")
 const wholeYear = (value: string) => (value.startsWith("00") ? `20${value.slice(2)}` : value)
 
 interface BoxProps {
-  readonly id: string
+  readonly id?: string
   readonly className: string
   readonly "aria-invalid": boolean
   readonly "aria-describedby": string
   readonly onBlur: () => void
+}
+
+/** A box for a time of day, written the way people do. A browser's own box takes no time without its minutes, and Tab stays in it. */
+function TimeBox(props: { readonly box: Partial<BoxProps>; readonly label?: string; readonly value: string; readonly onChange: (time: string) => void }) {
+  const [typed, setTyped] = useState(props.value)
+  const [shown, setShown] = useState(props.value)
+  if (shown !== props.value) {
+    setShown(props.value)
+    setTyped(props.value)
+  }
+  const give = (time: string) => {
+    setShown(time)
+    if (time !== props.value) props.onChange(time)
+  }
+  return (
+    <input
+      type="text"
+      inputMode="decimal"
+      autoComplete="off"
+      placeholder="Uhrzeit"
+      {...props.box}
+      className={`${props.box.className ?? "in"} time`}
+      aria-label={props.label}
+      value={typed}
+      onChange={(event) => {
+        const next = event.currentTarget.value
+        setTyped(next)
+        if (next.trim() === "") give("")
+        else if (mayBeWhole(next)) give(readTime(next) ?? props.value)
+      }}
+      onBlur={() => {
+        // What is no time stays there to be mended, and the Field says so.
+        const time = readTime(typed) ?? typed.trim()
+        setTyped(time)
+        give(time)
+        props.box.onBlur?.()
+      }}
+    />
+  )
 }
 
 /** A browser's own box for a date. It gives the date on once its year is one. */
@@ -75,120 +124,89 @@ interface DateProps {
   readonly labeled: (boxes: ReactNode) => ReactNode
 }
 
-/** A date Field. One that ends what another begins asks for no more than what the start leaves open. */
+/** A date Field. One that ends what another begins asks for no more than the time, and for a day only when it is another one. */
 export function DateInput(props: DateProps) {
   const start = useAtomValue(Editor.startAtom(props.path))
-  // While the start is typed anew it is none for a moment, and the end stays what it is.
-  const last = useRef(start)
-  if (start !== null) last.current = start
-  return last.current === null ? <OwnDate {...props} /> : <EndDate {...props} start={last.current} />
+  return start === null ? <OwnDate {...props} /> : <EndDate {...props} start={start} />
+}
+
+/** The last value that had a day: while one is typed anew there is none for a moment. */
+const useLastDay = (value: unknown) => {
+  const last = useRef(value)
+  if (dayAndTime(value).day !== "") last.current = value
+  return last.current
 }
 
 function OwnDate({ field, path, controller, box, labeled }: DateProps) {
   const value = useAtomValue(Editor.valueAtom(path))
-  // The day the ends beside it were read against, also while the box is empty for a moment.
-  const last = useRef(value)
-  if (value !== null) last.current = value
-  const write = (next: string | null) => controller.writeDate(path, next, last.current)
+  // The day the ends beside it were read against.
+  const last = useLastDay(value)
+  const write = (next: string | null) => controller.writeDate(path, next, last)
   if (field.withTime !== "optional")
     return labeled(<DateBox type={field.withTime === true ? "datetime-local" : "date"} box={box} value={Predicate.isString(value) ? value : ""} onChange={(next) => write(next === "" ? null : next)} />)
-  return labeled(<DayAndTime field={field} box={box} value={value} controller={controller} onChange={write} />)
-}
-
-/** A day with a time only when the person wants one: a browser's own box for both can't leave the time out. */
-function DayAndTime(props: { readonly field: Dump.DateField; readonly box: BoxProps; readonly value: unknown; readonly min?: string; readonly focused?: boolean; readonly controller: Editor.Controller; readonly onChange: (value: string | null) => void }) {
-  const { box, value, controller } = props
-  // What the boxes hold is more than the value: a day that is being typed anew is none for a moment, and keeps its time.
-  const [typed, setTyped] = useState(() => dayAndTime(value))
-  const [shown, setShown] = useState(value)
-  if (shown !== value) {
-    setShown(value)
-    setTyped(dayAndTime(value))
-  }
-  const write = (next: typeof typed) => {
-    setTyped(next)
-    setShown(joined(next.day, next.time))
-    props.onChange(joined(next.day, next.time))
-  }
+  const { day, time } = dayAndTime(value)
   const { id: _, ...unnamed } = box
-  return (
-    <>
-      <DateBox type="date" box={box} value={typed.day} {...(props.min === undefined ? {} : { min: props.min })} focused={props.focused === true} onChange={(day) => write({ ...typed, day })} />
-      <div className="day-time" role="group" aria-label={`Uhrzeit für „${props.field.label}“`}>
-        <label className="chk">
-          <input
-            type="checkbox"
-            checked={typed.time !== null}
-            onChange={(event) => {
-              write({ ...typed, time: event.currentTarget.checked ? "" : null })
-              controller.settle()
-            }}
-          />
-          Mit Uhrzeit
-        </label>
-        {typed.time !== null && <input type="time" {...unnamed} aria-label="Uhrzeit" value={typed.time} onChange={(event) => write({ ...typed, time: event.currentTarget.value })} />}
-      </div>
-    </>
+  return labeled(
+    <div className="day-time">
+      <DateBox type="date" box={box} value={day} onChange={(next) => write(joined(next, time))} />
+      <TimeBox box={unnamed} label={`Uhrzeit für „${field.label}“`} value={time} onChange={(next) => write(joined(day, next))} />
+    </div>,
   )
 }
 
 /**
- * The end of what `start` begins. On the start's own day a time is all it takes, and where there are no times,
- * nothing. Another day starts from the start's, so nobody types the date twice.
+ * The end of what `start` begins, `start` being "" while there is none. It looks the same whatever stands in the start,
+ * so nothing moves while someone types that: a time, where the Field has one, and a tick for an end on another day,
+ * which brings the box for it. That day starts from the start's, so nobody types the date twice.
  */
 function EndDate({ field, path, controller, box, labeled, start }: DateProps & { readonly start: string }) {
   const value = useAtomValue(Editor.valueAtom(path))
-  const from = dayAndTime(start)
-  const own = dayAndTime(value)
-  const isElsewhere = value !== null && own.day !== from.day
+  const from = dayAndTime(useLastDay(start)).day
+  const { day, time } = dayAndTime(value)
   const [opened, setOpened] = useState(false)
-  const hasTimes = field.withTime !== undefined && field.withTime !== false && from.time !== null
+  // An undo that takes the end's day away takes the tick along. A day being typed anew is only gone for a moment.
+  const [shown, setShown] = useState(value)
+  if (shown !== value) {
+    setShown(value)
+    if (day === "") setOpened(false)
+  }
+  const hasTimes = field.withTime !== undefined && field.withTime !== false
+  const isElsewhere = opened || (day !== "" && day !== from)
   const write = (next: string | null) => {
+    setShown(next)
     controller.writeDate(path, next, value)
   }
-
-  if (isElsewhere || opened)
-    return labeled(
-      <>
-        {field.withTime === "optional" ? (
-          <DayAndTime field={field} box={box} value={value} min={from.day} focused={opened} controller={controller} onChange={write} />
-        ) : (
-          <DateBox
-            type={field.withTime === true ? "datetime-local" : "date"}
-            box={box}
-            value={Predicate.isString(value) ? value : ""}
-            min={field.withTime === true ? start : from.day}
-            focused={opened}
-            onChange={(next) => write(next === "" ? null : next)}
-          />
-        )}
-        <button
-          className="chipbtn end-day"
-          type="button"
-          onClick={() => {
-            setOpened(false)
-            write(hasTimes && own.time ? `${from.day}T${own.time}` : null)
-            controller.settle()
-          }}
-        >
-          Am selben Tag
-        </button>
-      </>,
-    )
+  const { id, ...unnamed } = box
   return labeled(
-    <div className="end">
-      {hasTimes ? <input type="time" {...box} className={`${box.className} end-time`} value={own.time ?? ""} onChange={(event) => write(event.currentTarget.value === "" ? null : `${from.day}T${event.currentTarget.value}`)} /> : <span id={box.id}>Am selben Tag</span>}
-      <button
-        className="chipbtn end-day"
-        type="button"
-        onClick={() => {
-          setOpened(true)
-          write(joined(from.day, own.time))
-          controller.settle()
-        }}
-      >
-        {hasTimes ? "An einem anderen Tag" : "Dauert mehrere Tage"}
-      </button>
-    </div>,
+    <>
+      <div className="end">
+        {hasTimes && <TimeBox box={box} value={time} onChange={(next) => write(isElsewhere ? joined(day, next) : next === "" ? null : joined(from, next))} />}
+        <label className="chk">
+          <input
+            type="checkbox"
+            id={hasTimes || isElsewhere ? undefined : id}
+            checked={isElsewhere}
+            onChange={(event) => {
+              const elsewhere = event.currentTarget.checked
+              setOpened(elsewhere)
+              write(elsewhere || time !== "" ? joined(from, time) : null)
+              controller.settle()
+            }}
+          />
+          {hasTimes ? "An einem anderen Tag" : "Dauert mehrere Tage"}
+        </label>
+      </div>
+      {isElsewhere && (
+        <DateBox
+          type="date"
+          box={hasTimes ? unnamed : box}
+          value={day}
+          min={from}
+          focused={opened}
+          {...(hasTimes ? { label: `Tag für „${field.label}“` } : {})}
+          onChange={(next) => write(joined(next, time))}
+        />
+      )}
+    </>,
   )
 }

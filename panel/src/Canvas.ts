@@ -126,9 +126,16 @@ export const focus = (host: HTMLElement) => {
   if (small) requestAnimationFrame(() => host.style.setProperty("font-size", size, priority))
 }
 
+/** Keeps room free below the last Section of each stack, for the button that adds one there. */
+export const keepEnds = (page: Document, sections: ReadonlyArray<string>) => {
+  const css = sections.length === 0 ? "" : `${sections.map((section) => `[${SECTION}="${CSS.escape(section)}"]`).join(", ")} { margin-bottom: 60px !important; }`
+  const style = ownStyle(page, "ends")
+  if (style.textContent !== css) style.textContent = css
+}
+
 /** Keeps room free below a Section for the card, or below none. */
 export const keepRoom = (page: Document, room: { readonly section: string; readonly height: number } | null) => {
-  ownStyle(page, "room").textContent = room === null ? "" : `[${SECTION}="${CSS.escape(room.section)}"] { margin-bottom: ${room.height}px !important; }`
+  ownStyle(page, "room").textContent = room === null ? "" : `[${SECTION}][${SECTION}="${CSS.escape(room.section)}"] { margin-bottom: ${room.height}px !important; }`
 }
 
 /** An event's target as an element. The frame's nodes are of its own window, so `instanceof Element` would miss them. */

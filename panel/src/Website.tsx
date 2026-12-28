@@ -20,7 +20,7 @@ export function WebsiteLink(props: { readonly page: Api.PageSummary | undefined 
   return (
     <p className="web">
       <a className="btn-sm web-a" href={url} target={OneTab.WEBSITE}>
-        Seite auf der Website ansehen
+        Auf der Website ansehen
       </a>
     </p>
   )
@@ -44,7 +44,7 @@ export function SeeOnline(props: { readonly page: Api.PageSummary | undefined })
   const url = useWebsiteUrl(props.page)
   return url === undefined ? null : (
     <a className="web-see" href={url} target={OneTab.WEBSITE}>
-      Seite ansehen
+      Auf der Website ansehen
     </a>
   )
 }

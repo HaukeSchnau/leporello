@@ -93,7 +93,7 @@ for (const width of [390, 1440]) {
       // This device keeps working on its fresh session.
       await openPage(page, "Brotbackkurs")
       await page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true }).fill("Brotbackkurs am Hafen")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Veröffentlicht. Die Seite ist online.")
       await phone.context().close()
     })

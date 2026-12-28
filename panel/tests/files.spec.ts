@@ -103,7 +103,7 @@ for (const width of [1440, 390]) {
     test("a new version stands beside the one online until one press puts it online on every Page, whenever the tab closes", async ({ page, site }) => {
       await withDownloads(site)
       await writePage(site, "downloads", "pg_01JFQ9D0WN10ADS00000000000", "downloads", { title: "Downloads", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
-      await writePage(site, "verein", "pg_01JFQ9VERE1N00000000000000", "downloads", { title: "Förderverein", eintraege: [item(1, { datei: PREISLISTE, name: null })] })
+      await writePage(site, "verein", "pg_01JFQ9VERE1N00000000000000", "downloads", { title: "Förderverein", eintraege: [item(1, { datei: PREISLISTE, name: "Was der Beitrag kostet" })] })
       await logIn(page, site)
       await toLibrary(page, "Dokumente")
       const row = library(page, "Dokumente").getByRole("listitem").filter({ hasText: "Preisliste" })
@@ -119,6 +119,9 @@ for (const width of [1440, 390]) {
       await expect(next.locator("[data-shown] canvas")).toBeVisible()
       await expect(file.getByRole("figure", { name: "Jetzt online" }).locator("[data-shown] canvas")).toBeVisible()
       await expect(file.getByRole("list", { name: "Steht auf" }).getByRole("link")).toHaveText(["Downloads", "Förderverein"])
+      // A name leads to where visitors see the document, and what stands beside it there leads to where one changes that.
+      await expect(file.getByRole("link", { name: "Förderverein" })).toHaveAttribute("href", "/verein/")
+      await expect(file.getByRole("listitem").filter({ hasText: "Förderverein" })).toContainText("Dort steht: „Was der Beitrag kostet“")
       await expect(status(page)).toContainText("Online ist noch die bisherige Fassung")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
       await shot(page, "neue-fassung", width)
@@ -129,7 +132,7 @@ for (const width of [1440, 390]) {
       await expect(waiting).toContainText(/Neue Fassung der Datei\s*von dir, heute/)
       await shot(again, "start-neue-fassung", width)
       await waiting.getByRole("link").click()
-      await again.getByRole("button", { name: "Veröffentlichen" }).click()
+      await again.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
 
       await expect(status(again)).toContainText("Veröffentlicht. Die neue Fassung ist online.")
       const after = await fileOf(site, PREISLISTE)
@@ -144,7 +147,7 @@ for (const width of [1440, 390]) {
       await again.getByRole("list", { name: "Frühere Fassungen" }).getByRole("button", { name: "Zurückholen" }).click()
       await expect(status(again)).toContainText("Online ist noch die bisherige Fassung")
       expect(await fileOf(site, PREISLISTE)).toBe(after)
-      await again.getByRole("button", { name: "Veröffentlichen" }).click()
+      await again.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(again)).toContainText("Die neue Fassung ist online.")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
 
@@ -287,7 +290,7 @@ for (const width of [1440, 390]) {
       await expect(photo).toHaveAccessibleName(/20 % von links, 10 % von oben/)
       await expect(page.getByText("gibt es so nicht mehr")).toHaveCount(0)
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert: 1 Änderung")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("online")
       expect(await (await fetch(`${site.url}/album/`)).text()).toMatch(/data-crop="karte" style="object-position: 20% 10%"/)
 
@@ -320,7 +323,7 @@ for (const width of [1440, 390]) {
       await toLibrary(page, "Fotos")
       await library(page, "Fotos").getByLabel("Fotos hochladen").setInputFiles([await site.photo("Lauf.jpg", 900, 600), await site.photo("Chor.jpg", 600, 900), await site.photo("Labor.jpg", 800, 800)])
       await expect(library(page, "Fotos").getByText("3 von 3 Dateien hochgeladen")).toBeVisible({ timeout: 40_000 })
-      await library(page, "Fotos").getByRole("button", { name: "Ohne Beschreibung (3)" }).click()
+      await library(page, "Fotos").getByRole("button", { name: "Ohne Beschreibung" }).click()
       const before = await logged(site)
       for (const [name, text] of [["Lauf", "Zwei Kinder laufen über die Wiese"], ["Chor", "Der Chor singt in der Aula"], ["Labor", "Ein Versuch im Labor"]] as const)
         await library(page, "Fotos").getByLabel(`Beschreibung für ${name}`).fill(text)
@@ -328,9 +331,9 @@ for (const width of [1440, 390]) {
       await library(page, "Fotos").getByRole("button", { name: "3 Beschreibungen veröffentlichen" }).click()
       await expect(toast(page)).toContainText("3 Beschreibungen sind online.")
       expect(Number(await logged(site))).toBeLessThanOrEqual(Number(before) + 2)
-      await expect(library(page, "Fotos").getByRole("list", { name: "Fotos" })).not.toContainText("ohne Beschreibung")
+      await expect(library(page, "Fotos").getByRole("button", { name: "Ohne Beschreibung" })).toHaveCount(0)
       await toast(page).getByRole("button", { name: "Rückgängig" }).click()
-      await expect(library(page, "Fotos").getByRole("button", { name: "Ohne Beschreibung (3)" })).toBeVisible()
+      await expect(library(page, "Fotos").getByRole("list", { name: "Fotos ohne Beschreibung" }).getByRole("listitem")).toHaveCount(3)
     })
 
     test("a gallery takes several photos first, and each is described where it stands", async ({ page, site }) => {
@@ -358,9 +361,20 @@ for (const width of [1440, 390]) {
       await list.getByRole("checkbox", { name: "Chor" }).check()
       await list.getByRole("button", { name: "1 Foto einfügen" }).click()
       await expect(list.getByRole("group", { name: /^Eintrag/ })).toHaveCount(4)
+      // The two that are new here say nothing yet, which stands beside the button and holds nobody up.
+      const missing = page.locator(".bar-status").getByRole("button", { name: "2 Fotos ohne Beschreibung" })
+      if (width === 390) await expect(missing).toHaveCount(0)
+      else {
+        await expect(missing).toBeVisible()
+        await shot(page, "ohne-beschreibung", width)
+        await missing.click()
+        await list.getByRole("group", { name: "Eintrag 2" }).getByLabel("Beschreibung").fill("Kinder beim Lauf")
+      }
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Die Seite ist online.")
+      await expect(page.locator(".bar-status").getByRole("button", { name: width === 390 ? "2 Fotos ohne Beschreibung" : "1 Foto ohne Beschreibung" })).toBeVisible()
+      await shot(page, "ohne-beschreibung-online", width)
       expect(await fields(site, `media/${BROT}/media.json`)).toMatchObject({ alt: "Ein dunkler Laib auf einem Brett" })
     })
 

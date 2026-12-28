@@ -572,12 +572,26 @@ final readonly class EditingChangeSets
      */
     public function discarded(string $author): array
     {
-        $records = [];
-        foreach ($this->pending() as $set) {
-            if ($set->author === $author && ($set->wasTaken() || ($set->status === 'rejected' && $set->rejectedBy() === ChangeSet::DISCARD))) {
-                $records[] = $set;
-            }
-        }
+        return $this->ended(static fn (ChangeSet $set): bool => $set->author === $author && ($set->wasTaken() || ($set->status === 'rejected' && $set->rejectedBy() === ChangeSet::DISCARD)));
+    }
+
+    /**
+     * The drafts $author discarded in the last 30 days, which restore() brings back.
+     *
+     * @return list<ChangeSet>
+     */
+    public function dropped(string $author): array
+    {
+        return $this->ended(static fn (ChangeSet $set): bool => $set->isDroppedBy($author, (string) $set->record()));
+    }
+
+    /**
+     * @param \Closure(ChangeSet): bool $which
+     * @return list<ChangeSet> the last one first
+     */
+    private function ended(\Closure $which): array
+    {
+        $records = array_values(array_filter(iterator_to_array($this->pending(), false), $which));
         usort($records, static fn (ChangeSet $a, ChangeSet $b) => [$b->rejectedAt(), $b->id] <=> [$a->rejectedAt(), $a->id]);
 
         return $records;

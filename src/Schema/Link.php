@@ -18,6 +18,16 @@ final class Link extends Field
     /** URI unreserved characters, plus `=` for fragments such as a PDF's `#page=2`. */
     private const string FRAGMENT = '/\A[A-Za-z0-9._~=-]+\z/';
 
+    private bool $website = false;
+
+    /** Only the address of another website, such as a profile in a social network. The panel then asks for the address alone. */
+    public function website(): static
+    {
+        $this->website = true;
+
+        return $this;
+    }
+
     public static function allows(string $href): bool
     {
         return preg_match(self::EXTERNAL, $href) === 1 || self::reference($href) !== null;
@@ -50,8 +60,17 @@ final class Link extends Field
         return 'link';
     }
 
+    protected function rules(): array
+    {
+        return $this->website ? ['website' => true] : [];
+    }
+
     protected function valueProblems(mixed $value): array
     {
-        return self::hrefProblems($value);
+        $problems = self::hrefProblems($value);
+
+        return $problems !== [] || !$this->website || (is_string($value) && preg_match('~\Ahttps?://~i', $value) === 1)
+            ? $problems
+            : ['only the http or https address of a website is allowed here, got ' . self::show($value)];
     }
 }

@@ -19,7 +19,7 @@ const open = async (page: Page, title: string) => {
 
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 const address = (page: Page) => page.getByRole("textbox", { name: "Adresse", exact: true })
@@ -97,6 +97,9 @@ for (const width of [1440, 390]) {
       await expect(hint).toHaveCount(0)
       if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/neue-seite-${width}.png`, fullPage: true })
       await publish(page)
+      await expect(address(page)).toHaveValue("anfahrt")
+      await expect(hint, "Nothing leads on from an address that stays.").toHaveCount(0)
+      await address(page).fill("so-kommst-du-her")
       await expect(hint).toBeVisible()
     })
 

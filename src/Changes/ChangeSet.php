@@ -22,8 +22,8 @@ final readonly class ChangeSet
     /** Optional keys a Change set carries through to its log entry, in file order around `appliedAt`. */
     private const array BEFORE_APPLIED = ['createdAt', 'approvedBy'];
     private const array AFTER_APPLIED = ['publishAt', 'revertAt', 'reverts', 'note'];
-    /** Keys only a pending file carries, which never reach the log: when an editing set was last saved, the Page it edits when it changes only photos on it, and who rejected a set, when and why. */
-    private const array PENDING_ONLY = ['updatedAt', 'record', 'rejectedBy', 'rejectedAt', 'reason'];
+    /** Keys only a pending file carries: when an editing set was last saved, the Page it edits when it changes only photos on it, who wrote it when someone took it over from them, and who rejected a set, when and why. */
+    private const array PENDING_ONLY = ['updatedAt', 'record', 'writtenBy', 'rejectedBy', 'rejectedAt', 'reason'];
     private const array STATUSES = ['editing', 'proposed', 'approved', 'conflicted', 'rejected'];
 
     /** Who discards an editing set left untouched for too long. */
@@ -315,7 +315,7 @@ final readonly class ChangeSet
     /** @param list<FieldChange> $changes */
     public function withChanges(array $changes): self
     {
-        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $this->pending);
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $this->pending, $this->redaction, $this->appliedAt);
     }
 
     /**
@@ -372,6 +372,26 @@ final readonly class ChangeSet
         return $this->approvedBy() ?? $this->author;
     }
 
+    /** The person who wrote this set in the log, when somebody else put it online. */
+    public function writtenBy(): ?string
+    {
+        return str_starts_with($this->author, 'user:') && $this->author !== $this->answersFor() ? $this->author : null;
+    }
+
+    /** @return array<string, string> who wrote this pending set before it changed hands, for the set that follows it */
+    private function writer(): array
+    {
+        return array_intersect_key($this->pending, ['writtenBy' => true]);
+    }
+
+    /** This draft, into which its author took what $draft holds. The first person it came from is the one the log names. */
+    public function with(self $draft): self
+    {
+        $pending = $this->pending + $draft->writer() + ['writtenBy' => $draft->author];
+
+        return new self($this->id, $this->status, $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, $this->conflicts, $this->migration, $pending);
+    }
+
     /** Why a person rejected this Proposal, if they said. */
     public function reason(): ?string
     {
@@ -407,7 +427,7 @@ final readonly class ChangeSet
      */
     public function edited(array $changes, string $now): self
     {
-        return new self($this->id, 'editing', $this->format, $this->author, $this->meta, $changes, ($this->rev ?? 0) + 1, $this->baseSeq, pending: ['updatedAt' => $now]);
+        return new self($this->id, 'editing', $this->format, $this->author, $this->meta, $changes, ($this->rev ?? 0) + 1, $this->baseSeq, pending: ['updatedAt' => $now] + $this->writer());
     }
 
     /**
@@ -424,7 +444,7 @@ final readonly class ChangeSet
     /** This set approved by $by, who the log then names: a Proposal an Assistant publishes, or a set a person resolved. */
     public function approved(string $by): self
     {
-        return new self($this->id, 'approved', $this->format, $this->author, ['approvedBy' => $by] + $this->meta, $this->changes, migration: $this->migration);
+        return new self($this->id, 'approved', $this->format, $this->author, ['approvedBy' => $by] + $this->meta, $this->changes, migration: $this->migration, pending: $this->writer());
     }
 
     /** This Proposal rejected by $by, with their reason if they gave one: the record its Assistant reads, until pruning deletes it. */
@@ -468,7 +488,7 @@ final readonly class ChangeSet
     {
         $meta = ['approvedBy' => $by, 'publishAt' => $publishAt] + array_filter(['revertAt' => $revertAt], is_string(...)) + array_diff_key($this->meta, ['revertAt' => true]);
 
-        return new self($this->id, 'approved', $this->format, $this->author, $meta, $this->changes, $this->rev, $this->baseSeq);
+        return new self($this->id, 'approved', $this->format, $this->author, $meta, $this->changes, $this->rev, $this->baseSeq, pending: $this->writer());
     }
 
     /**
@@ -479,7 +499,7 @@ final readonly class ChangeSet
     {
         $meta = array_diff_key($this->meta, ['approvedBy' => true, 'publishAt' => true, 'revertAt' => true, 'reverts' => true]);
 
-        return new self($id, 'editing', $this->format, $author, $meta, array_values(array_filter($this->changes, static fn (FieldChange $change): bool => $change->field !== Page::SORT)), ($this->rev ?? 0) + 1, $this->baseSeq ?? $head, pending: ['updatedAt' => $now]);
+        return new self($id, 'editing', $this->format, $author, $meta, array_values(array_filter($this->changes, static fn (FieldChange $change): bool => $change->field !== Page::SORT)), ($this->rev ?? 0) + 1, $this->baseSeq ?? $head, pending: ['updatedAt' => $now] + $this->writer() + ($this->author === $author || !str_starts_with($this->author, 'user:') ? [] : ['writtenBy' => $this->author]));
     }
 
     /** Whether this is the `rv_` set that ends a scheduled change. */
@@ -494,7 +514,7 @@ final readonly class ChangeSet
      */
     public function discarded(string $now): self
     {
-        $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => self::DISCARD, 'rejectedAt' => $now, 'reason' => 'no one saved it for 90 days'];
+        $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => self::DISCARD, 'rejectedAt' => $now, 'reason' => 'no one saved it for 90 days'] + $this->writer();
 
         return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, pending: $pending);
     }
@@ -502,7 +522,7 @@ final readonly class ChangeSet
     /** This editing set discarded by its author. It stays in `pending/` like one no one saved, so that they can have it back. */
     public function droppedByAuthor(string $now): self
     {
-        $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => $this->author, 'rejectedAt' => $now];
+        $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => $this->author, 'rejectedAt' => $now] + $this->writer();
 
         return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, pending: $pending);
     }
@@ -520,7 +540,7 @@ final readonly class ChangeSet
     {
         $record = array_intersect_key($this->pending, ['record' => true]);
 
-        return new self($id, 'editing', $this->format, $author, $this->meta, $this->changes, 1, $this->baseSeq, pending: ['updatedAt' => $now] + $record);
+        return new self($id, 'editing', $this->format, $author, $this->meta, $this->changes, 1, $this->baseSeq, pending: ['updatedAt' => $now] + $record + $this->writer() + ['writtenBy' => $this->author]);
     }
 
     /**
@@ -530,7 +550,7 @@ final readonly class ChangeSet
      */
     public function leftWith(string $id, array $changes): self
     {
-        return new self($id, 'editing', $this->format, $this->author, $this->meta, $changes, 1, $this->baseSeq, pending: ['updatedAt' => (string) $this->updatedAt()]);
+        return new self($id, 'editing', $this->format, $this->author, $this->meta, $changes, 1, $this->baseSeq, pending: ['updatedAt' => (string) $this->updatedAt()] + $this->writer());
     }
 
     /** Whether someone else took this draft over from its author. */
@@ -763,12 +783,18 @@ final readonly class ChangeSet
         );
     }
 
-    /** The log entry: the same changes, as FieldChange::toLog() writes them, plus `seq` and `appliedAt`, and no `status`. */
+    /**
+     * The log entry: the same changes, as FieldChange::toLog() writes them, plus `seq` and `appliedAt`, and no `status`.
+     * Its `author` is who wrote it. Whoever took the draft over and put it online stands as `approvedBy`.
+     */
     public function toLogEntry(int $seq, string $appliedAt): string
     {
+        $writer = $this->writer()['writtenBy'] ?? $this->author;
+        $approved = $writer === $this->author ? [] : ['approvedBy' => $this->answersFor()];
+
         return Json::encode(
-            ['seq' => $seq, 'id' => $this->id, 'format' => $this->format, 'author' => $this->author]
-            + $this->meta(self::BEFORE_APPLIED)
+            ['seq' => $seq, 'id' => $this->id, 'format' => $this->format, 'author' => $writer]
+            + array_merge($this->meta(self::BEFORE_APPLIED), $approved)
             + ['appliedAt' => $appliedAt]
             + $this->meta(self::AFTER_APPLIED)
             + $this->migrationJson()

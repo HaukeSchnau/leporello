@@ -7,6 +7,7 @@ import { useSiteName } from "./Brand.tsx"
 import { NameField } from "./OwnName.tsx"
 import { Panel } from "./Panel.ts"
 import { People } from "./People.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 
 type Link =
@@ -111,9 +112,9 @@ export function Welcome({ token, kind }: { readonly token: string; readonly kind
           Passwort anzeigen
         </label>
         <Problem problem={problem} />
-        <button className="btn-pri" type="submit" disabled={busy}>
+        <Press className="btn-pri" type="submit" running={busy}>
           Passwort speichern
-        </button>
+        </Press>
       </form>
     </main>
   )

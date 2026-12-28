@@ -16,7 +16,7 @@ const open = async (page: Page, site: Site, title: string) => {
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 
@@ -69,7 +69,7 @@ for (const width of [1440, 390]) {
 
       await expect(editor).toContainText("Brot wie früher")
       await expect(toolbar.getByRole("button")).toHaveText(["Fett", "Kursiv", "Link", "Liste"])
-      await expect(toolbar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Große Überschrift", "Kleine Überschrift"])
+      await expect(toolbar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Zwischenüberschrift", "Kleinere Zwischenüberschrift"])
 
       await clear(page, editor)
       await paste(
@@ -130,18 +130,18 @@ for (const width of [1440, 390]) {
 
       const dialog = page.getByRole("dialog", { name: "Wohin führt der Link?" })
       const linked = (href: string) => ({ type: "doc", content: [paragraph(text("Zum Kurs", { type: "link", attrs: { href } }))] })
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect(dialog.getByRole("alert")).toContainText("Wähl aus, wohin der Link führen soll.")
       const address = dialog.getByRole("combobox", { name: "Wohin soll der Link führen?" })
       for (const typed of ["javascript:alert(1)", "ftp://example.org/", "nirgends"]) {
         await address.fill(typed)
         await expect(dialog.getByRole("option")).toHaveCount(0)
-        await dialog.getByRole("button", { name: "Übernehmen" }).click()
+        await dialog.getByRole("button", { name: "Link setzen" }).click()
         await expect(dialog.getByRole("alert")).toContainText("Wähl aus, wohin der Link führen soll.")
       }
       // An address that was typed counts, also for whoever goes straight on.
       await address.fill("example.org/kurs")
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect(dialog).toBeHidden()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked("https://example.org/kurs"))
 
@@ -152,7 +152,7 @@ for (const width of [1440, 390]) {
       await expect(address).toHaveValue("https://example.org/kurs")
       await page.keyboard.type("kurse@example.org")
       await page.keyboard.press("Enter")
-      await expect(dialog.getByRole("button", { name: "Übernehmen" })).toBeFocused()
+      await expect(dialog.getByRole("button", { name: "Link setzen" })).toBeFocused()
       await page.keyboard.press("Enter")
       await expect(dialog).toBeHidden()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked("mailto:kurse@example.org"))
@@ -160,9 +160,55 @@ for (const width of [1440, 390]) {
       await editor.getByRole("link", { name: "Zum Kurs" }).click()
       await page.keyboard.press("ControlOrMeta+k")
       await chooseTarget(dialog, "brotback", /^Brotbackkurs/)
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect(dialog).toBeHidden()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked(KURS))
+    })
+
+    test("with nothing marked, the word the cursor stands in or at is what gets the link", async ({ page, site }) => {
+      const formular = await open(page, site, "Neu in der Backstube")
+      const editor = formular.getByRole("textbox", { name: "Text" })
+      await clear(page, editor)
+      await page.keyboard.type("Zu den Möwen-Kursen gehen")
+      const link = formular.getByRole("toolbar", { name: "Text formatieren" }).getByRole("button", { name: "Link" })
+      const dialog = page.getByRole("dialog", { name: "Wohin führt der Link?" })
+      const href = { type: "link", attrs: { href: KURS } }
+      for (let i = 0; i < " gehen".length + 4; i++) await page.keyboard.press("ArrowLeft")
+      await link.click()
+      await expect(dialog.getByRole("button", { name: "Abbrechen" }), "One way out, not two.").toHaveCount(1)
+      await chooseTarget(dialog, "brotback", /^Brotbackkurs/)
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
+      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Zu den "), text("Möwen-Kursen", href), text(" gehen"))] })
+
+      // Escape leaves the window with the search in it, and the cursor is back in the text.
+      await editor.getByText("gehen").click()
+      await page.keyboard.press("End")
+      await link.click()
+      await page.keyboard.press("Escape")
+      await expect(dialog).toBeHidden()
+      await expect(editor).toBeFocused()
+
+      // Where no word is, the link brings its own.
+      await page.keyboard.press("End")
+      await page.keyboard.type(": ")
+      await link.click()
+      await chooseTarget(dialog, "brotback", /^Brotbackkurs/)
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
+      await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Zu den "), text("Möwen-Kursen", href), text(" gehen: "), text("Brotbackkurs", href))] })
+    })
+
+    test("what stands below a text moves once in several lines, not with each", async ({ page, site }) => {
+      const formular = await open(page, site, "Neu in der Backstube")
+      const editor = formular.getByRole("textbox", { name: "Text" })
+      await clear(page, editor)
+      const heights = new Set<number | undefined>()
+      for (let i = 0; i < 10; i++) {
+        await page.keyboard.type(`Zeile ${i}`)
+        await page.keyboard.press("Shift+Enter")
+        heights.add((await editor.boundingBox())?.height)
+      }
+      expect(heights.size).toBeLessThanOrEqual(3)
+      expect(await editor.evaluate((box) => box.scrollHeight <= box.clientHeight)).toBe(true)
     })
 
     test("a table pasted from a spreadsheet keeps its cell texts apart", async ({ page, site }) => {
@@ -188,8 +234,14 @@ for (const width of [1440, 390]) {
       const dialog = page.getByRole("dialog", { name: "Bild" })
       await dialog.getByLabel("Alternativtext (Pflichtfeld)").fill("Ein frischer Laib")
       const bild = dialog.getByRole("group", { name: "Bild (Pflichtfeld)" })
+      const library = page.getByRole("dialog", { name: "Aus den Fotos wählen" })
       await bild.getByRole("button", { name: "Aus den Fotos wählen" }).click()
       await expect(bild).toContainText("Bitte füll dieses Feld aus.")
+      await page.keyboard.press("Escape")
+      await expect(library).toBeHidden()
+      await expect(dialog, "The window it was opened from stays.").toBeVisible()
+      await expect(status(page).getByRole("button", { name: "„Bild“ fehlt noch", includeHidden: true })).toBeAttached()
+      await bild.getByRole("button", { name: "Aus den Fotos wählen" }).click()
       await expect(page.getByText("is required")).toHaveCount(0)
       if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/bild-fehlt-${width}.png` })
 
@@ -210,6 +262,7 @@ for (const width of [1440, 390]) {
       await bild.getByRole("button", { name: "Aus den Fotos wählen" }).click()
       await bild.getByRole("radiogroup", { name: "Fotos" }).getByRole("radio", { name: "Ein Laib Brot" }).click()
       await expect(bild).toContainText("Ein Laib Brot")
+      await expect(dialog.getByRole("button", { name: /ntfernen$/ }), "One button takes the picture away.").toHaveText(["Aus dem Text entfernen"])
       await dialog.getByLabel("Alternativtext (Pflichtfeld)").fill("Ein frischer Laib")
       await dialog.getByRole("button", { name: "Fertig" }).click()
       await expect(dialog).toBeHidden()
@@ -303,7 +356,7 @@ for (const width of [1440, 390]) {
       const toolbar = formular.getByRole("toolbar", { name: "Text formatieren" })
       await clear(page, editor)
 
-      await toolbar.getByRole("combobox", { name: "Textart" }).selectOption({ label: "Große Überschrift" })
+      await toolbar.getByRole("combobox", { name: "Textart" }).selectOption({ label: "Zwischenüberschrift" })
       await page.keyboard.type("Brot")
       await page.keyboard.press("Enter")
       await page.keyboard.type("Ab ")
@@ -326,7 +379,7 @@ for (const width of [1440, 390]) {
       await toolbar.getByRole("button", { name: "Link" }).click()
       await page.keyboard.type("https://example.org/dinkel?sorte=1&gross=ja")
       await page.keyboard.press("Enter")
-      await expect(page.getByRole("dialog").getByRole("button", { name: "Übernehmen" })).toBeFocused()
+      await expect(page.getByRole("dialog").getByRole("button", { name: "Link setzen" })).toBeFocused()
       await page.keyboard.press("Enter")
       // The editor takes the focus back a frame after the dialog closes.
       await expect(editor).toBeFocused()

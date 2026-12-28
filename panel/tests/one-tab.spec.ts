@@ -10,7 +10,7 @@ test("panel and website keep one tab each", async ({ page, site, context }) => {
   await site.secondFactor(page)
   await expect(places(page)).toBeVisible()
   await page.goto(`${site.url}/panel/#/seiten/${KURS}`)
-  const link = page.getByRole("link", { name: "Seite auf der Website ansehen" })
+  const link = page.getByRole("link", { name: "Auf der Website ansehen" })
   const [website] = await Promise.all([context.waitForEvent("page"), link.click()])
   await expect(website).toHaveURL(`${site.url}/termine/brotbackkurs/`)
   await website.waitForLoadState()

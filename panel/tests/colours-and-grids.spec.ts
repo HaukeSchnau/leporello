@@ -31,7 +31,7 @@ const open = async (page: Page, title: string) => {
 }
 
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("online")
 }
 
@@ -187,7 +187,7 @@ for (const width of [1440, 390]) {
       await expect(name).toBeVisible()
       const missing = page.getByRole("button", { name: "„Name des Ortes“ fehlt noch" })
       await expect(missing, "What just appeared is no mistake yet.").toHaveCount(0)
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(missing).toBeVisible()
       await shot(page, "feld-erscheint", width)
       await missing.press("Enter")
@@ -311,19 +311,18 @@ for (const width of [1440, 390]) {
       await open(page, "Über die Backstube")
       const rail = page.getByRole("navigation", { name: "Abschnitte" })
       const day = formular(page).getByLabel("Gilt ab", { exact: true })
-      const withTime = formular(page).getByRole("checkbox", { name: "Mit Uhrzeit" })
+      const time = formular(page).getByLabel("Uhrzeit für „Gilt ab“")
       await rail.getByRole("button", { name: /^Abschnitt 1:/ }).click()
       await day.fill("2027-05-08")
-      await withTime.check()
-      await formular(page).getByRole("group", { name: "Uhrzeit für „Gilt ab“" }).getByLabel("Uhrzeit", { exact: true }).fill("19:30")
+      await time.fill("19:30")
       await day.fill("")
       await day.blur()
-      await expect(withTime, "A day that is typed anew keeps its time.").toBeChecked()
+      await expect(time, "A day that is typed anew keeps its time.").toHaveValue("19:30")
 
       await rail.getByRole("button", { name: /^Abschnitt 2:/ }).click()
 
       await expect(day).toHaveValue("")
-      await expect(withTime).not.toBeChecked()
+      await expect(time).toHaveValue("")
     })
 
     test("a date takes a time only when the person wants one", async ({ page, site }) => {
@@ -331,38 +330,31 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await open(page, "Brotbackkurs")
       const field = formular(page).locator(".fe", { has: page.getByLabel("Beginn (Pflichtfeld)") })
-      const [day, wants, time] = [field.getByLabel("Beginn (Pflichtfeld)"), field.getByLabel("Mit Uhrzeit"), field.getByLabel("Uhrzeit", { exact: true })]
+      const [day, time] = [field.getByLabel("Beginn (Pflichtfeld)"), field.getByLabel("Uhrzeit für „Beginn“")]
       const stored = async () => (await fieldsOf(site, "termine/brotbackkurs")).start
       await expect(day).toHaveValue("2027-02-14")
-      await expect(wants).toBeChecked()
       await expect(time).toHaveValue("10:00")
       await field.scrollIntoViewIfNeeded()
       await shot(page, "datum-mit-uhrzeit", width)
 
-      await wants.focus()
-      await page.keyboard.press("Space")
-      await expect(time).toHaveCount(0)
+      await time.fill("")
       await expect(day).toHaveValue("2027-02-14")
       await shot(page, "datum-ohne-uhrzeit", width)
       await publish(page)
       expect(await stored()).toBe("2027-02-14")
       expect(await site.check()).toEqual([])
       await page.reload()
-      await expect(wants).not.toBeChecked()
+      await expect(time).toHaveValue("")
 
-      await wants.check()
-      await expect(status(page), "An empty time is no change.").toHaveText("Online")
-      await page.keyboard.press("Tab")
-      await expect(time).toBeFocused()
       await time.fill("18:30")
       await day.fill("")
       await day.blur()
-      await expect(day).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
+      await expect(day).toHaveAccessibleDescription("Bitte gib auch den Tag an.")
       await day.fill("2027-02-15")
       await expect(time, "A day typed anew keeps the time.").toHaveValue("18:30")
       await day.blur()
       await saved(page)
-      await wants.uncheck()
+      await time.fill("")
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(time).toHaveValue("18:30")
       await publish(page)

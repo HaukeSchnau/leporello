@@ -3,6 +3,7 @@ import { type FormEvent, useContext, useId, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 
 /** Asks for the name colleagues see. */
@@ -46,9 +47,9 @@ export function OwnName({ session }: { readonly session: Api.Session }) {
   return (
     <form className="login" onSubmit={submit}>
       <NameField name={session.account.name} />
-      <button className="btn-sec" type="submit" disabled={busy}>
+      <Press className="btn-sec" type="submit" running={busy}>
         Namen speichern
-      </button>
+      </Press>
       {said !== null && (
         <p className="card-lead" role="status">
           {said}

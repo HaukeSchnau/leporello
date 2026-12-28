@@ -32,6 +32,8 @@ const common = {
   setting: Schema.optionalKey(Schema.Boolean),
   /** Whether its value differs per language, so it holds Translations. */
   translatable: Schema.optionalKey(Schema.Boolean),
+  /** What a new Page starts with. */
+  default: Schema.optionalKey(Schema.Unknown),
 }
 
 const TextField = Schema.Struct({
@@ -43,8 +45,16 @@ const TextField = Schema.Struct({
 export interface TextField extends Schema.Schema.Type<typeof TextField> {}
 
 /** The types whose rules are their type alone. */
-const PlainField = Schema.Struct({ ...common, type: Schema.Literals(["link", "time", "toggle", "tel", "email"]) })
+const PlainField = Schema.Struct({ ...common, type: Schema.Literals(["time", "toggle", "tel", "email"]) })
 export interface PlainField extends Schema.Schema.Type<typeof PlainField> {}
+
+const LinkField = Schema.Struct({
+  ...common,
+  type: Schema.Literal("link"),
+  /** Whether it takes the address of another website and nothing else. */
+  website: Schema.optionalKey(Schema.Boolean),
+})
+export interface LinkField extends Schema.Schema.Type<typeof LinkField> {}
 
 const PagesField = Schema.Struct({
   ...common,
@@ -118,6 +128,7 @@ export interface ListField {
   readonly type: "list"
   /** What one entry is, such as "Person". */
   readonly entry?: string
+  readonly default?: unknown
   readonly fields: ReadonlyArray<Field>
 }
 
@@ -132,6 +143,9 @@ export interface SectionsField {
   readonly setting?: boolean
   readonly type: "sections"
   readonly allow: ReadonlyArray<string>
+  /** The type of the Section a new Page starts with. */
+  readonly startsWith?: string
+  readonly default?: unknown
 }
 
 /** A Field the panel shows but does not edit, such as an image, which it picks instead. */
@@ -155,6 +169,7 @@ export interface OtherField {
   readonly translatable?: boolean
   /** Why the panel cannot edit a Field of a custom type the Site declares. */
   readonly refused?: string
+  readonly default?: unknown
 }
 
 /**
@@ -170,6 +185,7 @@ export interface CustomField {
   readonly group?: string
   readonly setting?: boolean
   readonly translatable?: boolean
+  readonly default?: unknown
   readonly type: "custom"
   /** The custom type's name. */
   readonly of: string
@@ -180,7 +196,7 @@ export interface CustomField {
   readonly editor?: string
 }
 
-export type Field = TextField | PlainField | PagesField | DateField | NumberField | SelectField | ColourField | RichTextField | ListField | SectionsField | CustomField | OtherField
+export type Field = TextField | PlainField | LinkField | PagesField | DateField | NumberField | SelectField | ColourField | RichTextField | ListField | SectionsField | CustomField | OtherField
 export type EditableField = Exclude<Field, OtherField>
 
 const otherCommon = {
@@ -195,6 +211,7 @@ const otherCommon = {
   crops: Schema.optionalKey(Schema.Array(Schema.String)),
   types: Schema.optionalKey(Schema.Array(Schema.Literals(Kind.ALL))),
   translatable: Schema.optionalKey(Schema.Boolean),
+  default: Schema.optionalKey(Schema.Unknown),
 }
 
 const OtherField = Schema.Struct({ ...otherCommon, type: Schema.String }).pipe(
@@ -210,6 +227,7 @@ const OtherField = Schema.Struct({ ...otherCommon, type: Schema.String }).pipe(
 const Field: Schema.Codec<Field, unknown> = Schema.Union([
   TextField,
   PlainField,
+  LinkField,
   PagesField,
   DateField,
   NumberField,
@@ -217,7 +235,7 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
   ColourField,
   RichTextField,
   Schema.Struct({ ...common, type: Schema.Literal("list"), entry: Schema.optionalKey(Schema.String), fields: Schema.Array(Schema.suspend(() => Field)) }),
-  Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String) }),
+  Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String), startsWith: Schema.optionalKey(Schema.String) }),
   OtherField,
 ])
 
@@ -229,6 +247,8 @@ export const AREA_ICONS = ["news", "calendar", "people", "book", "star", "tag", 
 
 const Template = Schema.Struct({
   label: Schema.String,
+  /** What a Page of it is for, in a few words. */
+  description: Schema.optionalKey(Schema.String),
   /** Its Pages are an Area: a list of their own in the panel. */
   area: Schema.optionalKey(
     Schema.Struct({
@@ -247,7 +267,7 @@ const Template = Schema.Struct({
   /** Whether a Site has one Page of it at most. */
   once: Schema.optionalKey(Schema.Boolean),
   /** Which of its Pages the Site's search finds: none, or the unlisted ones too. Without it, the listed ones. */
-  search: Schema.optionalKey(Schema.Literals([false, "unlisted"])),
+  search: Schema.optionalKey(Schema.Literal(false)),
   /** The toggle by which the Site's layout puts a Page in the menu, or with `hides` leaves it out. */
   menuField: Schema.optionalKey(Schema.Struct({ field: Schema.String, hides: Schema.optionalKey(Schema.Boolean) })),
   fields: Schema.Array(Field),
@@ -426,6 +446,14 @@ const isDate = (text: string, withTime: DateField["withTime"]) => {
   return year > 999 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
+/** What is wrong with a date that is none: its time, its day, or both. */
+const dateProblem = (text: string, field: DateField) => {
+  const [day = "", time] = text.split(/T(.*)/s)
+  if (time !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return "Bitte gib die Uhrzeit wie 14:30 an."
+  if (field.withTime === true) return "Bitte gib Datum und Uhrzeit an."
+  return time === undefined || day !== "" ? "Bitte gib ein Datum an." : field.after === undefined ? "Bitte gib auch den Tag an." : "Dazu fehlt noch der Tag, an dem es beginnt."
+}
+
 const textValue = (field: TextField) => {
   const max = field.maxLength
   return string(
@@ -556,9 +584,10 @@ const valueOf = (field: EditableField, embeds: Embeds, kit: Kit): Schema.Codec<u
         ),
       )
     case "link":
+      if (field.website === true) return string(check((text) => Link.isHref(text) && Link.kindOf(text) === "web", Link.NOT_A_TARGET.web))
       return string(check(Link.isHref, "Erlaubt sind Links mit https://, http://, mailto: oder tel:."))
     case "date":
-      return string(check((text) => isDate(text, field.withTime), field.withTime === true ? "Bitte gib Datum und Uhrzeit an." : "Bitte gib ein Datum an."))
+      return string(Schema.makeFilter((text: string) => isDate(text, field.withTime) || dateProblem(text, field)))
     case "time":
       return string(check((text) => /^([01]\d|2[0-3]):[0-5]\d$/.test(text), "Bitte gib eine Uhrzeit wie 09:45 an."))
     case "number":

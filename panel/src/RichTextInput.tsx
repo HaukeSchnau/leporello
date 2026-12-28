@@ -9,7 +9,7 @@ import Paragraph from "@tiptap/extension-paragraph"
 import Text from "@tiptap/extension-text"
 import { dropCursor } from "@tiptap/pm/dropcursor"
 import { GapCursor, gapCursor } from "@tiptap/pm/gapcursor"
-import { Plugin, TextSelection } from "@tiptap/pm/state"
+import { Plugin, type Selection, TextSelection } from "@tiptap/pm/state"
 import { type Editor as TipTap, EditorContent, NodeViewWrapper, type ReactNodeViewProps, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react"
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Draft } from "./Draft.ts"
@@ -34,14 +34,13 @@ export interface Hooks {
   readonly editEmbed: (id: string) => void
 }
 
-const SIZES = ["Große Überschrift", "Mittlere Überschrift", "Kleine Überschrift"]
-
-/** What a heading looks like beside the others there are, instead of its number in the outline of the page. */
-const headingName = (level: number, levels: ReadonlyArray<number>): string => {
-  const at = levels.toSorted((a, b) => a - b).indexOf(level)
-  if (levels.length === 1) return "Überschrift"
-  if (levels.length === 2) return at === 0 ? "Große Überschrift" : "Kleine Überschrift"
-  return SIZES[at] ?? "Sehr kleine Überschrift"
+/**
+ * What a heading is called: the first level the Field allows is the one a text is divided with, and the others go
+ * below it. One an update took from the Field has no place among them.
+ */
+const headingName = (level: number, allowed: ReadonlyArray<number>): string => {
+  const at = allowed.toSorted((a, b) => a - b).indexOf(level)
+  return at === -1 ? "Frühere Überschrift" : (["Zwischenüberschrift", "Kleinere Zwischenüberschrift", "Noch kleinere Zwischenüberschrift"][at] ?? `Zwischenüberschrift, Größe ${at + 1}`)
 }
 
 const isLevel = (level: number): level is Level => Number.isInteger(level) && level >= 1 && level <= 6
@@ -193,6 +192,15 @@ export const sync = (editor: TipTap, value: unknown) => {
   editor.view.dispatch(tr.replace(start, end.a + overlap, next.slice(start, end.b + overlap)).setMeta(SYNC, true))
 }
 
+/** The word the cursor stands in or at, which is what a link is set on when nothing is marked. */
+const wordAt = ({ $from, empty }: Selection): { readonly from: number; readonly to: number } | undefined => {
+  if (!empty || !$from.parent.isTextblock) return undefined
+  const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, "\n")
+  const before = text.slice(0, $from.parentOffset).split(/[^\p{L}\p{N}\p{M}_-]/u).at(-1)?.length ?? 0
+  const after = /^[\p{L}\p{N}\p{M}_-]*/u.exec(text.slice($from.parentOffset))?.[0].length ?? 0
+  return before + after === 0 ? undefined : { from: $from.pos - before, to: $from.pos + after }
+}
+
 const findEmbed = (editor: TipTap, id: string): { readonly pos: number; readonly size: number } | undefined => {
   let found: { pos: number; size: number } | undefined
   editor.state.doc.forEach((node, pos) => {
@@ -212,14 +220,20 @@ const focusAfter = (editor: TipTap, id: string) => {
   editor.view.focus()
 }
 
-export const Modal = (props: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) => {
+export const Modal = (props: { readonly title: string; readonly className?: string; readonly onClose: () => void; readonly children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useEffect(() => {
     ref.current?.showModal()
   }, [])
   return (
-    <dialog ref={ref} className="dlg" aria-labelledby={titleId} onClose={props.onClose}>
+    <dialog
+      ref={ref}
+      className={props.className === undefined ? "dlg" : `dlg ${props.className}`}
+      aria-labelledby={titleId}
+      // React tells a window about the ones opened from it too, and closing those leaves this one open.
+      onClose={(event) => event.target === event.currentTarget && props.onClose()}
+    >
       <h2 className="dlg-t" id={titleId}>
         {props.title}
       </h2>
@@ -250,7 +264,7 @@ function LinkDialog(props: { readonly href: string | null; readonly onSet: (href
         />
         <div className="dlg-b">
           <button className="btn-pri" type="submit">
-            Übernehmen
+            Link setzen
           </button>
           {props.href !== null && (
             <button className="btn-sm" type="button" onClick={props.onRemove}>
@@ -434,7 +448,7 @@ export function RichTextTools(
             <option value="p">Absatz</option>
             {levels.map((level) => (
               <option key={level} value={String(level)}>
-                {headingName(level, levels)}
+                {headingName(level, allowed)}
               </option>
             ))}
           </select>
@@ -474,8 +488,10 @@ export function RichTextTools(
           href={link.href}
           onSet={(href) => {
             setLink(null)
+            const word = editor.isActive("link") ? undefined : wordAt(editor.state.selection)
             const chain = editor.chain().focus().extendMarkRange("link")
-            if (editor.state.selection.empty && !editor.isActive("link"))
+            if (word !== undefined) chain.setTextSelection(word).setLink({ href }).setTextSelection(word.to).run()
+            else if (editor.state.selection.empty && !editor.isActive("link"))
               chain.insertContent({ type: "text", text: Link.wordsFor(href, targets.pages, targets.files ?? [], targets.sectionAt(href)?.name), marks: [{ type: "link", attrs: { href } }] }).run()
             else chain.setLink({ href }).run()
           }}
@@ -485,7 +501,8 @@ export function RichTextTools(
           }}
           onClose={() => {
             setLink(null)
-            editor.commands.focus()
+            // After Escape the browser gives the text the focus without the cursor, and what is typed then would be lost.
+            requestAnimationFrame(() => editor.view.focus())
           }}
         />
       )}
@@ -521,7 +538,7 @@ function EmbedDialog(props: { readonly title: string; readonly onRemove: () => v
           Fertig
         </button>
         <button className="btn-sm" type="button" onClick={props.onRemove}>
-          Entfernen
+          Aus dem Text entfernen
         </button>
       </div>
     </Modal>

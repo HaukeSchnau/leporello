@@ -21,13 +21,13 @@ const titel = (page: Page) => page.getByRole("textbox", { name: "Titel (Pflichtf
 const raum = (page: Page) => page.getByRole("textbox", { name: "Raum", exact: true })
 const status = (page: Page) => page.locator(".bar-status")
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht.")
 }
 const entry = (page: Page, text: string) => page.getByRole("region", { name: "Verlauf" }).getByRole("button").filter({ hasText: text })
 const then = (page: Page) => page.frameLocator('iframe[title="Die Seite in dieser Fassung"]')
 const bringBack = (page: Page) => page.getByRole("button", { name: "Diese Fassung zurückholen" })
-const change = (page: Page) => page.getByRole("region", { name: "Diese Änderung" })
+const change = (page: Page) => page.getByRole("region", { name: "Diese Veröffentlichung" })
 /** From what was brought back into the draft to the form. */
 const goOn = (page: Page) => change(page).getByRole("button", { name: "Weiter bearbeiten" }).click()
 const live = async (page: Page, site: Site, path: string) => (await page.request.get(`${site.url}${path}`)).text()
@@ -48,14 +48,14 @@ for (const width of [1440, 390]) {
       await expect(entry(page, "Titel: „Brotbackkurs am Deich“ statt „Brotbackkurs“")).toContainText("anna")
       await expect(entry(page, "Titel: „Brotbackkurs am Deich“ statt „Brotbackkurs“")).toContainText("Jetzt online")
 
-      await entry(page, "Ältester Stand").click()
+      await entry(page, "Älteste Fassung").click()
       const heading = then(page).getByRole("heading", { level: 1 })
       await expect(heading.locator("del")).toHaveText(" am Deich")
       await bringBack(page).click()
 
       await expect(change(page)).toContainText("Diese Fassung liegt jetzt in deinem Entwurf. Besucher sehen sie, sobald du veröffentlichst.")
       expect(await live(page, site, "/termine/brotbackkurs/"), "Nothing changes online until the person publishes.").toContain("am Deich")
-      await change(page).getByRole("button", { name: "Jetzt veröffentlichen" }).click()
+      await change(page).getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht.")
       if (width < 900) await page.getByRole("button", { name: "Zurück zum Verlauf" }).click()
       await expect(entry(page, "Jetzt online"), "The history goes on with it.").toContainText("Titel: „Brotbackkurs“ statt „Brotbackkurs am Deich“")
@@ -68,7 +68,7 @@ for (const width of [1440, 390]) {
       await open(page, site, KURS)
       await raum(page).fill("Keller")
       await page.getByRole("button", { name: "Verlauf" }).click()
-      await entry(page, "Ältester Stand").click()
+      await entry(page, "Älteste Fassung").click()
 
       await bringBack(page).click()
       const dialog = page.getByRole("dialog", { name: "Deinen Entwurf ersetzen?" })
@@ -96,18 +96,18 @@ for (const width of [1440, 390]) {
       await entry(page, "FALSCH").click()
       await expect(then(page).getByRole("heading", { level: 1 })).toHaveText("Brotbackkurs FALSCH")
 
-      await change(page).getByRole("button", { name: "Diese Änderung zurücknehmen" }).click()
-      const dialog = page.getByRole("dialog", { name: "Diese Änderung zurücknehmen?" })
+      await change(page).getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
+      const dialog = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
       await expect(dialog.getByRole("listitem")).toHaveText(["Titel: „Brotbackkurs FALSCH“ statt „Brotbackkurs“"])
       await dialog.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
       if (width < 900) await page.getByRole("button", { name: "Zurück zum Verlauf" }).click()
-      await expect(entry(page, "Jetzt online")).toContainText("Änderung zurückgenommen. Titel: „Brotbackkurs“ statt „Brotbackkurs FALSCH“")
+      await expect(entry(page, "Jetzt online")).toContainText("Veröffentlichung zurückgenommen. Titel: „Brotbackkurs“ statt „Brotbackkurs FALSCH“")
       const online = await live(page, site, "/termine/brotbackkurs/")
       expect(online).not.toContain("FALSCH")
       expect(await readFile(join(site.root, "content/termine/brotbackkurs/page.json"), "utf8")).toContain("Keller")
       await entry(page, "FALSCH“ statt").last().click()
-      await expect(change(page)).toContainText("Diese Änderung ist schon zurückgenommen.")
+      await expect(change(page)).toContainText("Das ist schon zurückgenommen.")
     })
 
     test("a deleted page lies in the trash and comes back from there", async ({ page, site }) => {
@@ -137,7 +137,7 @@ test("what a colleague published after the old version was brought back conflict
   await logIn(page, site)
   await open(page, site, KURS)
   await page.getByRole("button", { name: "Verlauf" }).click()
-  await entry(page, "Ältester Stand").click()
+  await entry(page, "Älteste Fassung").click()
   await expect(bringBack(page)).toBeVisible()
   // While the person looks at the old version, which they compare with "Kurs".
   await site.publishAsColleague(KURS, { title: ["Kurs", "Kurs für Kinder"] })
@@ -157,9 +157,9 @@ test("the history works by keyboard alone", async ({ page, site }) => {
   await page.keyboard.press("Enter")
   await expect(page.getByRole("heading", { name: "Verlauf" })).toBeFocused()
   // The versions arrive after the heading has the focus.
-  await expect(entry(page, "Ältester Stand")).toBeVisible()
+  await expect(entry(page, "Älteste Fassung")).toBeVisible()
   for (let i = 0; i < 3; i++) await page.keyboard.press("Tab")
-  await expect(entry(page, "Ältester Stand")).toBeFocused()
+  await expect(entry(page, "Älteste Fassung")).toBeFocused()
   await page.keyboard.press("Enter")
   await expect(bringBack(page)).toBeVisible()
   await bringBack(page).focus()
@@ -184,7 +184,7 @@ test("a photo's description comes back from its own history", async ({ page, sit
   await alt.fill("Brote im Ofen")
   await publish(page)
   await page.getByRole("button", { name: "Verlauf" }).click()
-  await entry(page, "Ältester Stand").click()
+  await entry(page, "Älteste Fassung").click()
   await bringBack(page).click()
   await goOn(page)
   await expect(alt).toHaveValue(before)

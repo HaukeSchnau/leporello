@@ -311,7 +311,7 @@ test.describe("on a phone", () => {
         Object.assign(window.visualViewport ?? {}, now)
         window.visualViewport?.dispatchEvent(new Event("scroll"))
       }, { offsetTop, height, scale })
-    const publish = page.getByRole("button", { name: "Veröffentlichen" })
+    const publish = page.getByRole("button", { name: "Veröffentlichen", exact: true })
     const top = async () => (await box(publish)).y
     await expect.poll(top).toBeLessThan(20)
     const before = await top()
@@ -367,44 +367,5 @@ test.describe("on a phone", () => {
     await open(page, site, KURS)
     await expect(card(page)).toBeVisible()
     await expect(minimap(page)).toHaveCount(0)
-  })
-})
-
-test.describe("on a wide screen", () => {
-  test("the dock button switches between the docked inspector and the card under its Section, and the browser remembers it", async ({ page, site }) => {
-    await open(page, site)
-    await block(page, 2).click()
-    await expect(card(page).getByRole("heading", { name: "Öffnungszeiten" })).toBeVisible()
-    const beside = async () => (await box(card(page))).x >= (await box(page.locator("iframe"))).x + (await box(page.locator("iframe"))).width
-    expect(await beside()).toBe(true)
-
-    await page.getByRole("button", { name: "Unter den Abschnitt" }).click()
-
-    await expect.poll(() => underSection(page, ZEITEN, TEXT)).toBe(true)
-    // The same button stays under the keyboard's hand, now the way back.
-    await expect(page.getByRole("button", { name: "Neben die Seite" })).toBeFocused()
-    await expect(page.getByRole("button", { name: "Neben die Seite" })).toBeInViewport()
-    // The page takes the inspector's room, and the card follows the selection.
-    expect((await box(page.locator("iframe"))).width).toBeGreaterThan(900)
-    await block(page, 1).click()
-    await expect.poll(() => underSection(page, HERO, ZEITEN)).toBe(true)
-
-    await page.reload()
-    await block(page, 2).click()
-    await expect.poll(() => underSection(page, ZEITEN, TEXT)).toBe(true)
-
-    await page.getByRole("button", { name: "Neben die Seite" }).click()
-    await expect.poll(beside).toBe(true)
-    await expect(page.getByRole("button", { name: "Unter den Abschnitt" })).toBeFocused()
-  })
-
-  test("a narrow window has no dock button and keeps the choice for the wide one", async ({ page, site }) => {
-    await open(page, site)
-    await block(page, 2).click()
-    await page.setViewportSize({ width: 390, height: 844 })
-    await expect.poll(() => underSection(page, ZEITEN, TEXT)).toBe(true)
-    await expect(page.getByRole("button", { name: /^(Neben die Seite|Unter den Abschnitt)$/ })).toHaveCount(0)
-    await page.setViewportSize({ width: 1440, height: 900 })
-    await expect(page.getByRole("button", { name: "Unter den Abschnitt" })).toBeVisible()
   })
 })

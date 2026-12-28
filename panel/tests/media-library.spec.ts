@@ -44,7 +44,7 @@ const open = async (page: Page, title: string) => {
 
 const publish = async (page: Page, outcome: string) => {
   await saved(page)
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText(outcome)
 }
 
@@ -112,7 +112,7 @@ for (const width of [1440, 390]) {
       await files.filter({ hasText: "Ein Laib Brot" }).click()
       const uses = fileView(page).getByRole("list", { name: "Steht auf" })
       await expect(uses.getByRole("link")).toHaveText(["Über die Backstube", "Brotbackkurs"])
-      await uses.getByRole("link", { name: "Brotbackkurs" }).click()
+      await uses.getByRole("button", { name: "„Brotbackkurs“ bearbeiten" }).click()
       await expect(formular(page).getByRole("heading", { name: "Brotbackkurs" })).toBeVisible()
     })
 
@@ -139,7 +139,7 @@ for (const width of [1440, 390]) {
 
       // The Brotbackkurs requires alt text, so the file can't lose it.
       await german.getByLabel("Beschreibung (Pflichtfeld)").fill("")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(german.getByRole("alert")).toBeVisible()
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(german.getByLabel("Beschreibung (Pflichtfeld)")).toHaveValue("Ein Laib Roggenbrot")
@@ -178,8 +178,8 @@ for (const width of [1440, 390]) {
       expect(await exists(join(site.root, `media/${BROT}/media.json`))).toBe(true)
 
       // Rückgängig brings the Page and its photo back together.
-      await page.getByRole("button", { name: "Löschen rückgängig machen" }).click()
-      await expect(page.getByRole("status").filter({ hasText: "Rückgängig gemacht. Die Seite ist wieder da." })).toBeVisible()
+      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await expect(page.getByRole("status").filter({ hasText: "Die Seite ist wieder da." })).toBeVisible()
       expect(await exists(join(site.root, "content/termine/brotbackkurs/page.json"))).toBe(true)
       expect(await exists(join(site.root, `media/${id}/media.json`))).toBe(true)
     })
@@ -192,7 +192,7 @@ for (const width of [1440, 390]) {
       await fileView(page).getByLabel("Neue Fassung").setInputFiles(await site.photo("Brot neu.jpg", 1600, 1200))
       await expect(fileView(page).getByRole("figure", { name: "Neue Fassung" })).toBeVisible()
       expect((await record(site, BROT)).file.name).toBe(before)
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Die neue Fassung ist online.")
       await shot(page, "replace", width)
       const replaced = (await record(site, BROT)).file.name
@@ -201,7 +201,7 @@ for (const width of [1440, 390]) {
 
       await fileView(page).getByRole("list", { name: "Frühere Fassungen" }).getByRole("button", { name: "Zurückholen" }).click()
       await expect(fileView(page).getByRole("figure", { name: "Neue Fassung" })).toBeVisible()
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Die neue Fassung ist online.")
       expect((await record(site, BROT)).file.name).toBe(before)
       expect(await (await fetch(`${site.url}/backstube/`)).text()).toContain(`/media/${BROT}/${before}`)

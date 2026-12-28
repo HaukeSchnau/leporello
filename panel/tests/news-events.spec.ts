@@ -24,12 +24,13 @@ const create = async (page: Page, button: string, title: string) => {
   await expect(page.getByRole("main").getByRole("textbox")).toHaveCount(1)
   await page.getByRole("button", { name: "Weiter" }).click()
   const formular = page.getByRole("region", { name: "Formular" })
-  await expect(formular.getByRole("heading", { name: title })).toBeVisible()
+  await expect(page).toHaveURL(/#\/seiten\/pg_/)
+  await expect(formular).toBeVisible()
   return formular
 }
 
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 
@@ -58,7 +59,7 @@ for (const width of [1440, 390]) {
 
       const formular = await create(page, "Neuer Termin", "Plätzchen backen für Kinder")
       await formular.getByLabel("Beginn (Pflichtfeld)").fill(`${first.value}T15:00`)
-      await formular.getByRole("button", { name: "Dauert mehrere Tage" }).click()
+      await formular.getByRole("checkbox", { name: "Dauert mehrere Tage" }).check()
       await formular.getByLabel("Letzter Tag").fill(last.value)
       await formular.getByLabel("Kurztext").fill("Mit Ausstechern, Zuckerguss und viel Mehl.")
       await shoot(page, `termin-panel-${width}`)
@@ -79,6 +80,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
 
       const formular = await create(page, "Neuigkeit schreiben", "Der Ofen ist repariert")
+      await formular.getByRole("tab", { name: "Neuigkeit" }).click()
       await formular.getByLabel("Datum (Pflichtfeld)").fill(today.value)
       await shoot(page, `neuigkeit-panel-${width}`)
       await publish(page)

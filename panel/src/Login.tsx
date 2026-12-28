@@ -2,6 +2,7 @@ import { RegistryContext } from "@effect/atom-react"
 import { type FormEvent, useContext, useState } from "react"
 import { Panel } from "./Panel.ts"
 import { Passkey } from "./Passkey.ts"
+import { Press } from "./Press.tsx"
 import { Problem } from "./Problem.tsx"
 
 export function Login({ message }: { readonly message: string | null }) {
@@ -35,13 +36,13 @@ export function Login({ message }: { readonly message: string | null }) {
           <input className="in" name="password" type="password" autoComplete="current-password" required />
         </label>
         <Problem problem={message} />
-        <button className="btn-pri" type="submit" disabled={busy}>
+        <Press className="btn-pri" type="submit" running={busy}>
           Anmelden
-        </button>
+        </Press>
         {Passkey.supported() && (
-          <button className="btn-sec" type="button" disabled={busy} onClick={() => void passkey()}>
+          <Press className="btn-sec" disabled={busy} onPress={() => passkey()}>
             {Passkey.CONFIRM}
-          </button>
+          </Press>
         )}
         {Passkey.supported() && <p className="hint login-pk">Ohne Passwort, wenn du das auf diesem Gerät schon eingerichtet hast.</p>}
         <a className="login-x" href="#/passwort-vergessen">

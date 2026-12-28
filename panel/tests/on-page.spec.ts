@@ -134,7 +134,7 @@ for (const width of [1440, 390]) {
       await expect(entry(page, 3)).toHaveAttribute("aria-current", "true")
       const bar = tools(page).getByRole("toolbar", { name: "Text formatieren" })
       await expect(bar.getByRole("button")).toHaveText(["Fett", "Link", "Einfügen"])
-      await expect(bar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Große Überschrift", "Kleine Überschrift"])
+      await expect(bar.getByRole("combobox", { name: "Textart" }).getByRole("option")).toHaveText(["Absatz", "Zwischenüberschrift", "Kleinere Zwischenüberschrift"])
       await expect(bar.getByRole("button", { name: "Fett" })).toHaveAttribute("aria-pressed", "true")
       // The Embed stays as the Site renders it, between the text.
       await expect(edited(page).locator("aside.hinweis")).toHaveText("Montags backen wir nur Brot.")

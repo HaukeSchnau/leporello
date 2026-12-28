@@ -1,9 +1,22 @@
-import type { Page } from "@playwright/test"
+import { execFile } from "node:child_process"
+import { resolve } from "node:path"
+import { promisify } from "node:util"
+import type { Locator, Page } from "@playwright/test"
 import { chooseTarget, targetOf, EMAIL, expect, KONTAKT, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Link Fields show where they lead in a person's words, never an ID: a Page and a file by name, an
 // email address, a phone number or a website. The rich text's dialog shares the picker
 // (rich-text.spec.ts). With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
+
+const run = promisify(execFile)
+const leporello = resolve(import.meta.dirname, "../../bin/leporello")
+
+/** Puts `fields` before the Kurs Page's "Anmeldung" in the Site's Schema. */
+const withFields = async (site: Site, fields: string) => {
+  const schema = "releases/test/site/schema.php"
+  await site.write(schema, (await site.read(schema)).replace("Link::make('anmeldung', 'Anmeldung')", () => `${fields}, Link::make('anmeldung', 'Anmeldung')`))
+  await run(process.env.PHP ?? "php", [leporello, "build"], { cwd: site.root })
+}
 
 const PREISLISTE = "md_01JFQD00000000000000000000"
 
@@ -88,6 +101,46 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(targetOf(target)).toContainText("https://www.example.org/kurse")
       await expect(status(page)).toContainText("Gespeichert")
+    })
+
+    test("another website is there to be chosen before anyone types, and comes first where the others are ones", async ({ page, site }) => {
+      await withFields(site, "Items::make('netze', 'Netzwerke')->entry('Netzwerk')->fields(Link::make('ziel', 'Führt zu')->required(), Text::make('name', 'Name')), Link::make('film', 'Film im Netz')->website()")
+      await openKurs(page, site)
+      const search = (field: Locator) => field.getByRole("combobox", { name: "Wohin soll der Link führen?" })
+      const kind = (field: Locator, name: string) => field.getByRole("group", { name: "Zeigen" }).getByRole("button", { name })
+      const form = page.getByRole("region", { name: "Formular" })
+      const list = form.getByRole("group", { name: "Netzwerke", exact: true })
+      const entry = (at: number) => list.getByRole("group", { name: `Netzwerk ${at}`, exact: true }).getByRole("group", { name: "Führt zu (Pflichtfeld)" })
+      await list.getByRole("button", { name: "Netzwerk hinzufügen" }).click()
+      await entry(1).getByRole("button", { name: "Ziel wählen" }).click()
+      await expect(kind(entry(1), "Seiten")).toHaveAttribute("aria-pressed", "true")
+      await kind(entry(1), "Andere Website").click()
+      await expect(search(entry(1))).toBeFocused()
+      await expect(search(entry(1))).toHaveAttribute("placeholder", "www.beispiel.de")
+      await expect(entry(1)).toContainText("Auch eine E-Mail-Adresse oder Telefonnummer.")
+      await page.keyboard.type("instagram")
+      await expect(entry(1)).toContainText("Bitte gib eine Adresse wie www.beispiel.de ein.")
+      await page.keyboard.type(".com/backstube")
+      await entry(1).scrollIntoViewIfNeeded()
+      if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/link-website-${width}.png` })
+      await page.keyboard.press("Enter")
+      await expect(targetOf(entry(1))).toContainText("https://instagram.com/backstube")
+
+      await list.getByRole("button", { name: "Netzwerk hinzufügen" }).click()
+      await entry(2).getByRole("button", { name: "Ziel wählen" }).click()
+      await expect(kind(entry(2), "Andere Website")).toHaveAttribute("aria-pressed", "true")
+      await expect(search(entry(2))).toBeFocused()
+      await page.keyboard.press("Escape")
+
+      // A Field that takes nothing else asks for the address alone.
+      const film = form.getByLabel("Film im Netz")
+      await film.fill("film")
+      await film.blur()
+      await expect(film).toHaveAccessibleDescription(/Bitte gib eine Adresse wie www\.beispiel\.de ein\./)
+      await film.fill("video.example/fest")
+      await film.blur()
+      await expect(film).toHaveValue("https://video.example/fest")
+      await expect(film).toHaveAttribute("aria-invalid", "false")
     })
 
     test("a link whose Page or file is gone says so", async ({ page, site }) => {
