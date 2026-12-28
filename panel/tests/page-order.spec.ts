@@ -105,7 +105,7 @@ for (const width of [1440, 390]) {
       await rail(page).getByRole("button", { name: "1 Seite in „publications“" }).click()
       const folder = rail(page).getByRole("listitem").filter({ has: page.getByText("publications", { exact: true }) })
       await expect(folder.getByRole("link")).toHaveText(["Annas Brotbuch", "+ Neue Seite unter „publications“"])
-      await expect(rail(page).getByRole("link", { name: "publications" })).toHaveCount(0)
+      await expect(rail(page).getByRole("link", { name: "publications", exact: true })).toHaveCount(0)
       await expect(titles(page)).toHaveText([...START.slice(0, 4), "Annas Brotbuch", ...START.slice(4)])
       const [name, below] = [await rail(page).getByRole("button", { name: "in „publications“" }).evaluate((element) => getComputedStyle(element).paddingInlineStart), await row(page, "Annas Brotbuch").evaluate((element) => getComputedStyle(element).paddingInlineStart)]
       expect(Number.parseInt(below)).toBeGreaterThan(Number.parseInt(name))
