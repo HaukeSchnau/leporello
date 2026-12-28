@@ -152,7 +152,7 @@ function Place(props: { readonly editing: Editor.Editing; readonly controller: E
   const slug = PageTree.slug(path)
   const about = `${id}-about`
   // Only a Page that visitors reach has an address to lead on from, once it gets another one.
-  const leadsOn = !props.editing.created && props.editing.live !== "draft" && path !== props.editing.path
+  const leadsOn = !props.editing.created && props.editing.live !== "draft" && path !== props.editing.draft.before["$path"]
   return (
     <div className="fld" ref={box}>
       <label className="fld-l" htmlFor={`${id}-slug`}>

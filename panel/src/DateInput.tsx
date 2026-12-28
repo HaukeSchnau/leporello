@@ -164,9 +164,18 @@ function EndDate({ field, path, controller, box, labeled, start }: DateProps & {
   const from = dayAndTime(useLastDay(start)).day
   const { day, time } = dayAndTime(value)
   const [opened, setOpened] = useState(false)
+  // An undo that takes the end's day away takes the tick along. A day being typed anew is only gone for a moment.
+  const [shown, setShown] = useState(value)
+  if (shown !== value) {
+    setShown(value)
+    if (day === "") setOpened(false)
+  }
   const hasTimes = field.withTime !== undefined && field.withTime !== false
   const isElsewhere = opened || (day !== "" && day !== from)
-  const write = (next: string | null) => controller.writeDate(path, next, value)
+  const write = (next: string | null) => {
+    setShown(next)
+    controller.writeDate(path, next, value)
+  }
   const { id, ...unnamed } = box
   return labeled(
     <>

@@ -131,6 +131,7 @@ for (const width of [1440, 390]) {
       // Typed as on a keyboard, digit by digit: no year on the way to 2027 is meant.
       await expect(start).toBeFocused()
       await expect(end).toBeVisible()
+      await page.evaluate(() => document.fonts.ready.then(() => null))
       const before = await below()
       await page.keyboard.type("11022027", { delay: 60 })
       await expect(canvas(page).getByText("11. Februar 2027")).toBeVisible()
@@ -143,7 +144,8 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Tab")
       await expect(startTime).toHaveValue("14:00")
       await expect(end).toHaveValue("18:00")
-      expect(await below(), "Nothing moved while all of it was typed.").toBe(before)
+      // A pixel or two may come of a font that arrives; a box that appears takes a line.
+      expect(Math.abs((await below()) - before), "Nothing moved while all of it was typed.").toBeLessThan(5)
       await shot(page, "dates")
 
       // The day moves, and the end with it.
@@ -233,6 +235,12 @@ for (const width of [1440, 390]) {
       await last.uncheck()
       await expect(day).toHaveCount(0)
       await expect(status(page)).toHaveText("Online")
+
+      // A step back takes the tick along.
+      await last.check()
+      await act(page, "Schritt zurück").click()
+      await expect(day).toHaveCount(0)
+      await expect(last).not.toBeChecked()
     })
 
     test("a Section and an entry are called by what is in them, and a group takes another one unopened", async ({ page, site }) => {

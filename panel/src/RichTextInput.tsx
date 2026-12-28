@@ -196,7 +196,7 @@ export const sync = (editor: TipTap, value: unknown) => {
 const wordAt = ({ $from, empty }: Selection): { readonly from: number; readonly to: number } | undefined => {
   if (!empty || !$from.parent.isTextblock) return undefined
   const text = $from.parent.textBetween(0, $from.parent.content.size, undefined, "\n")
-  const before = /[\p{L}\p{N}\p{M}_-]*$/u.exec(text.slice(0, $from.parentOffset))?.[0].length ?? 0
+  const before = text.slice(0, $from.parentOffset).split(/[^\p{L}\p{N}\p{M}_-]/u).at(-1)?.length ?? 0
   const after = /^[\p{L}\p{N}\p{M}_-]*/u.exec(text.slice($from.parentOffset))?.[0].length ?? 0
   return before + after === 0 ? undefined : { from: $from.pos - before, to: $from.pos + after }
 }
