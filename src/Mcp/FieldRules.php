@@ -31,6 +31,9 @@ final readonly class FieldRules
             'richtext' => [$this->markdown($field), ...self::maxLength($field, 'characters of text')],
             'image' => ['image: a media ID, md_…'],
             'file' => ['file: a media ID, md_…' . (isset($field['types']) ? ', of ' . implode(' or ', array_map(static fn (mixed $kind): string => Upload::KINDS[self::text($kind)] ?? '', self::list($field['types']))) : '')],
+            'pages' => ['ordered list of distinct Page IDs (pg_…)'
+                . (isset($field['of']) ? ' of ' . implode(' or ', array_map(self::text(...), self::list($field['of']))) : '')
+                . (is_int($field['max'] ?? null) ? ", at most {$field['max']}" : '')],
             'link' => ['link: an https, http, mailto or tel URL, or a page or media ID (pg_…, md_…) with an optional #fragment; pg_…#se_… leads to that Section'],
             'date' => [match ($field['withTime'] ?? false) {
                 true => 'date and time as YYYY-MM-DDTHH:MM',
@@ -79,6 +82,8 @@ final readonly class FieldRules
                 + (is_int($field['maxLength'] ?? null) ? ['maxLength' => $field['maxLength']] : [])
                 + (($field['multiline'] ?? false) === true ? [] : ['pattern' => '^[^\r\n]*$']),
             'richtext', 'link' => $string,
+            'pages' => ['type' => 'array', 'minItems' => 1, 'uniqueItems' => true, 'items' => ['type' => 'string', 'pattern' => '^pg_' . self::ULID . '$']]
+                + (isset($field['max']) ? ['maxItems' => $field['max']] : []),
             'image', 'file' => ['type' => 'string', 'pattern' => '^md_' . self::ULID . '$'],
             'date' => ['type' => 'string', 'pattern' => '^\d{4}-\d{2}-\d{2}' . match ($field['withTime'] ?? false) {
                 true => 'T([01]\d|2[0-3]):[0-5]\d',

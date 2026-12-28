@@ -35,6 +35,7 @@ final class PageRulesTest extends TestCase
                         $titel(),
                         Date::make('datum', 'Datum')->required()->default('today'),
                         Toggle::make('oben', 'Oben halten')->default(true),
+                        \Leporello\Schema\Pages::make('ziele', 'Ziele')->of('seite')->default(['pg_01JFQ9AKTVE000000000000000']),
                     ),
                     Template::make('impressum', 'Impressum')->once()->fields($titel()),
             PHP, (string) file_get_contents($schema)));
@@ -114,14 +115,14 @@ final class PageRulesTest extends TestCase
     {
         $created = $this->create('neuigkeit', 'aktuelles/hoffest', ['title' => 'Hoffest']);
         self::assertSame(201, $created['status'], $created['body']);
-        self::assertSame(['title' => 'Hoffest', 'datum' => '2027-03-02', 'oben' => true], $this->fieldsOf($created));
+        self::assertSame(['title' => 'Hoffest', 'datum' => '2027-03-02', 'oben' => true, 'ziele' => [self::AKTUELLES]], $this->fieldsOf($created));
 
-        $given = $this->create('neuigkeit', 'aktuelles/ostern', ['title' => 'Ostern', 'datum' => '2027-03-28', 'oben' => false]);
-        self::assertSame(['title' => 'Ostern', 'datum' => '2027-03-28', 'oben' => false], $this->fieldsOf($given));
+        $given = $this->create('neuigkeit', 'aktuelles/ostern', ['title' => 'Ostern', 'datum' => '2027-03-28', 'oben' => false, 'ziele' => null]);
+        self::assertSame(['title' => 'Ostern', 'datum' => '2027-03-28', 'oben' => false, 'ziele' => null], $this->fieldsOf($given));
 
         $proposed = $this->tool('propose_change', ['note' => 'Markt', 'changes' => [['op' => 'create_page', 'template' => 'neuigkeit', 'path' => 'aktuelles/markt', 'fields' => ['title' => 'Markt']]]]);
         $set = self::decode($this->read('content/.changes/pending/' . self::str($proposed['id']) . '.json'));
-        self::assertSame(['title' => 'Markt', 'datum' => '2027-03-02', 'oben' => true], self::array(self::array(self::array(self::array($set['changes'])[0])['after']))['fields']);
+        self::assertSame(['title' => 'Markt', 'datum' => '2027-03-02', 'oben' => true, 'ziele' => [self::AKTUELLES]], self::array(self::array(self::array(self::array($set['changes'])[0])['after']))['fields']);
     }
 
     public function testAPageLiesOnlyWhereItsTemplateLetsIt(): void

@@ -718,7 +718,7 @@ final readonly class Publish
                 $template !== null && $template === $this->schema->siteFields() && $page->id !== Page::SITE => [['field' => $change->field, 'message' => 'uses the Template of the Site Fields, which a Site has once', 'code' => 'unknownTemplate']],
                 $template === null => [['field' => $change->field, 'message' => "the Page uses the Template $page->template, which the Schema does not declare", 'code' => 'unknownTemplate']],
                 $change->field === '$page' => array_map(static fn (array $problem) => [...$problem, 'code' => 'invalidValue'], [
-                    ...$template->pageProblems((object) $page->fields(), $schema),
+                    ...$template->pageProblems((object) $page->fields(), $this->checkingChoices($schema)),
                     ...Translations::check($page, $template, $this->schema)[0],
                 ]),
                 default => self::pathProblems($change->field, $template),
@@ -1013,6 +1013,20 @@ final readonly class Publish
         return $message === null ? [] : [['field' => $field, 'message' => $message, 'code' => 'unknownField']];
     }
 
+    /** A Page may have changed its Template since it was chosen. Only check new choices against of(). */
+    private function checkingChoices(Site $schema, ?Page $before = null): Site
+    {
+        return $schema->withPageLookup(function (string $path, string $id) use ($before): ?string {
+            $inside = explode('/', $path);
+            $had = FieldPath::inside($before?->field(array_shift($inside)), $inside);
+            if (is_array($had) && in_array($id, $had, true)) {
+                return null;
+            }
+
+            return $this->pages->pathOf($id) === null ? null : $this->pages->get($id)->template;
+        });
+    }
+
     /**
      * What is wrong with the Pages once the Field changes apply. A problem counts when it sits at or
      * inside a path the set changes, or when the set brings it into a Field it touches; a problem the
@@ -1031,9 +1045,10 @@ final readonly class Publish
             $template = $this->schema->template($before->template) ?? throw new \LogicException('problems() checks the Template.');
             // applied() already refused a `sort` that is no place and a status there is none of, and the Schema knows nothing of them.
             $touched = array_values(array_diff(array_unique(array_map(static fn (array $change) => $change[0]->field, $fieldChanges)), Page::OWN));
+            $checked = $this->checkingChoices($schema, $before);
             foreach ($template->withDependents($touched) as $field) {
                 $had = $template->problems($field, (object) $before->fields(), $this->schema);
-                foreach ($template->problems($field, (object) $after->fields(), $schema) as $problem) {
+                foreach ($template->problems($field, (object) $after->fields(), $checked) as $problem) {
                     $changed = array_filter($fieldChanges, static fn (array $change) => $change[0]->contains($problem['field']));
                     $inside = array_slice(explode('/', $problem['field']), 1);
                     $isNew = self::isLost($problem['message'])

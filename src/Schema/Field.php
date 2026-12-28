@@ -26,7 +26,8 @@ abstract class Field
     private bool $required = false;
     private ?When $when = null;
     private bool $searched = true;
-    private string|int|float|bool|null $default = null;
+    /** @var list<string>|string|int|float|bool|null */
+    private array|string|int|float|bool|null $default = null;
     /** @var list<string> what a builder call got wrong, reported by `check` rather than thrown */
     private array $mistakes = [];
 
@@ -65,7 +66,7 @@ abstract class Field
         return $this;
     }
 
-    /** Shows the Field only while $field, a link, an image or a file above it, is filled: the format of a video once there is one. */
+    /** Shows the Field only while $field, a link, pages, an image or a file above it, is filled: the format of a video once there is one. */
     public function whenFilled(string $field): static
     {
         $this->when = new When($field, null);
@@ -86,16 +87,24 @@ abstract class Field
         return $this;
     }
 
-    /** What the Field of a new Page starts with. A date Field takes `today` too. */
-    public function default(string|int|float|bool $value): static
+    /**
+     * What the Field of a new Page starts with. A date Field takes `today` too.
+     *
+     * @param list<string>|string|int|float|bool $value
+     */
+    public function default(array|string|int|float|bool $value): static
     {
         $this->default = $value;
 
         return $this;
     }
 
-    /** The value a new Page made at $now, on the Site's clock, starts with; null for an empty one. */
-    public function start(\DateTimeImmutable $now): string|int|float|bool|null
+    /**
+     * The value a new Page made at $now, on the Site's clock, starts with, or null for an empty one.
+     *
+     * @return list<string>|string|int|float|bool|null
+     */
+    public function start(\DateTimeImmutable $now): array|string|int|float|bool|null
     {
         return $this->default;
     }

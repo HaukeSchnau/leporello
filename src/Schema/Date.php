@@ -21,7 +21,8 @@ final class Date extends Field
         return $this;
     }
 
-    public function start(\DateTimeImmutable $now): string|int|float|bool|null
+    /** @return list<string>|string|int|float|bool|null */
+    public function start(\DateTimeImmutable $now): array|string|int|float|bool|null
     {
         $default = parent::start($now);
 

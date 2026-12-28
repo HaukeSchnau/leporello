@@ -206,6 +206,24 @@ usort($termine, static fn ($a, $b): int => $a->start->raw() <=> $b->start->raw()
 - Leporello renders the list again when one of the Pages changes and when a date it compared passes. You don't clear any cache.
 - Leave `data-field` off a listed Page's values: it names Fields of the Page being shown.
 
+### Posts that belong to Pages
+
+To let editors put a post on several Pages, add this Field to `neuigkeit` in `site/schema.php`. Use the Template names the editor can choose from. Leave out `of()` for all Templates or `max()` for any number of Pages.
+
+```php
+\Leporello\Schema\Pages::make('gehoertzu', 'Gehört zu')->of('seite')->max(5),
+```
+
+On the post, loop over `$page->gehoertzu` for the public Pages in the order chosen. The choice holds for every language. To show the posts on each chosen Page, put this in its template.
+
+```php
+<?php foreach ($pages->naming(\Site\NeuigkeitPage::class, $page, 'gehoertzu') as $post): ?>
+    <a href="<?= $post->url() ?>"><?= $post->title ?></a>
+<?php endforeach ?>
+```
+
+The list follows `of()` for language, Status and order. Publishing a post updates every list it joins or leaves.
+
 ### A long list, page by page
 
 `->paged(10)` on the Template of the Page that shows the list gives it `/aktuelles/seite-2/` and so on, and `->filteredBy('neuigkeit', 'stufe')` gives each option of that select Field an address such as `/aktuelles/oberstufe/`. Visitors get them from the cache, where `?seite=2` would render anew each time.

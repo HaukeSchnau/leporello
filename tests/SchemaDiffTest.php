@@ -44,6 +44,14 @@ final class SchemaDiffTest extends TestCase
         $this->assertDiff([]);
     }
 
+    public function testARequiredPagesFieldIsMissingOncePerPage(): void
+    {
+        $this->editSchema(["Link::make('anmeldung'" => "\\Leporello\\Schema\\Pages::make('ziele', 'Ziele')->required(), Link::make('anmeldung'"]);
+        $this->assertDiff(['missing' => [
+            ['schema' => 'templates/termin/ziele', 'pages' => [self::at(self::KURS_FILE, self::KURS, 'ziele')]],
+        ]]);
+    }
+
     public function testItListsEachOrphanedFieldWithEveryPageThatHoldsIt(): void
     {
         $this->editSchema([

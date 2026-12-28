@@ -125,6 +125,34 @@ final class ConditionalFieldsTest extends TestCase
         ]]);
     }
 
+    public function testPagesAreOneOrderedValueInEveryLanguageAndProposal(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        $field = "\\Leporello\\Schema\\Pages::make('ziele', 'Ziele')->of('seite')->max(2)->required()->when('ort', 'anderer')";
+        self::replaceIn($schema, "Text::make('raum', 'Raum')", "$field, Text::make('zusatz', 'Zusatz')->whenFilled('ziele'), Text::make('raum', 'Raum')");
+        $this->rebuild();
+        $this->kurs(['ort' => 'anderer', 'ortsname' => 'Hafen']);
+        self::assertStringContainsString('ziele', (string) json_encode($this->check()[0]));
+        $this->connectAssistant('anna@backstube-moewe.test', 'Sauerteig seit 1987');
+        $rules = self::at($this->tool('get_schema', ['template' => 'termin']), 'schema', 'properties', 'ziele');
+        self::assertSame(2, self::at($rules, 'anyOf', 0, 'maxItems'));
+        self::assertSame(true, self::at($rules, 'anyOf', 0, 'uniqueItems'));
+        self::assertStringContainsString('seite', self::str(self::at($rules, 'description')));
+        $set = ['op' => 'set', 'page' => self::KURS, 'field' => 'ziele'];
+        $kontakt = 'pg_01JFQ9K0NTAKT0000000000000';
+        $termine = 'pg_01JFQ9TERM0000000000000000';
+        foreach ([[], $kontakt, ['pg_bad'], [$kontakt, $kontakt], [$kontakt, $termine, self::KURS]] as $invalid) {
+            $this->refusal([$set + ['value' => $invalid]]);
+        }
+        self::assertStringContainsString('expected seite', $this->refusal([$set + ['value' => [self::KURS]]]));
+        $ids = [$termine, $kontakt];
+        $this->refusal([$set + ['lang' => 'en', 'value' => $ids]]);
+        $this->publish([[self::KURS, 'ziele', null, $ids]]);
+        $proposal = $this->tool('propose_change', ['note' => 'Kontakt zuerst', 'changes' => [$set + ['value' => array_reverse($ids)]]]);
+        self::assertSame($ids, self::at($proposal, 'changes', 0, 'before'));
+        self::assertSame(array_reverse($ids), self::at($proposal, 'changes', 0, 'after'));
+    }
+
     public function testAnAssistantIsToldWhenAFieldShowsAndCannotFillAHiddenOne(): void
     {
         $this->kurs(['ort' => 'backstube', 'ortsname' => null]);
@@ -211,8 +239,8 @@ final class ConditionalFieldsTest extends TestCase
         yield 'a text' => ["Text::make('neu', 'Neu')->when('title', 'anderer')", 'shows by title, which is no select and no toggle above it among the same Fields'];
         yield 'a value it never has' => ["Toggle::make('an', 'An'), Text::make('neu', 'Neu')->when('an', 'ja')", 'shows when an is "ja", which it never is'];
         yield 'no value' => ["Toggle::make('an', 'An'), Text::make('neu', 'Neu')->when('an')", "names no value of an to show at, as in when('an', true)"];
-        yield 'a filled Field below it' => ["Text::make('neu', 'Neu')->whenFilled('anmeldung')", 'shows once anmeldung is filled, which is no link, image or file above it among the same Fields'];
-        yield 'a filled text' => ["Text::make('neu', 'Neu')->whenFilled('title')", 'shows once title is filled, which is no link, image or file above it among the same Fields'];
+        yield 'a filled Field below it' => ["Text::make('neu', 'Neu')->whenFilled('anmeldung')", 'shows once anmeldung is filled, which is no link, pages, image or file above it among the same Fields'];
+        yield 'a filled text' => ["Text::make('neu', 'Neu')->whenFilled('title')", 'shows once title is filled, which is no link, pages, image or file above it among the same Fields'];
         yield 'one value of a link' => ["Link::make('video', 'Video'), Text::make('neu', 'Neu')->when('video', 'https://example.org')", 'shows by video, which is no select and no toggle above it among the same Fields'];
         yield 'a stack of Sections' => ["Toggle::make('an', 'An'), Sections::make('neu', 'Neu')->allow('text')->when('an', true)", 'is a sections Field, which always shows: call when() on the Fields of its Section types'];
     }
