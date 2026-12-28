@@ -2401,6 +2401,9 @@ fieldset.img > legend {
   flex: 0 1 auto;
   min-width: 0;
 }
+.up-sign > .problem-mk {
+  flex: none;
+}
 .up-sign > span:not(.problem-mk) {
   overflow: hidden;
   text-overflow: ellipsis;

@@ -149,11 +149,11 @@ export function UploadSign() {
     <a className="up-sign" href={shown === undefined ? "#/medien" : Uploads.hrefOf(shown)}>
       {isBusy ? (
         <>
-          <i className="up-mk" aria-hidden="true" /> {active.length > 1 ? `Noch ${active.length} Dateien` : active.length === 0 ? "Geht online …" : `Lädt hoch${state?.kind === "sending" ? `, ${state.percent} %` : ""}`}
+          <i className="up-mk" aria-hidden="true" /> <span>{active.length > 1 ? `Noch ${active.length} Dateien` : active.length === 0 ? "Geht online …" : `Lädt hoch${state?.kind === "sending" ? `, ${state.percent} %` : ""}`}</span>
         </>
       ) : (
         <>
-          <span className="problem-mk" aria-hidden="true">!</span> {failed} nicht hochgeladen
+          <span className="problem-mk" aria-hidden="true">!</span> <span>{failed} nicht hochgeladen</span>
         </>
       )}
     </a>
