@@ -19,7 +19,7 @@ const logIn = async (page: Page, site: Site) => {
 }
 
 const library = (page: Page) => page.getByRole("region", { name: /^(Fotos|Dokumente|Fotos und Dateien)$/ })
-const fileView = (page: Page) => page.getByRole("region", { name: "Datei" })
+const fileView = (page: Page) => page.getByRole("region", { name: "Datei", exact: true })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const open = async (page: Page, title: string) => {
   await openPage(page, title)

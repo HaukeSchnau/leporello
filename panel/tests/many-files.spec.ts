@@ -140,7 +140,7 @@ for (const width of [1440, 390]) {
       await expect(sign(page)).toHaveCount(0)
 
       await rows(page).nth(3).getByRole("link").click()
-      await expect(page.getByRole("region", { name: "Datei" }).getByRole("heading", { level: 1 })).toHaveText("Ofen")
+      await expect(page.getByRole("region", { name: "Datei", exact: true }).getByRole("heading", { level: 1 })).toHaveText("Ofen")
     })
 
     test("an upload says how far it is, goes on while the person works elsewhere, and can be cancelled", async ({ page, site }) => {
@@ -486,7 +486,7 @@ for (const width of [1440, 390]) {
       // Back from a file, the library is as the person left it.
       await search.fill("foto 77")
       await files(page).first().getByRole("link").click()
-      await expect(page.getByRole("region", { name: "Datei" })).toBeVisible()
+      await expect(page.getByRole("region", { name: "Datei", exact: true })).toBeVisible()
       await page.goBack()
       await expect(search).toHaveValue("foto 77")
       await expect(files(page)).toHaveCount(19)
@@ -619,7 +619,7 @@ test("files dropped on the library go up, and a picture dragged out of it does n
   expect(await drop(true)).toEqual([false, false])
   expect(await drop(false)).toEqual([true, true])
 
-  await expect(page.getByRole("region", { name: "Datei" }).getByRole("heading", { level: 1 })).toHaveText("Gespräch")
+  await expect(page.getByRole("region", { name: "Datei", exact: true }).getByRole("heading", { level: 1 })).toHaveText("Gespräch")
   expect(await uploaded(site)).toHaveLength(1)
 })
 

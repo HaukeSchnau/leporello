@@ -21,7 +21,7 @@ const logIn = async (page: Page, site: Site) => {
 }
 
 const library = (page: Page) => page.getByRole("region", { name: /^(Fotos|Dokumente|Fotos und Dateien)$/ })
-const fileView = (page: Page) => page.getByRole("region", { name: "Datei" })
+const fileView = (page: Page) => page.getByRole("region", { name: "Datei", exact: true })
 const formular = (page: Page) => page.getByRole("region", { name: "Formular" })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
