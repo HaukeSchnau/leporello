@@ -304,6 +304,7 @@ final readonly class PanelApi
                 stages: Doctor::report($this->site) === null ? $enrolling : [Stage::Full],
             ),
             ['GET', 'history'] => $read(fn (): array => (new HistoryApi($this->site))->recent($request)),
+            ['GET', 'pages/{page}/leftovers'] => $read(fn (Account $account): array => (new SearchApi($this->site))->leftovers($request, self::author($account), (string) $page)),
             ['GET', 'pages/{page}/history'] => $read(fn (): array => (new HistoryApi($this->site))->versions($request, (string) $page)),
             ['GET', 'pages/{page}/history/{seq}'] => $read(fn (): array => (new HistoryApi($this->site))->version((string) $page, (int) $version)),
             ['GET', 'pages/{page}/history/{seq}/preview'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->preview($request, $account, (string) $page, (int) $version)),

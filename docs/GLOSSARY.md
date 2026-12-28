@@ -134,6 +134,14 @@ _Avoid_: draft, revision, commit, diff
 A **Change set** that an **Assistant** authored and a person has not yet accepted.
 _Avoid_: suggestion, pending edit
 
+**Fact**:
+A day, a time, a price, a phone number, an email address, a street or a name in a text, the same in every spelling.
+_Avoid_: entity, token
+
+**Leftover**:
+A place that still gives a **Fact** as it was before a **Publish** put another in its place.
+_Avoid_: stale value, inconsistency
+
 **Assistant token**:
 The credential an **Assistant** uses on behalf of one person. It can read and create **Proposals**, and may **Publish** only when that person allows it.
 _Avoid_: API key, MCP key

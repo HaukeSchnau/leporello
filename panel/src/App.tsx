@@ -30,6 +30,7 @@ import { Nav } from "./Nav.ts"
 import { NewPage } from "./NewPage.tsx"
 import { Panel } from "./Panel.ts"
 import { Papierkorb } from "./Papierkorb.tsx"
+import { Leftovers } from "./Leftovers.tsx"
 import { Library } from "./Library.ts"
 import { MediaWorkspace } from "./Datei.tsx"
 import { Mediathek } from "./Mediathek.tsx"
@@ -297,6 +298,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
                 <span className="problem-mk" aria-hidden="true">!</span> {open.message}
               </p>
             )}
+            {open.kind === "editing" && open.media === null && <Leftovers key={`left ${open.page}`} page={open.page} pages={pages} site={site} controller={controller} />}
             {open.kind === "editing" && <Beside controller={controller} />}
             {open.kind === "editing" && <RevertConflict editing={open} controller={controller} context={props} />}
             {open.kind === "editing" && open.offered[0] !== undefined && <Offered key={open.offered[0].key} editing={open} copy={open.offered[0]} controller={controller} context={props} />}
