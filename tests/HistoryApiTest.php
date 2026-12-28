@@ -36,6 +36,7 @@ final class HistoryApiTest extends TestCase
     public function testTheLastChangesSayWhoChangedWhatAndWhenTheNewestFirst(): void
     {
         $benId = $this->createEditor($this->anna, 'ben.otto@backstube-moewe.test', 'Roggen und Dinkel 42');
+        self::assertSame(200, $this->api('PUT', 'account/name', ['name' => 'Anna Möwe'])['status']);
         $this->publishAsAnna(['title' => 'Brotbackkurs am Hafen', 'raum' => 'Keller']);
         $this->publishSet("user:$benId", [[self::KONTAKT, 'title', 'Kontakt', 'Kontakt und Anfahrt']]);
 
@@ -43,7 +44,7 @@ final class HistoryApiTest extends TestCase
 
         self::assertSame([
             ['record' => self::KONTAKT, 'kind' => 'page', 'title' => 'Kontakt und Anfahrt', 'who' => ['id' => $benId, 'name' => 'ben.otto'], 'what' => 'Titel geändert'],
-            ['record' => self::KURS, 'kind' => 'page', 'title' => 'Brotbackkurs am Hafen', 'who' => ['id' => $this->annaId, 'name' => 'anna'], 'what' => 'Titel und Raum geändert'],
+            ['record' => self::KURS, 'kind' => 'page', 'title' => 'Brotbackkurs am Hafen', 'who' => ['id' => $this->annaId, 'name' => 'Anna Möwe'], 'what' => 'Titel und Raum geändert'],
         ], array_map(static fn (array $entry): array => array_diff_key($entry, ['at' => true]), $history));
         self::assertSame($this->logEntry(1)['appliedAt'] ?? null, $history[1]['at']);
     }

@@ -85,6 +85,8 @@ final readonly class PanelApi
     private const string CONFLICTED = 'Jemand hat dieselben Felder inzwischen geändert.';
     public const string MOVED_AGAIN = 'Seit deiner Entscheidung hat sich online noch einmal etwas geändert. Es wurde nichts übernommen. Schau dir die neue Fassung an und entscheide noch einmal.';
 
+    private const string BAD_NAME = 'Ein Name hat höchstens ' . Accounts::NAME_LENGTH . ' Zeichen und steht in einer Zeile.';
+
     /** What the panel tells a person about a place no Page can take, by the problem's `code`. */
     public const array GERMAN = [
         'slug' => 'Eine Adresse besteht aus Kleinbuchstaben, Ziffern und einzelnen Bindestrichen.',
@@ -218,6 +220,7 @@ final readonly class PanelApi
             ['POST', 'password'] => $this->setPassword($request),
             ['POST', 'password/reset'] => $this->requestReset($request),
             ['POST', 'password/change'] => $write(fn (Account $account, Session $session, string $id): array => $this->changePassword($request, $account, $id)),
+            ['PUT', 'account/name'] => $write(fn (Account $account, Session $session): array => $this->rename($request, $account, $session)),
             ['POST', 'login/totp'] => $this->withSession($request, true, fn (Account $account, Session $session, string $id): array => $this->logInWithCode($request, $account, $id), [Stage::SecondFactor]),
             ['POST', 'login/passkey/options'] => self::json(200, ['publicKey' => Passkeys::of($this->site)->loginOptions()]),
             ['POST', 'login/passkey'] => $this->logInWithPasskey($request),
@@ -413,8 +416,8 @@ final readonly class PanelApi
     }
 
     /**
-     * Sets a password from `{token, password}`, where the token comes from a password link, and logs
-     * its person in. The account's other sessions end, as with every password change.
+     * Sets a password from `{token, password, name?}`, where the token comes from a password link, and logs
+     * its person in. An empty name leaves the one they have. The account's other sessions end, as with every password change.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -428,8 +431,12 @@ final readonly class PanelApi
         if (!is_string($token) || !is_string($password)) {
             return self::json(400, ['error' => 'Das Passwort braucht token und password.']);
         }
+        $name = is_string($input->name ?? '') ? Accounts::readName($input->name ?? '') : false;
+        if ($name === false) {
+            return self::json(400, ['error' => self::BAD_NAME]);
+        }
         try {
-            $account = Accounts::of($this->site)->setPassword($token, $password);
+            $account = Accounts::of($this->site)->setPassword($token, $password, $name);
         } catch (LinkInvalid) {
             return self::json(404, ['error' => 'Dieser Link gilt nicht mehr. Bitte frag nach einem neuen.']);
         } catch (AccountError) {
@@ -437,6 +444,26 @@ final readonly class PanelApi
         }
         // A password link stands in for the password alone, so the second factor still comes after it.
         return $this->passwordChanged($account, $request->cookie(self::COOKIE), SecondFactor::of($this->site)->afterPassword($account));
+    }
+
+    /**
+     * Gives the person of the session the name `{name}`, which colleagues see, or none when it is empty.
+     *
+     * @return array{int, string, array<string, string>}
+     */
+    private function rename(Request $request, Account $account, Session $session): array
+    {
+        $input = self::input($request);
+        if (!$input instanceof \stdClass) {
+            return $input;
+        }
+        $name = is_string($input->name ?? null) ? Accounts::readName($input->name) : false;
+        if ($name === false) {
+            return self::json(400, ['error' => self::BAD_NAME]);
+        }
+        $renamed = Accounts::of($this->site)->rename($account->id, $name);
+
+        return $renamed === null ? self::entry(null) : self::json(200, $this->describe($renamed->account, $session));
     }
 
     /**

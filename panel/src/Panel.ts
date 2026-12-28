@@ -131,6 +131,10 @@ const leave = (csrf: string): Effect.Effect<Auth> => {
 /** Ends the session, or says that it is still alive when the server did not hear of it. */
 export const logOut = async (registry: AtomRegistry.AtomRegistry, csrf: string) => registry.set(authAtom, await Effect.runPromise(leave(csrf)))
 
+/** Shows the person's new name, in the session the panel has. */
+export const renamed = (registry: AtomRegistry.AtomRegistry, { account }: Api.Session) =>
+  registry.update(authAtom, (auth) => (auth.kind === "in" ? { ...auth, session: { ...auth.session, account } } : auth))
+
 /** Reads the list of Pages again, whose titles a Publish may have changed, with the editor's drafts. */
 export const refreshPages = async (registry: AtomRegistry.AtomRegistry) => {
   const isNewest = askPages()

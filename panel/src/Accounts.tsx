@@ -91,8 +91,9 @@ export function Accounts({ session }: { readonly session: Api.Session }) {
         <ul className="acc-list">
           {accounts.map((account) => (
             <li className="acc" key={account.id}>
-              <span className="acc-mail">{account.email}</span>
+              <span className="acc-mail">{account.name ?? account.email}</span>
               <span className="acc-meta">
+                {account.name !== null && <span>{account.email}</span>}
                 {roleLabel[account.role]}
                 <span className="acc-state" data-state={account.status}>
                   <i className="dot" aria-hidden="true" />
