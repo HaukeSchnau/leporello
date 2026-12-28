@@ -335,6 +335,11 @@ test("on a phone the form and the page are one press apart", async ({ page, site
   await logIn(page, site)
   await openPage(page, "Kontakt")
   await expect(title(page)).toBeInViewport()
+  await expect(page.locator("iframe"), "Form and page fit on the screen together.").toBeInViewport({ ratio: 0.9 })
+  await expect(page.getByRole("button", { name: "Seite ansehen" })).toHaveCount(0)
+
+  await openPage(page, "Über die Backstube")
+  await expect(title(page)).toBeInViewport()
   await page.getByRole("button", { name: "Seite ansehen" }).click()
   await expect(page.locator("iframe")).toBeInViewport({ ratio: 0.3 })
   await page.getByRole("button", { name: "Zum Formular" }).click()

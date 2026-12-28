@@ -79,11 +79,20 @@ export function App() {
 
 /** What the person came from stays where they left it: a list keeps its place, and every other screen starts at its top. */
 const usePlaces = (route: Route.Route) => {
-  const places = useRef(new Map<string, number>())
+  const places = useRef(new Map<string, { readonly y: number; readonly opened?: { readonly href: string; readonly top: number } }>())
   useEffect(() => {
-    const note = () => void places.current.set(window.location.hash, window.scrollY)
+    const note = () => void places.current.set(window.location.hash, { y: window.scrollY })
+    // Lines out of sight have an assumed height, so the entry someone opened tells the place better than a number of pixels.
+    const press = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('main a[href^="#/"]') : null
+      if (link !== null) places.current.set(window.location.hash, { y: window.scrollY, opened: { href: link.getAttribute("href") ?? "", top: link.getBoundingClientRect().top } })
+    }
     window.addEventListener("scroll", note, { passive: true })
-    return () => window.removeEventListener("scroll", note)
+    window.addEventListener("click", press, true)
+    return () => {
+      window.removeEventListener("scroll", note)
+      window.removeEventListener("click", press, true)
+    }
   }, [])
   const isFirst = useRef(true)
   useLayoutEffect(() => {
@@ -92,7 +101,18 @@ const usePlaces = (route: Route.Route) => {
       return
     }
     const keeps = route.kind === "area" || route.kind === "pages" || route.kind === "library"
-    window.scrollTo({ top: keeps ? (places.current.get(window.location.hash) ?? 0) : 0, behavior: "instant" })
+    const place = keeps ? places.current.get(window.location.hash) : undefined
+    window.scrollTo({ top: place?.y ?? 0, behavior: "instant" })
+    const opened = place?.opened
+    if (opened === undefined) return
+    const align = () => {
+      const link = [...document.querySelectorAll('main a[href^="#/"]')].find((candidate) => candidate.getAttribute("href") === opened.href)
+      if (link !== undefined) window.scrollBy({ top: link.getBoundingClientRect().top - opened.top, behavior: "instant" })
+    }
+    align()
+    // The lines around it have their real height with the next frame.
+    const next = requestAnimationFrame(align)
+    return () => cancelAnimationFrame(next)
   }, [route])
 }
 

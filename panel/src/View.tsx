@@ -67,9 +67,11 @@ export function Jump(props: { readonly frame: RefObject<HTMLIFrameElement | null
   const narrow = useNarrow()
   const selected = useAtomValue(Editor.selectedAtom)
   const [isAtPage, setIsAtPage] = useState(false)
+  const [fits, setFits] = useState(false)
   useEffect(() => {
     if (!narrow) return
     const look = () => {
+      setFits(document.documentElement.scrollHeight <= window.innerHeight + 2)
       // A short page never comes up that far, but the screen ends with it.
       const isAtEnd = window.scrollY > 0 && window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2
       setIsAtPage(isAtEnd || (frame.current?.getBoundingClientRect().top ?? 0) < window.innerHeight / 2)
@@ -77,12 +79,16 @@ export function Jump(props: { readonly frame: RefObject<HTMLIFrameElement | null
     look()
     window.addEventListener("scroll", look, { passive: true })
     window.addEventListener("resize", look)
+    const grown = new ResizeObserver(look)
+    grown.observe(document.body)
     return () => {
+      grown.disconnect()
       window.removeEventListener("scroll", look)
       window.removeEventListener("resize", look)
     }
   }, [narrow, frame])
-  if (!narrow) return null
+  // What fits on the screen beside its form has nowhere to jump.
+  if (!narrow || fits) return null
   const jump = () => {
     const card = document.querySelector(selected === null ? ".ws-card" : ".seite-card") ?? document.querySelector(".ws-card")
     ;(isAtPage ? card : frame.current)?.scrollIntoView({ block: "start", behavior: "instant" })

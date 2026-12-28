@@ -13,7 +13,7 @@ import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { useAboveKeyboard } from "./Keyboard.ts"
 import { ListAdd } from "./ListAdd.tsx"
-import { useAfterPress } from "./Scroll.ts"
+import { afterPress } from "./Scroll.ts"
 import { SectionControls } from "./SectionControls.tsx"
 import { Jump, useDesk, ViewSwitch, viewAtom, WriteHint } from "./View.tsx"
 
@@ -71,7 +71,6 @@ export function Seite(props: {
   const held = useRef<{ readonly element: Element; readonly top: number } | null>(null)
   // Counts the clicks on the page, so one on what is selected already brings its card into view again too.
   const [clicks, setClicks] = useState(0)
-  const afterPress = useAfterPress()
   const topOf = (element: Element) => element.getBoundingClientRect().top + (frame.current?.getBoundingClientRect().top ?? 0)
 
   // A frame fires no event when its document is parsed, so the panel looks each frame until it is.

@@ -22,6 +22,7 @@ import { Panel } from "./Panel.ts"
 import { Deleting, hasSettings, PageSettings } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { RichTextInput } from "./RichTextInput.tsx"
+import { afterPress } from "./Scroll.ts"
 import { Sections } from "./Sections.ts"
 import { TranslationCard, useFocus } from "./Uebersetzung.tsx"
 import { UploadList } from "./UploadList.tsx"
@@ -211,8 +212,9 @@ export function FieldEditor(props: EditorProps<Dump.Field>) {
         if (event.target.closest(".fe") === event.currentTarget) controller.selectField(path)
       }}
       onBlur={(event) => {
-        // Only now is what is missing or wrong here a mistake, and not the start of something.
-        if (event.target.closest(".fe") === event.currentTarget && !event.currentTarget.contains(event.relatedTarget)) controller.leaveField(path)
+        // Only now is what is missing or wrong here a mistake, and not the start of something. Saying so moves the page,
+        // so it waits for the press that left the Field.
+        if (event.target.closest(".fe") === event.currentTarget && !event.currentTarget.contains(event.relatedTarget)) afterPress(() => controller.leaveField(path))
       }}
     >
       <FieldInput {...props} />
