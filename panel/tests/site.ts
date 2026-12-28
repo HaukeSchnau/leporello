@@ -541,6 +541,12 @@ export const openSetting = async (page: Page, name: string) => {
   await page.getByRole("main").getByRole("link", { name }).click()
 }
 
+/** Opens one of the person's own things on the page about people and settings. */
+export const openOwn = async (page: Page, name: string) => {
+  await go(page, "Zugang")
+  await page.getByRole("main").locator("summary").filter({ hasText: name }).click()
+}
+
 export const logOut = async (page: Page) => {
   if (!(await page.getByRole("button", { name: "Abmelden" }).isVisible())) await go(page, "Start")
   await page.getByRole("button", { name: "Abmelden" }).click()

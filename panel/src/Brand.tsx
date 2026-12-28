@@ -10,9 +10,10 @@ import type { Api } from "./Api.ts"
 
 interface Told {
   readonly name: string | null
+  readonly title: string | null
   readonly icon: string | null
 }
-const NOTHING: Told = { name: null, icon: null }
+const NOTHING: Told = { name: null, title: null, icon: null }
 
 const read = async (): Promise<Told> => {
   try {
@@ -23,6 +24,7 @@ const read = async (): Promise<Told> => {
     const icon = href === null ? null : new URL(href, window.location.origin)
     return {
       name: page.querySelector('meta[property="og:site_name"]')?.getAttribute("content")?.trim() || null,
+      title: page.title.trim() || null,
       // The panel's policy shows no image of another host.
       icon: icon?.origin === window.location.origin ? icon.pathname + icon.search : null,
     }
@@ -38,9 +40,11 @@ const useTold = (): Told => {
   return AsyncResult.isSuccess(told) ? told.value : NOTHING
 }
 
-/** What the Site is called: as it is shared, or by its home Page's title without what follows the name there. */
-export const useSiteName = (pages: ReadonlyArray<Api.PageSummary>): string =>
-  useTold().name ?? pages.find((page) => page.path === "home")?.title?.split(/\s+[–—|·-]\s+/)[0] ?? window.location.hostname
+/** What the Site is called: as it is shared, or by its home Page's title without what follows the name there. Before a login only the home page itself tells that title. */
+export const useSiteName = (pages: ReadonlyArray<Api.PageSummary>): string => {
+  const told = useTold()
+  return told.name ?? (pages.find((page) => page.path === "home")?.title ?? told.title)?.split(/\s+[–—|·-]\s+/)[0] ?? window.location.hostname
+}
 
 export function Brand({ name }: { readonly name: string }): ReactNode {
   const { icon } = useTold()

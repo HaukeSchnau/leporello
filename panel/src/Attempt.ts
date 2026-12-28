@@ -15,7 +15,7 @@ const problemOf = (failure: Failure): string | Api.Unauthorized => {
     case "Api.Refused":
       return failure.message
     case "Passkey.Cancelled":
-      return "Der Passkey ist nicht zustande gekommen. Versuch es bitte noch einmal."
+      return "Das Gerät hat nichts bestätigt. Versuch es bitte noch einmal."
     case "Api.Invalid":
     case "Api.Stale":
     case "Api.Conflicted":

@@ -81,8 +81,6 @@ export const placeOf = (route: Route.Route, page: Api.PageSummary | undefined, n
     case "access":
     case "accounts":
     case "server":
-    case "password":
-    case "security":
     case "assistants":
       return "$access"
     default:

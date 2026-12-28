@@ -3,6 +3,7 @@ import { type FormEvent, useContext, useId, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
 import { Panel } from "./Panel.ts"
+import { Problem } from "./Problem.tsx"
 
 /** Asks for the name colleagues see. */
 export function NameField({ name }: { readonly name?: string | null }) {
@@ -43,7 +44,7 @@ export function OwnName({ session }: { readonly session: Api.Session }) {
     setBusy(false)
   }
   return (
-    <form className="own-name" onSubmit={submit}>
+    <form className="login" onSubmit={submit}>
       <NameField name={session.account.name} />
       <button className="btn-sec" type="submit" disabled={busy}>
         Namen speichern
@@ -53,11 +54,7 @@ export function OwnName({ session }: { readonly session: Api.Session }) {
           {said}
         </p>
       )}
-      {problem !== null && (
-        <p className="problem" role="alert">
-          <span className="problem-mk" aria-hidden="true">!</span> {problem}
-        </p>
-      )}
+      <Problem problem={problem} />
     </form>
   )
 }

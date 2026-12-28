@@ -8,7 +8,6 @@ import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
 import { Bereich } from "./Bereich.tsx"
 import { Brand, useSiteName } from "./Brand.tsx"
-import { ChangePassword } from "./ChangePassword.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
 import { Dockable, useDock, useNarrow } from "./Dock.tsx"
@@ -38,7 +37,7 @@ import { Route } from "./Route.ts"
 import { RevertButton } from "./Rueckgaengig.tsx"
 import { Schedule } from "./Schedule.ts"
 import { useShowWhyNot } from "./Scroll.ts"
-import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
+import { Enrol, SecondFactor } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Seiten } from "./Seiten.tsx"
 import { Server } from "./Server.tsx"
@@ -202,17 +201,13 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
       case "proposal":
         return <Vorschlag key={route.id} id={route.id} session={session} dump={dump} pages={pages} />
       case "access":
-        return <Zugang session={session} logout={narrow ? logout : null} />
+        return <Zugang key={route.open} session={session} open={route.open} logout={narrow ? logout : null} />
       case "trash":
         return <Papierkorb session={session} />
-      case "password":
-        return <ChangePassword session={session} />
-      case "security":
-        return <Security session={session} />
       case "assistants":
         return <Assistenten session={session} />
       case "accounts":
-        return admin ? <Accounts session={session} /> : start
+        return admin ? <Accounts session={session} siteName={siteName} /> : start
       case "server":
         return admin ? <Server session={session} /> : start
       case "page":

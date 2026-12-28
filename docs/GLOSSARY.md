@@ -202,8 +202,17 @@ _Avoid_: Änderungssatz, Version
 **Team**: the accounts. "Team und Zugang" is the place for everything about people and settings, "Dein Zugang" for an editor.
 _Avoid_: Konten, Benutzer, Verwaltung
 
-**Name und Anmeldung**: a person's own name, passkeys and authenticator app.
-_Avoid_: Anmeldung alone, which a school's visitors look for too
+**Blatt**: what an admin prints for someone who is invited, forgot their password or lost their phone, with a one-time link as a QR code.
+_Avoid_: Einladungslink, Token
+
+**Inhalte bearbeiten**, **Zugänge verwalten**: what an editor and an admin may do.
+_Avoid_: Rolle, Redaktion, Admin
+
+**Zugang beenden**, **Wieder zulassen**: disabling an account and enabling it.
+_Avoid_: sperren, freischalten, löschen, since everything the person did stays
+
+**Zweiter Nachweis**: the second factor, where the panel needs one word. Otherwise it says what a person sees: "Gesicht, Fingerabdruck oder PIN" and "Authenticator-App".
+_Avoid_: zweiter Faktor, Passkey without an explanation, Anmeldung alone, which a school's visitors look for too
 
 **KI-Assistenten**: **Assistants**.
 _Avoid_: Assistenten alone, who are people
