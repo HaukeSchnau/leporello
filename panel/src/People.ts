@@ -23,13 +23,21 @@ export const whose = (entry: Pick<Api.HistoryEntry, "who" | "wrote" | "helped">,
   return `Geschrieben von ${entry.wrote.id !== null && entry.wrote.id === me ? "dir" : entry.wrote.name}, veröffentlicht von ${who ? "dir" : entry.who.name}`
 }
 
-/** What each role may do, as an invitation offers it. */
-export const may = { editor: "Inhalte bearbeiten", admin: "Inhalte bearbeiten und auch Zugänge verwalten" } as const satisfies Record<Api.AccountEntry["role"], string>
+/** Several names or places as a person lists them: "Nachrichten, Termine und Fotos". */
+export const listed = (names: ReadonlyArray<string>, last: "und" | "oder"): string => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${last} ${names.at(-1)}`)
+
+/** Whom to ask for a change one may not make. */
+export const whom = (ask: ReadonlyArray<string>): string => listed(ask.slice(0, 3), "oder")
+
+/** What each role may do, as an invitation offers it. `areas` are the Site's, by name. */
+export const may = (role: Api.Role, areas: ReadonlyArray<string>): string =>
+  ({ areas: `Nur ${areas.length === 0 ? "einzelne Bereiche" : listed(areas, "und")} bearbeiten`, editor: "Die ganze Website bearbeiten", admin: "Die ganze Website bearbeiten und auch Zugänge verwalten" })[role]
 
 /** What that means, for whoever invites someone and has to answer for it. */
 export const means = {
-  editor: "Alles auf der Website ändern und veröffentlichen, auch die Einstellungen einer Seite. An Zugänge kommt die Person nicht.",
+  areas: "Schreiben, veröffentlichen und löschen, mit Fotos und Dokumenten. Startseite, andere Seiten und Zugänge kann die Person nicht ändern.",
+  editor: "Alle Seiten ändern und veröffentlichen, auch Startseite, Menü und Kontakt. An Zugänge kommt die Person nicht.",
   admin: "Dazu Leute einladen und Zugänge beenden. Zum Passwort braucht die Person bei jeder Anmeldung ihr Handy oder ihr Gerät.",
-} as const satisfies Record<Api.AccountEntry["role"], string>
+} as const satisfies Record<Api.Role, string>
 
 export * as People from "./People.ts"

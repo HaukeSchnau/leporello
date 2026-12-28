@@ -126,7 +126,11 @@ const usePlaces = (route: Route.Route) => {
 }
 
 function Shell(props: Panel.In & { readonly route: Route.Route }) {
-  const { session, dump, pages, site, drafts, today, route } = props
+  const { session, dump, pages, drafts, today, route } = props
+  const isWhole = session.ask === undefined
+  // Lists, the search and the start page have what the person may change. The rest is there for links to lead to it.
+  const own = useMemo(() => (isWhole ? pages : pages.filter((page) => page.readOnly !== true)), [isWhole, pages])
+  const site = props.site?.readOnly === true ? null : props.site
   const registry = useContext(RegistryContext)
   // The open record: a Page, or a file of the library, which the Editor opens the same way.
   const page = route.kind === "page" || route.kind === "media" ? route.id : null
@@ -138,7 +142,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const verlauf = useAtomValue(Versions.shownAtom)
   const entwurf = useAtomValue(Drafts.shownAtom)
   const narrow = useNarrow()
-  const nav = useMemo(() => Nav.make({ dump, pages, site, today, session }), [dump, pages, site, today, session])
+  const nav = useMemo(() => Nav.make({ dump, pages: own, site, today, session }), [dump, own, site, today, session])
   const siteName = useSiteName(pages)
   usePlaces(route)
   Narrowed.useNarrowed(route)
@@ -223,19 +227,19 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
 
   const brand = <Brand name={siteName} />
   const logout = <Logout csrf={session.csrf} pages={pages} controller={controller} />
-  const start = <Start dump={dump} session={session} pages={pages} site={site} today={today} nav={nav} drafts={drafts} narrow={narrow} brand={brand} logout={logout} />
+  const start = <Start dump={dump} session={session} pages={own} site={site} today={today} nav={nav} drafts={drafts} narrow={narrow} brand={brand} logout={logout} />
   const screen = ((): ReactNode => {
     switch (route.kind) {
       case "area":
-        return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={pages} drafts={drafts} today={today} />
+        return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={own} drafts={drafts} today={today} />
       case "pages":
-        return <Seiten pages={pages} areas={nav.areas} drafts={drafts} csrf={session.csrf} account={session.account.id} />
+        return !isWhole ? start : <Seiten pages={pages} areas={nav.areas} drafts={drafts} csrf={session.csrf} account={session.account.id} />
       case "library":
         return <Mediathek key={route.only} controller={controller} only={route.only} />
       case "new":
-        return <NewPage key={area?.name ?? route.under} session={session} dump={dump} pages={pages} area={area} under={route.under} />
+        return !isWhole && area === undefined ? start : <NewPage key={area?.name ?? route.under} session={session} dump={dump} pages={pages} area={area} under={route.under} />
       case "submissions":
-        return <Anfragen session={session} />
+        return isWhole ? <Anfragen session={session} /> : start
       case "scheduled":
         return <Geplant controller={controller} csrf={session.csrf} />
       case "proposal":
@@ -249,7 +253,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
       case "assistants":
         return <Assistenten session={session} />
       case "accounts":
-        return admin ? <Accounts session={session} siteName={siteName} /> : start
+        return admin ? <Accounts session={session} areas={nav.areas.map(({ label }) => label)} siteName={siteName} /> : start
       case "server":
         return admin ? <Server session={session} /> : start
       case "page":
@@ -332,7 +336,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
         </main>
       </div>
       {narrow && page === null && <Tabs nav={nav} place={place} />}
-      <Suche dump={dump} session={session} pages={pages} site={site} today={today} nav={nav} controller={controller} />
+      <Suche dump={dump} session={session} pages={own} site={site} today={today} nav={nav} controller={controller} />
     </div>
   )
 }

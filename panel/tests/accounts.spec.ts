@@ -83,7 +83,7 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "Jemanden einladen" }).click()
       await dialog(page).getByLabel("Name", { exact: true }).fill("Ben Otto")
       await dialog(page).getByLabel(/^E-Mail-Adresse/).fill(BEN)
-      await expect(dialog(page).getByLabel("Inhalte bearbeiten", { exact: true })).toBeChecked()
+      await expect(dialog(page).getByLabel("Die ganze Website bearbeiten", { exact: true })).toBeChecked()
       await shot(page, "einladen")
       await dialog(page).getByRole("button", { name: "Einladung erstellen" }).click()
 

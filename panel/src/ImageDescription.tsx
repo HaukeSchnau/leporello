@@ -4,6 +4,8 @@ import { useId } from "react"
 import { AltText } from "./AltText.ts"
 import type { Api } from "./Api.ts"
 import { Editor } from "./Editor.ts"
+import { Panel } from "./Panel.ts"
+import { People } from "./People.ts"
 import { PhotoPoint } from "./PhotoPoint.tsx"
 
 /** Why a photo has a description, wherever one is asked for. */
@@ -18,6 +20,13 @@ export const EXAMPLE = "Drei Kinder kneten Teig"
 export function PhotoDetails(props: { readonly file: Api.MediaFile; readonly shapes: ReadonlyArray<string>; readonly required: boolean; readonly controller: Editor.Controller }) {
   const { file, controller } = props
   const [point, setPoint] = useAtom(Editor.pointAtom(file.id))
+  if (file.readOnly === true)
+    return (
+      <>
+        <PhotoPoint file={file} shapes={[]} value={point} onChange={() => {}} />
+        <Settled file={file} required={props.required} />
+      </>
+    )
   return (
     <>
       <PhotoPoint
@@ -34,8 +43,33 @@ export function PhotoDetails(props: { readonly file: Api.MediaFile; readonly sha
   )
 }
 
+/** The description of a photo that stands on Pages of others too, so it is theirs to change. */
+function Settled({ file, required }: { readonly file: Api.MediaFile; readonly required: boolean }) {
+  const auth = useAtomValue(Panel.authAtom)
+  const whom = People.whom(auth.kind === "in" ? (auth.session.ask ?? []) : [])
+  return (
+    <div className="fld alt">
+      <span className="fld-l">Beschreibung</span>
+      <span>{file.alt ?? "Fehlt noch"}</span>
+      <div className="fld-about alt-about">
+        {required && file.alt === null ? (
+          <span className="problem" role="alert">
+            <span className="problem-mk" aria-hidden="true">!</span> Dieses Foto braucht hier eine Beschreibung. Es steht auch auf anderen Seiten, deshalb kann sie nur {whom} schreiben. Oder nimm ein anderes Foto.
+          </span>
+        ) : (
+          <span className="hint">Das Foto steht auch auf anderen Seiten. Die Beschreibung ändern kann {whom}.</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /** The description below a photo in a grid, which says itself that it is missing. */
-export function Caption({ file, controller }: { readonly file: Api.MediaFile; readonly controller: Editor.Controller }) {
+export function Caption(props: { readonly file: Api.MediaFile; readonly controller: Editor.Controller }) {
+  return props.file.readOnly === true ? <Settled file={props.file} required={false} /> : <OwnCaption {...props} />
+}
+
+function OwnCaption({ file, controller }: { readonly file: Api.MediaFile; readonly controller: Editor.Controller }) {
   const id = useId()
   const [value, setValue] = useAtom(Editor.altAtom(file.id))
   const refused = useAtomValue(Editor.problemAtom(AltText.key(file.id)))

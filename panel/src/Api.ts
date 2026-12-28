@@ -44,9 +44,15 @@ const Method = Schema.Literals(["totp", "passkey"])
 // `name` is what the person calls themselves, and `displayName` what to show for them, which is never empty.
 const Named = { name: Schema.NullOr(Schema.String), displayName: Schema.String }
 
+/** What an account may do: everything and the accounts, everything, or the Pages of the Site's Areas. */
+const Role = Schema.Literals(["admin", "editor", "areas"])
+export type Role = typeof Role.Type
+
 const Session = Schema.Struct({
-  account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Schema.String, ...Named }),
+  account: Schema.Struct({ id: Schema.String, email: Schema.String, role: Role, ...Named }),
   csrf: Schema.String,
+  /** Who may change the whole Site, by name, for someone who may change its Areas alone. Nobody else has the key. */
+  ask: Schema.optionalKey(Schema.Array(Schema.String)),
   /** When the session runs out, unless something ends it first. */
   /** How far the login got. Only a full session reaches anything besides finishing it. */
   stage: Schema.Literals(["full", "secondFactor", "enrol"]),
@@ -87,7 +93,7 @@ export interface RequestOptions extends Schema.Schema.Type<typeof RequestOptions
 const AccountEntry = Schema.Struct({
   id: Schema.String,
   email: Schema.String,
-  role: Schema.Literals(["admin", "editor"]),
+  role: Role,
   status: Schema.Literals(["invited", "active", "disabled"]),
   createdAt: Schema.NullOr(Schema.String),
   /** Until when the link an admin made is or was open. Null once it is used or ended. */
@@ -148,6 +154,8 @@ const PageSummary = Schema.Struct({
   draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
   /** A Page the editor creates, which is not live yet. */
   created: Schema.optionalKey(Schema.Boolean),
+  /** The person may not change it. It is there for a link to lead to it. */
+  readOnly: Schema.optionalKey(Schema.Boolean),
 })
 export interface PageSummary extends Schema.Schema.Type<typeof PageSummary> {}
 
@@ -379,6 +387,7 @@ const refusalTexts: Readonly<Record<string, string>> = {
   alreadyReverted: "Diese Änderung ist schon rückgängig gemacht.",
 }
 const RanOutBody = Schema.Struct({ code: Schema.Literal("sessionRanOut") })
+const StageBody = Schema.Struct({ code: Schema.Literals(["enrol", "secondFactor"]) })
 const CodeBody = Schema.Struct({ code: Schema.String })
 const TooLargeBody = Schema.Struct({ code: Schema.Literal("imageTooLarge"), maxMp: Schema.Number })
 
@@ -395,6 +404,8 @@ export const decode =
   <S extends Schema.Decoder<unknown>>(schema: S) =>
   (answer: Answer): Effect.Effect<S["Type"], Unauthorized | Stale | Conflicted | Invalid | Refused> => {
     if (answer.status === 401) return Effect.fail(new Unauthorized({ message: refused(answer).message, ranOut: Schema.is(RanOutBody)(answer.body) }))
+    // What they may do changed while they were at work, and the login has another step for them now. Their edits wait for it.
+    if (answer.status === 403 && Schema.is(StageBody)(answer.body)) return Effect.fail(new Unauthorized({ message: refused(answer).message, ranOut: true }))
     if (answer.status === 409 && Schema.is(StaleBody)(answer.body)) return Effect.fail(new Stale({ changeSet: answer.body.changeSet, takenBy: answer.body.takenBy ?? null }))
     if (answer.status === 409 && Schema.is(ConflictedBody)(answer.body))
       return Effect.fail(new Conflicted({ changeSet: answer.body.changeSet ?? null, revert: answer.body.revert ?? null }))
@@ -483,11 +494,17 @@ export const accounts = send("GET", "accounts").pipe(
   Effect.map((answer) => answer.accounts),
 )
 
-export const createAccount = (options: { readonly csrf: string; readonly name: string; readonly email: string; readonly role: AccountEntry["role"] }) =>
+export const createAccount = (options: { readonly csrf: string; readonly name: string; readonly email: string; readonly role: Role }) =>
   send("POST", "accounts", { csrf: options.csrf, body: { name: options.name, email: options.email, role: options.role } }).pipe(Effect.flatMap(decode(AccountWithLink)))
 
 export const newLink = (options: { readonly csrf: string; readonly account: string }) =>
   send("POST", `accounts/${options.account}/link`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(AccountWithLink)))
+
+export const changeRole = (options: { readonly csrf: string; readonly account: string; readonly role: Role }) =>
+  send("PUT", `accounts/${options.account}/role`, { csrf: options.csrf, body: { role: options.role } }).pipe(
+    Effect.flatMap(decode(Schema.Struct({ account: AccountEntry }))),
+    Effect.map((answer) => answer.account),
+  )
 
 /** Ends the open link of an account, which stays as it is. */
 export const endLink = (options: { readonly csrf: string; readonly account: string }) =>
@@ -596,6 +613,8 @@ const MediaFile = Schema.Struct({
   since: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The editor's draft of it, if there is one. */
   draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
+  /** The person may use it and not change it, since a Page they may not change shows it too. */
+  readOnly: Schema.optionalKey(Schema.Boolean),
 })
 /** A file in the media library, as the library lists it and an image Field offers it. */
 export interface MediaFile extends Schema.Schema.Type<typeof MediaFile> {}

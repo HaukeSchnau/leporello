@@ -66,7 +66,7 @@ export function Deleting(props: { readonly editing: Editor.Editing; readonly con
   const library = useAtomValue(Library.libraryAtom)
   useEffect(() => Library.load(registry), [registry])
   const page = props.editing.page
-  const only = library.kind === "loaded" ? library.files.filter((file) => file.uses?.length === 1 && file.uses[0]?.page === page) : []
+  const only = library.kind === "loaded" ? library.files.filter((file) => file.readOnly !== true && file.uses?.length === 1 && file.uses[0]?.page === page) : []
   return (
     <section className="page-set" aria-label="Seite">
       <p className="deleting" role="status">

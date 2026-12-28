@@ -3,10 +3,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import type { Editor } from "./Editor.ts"
 import type { Origin } from "./Origin.ts"
+import { Library } from "./Library.ts"
 import { Panel } from "./Panel.ts"
+import { People } from "./People.ts"
 
 // A text on the page that is kept elsewhere, such as an event in a list or the phone number in the footer: a
-// click says at the text itself where that is, with the one button that goes there.
+// click says at the text itself where that is, with the one button that goes there, or who may change it.
 
 export type Whose =
   /** It is a value of another record: a Page, a file or the Site Fields. */
@@ -17,6 +19,7 @@ export type Whose =
 export function WhoseNote(props: { readonly whose: Whose; readonly frame: { readonly current: HTMLIFrameElement | null }; readonly controller: Editor.Controller; readonly onClose: () => void }) {
   const { whose, frame, controller, onClose } = props
   const auth = useAtomValue(Panel.authAtom)
+  const library = useAtomValue(Library.libraryAtom)
   const box = useRef<HTMLDivElement>(null)
   const go = useRef<HTMLButtonElement>(null)
   const [place, setPlace] = useState<{ readonly top: number; readonly left: number } | null>(null)
@@ -64,6 +67,9 @@ export function WhoseNote(props: { readonly whose: Whose; readonly frame: { read
   const isFile = whose.record.startsWith("md_")
   const page = auth.pages.find(({ id }) => id === whose.record)
   if (!isSite && !isFile && page === undefined) return null
+  const file = isFile && library.kind === "loaded" ? library.files.find(({ id }) => id === whose.record) : undefined
+  const { ask } = auth.session
+  const isTheirs = ask === undefined || (isFile ? file !== undefined && file.readOnly !== true : (isSite ? auth.site : page)?.readOnly !== true)
   const name = isSite ? (auth.dump.site?.label ?? "den Angaben für alle Seiten") : (page?.title ?? "ohne Titel")
   return (
     <div ref={box} className="whose" role="group" aria-label="Woher dieser Text kommt" style={place === null ? { visibility: "hidden" } : place}>
@@ -84,9 +90,10 @@ export function WhoseNote(props: { readonly whose: Whose; readonly frame: { read
           </>
         )}
       </p>
-      <button ref={go} className="btn-sec" type="button" onClick={() => controller.openAt(isSite ? Api.SITE : whose.record, whose.kind === "from" ? whose.field : null, whose.kind === "from" ? whose.words : null)}>
+      {!isTheirs && ask !== undefined && <p className="whose-ask">Ändern kann das {People.whom(ask)}.</p>}
+      {isTheirs && <button ref={go} className="btn-sec" type="button" onClick={() => controller.openAt(isSite ? Api.SITE : whose.record, whose.kind === "from" ? whose.field : null, whose.kind === "from" ? whose.words : null)}>
         {whose.kind === "to" ? "Seite öffnen" : "Dort ändern"}
-      </button>
+      </button>}
     </div>
   )
 }

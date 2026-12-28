@@ -97,7 +97,7 @@ export function Bereich(props: { readonly area: Areas.Area; /** The Page its ent
         {props.above !== undefined && (
           <p className="screen-to">
             Hier stehen die Einträge. Besucher sehen sie auf der{" "}
-            <a href={`#/seiten/${props.above.id}`}>Seite „{props.above.title ?? "Ohne Titel"}“</a>
+            {props.above.readOnly === true ? <>Seite „{props.above.title ?? "Ohne Titel"}“</> : <a href={`#/seiten/${props.above.id}`}>Seite „{props.above.title ?? "Ohne Titel"}“</a>}
           </p>
         )}
       </header>
