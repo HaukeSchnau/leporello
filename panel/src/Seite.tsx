@@ -167,6 +167,17 @@ export function Seite(props: {
     if (definition !== undefined && isText(definition)) echo(document, field, typed)
   }, [document, field, lang, typed, render, registry])
 
+  // So does what an undo or a discarded draft brought back, wherever it is.
+  const broughtBack = useAtomValue(Editor.broughtBackAtom)
+  useLayoutEffect(() => {
+    if (document === null || broughtBack === null || lang !== null) return
+    for (const element of document.querySelectorAll(`[${Canvas.FIELD}]`)) {
+      const path = element.getAttribute(Canvas.FIELD) ?? ""
+      const definition = element === host.current ? undefined : definitionAt(registry, path)
+      if (definition !== undefined && isText(definition)) echo(document, path, registry.get(Editor.valueAtom(path)))
+    }
+  }, [document, broughtBack, lang, registry])
+
   const onHost = useCallback(
     (element: HTMLElement | null) => {
       host.current = element
@@ -432,7 +443,30 @@ export function Seite(props: {
     clicked.current = undefined
     if (!here) afterPress(() => Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" }))
   }, [selected, document, afterPress])
-  useFollow({ origins, frame, field, beside: docked, render, chosen, afterPress })
+  // From "Seite bearbeiten" on the website the person comes to what they looked at there.
+  useEffect(() => {
+    if (document === null || !fitted) return
+    const arrive = () => {
+      const arrival = Arrival.at(page, document)
+      if (arrival === undefined) return
+      const section = docked ? Canvas.sectionAt(arrival.element) : null
+      if (section !== null) {
+        clicked.current = section
+        controller.select(section)
+      }
+      window.scrollBy({ top: topOf(arrival.element) - Math.max(arrival.top, covered() + 40), behavior: "instant" })
+    }
+    arrive()
+    return Arrival.onAgain(arrive)
+  }, [document, fitted, page, docked, controller])
+
+  // The Site Fields show on the start page, and most of them at its end.
+  const opening = useMemo(() => {
+    const open = registry.get(Editor.openAtom)
+    return record === Api.SITE && open.kind === "editing" ? open.fields.map(({ name }) => name) : NOWHERE
+  }, [record, registry])
+  const valueOf = useCallback((path: string) => registry.get(Editor.valueAtom(path)), [registry])
+  useFollow({ origins, frame, field, beside: docked, render, chosen, fitted, opening, typed, valueOf, afterPress })
 
   // In the flow the card sits under its Section, and the Section makes room for it.
   const anchored = props.anchored !== undefined && selected !== null

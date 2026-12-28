@@ -35,6 +35,10 @@ final class SchemaCheckTest extends TestCase
             ["->allow('hero', 'oeffnungszeiten', 'text')" => "->allow('hero', 'oeffnungszeiten', 'text', 'faq')"],
             [['path' => 'templates/abschnitte/inhalt', 'message' => 'allows the Section type faq, which the Kit does not have']],
         ];
+        yield 'a sections Field starting with a type it does not allow' => [
+            ["Sections::make('inhalt', 'Inhalt')->required()" => "Sections::make('inhalt', 'Inhalt')->startsWith('zitat')->required()"],
+            [['path' => 'templates/abschnitte/inhalt', 'message' => 'starts with the Section type zitat, which it does not allow']],
+        ];
         yield 'Pages with a zero limit and an unknown Template' => [
             ["Link::make('anmeldung', 'Anmeldung')" => "\\Leporello\\Schema\\Pages::make('ziele', 'Ziele')->of('fehlt')->max(0)"],
             [

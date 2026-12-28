@@ -29,7 +29,7 @@ $kurztext = static fn () => Text::make('kurztext', 'Kurztext')->multiline()->max
 $hoechstens = static fn () => Number::make('anzahl', 'Höchstens so viele')->help('Leer heißt alle.');
 $leer = static fn () => Text::make('leer', 'Wenn nichts ansteht')->maxLength(120);
 $inhalt = static fn () => Sections::make('inhalt', 'Inhalt')->required()
-    ->allow('oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq');
+    ->allow('oeffnungszeiten', 'aktuelles', 'termine', 'karte', 'kontakt', 'zitat', 'bildreihe', 'text', 'bild', 'faq')->startsWith('text');
 $zeit = static fn () => Text::make('zeit', 'Uhrzeit')->maxLength(40)->help('Leer heißt geschlossen.');
 
 // The custom Field type: a range of whole days, both ends included, such as a holiday closure.
@@ -227,13 +227,13 @@ return Site::make()
             $kurztext(),
             Select::make('kategorie', 'Kategorie')->options(kurs: 'Kurs', fest: 'Fest', markt: 'Markt'),
             Toggle::make('ausgebucht', 'Ausgebucht'),
-            Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq'),
+            Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq')->startsWith('text'),
         ),
         Template::make('neuigkeit', 'Neuigkeit')->area('Aktuelles', new: 'Neuigkeit schreiben', icon: 'news')->under('aktuelles')->newestFirst('datum')->fields(
             $titel(),
             Date::make('datum', 'Datum')->required()->default('today'),
             Date::make('bis', 'Zeigen bis')->help('Nach diesem Tag verschwindet die Neuigkeit aus der Liste. Leer heißt, sie bleibt.'),
             $kurztext(),
-            Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq'),
+            Sections::make('inhalt', 'Inhalt')->allow('text', 'bild', 'bildreihe', 'zitat', 'faq')->startsWith('text'),
         ),
     );

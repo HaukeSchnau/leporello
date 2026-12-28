@@ -185,11 +185,7 @@ function Stack(props: {
     useSensor(KeyboardSensor, { coordinateGetter: byPlace(ids), scrollBehavior: "auto" }),
   )
   const isNear = (section: Placed | undefined) => section !== undefined && near.includes(section.path)
-  const insert = (position: number) => (name: string, type: Dump.SectionType) => {
-    const section = Sections.make(name, type)
-    controller.changeSections(field.name, (now) => now.toSpliced(position - 1, 0, section))
-    controller.select(`${field.name}/${section.id}`)
-  }
+  const insert = (position: number) => (name: string, type: Dump.SectionType) => controller.addSection(field.name, name, type, position - 1)
   const last = placed.at(-1)
   return (
     <DndContext sensors={sensors} collisionDetection={byMiddle(ids)} onDragEnd={(event) => moveSection(controller, field.name, event)} accessibility={movesAloud(props.position)}>

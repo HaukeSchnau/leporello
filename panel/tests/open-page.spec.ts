@@ -1,8 +1,8 @@
 import type { Page } from "@playwright/test"
 import { EMAIL, expect, KURS, openPage, PASSWORD, places, type Site, test } from "./site.ts"
 
-// The open Page never makes a person search: its settings stay in sight, and a click on
-// a value leads into its input.
+// The open Page never makes a person search: a new one is a sheet to write on, its settings stay in sight, a click on
+// a value leads into its input, and the page beside the form shows what someone works on.
 
 const logIn = async (page: Page, site: Site) => {
   await page.goto(`${site.url}/panel/`)
@@ -14,9 +14,73 @@ const logIn = async (page: Page, site: Site) => {
 }
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const canvas = (page: Page) => page.frameLocator('iframe[title="Vorschau der Seite"]')
+const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const outline = (page: Page) => page.getByRole("navigation", { name: "Abschnitte" })
 const tab = (page: Page, name: string) => card(page).getByRole("tab", { name, exact: true })
 const input = (page: Page, name: string) => card(page).getByRole("textbox", { name, exact: true })
+const text = (page: Page) => card(page).getByRole("textbox", { name: /^Text/ })
+
+/** Starts a new Page at `route` with this title. */
+const begin = async (page: Page, site: Site, route: string, title: string) => {
+  await page.goto(`${site.url}/panel/#/${route}`)
+  await page.getByLabel("Titel", { exact: true }).fill(title)
+  await page.keyboard.press("Enter")
+  await expect(page).toHaveURL(/#\/seiten\/pg_/)
+}
+
+test.describe("on the starter Site", () => {
+  test.use({ fixture: "starter" })
+
+  for (const width of [1440, 390]) {
+    test(`a new Page is a sheet to write on, at ${width} px`, async ({ page, site }) => {
+      await page.setViewportSize({ width, height: 900 })
+      await logIn(page, site)
+      await begin(page, site, "seiten/neu", "Austausch mit Frankreich")
+
+      await expect(text(page)).toBeFocused()
+      await expect(text(page)).toBeInViewport()
+      const end = async (part: ReturnType<Page["locator"]>) => part.boundingBox().then((box) => (box?.y ?? 0) + (box?.height ?? 0))
+      const between = async () => (await end(canvas(page).locator("footer"))) - (await end(page.locator(".bar")))
+      if (width < 900) await expect.poll(between, "The card starts under the bar, with nothing of the page above it.").toBeLessThan(16)
+      await page.keyboard.type("Im März fahren wir nach Frankreich.")
+      await expect(canvas(page).locator("main")).toContainText("Im März fahren wir nach Frankreich.")
+      await expect(status(page)).toContainText("Gespeichert")
+      // On a phone the card stands under its Section, which has only now come onto the page.
+      await expect(text(page)).toBeFocused()
+      await expect(text(page)).toBeInViewport({ ratio: 1 })
+
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+      const { fields } = JSON.parse(await site.read("content/austausch-mit-frankreich/page.json"))
+      expect(fields.inhalt.map((section: { readonly type: string }) => section.type)).toEqual(["text"])
+    })
+  }
+
+  test("the Section nobody wrote in is no mistake and does not go online", async ({ page, site }) => {
+    await logIn(page, site)
+    await begin(page, site, "neu/neuigkeit", "Heute geschlossen")
+    await expect(text(page)).toBeFocused()
+    await input(page, "Titel (Pflichtfeld)").or(tab(page, "Neuigkeit")).first().click()
+    await expect(card(page).getByRole("alert")).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "Schritt zurück" })).toBeDisabled()
+
+    // The empty sheet beside the form is one to write on too.
+    await canvas(page).locator("main").click({ position: { x: 20, y: 5 } })
+    await expect(text(page)).toBeFocused()
+
+    await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+    await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+    expect(JSON.parse(await site.read("content/aktuelles/heute-geschlossen/page.json")).fields.inhalt).toBeNull()
+  })
+
+  test("the cursor on a new event is first in the day it needs", async ({ page, site }) => {
+    await logIn(page, site)
+    await begin(page, site, "neu/termin", "Backabend")
+    await expect(card(page).getByLabel("Beginn (Pflichtfeld)")).toBeFocused()
+    await expect(outline(page).getByRole("button", { name: "Abschnitt 1: Text" })).toBeVisible()
+  })
+
+})
 
 // Values as a template prints them, far enough down for the page to scroll.
 const TERMIN = `<?php /** @var \\Site\\TerminPage $page */ ?>

@@ -52,7 +52,16 @@ export const moved = (dump: Dump.Shape, pages: ReadonlyArray<Api.PageSummary>, s
   return start === undefined || (there !== undefined && kind?.area === undefined && kind?.under === undefined) ? there : { template: start.template, under: placeOf(dump, pages, start.template, place) }
 }
 
-/** The first Field someone fills in after the title, where the cursor goes. Sections are chosen, not typed, and on a phone from a list over the page. */
-export const firstField = (template: Dump.Template | undefined): string | undefined => template?.fields.find((field) => field.name !== "title" && field.type !== "sections" && field.setting !== true && field.name !== template.menuField?.field)?.name
+/**
+ * Where the cursor goes on a new Page: what it can't be without, such as the day of an event, then the stack that starts
+ * with a Section, or else the first Field after the title. Other Sections are chosen, not typed, and on a phone from a
+ * list over the page.
+ */
+export const firstField = (template: Dump.Template | undefined): string | undefined => {
+  const all = template?.fields.filter((field) => field.name !== "title" && field.setting !== true && field.name !== template.menuField?.field) ?? []
+  const fields = all.filter((field) => field.type !== "sections")
+  const stack = all.find((field) => field.type === "sections" && field.startsWith !== undefined)
+  return (stack === undefined ? fields[0] : (fields.find((field) => field.required === true && field.default === undefined) ?? stack))?.name
+}
 
 export * as Beginning from "./Beginning.ts"

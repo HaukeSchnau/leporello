@@ -66,12 +66,6 @@ function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Ed
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
-  const add = (name: string, type: Dump.SectionType) => {
-    const section = Sections.make(name, type)
-    controller.changeSections(field.name, (now) => [...now, section])
-    controller.select(`${field.name}/${section.id}`)
-  }
-
   return (
     <div className="ol-stack">
       {props.showLabel && <h2 className="ol-h">{field.label}</h2>}
@@ -84,7 +78,7 @@ function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Ed
           </ol>
         </SortableContext>
       </DndContext>
-      {lang === null && <Kit field={field} kit={props.editing.kit} isEmpty={sections.length === 0} onAdd={add} />}
+      {lang === null && <Kit field={field} kit={props.editing.kit} isEmpty={sections.length === 0} onAdd={(name, type) => controller.addSection(field.name, name, type)} />}
     </div>
   )
 }

@@ -74,6 +74,8 @@ export interface Draft {
   readonly kept: ReadonlyArray<Change>
   /** The keys that are sections Fields, each with its live value, which the set's paths compose onto. */
   readonly stacks: Values
+  /** The Section each stack of a new Page starts with. While nobody has written in it, it counts for nothing and is saved nowhere. */
+  readonly begun: Values
   /** The server's set holds something this draft left out, because its Field is gone. The next autosave takes it out there too. */
   readonly behind: boolean
 }
@@ -127,7 +129,7 @@ export const make = (options: {
 }): Draft => {
   const before = Object.fromEntries(options.keys.map((key) => [key, options.live[key] ?? null]))
   const stacks = Object.fromEntries((options.stacks ?? []).map((key) => [key, options.live[key] ?? null]))
-  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], stacks, behind: false }
+  const draft = { before, values: before, steps: [], undone: [], typing: null, changeSet: null, rev: 0, saved: {}, kept: [], stacks, begun: {}, behind: false }
   return { ...synced(draft, options.changeSet, true), behind: options.behind === true }
 }
 
@@ -243,6 +245,18 @@ export const join = (draft: Draft, batch: string, key: string, add: (value: unkn
 /** The files whose entries the next step back takes away. */
 export const lastBatch = (draft: Draft): string | undefined => draft.steps.at(-1)?.batch
 
+/** The draft of a new Page with a first Section in each stack that is still empty, which is no edit of the person's. */
+export const begin = (draft: Draft, sections: Readonly<Record<string, Sections.Section>>): Draft => {
+  const begun = Object.fromEntries(Object.entries(sections).filter(([stack]) => stack in draft.stacks && draft.values[stack] === null))
+  return { ...draft, begun, values: { ...draft.values, ...Object.fromEntries(Object.entries(begun).map(([stack, section]) => [stack, [section]])) } }
+}
+
+/** What a key's value says: a stack's without the Section it started with while that is as it began. */
+export const meant = (draft: Draft, key: string, value: unknown = draft.values[key]): unknown => {
+  const first = draft.begun[key]
+  return first === undefined ? value : Sections.change(value, (sections) => sections.filter((section) => !equal(section, first)))
+}
+
 /** Closes the open step, so the next edit starts a new one. */
 export const settle = (draft: Draft): Draft => (draft.typing === null ? draft : { ...draft, typing: null })
 
@@ -344,8 +358,12 @@ export const valueAt = (draft: Draft, field: string, lang?: string, page?: strin
 export const unsaved = (draft: Draft): Unsaved => {
   const translated = following((key) => draft.values[key])
   const sent = new Set(changesOf(draft).map(keyOf))
-  const at = (key: string) => (isFileField(key) && !sent.has(key) ? draft.before[key] : translated(key))
-  const values = Object.fromEntries(Object.entries(draft.values).filter(([key]) => !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key])))
+  const at = (key: string) => (isFileField(key) && !sent.has(key) ? draft.before[key] : meant(draft, key, translated(key)))
+  const values = Object.fromEntries(
+    Object.keys(draft.values)
+      .filter((key) => !equal(at(key), key in draft.saved ? draft.saved[key] : draft.before[key]))
+      .map((key) => [key, meant(draft, key)]),
+  )
   const keys = Object.keys(values)
   return { before: Object.fromEntries(keys.map((key) => [key, draft.before[key]])), saved: Object.fromEntries(keys.filter((key) => key in draft.saved).map((key) => [key, draft.saved[key]])), values }
 }
@@ -497,7 +515,7 @@ export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) 
     .filter((key) => !(key in draft.stacks) && !equal(at(key), draft.before[key]))
     .map((key) => ({ ...target(key), before: draft.before[key], after: at(key) }))
   const paths = Object.keys(draft.stacks).flatMap((stack) =>
-    Sections.changes(stack, draft.before[stack], value(stack), equal).map(({ field, after }) => ({ field, before: Sections.read(stack, draft.before[stack], field), after })),
+    Sections.changes(stack, draft.before[stack], meant(draft, stack, value(stack)), equal).map(({ field, after }) => ({ field, before: Sections.read(stack, draft.before[stack], field), after })),
   )
   const isPlain = (change: Sent) => change.lang === undefined
   const isOwn = (change: Sent) => change.page === undefined
@@ -526,7 +544,7 @@ export const seen = ({ changeSet, rev }: Draft): Pick<Request, "changeSet" | "re
  */
 export const request = (draft: Draft, isValid: (key: string, value: unknown) => boolean): Request | null => {
   const held = (key: string) => (key in draft.saved ? draft.saved[key] : draft.before[key])
-  const changes = changesOf(draft, (key) => (isValid(key, draft.values[key]) ? draft.values[key] : held(key)))
+  const changes = changesOf(draft, (key) => (isValid(key, meant(draft, key)) ? draft.values[key] : held(key)))
   // Deleting drops the changes the draft has no key for, so the server must hear of it.
   if (!draft.behind && sameChanges(changes, changesOf(draft, held)) && !(deletes(draft) && draft.kept.length > 0)) return null
   return { ...seen(draft), changes }
