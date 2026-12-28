@@ -9,6 +9,9 @@ use Leporello\SiteFiles;
 /** Who a Change set's `author` or `approvedBy` is, by the name colleagues know them by. */
 final class People
 {
+    /** What the CLI or `adopt` did, as whoever looks after the Site uses them: the panel says "wer eure Website betreut" of them elsewhere too. */
+    public const string NOBODY = 'Website-Betreuung';
+
     /** @var array<string, array{id: ?string, name: string}> */
     private array $known = [];
 
@@ -35,7 +38,7 @@ final class People
     {
         [$kind, $id] = explode(':', $author, 2) + [1 => ''];
         if ($kind !== 'user' && $kind !== 'mcp') {
-            return ['id' => null, 'name' => $kind === 'schedule' ? 'Zeitplan' : 'Technik'];
+            return ['id' => null, 'name' => $kind === 'schedule' ? 'Zeitplan' : self::NOBODY];
         }
         $account = Accounts::of($this->site)->entryOf($kind === 'mcp' ? AssistantTokens::of($this->site)->accountOf($id) ?? '' : $id)?->account;
 

@@ -49,6 +49,12 @@ final readonly class Preview
         private ?string $landing,
     ) {}
 
+    /** @return array{id: string, createdAt: string, expiresAt: string, url: ?string} a link as the panel shows it, with its address */
+    public static function linked(SiteFiles $site, PreviewLink $link): array
+    {
+        return $link->toJson() + ['url' => $link->token === null ? null : $site->config()->origin() . self::PREFIX . $link->token];
+    }
+
     /** The preview the token opens, while its link lives. */
     public static function open(SiteFiles $site, string $secret): ?self
     {

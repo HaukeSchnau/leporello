@@ -43,7 +43,7 @@ final readonly class FilesApi
     public function __construct(private SiteFiles $site, private string $author)
     {
         $this->schema = $site->schema();
-        $this->publish = Publish::of($site, $this->schema);
+        $this->publish = Publish::of($site, $this->schema, AfterTheAnswer::index(...));
         $this->people = People::of($site);
     }
 

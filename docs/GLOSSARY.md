@@ -147,7 +147,7 @@ What a **Page** or a file held after one entry of the **Change log**. The panel 
 _Avoid_: revision, snapshot, backup
 
 **Trash**:
-The deleted **Pages** and files that the **Change log** can still bring back. The panel calls it "Papierkorb".
+The deleted **Pages** and files that the **Change log** can still bring back. The panel calls it "Papierkorb", and shows each person the drafts they discarded there as well.
 _Avoid_: recycle bin, archive, deleted items
 
 **Publish**:
@@ -209,12 +209,23 @@ _Avoid_: Nachrichten, Posteingang
 **Entwurf**: what someone changed or started and nobody else sees online yet: an editing **Change set**. "Noch nicht online" is the heading over all of them.
 _Avoid_: Änderungssatz, Version
 
-**Übernehmen**: make a colleague's draft one's own, to finish or publish (**Takeover** in code). The colleague is told.
+**Entwurf übernehmen**: make a colleague's draft one's own, to finish or publish (**Takeover** in code). The colleague is told.
 _Avoid_: sperren, entsperren, since nobody is ever locked out
 
-**Diese Änderung zurücknehmen**: undo one entry of the **Change log**, online at once. **Diese Fassung zurückholen** brings a whole **Version** back into the draft.
+**Schritt zurück**: one step back in the draft. Nothing online changes.
+_Avoid_: rückgängig
 
-**Selten gebraucht**: the Pages somebody opens once in years, such as the Impressum.
+**Veröffentlichung zurücknehmen**: undo one entry of the **Change log**, online at once, right after a **Publish** or later in the "Verlauf". **Diese Fassung zurückholen** brings a whole **Version** back into the draft.
+
+**Später veröffentlichen**: give a draft a time to go online by itself. What waits for its time is "geplant".
+_Avoid_: einplanen, which sounds like the calendar
+
+**Rückgängig**: only inside a message, and takes back what the message says.
+
+**Fassung**: what a Page or file held at one time, a **Version**.
+_Avoid_: Stand
+
+**Jemandem zeigen**: let someone see a draft: the team on the start page, everyone else by a preview link.
 
 **Team**: the accounts. "Team und Zugang" is the place for everything about people and settings, "Dein Zugang" for an editor.
 _Avoid_: Konten, Benutzer, Verwaltung
@@ -234,5 +245,8 @@ _Avoid_: zweiter Faktor, Authenticator-App as if everyone had one, Passkey witho
 **KI-Assistenten**: **Assistants**.
 _Avoid_: Assistenten alone, who are people
 
-**Technik**: the screen that says whether everything is all right, from the doctor check, the backups and the Site's warnings, and in the history whatever no person did.
+**Technik**: the screen that says whether everything is all right, from the doctor check, the backups and the Site's warnings.
+
+**Website-Betreuung**: whoever looks after the Site, and in the history what came from the CLI or `adopt`.
+_Avoid_: Technik, Bestand
 _Avoid_: Server

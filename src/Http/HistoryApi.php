@@ -23,6 +23,7 @@ use Leporello\Content\Pages;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Upload;
+use Leporello\Media\Uses;
 use Leporello\Render\Renderer;
 use Leporello\Schema\Site;
 use Leporello\SiteFiles;
@@ -38,17 +39,18 @@ use Leporello\Users\People;
  *     GET  pages|media/<id>/history?before=<seq>  the versions of one record, 30 at a time
  *     GET  pages|media/<id>/history/<seq>       what it held after that entry, ready to be brought back
  *     GET  pages/<id>/history/<seq>/preview     the Page as it was then
- *     GET  trash                                the deleted Pages and files
+ *     GET  trash                                the deleted Pages and files, and the drafts the person discarded
  *     POST trash/<id> {way?, below?}            brings one back
  *     DELETE trash/<id>                         erases one for good, for admins
  *
- * An entry is `{seq, record, kind, title, who: {id, name}, at, what}`, with `helped` when an Assistant made it, and
+ * An entry is `{seq, record, kind, title, who: {id, name}, at, what}`, with `wrote` when somebody else than `who` wrote it, `helped` when an Assistant made it, and
  * `deleted` when the record is not on the Site any more. `what` is a line for each change (ChangeWords). `record` is the Page or media file, and null for an entry about several (`kind` `several`).
+ * Each record tells its own: a file what was changed on it, and a Page what was changed on its photos too.
  * What a content format step, an import or a `redact` did to the log is nobody's change, so it is left out.
  *
- * @phpstan-type Entry array{seq: int, record: ?string, kind: string, title: string, who: array{id: ?string, name: string}, at: string, what: non-empty-list<string>, helped?: true, deleted?: true}
+ * @phpstan-type Entry array{seq: int, record: ?string, kind: string, title: string, who: array{id: ?string, name: string}, at: string, what: non-empty-list<string>, wrote?: array{id: ?string, name: string}, helped?: true, deleted?: true}
  */
-final readonly class HistoryApi
+final class HistoryApi
 {
     private const int LIMIT = 20;
     private const int MOST = 100;
@@ -74,18 +76,21 @@ final readonly class HistoryApi
         'invalid' => 'Das lässt sich gerade nicht zurückholen. Sag bitte Bescheid, wer eure Website betreut.',
     ];
 
-    private Site $schema;
-    private History $history;
-    private Publish $publish;
-    private Trash $trash;
-    private EditingChangeSets $sets;
-    private ChangeLog $log;
-    private Pages $pages;
-    private Library $library;
-    private ChangeWords $words;
-    private People $people;
+    private readonly Site $schema;
+    private readonly History $history;
+    private readonly Publish $publish;
+    private readonly Trash $trash;
+    private readonly EditingChangeSets $sets;
+    private readonly ChangeLog $log;
+    private readonly Pages $pages;
+    private readonly Library $library;
+    private readonly ChangeWords $words;
+    private readonly People $people;
 
-    public function __construct(private SiteFiles $site)
+    /** @var array<string, array<string, mixed>>|null */
+    private ?array $uses = null;
+
+    public function __construct(private readonly SiteFiles $site)
     {
         $files = new AtomicFiles("$site->content/.changes/tmp");
         $this->schema = $site->schema();
@@ -93,7 +98,7 @@ final readonly class HistoryApi
         $this->pages = new Pages($site->content, $files);
         $this->library = Library::of($site)->forPanel();
         $this->people = People::of($site);
-        $this->publish = Publish::of($site, $this->schema);
+        $this->publish = Publish::of($site, $this->schema, AfterTheAnswer::index(...));
         $this->history = new History($site, $this->publish);
         $this->words = new ChangeWords($this->schema, (new Titles($this->schema, $this->pages, $this->library, $this->history))->of(...));
         $this->sets = new EditingChangeSets($site->content, $this->schema, $this->publish);
@@ -152,7 +157,7 @@ final readonly class HistoryApi
 
             return;
         }
-        $of = $record === null ? null : $this->history->of($record);
+        $of = $record === null ? null : $this->seqsOf($record);
         $by = [];
         foreach ($who === null ? [] : $this->history->authors() as $author => $seqs) {
             array_push($by, ...(($this->people->who($author)['id'] ?? self::NOBODY) === $who ? $seqs : []));
@@ -162,6 +167,7 @@ final readonly class HistoryApi
             $who === null => $of,
             default => array_intersect($of, $by),
         };
+        $seqs = array_unique($seqs);
         rsort($seqs);
         yield from $seqs;
     }
@@ -172,7 +178,7 @@ final readonly class HistoryApi
         $people = [];
         foreach (array_keys($this->history->authors()) as $author) {
             $who = $this->people->who($author);
-            $people[$who['id'] ?? self::NOBODY] = $who['id'] === null ? 'Technik' : $who['name'];
+            $people[$who['id'] ?? self::NOBODY] = $who['id'] === null ? People::NOBODY : $who['name'];
         }
         asort($people);
 
@@ -197,12 +203,18 @@ final readonly class HistoryApi
         if ($set->ordersPages()) {
             return [['seq' => $seq, 'record' => null, 'kind' => 'several', 'title' => $this->folder($pages[0] ?? '')] + $by + ['what' => ['Umsortiert']]];
         }
-        $about = $pages === [] ? $records : $pages;
+        $shown = count($records) > 1 && $pages === [] && $set->describesFiles() ? $this->showing($records) : null;
+        $about = $shown !== null ? [$shown] : ($pages === [] ? $records : $pages);
         if (count($about) > ($pages === [] ? 1 : self::RECORDS)) {
             $added = array_filter($set->changes, static fn (FieldChange $change): bool => $change->field === '$media' && $change->before === null);
-            $what = $pages === [] && count($added) === count($set->changes) ? ($set->reverts() === null ? 'Hochgeladen' : 'Zurückgeholt') : 'Geändert';
+            $describes = array_diff(array_column($set->changes, 'field'), ['alt']) === [];
+            $what = match (true) {
+                $pages === [] && count($added) === count($set->changes) => $set->reverts() === null ? 'Hochgeladen' : 'Zurückgeholt',
+                $describes => 'Beschreibungen geändert',
+                default => 'Geändert',
+            };
 
-            return [['seq' => $seq, 'record' => null, 'kind' => 'several', 'title' => count($about) . ($pages === [] ? ' Dateien' : ' Seiten')] + $by + ['what' => [$what]]];
+            return [['seq' => $seq, 'record' => null, 'kind' => 'several', 'title' => count($about) . ($pages !== [] ? ' Seiten' : ($describes ? ' Fotos' : ' Dateien'))] + $by + ['what' => [$what]]];
         }
 
         return array_map(function (string $record) use ($seq, $set, $by): array {
@@ -212,6 +224,49 @@ final readonly class HistoryApi
 
             return ['seq' => $seq, 'record' => $record, 'kind' => self::kind($record, $then), 'title' => $this->title($record, $then)] + $by + ['what' => $what] + ($live === null ? ['deleted' => true] : []);
         }, $about);
+    }
+
+    /**
+     * The Page that shows all of $files, which were described there together, or null when none or several do.
+     *
+     * @param list<string> $files
+     */
+    private function showing(array $files): ?string
+    {
+        $shows = array_keys(array_filter($this->uses(), static fn (array $uses): bool => array_diff($files, array_keys($uses)) === []));
+
+        return count($shows) === 1 ? $shows[0] : null;
+    }
+
+    /** @return array<string, array<string, mixed>> what each live Page shows of the library */
+    private function uses(): array
+    {
+        return $this->uses ??= (new Uses($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp")))->last();
+    }
+
+    /**
+     * The entries that changed $record, the newest first: for a Page also those that changed only what its photos say,
+     * since a visitor meets that there.
+     *
+     * @return list<int>
+     */
+    private function seqsOf(string $record): array
+    {
+        $own = $this->history->of($record);
+        if (!Ids::isPage($record) || $this->pages->pathOf($record) === null) {
+            return $own;
+        }
+        $seqs = array_fill_keys($own, true);
+        foreach (array_keys(Uses::inPage($this->pages->get($record))) as $file) {
+            foreach (array_diff($this->history->of($file), array_keys($seqs)) as $seq) {
+                if ($this->history->set($seq)?->describesFiles() === true) {
+                    $seqs[$seq] = true;
+                }
+            }
+        }
+        krsort($seqs);
+
+        return array_keys($seqs);
     }
 
     /** Who changed $record last after the entry $since, by name, or null when the log knows no one: a hand edit has no entry. */
@@ -227,7 +282,7 @@ final readonly class HistoryApi
     /** @return non-empty-list<string> */
     private function said(int $seq, ChangeSet $set, string $record, Page|MediaFile|null $live): array
     {
-        return $this->words->of($set, $record, $live instanceof Page ? $live : null, fn (): ?Page => Ids::isPage($record) ? $this->history->page($record, $seq)[0] ?? null : null);
+        return $this->words->of(Reverts::own($set, $record, $live instanceof Page ? $live : null), $record, $live instanceof Page ? $live : null, fn (): ?Page => Ids::isPage($record) ? $this->history->page($record, $seq)[0] ?? null : null);
     }
 
     /** @return array{int, string, array<string, string>} the versions of $record, the newest first: each is what it held after an entry */
@@ -240,9 +295,10 @@ final readonly class HistoryApi
         parse_str($request->query, $query);
         $before = is_string($query['before'] ?? null) && ctype_digit($query['before']) ? (int) $query['before'] : PHP_INT_MAX;
         $versions = [];
-        $undone = [];
+        $reverts = [];
         $more = false;
-        foreach ($this->history->of($record) as $seq) {
+        $seqs = $this->seqsOf($record);
+        foreach ($seqs as $seq) {
             if (count($versions) === self::VERSIONS) {
                 $more = true;
                 break;
@@ -252,18 +308,21 @@ final readonly class HistoryApi
                 continue;
             }
             if ($seq < $before) {
+                $undo = Reverts::offer(Reverts::own($set, $record, $live instanceof Page ? $live : null), $record, $reverts[$set->id] ?? []);
                 $versions[] = ['seq' => $seq, 'id' => $set->id] + $this->by($set) + ['what' => $this->said($seq, $set, $record, $live)]
-                    + (isset($undone[$set->id]) ? ['undo' => 'done'] : (Reverts::undoes($set, $record) ? ['undo' => 'can'] : []))
+                    + ($undo === null ? [] : ['undo' => $undo])
                     + ($set->reverts() === null ? [] : ['undoes' => true]);
             }
-            // A set can be undone once, and what undid it is on the same record.
-            $undone += $set->reverts() === null ? [] : [$set->reverts() => true];
+            // What undid a set is on the same record.
+            if ($set->reverts() !== null) {
+                $reverts[$set->reverts()][] = $set;
+            }
         }
         if (!$more && $before > 1 && $this->history->hasStart($record)) {
             $versions[] = ['seq' => History::START, 'id' => null, 'who' => null, 'at' => null, 'what' => ['Stand davor']];
         }
 
-        return PanelApi::json(200, ['versions' => $versions, 'more' => $more, 'newest' => $this->history->of($record)[0] ?? null]);
+        return PanelApi::json(200, ['versions' => $versions, 'more' => $more, 'newest' => $seqs[0] ?? null]);
     }
 
     /**
@@ -336,8 +395,11 @@ final readonly class HistoryApi
         }
     }
 
-    /** @return array{int, string, array<string, string>} */
-    public function trash(): array
+    /**
+     * @param list<array<string, mixed>> $drafts what the person discarded, which they look for here too
+     * @return array{int, string, array<string, string>}
+     */
+    public function trash(array $drafts): array
     {
         $items = $this->trash->items();
 
@@ -348,7 +410,7 @@ final readonly class HistoryApi
             return ['record' => $item['record'], 'kind' => self::kind($item['record'], $was), 'title' => Trash::title($was)] + $this->by($item['set'])
                 + ($item['path'] === null ? [] : ['path' => $item['path'], 'below' => count(Trash::below($items, $item['path']))])
                 + ['thumbnail' => $urls['thumbnail'] ?? null];
-        }, $items)]);
+        }, $items), 'drafts' => $drafts]);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -399,10 +461,12 @@ final readonly class HistoryApi
         return Ids::isMedia($record) ? $this->library->get($record) : ($this->pages->pathOf($record) === null ? null : $this->pages->get($record));
     }
 
-    /** @return array{who: array{id: ?string, name: string}, at: string, helped?: true} */
+    /** @return array{who: array{id: ?string, name: string}, at: string, wrote?: array{id: ?string, name: string}, helped?: true} */
     private function by(ChangeSet $set): array
     {
-        return ['who' => $this->people->who($set->answersFor()), 'at' => (string) $set->appliedAt] + ($set->isProposal() ? ['helped' => true] : []);
+        $writer = $set->writtenBy();
+
+        return ['who' => $this->people->who($set->answersFor()), 'at' => (string) $set->appliedAt] + ($writer === null ? [] : ['wrote' => $this->people->who($writer)]) + ($set->isProposal() ? ['helped' => true] : []);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -442,7 +506,7 @@ final readonly class HistoryApi
 
     private function title(string $record, Page|MediaFile|null $then): string
     {
-        $title = $record === Page::SITE ? $this->schema->siteFields()?->label : $then?->field('title');
+        $title = $record === Page::SITE ? $this->schema->siteFields()?->label : (Ids::isPage($record) ? Titles::purpose($this->pages, $record) : null) ?? $then?->field('title');
 
         return is_string($title) && $title !== '' ? $title : (Ids::isMedia($record) ? 'Datei ohne Titel' : 'Seite ohne Titel');
     }

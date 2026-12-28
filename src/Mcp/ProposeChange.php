@@ -228,9 +228,9 @@ final readonly class ProposeChange implements Tool
         $local = static fn (string $time): string => (new \DateTimeImmutable($time))->setTimezone($zone)->format('d.m.Y \u\m H:i \U\h\r');
 
         return match (true) {
-            $publishAt !== null && $revertAt !== null => " Nach der Freigabe geht er am {$local($publishAt)} live und wird am {$local($revertAt)} wieder zurückgenommen.",
-            $publishAt !== null => " Nach der Freigabe geht er am {$local($publishAt)} live.",
-            $revertAt !== null => " Nach der Freigabe wird er am {$local($revertAt)} wieder zurückgenommen.",
+            $publishAt !== null && $revertAt !== null => " Nimmt ihn jemand an, geht er am {$local($publishAt)} live und wird am {$local($revertAt)} wieder zurückgenommen.",
+            $publishAt !== null => " Nimmt ihn jemand an, geht er am {$local($publishAt)} live.",
+            $revertAt !== null => " Nimmt ihn jemand an, wird er am {$local($revertAt)} wieder zurückgenommen.",
             default => '',
         };
     }

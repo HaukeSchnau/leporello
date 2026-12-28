@@ -12,8 +12,8 @@ use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
 /**
- * Preview links, one file each in `storage/preview-links/`, named by the SHA-256 of the token. The
- * token itself is shown once and stored nowhere.
+ * Preview links, one file each in `storage/preview-links/`, named by the SHA-256 of the token. The file holds the
+ * token as well, so the panel can show the link while it lives: whoever can read the file reads the draft beside it anyway.
  *
  * A link lives for 7 days, until it is revoked, and only while its Change set is still a draft or an
  * open Proposal: publishing the set, discarding or rejecting it ends every link to it without touching the links' files.
@@ -37,16 +37,15 @@ final readonly class PreviewLinks
         return new self($site->storage('preview-links'), "$site->content/.changes/pending", $site->schema()->sourceLanguage(), new AtomicFiles($site->storage('tmp')));
     }
 
-    /** @return array{string, PreviewLink} the token and its record */
-    public function create(ChangeSet $set, string $author): array
+    public function create(ChangeSet $set, string $author): PreviewLink
     {
         $this->prune();
         $secret = 'lpv_' . rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '=');
         $now = TestHooks::time();
-        $link = new PreviewLink(Ids::new('pv'), $set->id, $author, gmdate('Y-m-d\TH:i:s\Z', $now), $now + self::DAYS * 86400);
+        $link = new PreviewLink(Ids::new('pv'), $set->id, $author, gmdate('Y-m-d\TH:i:s\Z', $now), $now + self::DAYS * 86400, $secret);
         $this->write("$this->folder/" . hash('sha256', $secret) . '.json', $link);
 
-        return [$secret, $link];
+        return $link;
     }
 
     /**
@@ -92,7 +91,7 @@ final readonly class PreviewLinks
     {
         foreach ($this->all() as $file => $link) {
             if ($link->changeSet === $from) {
-                $this->write($file, new PreviewLink($link->id, $to, $link->author, $link->createdAt, $link->expiresAt));
+                $this->write($file, new PreviewLink($link->id, $to, $link->author, $link->createdAt, $link->expiresAt, $link->token));
             }
         }
     }
@@ -105,7 +104,7 @@ final readonly class PreviewLinks
             'author' => $link->author,
             'createdAt' => $link->createdAt,
             'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $link->expiresAt),
-        ]));
+        ] + ($link->token === null ? [] : ['token' => $link->token])));
     }
 
     /** The Change set a link shows, while the link lives. */
@@ -165,6 +164,6 @@ final readonly class PreviewLinks
         /** @var array{string, string, string, string, string} $fields */
         $expiresAt = strtotime($fields[4]);
 
-        return $expiresAt === false ? null : new PreviewLink($fields[0], $fields[1], $fields[2], $fields[3], $expiresAt);
+        return $expiresAt === false ? null : new PreviewLink($fields[0], $fields[1], $fields[2], $fields[3], $expiresAt, is_string($record->token ?? null) ? $record->token : null);
     }
 }

@@ -53,6 +53,20 @@ final class DiscardedDraftTest extends TestCase
         self::assertSame('Hoffest', self::array(self::array($this->page($page)['page'])['fields'])['title']);
     }
 
+    public function testItIsInTheTrashOfWhoeverDiscardedItUntilTheyTakeItBack(): void
+    {
+        $this->save(self::KONTAKT, 0, [['field' => 'title', 'after' => 'Anfahrt']]);
+        $id = $this->discard(self::KONTAKT, 1);
+
+        $trash = self::decode($this->api('GET', 'trash')['body']);
+
+        self::assertSame([], $trash['trash']);
+        $draft = self::array(self::array($trash['drafts'])[0]);
+        self::assertSame([$id, self::KONTAKT, 'Kontakt', ['Titel: „Anfahrt“ statt „Kontakt“']], [$draft['id'], $draft['record'], $draft['title'], $draft['what']]);
+        self::assertSame(200, $this->restore(self::KONTAKT, $id)['status']);
+        self::assertSame([], self::decode($this->api('GET', 'trash')['body'])['drafts']);
+    }
+
     public function testADraftSavedElsewhereSinceStays(): void
     {
         $this->save(self::KONTAKT, 0, [['field' => 'title', 'after' => 'Anfahrt']]);

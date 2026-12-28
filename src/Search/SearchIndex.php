@@ -306,9 +306,10 @@ final readonly class SearchIndex
         $text = new PageText($dump);
         $pages = array_fill_keys($languages, []);
         $linked = array_fill_keys($languages, []);
+        $schema = $site->schema();
         foreach (UrlTree::of($site)->pages() as $at => [$page, $urls]) {
             $found = $page->status === 'listed'
-                || ($page->status === 'unlisted' && (string) $at !== UrlTree::MISSING && $site->schema()->template($page->template)?->searchesUnlisted() === true);
+                || ($page->status === 'unlisted' && (string) $at !== UrlTree::MISSING && $schema->template($page->template)?->searchesUnlisted() === true);
             if (!$found) {
                 continue;
             }
