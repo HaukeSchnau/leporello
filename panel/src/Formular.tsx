@@ -11,6 +11,7 @@ import { useNarrow } from "./Dock.tsx"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
+import { FixedParts } from "./FixedParts.tsx"
 import { parseNumber, showNumber } from "./GermanNumber.ts"
 import { WritesHere } from "./Kollegen.tsx"
 import { Link } from "./Link.ts"
@@ -91,7 +92,13 @@ function PageFields(props: Parameters<typeof Formular>[0] & { readonly template:
   const narrow = useNarrow()
   const id = useId()
   const buttons = useRef<HTMLDivElement>(null)
-  const page = section === null ? <FieldList fields={own} at={(name) => name} controller={controller} /> : <SectionFields editing={editing} controller={controller} path={section} />
+  const page = (
+    <>
+      {section === null ? <FieldList fields={own} at={(name) => name} controller={controller} /> : <SectionFields editing={editing} controller={controller} path={section} />}
+      <Undescribed controller={controller} />
+      <FixedParts editing={editing} dump={props.dump} pages={props.pages} />
+    </>
+  )
   if (!isTabbed) return page
   const tabs = [
     { name: "page", label: template?.label ?? "Seite" },
@@ -132,6 +139,22 @@ function PageFields(props: Parameters<typeof Formular>[0] & { readonly template:
         )}
       </div>
     </>
+  )
+}
+
+/** The photos nobody has described yet. It stands at the end of the form and not with what is saved, where it read like a mistake just made. */
+function Undescribed({ controller }: { readonly controller: Editor.Controller }) {
+  const count = useAtomValue(Editor.undescribedCountAtom)
+  const first = useAtomValue(Editor.undescribedPathAtom)
+  if (first === null) return null
+  return (
+    <p className="hint form-end">
+      Wenn du Zeit hast:{" "}
+      <button className="chipbtn" type="button" onClick={() => controller.describe(first)}>
+        {count === 1 ? "1 Foto beschreiben" : `${count} Fotos beschreiben`}
+      </button>
+      , für alle, die {count === 1 ? "es" : "sie"} nicht sehen können.
+    </p>
   )
 }
 

@@ -69,6 +69,8 @@ export function Seite(props: {
   readonly onShown: (shown: Document | null) => void
   /** What sits above the page, such as sharing it. */
   readonly header?: ReactNode
+  /** What sits below the page, where one with Sections has the button for another. */
+  readonly footer?: ReactNode
 }) {
   const { controller, page, pages, docked, onShown } = props
   const registry = useContext(RegistryContext)
@@ -558,6 +560,7 @@ export function Seite(props: {
       </div>
       <Jump frame={frame} />
       <iframe ref={frame} className="seite-frame" title="Vorschau der Seite" src={src} sandbox={Canvas.sandbox()} />
+      {props.footer}
       {document !== null && view !== "desk" && <SectionControls document={document} frame={frame} controller={controller} />}
       {document !== null && origins !== null && view !== "desk" && <ListAdd document={document} origins={origins} frame={frame} controller={controller} />}
       {whose !== null && <WhoseNote whose={whose} frame={frame} controller={controller} onClose={closeWhose} />}

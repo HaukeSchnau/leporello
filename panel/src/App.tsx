@@ -19,6 +19,7 @@ import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
+import { FixedParts } from "./FixedParts.tsx"
 import { Formular } from "./Formular.tsx"
 import { GoneFields } from "./GoneFields.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage } from "./Geplant.tsx"
@@ -392,11 +393,8 @@ function Workspace(props: {
         docked={!narrow}
         anchored={anchored ? card : undefined}
         onShown={setShown}
-        header={
-          <>
-            <Teilen page={props.page} csrf={props.csrf} />
-          </>
-        }
+        header={<Teilen page={props.page} csrf={props.csrf} />}
+        footer={editing === null ? null : <FixedParts editing={editing} dump={props.dump} pages={props.pages} />}
       />
     </div>
   )

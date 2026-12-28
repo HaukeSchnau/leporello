@@ -403,21 +403,15 @@ for (const width of [1440, 390]) {
       await list.getByRole("checkbox", { name: "Chor" }).check()
       await list.getByRole("button", { name: "1 Foto einfügen" }).click()
       await expect(list.getByRole("group", { name: /^Eintrag/ })).toHaveCount(4)
-      // The two that are new here say nothing yet, which stands beside the button and holds nobody up.
-      const missing = page.locator(".bar-status").getByRole("button", { name: "2 Fotos ohne Beschreibung" })
-      if (width === 390) await expect(missing).toHaveCount(0)
-      else {
-        await expect(missing).toBeVisible()
-        await shot(page, "ohne-beschreibung", width)
-        await missing.click()
-        await list.getByRole("group", { name: "Eintrag 2" }).getByLabel("Beschreibung").fill("Kinder beim Lauf")
-      }
+      // The two that are new here say nothing yet, which stands at the end of the form and holds nobody up.
+      await page.getByRole("button", { name: "2 Fotos beschreiben" }).scrollIntoViewIfNeeded()
+      await shot(page, "ohne-beschreibung", width)
+      await page.getByRole("button", { name: "2 Fotos beschreiben" }).click()
+      await list.getByRole("group", { name: "Eintrag 2" }).getByLabel("Beschreibung").fill("Kinder beim Lauf")
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert")
       await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Die Seite ist online.")
-      // The bar of a phone has no room for it. There each photo says it, and one of the two stands there twice.
-      if (width === 390) await expect(list.getByText("Beschreibung fehlt")).toHaveCount(3)
-      else await expect(page.locator(".bar-status").getByRole("button", { name: "1 Foto ohne Beschreibung" })).toBeVisible()
+      await expect(page.getByText("Wenn du Zeit hast: 1 Foto beschreiben, für alle, die es nicht sehen können.")).toBeVisible()
       await shot(page, "ohne-beschreibung-online", width)
       expect(await fields(site, `media/${BROT}/media.json`)).toMatchObject({ alt: "Ein dunkler Laib auf einem Brett" })
     })
