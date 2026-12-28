@@ -14,6 +14,8 @@ export default defineConfig({
     ...devices["Desktop Chrome"],
     viewport: { width: 1440, height: 900 },
     locale: "de-DE",
+    // The parts of a date box stand in the order of the browser's own language, which it takes from here.
+    launchOptions: { env: { ...process.env, LANG: "de_DE.UTF-8", LANGUAGE: "de", LC_ALL: "de_DE.UTF-8" } },
     trace: "retain-on-failure",
   },
 })

@@ -5,7 +5,7 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
-import { type Page, test as base } from "@playwright/test"
+import { expect, type Locator, type Page, test as base } from "@playwright/test"
 import * as Schema from "effect/Schema"
 
 // Seam 3: the fixture Site laid out as a webspace, as tests/Webspace.php does for seam 2, and served
@@ -449,7 +449,7 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
         url,
         code,
         secondFactor: async (page) => {
-          await page.getByLabel("Code aus der Authenticator-App").fill(await code())
+          await page.getByLabel("Code aus der App auf deinem Handy").fill(await code())
           await page.getByRole("button", { name: "Bestätigen" }).click()
         },
         assistant: async (tool, args) => {
@@ -511,10 +511,109 @@ export const test = base.extend<{ fixture: Fixture; outbound: boolean; enrolled:
   },
 })
 
+/** The way to every place in the panel: the rail, or on a phone the tabs, which go while a record is open. */
+export const places = (page: Page) => page.getByRole("navigation", { name: "Bereiche" })
+
+/** The list of Pages on the screen "Seiten". */
+export const tree = (page: Page) => page.getByRole("navigation", { name: "Seiten" })
+
+/** Goes to a place by its name: by the rail or a tab, or on a phone by the start page, which has those the tabs lack. */
+export const go = async (page: Page, name: string) => {
+  const back = page.locator(".bar-back")
+  await expect(places(page).or(back).first()).toBeVisible()
+  if (!(await places(page).isVisible())) await back.click()
+  const link = places(page).getByRole("link", { name })
+  await expect(places(page)).toBeVisible()
+  if ((await link.count()) > 0) return link.click()
+  await places(page).getByRole("link", { name: "Start" }).click()
+  await page.getByRole("list", { name: "Alles andere" }).getByRole("link", { name }).click()
+}
+
+/** Goes to the media library with every file in it. */
+export const toLibrary = async (page: Page, name: "Fotos" | "Dokumente" = "Fotos") => {
+  await go(page, name)
+  await expect(page.getByRole("region", { name, exact: true })).toBeVisible()
+}
+
+/** Opens one of the screens about people and settings. */
+export const openSetting = async (page: Page, name: string) => {
+  await go(page, "Zugang")
+  await page.getByRole("main").getByRole("link", { name }).click()
+}
+
+/**
+ * Leaves a report of just now, as a run on a host with these checks does. Technik runs the check itself without
+ * one, which keeps PHP's built-in server busy until every probe gave up.
+ */
+export const reportOf = async (site: Site, checks: Readonly<Record<string, unknown>>) => {
+  await mkdir(join(site.root, "storage/doctor"), { recursive: true })
+  await site.write("storage/doctor/report.json", JSON.stringify({ checkedAt: new Date().toISOString(), lock: "flock", checks: { php: { ok: true, version: "8.3.1" }, ...checks } }))
+}
+
+/** Opens one of the person's own things on the page about people and settings. */
+export const openOwn = async (page: Page, name: string) => {
+  await go(page, "Zugang")
+  await page.getByRole("main").locator("summary").filter({ hasText: name }).click()
+}
+
+export const logOut = async (page: Page) => {
+  if (!(await page.getByRole("button", { name: "Abmelden" }).isVisible())) await go(page, "Start")
+  await page.getByRole("button", { name: "Abmelden" }).click()
+}
+
+/** Leaves the open record for the list it is in. */
+export const leave = (page: Page) => page.locator(".bar-back").click()
+
+/** Starts a new Page from the list of Pages. */
+export const newPage = async (page: Page) => {
+  await toPages(page)
+  await page.getByRole("main").getByRole("link", { name: "Neue Seite", exact: true }).click()
+}
+
+const toPages = async (page: Page) => {
+  if (!(await tree(page).isVisible())) await go(page, "Seiten")
+  await expect(tree(page)).toBeVisible()
+}
+
 /** Opens a folder in the list of Pages, where its Pages lie folded away. The browser keeps it open. */
 export const unfold = async (page: Page, folder = "Termine") => {
-  const toggle = page.getByRole("navigation", { name: "Seiten" }).getByRole("button", { name: `in „${folder}“` })
+  await toPages(page)
+  const toggle = tree(page).getByRole("button", { name: `in „${folder}“` })
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click()
 }
 
+/** Opens a Page from the list of Pages, or from the list of its Area. */
+export const openPage = async (page: Page, title: string, exact = false) => {
+  await toPages(page)
+  const link = tree(page).getByRole("link", { name: title, exact })
+  for (let closed = tree(page).getByRole("button", { expanded: false, name: / in „/ }); (await link.count()) === 0 && (await closed.count()) > 0; ) await closed.first().click()
+  if ((await link.count()) > 0) return link.first().click()
+  const row = page.getByRole("main").getByRole("link", { name: title, exact })
+  for (const area of ["Termine", "Aktuelles"]) {
+    await go(page, area)
+    await expect(page.getByRole("main").getByRole("heading", { level: 1, name: area })).toBeVisible()
+    if ((await row.count()) > 0) return row.first().click()
+  }
+  throw new Error(`No list has the Page ${title}`)
+}
+
+
+/** Searches a link's target in `field` and takes the one named `name`. `tab` is what is looked through, the Pages without it. */
+export const chooseTarget = async (field: Locator, query: string, name: string | RegExp, tab?: string) => {
+  const search = field.getByRole("combobox", { name: "Wohin soll der Link führen?" })
+  if (!(await search.isVisible())) await field.getByRole("button", { name: /Ziel wählen$/ }).click()
+  if (tab !== undefined) await field.getByRole("group", { name: "Zeigen" }).getByRole("button", { name: tab }).click()
+  await search.fill(query)
+  await field.getByRole("option", { name }).first().click()
+}
+
+/** Where a link leads, in the words the person reads. */
+export const targetOf = (field: Locator) => field.getByRole("group", { name: "Führt zu" })
+
 export { expect } from "@playwright/test"
+
+/** Picks what a new Page becomes, where the Site has more than one kind. */
+export const chooseKind = (page: Page, label: string) => page.getByRole("radiogroup", { name: "Was wird es?" }).getByRole("radio", { name: label, exact: true }).check()
+
+/** Opens what is about the open Page rather than on it: its address, where it lies and who sees it. */
+export const openSettings = (page: Page) => page.getByRole("tab", { name: "Einstellungen" }).click()

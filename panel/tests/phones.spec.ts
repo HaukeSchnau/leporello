@@ -16,7 +16,7 @@ const open = async (page: Page, site: Site, id = BACKSTUBE) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
   await page.goto(`${site.url}/panel/#/seiten/${id}`)
   await expect(canvas(page).locator("h1")).toBeVisible()
 }
@@ -98,7 +98,7 @@ test.describe("on a phone", () => {
     await expect(titel).toBeFocused()
     await titel.fill("Frisch vom Deich")
     await expect(shows(page, `${HERO}/titel`)).toHaveText("Frisch vom Deich")
-    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await expect(status(page)).toContainText("1 Änderung wartet")
     await expect(status(page)).toContainText("Gespeichert")
   })
 
@@ -228,16 +228,16 @@ test.describe("on a phone", () => {
     await expect(card(page).getByRole("heading", { name: "Öffnungszeiten" })).toBeVisible()
     await expect.poll(inView).toBe(true)
 
-    // The template's own word for an empty time selects its Section, which is selected already.
+    // The template's own word for an empty time leads to the entry whose time it is.
     await canvas(page).getByText("geschlossen", { exact: true }).tap()
-    await expect.poll(inView).toBe(true)
+    await expect(card(page).locator(".fe[data-selected]").first()).toBeInViewport()
     await section(page, HERO).tap({ position: { x: 40, y: 700 } })
     await expect(card(page).getByRole("heading", { name: "Titelbild" })).toBeVisible()
     await expect.poll(inView).toBe(true)
 
     // The image is chosen in the card, so its Field comes there.
     await canvas(page).locator("picture img").tap()
-    await expect(card(page).locator(".fe[data-selected]")).toContainText("Bild hochladen")
+    await expect(card(page).locator(".fe[data-selected]")).toContainText("Foto hochladen")
     await expect(card(page).locator(".fe[data-selected]")).toBeInViewport()
 
     // A text is edited where it stands, so the page stays.
@@ -360,7 +360,7 @@ test.describe("on a phone", () => {
     await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
     await page.getByLabel("Passwort").fill(PASSWORD)
     await page.getByRole("button", { name: "Anmelden" }).tap()
-    await expect(page.getByLabel("Code aus der Authenticator-App")).toHaveCSS("font-size", "16px")
+    await expect(page.getByLabel("Code aus der App auf deinem Handy")).toHaveCSS("font-size", "16px")
   })
 
   test("a Page without Sections has no minimap", async ({ page, site }) => {

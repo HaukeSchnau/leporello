@@ -12,8 +12,8 @@ use Leporello\SiteFiles;
 
 /**
  * A zip of a Site's Content, taken under the Site lock so its Pages and its Change log agree: the
- * Pages, the pending Change sets, the log, the content format and the media records, which `check`
- * needs to resolve `md_` references. Entries are named from the Site's root, such as
+ * Pages, the pending Change sets and those set aside, the log, the old URLs of its pruned entries, the content
+ * format and the media records, which `check` needs to resolve `md_` references. Entries are named from the Site's root, such as
  * `content/home/page.json` and `media/md_…/media.json`.
  *
  * It never holds `storage/` (accounts, sessions, tokens, submissions), the HTML cache, temp files or
@@ -21,7 +21,7 @@ use Leporello\SiteFiles;
  */
 final class Snapshot
 {
-    private const string OTHER_ENTRIES = '~\A(?:content/\.changes/(?:format\.json|pending/(?:cs|rv|mg)_' . Ids::ULID . '\.json|log/[0-9]{4}/[0-9]{8}\.json)'
+    private const string OTHER_ENTRIES = '~\A(?:content/\.changes/(?:(?:format|pruned-urls)\.json|(?:pending|set-aside)/(?:cs|rv|mg)_' . Ids::ULID . '\.json|log/[0-9]{4}/[0-9]{8}\.json)'
         . '|media/md_' . Ids::ULID . '/media\.json)\z~';
 
     /** Whether $name may be an entry. The endpoint writes by this rule, and `pull` refuses a zip that breaks it. */
@@ -43,6 +43,27 @@ final class Snapshot
      */
     public static function entries(string $file): array
     {
+        $entries = self::unzip($file);
+        foreach (array_keys($entries) as $name) {
+            if (!self::isEntry($name)) {
+                throw new ContentError(self::quoted($name) . ' is not a snapshot entry, so the snapshot is refused.');
+            }
+        }
+        if (!isset($entries['content/.changes/format.json'])) {
+            throw new ContentError('The snapshot has no content format, so it is not a snapshot.');
+        }
+
+        return $entries;
+    }
+
+    /**
+     * What the zip $file holds, under names nobody has checked yet.
+     *
+     * @return array<string, string> the bytes of each entry by name
+     * @throws ContentError when it is no zip that can be read whole
+     */
+    public static function unzip(string $file): array
+    {
         $zip = new \ZipArchive();
         if ($zip->open($file, \ZipArchive::RDONLY) !== true) {
             throw new ContentError('The snapshot is not a zip.');
@@ -51,8 +72,8 @@ final class Snapshot
             $entries = [];
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $name = (string) $zip->getNameIndex($i);
-                if (!self::isEntry($name) || isset($entries[$name])) {
-                    throw new ContentError(json_encode($name, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . ' is not a snapshot entry, so the snapshot is refused.');
+                if (isset($entries[$name])) {
+                    throw new ContentError(self::quoted($name) . ' is in the snapshot twice, so the snapshot is refused.');
                 }
                 $bytes = $zip->getFromIndex($i);
                 $entries[$name] = $bytes === false ? throw new ContentError("The snapshot's $name cannot be read.") : $bytes;
@@ -60,11 +81,13 @@ final class Snapshot
         } finally {
             $zip->close();
         }
-        if (!isset($entries['content/.changes/format.json'])) {
-            throw new ContentError('The snapshot has no content format, so it is not a snapshot.');
-        }
 
         return $entries;
+    }
+
+    private static function quoted(string $name): string
+    {
+        return json_encode($name, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
     /** The content format of the snapshot zip $file. */
@@ -122,7 +145,9 @@ final class Snapshot
         $files = [
             ...Pages::files($site->content),
             "$site->content/.changes/format.json",
+            "$site->content/.changes/pruned-urls.json",
             ...glob("$site->content/.changes/pending/*.json") ?: [],
+            ...glob("$site->content/.changes/set-aside/*.json") ?: [],
             ...glob("$site->content/.changes/log/*/*.json") ?: [],
             ...glob("$root/media/md_*/media.json") ?: [],
         ];

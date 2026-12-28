@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello\Schema;
 
+use Leporello\Content\Page;
 use Leporello\Content\Pages;
 
 /**
@@ -17,7 +18,12 @@ final class Template
     /** The name of the Template that holds the Site Fields (Site::site()), and the folder in `content/` its one Page has. */
     public const string SITE = 'site';
 
+    /** The icons area() takes. The panel draws them (panel/src/Icon.tsx). */
+    public const array ICONS = ['news', 'calendar', 'people', 'book', 'star', 'tag', 'place', 'list'];
+
     private Fields $fields;
+    /** @var array{label: string, new: string, icon: string}|null */
+    private ?array $area = null;
     private bool $searched = true;
     private bool $unlistedSearched = false;
     /** @var list<string> */
@@ -29,6 +35,8 @@ final class Template
     private ?array $filter = null;
     private ?string $tone = null;
     private ?string $toneField = null;
+    /** @var array{field: string, hides: bool}|null */
+    private ?array $menuField = null;
 
     private function __construct(
         public readonly string $name,
@@ -57,6 +65,18 @@ final class Template
     {
         $this->searched = $searched;
         $this->unlistedSearched = $unlisted;
+
+        return $this;
+    }
+
+    /**
+     * Its Pages are an Area of the panel: a list of their own, under the name visitors know them by. $new names
+     * the button that starts one, and $icon is one of ICONS. Order, date and filter follow from newestFirst(),
+     * which an Area needs, filteredBy() and under().
+     */
+    public function area(string $label, string $new, string $icon = 'list'): self
+    {
+        $this->area = ['label' => $label, 'new' => $new, 'icon' => $icon];
 
         return $this;
     }
@@ -132,6 +152,23 @@ final class Template
         return $this;
     }
 
+    /**
+     * The toggle Field by which the Site's layout decides whether the Page is in the menu: on when it is, or with
+     * $hides on when it isn't. The panel makes it one question with who sees the Page.
+     */
+    public function menuField(string $field, bool $hides = false): self
+    {
+        $this->menuField = ['field' => $field, 'hides' => $hides];
+
+        return $this;
+    }
+
+    /** Whether $page is in the menu by the toggle that decides it, or null for a Template without one. */
+    public function isInMenu(Page $page): ?bool
+    {
+        return $this->menuField === null ? null : ($page->field($this->menuField['field']) === true) !== $this->menuField['hides'];
+    }
+
     public function isOnce(): bool
     {
         return $this->once;
@@ -141,6 +178,22 @@ final class Template
     public function dateField(): ?string
     {
         return $this->newestFirst;
+    }
+
+    public function isArea(): bool
+    {
+        return $this->area !== null;
+    }
+
+    /**
+     * Whether its Pages take place on their date, as events do, rather than being written on it, as news are:
+     * a new Page doesn't start with today's.
+     */
+    public function looksAhead(): bool
+    {
+        $date = $this->newestFirst === null ? null : $this->field($this->newestFirst);
+
+        return $date !== null && $date->start(new \DateTimeImmutable('@0')) === null;
     }
 
     /** How many entries a list on its Pages shows at a time, or null when it shows all. */
@@ -243,6 +296,18 @@ final class Template
                 $problems[] = ['path' => $path, 'message' => "lies under $folder, which is no path in content/, such as aktuelles"];
             }
         }
+        if ($this->area !== null && (trim($this->area['label']) === '' || trim($this->area['new']) === '')) {
+            $problems[] = ['path' => $path, 'message' => "is an area without a name or without one for its button, as in area('Nachrichten', new: 'Neue Nachricht')"];
+        }
+        if ($this->area !== null && !in_array($this->area['icon'], self::ICONS, true)) {
+            $problems[] = ['path' => $path, 'message' => "has the area icon {$this->area['icon']}, but the panel draws " . implode(', ', self::ICONS)];
+        }
+        if ($this->area !== null && $this->newestFirst === null) {
+            $problems[] = ['path' => $path, 'message' => "is an area, whose list goes by a date: call newestFirst() with one of its date Fields"];
+        }
+        if ($this->area !== null && $this->once) {
+            $problems[] = ['path' => $path, 'message' => 'is an area, a list of many Pages, but the Site has one of it at most'];
+        }
         if ($this->newestFirst !== null && !$this->field($this->newestFirst) instanceof Date) {
             $problems[] = ['path' => $path, 'message' => "is listed by $this->newestFirst, which is not one of its date Fields"];
         }
@@ -259,6 +324,9 @@ final class Template
         if ($this->tone !== null && !$site->hasTone($this->tone)) {
             $problems[] = ['path' => $path, 'message' => "has the Tone $this->tone, which the Site does not declare"];
         }
+        if ($this->menuField !== null && !$this->field($this->menuField['field']) instanceof Toggle) {
+            $problems[] = ['path' => $path, 'message' => "is in the menu by {$this->menuField['field']}, which is not one of its toggle Fields"];
+        }
         if ($this->toneField !== null) {
             $field = $this->field($this->toneField);
             $strange = $field instanceof Select && !$field->isMultiple() ? array_filter($field->values(), static fn (string $tone): bool => !$site->hasTone($tone)) : null;
@@ -272,10 +340,11 @@ final class Template
         return $problems;
     }
 
-    /** @return array{label: string, search?: false|'unlisted', under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false|'unlisted', under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, menuField?: array{field: string, hides?: true}, fields: list<array<string, mixed>>} */
     public function toDump(): array
     {
         return ['label' => $this->label]
+            + ($this->area === null ? [] : ['area' => $this->area + ($this->looksAhead() ? ['looksAhead' => true] : [])])
             + ($this->searched ? ($this->unlistedSearched ? ['search' => 'unlisted'] : []) : ['search' => false])
             + ($this->folders === [] ? [] : ['under' => $this->folders])
             + ($this->once ? ['once' => true] : [])
@@ -284,6 +353,7 @@ final class Template
             + ($this->filter === null ? [] : ['filteredBy' => $this->filter])
             + ($this->tone === null ? [] : ['tone' => $this->tone])
             + ($this->toneField === null ? [] : ['toneField' => $this->toneField])
+            + ($this->menuField === null ? [] : ['menuField' => ['field' => $this->menuField['field']] + ($this->menuField['hides'] ? ['hides' => true] : [])])
             + ['fields' => $this->fields->toDump()];
     }
 }

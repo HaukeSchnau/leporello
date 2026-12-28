@@ -69,12 +69,34 @@ final class HistoryApiTest extends TestCase
         self::assertSame([
             'Titel, Raum, Plätze und 2 weitere geändert',
             'Adresse geändert',
-            'auf „Nicht öffentlich“ gestellt',
+            'von der Website genommen',
             'Abschnitte umsortiert',
             'Abschnitt „Titelbild“ entfernt',
             'Abschnitt „Titelbild“ hinzugefügt',
             'Überschrift in „Titelbild“ geändert',
         ], array_column($this->history(), 'what'));
+    }
+
+    public function testAnEntryOfAListIsCalledByTheSchemasWord(): void
+    {
+        $file = $this->release() . '/site/schema.php';
+        $schema = (string) file_get_contents($file);
+        self::assertStringContainsString("Items::make('zeiten', 'Zeiten')->", $schema);
+        file_put_contents($file, str_replace("Items::make('zeiten', 'Zeiten')->", "Items::make('zeiten', 'Zeiten')->entry('Zeit')->", $schema));
+        $times = 'inhalt/se_01JFQA0ZTS0000000000000000/zeiten';
+        $page = self::decode($this->read('content/backstube/page.json'));
+        self::assertIsArray($page['fields']);
+        self::assertIsArray($page['fields']['inhalt']);
+        self::assertIsArray($page['fields']['inhalt'][1]);
+        self::assertIsArray($page['fields']['inhalt'][1]['fields']);
+        $before = $page['fields']['inhalt'][1]['fields']['zeiten'];
+        self::assertIsArray($before);
+        $more = array_map(static fn (int $i): array => ['id' => "it_01JFQANEW0000000000000000$i", 'fields' => ['tage' => 'Sa', 'zeit' => null]], [1, 2, 3]);
+
+        $this->publishSet('user:x', [[self::BACKSTUBE, $times, $before, [...$before, $more[0]]]]);
+        $this->publishSet('user:x', [[self::BACKSTUBE, $times, [...$before, $more[0]], [...$before, ...$more]]]);
+
+        self::assertSame(['2 Einträge in „Zeiten“ hinzugefügt', '1 Zeit in „Zeiten“ hinzugefügt'], array_column($this->history(), 'what'));
     }
 
     public function testADeletedPageKeepsItsTitleAndSaysThatItIsGone(): void
@@ -98,6 +120,30 @@ final class HistoryApiTest extends TestCase
 
         self::assertCount(1, $history);
         self::assertSame([null, 'several', 'Seiten', 'umsortiert'], [$history[0]['record'], $history[0]['kind'], $history[0]['title'], $history[0]['what']]);
+    }
+
+    public function testAPageThatAdoptTookIntoTheLogWholeIsNobodysNewsAndAHandEditOfAFieldIsOne(): void
+    {
+        $id = 'pg_01JFQ9ANFAHRT0000000000000';
+        $this->publishSet('user:x', [
+            [$id, '$page', null, ['format' => 2, 'id' => $id, 'template' => 'seite', 'status' => 'listed', 'fields' => ['title' => 'Anfahrt']]],
+            [$id, '$path', null, 'anfahrt'],
+        ]);
+        $this->publishAsAnna(['raum' => 'Keller']);
+        $before = array_column($this->history(), 'what');
+
+        $this->editByHand('content/anfahrt/page.json', 'Anfahrt', 'So kommst du her');
+        $this->editByHand(self::KURS_FILE, 'Keller', 'Dachboden');
+
+        self::assertSame(['Raum geändert', ...$before], array_column($this->history(), 'what'), 'The log knows the Kurs Field by Field, so what changed there has a name.');
+    }
+
+    /** Someone changes a file on the server and records it, as an agent does. */
+    private function editByHand(string $file, string $from, string $to): void
+    {
+        file_put_contents("$this->site/$file", str_replace("\"$from\"", "\"$to\"", (string) file_get_contents("$this->site/$file"), $count));
+        self::assertSame(1, $count);
+        self::assertSame(0, $this->leporello(['adopt'])[0]);
     }
 
     public function testAnImportAndTheRecordOfARedactionAreNobodysChange(): void

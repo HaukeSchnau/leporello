@@ -21,6 +21,7 @@ final readonly class File
         private Url $url,
         private string $lang,
         private \Closure $replaced,
+        private ?FieldTags $tags = null,
     ) {}
 
     public function url(): Url
@@ -82,6 +83,6 @@ final readonly class File
     {
         $value = $this->file->fieldIn($field, $this->lang);
 
-        return new Text($this->file->id, $field, is_string($value) ? $value : null);
+        return new Text($this->file->id, $field, is_string($value) ? $value : null, $this->tags);
     }
 }

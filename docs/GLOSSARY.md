@@ -16,12 +16,16 @@ _Avoid_: blueprint, model
 One addressable document of a **Site**, built from one **Template**.
 _Avoid_: entry, node, document
 
+**Area**:
+A **Template** whose **Pages** people work with by the dozen, such as news or events. The panel gives them a list of their own under the name the **Schema** says, and leaves them out of "Seiten".
+_Avoid_: collection, section, module, content type
+
 **Place**:
 Where a **Page** stands among the Pages of its folder, as an editor arranged them. Menus and lists follow it. A Page its **Template** lists by a date has none.
 _Avoid_: position, sort order, weight
 
 **Status**:
-Who sees a **Page**: `listed` (public and in menus), `unlisted` (public, not in menus) or `draft` (not public). The panel calls it "Sichtbarkeit".
+Who sees a **Page**: `listed` (public and in menus), `unlisted` (public, not in menus) or `draft` (not public). The panel never asks for it by a name of its own: it says whether the Page is online, and "Nur mit Link" is a setting.
 _Avoid_: visibility (in code), state, published flag
 
 **Template**:
@@ -33,7 +37,7 @@ A named, typed value on a **Page**, a **Section** or the **Site**.
 _Avoid_: property, attribute
 
 **Site Fields**:
-The **Fields** that belong to the **Site** and to no **Page**, such as its phone number. The panel calls them "Auf allen Seiten".
+The **Fields** that belong to the **Site** and to no **Page**, such as its phone number. The panel calls them what the **Schema** says, or "Auf allen Seiten".
 _Avoid_: globals, settings, options
 
 **Content**:
@@ -65,7 +69,7 @@ The kind of value a **Field** holds. Sites use a fixed core set, plus custom typ
 _Avoid_: input type, control
 
 **Media library**:
-Every file of a **Site** that its **Content** refers to by ID: images, PDFs, sound and films, each with a title, a caption and other **Fields** of its own. The same bytes are in it once.
+Every file of a **Site** that its **Content** refers to by ID: images, PDFs, sound and films, each with a title, a caption and other **Fields** of its own. The same bytes are in it once. The panel shows it as two lists, "Fotos" and "Dokumente", and never says Mediathek.
 _Avoid_: assets, uploads folder, gallery
 
 **Kind**:
@@ -79,6 +83,18 @@ _Avoid_: library, component set, Baukasten (in code)
 **Part**:
 A function that several templates of a **Site** share, with the styles of what it prints. It sees only what its caller passes, and clients never see it in the panel.
 _Avoid_: component, partial, snippet, block
+
+**Crop**:
+A shape the **Site**'s design cuts photos to, such as 3:2 on its cards. The **Schema** declares it once, with another shape for phones if need be; an image Field says which ones its photo is cut to, templates name it, and the panel shows those beside the photo.
+_Avoid_: thumbnail, format, aspect ratio (as a noun for it)
+
+**Focus**:
+The point of a photo that stays visible wherever it is cut. It belongs to the photo, not to a place that shows it. The panel asks "Was immer zu sehen sein soll".
+_Avoid_: focal point, hotspot, anchor
+
+**Entry**:
+A list item or an **Embed** that only lists a file of the **Media library**: a **Field** it requires leads to the file, and besides it holds only short values such as a name. Deleting the file takes it along.
+_Avoid_: reference, usage
 
 **Asset**:
 A file of a **Site**'s design that ships with its code, such as a font, an icon or a logo. A photo or a PDF that a client may replace is Content and lives in the media library.
@@ -126,6 +142,14 @@ _Avoid_: API key, MCP key
 The ordered record of every **Change set** a **Site** has applied. History and time travel read it.
 _Avoid_: history file, audit log, journal
 
+**Version**:
+What a **Page** or a file held after one entry of the **Change log**. The panel calls the list of them "Verlauf". Bringing one back makes it the person's draft.
+_Avoid_: revision, snapshot, backup
+
+**Trash**:
+The deleted **Pages** and files that the **Change log** can still bring back. The panel calls it "Papierkorb".
+_Avoid_: recycle bin, archive, deleted items
+
 **Publish**:
 Apply a **Change set** to the live **Site**.
 _Avoid_: save, deploy, go live
@@ -152,6 +176,58 @@ _Avoid_: build, generate
 Upload a **Site**'s code to its host. A deploy never touches **Content** or the **Change log**.
 _Avoid_: publish, release
 
+**Snapshot**:
+A **Site**'s **Content** at one moment: its **Pages**, the pending **Change sets**, the **Change log** and the records of the **Media library**, without the files' bytes, accounts or **Submissions**.
+_Avoid_: dump, export
+
+**Backup**:
+A complete copy of a **Site** away from its host, one per night: a **Snapshot**, every file of the **Media library** with its old versions, and accounts, **Submissions** and settings under a seal. A restore needs it, the **Site**'s code and the **Backup key**.
+_Avoid_: snapshot, mirror, archive
+
+**Backup key**:
+The private key that alone opens the accounts and **Submissions** in a **Backup**. Its owner keeps it away from the host and from the machine that fetches the backups.
+_Avoid_: password, backup token
+
 **Fleet**:
 Your control plane over every client **Site**: versions, backups, updates and scheduled triggers.
 _Avoid_: dashboard, manager
+
+## The panel's words
+
+What the people who edit a **Site** read. A Site's own words come first: a school has "Nachrichten", an "Anmeldung", a "Mediothek" and an administration, so the panel uses none of those for a part of itself. It says "du", and names a thing by what a person wants with it.
+
+**Bereich**: an **Area**, always under the name the Schema gives it, such as "Nachrichten" or "Termine".
+
+**Seiten**: the **Pages** of no Area. "Startseite" is the home Page whatever its title.
+
+**Dokumente**, **Fotos**: the **Media library** by **Kind**. The whole of it is "Fotos und Dateien".
+_Avoid_: Medien, Assets
+
+**Anfragen**: the **Submissions** of the Site's forms.
+_Avoid_: Nachrichten, Posteingang
+
+**Entwurf**: what someone changed or started and nobody else sees online yet: an editing **Change set**. "Noch nicht online" is the heading over all of them.
+_Avoid_: Änderungssatz, Version
+
+**Selten gebraucht**: the Pages somebody opens once in years, such as the Impressum.
+
+**Team**: the accounts. "Team und Zugang" is the place for everything about people and settings, "Dein Zugang" for an editor.
+_Avoid_: Konten, Benutzer, Verwaltung
+
+**Blatt**: what an admin prints for someone who is invited, forgot their password or lost their phone, with a one-time link as a QR code. Whoever may never have seen one reads "ein QR-Code auf Papier" or "ein Blatt mit einem QR-Code" instead.
+_Avoid_: Einladungslink, Token
+
+**Inhalte bearbeiten**, **Zugänge verwalten**: what an editor and an admin may do.
+_Avoid_: Rolle, Redaktion, Admin
+
+**Zugang beenden**, **Wieder zulassen**: disabling an account and enabling it.
+_Avoid_: sperren, freischalten, löschen, since everything the person did stays
+
+**Zweiter Nachweis**: the second factor, where the panel needs one word. Otherwise it says what a person sees: "Gesicht, Fingerabdruck oder PIN" and "Code vom Handy", six digits from an app.
+_Avoid_: zweiter Faktor, Authenticator-App as if everyone had one, Passkey without an explanation, Anmeldung alone, which a school's visitors look for too
+
+**KI-Assistenten**: **Assistants**.
+_Avoid_: Assistenten alone, who are people
+
+**Technik**: the screen that says whether everything is all right, from the doctor check, the backups and the Site's warnings, and in the history whatever no person did.
+_Avoid_: Server

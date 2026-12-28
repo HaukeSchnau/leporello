@@ -7,6 +7,7 @@ import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Lost } from "./Lost.ts"
 import { Menu, MenuItem } from "./Menu.tsx"
+import { Names } from "./Names.ts"
 import { Sections } from "./Sections.ts"
 import { SectionOpen, useFocus } from "./Uebersetzung.tsx"
 
@@ -83,7 +84,7 @@ function Stack(props: { readonly field: Dump.SectionsField; readonly editing: Ed
           </ol>
         </SortableContext>
       </DndContext>
-      {lang === null && <Kit field={field} kit={props.editing.kit} onAdd={add} />}
+      {lang === null && <Kit field={field} kit={props.editing.kit} isEmpty={sections.length === 0} onAdd={add} />}
     </div>
   )
 }
@@ -105,6 +106,7 @@ function Row(props: {
   const name = type?.label ?? section.type
   const variant = section.variant === null ? undefined : type?.variants[section.variant]
   const label = sectionLabel(props.position)
+  const words = type === undefined ? undefined : Names.words(type.fields, section.fields)
   return (
     <li
       ref={sortable.setNodeRef}
@@ -117,14 +119,14 @@ function Row(props: {
       <button
         className="ol-pick"
         type="button"
-        aria-label={`${label}: ${name}${variant === undefined ? "" : `, ${variant}`}`}
+        aria-label={`${label}: ${name}${variant === undefined ? "" : `, ${variant}`}${words === undefined ? "" : `, „${words}“`}`}
         aria-current={selected ? "true" : undefined}
         onClick={() => controller.select(path)}
       >
         <span className="ol-n">{props.position}</span>
         <span className="ol-t">
-          {name}
-          {variant !== undefined && <small>{variant}</small>}
+          {words ?? name}
+          {words !== undefined ? <small>{name}</small> : variant !== undefined && <small>{variant}</small>}
           {lang !== null && <SectionOpen editing={props.editing} lang={lang} path={path} />}
         </span>
       </button>
@@ -176,17 +178,24 @@ interface KitProps {
 }
 
 /** The button that opens the Kit at the end of the rail. */
-function Kit(props: KitProps) {
+function Kit(props: KitProps & { readonly isEmpty: boolean }) {
   const [open, setOpen] = useState(false)
+  const isAsked = useAtomValue(Editor.leftFieldsAtom).has(props.field.name)
+  const lacks = isAsked && props.isEmpty && props.field.required === true
   const id = useId()
   const button = useRef<HTMLButtonElement>(null)
   const box = useRef<HTMLDivElement>(null)
   useFocus(props.field.name, box)
   return (
     <div className="ol-kit" ref={box}>
-      <button ref={button} className="btn-sm" type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <button ref={button} className="btn-sm" type="button" aria-expanded={open} aria-controls={id} aria-describedby={lacks ? `${id}-lacks` : undefined} onClick={() => setOpen(!open)}>
         Abschnitt hinzufügen
       </button>
+      {lacks && (
+        <p className="problem" role="alert" id={`${id}-lacks`}>
+          <span className="problem-mk" aria-hidden="true">!</span> Hier fehlt noch der erste Abschnitt.
+        </p>
+      )}
       {open && (
         <KitMenu
           id={id}

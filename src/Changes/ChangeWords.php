@@ -25,9 +25,6 @@ final readonly class ChangeWords
 {
     private const array LANGUAGES = ['de' => 'Deutsch', 'en' => 'Englisch', 'fr' => 'Französisch', 'nl' => 'Niederländisch', 'da' => 'Dänisch', 'pl' => 'Polnisch'];
 
-    /** As the panel names them (panel/src/Visibility.ts). */
-    private const array STATUSES = ['listed' => 'Öffentlich', 'unlisted' => 'Nur über Links', 'draft' => 'Nicht öffentlich'];
-
     /** More labels than these are counted. */
     private const int NAMED = 3;
 
@@ -76,7 +73,11 @@ final readonly class ChangeWords
             $phrase = match (true) {
                 // Publish ends the place of a Page that moves, which nobody asked for.
                 $change->field === Page::SORT => $moves ? '' : 'Reihenfolge geändert',
-                $change->field === Page::STATUS => 'auf „' . (self::STATUSES[is_string($change->after) ? $change->after : ''] ?? 'Öffentlich') . '“ gestellt',
+                $change->field === Page::STATUS => match (true) {
+                    $change->after === 'draft' => 'von der Website genommen',
+                    $change->before === 'draft' => 'wieder online gestellt',
+                    default => $change->after === 'unlisted' ? 'auf „Nur mit Link“ gestellt' : 'für alle gezeigt',
+                },
                 $change->field === '$file' => 'Datei ausgetauscht',
                 default => $this->sectionPhrase($change, $changes, $page) ?? $this->listPhrase($change, $page),
             };
@@ -149,6 +150,7 @@ final readonly class ChangeWords
         $fields = array_map(static fn (string $name): ?Field => $list->field($name), $names);
         $has = static fn (string $class): bool => array_filter($fields, static fn (?Field $field): bool => $field instanceof $class) !== [];
         [$one, $many] = match (true) {
+            $list->noun() !== null => [$list->noun(), 'Einträge'],
             $has(Image::class) => ['Foto', 'Fotos'],
             $has(File::class) => ['Datei', 'Dateien'],
             default => ['Eintrag', 'Einträge'],

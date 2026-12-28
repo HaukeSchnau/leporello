@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Custom Field types in the Formular: a form built from the type's value shape, and the editor
 // module a Site ships for its type, which the prebuilt panel loads from the live release.
@@ -15,8 +15,7 @@ const logIn = async (page: Page, site: Site) => {
 }
 
 const open = async (page: Page, title: string) => {
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+  await openPage(page, title)
   return page.getByRole("region", { name: "Formular" })
 }
 
@@ -41,7 +40,7 @@ for (const width of [1440, 390]) {
         await logIn(page, site)
         const formular = await open(page, "Backstube Möwe")
         await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt \d+: Öffnungszeiten/ }).click()
-        const eintrag = formular.getByRole("group", { name: "Sonderzeiten" }).getByRole("group", { name: "Eintrag 1" })
+        const eintrag = formular.getByRole("group", { name: "Sonderzeiten" }).getByRole("group", { name: "Sonderzeit 1" })
         await eintrag.locator("[aria-expanded]").click()
         const zeitraum = eintrag.getByRole("group", { name: "Zeitraum (Pflichtfeld)" })
         const von = zeitraum.getByLabel("Von (Pflichtfeld)")
@@ -51,6 +50,7 @@ for (const width of [1440, 390]) {
 
         // A day the shape requires, left empty, shows at that day.
         await von.fill("")
+        await von.blur()
         await expect(von).toHaveAccessibleDescription("Bitte füll das aus.")
         await expect(bis).toHaveAccessibleDescription("")
         if (process.env.LEPORELLO_SHOTS !== undefined) await page.screenshot({ path: `${shots}/starter-von-${width}.png` })
@@ -127,6 +127,8 @@ test.describe("at 1440 px", () => {
     const notiz = lieferung.getByLabel("Notiz")
     await expect(notiz).toHaveAccessibleDescription("Kurz, für den Fahrer.")
     await lieferung.getByLabel("Art (Pflichtfeld)").selectOption("bringen")
+    await notiz.focus()
+    await notiz.blur()
     const tage = lieferung.getByRole("group", { name: "Tage (Pflichtfeld)" })
     await expect(tage).toHaveAccessibleDescription("Bitte füll das aus.")
     await tage.getByRole("button", { name: "Eintrag hinzufügen" }).click()

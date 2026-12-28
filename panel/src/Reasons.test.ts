@@ -17,6 +17,7 @@ const reasons = [
   ["Date", '"must be a date as $form, got "', 'must be a date as YYYY-MM-DD, got "morgen"', "Bitte gib ein Datum an."],
   ["Date", "'YYYY-MM-DD or YYYY-MM-DDTHH:MM'", 'must be a date as YYYY-MM-DD or YYYY-MM-DDTHH:MM, got "morgen"', "Bitte gib ein Datum an."],
   ["Date", "'YYYY-MM-DDTHH:MM'", 'must be a date as YYYY-MM-DDTHH:MM, got "morgen"', "Bitte gib Datum und Uhrzeit an."],
+  ["Date", '"lies before $this->after, which is $start"', "lies before start, which is 2027-02-11T14:00", "Das liegt vor dem Anfang."],
   ["Time", "'must be a time as HH:MM, got '", 'must be a time as HH:MM, got "neun"', "Bitte gib eine Uhrzeit wie 09:45 an."],
   ["Email", "'must be an email address, got '", 'must be an email address, got "a@b"', "Bitte gib eine E-Mail-Adresse wie name@beispiel.de an."],
   ["Tel", "'must be a phone number, got '", 'must be a phone number, got "x"', "Bitte nur Ziffern, Leerzeichen und + / - ( )."],
@@ -25,8 +26,8 @@ const reasons = [
   ["Select", '"may hold only $oneOf, got "', "may hold only kurs, fest, got markt", "Bitte wähl eine der Möglichkeiten."],
   ["Colour", "'a colour as #rrggbb'", 'must be one of blau or a colour as #rrggbb, got "rot"', "Bitte gib eine Farbe wie #3a7bd5 an."],
   ["Link", "'only http, https, mailto and tel links,", "only http, https, mailto and tel links, or a pg_ or md_ ID with an optional #fragment, are allowed, got x", "Erlaubt sind Links mit https://, http://, mailto: oder tel:."],
-  ["Image", "'must be a media ID (md_ and a ULID), got '", "must be a media ID (md_ and a ULID), got 7", "Bitte wähl eine Datei aus der Mediathek."],
-  ["RichText", '"$here: heading level "', "content[0]: heading level 2 is not allowed; allowed: 3, 4", "„Überschrift 2“ ist in diesem Text nicht erlaubt. Setz den Cursor hinein und wähl oben „Absatz“ oder Überschrift 3 oder 4."],
+  ["Image", "'must be a media ID (md_ and a ULID), got '", "must be a media ID (md_ and a ULID), got 7", "Bitte wähl eine Datei aus."],
+  ["RichText", '"$here: heading level "', "content[0]: heading level 2 is not allowed; allowed: 3, 4", "Diese Überschrift gibt es in diesem Text nicht. Setz den Cursor hinein und wähl oben eine andere oder „Absatz“."],
   ["RichText", '"$here: $type is not allowed here; allowed: "', "content[0]: heading is not allowed here; allowed: paragraph", "In diesem Text sind keine Überschriften erlaubt. Setz den Cursor hinein und wähl oben „Absatz“."],
   ["RichText", '"$type is not allowed here; allowed: "', "content[0].content[1]: bold is not allowed here; allowed: none", "„Fett“ ist in diesem Text nicht erlaubt. Markier die Stelle und klick oben auf „Fett“."],
 ] as const

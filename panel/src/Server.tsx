@@ -1,151 +1,189 @@
 import { RegistryContext } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
-import * as Result from "effect/Result"
 import { useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
+import { Attempt } from "./Attempt.ts"
+import { Days } from "./Days.ts"
+import { Health } from "./Health.ts"
+import { Icon } from "./Icon.tsx"
 import { Kind } from "./Kind.ts"
 import { Panel } from "./Panel.ts"
+import { Problem } from "./Problem.tsx"
 
-// The admin's Server screen: what the doctor check found on the host, the largest image it resizes,
-// and the warnings the Site has, such as an Apache clock in another zone or a scheduled change that
-// could not go live.
+// The admin's Technik screen: whether everything is all right, in one sentence, what to do when it isn't,
+// and behind one press what the doctor check found, for whoever looks after the server.
 
-/** Each doctor check's name in the panel, in the report's order. */
-const checkLabels: Readonly<Record<string, string>> = {
-  php: "PHP-Version",
-  extensions: "PHP-Erweiterungen",
-  memory: "Arbeitsspeicher",
-  webp: "WebP-Bilder",
-  upload: "Hochladen",
-  flock: "Dateisperre",
-  link: "Sicheres Speichern",
-  htaccessDeny: "Geschützte Ordner",
-  cache: "Schnelle Auslieferung",
-  time: "Geplante Änderungen",
-  apacheZone: "Zeitzone des Servers",
-  authorization: "Zugang für Assistenten",
-  outboundHttps: "Verbindungen nach außen",
-}
+type Seen = { readonly doctor: Api.Doctor | null; readonly warnings: ReadonlyArray<Api.Warning> }
 
-type Report = { readonly kind: "loading" } | { readonly kind: "none" } | { readonly kind: "loaded"; readonly doctor: Api.Doctor }
+/** The last report and the warnings as of now. */
+const read = Effect.all({ doctor: Api.doctor, warnings: Api.warnings })
 
-const megapixels = (value: number) => value.toLocaleString("de-DE", { maximumFractionDigits: 1 })
-
-const checkedAt = (iso: string) => new Date(iso).toLocaleString("de-DE", { dateStyle: "long", timeStyle: "short" })
+const icons = { fine: "check", help: "alert", partly: "check" } as const satisfies Record<Health.Health["verdict"], string>
 
 export function Server({ session }: { readonly session: Api.Session }) {
   const registry = useContext(RegistryContext)
-  const [report, setReport] = useState<Report>({ kind: "loading" })
-  const [warnings, setWarnings] = useState<ReadonlyArray<Api.Warning>>([])
+  const [seen, setSeen] = useState<Seen | null>(null)
   const [running, setRunning] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
+  const [copied, setCopied] = useState<"no" | "yes" | "failed">("no")
 
-  const failed = (failure: Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline) => {
-    if (failure._tag === "Api.Unauthorized") return Panel.signedOut(registry, failure)
-    setProblem(failure._tag === "Api.Refused" ? failure.message : "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal.")
-  }
-
-  useEffect(() => {
-    let current = true
-    void Effect.runPromise(Effect.result(Effect.all([Api.doctor, Api.warnings]))).then((result) => {
-      if (!current) return
-      if (Result.isFailure(result)) return failed(result.failure)
-      const [doctor, found] = result.success
-      setReport(doctor === null ? { kind: "none" } : { kind: "loaded", doctor })
-      setWarnings(found)
-    })
-    return () => {
-      current = false
-    }
-  }, [registry])
-
+  const failed = (shown: string | Api.Unauthorized) => (typeof shown === "string" ? setProblem(shown) : Panel.signedOut(registry, shown))
   const check = async () => {
     setRunning(true)
-    const result = await Effect.runPromise(Effect.result(Effect.all([Api.runDoctor(session.csrf), Api.warnings])))
-    setRunning(false)
-    if (Result.isFailure(result)) return failed(result.failure)
     setProblem(null)
-    setReport({ kind: "loaded", doctor: result.success[0] })
-    setWarnings(result.success[1])
+    setCopied("no")
+    await Attempt.run(Api.runDoctor(session.csrf).pipe(Effect.flatMap((doctor) => Api.warnings.pipe(Effect.map((warnings) => ({ doctor, warnings }))))), setSeen, failed)
+    setRunning(false)
   }
+  // An old report says nothing about today, so opening the screen checks again.
+  useEffect(() => {
+    let here = true
+    void Attempt.run(
+      read,
+      (last) => {
+        if (!here) return
+        setSeen(last)
+        if (Health.outdated(last.doctor)) void check()
+      },
+      (shown) => {
+        if (here) failed(shown)
+      },
+    )
+    return () => {
+      here = false
+    }
+  }, [])
 
-  const doctor = report.kind === "loaded" ? report.doctor : null
-  const budget = doctor?.checks.memory?.pixelBudgetMp
-  const findings = doctor === null ? [] : Object.entries(doctor.checks).filter(([, entry]) => entry.ok !== true)
+  const health = seen === null || seen.doctor === null ? null : Health.of(seen.doctor, seen.warnings)
+  const letter = health === null ? "" : Health.letter(health, seen?.doctor ?? null, window.location.host)
+  const copy = () =>
+    navigator.clipboard.writeText(letter).then(
+      () => setCopied("yes"),
+      () => setCopied("failed"),
+    )
+  // Someone has to look after the server for whatever the admin can't put right on a page of the panel.
+  const forOthers = health !== null && (health.verdict === "partly" || health.help.some(({ go }) => go === undefined))
 
   return (
-    <section className="card server" aria-labelledby="server-h">
-      <header className="card-h">
-        <h1 className="card-t" id="server-h">
-          Server
-        </h1>
-        <span className="card-sub">Was der Server dieser Website kann</span>
+    <section className="screen health" aria-labelledby="server-h">
+      <header className="screen-h">
+        <h1 id="server-h">Technik</h1>
       </header>
-
-      {report.kind === "loading" && (
-        <p className="mat-empty" aria-busy="true">
-          Der letzte Bericht wird geladen …
-        </p>
-      )}
-      {report.kind === "none" && <p className="card-lead">Der Server wurde noch nicht geprüft.</p>}
-
-      {doctor !== null && (
-        <>
-          <dl className="srv-facts">
-            <dt>Bilder bis</dt>
-            <dd>{budget === undefined || budget === null ? "ohne Grenze" : `${megapixels(budget)} Megapixel`}</dd>
-            {doctor.checks.upload?.maxBytes !== undefined && (
+      <div className="health-c">
+        {running || health === null || seen === null ? (
+          (running || problem === null) && (
+            <p className="health-v" aria-busy="true">
+              {running ? "Wird gerade geprüft …" : "Wird geladen …"}
+            </p>
+          )
+        ) : (
+          <>
+            <p className="health-v" role="status" data-verdict={health.verdict}>
+              <Icon name={icons[health.verdict]} />
+              {Health.verdicts[health.verdict]}
+            </p>
+            <p className="health-when">
+              Geprüft: {Days.ago(seen.doctor?.checkedAt ?? "")}.{" "}
+              {seen.doctor?.backupStoredAt == null
+                ? "Von einer Sicherung ist hier nichts bekannt. Frag, wer eure Website betreut, ob es eine gibt."
+                : `Letzte Sicherung: ${Days.ago(seen.doctor.backupStoredAt)}.`}
+            </p>
+            {health.help.length > 0 && (
+              <ul className="health-l" aria-label="Braucht Hilfe">
+                {health.help.map((finding, index) => (
+                  <li key={index}>
+                    <b>{finding.title}</b>
+                    <span>{finding.means}</span>
+                    {finding.go !== undefined && <a href={finding.go.href}>{finding.go.label}</a>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {forOthers && (
               <>
-                <dt>Dateien bis</dt>
-                <dd>{Kind.size(doctor.checks.upload.maxBytes)}</dd>
+                <p>
+                  {health.verdict === "help"
+                    ? "Beheben kann das, wer euren Server betreut. Kopier den Text und schick ihn dorthin."
+                    : "Du musst nichts tun. Den Rest kann nur ansehen, wer euren Server betreut. Dafür ist der Text zum Kopieren."}
+                </p>
+                <div className="dlg-b">
+                  <button className={health.verdict === "help" ? "btn-pri" : "btn-sec"} type="button" onClick={() => void copy()}>
+                    {copied === "yes" ? "Text kopiert" : "Text kopieren"}
+                  </button>
+                </div>
+                {copied === "failed" && (
+                  <label className="fld">
+                    <span className="fld-l">Der Browser lässt das Kopieren nicht zu. Kopier den Text von hier:</span>
+                    <textarea className="in" readOnly rows={8} value={letter} onFocus={(event) => event.currentTarget.select()} />
+                  </label>
+                )}
               </>
             )}
-            <dt>Zuletzt geprüft</dt>
-            <dd>{checkedAt(doctor.checkedAt)}</dd>
-          </dl>
-          <p className="card-lead">
-            So groß darf ein Bild höchstens sein, damit der Server es verkleinern kann. Das Panel verkleinert Fotos schon vor dem Hochladen auf 3200 Pixel an der
-            langen Seite.
-          </p>
-        </>
-      )}
-
-      {(warnings.length > 0 || findings.length > 0) && (
-        <>
-          <h2 className="card-t">Hinweise</h2>
-          <ul className="srv-list">
-            {warnings.map((warning, index) => (
-              <li className="srv-item" key={`w${index}`}>
-                <span className="srv-state" data-state="bad">
-                  <i className="dot" aria-hidden="true" /> Hinweis
-                </span>
-                <span>{warning.message}</span>
-              </li>
-            ))}
-            {findings.map(([name, entry]) => (
-              <li className="srv-item" key={name}>
-                <span className="srv-state" data-state={entry.ok === false ? "bad" : "unknown"}>
-                  <i className="dot" aria-hidden="true" /> {entry.ok === false ? "Problem" : "Unklar"}
-                </span>
-                <span>
-                  <b>{checkLabels[name] ?? name}:</b> {entry.message ?? ""}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {doctor !== null && warnings.length === 0 && findings.length === 0 && <p className="card-lead">Alles in Ordnung.</p>}
-
-      <button className="btn-pri" type="button" disabled={running} onClick={() => void check()}>
-        {running ? "Wird geprüft …" : "Jetzt prüfen"}
-      </button>
-
-      {problem !== null && (
-        <p className="problem" role="alert">
-          <span className="problem-mk" aria-hidden="true">!</span> {problem}
-        </p>
-      )}
+          </>
+        )}
+        <Problem problem={problem} />
+        {(seen !== null || problem !== null) && !running && (
+          <button className="btn-sm" type="button" onClick={() => void check()}>
+            Noch einmal prüfen
+          </button>
+        )}
+      </div>
+      {health !== null && !running && seen?.doctor != null && <Details health={health} doctor={seen.doctor} />}
     </section>
+  )
+}
+
+/** Every check with its own words. */
+function Details({ health, doctor }: { readonly health: Health.Health; readonly doctor: Api.Doctor }) {
+  const budget = doctor.checks.memory?.pixelBudgetMp
+  const groups = [
+    ["Braucht Hilfe", health.help],
+    ["Geht nur eingeschränkt", health.limits],
+    ["Ließ sich nicht prüfen", health.unseen],
+  ] as const
+  return (
+    <details className="health-all">
+      <summary>Einzelheiten für die Technik</summary>
+      {groups.map(
+        ([title, findings]) =>
+          findings.length > 0 && (
+            <section key={title}>
+              <h2>{title}</h2>
+              <ul className="health-l" aria-label={title}>
+                {findings.map((finding, index) => (
+                  <li key={index}>
+                    <b>{finding.title}</b>
+                    {finding.means !== finding.technical && finding.means !== "" && <span>{finding.means}</span>}
+                    <small>{finding.technical}</small>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ),
+      )}
+      <h2>In Ordnung</h2>
+      <p>
+        {Object.entries(doctor.checks)
+          .filter(([, check]) => check.ok === true)
+          .map(([name]) => Health.topics[name] ?? name)
+          .join(", ")}
+      </p>
+      <dl className="srv-facts">
+        <dt>Bilder bis</dt>
+        <dd>{budget == null ? "ohne Grenze" : `${budget.toLocaleString("de-DE", { maximumFractionDigits: 1 })} Megapixel`}</dd>
+        {doctor.checks.upload?.maxBytes !== undefined && (
+          <>
+            <dt>Dateien bis</dt>
+            <dd>{Kind.size(doctor.checks.upload.maxBytes)}</dd>
+          </>
+        )}
+        {doctor.checks.php?.version !== undefined && (
+          <>
+            <dt>PHP</dt>
+            <dd>{doctor.checks.php.version}</dd>
+          </>
+        )}
+      </dl>
+    </details>
   )
 }

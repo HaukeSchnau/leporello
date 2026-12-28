@@ -39,6 +39,9 @@ final class Site
     /** @var list<string> each colour declared without a name */
     private array $unnamedColours = [];
 
+    /** @var list<Crop> */
+    private array $crops = [];
+
     /** @var list<SectionType> */
     private array $kit = [];
 
@@ -55,6 +58,8 @@ final class Site
     private array $forms = [];
 
     private ?Template $siteFields = null;
+
+    private string $siteLabel = 'Auf allen Seiten';
 
     private ?Library $library = null;
 
@@ -101,6 +106,26 @@ final class Site
         return $this->colours[$name] ?? null;
     }
 
+    /** The shapes the design cuts photos to, in the order the panel shows them. */
+    public function crops(Crop ...$crops): self
+    {
+        $this->crops = array_values($crops);
+
+        return $this;
+    }
+
+    /** @return list<string> */
+    public function cropNames(): array
+    {
+        return array_map(static fn (Crop $crop): string => $crop->name, $this->crops);
+    }
+
+    /** The CSS that cuts photos to the Site's shapes. */
+    public function cropCss(): string
+    {
+        return implode('', array_map(static fn (Crop $crop): string => $crop->css(), $this->crops));
+    }
+
     /** The Section types a page body may be built from. */
     public function kit(SectionType ...$types): self
     {
@@ -137,9 +162,17 @@ final class Site
      */
     public function site(Field ...$fields): self
     {
-        $this->siteFields = Template::make(Template::SITE, 'Auf allen Seiten')->fields(...$fields);
+        $this->siteFields = Template::make(Template::SITE, $this->siteLabel)->fields(...$fields);
 
         return $this;
+    }
+
+    /** What the panel calls the Site Fields, by what is in them, such as "Kontakt und Fußzeile". */
+    public function siteLabel(string $label): self
+    {
+        $this->siteLabel = $label;
+
+        return $this->siteFields === null ? $this : $this->site(...$this->siteFields->allFields());
     }
 
     /** The Template of the Site Fields, or null for a Site that declares none. */
@@ -283,6 +316,19 @@ final class Site
         return array_filter($this->languages, static fn (string $lang): bool => ListPart::number($segment, $lang) !== null) !== [];
     }
 
+    /** The select Field that a list of the Pages of $template is filtered by, or null when none is. */
+    public function filterOf(string $template): ?string
+    {
+        foreach ($this->templates as $list) {
+            [$of, $field] = $list->filter() ?? [null, null];
+            if ($of === $template) {
+                return $field;
+            }
+        }
+
+        return null;
+    }
+
     /** @return list<string> the languages that hold Translations */
     public function translationLanguages(): array
     {
@@ -307,7 +353,7 @@ final class Site
         $problems = $this->languages === [] ? [['path' => 'languages', 'message' => 'declares no languages: call languages() on the Site']] : [];
         array_push($problems, ...$this->colourProblems());
         $kinds = [
-            ['tones', 'Tone', $this->tones], ['sectionTypes', 'Section type', $this->kit], ['embeds', 'Embed', $this->embeds],
+            ['tones', 'Tone', $this->tones], ['crops', 'crop', $this->crops], ['sectionTypes', 'Section type', $this->kit], ['embeds', 'Embed', $this->embeds],
             ['fieldTypes', 'Field type', $this->fieldTypes], ['templates', 'Template', $this->templates], ['forms', 'form', $this->forms],
         ];
         foreach ($kinds as [$kind, $noun, $entries]) {
@@ -317,7 +363,7 @@ final class Site
                 array_push($problems, ...match (true) {
                     preg_match(self::NAME, $entry->name) !== 1 => [['path' => $path, 'message' => 'is not a valid name: ' . self::NAME_RULE]],
                     isset($seen[$entry->name]) => [['path' => $path, 'message' => "is declared twice; each $noun needs its own name"]],
-                    $entry instanceof Tone, $entry instanceof FieldType => $entry->schemaProblems($path),
+                    $entry instanceof Tone, $entry instanceof Crop, $entry instanceof FieldType => $entry->schemaProblems($path),
                     default => $entry->schemaProblems($path, $this),
                 });
                 $seen[$entry->name] = true;
@@ -398,10 +444,11 @@ final class Site
             'templates' => self::byName($this->templates),
             'forms' => self::byName($this->forms),
         ] + ($this->siteFields === null ? [] : ['site' => $this->siteFields->toDump()])
-            + ($this->colours === [] ? [] : ['colours' => $this->colours]);
+            + ($this->colours === [] ? [] : ['colours' => $this->colours])
+            + ($this->crops === [] ? [] : ['crops' => self::byName($this->crops)]);
     }
 
-    /** @param list<Tone|SectionType|Embed|FieldType|Template|Form> $entries */
+    /** @param list<Tone|Crop|SectionType|Embed|FieldType|Template|Form> $entries */
     private static function byName(array $entries): \stdClass
     {
         $dump = new \stdClass();

@@ -13,12 +13,12 @@ const at = (time: string) => when.format(new Date(time))
 export function Teilen(props: { readonly page: string; readonly csrf: string }) {
   // Only a draft the server holds can be shared; the first autosave may still be on its way.
   const hasDraft = useAtomValue(Editor.heldAtom)
+  if (!hasDraft) return null
   return (
     <PreviewLinks
       record={props.page}
       csrf={props.csrf}
-      shareable={hasDraft}
-      hint={hasDraft ? "Zeigt die ganze Website mit deinen Änderungen, ohne Anmeldung." : "Sobald du etwas änderst, kannst du eine Vorschau teilen."}
+      shareable
       shows="die Website mit deinen Änderungen"
       ends="oder bis du veröffentlichst"
     />
@@ -36,7 +36,7 @@ export function PreviewLinks(props: {
   readonly csrf: string
   /** Whether there is something to share now. */
   readonly shareable: boolean
-  readonly hint: string
+  readonly hint?: string
   /** What the link shows, and what ends it early, in the sentence that hands it over. */
   readonly shows: string
   readonly ends: string
@@ -107,9 +107,7 @@ export function PreviewLinks(props: {
         <button className="btn-sm" type="button" onClick={create} disabled={!hasDraft || busy}>
           Vorschau-Link erstellen
         </button>
-        <span className="teilen-hint">
-          {props.hint}
-        </span>
+        {props.hint !== undefined && <span className="teilen-hint">{props.hint}</span>}
       </div>
       {problem !== null && (
         <p className="problem" role="alert">

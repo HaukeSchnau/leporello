@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { chooseTarget, EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // A link leads to one Section of a Page: on the open Page by the number and name the outline shows, on
 // another Page as a place on it. The published link lands there. The link Field and the rich text's
@@ -16,8 +16,7 @@ const open = async (page: Page, site: Site, title: string) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+  await openPage(page, title)
   await expect(card(page)).toBeVisible()
 }
 
@@ -38,14 +37,10 @@ for (const width of [1440, 390]) {
       await open(page, site, "Backstube Möwe")
       await block(page, 1).click()
       const target = card(page).getByRole("group", { name: "Knopf führt zu" })
-      await target.getByRole("combobox", { name: "Der Link führt zu" }).selectOption("Abschnitt auf dieser Seite")
-      const section = target.getByRole("combobox", { name: "Abschnitt", exact: true })
-      await expect(section.getByRole("option").nth(1)).toHaveText("Abschnitt 1: Titelbild")
-      await section.selectOption({ label: "Abschnitt 9: Kontakt" })
+      await chooseTarget(target, "kontakt", "Abschnitt 9: Kontakt", "Auf dieser Seite")
       await publish(page)
 
-      await expect(target.getByRole("combobox", { name: "Der Link führt zu" }).locator("option:checked")).toHaveText("Abschnitt auf dieser Seite")
-      await expect(section.locator("option:checked")).toHaveText("Abschnitt 9: Kontakt")
+      await expect(target).toContainText("Abschnitt auf dieser Seite: Abschnitt 9: Kontakt")
       await page.goto(`${site.url}/`)
       await page.getByRole("link", { name: "Zum Brotbackkurs" }).click()
       await expect(page).toHaveURL(`${site.url}/#${KONTAKT}`)
@@ -61,8 +56,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Enter")
       await page.keyboard.press("ControlOrMeta+k")
       const dialog = page.getByRole("dialog", { name: "Wohin führt der Link?" })
-      await dialog.getByRole("combobox", { name: "Der Link führt zu" }).selectOption("Seite dieser Website")
-      await dialog.getByRole("combobox", { name: "Seite", exact: true }).selectOption({ label: "Backstube Möwe" })
+      await chooseTarget(dialog, "möwe", /^Backstube Möwe/)
       const place = dialog.getByRole("combobox", { name: "Stelle auf der Seite" })
       await expect(place.locator("option:checked")).toHaveText("Anfang der Seite")
       await place.selectOption({ label: "Kontakt" })
@@ -84,7 +78,7 @@ test("a link whose Section is gone says so, also once the draft takes it away", 
   const target = card(page).getByRole("group", { name: "Knopf führt zu" })
   await expect(target.getByRole("alert")).toContainText("Den Abschnitt, zu dem dieser Link führte, gibt es auf der Seite nicht mehr. Wähl einen anderen.")
   await expect(target).not.toContainText("se_")
-  await target.getByRole("combobox", { name: "Abschnitt", exact: true }).selectOption({ label: "Abschnitt 9: Kontakt" })
+  await chooseTarget(target, "kontakt", "Abschnitt 9: Kontakt", "Auf dieser Seite")
   await expect(target.getByRole("alert")).toHaveCount(0)
 
   // Taking the Section away in the draft is told at once.
@@ -123,6 +117,7 @@ test("two Sections of one type are told apart by what they say", async ({ page, 
   await open(page, site, "Backstube Möwe")
   await block(page, 1).click()
   const target = card(page).getByRole("group", { name: "Knopf führt zu" })
-  await target.getByRole("combobox", { name: "Der Link führt zu" }).selectOption("Abschnitt auf dieser Seite")
-  await expect(target.getByRole("combobox", { name: "Abschnitt", exact: true }).getByRole("option", { name: /Text/ })).toHaveText(["Abschnitt 3: Text „Unsere Backstube“", "Abschnitt 10: Text „Unsere Geschichte“"])
+  await target.getByRole("button", { name: /Ziel wählen$/ }).click()
+  await target.getByRole("button", { name: "Auf dieser Seite" }).click()
+  await expect(target.getByRole("option", { name: /Text/ })).toHaveText(["Abschnitt 3: Text „Unsere Backstube“", "Abschnitt 10: Text „Unsere Geschichte“"])
 })

@@ -20,16 +20,39 @@ final class SiteRequest
      */
     public static function send(SiteFiles $site, string $method, string $path, array $headers = [], string $body = '', bool $here = false): array
     {
+        [$status, $named, $stream] = self::open($site, $method, $path, $headers, $body, here: $here);
+        if ($stream === null) {
+            return [0, [], ''];
+        }
+        $answer = (string) stream_get_contents($stream);
+        fclose($stream);
+
+        return [$status, $named, $answer];
+    }
+
+    /**
+     * The same as send(), with the body still to be read.
+     *
+     * @param list<string> $headers
+     * @param int $timeout how many seconds the Site may send nothing
+     * @return array{int, array<string, string>, ?resource} status, headers by lower-case name, body; status 0 and no body when the Site could not be reached
+     */
+    public static function open(SiteFiles $site, string $method, string $path, array $headers = [], string $body = '', int $timeout = 30, bool $here = false): array
+    {
         $config = $site->config();
         $host = $config->hosts[0];
         $address = TestHooks::siteAddress();
+        if ($address !== null) {
+            // The test stands in for the proxy that ends TLS, which the Site believes only when its config trusts it.
+            $headers[] = 'X-Forwarded-Proto: https';
+        }
         $http = ['http' => [
             'method' => $method,
             'header' => [...$headers, "Host: $host", 'Content-Length: ' . strlen($body)],
             'content' => $body,
             'ignore_errors' => true,
             'follow_location' => 0,
-            'timeout' => 30,
+            'timeout' => $timeout,
         ]];
         $stream = false;
         if ($address === null && $here) {
@@ -38,11 +61,9 @@ final class SiteRequest
         }
         $stream = $stream ?: @fopen($address === null ? $config->origin() . $path : "http://$address$path", 'r', false, stream_context_create($http));
         if ($stream === false) {
-            return [0, [], ''];
+            return [0, [], null];
         }
         $head = stream_get_meta_data($stream)['wrapper_data'] ?? [];
-        $answer = (string) stream_get_contents($stream);
-        fclose($stream);
         $status = 0;
         $named = [];
         foreach (is_array($head) ? $head : [] as $line) {
@@ -57,6 +78,6 @@ final class SiteRequest
             }
         }
 
-        return [$status, $named, $answer];
+        return [$status, $named, $stream];
     }
 }

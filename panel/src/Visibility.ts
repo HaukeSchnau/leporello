@@ -1,34 +1,51 @@
 import type { Api } from "./Api.ts"
 import type { Dump } from "./Dump.ts"
+import { PageTree } from "./PageTree.ts"
 
-// Who sees a Page: its `$status`, in the words of the panel.
+// Where visitors find a Page: its `$status`, and the Site's own switch for its menu, in the words of the panel.
+// Whether it is online is Online.ts.
 
-interface Choice {
-  readonly name: string
+const NAMES: Readonly<Record<string, string>> = { listed: "Auf der Website", unlisted: "Nur mit Link", draft: "Nirgends" }
+
+export const QUESTION = "Wo finden Besucher die Seite?"
+
+/** What a comparison, a list and a Proposal call a Status. */
+export const label = (status: unknown): string => NAMES[String(status)] ?? String(status)
+
+export interface Choice {
+  readonly status: "listed" | "unlisted"
+  /** Whether the menu has it, where the Site has a switch for that. */
+  readonly inMenu?: boolean
   readonly label: string
-  /** What visitors see. */
+  /** What a visitor meets then. */
   readonly says: string
 }
 
-export const CHOICES: ReadonlyArray<Choice> = [
-  { name: "listed", label: "Öffentlich", says: "Die Website kann die Seite im Menü, in Listen und in der Suche zeigen." },
-  { name: "unlisted", label: "Nur über Links", says: "Die Seite ist online, fehlt aber im Menü, in Listen und in der Suche: Besucher brauchen einen Link oder die Adresse." },
-  { name: "draft", label: "Nicht öffentlich", says: "Besucher sehen die Seite nicht, und ihre Adresse antwortet mit „Seite nicht gefunden“." },
-]
+const NOT_IN_MENU = "Nicht im Menü"
 
-/** What visitors see of a Page of `template` with this `$status`. */
-export const says = (status: unknown, template: Dump.Template | undefined): string | undefined =>
-  status === "unlisted" && template?.search === "unlisted"
-    ? "Die Seite ist online und die Suche findet sie, sie fehlt aber im Menü und in Listen."
-    : CHOICES.find((choice) => choice.name === status)?.says
-
-export const label = (status: unknown): string => CHOICES.find((choice) => choice.name === status)?.label ?? String(status)
-
-/** What becomes of the Pages below one that goes offline: nothing, since each has a visibility of its own. */
-export const ofChildren = (children: ReadonlyArray<Api.PageSummary>): string | undefined => {
-  const online = children.filter((page) => page.created !== true && page.status !== "draft").length
-  if (online === 0) return undefined
-  return online === 1 ? "Die Seite darunter bleibt online. Soll sie auch weg, stell es dort ein." : `Die ${online} Seiten darunter bleiben online. Sollen sie auch weg, stell es bei jeder einzeln ein.`
+/**
+ * What a person chooses from while the Page is online or on its way there. Each says what is true on this Site. Without a
+ * switch for the menu it promises nothing about that, since a layout may leave a Page out for reasons of its own.
+ */
+export const choices = (template: Dump.Template | undefined): ReadonlyArray<Choice> => {
+  const isSearched = template?.search !== false
+  const all = (first: ReadonlyArray<string>) => {
+    const places = [...first, "Übersichten", ...(isSearched ? ["die Suche"] : [])]
+    return places.length === 1 ? places.join("") : `${places.slice(0, -1).join(", ")} und ${places.at(-1)}`
+  }
+  const shown: ReadonlyArray<Choice> =
+    template?.menuField === undefined
+      ? [{ status: "listed", label: label("listed"), says: `${all([])} zeigen sie.` }]
+      : [
+          { status: "listed", inMenu: true, label: "Im Menü", says: `${all([])} zeigen sie auch.` },
+          { status: "listed", inMenu: false, label: NOT_IN_MENU, says: `${all([])} zeigen sie weiter.` },
+        ]
+  const hidden = template?.search === "unlisted" ? "Menü und Übersichten lassen sie weg, die Suche findet sie." : `${all(["Menü"])} lassen sie weg.`
+  return [...shown, { status: "unlisted", label: label("unlisted"), says: `${hidden} Den Link gibst du weiter. Geheim ist sie nicht.` }]
 }
+
+/** What the list of Pages says beside one that not everybody finds. */
+export const mark = (page: Api.PageSummary): string | undefined =>
+  page.path === PageTree.MISSING ? undefined : page.status === "unlisted" ? label("unlisted") : page.status === "draft" ? "Nicht online" : page.inMenu === false ? NOT_IN_MENU : undefined
 
 export * as Visibility from "./Visibility.ts"

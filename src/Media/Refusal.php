@@ -22,10 +22,10 @@ enum Refusal: string
     public function german(): string
     {
         return match ($this) {
-            self::Unknown => 'Diese Art von Datei nimmt die Mediathek nicht. Sie nimmt Bilder als JPEG, PNG, WebP oder GIF, Dokumente als PDF, Ton als MP3, M4A oder WAV und Filme als MP4.',
-            self::Svg => 'SVG-Dateien nimmt die Mediathek nicht, weil in ihnen Programme stecken können. Speichere die Grafik als PNG und lade sie dann hoch.',
+            self::Unknown => 'Diese Art von Datei nimmt Leporello nicht. Es nimmt Bilder als JPEG, PNG, WebP oder GIF, Dokumente als PDF, Ton als MP3, M4A oder WAV und Filme als MP4.',
+            self::Svg => 'SVG-Dateien nimmt Leporello nicht, weil in ihnen Programme stecken können. Speichere die Grafik als PNG und lade sie dann hoch.',
             self::Damaged => 'Diese Datei ist unvollständig oder beschädigt. Speichere sie in ihrem Programm noch einmal und lade sie dann hoch.',
-            self::HoldsPhp => 'In dieser Datei steckt Programmcode, deshalb nimmt die Mediathek sie nicht. Speichere sie in ihrem Programm noch einmal und lade sie dann hoch.',
+            self::HoldsPhp => 'In dieser Datei steckt Programmcode, deshalb nimmt Leporello sie nicht. Speichere sie in ihrem Programm noch einmal und lade sie dann hoch.',
             self::Mov => 'Das ist ein MOV-Film, den nicht jeder Browser abspielt. Speichere ihn als MP4 mit H.264 und lade ihn dann hoch.',
             self::Fragmented => 'In diesem Film könnten Besucher nicht vor- und zurückspringen. Speichere ihn noch einmal als gewöhnliche MP4 und lade ihn dann hoch.',
             self::Silent => 'In dieser Datei ist weder ein Film noch Ton. Speichere sie in ihrem Programm noch einmal und lade sie dann hoch.',

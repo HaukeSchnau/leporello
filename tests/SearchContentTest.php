@@ -148,7 +148,7 @@ final class SearchContentTest extends TestCase
 
         $hits = array_values(array_filter(self::hits($this->tool('search_content', ['query' => 'Hafen'])), static fn (array $hit) => $hit['page'] === $id));
 
-        $name = self::str(self::array(self::decode($this->read("media/$id/media.json"))['file'])['name']);
+        $name = basename(self::str(self::array(self::decode($this->read("media/$id/media.json"))['file'])['name']), '.pdf') . '/Preisliste.pdf';
         self::assertSame([
             [$id, 'Preisliste', "https://backstube-moewe.test/media/$id/$name", 'de', 'caption', 'Preise am Hafen'],
             [$id, 'Preisliste', "https://backstube-moewe.test/media/$id/$name", 'de', '$text', 'Preisliste der Backstube Möwe Roggenmischbrot vom Hafen 4,20 €'],

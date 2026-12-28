@@ -23,23 +23,26 @@ export const SELECTED = "data-selected"
 export const CURRENT = "data-current"
 /** On the stand-in for a Section the page can't show yet. */
 const NEW = "data-leporello-new"
-const OURS: ReadonlySet<string> = new Set([SELECTED, CURRENT])
+/** On what a click leads from while the pointer is over it, and what shows the value of no element of its own. */
+export const HIT = "data-leporello-hit"
+const OURS: ReadonlySet<string> = new Set([SELECTED, CURRENT, HIT])
 const OWN_STYLE = "data-leporello-style"
 
 /** Marks drawn into the page: the panel's ink outline, never the Site's colours. */
 const MARKS = `
-[${SECTION}] { cursor: pointer; }
+body, body * { cursor: default !important; }
 [${SECTION}]:hover { outline: 1px dashed #5f6267; outline-offset: -1px; }
 [${SECTION}][${SELECTED}] { outline: 2px solid #18191b; outline-offset: -2px; }
-[${FIELD}] { cursor: text; }
-img[${FIELD}], [${FIELD}^="${SITE}"] { cursor: pointer; }
+[${FIELD}], [${FIELD}] * { cursor: text !important; }
+img[${FIELD}], [${FIELD}^="${SITE}"], [${HIT}], [${HIT}] * { cursor: pointer !important; }
+[${HIT}] { outline: 1px dashed #5f6267; outline-offset: 3px; }
 [${FIELD}]:hover { outline: 1px dashed #5f6267; outline-offset: 3px; }
 [${FIELD}][${CURRENT}] { outline: 1px solid #18191b; outline-offset: 3px; }
-[${EDITING}], [${EDITING}]:hover { outline: 2px solid #18191b !important; outline-offset: 3px; cursor: text; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+[${EDITING}], [${EDITING}]:hover { outline: 2px solid #18191b !important; outline-offset: 3px; cursor: text !important; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 [${EDITING}]:empty { min-width: 4em; min-height: 1lh; }
 span[${EDITING}]:empty, a[${EDITING}]:empty { display: inline-block; }
 [${EDITING}]:empty::before { content: attr(aria-label); opacity: 0.5; }
-[${EDITING}] [contenteditable="false"] { white-space: normal; cursor: pointer; }
+[${EDITING}] [contenteditable="false"] { white-space: normal; cursor: pointer !important; }
 [${EDITING}] .ProseMirror-selectednode { outline: 2px solid #18191b; outline-offset: 2px; }
 .leporello-embed-new { margin: 1em 0; padding: 0.75em 1em; border: 1px dashed currentColor; }
 [${NEW}] { margin: 0; padding: 1.5em 1em; border: 1px dashed currentColor; }
@@ -255,14 +258,18 @@ export interface Drafted {
   readonly path: string
   /** The name on its stand-in while the page can't show it, or null for a Section that gets none. */
   readonly standIn: string | null
+  /** Whether it still lacks something it needs. */
+  readonly lacks: boolean
 }
+
+const LACKS = "Neuer Abschnitt. Er erscheint, sobald seine Pflichtfelder ausgefüllt sind."
+const COMES = "Neuer Abschnitt. Er erscheint gleich."
 
 const standIn = (page: Document, path: string, name: string): HTMLElement => {
   const element = page.createElement("section")
   element.setAttribute(SECTION, path)
   element.setAttribute(NEW, "")
   const about = page.createElement("small")
-  about.textContent = "Neuer Abschnitt. Er erscheint, sobald seine Pflichtfelder ausgefüllt sind."
   element.append(name, about)
   return element
 }
@@ -279,7 +286,13 @@ export const arrange = (page: Document, stacks: ReadonlyArray<ReadonlyArray<Draf
   // Moving the element being edited would take its focus.
   const edited = page.querySelector(`[${EDITING}]`) !== null
   for (const stack of stacks) {
-    const elements = stack.flatMap(({ path, standIn: name }) => sectionElement(page, path) ?? (name === null ? [] : standIn(page, path, name)))
+    const elements = stack.flatMap(({ path, standIn: name, lacks }) => {
+      const element = sectionElement(page, path) ?? (name === null ? null : standIn(page, path, name))
+      const about = element?.hasAttribute(NEW) === true ? element.querySelector("small") : null
+      const says = lacks ? LACKS : COMES
+      if (about !== null && about.textContent !== says) about.textContent = says
+      return element ?? []
+    })
     const here = elements.filter((element) => element.isConnected)
     // A template may wrap each Section in markup of its own, which only a render can move.
     const movable = !edited && here.every((element) => element.parentNode === here[0]?.parentNode)

@@ -1,49 +1,60 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react"
-import { useContext, useEffect, useId, useMemo, useRef, useState } from "react"
+import { type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
+import { Anfragen } from "./Anfragen.tsx"
 import { Api } from "./Api.ts"
 import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
-import { ChangePassword } from "./ChangePassword.tsx"
+import { Bereich } from "./Bereich.tsx"
+import { Brand, useSiteName } from "./Brand.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
 import { Dockable, useDock, useNarrow } from "./Dock.tsx"
-import type { Dump } from "./Dump.ts"
+import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
-import { FieldPath } from "./FieldPath.ts"
 import { Fassung, namesNew, stackLabel } from "./Fassung.tsx"
 import { Forgot } from "./Forgot.tsx"
 import { Formular } from "./Formular.tsx"
 import { GoneFields } from "./GoneFields.tsx"
-import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage, PlanButton } from "./Geplant.tsx"
+import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage } from "./Geplant.tsx"
+import { Here } from "./Here.ts"
 import { Login } from "./Login.tsx"
 import { Logout } from "./Logout.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
 import { Minimap } from "./Minimap.tsx"
+import { Nav } from "./Nav.ts"
 import { NewPage } from "./NewPage.tsx"
-import { draftAge, PageList, SiteEntry } from "./PageList.tsx"
 import { Panel } from "./Panel.ts"
+import { Papierkorb } from "./Papierkorb.tsx"
 import { Library } from "./Library.ts"
-import { MediaWorkspace, Mediathek } from "./Mediathek.tsx"
-import { Nachrichten } from "./Nachrichten.tsx"
+import { MediaWorkspace } from "./Datei.tsx"
+import { Mediathek } from "./Mediathek.tsx"
+import { Rail, Tabs } from "./Rail.tsx"
+import { Recent } from "./Recent.ts"
 import { Route } from "./Route.ts"
-import { RevertButton } from "./Rueckgaengig.tsx"
 import { Schedule } from "./Schedule.ts"
-import { useShowWhyNot } from "./Scroll.ts"
-import { Enrol, SecondFactor, Security } from "./SecondFactor.tsx"
+import { Enrol, SecondFactor } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
+import { Seiten } from "./Seiten.tsx"
 import { Server } from "./Server.tsx"
+import { labelOf, Status } from "./Stand.tsx"
+import { Start } from "./Start.tsx"
+import { Suche } from "./Suche.tsx"
 import { Teilen } from "./Teilen.tsx"
-import { labelAt, LanguageSwitch, OpenPages } from "./Uebersetzung.tsx"
-import { UploadsLeft, UploadSign, useComing } from "./UploadList.tsx"
+import { Toast } from "./Toast.tsx"
+import { LanguageSwitch } from "./Uebersetzung.tsx"
+import { UploadsLeft, UploadSign } from "./UploadList.tsx"
 import { Unbroken } from "./Unbroken.tsx"
-import { choiceAt } from "./VariantAndTone.tsx"
+import { Verlauf } from "./Verlauf.tsx"
+import { Versions } from "./Versions.ts"
 import { Vorschlag, VorschlagRail } from "./Vorschlag.tsx"
-import { SeeOnline, WebsiteLink } from "./Website.tsx"
+import { viewAtom } from "./View.tsx"
+import { WebsiteLink } from "./Website.tsx"
 import type { Context } from "./Wert.tsx"
 import { Welcome } from "./Welcome.tsx"
 import { Worded } from "./Worded.tsx"
+import { Zugang } from "./Zugang.tsx"
 
 export function App() {
   const route = Route.useRoute()
@@ -63,43 +74,70 @@ export function App() {
     case "enrol":
       return <Enrol session={auth.session} />
     case "in":
-      return <Shell session={auth.session} dump={auth.dump} pages={auth.pages} site={auth.site} discarded={auth.discarded} route={route} />
+      return <Shell {...auth} route={route} />
   }
 }
 
-function Shell(props: {
-  readonly session: Api.Session
-  readonly dump: Dump.Shape
-  readonly pages: ReadonlyArray<Api.PageSummary>
-  readonly site: Api.PageSummary | null
-  readonly discarded: ReadonlyArray<Api.Discarded>
-  readonly route: Route.Route
-}) {
+/** What the person came from stays where they left it: a list keeps its place, and every other screen starts at its top. */
+const usePlaces = (route: Route.Route) => {
+  const places = useRef(new Map<string, { readonly y: number; readonly opened?: { readonly href: string; readonly top: number } }>())
+  useEffect(() => {
+    const note = () => void places.current.set(window.location.hash, { y: window.scrollY })
+    // Lines out of sight have an assumed height, so the entry someone opened tells the place better than a number of pixels.
+    const press = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('main a[href^="#/"]') : null
+      if (link !== null) places.current.set(window.location.hash, { y: window.scrollY, opened: { href: link.getAttribute("href") ?? "", top: link.getBoundingClientRect().top } })
+    }
+    window.addEventListener("scroll", note, { passive: true })
+    window.addEventListener("click", press, true)
+    return () => {
+      window.removeEventListener("scroll", note)
+      window.removeEventListener("click", press, true)
+    }
+  }, [])
+  const isFirst = useRef(true)
+  useLayoutEffect(() => {
+    if (isFirst.current) {
+      isFirst.current = false
+      return
+    }
+    const keeps = route.kind === "area" || route.kind === "pages" || route.kind === "library"
+    const place = keeps ? places.current.get(window.location.hash) : undefined
+    window.scrollTo({ top: place?.y ?? 0, behavior: "instant" })
+    const opened = place?.opened
+    if (opened === undefined) return
+    const align = () => {
+      const link = [...document.querySelectorAll('main a[href^="#/"]')].find((candidate) => candidate.getAttribute("href") === opened.href)
+      if (link !== undefined) window.scrollBy({ top: link.getBoundingClientRect().top - opened.top, behavior: "instant" })
+    }
+    align()
+    // The lines around it have their real height with the next frame.
+    const next = requestAnimationFrame(align)
+    return () => cancelAnimationFrame(next)
+  }, [route])
+}
+
+function Shell(props: Panel.In & { readonly route: Route.Route }) {
+  const { session, dump, pages, site, drafts, today, route } = props
   const registry = useContext(RegistryContext)
   // The open record: a Page, or a file of the library, which the Editor opens the same way.
-  const page = props.route.kind === "page" || props.route.kind === "media" ? props.route.id : null
-  const library = props.route.kind === "library"
+  const page = route.kind === "page" || route.kind === "media" ? route.id : null
   // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
-  const admin = props.session.account.role === "admin"
-  const accounts = admin && props.route.kind === "accounts"
-  const server = admin && props.route.kind === "server"
-  const submissions = props.route.kind === "submissions"
-  const creating = props.route.kind === "new"
-  const password = props.route.kind === "password"
-  const security = props.route.kind === "security"
-  const proposal = props.route.kind === "proposal" ? props.route.id : null
-  const scheduled = props.route.kind === "scheduled"
-  const assistants = props.route.kind === "assistants"
+  const admin = session.account.role === "admin"
   const open = useAtomValue(Editor.openAtom)
+  const isComing = open.kind === "loading" && !open.page.startsWith("md_")
+  const verlauf = useAtomValue(Versions.shownAtom)
   const narrow = useNarrow()
-  const [untranslated, setUntranslated] = useState(false)
+  const nav = useMemo(() => Nav.make({ dump, pages, site, today, session }), [dump, pages, site, today, session])
+  const siteName = useSiteName(pages)
+  usePlaces(route)
   const controller = useMemo(
     () =>
       Editor.make({
         registry,
-        csrf: props.session.csrf,
-        account: props.session.account.id,
-        dump: props.dump,
+        csrf: session.csrf,
+        account: session.account.id,
+        dump,
         onUnauthorized: (failure) => Panel.signedOut(registry, failure),
         onPublished: () => {
           void Panel.refreshPages(registry)
@@ -113,7 +151,7 @@ function Shell(props: {
           registry.set(Editor.noticeAtom, notice)
         },
       }),
-    [registry, props.session.csrf, props.session.account.id, props.dump],
+    [registry, session.csrf, session.account.id, dump],
   )
 
   useEffect(() => controller.start(), [controller])
@@ -122,18 +160,19 @@ function Shell(props: {
   useEffect(() => {
     if (page === null) controller.close()
     else void controller.open(page)
+    if (page !== null) Recent.note(session.account.id, page)
     registry.set(Schedule.planningAtom, false)
-    // The list shows each draft's age. Refreshing it on the way between Pages, never while one is
-    // edited, keeps a drag in the Formular from being re-rendered away. The login brought it just now.
+    registry.set(Versions.shownAtom, false)
+    // The lists show each draft's age. Refreshing them on the way between Pages, never while one is
+    // edited, keeps a drag in the Formular from being re-rendered away. The login brought them just now.
     if (!isFresh.current) void Panel.refreshPages(registry)
     isFresh.current = false
-  }, [registry, controller, page])
+  }, [registry, controller, session.account.id, page])
 
   useEffect(() => {
     window.addEventListener("keydown", controller.onHistoryKey, { capture: true })
     return () => window.removeEventListener("keydown", controller.onHistoryKey, { capture: true })
   }, [controller])
-
 
   useEffect(() => {
     // Closing or hiding the tab sends what typing has not saved yet, so nothing is lost.
@@ -148,94 +187,97 @@ function Shell(props: {
     }
   }, [controller])
 
-  const summary = page === Api.SITE ? (props.site ?? undefined) : props.pages.find((candidate) => candidate.id === page)
-  const title = open.kind === "editing" && open.media !== null ? null : (summary?.title ?? null)
-  const nothing = page === null && !accounts && !server && !creating && !password && !security && !assistants && !library && proposal === null && !scheduled && !submissions
+  const summary = page === Api.SITE ? (site ?? undefined) : pages.find((candidate) => candidate.id === page)
+  const section = summary === undefined || page === Api.SITE ? undefined : Here.of(pages, nav.areas, summary)
+  useEffect(() => {
+    if (section !== undefined) registry.set(Here.placeAtom, section)
+  }, [registry, section, page])
+  const library = useAtomValue(Library.libraryAtom)
+  const media = open.kind === "editing" ? open.media : null
+  // The list the person comes from knows the kind of a file before the file is read.
+  const fileType = media?.record.file.type ?? (library.kind === "loaded" ? library.files.find((file) => file.id === page)?.type : undefined) ?? null
+  const title = open.kind === "editing" && media !== null ? null : (summary?.title ?? null)
+  const place = Nav.placeOf(route, summary, nav, fileType, Api.SITE)
+  const item = nav.work.find((candidate) => candidate.key === place)
+  // The Site Fields are in no list, so the way back from them leads to the start.
+  const back = item === undefined || page === Api.SITE ? nav.start : item
+  const area = route.kind === "area" || route.kind === "new" ? nav.areas.find((candidate) => candidate.name === (route.kind === "area" ? route.name : route.template)) : undefined
+  const here = title ?? item?.label
+  useEffect(() => {
+    document.title = here === undefined || here === siteName ? siteName : `${here} · ${siteName}`
+  }, [here, siteName])
+
+  const brand = <Brand name={siteName} />
+  const logout = <Logout csrf={session.csrf} pages={pages} controller={controller} />
+  const start = <Start dump={dump} session={session} pages={pages} site={site} today={today} nav={nav} drafts={drafts} narrow={narrow} brand={brand} logout={logout} />
+  const screen = ((): ReactNode => {
+    switch (route.kind) {
+      case "area":
+        return area === undefined ? start : <Bereich key={area.name} area={area} pages={pages} drafts={drafts} today={today} />
+      case "pages":
+        return <Seiten pages={pages} areas={nav.areas} csrf={session.csrf} account={session.account.id} />
+      case "library":
+        return <Mediathek key={route.only} controller={controller} only={route.only} />
+      case "new":
+        return <NewPage key={area?.name ?? route.under} session={session} dump={dump} pages={pages} area={area} under={route.under} />
+      case "submissions":
+        return <Anfragen session={session} />
+      case "scheduled":
+        return <Geplant controller={controller} csrf={session.csrf} />
+      case "proposal":
+        return <Vorschlag key={route.id} id={route.id} session={session} dump={dump} pages={pages} />
+      case "access":
+        return <Zugang key={route.open} session={session} open={route.open} logout={narrow ? logout : null} />
+      case "trash":
+        return <Papierkorb session={session} />
+      case "assistants":
+        return <Assistenten session={session} />
+      case "accounts":
+        return admin ? <Accounts session={session} siteName={siteName} /> : start
+      case "server":
+        return admin ? <Server session={session} /> : start
+      case "page":
+      case "media":
+        return null
+      default:
+        return start
+    }
+  })()
 
   return (
-    <div className="panel" data-page={nothing ? "none" : "open"}>
-      <Bar>
-        <a className="bar-site" href="#/">
-          <Mark />
-          <span className="bar-name">Leporello</span>
-        </a>
-        {title !== null && <span className="bar-page">{title}</span>}
-        <UploadSign />
-        {open.kind === "editing" && <Status controller={controller} title={title} page={summary} editing={open} />}
-      </Bar>
-      <div className="body">
-        <nav className="rail" aria-label="Seiten">
-          <VorschlagRail current={proposal} />
-          <ul className="ri-top">
-            <li>
-              <a className="ri" href="#/medien" aria-current={library || props.route.kind === "media" ? "page" : undefined}>
-                Mediathek
-              </a>
-            </li>
-            <li>
-              <a className="ri" href="#/nachrichten" aria-current={submissions ? "page" : undefined}>
-                Nachrichten
-              </a>
-            </li>
-            <GeplantLink current={scheduled} />
-          </ul>
-          {props.site !== null && <SiteEntry site={props.site} fields={props.dump.site?.fields ?? []} current={page} />}
-          <div className="ri-pages">
-            <h2 className="rail-h">Seiten</h2>
-            <a className="ri ri-add" href="#/seiten/neu" aria-current={creating ? "page" : undefined}>
-              + Neue Seite
+    <div className="panel" data-page={page === null ? "none" : "open"}>
+      {!narrow && (
+        <Rail nav={nav} place={place} brand={brand} logout={logout}>
+          <GeplantLink current={route.kind === "scheduled"} />
+          <VorschlagRail current={route.kind === "proposal" ? route.id : null} />
+        </Rail>
+      )}
+      <div className="main">
+        {page === null ? (
+          <header className="bar-sign">
+            <UploadSign />
+          </header>
+        ) : (
+          <Bar>
+            <a className="bar-back" href={back.href}>
+              {back.label}
             </a>
-          </div>
-          <OpenPages pages={props.pages} shown={untranslated} onToggle={() => setUntranslated(!untranslated)} />
-          <PageList pages={props.pages} current={page} untranslated={untranslated} csrf={props.session.csrf} account={props.session.account.id} />
-          {admin && (
-            <>
-              <h2 className="rail-h">Verwaltung</h2>
-              <ul>
-                <li>
-                  <a className="ri" href="#/konten" aria-current={accounts ? "page" : undefined}>
-                    Konten
-                  </a>
-                </li>
-                <li>
-                  <a className="ri" href="#/server" aria-current={server ? "page" : undefined}>
-                    Server
-                  </a>
-                </li>
-              </ul>
-            </>
-          )}
-          <a className="ri ri-pw" href="#/assistenten" aria-current={assistants ? "page" : undefined}>
-            Assistenten
-          </a>
-          <a className="ri ri-pw" href="#/anmeldung" aria-current={security ? "page" : undefined}>
-            Anmeldung
-          </a>
-          <a className="ri ri-pw" href="#/passwort" aria-current={password ? "page" : undefined}>
-            Passwort ändern
-          </a>
-          <Logout csrf={props.session.csrf} pages={props.pages} controller={controller} />
-        </nav>
+            {title !== null && page !== Api.SITE && <span className="bar-page">{title}</span>}
+            {page === Api.SITE && <span className="bar-page">{item?.label}</span>}
+            <UploadSign />
+            {open.kind === "editing" && <Status controller={controller} title={title} page={summary} editing={open} />}
+          </Bar>
+        )}
         <main className="mat">
-          <Unbroken at={JSON.stringify(props.route)}>
-            <Discarded account={props.session.account.id} discarded={props.discarded} />
+          <Unbroken at={JSON.stringify(route)}>
+            <Discarded account={session.account.id} discarded={props.discarded} />
             <UploadsLeft uploads={controller.uploads} />
-            <GeplantNotice quiet={scheduled} />
+            <GeplantNotice quiet={route.kind === "scheduled"} />
             <Notice controller={controller} />
             <LeftUnsaved />
-            {accounts && <Accounts session={props.session} />}
-            {server && <Server session={props.session} />}
-            {creating && <NewPage session={props.session} dump={props.dump} pages={props.pages} />}
-            {password && <ChangePassword session={props.session} />}
-            {security && <Security session={props.session} />}
-            {scheduled && <Geplant controller={controller} csrf={props.session.csrf} />}
-            {submissions && <Nachrichten session={props.session} />}
-            {assistants && <Assistenten session={props.session} />}
-            {library && <Mediathek controller={controller} />}
-            {proposal !== null && <Vorschlag key={proposal} id={proposal} session={props.session} dump={props.dump} pages={props.pages} />}
-            {open.kind === "none" && nothing && <p className="mat-empty">{narrow ? "Tipp auf die Seite, die du bearbeiten möchtest." : "Wähl links eine Seite aus, die du bearbeiten möchtest."}</p>}
+            {screen}
             {open.kind === "loading" && (
-              <p className="mat-empty" aria-busy="true">
+              <p className={isComing ? "mat-empty mat-comes" : "mat-empty"} aria-busy="true">
                 {open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
               </p>
             )}
@@ -248,16 +290,29 @@ function Shell(props: {
             {open.kind === "editing" && open.offered[0] !== undefined && <Offered key={open.offered[0].key} editing={open} copy={open.offered[0]} controller={controller} context={props} />}
             {open.kind === "editing" && <GoneFields gone={open.gone} controller={controller} context={props} />}
             {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
-            {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={props.session.csrf} />}
-            {open.kind === "editing" &&
-              (open.media === null ? (
-                <Workspace key={open.page} editing={open} controller={controller} title={title} summary={summary} pages={props.pages} dump={props.dump} csrf={props.session.csrf} />
-              ) : (
-                <MediaWorkspace key={open.page} editing={open} controller={controller} />
-              ))}
+            {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={session.csrf} />}
+            {open.kind === "editing" && open.media !== null && !verlauf && <MediaWorkspace key={open.page} editing={open} controller={controller} />}
+            {open.kind === "editing" && verlauf && <Verlauf key={open.page} editing={open} controller={controller} />}
+            {/* The page is asked for beside its record, so its frame is there before the form and stays when that comes. */}
+            {(isComing || (open.kind === "editing" && open.media === null)) && !verlauf && (
+              <Workspace
+                key={open.page}
+                page={open.page}
+                editing={open.kind === "editing" ? open : null}
+                controller={controller}
+                title={title}
+                summary={summary}
+                pages={pages}
+                dump={dump}
+                csrf={session.csrf}
+              />
+            )}
           </Unbroken>
+          <Toast />
         </main>
       </div>
+      {narrow && page === null && <Tabs nav={nav} place={place} />}
+      <Suche dump={dump} session={session} pages={pages} site={site} today={today} nav={nav} controller={controller} />
     </div>
   )
 }
@@ -268,7 +323,9 @@ function Shell(props: {
  * card is always in the flow, and the rail is the minimap.
  */
 function Workspace(props: {
-  readonly editing: Editor.Editing
+  readonly page: string
+  /** Null until the record is there. */
+  readonly editing: Editor.Editing | null
   readonly controller: Editor.Controller
   readonly title: string | null
   readonly summary: Api.PageSummary | undefined
@@ -279,21 +336,25 @@ function Workspace(props: {
   const narrow = useNarrow()
   const selected = useAtomValue(Editor.selectedAtom)
   const reopening = useAtomValue(Editor.reopeningAtom)
-  const hasSections = props.editing.fields.some((field) => field.type === "sections")
+  const view = useAtomValue(viewAtom)
+  const { editing } = props
+  const fields = editing?.fields ?? Dump.fieldsOf(props.dump, props.summary?.template ?? "") ?? []
+  const hasSections = fields.some((field) => field.type === "sections")
   const dock = useDock()
   const [shown, setShown] = useState<Document | null>(null)
   const docked = !narrow && (dock.docked || !hasSections)
-  const formular = <Formular editing={props.editing} controller={props.controller} title={props.title} pages={props.pages} dump={props.dump} />
-  const card = narrow || !hasSections ? formular : <Dockable dock={dock}>{formular}</Dockable>
+  const formular = editing === null ? <ComingCard title={props.title} /> : <Formular editing={editing} controller={props.controller} title={props.title} pages={props.pages} dump={props.dump} />
+  const card = narrow || !hasSections || editing === null ? formular : <Dockable dock={dock}>{formular}</Dockable>
   const anchored = !docked && selected !== null
   return (
-    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""} inert={reopening}>
-      <LanguageSwitch editing={props.editing} />
-      {hasSections && !narrow && <Abschnitte editing={props.editing} controller={props.controller} />}
-      {hasSections && narrow && <Minimap editing={props.editing} controller={props.controller} page={shown} />}
+    <div className="ws" data-outline={hasSections ? "" : undefined} data-flow={docked ? undefined : ""} data-view={view} inert={reopening}>
+      {editing !== null && <LanguageSwitch editing={editing} />}
+      {editing !== null && hasSections && !narrow && <Abschnitte editing={editing} controller={props.controller} />}
+      {editing !== null && hasSections && narrow && <Minimap editing={editing} controller={props.controller} page={shown} />}
       {!anchored && <div className="ws-card">{card}</div>}
       <Seite
-        page={props.editing.page}
+        page={props.page}
+        pages={props.pages}
         controller={props.controller}
         docked={docked}
         anchored={anchored ? card : undefined}
@@ -301,7 +362,7 @@ function Workspace(props: {
         header={
           <>
             <WebsiteLink page={props.summary} />
-            <Teilen page={props.editing.page} csrf={props.csrf} />
+            <Teilen page={props.page} csrf={props.csrf} />
           </>
         }
       />
@@ -309,81 +370,18 @@ function Workspace(props: {
   )
 }
 
-const SAVING = { saving: "Wird gespeichert …", failed: "Nicht gespeichert, neuer Versuch gleich", incomplete: "Noch nicht alles gespeichert", saved: "Gespeichert" } as const
-
-const plural = (n: number) => `${n} ${n === 1 ? "Änderung" : "Änderungen"}`
-
-function Status({ controller, title, page, editing }: { readonly controller: Editor.Controller; readonly title: string | null; readonly page: Api.PageSummary | undefined; readonly editing: Editor.Editing }) {
-  const count = useAtomValue(Editor.countAtom)
-  const outcome = useAtomValue(Editor.outcomeAtom)
-  const moved = useAtomValue(Editor.movedAtom)
-  const revert = useAtomValue(Editor.revertAtom)
-  const days = useAtomValue(Editor.daysAtom)
-  const saving = useAtomValue(Editor.statusAtom)
-  const canUndo = useAtomValue(Editor.canUndoAtom)
-  const obstacle = useAtomValue(Editor.obstacleAtom)
-  const hasProblems = obstacle !== null
-  const pageChange = useAtomValue(Editor.pageChangeAtom)
-  const media = useAtomValue(Editor.isMediaAtom)
-  const scheduled = useAtomValue(Schedule.onOpenAtom).length > 0
-  const showWhyNot = useShowWhyNot()
-  const [state, label] = ((): readonly [string, string] => {
-    if (revert !== null) return ["conf", "Rückgängig wartet auf deine Entscheidung"]
-    if (count > 0 && moved.length > 0) return ["conf", `${plural(count)}, inzwischen online geändert`]
-    if (pageChange === "create") return ["edit", "Neue Seite, nicht veröffentlicht"]
-    if (pageChange === "delete") return ["edit", "Wird beim Veröffentlichen gelöscht"]
-    if (count > 0) return ["edit", `${plural(count)}, nicht veröffentlicht`]
-    if (outcome?.kind === "published") return ["pub", `Veröffentlicht. ${media ? "Die Datei ist so online." : page?.id === Api.SITE ? "Alle Seiten zeigen es so." : outcome.draft.draft.values["$status"] === "draft" ? "Besucher sehen die Seite nicht." : "Die Seite ist online."}`]
-    if (outcome?.kind === "reverted") return ["pub", `Rückgängig gemacht. ${media ? "Die Datei ist" : page?.id === Api.SITE ? "Alle Seiten sind" : "Die Seite ist"} wieder wie vorher.`]
-    if (scheduled) return ["clean", "Kein Entwurf, Änderung geplant"]
-    return ["clean", "Alles ist veröffentlicht"]
-  })()
-  const coming = useComing(useAtomValue(Editor.recordAtom))
-  const saved = coming !== null && (saving === "saved" || saving === "saving") ? coming : SAVING[saving]
-  // Undo before Publish steps back through the draft; after it, "Rückgängig" takes the Publish back.
-  const published = count === 0 && outcome?.kind === "published" && revert === null ? outcome : null
-
+/** The form before its values are there: its name, and lines where its Fields will be. */
+function ComingCard({ title }: { readonly title: string | null }) {
   return (
-    <>
-      <div className="bar-status" data-state={state} role="status">
-        <i className="dot" aria-hidden="true" />
-        <span>{label}</span>
-        {published !== null && !media && <SeeOnline page={page} />}
-        {(count > 0 || coming !== null) && <small>{days !== null && days > 0 && count > 0 ? `${saved} · ${draftAge(days)}` : saved}</small>}
-        {count > 0 && obstacle !== null && (
-          <button className="bar-why chipbtn" type="button" onClick={() => controller.goTo(obstacle.path)}>
-            „{obstacleLabel(editing, obstacle.path)}“ {obstacle.missing ? "fehlt noch" : "stimmt noch nicht"}
-          </button>
-        )}
-      </div>
-      <div className="bar-acts">
-        {published !== null ? (
-          <RevertButton published={published} title={title} controller={controller} />
-        ) : (
-          <button className="btn-sec" type="button" onClick={controller.undo} disabled={!canUndo}>
-            Schritt zurück
-          </button>
-        )}
-        <PlanButton disabled={count === 0 || hasProblems || moved.length > 0} />
-        <button className="btn-pub" type="button" onClick={() => void controller.publish().then(showWhyNot)} disabled={count === 0 || hasProblems || moved.length > 0}>
-          Veröffentlichen
-        </button>
-      </div>
-    </>
+    <section className="card formular comes" aria-hidden="true">
+      <header className="card-h">
+        <span className="card-t">{title}</span>
+      </header>
+      <i />
+      <i />
+      <i />
+    </section>
   )
-}
-
-/** A Field's label in the Formular, with its language when it is a Translation. */
-const pageKeys: Readonly<Record<string, string>> = { $path: "Adresse", $page: "Seite", $sort: "Reihenfolge", $slug: "Adresse", $status: "Sichtbarkeit", $file: "Fassung", $media: "Datei" }
-const labelOf = (editing: Editor.Editing, field: string, lang: string | undefined, page?: string) =>
-  page !== undefined ? (field === "alt" ? "Beschreibung des Bildes" : "Datei") : `${pageKeys[field] ?? choiceAt(editing, field)?.label ?? labelAt(editing, field)}${lang === undefined ? "" : ` (${lang})`}`
-
-/** The name of the place an obstacle is at, whose path carries its language. */
-const obstacleLabel = (editing: Editor.Editing, path: string) => {
-  const translation = FieldPath.translation(path)
-  if (translation !== undefined) return `${labelAt(editing, path)} (${translation.lang})`
-  const colon = path.indexOf(":")
-  return colon === -1 ? labelOf(editing, path, undefined) : labelOf(editing, path.slice(colon + 1), path.slice(0, colon))
 }
 
 /** The draft's Fields a colleague published since: the editor decides for each before Publish. */
@@ -403,7 +401,7 @@ function MovedConflict({ editing, controller, context }: { readonly editing: Edi
       // A value that moves again asks again: a choice is made against what is shown.
       key={JSON.stringify(editing.moved)}
       heading="Inzwischen online geändert"
-      intro="Jemand hat diese Felder veröffentlicht, nachdem du angefangen hast. Bevor du veröffentlichst: Welche Fassung soll gelten?"
+      intro={`${editing.movedBy ?? "Jemand"} hat hier etwas veröffentlicht, nachdem du angefangen hast. Bevor du veröffentlichst: Welche Fassung soll gelten?`}
       rows={rows}
       theirs={{ label: "Jetzt online", cta: "Diese Fassung behalten" }}
       mine={{ label: "Dein Entwurf", cta: "Meine Fassung behalten" }}
@@ -524,19 +522,52 @@ function Discarded(props: { readonly account: string; readonly discarded: Readon
 
 /** What just happened, and after a Page was deleted, the way to take that back. */
 function Notice({ controller }: { readonly controller: Editor.Controller }) {
+  const registry = useContext(RegistryContext)
   const notice = useAtomValue(Editor.noticeAtom)
   const gone = useAtomValue(Editor.goneAtom)
+  const discarded = useAtomValue(Editor.discardedAtom)
+  // It is about what the person sees now, and would seem to be about whatever they open next.
+  useEffect(() => {
+    if (notice === null) return
+    const at = window.location.hash
+    const moved = () => {
+      if (window.location.hash === at || registry.get(Editor.noticeAtom) !== notice) return
+      registry.set(Editor.noticeAtom, null)
+      registry.set(Editor.goneAtom, null)
+    }
+    window.addEventListener("hashchange", moved)
+    return () => window.removeEventListener("hashchange", moved)
+  }, [registry, notice])
   return notice === null ? null : (
     <p className="notice notice-now" role="status">
       <Worded text={notice} />
-      {gone !== null && (
+      {discarded?.notice === notice && (
+        <>
+          {" "}
+          <button className="chipbtn" type="button" onClick={() => void controller.restoreDiscarded()}>
+            Rückgängig
+          </button>
+        </>
+      )}
+      {gone !== null && discarded?.notice !== notice && (
         <>
           {" "}
           <button className="chipbtn" type="button" onClick={() => void controller.revertGone()}>
             Löschen rückgängig machen
           </button>
         </>
-      )}
+      )}{" "}
+      <button
+        className="chipbtn"
+        type="button"
+        aria-label="Meldung schließen"
+        onClick={() => {
+          registry.set(Editor.noticeAtom, null)
+          registry.set(Editor.goneAtom, null)
+        }}
+      >
+        ×
+      </button>
     </p>
   )
 }
@@ -549,12 +580,4 @@ function LeftUnsaved() {
       <a href={page.startsWith("md_") ? `#/medien/${page}` : `#/seiten/${page}`}>{page.startsWith("md_") ? "Datei öffnen" : "Seite öffnen"}</a>
     </p>
   ))
-}
-
-function Mark() {
-  return (
-    <svg className="mark" viewBox="0 0 24 16" aria-hidden="true">
-      <path d="M2 3h6v10H2zM9 3h6v10H9zM16 3h6v10h-6z" fill="none" stroke="currentColor" strokeWidth="1.4" />
-    </svg>
-  )
 }

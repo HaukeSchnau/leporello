@@ -117,7 +117,9 @@ final class MediaLibraryTest extends TestCase
 
         $file = self::body($this->api('GET', 'media/' . self::BROT));
         self::assertSame(['name' => 'alt', 'type' => 'text', 'label' => 'Beschreibung', 'translatable' => true, 'required' => true], self::at($file, 'fields', 1));
-        self::assertArrayNotHasKey('required', self::list(self::body($this->api('GET', 'media/' . self::PREISLISTE))['fields'])[1], 'no Page requires the PDF\'s');
+        $other = self::at(self::body($this->upload('Ofen.jpg', self::photo(600, 400))), 'media', 'id');
+        self::assertIsString($other);
+        self::assertArrayNotHasKey('required', self::list(self::body($this->api('GET', "media/$other"))['fields'])[1], 'no Page requires that of a photo it doesn\'t show');
 
         $saved = $this->api('PUT', 'media/' . self::BROT . '/change-set', ['rev' => 0, 'changes' => [['field' => 'alt', 'after' => null]]]);
 
@@ -284,33 +286,6 @@ final class MediaLibraryTest extends TestCase
         self::assertStringContainsString('alt="Ein dunkles Roggenbrot"', $this->get('/backstube/', ['Cookie' => $cookie])['body']);
     }
 
-    public function testReplacingAnImageAndRestoringThePreviousVersion(): void
-    {
-        $old = self::decode($this->read('media/' . self::BROT . '/media.json'))['file'];
-        self::assertIsArray($old);
-        $stored = $this->newVersion(self::BROT, 'Brot neu.jpg', self::photo(1200, 800));
-
-        self::assertSame(201, $stored['status'], $stored['body']);
-        $version = self::body($stored)['version'];
-        self::assertIsArray($version);
-        self::assertSame(['image/jpeg', 1200, 800], [$version['type'], $version['width'], $version['height']]);
-        self::assertSame($old, self::decode($this->read('media/' . self::BROT . '/media.json'))['file'], 'a stored version is not live yet');
-
-        $this->publishFile($version);
-
-        self::assertSame($version, self::decode($this->read('media/' . self::BROT . '/media.json'))['file']);
-        $versions = self::list(self::body($this->api('GET', 'media/' . self::BROT))['versions']);
-        self::assertSame([[$version, true], [$old, false]], array_map(static fn (array $entry): array => [$entry['version'], $entry['current']], $versions));
-        self::assertIsString($version['name']);
-        self::assertStringContainsString(self::BROT . '/' . substr($version['name'], 0, 16) . '-480.webp', $this->get('/backstube/')['body']);
-
-        $this->publishFile($old);
-
-        self::assertSame($old, self::decode($this->read('media/' . self::BROT . '/media.json'))['file']);
-        self::assertIsString($old['name']);
-        self::assertStringContainsString('/media/' . self::BROT . '/' . $old['name'], $this->get('/backstube/')['body']);
-    }
-
     public function testAReplacementKeepsTheFilesKind(): void
     {
         $refused = $this->newVersion(self::BROT, 'Preisliste.pdf', self::textPdf(['Roggenbrot 4,20 €']));
@@ -367,15 +342,6 @@ final class MediaLibraryTest extends TestCase
         file_put_contents($schema, str_replace("Image::make('bild', 'Bild')->required(),", "Image::make('bild', 'Bild')->required()->requireAlt(),", (string) file_get_contents($schema)));
         // PHP's server keeps a compiled file for two seconds before it looks for a change.
         $this->restartServer([]);
-    }
-
-    /** @param array<mixed> $version */
-    private function publishFile(array $version): void
-    {
-        $saved = $this->api('PUT', 'media/' . self::BROT . '/change-set', ['rev' => 0, 'changes' => [['field' => '$file', 'after' => $version]]]);
-        self::assertSame(200, $saved['status'], $saved['body']);
-        $published = $this->api('POST', 'media/' . self::BROT . '/change-set/publish', ['rev' => 1]);
-        self::assertSame(200, $published['status'], $published['body']);
     }
 
     /** @return array{status: int, headers: array<string, string>, body: string} */

@@ -57,6 +57,24 @@ final class ExportTest extends TestCase
         self::assertStringContainsString("/media/$this->photo/$stem-960.webp 960w", $this->read('public/termine/brotbackkurs/index.html'));
     }
 
+    public function testTheExportHasADocumentAtItsReadableAddressAndAtTheOneFromBefore(): void
+    {
+        self::assertSame(0, $this->leporello(['build'])[0]);
+        $folder = 'media/md_01JFQD00000000000000000000';
+        file_put_contents("$this->site/site/templates/termin.php", "<a href=\"<?= \$page->anmeldung ?>\">Anmeldung</a>\n", FILE_APPEND);
+        foreach (['content/termine/brotbackkurs/page.json' => ['/"anmeldung": "[^"]*"/', '"anmeldung": "md_01JFQD00000000000000000000"'], "$folder/media.json" => ['/"Preisliste"/', '"Preisliste für Gäste"']] as $file => [$from, $to]) {
+            file_put_contents("$this->site/$file", (string) preg_replace($from, $to, $this->read($file)));
+        }
+
+        [$exitCode, $stdout] = $this->export();
+
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertStringContainsString("href=\"/$folder/0c57c5334ee55103/Preisliste-f%C3%BCr-G%C3%A4ste.pdf\"", $this->read('public/termine/brotbackkurs/index.html'));
+        foreach (['0c57c5334ee55103/Preisliste-für-Gäste.pdf', '0c57c5334ee55103.pdf'] as $name) {
+            self::assertSame($this->read("$folder/0c57c5334ee55103.pdf"), $this->read("public/$folder/$name"), $name);
+        }
+    }
+
     public function testTheExportCopiesTheBuiltCssFontsAndSearchClient(): void
     {
         $this->writeHistory();

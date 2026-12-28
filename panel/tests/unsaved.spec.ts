@@ -1,7 +1,7 @@
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page, Route } from "@playwright/test"
-import { EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, KONTAKT, KURS, logOut, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // "Gespeichert" is true, and the notice that something unsaved is back shows only when something was
 // unsaved. What the server does not hold yet stays in the browser; what it took is dropped there, and
@@ -14,13 +14,11 @@ const logIn = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
 }
 
-const openPage = async (page: Page, title: string) => {
-  await page.getByRole("link", { name: "Leporello" }).click()
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+const open = async (page: Page, title: string) => {
+  await openPage(page, title)
   await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
 }
 
@@ -147,7 +145,7 @@ for (const width of [1440, 390]) {
 
     test("the bar does not say Gespeichert while a value waits in the browser", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await page.getByRole("textbox", { name: "Raum", exact: true }).fill("Hafenspeicher")
       await expect(status(page)).toContainText("Gespeichert")
 
@@ -162,13 +160,13 @@ for (const width of [1440, 390]) {
     test("the bar does not say Gespeichert between an edit and its autosave", async ({ page, site }) => {
       await page.clock.install()
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       // The page's timers stand still, so the pause before the autosave never ends.
       await page.clock.pauseAt(Date.now() + 60_000)
       await titel(page).fill("Brotbackkurs am Hafen")
 
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
       await expect(status(page)).toContainText("Wird gespeichert …")
       expect(await draftTitle(page)).toBeUndefined()
 
@@ -179,7 +177,7 @@ for (const width of [1440, 390]) {
 
     test("Publish puts nothing online while the last edit is not saved, and says why", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await titel(page).fill("Brotbackkurs am Hafen")
       await expect(status(page)).toContainText("Gespeichert")
       const reconnect = await cutOff(page)
@@ -206,20 +204,17 @@ for (const width of [1440, 390]) {
         [KONTAKT, "Kontakt"],
         [KURS, "Brotbackkurs"],
       ] as const) {
-        await openPage(page, title)
+        await open(page, title)
         await expect(titel(page)).toHaveValue(title)
         // A required title can't be empty, so only the browser has this.
         await titel(page).fill("")
         await titel(page).blur()
         await expect.poll(() => kept(page)).toContainEqual(expect.stringContaining(id))
       }
-      await page.getByRole("link", { name: "Leporello" }).click()
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("")
 
-      // On a phone the rail with "Abmelden" shows on the start screen.
-      if (width < 900) await page.getByRole("link", { name: "Leporello" }).click()
-      await page.getByRole("button", { name: "Abmelden" }).click()
+      await logOut(page)
       const asked = page.getByRole("dialog", { name: "Noch nicht alles gespeichert" })
       await expect(asked.getByRole("listitem")).toHaveCount(2)
       await expect(asked).toContainText("Änderungen an Brotbackkurs")
@@ -230,14 +225,13 @@ for (const width of [1440, 390]) {
       await expect(titel(page)).toHaveValue("")
       expect(await kept(page)).toHaveLength(2)
 
-      if (width < 900) await page.getByRole("link", { name: "Leporello" }).click()
-      await page.getByRole("button", { name: "Abmelden" }).click()
+      await logOut(page)
       await asked.getByRole("button", { name: "Trotzdem abmelden" }).click()
       await expect(page.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
       expect(await kept(page)).toEqual([])
 
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       await expect(back(page)).toHaveCount(0)
     })
@@ -245,7 +239,7 @@ for (const width of [1440, 390]) {
     test("what was typed in a Field the website has no more is shown to copy, and the rest comes back", async ({ page, site, context }) => {
       await context.grantPermissions(["clipboard-read", "clipboard-write"])
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       const reconnect = await cutOff(page)
       await page.getByRole("textbox", { name: "Raum", exact: true }).fill("Hafenspeicher, zweiter Stock")
       await titel(page).fill("Brotbackkurs am Hafen")
@@ -277,7 +271,7 @@ for (const width of [1440, 390]) {
 
     test("what another tab saved over is offered, and goes back in only when the person says so", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       await saveElsewhere(page, "Brotbackkurs im Winter")
       await titel(page).fill("Brotbackkurs am Hafen")
@@ -306,7 +300,7 @@ for (const width of [1440, 390]) {
 
     test("what was offered stays an offer when the Page has no draft again, after a Publish or another tab's undo", async ({ page, site }) => {
       await logIn(page, site)
-      await openPage(page, "Brotbackkurs")
+      await open(page, "Brotbackkurs")
       await saveElsewhere(page, "Brotbackkurs im Winter")
       await titel(page).fill("Brotbackkurs am Hafen")
       await expect(offer(page)).toContainText("Brotbackkurs am Hafen")
@@ -329,7 +323,7 @@ for (const width of [1440, 390]) {
 
 test("what is typed while Publish checks the live Site goes online too", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await titel(page).fill("Brotbackkurs am Hafen")
   await expect(status(page)).toContainText("Gespeichert")
   const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
@@ -350,7 +344,7 @@ test("what is typed while Publish checks the live Site goes online too", async (
 
 test("what is typed while a Publish is on its way stays, as the next draft", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await titel(page).fill("Brotbackkurs am Hafen")
   await expect(status(page)).toContainText("Gespeichert")
   const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
@@ -374,7 +368,7 @@ test("what is typed while a Publish is on its way stays, as the next draft", asy
 
 test("a Publish that answers after the person went on leaves them on the Page they are on", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await titel(page).fill("Brotbackkurs am Hafen")
   await expect(status(page)).toContainText("Gespeichert")
   const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
@@ -385,7 +379,7 @@ test("a Publish that answers after the person went on leaves them on the Page th
   })
   await page.getByRole("button", { name: "Veröffentlichen" }).click()
   await asked.promise
-  await openPage(page, "Kontakt")
+  await open(page, "Kontakt")
   await expect(titel(page)).toHaveValue("Kontakt")
   // An edit made before the answer is saved once it is there, on the Page it was made on.
   await titel(page).fill("Schreib uns")
@@ -401,7 +395,7 @@ test("a Publish that answers after the person went on leaves them on the Page th
 
 test("a save that arrives after the person left the Page leaves nothing behind to bring back", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   const held = Promise.withResolvers<void>()
   await page.route(`**/panel/api/pages/${KURS}/change-set`, async (route) => {
     if (route.request().method() === "PUT") await held.promise
@@ -409,7 +403,7 @@ test("a save that arrives after the person left the Page leaves nothing behind t
   })
   await titel(page).fill("Brotbackkurs am Hafen")
   const answered = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/change-set"))
-  await openPage(page, "Kontakt")
+  await open(page, "Kontakt")
   held.resolve()
   await answered
   await expect.poll(() => draftTitle(page)).toBe("Brotbackkurs am Hafen")
@@ -417,27 +411,27 @@ test("a save that arrives after the person left the Page leaves nothing behind t
 
   await saveElsewhere(page, "Brotbackkurs im Winter")
 
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await expect(titel(page)).toHaveValue("Brotbackkurs im Winter")
   await expect(back(page)).toHaveCount(0)
 })
 
 test("an edit goes to the server when the browser's back button leaves the Page", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Kontakt")
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Kontakt")
+  await open(page, "Brotbackkurs")
   await titel(page).fill("Brotbackkurs am Hafen")
   await page.goBack()
   await expect.poll(() => draftTitle(page)).toBe("Brotbackkurs am Hafen")
 
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
   await expect(back(page)).toHaveCount(0)
 })
 
 test("a Translation the server holds does not come back as unsaved after a reload", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await page.getByRole("group", { name: "Sprache der Seite" }).getByRole("button", { name: "Englisch" }).click()
   const title = page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: "Titel (Englisch)", exact: true })
   await title.fill("Bread class")
@@ -449,7 +443,7 @@ test("a Translation the server holds does not come back as unsaved after a reloa
 
 test("a refusal that comes before the answer to the save that overtook it leaves what was typed since", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   const saves = await holdSaves(page)
   await titel(page).fill("Brotbackkurs am Hafen")
   const first = await saves.next()
@@ -480,7 +474,7 @@ test("a refusal that comes before the answer to the save that overtook it leaves
 
 test("a save whose answer got lost does not pass for another tab's", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   const saves = await holdSaves(page)
   await titel(page).fill("Brotbackkurs am Hafen")
   const first = await saves.next()
@@ -497,7 +491,7 @@ test("a save whose answer got lost does not pass for another tab's", async ({ pa
 
 test("a save refused after the person left the Page does not come back over what another tab saved", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   const saves = await holdSaves(page)
   await titel(page).fill("Brotbackkurs am Hafen")
   await jumpTo(page, KONTAKT)
@@ -509,7 +503,7 @@ test("a save refused after the person left the Page does not come back over what
   await leaving.continue()
   await (await refused).finished()
 
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await expect(titel(page)).toHaveValue("Brotbackkurs im Winter")
   await expect(offer(page)).toContainText("Brotbackkurs am Hafen")
   expect(await draftTitle(page)).toBe("Brotbackkurs im Winter")
@@ -524,7 +518,7 @@ test("a save refused after the person left the Page does not come back over what
 
 test("putting one's own version back in leaves alone what another tab saved in another Section", async ({ context, page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Über die Backstube")
+  await open(page, "Über die Backstube")
   const heading = (on: Page) => on.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: /^Überschrift/ })
   const openSection = (on: Page, position: number) => on.getByRole("button", { name: new RegExp(`^Abschnitt ${position}:`) }).first().click()
   await openSection(page, 1)
@@ -550,11 +544,11 @@ test("putting one's own version back in leaves alone what another tab saved in a
 
 test("the panel says so when the last edits on a Page the person left did not reach the server", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await expect(titel(page)).toHaveValue("Brotbackkurs")
   const reconnect = await cutOff(page)
   await titel(page).fill("Brotbackkurs am Hafen")
-  await openPage(page, "Kontakt")
+  await open(page, "Kontakt")
   await expect(titel(page)).toHaveValue("Kontakt")
   const left = page.getByRole("status").filter({ hasText: "Deine letzten Änderungen an „Brotbackkurs am Hafen“ sind noch nicht gespeichert." })
   await expect(left).toBeVisible()
@@ -568,7 +562,7 @@ test("the panel says so when the last edits on a Page the person left did not re
 
 test("a save that hears after the person left the Page that the session ran out asks for the login and loses nothing", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   const saves = await holdSaves(page)
   await titel(page).fill("Brotbackkurs am Hafen")
   await jumpTo(page, KONTAKT)
@@ -581,7 +575,7 @@ test("a save that hears after the person left the Page that the session ran out 
 
   await logInAgain(page, site)
   await expect(titel(page)).toHaveValue("Kontakt")
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
   await expect(back(page)).toBeVisible()
   await expect.poll(() => draftTitle(page)).toBe("Brotbackkurs am Hafen")
@@ -589,7 +583,7 @@ test("a save that hears after the person left the Page that the session ran out 
 
 test("a browser whose clock lags the server keeps the edits of a session that ran out, in each tab", async ({ context, page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   const second = await context.newPage()
   await second.goto(`${site.url}/panel/#/seiten/${KONTAKT}`)
   await expect(titel(second)).toHaveValue("Kontakt")
@@ -605,13 +599,13 @@ test("a browser whose clock lags the server keeps the edits of a session that ra
   for (const tab of [page, second]) await tab.clock.setFixedTime(Date.now())
   await logInAgain(page, site)
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
-  await openPage(page, "Kontakt")
+  await open(page, "Kontakt")
   await expect(titel(page)).toHaveValue("Schreib uns")
 })
 
 test("what was typed in a Section's Field the website has no more is shown to copy, and keeps nothing from being saved", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Über die Backstube")
+  await open(page, "Über die Backstube")
   await page.getByRole("navigation", { name: "Abschnitte" }).getByRole("button", { name: /^Abschnitt 2:/ }).click()
   const reconnect = await cutOff(page)
   const heading = page.getByRole("region", { name: "Formular" }).getByRole("textbox", { name: "Überschrift" })
@@ -628,18 +622,18 @@ test("what was typed in a Section's Field the website has no more is shown to co
 
   const gone = page.getByRole("region", { name: "Das Feld „Überschrift“ gibt es so nicht mehr" })
   await expect(gone).toContainText("Offen ab sechs")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
   await titel(page).fill("Die Backstube")
   await expect(status(page)).toContainText("Gespeichert")
 })
 
 test("a session that was ended takes what a tab had not saved with it", async ({ context, page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await expect(titel(page)).toHaveValue("Brotbackkurs")
   const second = await context.newPage()
   await second.goto(`${site.url}/panel/`)
-  await second.getByRole("button", { name: "Abmelden" }).click()
+  await logOut(second)
   await expect(second.getByRole("button", { name: "Anmelden", exact: true })).toBeVisible()
 
   await titel(page).fill("Brotbackkurs am Hafen")
@@ -649,7 +643,7 @@ test("a session that was ended takes what a tab had not saved with it", async ({
 
 test("what is typed while the draft is being scheduled is the next draft", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await titel(page).fill("Brotbackkurs am Hafen")
   await expect(status(page)).toContainText("Gespeichert")
   const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
@@ -677,7 +671,7 @@ test("what is typed while the draft is being scheduled is the next draft", async
 
 test("what is typed while a Publish is on its way still shows when the Page is slow to load again", async ({ page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await titel(page).fill("Brotbackkurs am Hafen")
   await expect(status(page)).toContainText("Gespeichert")
   const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
@@ -700,7 +694,7 @@ test("what is typed while a Publish is on its way still shows when the Page is s
 
 test("a tab that has nothing unsaved leaves alone what another tab keeps in the browser", async ({ context, page, site }) => {
   await logIn(page, site)
-  await openPage(page, "Brotbackkurs")
+  await open(page, "Brotbackkurs")
   await titel(page).fill("Brotbackkurs am Hafen")
   await expect(status(page)).toContainText("Gespeichert")
   const second = await context.newPage()

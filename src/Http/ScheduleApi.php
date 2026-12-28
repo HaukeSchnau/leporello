@@ -6,9 +6,11 @@ namespace Leporello\Http;
 
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
+use Leporello\Changes\FieldChange;
 use Leporello\Changes\Publish;
 use Leporello\Changes\Scheduled;
 use Leporello\Changes\WallClock;
+use Leporello\Content\Page;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 use Leporello\Users\Account;
@@ -66,7 +68,7 @@ final readonly class ScheduleApi
         }
         $seen = PanelApi::seen($input);
         if ($seen === null) {
-            return PanelApi::json(400, ['error' => 'Das Einplanen braucht changeSet, rev, start und end. Lade das Panel neu.']);
+            return PanelApi::json(400, ['error' => 'Das Einplanen braucht changeSet, rev, start und end. Lade die Seite neu.']);
         }
         $answer = $this->scheduled->approve(PanelApi::author($account), $record, $seen[0], $seen[1], $input->start ?? null, $input->end ?? null);
 
@@ -94,7 +96,7 @@ final readonly class ScheduleApi
         $before = $input->before ?? null;
         [$start, $end] = $before instanceof \stdClass ? [$before->start ?? null, $before->end ?? null] : [null, null];
         if (!property_exists($input, 'end') || !$before instanceof \stdClass || !($start === null || is_string($start)) || !($end === null || is_string($end))) {
-            return PanelApi::json(400, ['error' => 'Das Verschieben braucht before, start und end. Lade das Panel neu.']);
+            return PanelApi::json(400, ['error' => 'Das Verschieben braucht before, start und end. Lade die Seite neu.']);
         }
         $answer = $this->scheduled->move(PanelApi::author($account), $id, ['start' => $start, 'end' => $end], $input->start ?? null, $input->end);
 
@@ -132,6 +134,7 @@ final readonly class ScheduleApi
     {
         $author = $this->scheduled->authorOf($set);
         $revert = $set->isScheduledRevert();
+        $offline = array_filter($set->changes, static fn (FieldChange $change): bool => $change->field === Page::STATUS && ($revert ? $change->before : $change->after) === 'draft') !== [];
 
         return [
             'id' => $set->id,
@@ -145,7 +148,7 @@ final readonly class ScheduleApi
             'mine' => $author === PanelApi::author($account),
             'by' => str_starts_with($author, 'mcp:') ? 'assistant' : 'person',
             'name' => People::of($this->site)->who($author)['name'],
-            'record' => $set->changes[0]->page ?? null,
+            'record' => $set->record(),
             'title' => $this->sets->titleOf($set),
             'note' => $set->note(),
             ...$this->scheduled->shownTimes($set),
@@ -153,7 +156,7 @@ final readonly class ScheduleApi
             'moved' => count($this->sets->moved($set)),
             // What an update of the Site removed, which keeps the whole set from going live.
             'lost' => array_column($this->publish->lost($set->changes), 'name'),
-        ];
+        ] + ($offline ? ['offline' => true] : []);
     }
 
     /**

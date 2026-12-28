@@ -1,193 +1,306 @@
 import { RegistryContext } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
-import * as Result from "effect/Result"
-import { type FormEvent, useCallback, useContext, useEffect, useState } from "react"
+import { type FormEvent, type ReactNode, useContext, useEffect, useState } from "react"
 import { Api } from "./Api.ts"
+import { Attempt } from "./Attempt.ts"
+import { type Handed, HandOver } from "./Blatt.tsx"
+import { Icon } from "./Icon.tsx"
 import { Panel } from "./Panel.ts"
-import { Route } from "./Route.ts"
+import { People } from "./People.ts"
+import { Problem } from "./Problem.tsx"
+import { Proof } from "./Proof.tsx"
+import { Modal } from "./RichTextInput.tsx"
 import { Typed } from "./Typed.ts"
 
-const roleLabel = { admin: "Admin", editor: "Redaktion" } as const
-const statusLabel = { invited: "Eingeladen", active: "Aktiv", disabled: "Gesperrt" } as const
+// The Team screen, an admin's: who edits the Site, who hasn't come in yet, inviting someone, and helping whoever cannot get in.
 
-interface Handed {
-  readonly email: string
-  readonly url: string
-}
+/** What the open dialog asks before it happens, or the sheet that came of it. */
+type Asked =
+  | { readonly kind: "password" | "phone" | "end"; readonly account: Api.AccountEntry }
+  | { readonly kind: "sheet"; readonly handed: Handed }
 
-/** The admin's Konten screen: who may use the panel, new editors, and disabling an account. */
-export function Accounts({ session }: { readonly session: Api.Session }) {
+const day = (iso: string) => new Date(iso).toLocaleDateString("de-DE", { day: "numeric", month: "long", year: "numeric" })
+const until = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" })
+
+/** What a sheet for this account is for: it follows from how the account stands. */
+const reasonOf = (account: Api.AccountEntry): Handed["reason"] => (account.status === "active" ? "password" : account.recovered === undefined ? "invite" : "phone")
+
+const waitsFor = { invite: "Eingeladen, war noch nicht hier.", password: "Ein neues Passwort wartet.", phone: "Wartet auf ein neues Passwort." } as const satisfies Record<Handed["reason"], string>
+
+export function Accounts({ session, siteName }: { readonly session: Api.Session; readonly siteName: string }) {
   const registry = useContext(RegistryContext)
   const [accounts, setAccounts] = useState<ReadonlyArray<Api.AccountEntry> | null>(null)
-  const [handed, setHanded] = useState<Handed | null>(null)
+  const [asked, setAsked] = useState<Asked | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [email, setEmail] = Typed.useTyped("konten email", "")
-  const [role, setRole] = Typed.useTyped<Api.AccountEntry["role"]>("konten rolle", "editor")
+  // The invitation comes back with what was typed after a session that ran out.
+  const [inviting, setInviting] = Typed.useTyped("einladung offen", false)
+  const [name, setName] = Typed.useTyped("einladung name", "")
+  const [email, setEmail] = Typed.useTyped("einladung email", "")
+  const [role, setRole] = Typed.useTyped<Api.AccountEntry["role"]>("einladung rolle", "editor")
   const { csrf } = session
 
-  const run = useCallback(
-    async <A,>(effect: Effect.Effect<A, Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline>, then: (value: A) => void) => {
-      setBusy(true)
-      const result = await Effect.runPromise(Effect.result(effect))
-      setBusy(false)
-      if (Result.isSuccess(result)) {
-        setProblem(null)
-        return then(result.success)
-      }
-      switch (result.failure._tag) {
-        case "Api.Unauthorized":
-          return Panel.signedOut(registry, result.failure)
-        case "Api.Refused":
-          return setProblem(result.failure.message)
-        case "Api.Invalid":
-        case "Api.Stale":
-        case "Api.Conflicted":
-        case "Api.Offline":
-          return setProblem("Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal.")
-      }
-    },
-    [registry],
-  )
-
-  useEffect(() => {
-    void run(Api.accounts, setAccounts)
-  }, [run])
+  const run = async <A,>(effect: Effect.Effect<A, Attempt.Failure>, then: (value: A) => void) => {
+    setBusy(true)
+    setProblem(null)
+    await Attempt.run(effect, then, (shown) => (typeof shown === "string" ? setProblem(shown) : Panel.signedOut(registry, shown)))
+    setBusy(false)
+  }
+  // The list loads once, when the screen opens; each change answers with the account as it is now.
+  useEffect(() => void run(Api.accounts, setAccounts), [])
 
   const replace = (entry: Api.AccountEntry) =>
-    setAccounts((list) => {
-      const others = (list ?? []).filter((account) => account.id !== entry.id)
-      return [...others, entry].toSorted((a, b) => a.id.localeCompare(b.id))
-    })
-
-  const hand = ({ account, link }: Api.AccountWithLink) => {
-    replace(account)
-    setHanded({ email: account.email, url: Route.welcomeUrl(link.token) })
+    setAccounts((list) => [...(list ?? []).filter((account) => account.id !== entry.id), entry].toSorted((a, b) => a.id.localeCompare(b.id)))
+  const ask = (next: Asked) => {
+    setProblem(null)
+    setAsked(next)
   }
+  const close = () => {
+    setProblem(null)
+    setAsked(null)
+  }
+  const hand =
+    (reason: Handed["reason"]) =>
+    ({ account, link }: Api.AccountWithLink) => {
+      replace(account)
+      setAsked({ kind: "sheet", handed: { reason, account, link } })
+    }
 
-  const create = async (event: FormEvent<HTMLFormElement>) => {
+  const invite = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    await run(Api.createAccount({ csrf, email, role }), (made) => {
-      hand(made)
+    void run(Api.createAccount({ csrf, name, email, role }), (made) => {
+      setInviting(false)
+      setName("")
       setEmail("")
       setRole("editor")
+      hand("invite")(made)
     })
+  }
+  const newLink = (account: Api.AccountEntry) => void run(Api.newLink({ csrf, account: account.id }), hand(reasonOf(account)))
+  const setDisabled = (account: string, disabled: boolean) =>
+    void run(Api.setDisabled({ csrf, account, disabled }), (entry) => {
+      replace(entry)
+      setAsked(null)
+    })
+
+  const button = (label: string, onClick: () => void) => (
+    <button className="btn-sm" type="button" disabled={busy} onClick={onClick}>
+      {label}
+    </button>
+  )
+  /** The sheet someone still holds: what it is for, until when it is valid, and what can be done about it. */
+  const sheetOf = (account: Api.AccountEntry): ReactNode => {
+    const { linkExpiresAt: end } = account
+    if (account.status === "disabled" || (account.status === "active" && end === null)) return null
+    const open = end !== null && new Date(end).getTime() > Date.now()
+    return (
+      <span className="acc-sheet">
+        <Icon name="clock" />
+        <span>
+          {waitsFor[reasonOf(account)]} {end === null ? "Es gibt kein gültiges Blatt." : open ? `Das Blatt gilt bis ${until.format(new Date(end))}.` : `Das Blatt ist am ${until.format(new Date(end))} abgelaufen.`}
+        </span>
+        <span className="acc-acts">
+          {button(open ? "Durch ein neues ersetzen" : "Neues Blatt", () => newLink(account))}
+          {account.status === "active" && button(open ? "Ungültig machen" : "Nicht mehr nötig", () => void run(Api.endLink({ csrf, account: account.id }), replace))}
+        </span>
+      </span>
+    )
+  }
+  const line = (account: Api.AccountEntry, acts: ReactNode) => (
+    <li className="acc" key={account.id}>
+      <span className="who" aria-hidden="true">
+        {People.initials(account.displayName)}
+      </span>
+      <span className="row-t">
+        <span className="row-n">{account.name ?? account.email}</span>
+        <small>
+          {account.name !== null && `${account.email} · `}
+          {account.status === "disabled" ? "Kommt nicht mehr hinein" : `Darf ${People.may[account.role]}`}
+        </small>
+        {account.enrolling && <small>Hat ein Passwort, muss aber den letzten Schritt der Anmeldung noch machen</small>}
+        {account.recovered !== undefined && (
+          <small>
+            Nach verlorenem Handy zurückgesetzt von {account.recovered.by} am {day(account.recovered.at)}
+          </small>
+        )}
+      </span>
+      <span className="acc-acts">{acts}</span>
+      {sheetOf(account)}
+    </li>
+  )
+
+  const working = (accounts ?? []).filter((account) => account.status !== "disabled")
+  const ended = (accounts ?? []).filter((account) => account.status === "disabled")
+  const actsOf = (account: Api.AccountEntry): ReactNode => {
+    if (account.id === session.account.id) return <a href="#/zugang">Das bist du</a>
+    if (account.status === "invited") return button(reasonOf(account) === "invite" ? "Einladung zurückziehen" : "Zugang beenden", () => ask({ kind: "end", account }))
+    return (
+      <>
+        {account.linkExpiresAt === null && button("Passwort zurücksetzen", () => ask({ kind: "password", account }))}
+        {button("Handy verloren", () => ask({ kind: "phone", account }))}
+        {button("Zugang beenden", () => ask({ kind: "end", account }))}
+      </>
+    )
   }
 
   return (
-    <section className="card accounts" aria-labelledby="konten-h">
-      <header className="card-h">
-        <h1 className="card-t" id="konten-h">
-          Konten
-        </h1>
-        <span className="card-sub">Wer das Panel benutzen darf</span>
+    <section className="screen" aria-labelledby="team-h">
+      <header className="screen-h">
+        <h1 id="team-h">Team</h1>
+        <button
+          className="btn-pri btn-ico"
+          type="button"
+          onClick={() => {
+            setProblem(null)
+            setInviting(true)
+          }}
+        >
+          <Icon name="plus" />
+          Jemanden einladen
+        </button>
       </header>
-
+      {asked === null && !inviting && <Problem problem={problem} />}
       {accounts === null ? (
-        <p className="mat-empty" aria-busy="true">
-          Die Konten werden geladen …
-        </p>
+        problem === null && (
+          <p className="mat-empty" aria-busy="true">
+            Das Team wird geladen …
+          </p>
+        )
       ) : (
-        <ul className="acc-list">
-          {accounts.map((account) => (
-            <li className="acc" key={account.id}>
-              <span className="acc-mail">{account.name ?? account.email}</span>
-              <span className="acc-meta">
-                {account.name !== null && <span>{account.email}</span>}
-                {roleLabel[account.role]}
-                <span className="acc-state" data-state={account.status}>
-                  <i className="dot" aria-hidden="true" />
-                  {statusLabel[account.status]}
-                </span>
-              </span>
-              {account.id !== session.account.id && (
-                <span className="acc-acts">
-                  {account.status !== "disabled" && (
-                    <button className="btn-sm" type="button" disabled={busy} onClick={() => void run(Api.newLink({ csrf, account: account.id }), hand)}>
-                      Neuer Link
-                    </button>
-                  )}
-                  <button
-                    className="btn-sm"
-                    type="button"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(Api.setDisabled({ csrf, account: account.id, disabled: account.status !== "disabled" }), (entry) => {
-                        replace(entry)
-                        // Disabling voided the account's link, so the screen stops offering it.
-                        if (entry.status === "disabled") setHanded((shown) => (shown?.email === entry.email ? null : shown))
-                      })
-                    }
-                  >
-                    {account.status === "disabled" ? "Freischalten" : "Sperren"}
-                  </button>
-                </span>
-              )}
-            </li>
-          ))}
+        <ul className="rows" aria-label="Team">
+          {working.map((account) => line(account, actsOf(account)))}
         </ul>
       )}
+      {ended.length > 0 && (
+        <>
+          <h2>Nicht mehr dabei</h2>
+          <ul className="rows" aria-label="Nicht mehr dabei">
+            {ended.map((account) => line(account, button("Wieder zulassen", () => setDisabled(account.id, false))))}
+          </ul>
+        </>
+      )}
 
-      {handed !== null && <HandedLink handed={handed} />}
-
-      <form className="acc-new" onSubmit={create}>
-        <h2 className="card-t">Neues Konto</h2>
-        <label className="fld">
-          <span className="fld-l">E-Mail-Adresse</span>
-          <input className="in" type="email" autoComplete="off" required value={email} onChange={(event) => setEmail(event.currentTarget.value)} />
-        </label>
-        <label className="fld">
-          <span className="fld-l">Rolle</span>
-          <select className="in" name="role" value={role} onChange={(event) => setRole(event.currentTarget.value === "admin" ? "admin" : "editor")}>
-            <option value="editor">{roleLabel.editor}</option>
-            <option value="admin">{roleLabel.admin}</option>
-          </select>
-        </label>
-        <p className="card-lead">
-          {role === "admin"
-            ? "Ein Admin verwaltet auch Konten, Einstellungen und die Zugänge aller Assistenten. Bei der ersten Anmeldung richtet er einen zweiten Faktor ein."
-            : "Das Konto darf Seiten bearbeiten und veröffentlichen, aber keine Konten oder Einstellungen verwalten. Seine eigenen Assistenten verbindet es selbst."}
-        </p>
-        <button className="btn-pri" type="submit" disabled={busy}>
-          Konto anlegen
-        </button>
-      </form>
-
-      {problem !== null && (
-        <p className="problem" role="alert">
-          <span className="problem-mk" aria-hidden="true">!</span> {problem}
-        </p>
+      {inviting && (
+        <Modal title="Jemanden einladen" onClose={() => setInviting(false)}>
+          <form onSubmit={invite}>
+            <label className="fld">
+              <span className="fld-l">Name</span>
+              <input className="in" autoComplete="off" maxLength={80} pattern=".*\S.*" required autoFocus value={name} onChange={(event) => setName(event.currentTarget.value)} />
+            </label>
+            <label className="fld">
+              <span className="fld-l">E-Mail-Adresse, mit der sich die Person anmeldet</span>
+              <input className="in" type="email" autoComplete="off" required value={email} onChange={(event) => setEmail(event.currentTarget.value)} />
+            </label>
+            <fieldset className="may">
+              <legend className="fld-l">Darf</legend>
+              {(["editor", "admin"] as const).map((each) => (
+                <label key={each}>
+                  <input type="radio" name="role" value={each} checked={role === each} onChange={() => setRole(each)} />
+                  {People.may[each]}
+                </label>
+              ))}
+            </fieldset>
+            <p className="hint">Du bekommst ein Blatt zum Ausdrucken mit einem QR-Code. Es gilt 30 Tage und nur einmal. Das Passwort wählt die Person selbst.</p>
+            <Problem problem={problem} />
+            <div className="dlg-b">
+              <button className="btn-pri" type="submit" disabled={busy}>
+                Einladung erstellen
+              </button>
+              <button className="btn-sm" type="button" onClick={() => setInviting(false)}>
+                Abbrechen
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {asked !== null && (
+        <Modal key={asked.kind} title={titleOf(asked)} onClose={close}>
+          <Question
+            asked={asked}
+            siteName={siteName}
+            busy={busy}
+            problem={problem}
+            onClose={close}
+            onPassword={newLink}
+            onPhone={(account, proof) => void run(Api.recover({ csrf, account: account.id, proof }), hand("phone"))}
+            onEnd={(account) => setDisabled(account.id, true)}
+          />
+        </Modal>
       )}
     </section>
   )
 }
 
-/** The one time the admin sees a password link. Leporello sends no mail, so the admin passes it on. */
-function HandedLink({ handed }: { readonly handed: Handed }) {
-  const [copied, setCopied] = useState(false)
-  useEffect(() => setCopied(false), [handed])
+/** Whether the person has never been in, so that there is only an invitation to take back. */
+const invited = (account: Api.AccountEntry) => account.status === "invited" && reasonOf(account) === "invite"
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(handed.url)
-      setCopied(true)
-    } catch {
-      setCopied(false)
-    }
+const titleOf = (asked: Asked): string => {
+  switch (asked.kind) {
+    case "password":
+      return `Passwort von ${asked.account.displayName} zurücksetzen?`
+    case "phone":
+      return `Hat ${asked.account.displayName} das Handy verloren?`
+    case "end":
+      return invited(asked.account) ? `Einladung von ${asked.account.displayName} zurückziehen?` : `Zugang von ${asked.account.displayName} beenden?`
+    case "sheet":
+      return `Das Blatt für ${asked.handed.account.displayName}`
   }
+}
 
-  return (
-    <div className="acc-link" role="status">
-      <label className="fld">
-        <span className="fld-l">Link für {handed.email}</span>
-        <input className="in" readOnly value={handed.url} onFocus={(event) => event.currentTarget.select()} />
-      </label>
-      <p className="card-lead">
-        Gib den Link an {handed.email} weiter, zum Beispiel per Nachricht. Damit legt {handed.email} ein eigenes Passwort fest. Der Link gilt drei Tage und nur einmal.
+/** What will happen, said before it does. */
+function Question(props: {
+  readonly asked: Asked
+  readonly siteName: string
+  readonly busy: boolean
+  readonly problem: string | null
+  readonly onClose: () => void
+  readonly onPassword: (account: Api.AccountEntry) => void
+  readonly onPhone: (account: Api.AccountEntry, proof: Api.Proof) => void
+  readonly onEnd: (account: Api.AccountEntry) => void
+}) {
+  const { asked, busy, problem, onClose } = props
+  if (asked.kind === "sheet") return <HandOver handed={asked.handed} siteName={props.siteName} onDone={onClose} />
+  const { account } = asked
+  const name = People.called(account.displayName)
+  if (asked.kind === "phone")
+    return (
+      <Proof label="Handy verloren" confirm="Sofort zurücksetzen" busy={busy} problem={problem} onProof={(proof) => props.onPhone(account, proof)} onCancel={onClose}>
+        <p className="rg-p">
+          {name} wird sofort überall abgemeldet. Das alte Passwort, das Handy und die App öffnen den Zugang nicht mehr. Du bekommst ein Blatt zum Ausdrucken, mit dem {name} wieder hineinkommt. Es gilt 3 Tage und nur einmal.
+        </p>
+        <p className="rg-p">Gib das Blatt {name} am besten persönlich. Bestätige vorher, dass du es bist.</p>
+      </Proof>
+    )
+  const confirm = (label: string, onClick: () => void) => (
+    <>
+      <Problem problem={problem} />
+      <div className="dlg-b">
+        <button className="btn-pri" type="button" disabled={busy} onClick={onClick}>
+          {label}
+        </button>
+        <button className="btn-sm" type="button" onClick={onClose}>
+          Abbrechen
+        </button>
+      </div>
+    </>
+  )
+  return asked.kind === "password" ? (
+    <>
+      <p className="rg-p">
+        Du bekommst ein Blatt zum Ausdrucken, mit dem {name} ein neues Passwort festlegt. Es gilt 14 Tage und nur einmal. Bis dahin gilt das alte Passwort weiter. Mit dem neuen wird {name} auf allen anderen Geräten abgemeldet.
       </p>
-      <button className="btn-sm" type="button" onClick={() => void copy()}>
-        {copied ? "Kopiert" : "Link kopieren"}
-      </button>
-    </div>
+      {confirm("Blatt erstellen", () => props.onPassword(account))}
+    </>
+  ) : invited(account) ? (
+    <>
+      <p className="rg-p">Das Blatt gilt dann nicht mehr, und {name} kommt nicht hinein. Du kannst {name} jederzeit wieder zulassen.</p>
+      {confirm("Einladung zurückziehen", () => props.onEnd(account))}
+    </>
+  ) : (
+    <>
+      <p className="rg-p">{name} wird sofort überall abgemeldet und kommt nicht mehr hinein, auch nicht mit einem verbundenen KI-Assistenten.</p>
+      <p className="rg-p">Alles, was {name} gemacht hat, bleibt: Seiten, Fotos, geplante Änderungen und der Name im Verlauf. Du kannst {name} jederzeit wieder zulassen.</p>
+      {confirm("Zugang beenden", () => props.onEnd(account))}
+    </>
   )
 }

@@ -26,6 +26,10 @@ const common = {
   help: Schema.optionalKey(Schema.String),
   required: Schema.optionalKey(Schema.Boolean),
   when: Schema.optionalKey(When),
+  /** The short heading it stands under, together with those beside it that name the same one. */
+  group: Schema.optionalKey(Schema.String),
+  /** Whether it stands under "Einstellungen" rather than with what is on the Page. */
+  setting: Schema.optionalKey(Schema.Boolean),
   /** Whether its value differs per language, so it holds Translations. */
   translatable: Schema.optionalKey(Schema.Boolean),
 }
@@ -55,6 +59,8 @@ const DateField = Schema.Struct({
   type: Schema.Literal("date"),
   /** Whether a value has a time of day: always, or as the person who fills it in decides. Without it, never. */
   withTime: Schema.optionalKey(Schema.Union([Schema.Literal("optional"), Schema.Boolean])),
+  /** The date beside it that this one is the end of, and never lies before. */
+  after: Schema.optionalKey(Schema.String),
 })
 export interface DateField extends Schema.Schema.Type<typeof DateField> {}
 
@@ -105,9 +111,13 @@ export interface ListField {
   readonly help?: string
   readonly required?: boolean
   readonly when?: When
+  readonly group?: string
+  readonly setting?: boolean
   /** Whether each language has a list of its own, which is then one Translation. */
   readonly translatable?: boolean
   readonly type: "list"
+  /** What one entry is, such as "Person". */
+  readonly entry?: string
   readonly fields: ReadonlyArray<Field>
 }
 
@@ -118,6 +128,8 @@ export interface SectionsField {
   readonly help?: string
   readonly required?: boolean
   readonly when?: When
+  readonly group?: string
+  readonly setting?: boolean
   readonly type: "sections"
   readonly allow: ReadonlyArray<string>
 }
@@ -132,8 +144,12 @@ export interface OtherField {
   readonly help?: string
   readonly required?: boolean
   readonly when?: When
+  readonly group?: string
+  readonly setting?: boolean
   /** An image Field whose file must have alt text. */
   readonly requireAlt?: boolean
+  /** The shapes the Site cuts an image Field's photo to, by name. */
+  readonly crops?: ReadonlyArray<string>
   /** The kinds of file a file Field takes, all of them when it names none. */
   readonly types?: ReadonlyArray<Kind.Kind>
   readonly translatable?: boolean
@@ -151,6 +167,8 @@ export interface CustomField {
   readonly help?: string
   readonly required?: boolean
   readonly when?: When
+  readonly group?: string
+  readonly setting?: boolean
   readonly translatable?: boolean
   readonly type: "custom"
   /** The custom type's name. */
@@ -171,7 +189,10 @@ const otherCommon = {
   help: Schema.optionalKey(Schema.String),
   required: Schema.optionalKey(Schema.Boolean),
   when: Schema.optionalKey(When),
+  group: Schema.optionalKey(Schema.String),
+  setting: Schema.optionalKey(Schema.Boolean),
   requireAlt: Schema.optionalKey(Schema.Boolean),
+  crops: Schema.optionalKey(Schema.Array(Schema.String)),
   types: Schema.optionalKey(Schema.Array(Schema.Literals(Kind.ALL))),
   translatable: Schema.optionalKey(Schema.Boolean),
 }
@@ -195,7 +216,7 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
   SelectField,
   ColourField,
   RichTextField,
-  Schema.Struct({ ...common, type: Schema.Literal("list"), fields: Schema.Array(Schema.suspend(() => Field)) }),
+  Schema.Struct({ ...common, type: Schema.Literal("list"), entry: Schema.optionalKey(Schema.String), fields: Schema.Array(Schema.suspend(() => Field)) }),
   Schema.Struct({ ...common, type: Schema.Literal("sections"), allow: Schema.Array(Schema.String) }),
   OtherField,
 ])
@@ -203,14 +224,32 @@ const Field: Schema.Codec<Field, unknown> = Schema.Union([
 /** Fields as the dump lists them, such as a media file's metadata. */
 export const Fields = Schema.Array(Field)
 
+/** The icons an Area may have, as src/Schema/Template.php names them. */
+export const AREA_ICONS = ["news", "calendar", "people", "book", "star", "tag", "place", "list"] as const
+
 const Template = Schema.Struct({
   label: Schema.String,
+  /** Its Pages are an Area: a list of their own in the panel. */
+  area: Schema.optionalKey(
+    Schema.Struct({
+      label: Schema.String,
+      /** What the button that starts one says. */
+      new: Schema.String,
+      icon: Schema.Literals(AREA_ICONS),
+      /** Its Pages take place on their date, as events do. */
+      looksAhead: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
+  /** The Template and its select Field that a list on its Pages can be filtered by. */
+  filteredBy: Schema.optionalKey(Schema.Tuple([Schema.String, Schema.String])),
   /** The paths of the folders its Pages lie in. */
   under: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Whether a Site has one Page of it at most. */
   once: Schema.optionalKey(Schema.Boolean),
   /** Which of its Pages the Site's search finds: none, or the unlisted ones too. Without it, the listed ones. */
   search: Schema.optionalKey(Schema.Literals([false, "unlisted"])),
+  /** The toggle by which the Site's layout puts a Page in the menu, or with `hides` leaves it out. */
+  menuField: Schema.optionalKey(Schema.Struct({ field: Schema.String, hides: Schema.optionalKey(Schema.Boolean) })),
   fields: Schema.Array(Field),
 })
 export interface Template extends Schema.Schema.Type<typeof Template> {}
@@ -244,6 +283,19 @@ export interface Tone extends Schema.Schema.Type<typeof Tone> {}
 /** The Kit: the Site's Section types by name. */
 export type Kit = Readonly<Record<string, SectionType>>
 
+const Cut = { label: Schema.String, ratio: Schema.Tuple([Schema.Number, Schema.Number]) }
+const Crop = Schema.Struct({ ...Cut, phone: Schema.optionalKey(Schema.Struct(Cut)) })
+
+/** A shape a photo is cut to, as wide and high as `ratio` says. */
+export interface Cut {
+  readonly label: string
+  readonly ratio: readonly [number, number]
+}
+
+/** The shapes `names` of the Site, each one for phones after the one it stands for. */
+export const cuts = (dump: Shape, names: ReadonlyArray<string>): ReadonlyArray<Cut> =>
+  Object.entries(dump.crops ?? {}).flatMap(([name, { phone, ...cut }]) => (!names.includes(name) ? [] : phone === undefined ? [cut] : [cut, phone]))
+
 export const Shape = Schema.Struct({
   sourceLanguage: Schema.String,
   /** The Site's custom Field types by name, each with its value shape as JSON Schema. */
@@ -254,7 +306,11 @@ export const Shape = Schema.Struct({
   tones: Schema.Record(Schema.String, Tone),
   /** The Site's named colours, each `#rrggbb` or a gradient. */
   colours: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** The shapes the Site's design cuts photos to, by name. */
+  crops: Schema.optionalKey(Schema.Record(Schema.String, Crop)),
   templates: Schema.Record(Schema.String, Template),
+  /** The Site's forms, whose submissions the panel shows. */
+  forms: Schema.Record(Schema.String, Schema.Struct({ label: Schema.String })),
   /** The Site Fields, which belong to no Page, when the Site declares any. */
   site: Schema.optionalKey(Template),
 })
@@ -366,7 +422,8 @@ const isDate = (text: string, withTime: DateField["withTime"]) => {
   if (match === null || (withTime !== "optional" && (match[4] !== undefined) !== (withTime === true))) return false
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
   const date = new Date(Date.UTC(year, month - 1, day))
-  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  // The browser gives a year as it is typed, from its first digit on.
+  return year > 999 && date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
 }
 
 const textValue = (field: TextField) => {
@@ -390,6 +447,15 @@ const numberValue = (field: NumberField) => {
   )
 }
 
+/** What is wrong with a date that is the end of another one beside it, or undefined. A day without a time lasts all day. */
+export const endProblem = (field: Field, fields: ReadonlyArray<Field>, values: Values): string | undefined => {
+  if (field.type !== "date" || field.after === undefined) return undefined
+  const [end, start] = [values[field.name], values[field.after]]
+  if (typeof end !== "string" || typeof start !== "string" || hidden(fields, values).has(field.after)) return undefined
+  const length = end.length > 10 && start.length > 10 ? 16 : 10
+  return end.slice(0, length) < start.slice(0, length) ? `Das liegt vor „${fields.find((other) => other.name === field.after)?.label ?? field.after}“.` : undefined
+}
+
 /** The first problem among the values of `fields`, of those that show. */
 const firstOf = (fields: ReadonlyArray<Field>, embeds: Embeds, kit: Kit) => {
   const schemas = new Map(fields.flatMap((sub) => (isEditable(sub) ? [[sub.name, valueSchema(sub, embeds, kit)] as const] : [])))
@@ -397,7 +463,7 @@ const firstOf = (fields: ReadonlyArray<Field>, embeds: Embeds, kit: Kit) => {
     for (const field of shown(fields, values)) {
       const schema = schemas.get(field.name)
       // Content written before the Schema gained a Field has no key for it, which is an empty value.
-      const message = schema === undefined ? undefined : problem(schema, values[field.name] ?? null)
+      const message = (schema === undefined ? undefined : problem(schema, values[field.name] ?? null)) ?? endProblem(field, fields, values)
       if (message !== undefined) return { field, message }
     }
     return undefined
@@ -584,18 +650,25 @@ export interface Within {
 
 const NOTHING: Within = { values: {}, embeds: {} }
 
+interface Located {
+  readonly field: Field
+  readonly hidden: boolean
+  /** The Fields it stands among, with their values. */
+  readonly beside: { readonly fields: ReadonlyArray<Field>; readonly values: Values }
+}
+
 /**
  * The Field a path names in a Template's Fields, and whether a value hides it or what holds it: `ablauf` is a Field,
  * `ablauf/it_…/zeit` a Field of that list's item, `text/em_…/text` a Field of an Embed in that rich text, and
  * `inhalt/se_…/titel` a Field of that Section. An Embed's or a Section's type is in the value, so naming one
  * takes the values.
  */
-const locate = (fields: ReadonlyArray<Field>, path: string, within: Within): { readonly field: Field; readonly hidden: boolean } | undefined => {
+const locate = (fields: ReadonlyArray<Field>, path: string, within: Within): Located | undefined => {
   const [name = "", id, ...rest] = path.split("/")
   const field = fields.find((candidate) => candidate.name === name)
   if (field === undefined) return undefined
   const isHidden = hidden(fields, within.values).has(name)
-  if (id === undefined) return { field, hidden: isHidden }
+  if (id === undefined) return { field, hidden: isHidden, beside: { fields, values: within.values } }
   const value = within.values[name]
   const inside = (inner: ReadonlyArray<Field> | undefined, values: Values | undefined) => {
     const found = inner === undefined ? undefined : locate(inner, rest.join("/"), { ...within, values: values ?? {} })
@@ -620,23 +693,28 @@ const locate = (fields: ReadonlyArray<Field>, path: string, within: Within): { r
 /** The Field a path names, hidden or not. */
 export const fieldAt = (fields: ReadonlyArray<Field>, path: string, within: Within = NOTHING): Field | undefined => locate(fields, path, within)?.field
 
+/** The Fields that the one a path names stands among, with their values. */
+export const besideAt = (fields: ReadonlyArray<Field>, path: string, within: Within): Located["beside"] | undefined => locate(fields, path, within)?.beside
+
 /** Whether the value of another Field hides the one a path names. */
 export const isHidden = (fields: ReadonlyArray<Field>, path: string, within: Within): boolean => locate(fields, path, within)?.hidden === true
 
 /**
- * The first place in a Field's value that its schema refuses, as the card shows them from top to bottom: the
- * path of a Field inside a Section or list item, or `path` itself when the value as a whole is what is wrong.
+ * Every place in a Field's value that its schema refuses, as the card shows them from top to bottom: the path
+ * of a Field inside a Section or list item, or `path` itself when the value as a whole is what is wrong.
  */
-export const firstProblem = (field: Field, value: unknown, path: string, embeds: Embeds, kit: Kit): string | undefined => {
-  if (!isEditable(field) || problem(valueSchema(field, embeds, kit), value) === undefined) return undefined
+export const problemPaths = (field: Field, value: unknown, path: string, embeds: Embeds, kit: Kit): ReadonlyArray<string> => {
+  if (!isEditable(field) || problem(valueSchema(field, embeds, kit), value) === undefined) return []
   const parts =
-    field.type === "list" ? FieldPath.items(value).map((item) => ({ item, fields: field.fields })) : field.type === "sections" ? Sections.of(value).map((item) => ({ item, fields: kit[item.type]?.fields ?? [] })) : []
-  for (const { item, fields } of parts)
-    for (const sub of shown(fields, item.fields)) {
-      const found = firstProblem(sub, item.fields[sub.name] ?? null, FieldPath.join(path, item.id, sub.name), embeds, kit)
-      if (found !== undefined) return found
-    }
-  return path
+    field.type === "list"
+      ? FieldPath.items(value).map((item) => ({ item, fields: field.fields }))
+      : field.type === "sections"
+        ? Sections.of(value).map((item) => ({ item, fields: kit[item.type]?.fields ?? [] }))
+        : field.type === "richtext"
+          ? FieldPath.embeds(value).map((node) => ({ item: { id: node.attrs.id, fields: node.attrs.fields }, fields: embeds[node.attrs.type]?.fields ?? [] }))
+          : []
+  const inner = parts.flatMap(({ item, fields }) => shown(fields, item.fields).flatMap((sub) => endProblem(sub, fields, item.fields) !== undefined ? [FieldPath.join(path, item.id, sub.name)] : problemPaths(sub, item.fields[sub.name] ?? null, FieldPath.join(path, item.id, sub.name), embeds, kit)))
+  return inner.length > 0 ? inner : [path]
 }
 
 const formatter = SchemaIssue.makeFormatterStandardSchemaV1()

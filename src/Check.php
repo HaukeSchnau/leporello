@@ -168,9 +168,11 @@ final readonly class Check
         }
         $source = $site->schema()->sourceLanguage();
         $problems = [];
+        $cuts = [];
         $renderer = new Renderer($site);
         foreach ($renderer->all(drafts: true) as ['at' => $at, 'address' => $address, 'rendered' => $e]) {
             if (!$e instanceof \Throwable) {
+                $cuts += $e->undeclaredCuts;
                 continue;
             }
             [$page, $lang] = [$address->page, $address->lang];
@@ -183,6 +185,9 @@ final readonly class Check
             $problems[] = ['file' => "content/$at/page.json", 'page' => $page->id]
                 + ($lang === $source ? ['field' => '$path'] : ['field' => UrlTree::SLUG, 'lang' => $lang])
                 + ['message' => "its Feed would be at $url, which is " . ($url === '/sitemap.xml' ? 'the sitemap' : "the home Page's") . ', so nobody can reach it; give the Page another address'];
+        }
+        foreach ($cuts as [$owner, $field, $crop]) {
+            $problems[] = ['file' => 'site/schema.php', 'message' => "a template cuts the photo of $field in $owner to $crop, and the Field doesn't say so, so the client never sees that shape: add ->crops('$crop') to it"];
         }
         foreach ($renderer->newPageFailures() as $template => $e) {
             $problems[] = ['file' => "site/templates/$template.php", 'message' => 'on a new Page: ' . self::reason($e, $site->code)];

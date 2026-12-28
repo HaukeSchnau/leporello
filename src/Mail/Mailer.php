@@ -15,7 +15,7 @@ use Leporello\TestHooks;
  */
 final readonly class Mailer
 {
-    private const string PASSWORD_FILE = 'smtp.json';
+    public const string PASSWORD_FILE = 'smtp.json';
 
     private function __construct(
         private ?Smtp $smtp,

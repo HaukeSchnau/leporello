@@ -29,6 +29,9 @@ final readonly class EditButton
     public const string PREFIX = '/_leporello/bearbeiten/';
     public const string COOKIE = 'leporello_edit';
 
+    /** The name of the panel's own tab (panel/src/OneTab.ts). A browser goes back to it when the panel opened this one, and else opens it. */
+    private const string TAB = 'leporello-panel';
+
     /** The path after PREFIX that puts the button away for the day. */
     private const string AWAY = 'weg';
 
@@ -118,7 +121,7 @@ final readonly class EditButton
         $styles = '<link rel="stylesheet" href="' . self::PREFIX . self::stylesheet() . '">';
         $back = htmlspecialchars($path, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5);
         $button = "<leporello-edit lang=\"de\"><template shadowrootmode=\"open\">$styles<div class=\"bar\" role=\"group\" aria-label=\"Leporello\" hidden>"
-            . "<a href=\"/panel/#/seiten/$page\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z\"/></svg>Seite bearbeiten</a>"
+            . "<a href=\"/panel/#/seiten/$page\" target=\"" . self::TAB . "\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z\"/></svg>Seite bearbeiten</a>"
             . '<form method="post" action="' . self::PREFIX . self::AWAY . "\"><input type=\"hidden\" name=\"zurueck\" value=\"$back\">"
             . '<button aria-label="Für heute ausblenden" title="Für heute ausblenden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></form>'
             . '</div></template></leporello-edit>';

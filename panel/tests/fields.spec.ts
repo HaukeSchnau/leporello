@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test"
-import { ABLAUF, EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { chooseTarget, ABLAUF, EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // Every core Field type in the Formular, and the operations on a list's items.
 
@@ -9,8 +9,7 @@ const openKurs = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Brotbackkurs" }).click()
+  await openPage(page, "Brotbackkurs")
   return page.getByRole("region", { name: "Formular" })
 }
 
@@ -36,7 +35,7 @@ const changes = (page: Page) =>
 
 const liveFields = async (site: Site): Promise<Record<string, unknown>> => JSON.parse(await site.read("content/termine/brotbackkurs/page.json")).fields
 
-const values = (inputs: Locator) => inputs.evaluateAll((elements) => elements.map((element) => (element instanceof HTMLInputElement ? element.value : null)))
+const values = (inputs: Locator) => inputs.evaluateAll((elements) => elements.map((element) => (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement ? element.value : null)))
 
 const ULID = /^it_[0-9A-HJKMNP-TV-Z]{26}$/
 const ulidTime = (id: string) => [...id.slice(3, 13)].reduce((ms, char) => ms * 32 + "0123456789ABCDEFGHJKMNPQRSTVWXYZ".indexOf(char), 0)
@@ -55,16 +54,17 @@ for (const width of [1440, 390]) {
       await field("Titel (Pflichtfeld)").fill("Brotbackkurs am Abend")
       await field("Untertitel").fill("Sauerteig\nfür Einsteiger")
       const anmeldung = page.getByRole("group", { name: "Anmeldung", exact: true })
-      await anmeldung.getByRole("combobox", { name: "Der Link führt zu" }).selectOption("Andere Website")
-      await anmeldung.getByRole("textbox", { name: "Andere Website" }).fill("https://example.org/anmeldung")
+      await chooseTarget(anmeldung, "https://example.org/anmeldung", /Andere Website/)
       await field("Beginn (Pflichtfeld)").fill("2027-03-01T18:30")
       await field("Ende").fill("2027-03-01")
       await field("Einlass").fill("18:00")
       await field("Preis").fill("12,345")
+      await field("Preis").blur()
       await expect(field("Preis")).toHaveAccessibleDescription("Höchstens 2 Nachkommastellen.")
       await field("Preis").fill("55,5")
       // JavaScript would round this one, so it is refused rather than stored as another number.
       await field("Plätze").fill("9007199254740993")
+      await field("Plätze").blur()
       await expect(field("Plätze")).toHaveAccessibleDescription("Bitte gib eine Zahl ein.")
       await field("Plätze").fill("10")
       await formular.getByRole("combobox", { name: "Kategorie" }).selectOption({ label: "Fest" })
@@ -72,7 +72,7 @@ for (const width of [1440, 390]) {
       await field("Telefon").fill("+49 4298 999")
       await field("E-Mail").fill("abends@example.org")
       await formular.getByRole("group", { name: "Eintrag 2" }).getByLabel("Schritt (Pflichtfeld)").fill("Brote formen und backen")
-      await expect(status(page)).toContainText("13 Änderungen, nicht veröffentlicht")
+      await expect(status(page)).toContainText("13 Änderungen warten")
 
       await publish(page)
       expect(await liveFields(site)).toMatchObject({
@@ -101,7 +101,7 @@ for (const width of [1440, 390]) {
       const ablauf = formular.getByRole("group", { name: "Ablauf" })
       const schritte = ablauf.getByLabel("Schritt (Pflichtfeld)")
 
-      await ablauf.getByRole("button", { name: "Eintrag hinzufügen" }).click()
+      await ablauf.getByRole("button", { name: "Zu „Ablauf“ hinzufügen" }).click()
       const added = ablauf.getByRole("group", { name: "Eintrag 3" })
       await added.getByLabel("Uhrzeit (Pflichtfeld)").fill("14:00")
       await added.getByLabel("Schritt (Pflichtfeld)").fill("Backen")
@@ -150,7 +150,7 @@ for (const width of [1440, 390]) {
       const formular = await openKurs(page, site)
       const ablauf = formular.getByRole("group", { name: "Ablauf" })
       // The mouse doesn't scroll, so the list comes on screen first.
-      await ablauf.getByRole("button", { name: "Eintrag hinzufügen" }).scrollIntoViewIfNeeded()
+      await ablauf.getByRole("button", { name: "Zu „Ablauf“ hinzufügen" }).scrollIntoViewIfNeeded()
       const from = await ablauf.getByRole("button", { name: "Eintrag 1 verschieben" }).boundingBox()
       const to = await ablauf.getByRole("group", { name: "Eintrag 2" }).boundingBox()
       if (from === null || to === null) throw new Error("The list is not on screen")
@@ -203,7 +203,8 @@ for (const width of [1440, 390]) {
       await formular.getByLabel("Raum", { exact: true }).blur()
       await expect(status(page)).toContainText("Noch nicht alles gespeichert")
       expect(await changes(page)).toEqual([{ field: "raum", before: "Backstube", after: "Keller" }])
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await expect(email, "The press leads to what is wrong.").toBeFocused()
 
       await email.fill("anna@backstube.test")
       await email.blur()

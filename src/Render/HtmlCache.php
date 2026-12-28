@@ -13,6 +13,7 @@ use Leporello\Content\Pages;
 use Leporello\Forms\Submissions;
 use Leporello\Http\ApacheZone;
 use Leporello\Http\Htaccess;
+use Leporello\Media\Library;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
 
@@ -355,6 +356,10 @@ final readonly class HtmlCache
         }
         $htaccess = $this->htaccess($wakeUp);
         if (!$htaccess->isWrittenTo($this->webspace)) {
+            if (!Htaccess::hidesOldVersions($this->webspace)) {
+                // Before the rule that looks for the marks: until it is there, an update isn't done.
+                Library::of($this->site)->settleAll();
+            }
             $htaccess->writeTo($this->webspace, $this->files);
         }
 

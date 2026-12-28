@@ -8,6 +8,11 @@ import { Sections } from "./Sections.ts"
 
 const FIELD = "/alt"
 
+/** The draft key of the point of a photo that stays visible, which goes online with the Page like the photo's alt text. */
+export const point = (file: string): string => `${file}/focus`
+
+export const isPoint = (key: string): boolean => key.startsWith("md_") && key.endsWith("/focus")
+
 /** The draft key of a file's alt text. */
 export const key = (file: string): string => `${file}${FIELD}`
 

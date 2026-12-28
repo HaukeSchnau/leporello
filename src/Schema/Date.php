@@ -13,6 +13,35 @@ final class Date extends Field
     /** @var bool|'optional' whether a value has a time of day: never, always, or as whoever fills it in decides */
     private bool|string $withTime = false;
 
+    private ?string $after = null;
+
+    /**
+     * The Field holds the end of what $field, a date above it among the same Fields, begins: it never lies before
+     * it. The panel then asks for a time alone while both are on one day, and takes the end along when the start moves.
+     */
+    public function after(string $field): static
+    {
+        $this->after = $field;
+
+        return $this;
+    }
+
+    public function startField(): ?string
+    {
+        return $this->after;
+    }
+
+    /** What is wrong with $end, a date the Field holds, beside $start, or null. A day without a time lasts all day. */
+    public function beforeStart(mixed $end, mixed $start): ?string
+    {
+        if (!is_string($end) || !is_string($start) || $this->after === null) {
+            return null;
+        }
+        $length = strlen($end) > 10 && strlen($start) > 10 ? 16 : 10;
+
+        return strcmp(substr($end, 0, $length), substr($start, 0, $length)) < 0 ? "lies before $this->after, which is $start" : null;
+    }
+
     /** Every value needs a time of day, or with $optional may have one, as for events of which some last all day. */
     public function withTime(bool $optional = false): static
     {
@@ -36,7 +65,7 @@ final class Date extends Field
 
     protected function rules(): array
     {
-        return $this->withTime === false ? [] : ['withTime' => $this->withTime];
+        return ($this->withTime === false ? [] : ['withTime' => $this->withTime]) + ($this->after === null ? [] : ['after' => $this->after]);
     }
 
     protected function valueProblems(mixed $value): array

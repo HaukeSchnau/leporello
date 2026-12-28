@@ -16,8 +16,9 @@ use Leporello\SiteFiles;
  * credentials, so an error names it only as "the backup repository".
  *
  * Each snapshot is tagged `leporello` and filed under the Site's canonical host, which keeps the
- * Sites that share a repository apart. Its tree is `snapshot.zip` and `media/`, from a CI job's
- * folder of its own each night, so retention groups by host alone, never by the paths.
+ * Sites that share a repository apart. Its tree is `snapshot.zip` and `media/`, and `private.sealed` and
+ * `files.json` when it came over HTTPS (see Fetch). The folder may be another one each night, so retention
+ * groups by host alone, never by the paths.
  */
 final readonly class Restic
 {
@@ -60,13 +61,13 @@ final readonly class Restic
     }
 
     /**
-     * Stores `snapshot.zip` and `media/` in $folder as one snapshot taken at $time.
+     * Stores what $folder holds of a backup as one snapshot taken at $time.
      *
      * @return string the snapshot's short ID
      */
     public function store(string $folder, \DateTimeImmutable $time): string
     {
-        $output = $this->run(['backup', '--json', '--host', $this->host, '--tag', self::TAG, '--time', $time->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'), 'snapshot.zip', 'media'], $folder);
+        $output = $this->run(['backup', '--json', '--host', $this->host, '--tag', self::TAG, '--time', $time->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'), ...array_filter(['snapshot.zip', 'private.sealed', 'files.json', 'media'], static fn (string $name): bool => file_exists("$folder/$name"))], $folder);
         foreach (array_reverse(explode("\n", trim($output))) as $line) {
             $message = json_decode($line, true);
             if (is_array($message) && ($message['message_type'] ?? null) === 'summary' && is_string($message['snapshot_id'] ?? null)) {

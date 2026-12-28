@@ -30,7 +30,13 @@ final readonly class MediaFile
         private ?\stdClass $translations,
     ) {}
 
-    /** @return array<string, Field> every Field a media file has, by name, in their stored order */
+    /** Whether a media file has the Field: one of fields(), or the photo's point, which a record from before it lacks. */
+    public static function hasField(string $name): bool
+    {
+        return $name === Focus::NAME || isset(self::fields()[$name]);
+    }
+
+    /** @return array<string, Field> the texts every media file has, by name, in their stored order */
     public static function fields(): array
     {
         return [
@@ -39,6 +45,18 @@ final readonly class MediaFile
             'caption' => Text::make('caption', 'Bildunterschrift')->multiline(),
             'credit' => Text::make('credit', 'Foto oder Grafik von'),
         ];
+    }
+
+    /**
+     * The Fields a person edits on the file: a document has a title and nothing about pictures, but for what it holds already.
+     *
+     * @return array<string, Field>
+     */
+    public static function fieldsOf(self $file): array
+    {
+        return $file->file()['type'] === 'application/pdf'
+            ? array_filter(self::fields(), static fn (Field $field): bool => $field->name === 'title' || $file->field($field->name) !== null)
+            : self::fields();
     }
 
     /** @param Version $version */

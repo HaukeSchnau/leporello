@@ -9,6 +9,7 @@ use Leporello\Changes\ChangeSet;
 use Leporello\ContentError;
 use Leporello\Http\SnapshotEndpoint;
 use Leporello\Media\ImagePipeline;
+use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Upload;
 use Leporello\Media\Uses;
@@ -79,6 +80,7 @@ final readonly class Pull
         $this->replaceRecords(array_keys($records), $entries);
         // The where-used index counts seqs of the log it was built from, which is not the pulled one.
         (new Uses($this->site->content, $this->files))->forget();
+        Library::of($this->site)->settleAll();
 
         $count = static fn (string $pattern): int => count(preg_grep($pattern, array_keys($entries)) ?: []);
 

@@ -8,6 +8,7 @@ use Leporello\Content\Ids;
 use Leporello\Content\Translations;
 use Leporello\ContentError;
 use Leporello\Json;
+use Leporello\Media\Focus;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
 use Leporello\Media\Upload;
@@ -53,7 +54,8 @@ final readonly class MediaChanges
                 $change->field === '$media' => $this->recordProblem($change),
                 isset($whole[$change->page]) => 'a Change set that adds or deletes a file changes nothing else of it',
                 $change->field === '$file' => $this->versionProblem($change),
-                !isset(MediaFile::fields()[$change->field]) => Library::notAField($change->field),
+                !MediaFile::hasField($change->field) => Library::notAField($change->field),
+                $change->field === Focus::NAME && $change->lang !== null => 'is the same in every language, so it carries no lang',
                 $change->lang !== null && $change->translates($this->schema->sourceLanguage())
                     && !in_array($change->lang, $this->schema->translationLanguages(), true) => "the Site does not translate into $change->lang",
                 default => null,
@@ -107,6 +109,16 @@ final readonly class MediaChanges
         }
 
         return $this->library->with($records);
+    }
+
+    /**
+     * $file with $changes of the log applied or undone in memory.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function replayed(MediaFile $file, array $changes): MediaFile
+    {
+        return $this->applied($file, $this->byFile($changes)[$file->id] ?? []);
     }
 
     /**
@@ -214,9 +226,8 @@ final readonly class MediaChanges
                 continue;
             }
             $after = $this->applied($now, array_filter($fileChanges, fn (FieldChange $change): bool => Json::equal($this->value($now, $change), $change->before)));
-            if ($now->toJson() !== $after->toJson()) {
-                $this->library->write($after);
-            }
+            // One that a crash cut short after its record was written still lacks the marks of its old versions.
+            $now->toJson() !== $after->toJson() ? $this->library->write($after) : $this->library->settle($id);
         }
     }
 

@@ -188,13 +188,20 @@ const synced = (draft: Draft, changeSet: ChangeSet | null, adopt: boolean): Draf
  * Sets a key's value. Typing on at the same `path`, such as one Field inside a list item, adds to
  * the open step; `path` defaults to the key.
  */
-export const edit = (draft: Draft, key: string, value: unknown, path: string = key): Draft => ({
-  ...draft,
-  values: { ...draft.values, [key]: value },
-  steps: draft.typing === path ? draft.steps : [...draft.steps, { values: { [key]: draft.values[key] } }],
-  undone: [],
-  typing: path,
-})
+export const edit = (draft: Draft, key: string, value: unknown, path: string = key): Draft => editAlong(draft, { [key]: value }, path)
+
+/** Sets several keys in one undo step that typing on at `path` adds to, such as a date and the end that moves with it. */
+export const editAlong = (draft: Draft, values: Values, path: string): Draft => {
+  const before = Object.fromEntries(Object.keys(values).map((key) => [key, draft.values[key]]))
+  const open = draft.typing === path ? draft.steps.at(-1) : undefined
+  return {
+    ...draft,
+    values: { ...draft.values, ...values },
+    steps: open === undefined ? [...draft.steps, { values: before }] : [...draft.steps.slice(0, -1), { ...open, values: { ...before, ...open.values } }],
+    undone: [],
+    typing: path,
+  }
+}
 
 /**
  * The draft with keys it did not have yet, each with its live value: changes on media files a
@@ -204,6 +211,12 @@ export const withKeys = (draft: Draft, live: Values): Draft => {
   const added = Object.fromEntries(Object.entries(live).filter(([key]) => !(key in draft.before)))
   return { ...draft, before: { ...draft.before, ...added }, values: { ...added, ...draft.values } }
 }
+
+/** The draft once the live value at a key is `now`. Where the person changed it, their value and its `before` stay, so it conflicts. */
+export const withLive = (draft: Draft, key: string, now: unknown): Draft =>
+  !(key in draft.before) || key in draft.saved || !equal(draft.values[key], draft.before[key]) || equal(draft.before[key], now)
+    ? draft
+    : { ...draft, before: { ...draft.before, [key]: now }, values: { ...draft.values, [key]: now } }
 
 /** Sets several keys as one undo step, such as deleting the Page, which nulls `$page` and `$path`. */
 export const editAll = (draft: Draft, values: Values): Draft => ({
@@ -470,8 +483,8 @@ export interface Sent {
 /**
  * The changes the set holds when each key has `value(key)`: a key back at its `before` drops out, a
  * stack is taken apart path by path, and a Section or list item that goes takes its Translations along.
- * A media file's Field goes along only while the Page shows the file and changes too, because a Page's
- * set never holds media changes alone.
+ * A media file's Field goes along only while the Page shows the file: what it says about a photo that the
+ * person let go of is nothing of the Page's.
  */
 export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) => draft.values[key]): ReadonlyArray<Sent> => {
   // A deleted record changes no Field: only its `$page` and `$path`, or `$media`, go out, and the files deleted with a Page.
@@ -488,9 +501,8 @@ export const changesOf = (draft: Draft, value: (key: string) => unknown = (key) 
   )
   const isPlain = (change: Sent) => change.lang === undefined
   const isOwn = (change: Sent) => change.page === undefined
-  const changesPage = paths.length > 0 || changed.some(isOwn) || draft.kept.some(isOwn)
   const goes = (change: Sent) =>
-    change.page === undefined || !isFileField(keyOf(change)) || (changesPage && Object.keys(draft.before).some((key) => !key.startsWith("$") && !isOther(key) && shows(value(key), change.page ?? "")))
+    change.page === undefined || !isFileField(keyOf(change)) || Object.keys(draft.before).some((key) => !key.startsWith("$") && !isOther(key) && shows(value(key), change.page ?? ""))
   const onFiles = changed.filter((change) => !isOwn(change) && goes(change))
   return [...changed.filter((change) => isPlain(change) && isOwn(change)), ...paths, ...onFiles, ...changed.filter((change) => !isPlain(change)), ...draft.kept.map(({ page, field, lang, before, after }) => ({ page, field, lang, before, after }))]
 }

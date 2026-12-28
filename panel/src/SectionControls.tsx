@@ -56,6 +56,7 @@ function Controls(props: Props & { readonly editing: Editor.Editing }) {
       return sections.map((section) => ({
         path: `${field.name}/${section.id}`,
         standIn: live.has(section.id) || section.hidden === true ? null : nameOf(section),
+        lacks: !Editor.isComplete(editing, field.name, section),
       }))
     }),
   )

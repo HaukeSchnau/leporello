@@ -3,7 +3,7 @@ import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Page } from "@playwright/test"
 import * as Schema from "effect/Schema"
-import { EMAIL, expect, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { EMAIL, expect, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // A list that each language has of its own (perLanguage() in the Schema): English starts as a copy of the
 // German list, then holds other entries in another order. With LEPORELLO_SHOTS set to a folder, each run
@@ -38,8 +38,7 @@ const open = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: "Über die Backstube" }).click()
+  await openPage(page, "Über die Backstube")
   await expect(formular(page)).toBeVisible()
 }
 
@@ -106,7 +105,8 @@ for (const width of [1440, 390]) {
       await expect(item(1).getByLabel("Tage")).toHaveValue("Sundays")
       await expect(days(page)).toHaveText(["Sundays", "Weekdays"])
       await item(2).getByRole("button", { name: "Eintrag 2 entfernen" }).click()
-      await list.getByRole("button", { name: "Eintrag hinzufügen" }).click()
+      await list.getByRole("button", { name: "Zu „Zeiten (Englisch)“ hinzufügen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(page.getByRole("button", { name: /Tage.* fehlt noch/ })).toBeVisible()
       await item(2).getByLabel("Tage").fill("Holidays")
       await expect(days(page)).toHaveText(["Sundays", "Holidays"])
@@ -191,11 +191,11 @@ for (const width of [1440, 390]) {
       await shot(page, "own-pictures", width)
       await first.getByLabel("Name").fill("Harbour bakers")
       const [photo] = [await site.photo("logo.jpg", 400, 300)]
-      await list.getByLabel("Mehrere hinzufügen").first().setInputFiles(photo)
+      await list.getByLabel("Fotos hinzufügen").first().setInputFiles(photo)
       await expect(list.locator(".lst-grid > li")).toHaveCount(3)
       // The new photo has no alt text yet, which the Schema asks for: the bar leads to its entry.
       await page.locator(".bar-why").click()
-      await expect(list.getByRole("group", { name: "Eintrag 3", exact: true }).getByRole("button", { name: "Aus der Mediathek" })).toBeVisible()
+      await expect(list.getByRole("group", { name: "Eintrag 3", exact: true }).getByRole("button", { name: "Aus den Fotos wählen" })).toBeVisible()
       await list.getByRole("button", { name: "Eintrag 3 entfernen" }).click()
       await publish(page)
 

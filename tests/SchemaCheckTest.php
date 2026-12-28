@@ -23,6 +23,10 @@ final class SchemaCheckTest extends TestCase
             ["Template::make('seite', 'Seite')->fields(\n            \$titel(),\n" => "Template::make('seite', 'Seite')->fields(\n            \$titel(),\n            \$titel(),\n"],
             [['path' => 'templates/seite/title', 'message' => 'is declared twice; each Field of the Template seite needs its own name']],
         ];
+        yield 'a list without the word for its entry' => [
+            ["Items::make('zeiten', 'Zeiten')->" => "Items::make('zeiten', 'Zeiten')->entry(' ')->"],
+            [['path' => 'sectionTypes/oeffnungszeiten/zeiten', 'message' => "entry() needs the word for one item, as in entry('Person')"]],
+        ];
         yield 'an undeclared Tone' => [
             ["->tones('hell')\n            ->fields(\n                RichText" => "->tones('hell', 'creme')\n            ->fields(\n                RichText"],
             [['path' => 'sectionTypes/text', 'message' => 'accepts the Tone creme, which the Site does not declare']],
@@ -60,6 +64,31 @@ final class SchemaCheckTest extends TestCase
                 ['path' => 'templates/seite', 'message' => 'lies under /aktuelles/, which is no path in content/, such as aktuelles'],
                 ['path' => 'templates/seite', 'message' => 'is listed by title, which is not one of its date Fields'],
             ],
+        ];
+        yield 'an area with an icon the panel lacks, of a Page the Site has once' => [
+            ["Template::make('angebot', 'Angebot')" => "Template::make('angebot', 'Angebot')->once()->area('Seiten', new: ' ', icon: 'rocket')"],
+            [
+                ['path' => 'templates/angebot', 'message' => "is an area without a name or without one for its button, as in area('Nachrichten', new: 'Neue Nachricht')"],
+                ['path' => 'templates/angebot', 'message' => 'has the area icon rocket, but the panel draws news, calendar, people, book, star, tag, place, list'],
+                ['path' => 'templates/angebot', 'message' => 'is an area, whose list goes by a date: call newestFirst() with one of its date Fields'],
+                ['path' => 'templates/angebot', 'message' => 'is an area, a list of many Pages, but the Site has one of it at most'],
+            ],
+        ];
+        yield 'a setting that is no Field of a Template' => [
+            ["Image::make('bild', 'Bild'),\n            )," => "Image::make('bild', 'Bild')->setting(),\n            ),"],
+            [['path' => 'sectionTypes/hero/bild', 'message' => 'is a setting, which only a Field of a Template can be: the panel shows it beside the address of a Page']],
+        ];
+        yield 'a group that other Fields interrupt' => [
+            ["Time::make('einlass', 'Einlass')" => "Time::make('einlass', 'Einlass')->group('Zeiten')", "Toggle::make('ausgebucht', 'Ausgebucht')" => "Toggle::make('ausgebucht', 'Ausgebucht')->group('Zeiten')"],
+            [['path' => 'templates/termin/ausgebucht', 'message' => 'is in the group Zeiten, which other Fields interrupt; put the Fields of a group one after the other']],
+        ];
+        yield 'an end of something that is no date' => [
+            ["Tel::make('telefon', 'Telefon')" => "Tel::make('telefon', 'Telefon'), Date::make('frist', 'Frist')->after('telefon')"],
+            [['path' => 'templates/termin/frist', 'message' => 'comes after telefon, which is no date above it among the same Fields']],
+        ];
+        yield 'a menu by a Field that is no toggle' => [
+            ["Template::make('artikel', 'Artikel')" => "Template::make('artikel', 'Artikel')->menuField('title')"],
+            [['path' => 'templates/artikel', 'message' => 'is in the menu by title, which is not one of its toggle Fields']],
         ];
         yield 'an invalid preset, used in every Template' => [
             ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],

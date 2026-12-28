@@ -13,6 +13,11 @@ namespace Leporello\Render;
  * value doesn't know which. So it prints markers around itself, and `apply()` reads them once the
  * whole Page is there. A marker is made of Unicode noncharacters, which survive what a template does
  * to a string. Every marker goes, and it leaves a tag only where an element shows the value as it is.
+ *
+ * It also notes each text a template reads, whatever becomes of it, with where it is stored. The Page
+ * carries them as data, so the panel finds the Field behind a text the template altered, and the Page or
+ * the file behind one from elsewhere (panel/src/Origin.ts). The values of other Pages get no markers:
+ * a template sorts, groups and measures those, and a marker would count.
  */
 final class FieldTags
 {
@@ -29,16 +34,36 @@ final class FieldTags
     /** @var list<array{string, string, bool}> each marked value's Field path, its HTML, and whether it is made of blocks */
     private array $values = [];
 
+    /** @var array<string, array<array-key, true>> the texts read from each Field, by its path */
+    private array $read = [];
+
     /**
      * @param string $prefix goes before each Field path
      * @param ?self $into the tags of the whole render, when these are for some of its values
+     * @param bool $marks whether what shows a value gets a tag, or the values are only noted
      */
-    public function __construct(private readonly string $prefix = '', private readonly ?self $into = null) {}
+    public function __construct(private readonly string $prefix = '', private readonly ?self $into = null, public readonly bool $marks = true) {}
 
     /** These tags for the Site Fields on a Page: their paths start with `$site/`, which no Field of the Page does. */
     public function forSite(): self
     {
         return new self('$site/', $this);
+    }
+
+    /** What only notes the values of another Page or of a file: their paths start with its ID. Those of the record itself start with nothing. */
+    public function noting(string $record = ''): self
+    {
+        return new self($record === '' ? '' : "$record/", $this, false);
+    }
+
+    /** Notes a text a template read from a Field, as plain text. */
+    public function note(string $field, string $text): void
+    {
+        if ($this->into !== null) {
+            $this->into->note($this->prefix . $field, $text);
+        } elseif (trim($text) !== '') {
+            $this->read[$field][$text] = true;
+        }
     }
 
     /**
@@ -49,8 +74,8 @@ final class FieldTags
      */
     public function mark(string $field, string $html, bool $blocks = false): string
     {
-        if ($html === '') {
-            return '';
+        if ($html === '' || !$this->marks) {
+            return $html;
         }
         if ($this->into !== null) {
             return $this->into->mark($this->prefix . $field, $html, $blocks);
@@ -67,7 +92,7 @@ final class FieldTags
     /** An Embed's HTML between comments that name it, since its template may print any number of elements. */
     public function embed(string $id, string $html): string
     {
-        return "<!--leporello:$id-->$html<!--/leporello:$id-->";
+        return $this->marks ? "<!--leporello:$id-->$html<!--/leporello:$id-->" : $html;
     }
 
     /**
@@ -120,7 +145,22 @@ final class FieldTags
             $html = substr_replace($html, $insert, $offset, 0);
         }
 
-        return preg_replace(self::NONCHARACTER, '', $html) ?? '';
+        return $this->withTexts(preg_replace(self::NONCHARACTER, '', $html) ?? '');
+    }
+
+    /** The Page with every text its templates read, `[[<path>, <text>], …]`, as data in the head, where no rule of the Site's reaches it. */
+    private function withTexts(string $html): string
+    {
+        $texts = [];
+        foreach ($this->read as $field => $read) {
+            foreach (array_keys($read) as $text) {
+                $texts[] = [(string) $field, (string) $text];
+            }
+        }
+        $data = '<script type="application/json" data-leporello-texts>' . json_encode($texts, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR) . '</script>';
+        $head = stripos($html, '</head>');
+
+        return $head === false ? $html . $data : substr($html, 0, $head) . $data . substr($html, $head);
     }
 
     /** Whether a template printed the value as it is, or only broke its lines with `nl2br`. */

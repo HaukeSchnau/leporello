@@ -20,15 +20,14 @@ export type Auth =
   | { readonly kind: "secondFactor"; readonly session: Api.Session }
   /** An admin's password was right, and they have no second factor yet: they set one up first. */
   | { readonly kind: "enrol"; readonly session: Api.Session }
-  | {
-      readonly kind: "in"
-      readonly session: Api.Session
-      readonly dump: Dump.Shape
-      readonly pages: ReadonlyArray<Api.PageSummary>
-      readonly site: Api.PageSummary | null
-      /** The editor's drafts the server discarded lately, which the panel tells them about. */
-      readonly discarded: ReadonlyArray<Api.Discarded>
-    }
+  | In
+
+/** Someone at work, with what the panel loaded for them: `discarded` holds their own drafts the server discarded lately. */
+export interface In extends Api.Pages {
+  readonly kind: "in"
+  readonly session: Api.Session
+  readonly dump: Dump.Shape
+}
 
 export const authAtom = Atom.make<Auth>({ kind: "checking" }).pipe(Atom.keepAlive)
 
@@ -65,7 +64,7 @@ const enter = (session: Api.Session): Effect.Effect<Auth, Api.Unauthorized | Api
       // A list asked for in an earlier session names that person's drafts.
       askPages()
       return Effect.all([Api.schema, Api.pages], { concurrency: 2 }).pipe(
-        Effect.map(([dump, { pages, site, discarded }]) => ({ kind: "in", session, dump, pages, site, discarded }) as const),
+        Effect.map(([dump, pages]) => ({ kind: "in", session, dump, ...pages }) as const),
       )
   }
 }
@@ -81,7 +80,7 @@ const settle = async (
     case "Api.Refused":
       return registry.set(authAtom, { kind: "out", message: result.failure.message })
     case "Passkey.Cancelled":
-      return registry.set(authAtom, { kind: "out", message: "Die Anmeldung mit dem Passkey ist nicht zustande gekommen." })
+      return registry.set(authAtom, { kind: "out", message: "Das Gerät hat nichts bestätigt. Melde dich mit deinem Passwort an, wenn du es hier noch nicht eingerichtet hast." })
     case "Api.Invalid":
       return registry.set(authAtom, { kind: "out", message: "Der Server hat die Anmeldung nicht angenommen." })
     case "Api.Stale":

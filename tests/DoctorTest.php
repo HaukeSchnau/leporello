@@ -89,6 +89,7 @@ final class DoctorTest extends TestCase
         self::assertSame('mkdir', $doctor['lock']);
         self::assertSame([
             'ok' => false,
+            'fallback' => 'mkdir',
             'message' => 'flock sperrt auf diesem Host nicht über Anfragen hinweg. Leporello sperrt die Website deshalb mit mkdir.',
         ], $doctor['checks']['flock']);
         self::assertTrue($doctor['checks']['link']['ok']);
@@ -141,7 +142,7 @@ final class DoctorTest extends TestCase
 
         $doctor = $this->runDoctor();
 
-        foreach (['flock', 'htaccessDeny', 'cache', 'time', 'authorization'] as $name) {
+        foreach (['flock', 'htaccessDeny', 'cache', 'time', 'apacheZone', 'authorization'] as $name) {
             self::assertSame(['ok' => null, 'message' => 'Der Server hat sich unter seiner eigenen Adresse nicht erreicht, deshalb ist das unbekannt.'], $doctor['checks'][$name], $name);
         }
     }
@@ -293,7 +294,7 @@ final class DoctorTest extends TestCase
         self::assertSame(200, $response['status'], $response['body'] . $this->serverLog());
         self::assertSame('no-store', $response['headers']['cache-control']);
         $report = self::decode($response['body']);
-        self::assertSame($report, self::decode($this->read('storage/doctor/report.json')), 'The report is kept for the install flow.');
+        self::assertSame($report, self::decode($this->read('storage/doctor/report.json')) + ['backupStoredAt' => null], 'The report is kept for the install flow. When the last backup came is no part of it, since that is as of now.');
         self::assertIsArray($report['checks'] ?? null);
         $checks = [];
         foreach ($report['checks'] as $name => $check) {

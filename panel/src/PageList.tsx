@@ -4,20 +4,23 @@ import { CSS } from "@dnd-kit/utilities"
 import { RegistryContext } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
-import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from "react"
+import { type ReactNode, useContext, useMemo, useRef, useState } from "react"
 import { Grip } from "./Abschnitte.tsx"
 import { Api } from "./Api.ts"
-import type { Dump } from "./Dump.ts"
+import { Areas } from "./Areas.ts"
+import { Here } from "./Here.ts"
+import { Icon } from "./Icon.tsx"
 import { Latest } from "./Latest.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Recent } from "./Recent.ts"
 import { needsTranslation, PageOpen } from "./Uebersetzung.tsx"
 import { Visibility } from "./Visibility.ts"
 
 /** A draft's age as the panel says it. */
 export const draftAge = (days: number | null) => (days === null || days === 0 ? "Entwurf von heute" : days === 1 ? "Entwurf von gestern" : `Entwurf von vor ${days} Tagen`)
 
-const nameOf = (page: Api.PageSummary) => page.title ?? page.path
+const nameOf = PageTree.called
 
 /** How many of a folder's Pages show that are listed by a date, before the person asks for the rest. */
 const NEWEST = 20
@@ -64,36 +67,34 @@ interface Moved {
 
 interface ListProps {
   readonly pages: ReadonlyArray<Api.PageSummary>
-  /** The Page that is open. */
+  readonly areas: ReadonlyArray<Areas.Area>
+  /** The Page that was open last. */
   readonly current: string | null
 }
 
 /**
- * The Pages of the Site as the visitors' menu orders them, child Pages folded away under their parent. A
- * handle moves a Page among its siblings, and the new order is online at once. A search finds a Page in the
- * whole Site and says where it lies.
+ * The Pages of the Site as the visitors' menu orders them, child Pages folded away under their parent, those
+ * of an Area in its own list, and those hardly anyone opens at the end. A handle moves a Page among its siblings,
+ * and the new order is online at once. A search finds a Page in the whole Site and says where it lies.
  */
-export function PageList(props: ListProps & {
+export function PageList(props: Omit<ListProps, "current"> & {
   /** Shows the Pages with something left to translate, and what, in place of the folders. */
   readonly untranslated: boolean
   readonly csrf: string
   readonly account: string
 }) {
-  const { pages, csrf, current } = props
+  const { pages, areas, csrf } = props
   const registry = useContext(RegistryContext)
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState("")
-  const [shownFor, setShownFor] = useState(current)
-  // What was looked for is found, so the list shows it in its place.
-  if (shownFor !== current) {
-    setShownFor(current)
-    if (current !== null) setQuery("")
-  }
-  const folders = useMemo(() => PageTree.folders(pages), [pages])
+  const [current] = useState(() => Recent.read(props.account).find((id) => id.startsWith("pg_")) ?? null)
+  const folders = useMemo(() => PageTree.folders(Areas.others(areas, pages)), [areas, pages])
+  const rare = folders.filter(PageTree.isRare)
   const { isOpen, isOnTheWay, toggle } = useFolders(props.account, pages.find((page) => page.id === current)?.path)
-  useEffect(() => {
-    list.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest" })
-  }, [current])
+  const look = (path: string) => {
+    registry.set(Here.placeAtom, isOpen(path) ? PageTree.parent(path) : path)
+    toggle(path)
+  }
   const [moved, setMoved] = useState<Moved | null>(null)
   const [asking] = useState(Latest.make)
 
@@ -108,11 +109,13 @@ export function PageList(props: ListProps & {
     else setMoved({ text: result.failure._tag === "Api.Refused" ? result.failure.message : "Die Reihenfolge ließ sich gerade nicht ändern. Versuch es gleich noch einmal." })
     await Panel.refreshPages(registry)
   }
-  const move = (under: string | null, ids: ReadonlyArray<string>, page: Api.PageSummary) => {
+  const move = (under: string | null, shown: ReadonlyArray<string>, page: Api.PageSummary) => {
+    // The server takes the order of all Pages of the folder, also of those that fold away or show elsewhere.
+    const ids = PageTree.merged(pages.filter((other) => PageTree.parent(other.path) === under && PageTree.isMovable(other)).map((other) => other.id), shown)
     Panel.reorderPages(registry, ids)
     void run(
       Api.orderPages({ csrf, under, pages: ids }).pipe(
-        Effect.map((id) => (id === null ? null : { text: `„${nameOf(page)}“ steht jetzt an Stelle ${ids.indexOf(page.id) + 1}. Das ist schon online.`, undo: { id, page: page.id } })),
+        Effect.map((id) => (id === null ? null : { text: `„${nameOf(page)}“ steht jetzt an Stelle ${shown.indexOf(page.id) + 1}. Das ist schon online.`, undo: { id, page: page.id } })),
       ),
     )
   }
@@ -144,7 +147,24 @@ export function PageList(props: ListProps & {
             ))}
           </ul>
         ) : (
-          <Siblings {...props} folders={folders} depth={0} isOpen={isOpen} isOnTheWay={isOnTheWay} onToggle={toggle} onMove={move} />
+          <>
+            <Siblings pages={pages} areas={areas} current={current} folders={folders.filter((folder) => !rare.includes(folder))} depth={0} isOpen={isOpen} isOnTheWay={isOnTheWay} onToggle={look} onMove={move} />
+            {rare.length > 0 && (
+              <details className="rare" open={rare.some(({ page }) => page?.id === current)}>
+                <summary>
+                  Selten gebraucht <span className="ri-count">{rare.length}</span>
+                  {rare.some(({ page }) => page?.draft !== undefined) && (
+                    <small className="ri-draft">
+                      <i className="mk-draft" aria-hidden="true" /> Entwurf darin
+                    </small>
+                  )}
+                </summary>
+                <ul>
+                  {rare.map(({ page }) => page !== null && <li key={page.id}><PageLink page={page} current={current} /></li>)}
+                </ul>
+              </details>
+            )}
+          </>
         )}
         {moved !== null && (
           <p className="ri-moved" role="status">
@@ -314,29 +334,6 @@ function SortableItem(props: RowProps & { readonly page: Api.PageSummary }) {
   )
 }
 
-/** How many Fields the entry names, so a phone's list of Pages starts high on the screen. */
-const NAMED = 4
-
-/**
- * The way to the Site Fields, above the Pages: who looks for the phone number in the footer looks in no
- * Page. It names the first Fields, since "Auf allen Seiten" alone doesn't say what is there.
- */
-export function SiteEntry(props: { readonly site: Api.PageSummary; readonly fields: ReadonlyArray<Dump.Field>; readonly current: string | null }) {
-  const { site, fields } = props
-  return (
-    <ul className="ri-site">
-      <li>
-        <a className="ri" href={`#/seiten/${site.id}`} aria-current={site.id === props.current ? "page" : undefined}>
-          {nameOf(site)}
-          <small className="ri-what">{`${fields.slice(0, NAMED).map((field) => field.label).join(", ")}${fields.length > NAMED ? " …" : ""}`}</small>
-          <DraftMark page={site} />
-        </a>
-        <PageOpen page={site} />
-      </li>
-    </ul>
-  )
-}
-
 const DraftMark = ({ page }: { readonly page: Api.PageSummary }) =>
   page.draft !== undefined && (
     <small className="ri-draft">
@@ -344,7 +341,7 @@ const DraftMark = ({ page }: { readonly page: Api.PageSummary }) =>
     </small>
   )
 
-const indentOf = (depth: number) => (depth === 0 ? undefined : { paddingInlineStart: `${16 + depth * 14}px` })
+const indentOf = (depth: number) => (depth === 0 ? undefined : { paddingInlineStart: `${16 + depth * 22}px` })
 
 const day = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "UTC" })
 
@@ -352,16 +349,18 @@ const day = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "U
 function PageLink(props: { readonly page: Api.PageSummary; readonly current: string | null; readonly depth?: number; readonly children?: ReactNode }) {
   const { page } = props
   // The date alone, as it is stored: a local time without a zone, which is never converted.
+  const mark = Visibility.mark(page)
   const date = page.date == null ? Number.NaN : Date.parse(`${page.date.slice(0, 10)}T00:00:00Z`)
   return (
-    <a className="ri" href={`#/seiten/${page.id}`} aria-current={page.id === props.current ? "page" : undefined} style={indentOf(props.depth ?? 0)}>
-      {nameOf(page)}
+    <a className="ri" href={`#/seiten/${page.id}`} data-last={page.id === props.current ? "" : undefined} style={indentOf(props.depth ?? 0)}>
+      <span>{nameOf(page)}</span>
+      {page.title !== null && page.title !== nameOf(page) && <small className="ri-what">{page.title}</small>}
       {page.created === true && <span className="ri-new"> · neu</span>}
       {!Number.isNaN(date) && <small className="ri-date">{day.format(date)}</small>}
       {props.children}
-      {page.status !== "listed" && (
+      {mark !== undefined && (
         <small className="ri-draft">
-          <i className={page.status === "draft" ? "mk-gone" : "mk-link"} aria-hidden="true" /> {Visibility.label(page.status)}
+          {page.status === "draft" && <i className="mk-gone" aria-hidden="true" />} {mark}
         </small>
       )}
       <DraftMark page={page} />
@@ -409,6 +408,11 @@ function Row({ handle, ...props }: RowProps & { readonly handle?: ReactNode }) {
                 </small>
               )}
             </PageLink>
+            {inside.length > 0 && page.created !== true && (
+              <a className="ri-plus" href={`#/seiten/neu/${folder.path}`} aria-label={`Neue Seite unter „${name}“`} title={`Neue Seite unter „${name}“`}>
+                <Icon name="plus" />
+              </a>
+            )}
             {inside.length > 0 && (
               <button className="ri-fold" {...toggle}>
                 {count}
@@ -416,9 +420,23 @@ function Row({ handle, ...props }: RowProps & { readonly handle?: ReactNode }) {
             )}
           </>
         )}
+        {props.areas
+          .filter((area) => props.pages.some((entry) => entry.template === area.name && PageTree.parent(entry.path) === folder.path))
+          .map((area) => (
+            <a className="ri-area" key={area.name} href={Areas.href(area)} aria-label={`Zur Liste „${area.label}“`}>
+              Zur Liste
+            </a>
+          ))}
         {handle}
       </div>
-      {open && folder.children.length > 0 && <Siblings {...list} folders={folder.children} depth={depth + 1} />}
+      {open && folder.children.length > 0 && (
+        <>
+          <Siblings {...list} folders={folder.children} depth={depth + 1} />
+          <a className="ri ri-add" href={`#/seiten/neu/${folder.path}`} style={indentOf(depth + 1)}>
+            + Neue Seite unter „{name}“
+          </a>
+        </>
+      )}
     </>
   )
 }

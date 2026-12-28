@@ -1,62 +1,61 @@
 import { RegistryContext, useAtom, useAtomValue } from "@effect/atom-react"
 import * as Predicate from "effect/Predicate"
-import { useContext, useEffect, useId, useRef } from "react"
+import { type ReactNode, useContext, useEffect, useId, useRef } from "react"
 import { Api } from "./Api.ts"
 import { Draft } from "./Draft.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
+import { Online } from "./Online.ts"
 import { PagePicker } from "./PagePicker.tsx"
 import { PageTree } from "./PageTree.ts"
 import { useFocus } from "./Uebersetzung.tsx"
-import { Choice } from "./VariantAndTone.tsx"
+import { TakeOffline } from "./Stand.tsx"
 import { Visibility } from "./Visibility.ts"
 
 /**
- * The open Page itself rather than its Fields: where it sits, its address in each language, who sees it,
- * and deleting it. Each is a change in the same editing Change set, so the count, Schritt zurück and
- * Publish cover it.
+ * What is about the open Page rather than on it: its address in each language, where it lies, who sees it, the
+ * Fields the Schema sends here (`children`), and taking it away. Each but the last is a change in the same editing
+ * Change set, so the bar covers it.
  */
-export function PageSettings(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly pages: ReadonlyArray<Api.PageSummary>; readonly dump: Dump.Shape }) {
-  const { editing, controller } = props
-  const pageChange = useAtomValue(Editor.pageChangeAtom)
-  // The start page is `/` in every language, so it has no address of its own, and it stays.
-  // The Site Fields have no address either, and they stay too.
-  if ((editing.path === "home" && !editing.created) || editing.page === Api.SITE) return null
+export function PageSettings(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly pages: ReadonlyArray<Api.PageSummary>; readonly template: Dump.Template | undefined; readonly children: ReactNode }) {
+  const { editing, controller, template } = props
+  if (!hasSettings(editing)) return props.children
   const children = PageTree.below(props.pages, editing.path)
   const hasChildren = children.length > 0
-  const name = props.pages.find((page) => page.id === editing.page)?.template
-  const template = name === undefined ? undefined : props.dump.templates[name]
-
   return (
-    <section className="page-set" aria-label="Seite">
-      <Place editing={editing} controller={controller} pages={props.pages} under={template?.under} />
-      {editing.languages.map((lang) => (
-        <ForeignSlug key={lang} lang={lang} controller={controller} />
-      ))}
-      <Sichtbarkeit controller={controller} below={children} template={template} />
-      <div className="page-del">
-        {pageChange === "create" ? (
-          <button className="btn-sm" type="button" onClick={() => void controller.discard()}>
-            Neue Seite verwerfen
+    <>
+      <section className="page-set" aria-label="Seite">
+        <Place editing={editing} controller={controller} pages={props.pages} under={template?.under} />
+        {editing.languages.map((lang) => (
+          <ForeignSlug key={lang} lang={lang} controller={controller} />
+        ))}
+        <Visible editing={editing} controller={controller} template={template} />
+      </section>
+      {props.children}
+      {!editing.created && (
+        <div className="page-del">
+          {editing.live !== "draft" && <TakeOffline controller={controller} below={Online.ofChildren(children)} />}
+          <button className="btn-sm" type="button" onClick={controller.deletePage} disabled={hasChildren} aria-describedby={hasChildren ? "page-del-why" : undefined}>
+            Seite löschen
           </button>
-        ) : (
-          <>
-            <button className="btn-sm" type="button" onClick={controller.deletePage} disabled={hasChildren} aria-describedby={hasChildren ? "page-del-why" : undefined}>
-              Seite löschen
-            </button>
-            {hasChildren && (
-              <span className="hint" id="page-del-why">
-                Unter dieser Seite liegen Unterseiten. Verschieb oder lösch sie zuerst.
-              </span>
-            )}
-          </>
-        )}
-      </div>
-    </section>
+          {hasChildren && (
+            <span className="hint" id="page-del-why">
+              Unter dieser Seite liegen Unterseiten. Verschieb oder lösch sie zuerst.
+            </span>
+          )}
+        </div>
+      )}
+    </>
   )
 }
+
+/**
+ * The start page is `/` in every language, so it has no address of its own, everybody sees it, and it stays. So do the
+ * Site Fields, and the Page for wrong addresses, which has its place by its address and answers at every other.
+ */
+export const hasSettings = (editing: Editor.Editing) => !(((editing.path === "home" || editing.path === PageTree.MISSING) && !editing.created) || editing.page === Api.SITE)
 
 /**
  * What the Formular shows instead of the Fields while the Page is to be deleted, with the files only
@@ -71,7 +70,7 @@ export function Deleting(props: { readonly editing: Editor.Editing; readonly con
   return (
     <section className="page-set" aria-label="Seite">
       <p className="deleting" role="status">
-        Diese Seite wird gelöscht, sobald du veröffentlichst. Ihre Adressen antworten danach mit „Gibt es nicht mehr“.
+        Diese Seite wird gelöscht, sobald du oben auf „Seite löschen“ drückst. Danach liegt sie im Papierkorb.
       </p>
       {only.length > 0 && (
         <fieldset className="del-files">
@@ -96,18 +95,48 @@ export function Deleting(props: { readonly editing: Editor.Editing; readonly con
   )
 }
 
-/** Who sees the Page. Taking it offline leaves the Pages below it as they are, which the hint says. */
-function Sichtbarkeit(props: { readonly controller: Editor.Controller; readonly below: ReadonlyArray<Api.PageSummary>; readonly template: Dump.Template | undefined }) {
+/** Where visitors find the Page, as one question, which takes in the Site's own switch for its menu. Each answer says what a visitor meets. */
+function Visible(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly template: Dump.Template | undefined }) {
+  const { editing, controller, template } = props
+  const id = useId()
   const status = useAtomValue(Editor.valueAtom("$status"))
+  const menu = template?.menuField
+  const toggle = useAtomValue(Editor.valueAtom(menu?.field ?? ""))
+  const problem = useAtomValue(Editor.problemAtom("$status"))
+  // A Page that is offline comes back as it was, unless the person says otherwise.
+  const now = Online.published(editing.live, status, editing.cameFrom)
+  const isInMenu = (toggle === true) !== (menu?.hides === true)
+  const choices = Visibility.choices(template).map(({ status, inMenu, ...words }) => ({
+    ...words,
+    isChosen: status === now && (inMenu === undefined || inMenu === isInMenu),
+    values: { $status: status, ...(menu === undefined || inMenu === undefined ? {} : { [menu.field]: inMenu !== (menu.hides === true) }) },
+  }))
   return (
-    <Choice
-      legend="Sichtbarkeit"
-      path="$status"
-      options={Visibility.CHOICES}
-      gone={() => "Wähl eine der drei Möglichkeiten."}
-      hint={[Visibility.says(status, props.template), status === "draft" ? Visibility.ofChildren(props.below) : undefined].filter(Predicate.isNotUndefined).join(" ")}
-      controller={props.controller}
-    />
+    <fieldset className="vt" role="radiogroup" aria-labelledby={`${id}-l`} aria-describedby={`${id}-about`}>
+      <legend className="fld-l" id={`${id}-l`}>
+        {Visibility.QUESTION}
+      </legend>
+      <div className="vt-opts vis">
+        {choices.map((choice) => (
+          <label className="vt-opt" key={choice.label}>
+            <input type="radio" name={id} checked={choice.isChosen} onChange={() => controller.setAll(choice.values)} />
+            <span>
+              <span className="vt-name">{choice.label}</span>
+              <small>{choice.says}</small>
+            </span>
+          </label>
+        ))}
+      </div>
+      <div className="fld-about" id={`${id}-about`}>
+        {problem === undefined ? (
+          editing.live === "draft" && <span className="hint">Gilt, sobald die Seite wieder online ist.</span>
+        ) : (
+          <span className="problem" role="alert">
+            <span className="problem-mk" aria-hidden="true">!</span> {problem}
+          </span>
+        )}
+      </div>
+    </fieldset>
   )
 }
 
@@ -123,9 +152,44 @@ function Place(props: { readonly editing: Editor.Editing; readonly controller: E
   const slug = PageTree.slug(path)
   const about = `${id}-about`
   // Only a Page that visitors reach has an address to lead on from.
-  const isOnline = !props.editing.created && props.editing.draft.before["$status"] !== "draft"
+  const isOnline = !props.editing.created && props.editing.live !== "draft"
   return (
     <div className="fld" ref={box}>
+      <label className="fld-l" htmlFor={`${id}-slug`}>
+        Adresse
+      </label>
+      <span className="addr">
+        <span className="addr-pre">/{under === null ? "" : `${under}/`}</span>
+        <input
+          id={`${id}-slug`}
+          className={problem === undefined ? "in" : "in bad"}
+          type="text"
+          value={slug}
+          aria-invalid={problem !== undefined}
+          aria-describedby={about}
+          onBlur={() => {
+            props.controller.leaveField("$path")
+            props.controller.settle()
+          }}
+          onChange={(event) => {
+            setValue(PageTree.join(under, event.currentTarget.value))
+            props.controller.schedule()
+          }}
+        />
+      </span>
+      <div className="fld-about" id={about}>
+        {problem === undefined ? (
+          props.editing.created ? (
+            <span className="hint">Folgt dem Titel, bis du sie selbst änderst.</span>
+          ) : (
+            isOnline && <span className="hint">Die alte Adresse leitet nach dem Veröffentlichen auf die neue weiter.</span>
+          )
+        ) : (
+          <span className="problem" role="alert">
+            <span className="problem-mk" aria-hidden="true">!</span> {problem}
+          </span>
+        )}
+      </div>
       <label className="fld-l" htmlFor={`${id}-under`}>
         Liegt unter
       </label>
@@ -141,34 +205,6 @@ function Place(props: { readonly editing: Editor.Editing; readonly controller: E
           props.controller.settle()
         }}
       />
-      <label className="fld-l fld-l-next" htmlFor={`${id}-slug`}>
-        Adresse
-      </label>
-      <span className="addr">
-        <span className="addr-pre">/{under === null ? "" : `${under}/`}</span>
-        <input
-          id={`${id}-slug`}
-          className={problem === undefined ? "in" : "in bad"}
-          type="text"
-          value={slug}
-          aria-invalid={problem !== undefined}
-          aria-describedby={about}
-          onBlur={props.controller.settle}
-          onChange={(event) => {
-            setValue(PageTree.join(under, event.currentTarget.value))
-            props.controller.schedule()
-          }}
-        />
-      </span>
-      <div className="fld-about" id={about}>
-        {problem === undefined ? (
-          isOnline && <span className="hint">Die alte Adresse leitet nach dem Veröffentlichen auf die neue weiter.</span>
-        ) : (
-          <span className="problem" role="alert">
-            <span className="problem-mk" aria-hidden="true">!</span> {problem}
-          </span>
-        )}
-      </div>
     </div>
   )
 }
@@ -198,7 +234,10 @@ export function ForeignSlug(props: { readonly lang: string; readonly controller:
           placeholder={Predicate.isString(path) ? PageTree.slug(path) : ""}
           aria-invalid={problem !== undefined}
           aria-describedby={`${id}-about`}
-          onBlur={props.controller.settle}
+          onBlur={() => {
+            props.controller.leaveField(key)
+            props.controller.settle()
+          }}
           onChange={(event) => {
             const next = event.currentTarget.value
             // A slug keeps the source it has; the server gives a new one its own.

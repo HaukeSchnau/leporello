@@ -15,6 +15,7 @@ final readonly class Picture
     /**
      * @param Source $webp empty where the host could not write WebP
      * @param Source $fallback JPEG, or PNG for a PNG
+     * @param ?string $focus the point that stays visible, as CSS says a position
      */
     public function __construct(
         public string $url,
@@ -23,5 +24,6 @@ final readonly class Picture
         public ?string $alt,
         public array $webp,
         public array $fallback,
+        public ?string $focus = null,
     ) {}
 }

@@ -15,7 +15,7 @@ const open = async (page: Page, site: Site) => {
   await page.getByLabel("Passwort").fill(PASSWORD)
   await page.getByRole("button", { name: "Anmelden" }).click()
   await site.secondFactor(page)
-  await expect(page.getByRole("navigation", { name: "Seiten" })).toBeVisible()
+  await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
   await page.goto(`${site.url}/panel/#/seiten/${BACKSTUBE}`)
   await page
     .getByRole("navigation", { name: "Abschnitte" })
@@ -31,13 +31,13 @@ for (const width of [1440, 390]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: width === 390 ? 844 : 900 } })
 
-    test("tall items show one line each, and a new one starts at the top with the focus in it", async ({ page, site }) => {
+    test("tall items show one line each, and a new one opens in its place with the focus in it", async ({ page, site }) => {
       const list = await open(page, site)
       const lines = list.locator("[aria-expanded]")
       await expect(lines).toHaveText(["Mo–Fr", "So"])
       await expect(list.getByRole("textbox")).toHaveCount(0)
 
-      await list.getByRole("button", { name: "Oben hinzufügen" }).click()
+      await list.getByRole("button", { name: "+ Eintrag vor Eintrag 1" }).click()
       await expect(list.getByRole("group", { name: "Eintrag 1" }).getByLabel("Tage (Pflichtfeld)")).toBeFocused()
       const long = "Heiligabend und alle Tage davor, an denen wir schon um fünf Uhr öffnen und am Mittag schließen"
       await page.keyboard.type(long)
@@ -52,14 +52,13 @@ for (const width of [1440, 390]) {
       expect(zeiten.map((item: { fields: { tage: string } }) => item.fields.tage)).toEqual([long, "Mo–Fr", "So"])
     })
 
-    test("a closed item says that something in it is missing, and holds the Publish back", async ({ page, site }) => {
+    test("a closed item says that something in it is missing", async ({ page, site }) => {
       const list = await open(page, site)
       const line = list.locator("[aria-expanded]").first()
       await line.click()
       await list.getByRole("group", { name: "Eintrag 1" }).getByLabel("Tage (Pflichtfeld)").fill("")
-      await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
       await line.click()
-      await expect(line).toHaveText("7–18 Uhr (unvollständig)")
+      await expect(line).toHaveText("7–18 UhrTage fehlt")
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(line).toHaveText("Mo–Fr")
     })

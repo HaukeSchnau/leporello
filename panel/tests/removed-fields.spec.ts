@@ -1,7 +1,7 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { ABLAUF, EMAIL, expect, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
+import { ABLAUF, EMAIL, expect, go, KONTAKT, KURS, PASSWORD, type Site, test } from "./site.ts"
 
 // An update of the Site removes a Field, a Section type or a list's sub-field that a draft on the server, or
 // the live Page, still holds. Nobody is locked out of the Page by it: what was typed there shows to copy, and
@@ -50,7 +50,7 @@ const save = (page: Page, record: string, changes: ReadonlyArray<{ readonly page
 const update = async (page: Page, site: Site, pieces: Readonly<Record<string, string>>) => {
   let php = await site.read(SCHEMA)
   for (const [piece, instead] of Object.entries(pieces)) {
-    expect(php, piece).toContain(piece)
+    expect(php.split(piece), `The Schema has this once: ${piece}`).toHaveLength(2)
     php = php.replace(piece, instead)
   }
   await site.write(SCHEMA, php)
@@ -87,7 +87,7 @@ for (const width of [1440, 390]) {
 
       await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
       await expect(field(page, "Titel (Pflichtfeld)")).toHaveValue("Kurs am Hafen")
-      await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+      await expect(status(page)).toContainText("1 Änderung wartet")
       await shot(page, "entwurf-feld-weg")
       await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
       await publish(page)
@@ -124,8 +124,8 @@ for (const width of [1440, 390]) {
       await publish(page)
       expect((await live(site, "termine/brotbackkurs")).title).toBe("Kurs am Hafen")
 
-      if (width < 900) await page.getByRole("link", { name: "Leporello" }).click()
-      await page.getByRole("link", { name: /Neuer Raum/ }).click()
+      await go(page, "Start")
+      await page.getByRole("main").getByRole("link", { name: /Neuer Raum/ }).click()
       await expect(page.getByRole("region", { name: "Vorschlag", exact: true })).toContainText("„raum“ gibt es auf der Website nicht mehr. So kann der Vorschlag nicht online gehen")
       await shot(page, "vorschlag-feld-weg")
     })
@@ -145,7 +145,7 @@ for (const [name, instead] of [
     await update(page, site, { [TEXT_FIELD]: instead })
 
     await field(page, "Titel (Pflichtfeld)").fill("Die Backstube")
-    await expect(status(page)).toContainText("1 Änderung, nicht veröffentlicht")
+    await expect(status(page)).toContainText("1 Änderung wartet")
     await page.getByRole("button", { name: /^Abschnitt 3:/ }).first().click()
     const text = formular(page).getByRole("textbox", { name: "Text" })
     await expect(text).toContainText("Unser Brot")
@@ -193,11 +193,12 @@ test("whatever the Content holds, the panel stays on the screen", async ({ page,
     value = one
     await page.reload()
     const shown = JSON.stringify(one)
-    await expect(page.getByRole("navigation", { name: "Seiten" }), shown).toBeVisible()
+    await expect(page.getByRole("navigation", { name: "Bereiche" }), shown).toBeVisible()
+    await expect(page.getByRole("button", { name: /^Abschnitt 1:/ }).first(), shown).toBeVisible()
     for (const section of [2, 3]) {
       const entry = page.getByRole("button", { name: new RegExp(`^Abschnitt ${section}:`) }).first()
       if ((await entry.count()) > 0) await entry.click()
-      await expect(page.getByRole("navigation", { name: "Seiten" }), shown).toBeVisible()
+      await expect(page.getByRole("navigation", { name: "Bereiche" }), shown).toBeVisible()
     }
     if (shown.includes("früher")) await expect(page.getByText("In diesem Text ist etwas, das sich hier nicht bearbeiten lässt.")).toBeVisible()
   }
@@ -404,7 +405,7 @@ test("a Page with a Section whose type is gone is edited and published as ever",
 
   await expect(gone(page)).toContainText("Kuchen vom Hafen")
   await expect(gone(page)).toContainText("Kuchen vom Deich")
-  await expect(status(page)).toContainText("Alles ist veröffentlicht")
+  await expect(status(page)).toHaveText("Online")
   await expect.poll(() => pending(site)).toEqual([])
   await field(page, "Titel (Pflichtfeld)").fill("Die Backstube")
   await page.getByRole("button", { name: /^Abschnitt 2:/ }).first().click()
@@ -431,7 +432,7 @@ test("a photo's description shows to copy when the Field that showed the photo i
   ])
   expect(bild).toBe(file)
 
-  await update(page, site, { [RAUM]: "", "            Image::make('bild', 'Bild')->required(),\n": "" })
+  await update(page, site, { [RAUM]: "", "            Image::make('bild', 'Bild')->required(),\n            Link::make('anmeldung'": "            Link::make('anmeldung'" })
 
   await expect(gone(page).getByRole("group", { name: "Beschreibung des Bildes" })).toContainText("Der Laib im Hafenspeicher")
   await field(page, "Untertitel").fill("Mit Blick aufs Wasser")

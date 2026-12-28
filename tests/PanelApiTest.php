@@ -325,7 +325,7 @@ final class PanelApiTest extends TestCase
         $refused = $this->request('PUT', '/panel/api/pages/' . self::KURS . '/change-set', ['Cookie' => $this->anna['cookie'], 'X-Leporello-Csrf' => $this->anna['csrf'], 'Content-Type' => 'application/json'], '{"rev":0,"changes":[{"field":"title","after":"Brotbackkurs am Hafen"}]}');
 
         self::assertSame(400, $refused['status']);
-        self::assertStringContainsString('Lade das Panel neu.', $refused['body']);
+        self::assertStringContainsString('Lade die Seite neu.', $refused['body']);
         self::assertNull($this->pendingFile());
     }
 
@@ -609,7 +609,7 @@ final class PanelApiTest extends TestCase
         $response = $this->autosave(self::KURS, 0, ['bild' => 'md_01JFQD00000000000000000000']);
 
         self::assertSame(422, $response['status'], $response['body']);
-        self::assertSame([['field' => 'bild', 'code' => 'wrongKind', 'message' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus der Mediathek oder lade eine hoch.']], self::decode($response['body'])['problems']);
+        self::assertSame([['field' => 'bild', 'code' => 'wrongKind', 'message' => 'Diese Art von Datei passt nicht in dieses Feld. Wähl eine andere aus oder lade eine hoch.']], self::decode($response['body'])['problems']);
     }
 
     public function testAConflictedSetGoesLiveOnlyOnceTheEditorSavesItAgain(): void

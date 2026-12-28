@@ -12,6 +12,8 @@ use Leporello\Doctor;
 use Leporello\Forms\Inbox;
 use Leporello\Forms\Outcome;
 use Leporello\Mcp\Server;
+use Leporello\Media\Library;
+use Leporello\Media\Upload;
 use Leporello\Render\Feed;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\OldAddresses;
@@ -29,6 +31,11 @@ use Leporello\SiteFiles;
  */
 final class Front
 {
+    /** A version of a media file, or one of its widths, by the name it was stored under. */
+    private const string MEDIA = '~\A/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16}(?:-[1-9][0-9]{0,3})?\.(?:' . Upload::EXTENSION . '))\z~';
+    /** A document by an address with a readable name at its end, which may be any: the hash before it says which version. */
+    private const string DOCUMENT = '~\A/media/(md_[0-9A-HJKMNP-TV-Z]{26})/([0-9a-f]{16})/[^/]+\.pdf\z~';
+
     public static function serve(string $webspace, string $release): void
     {
         ini_set('display_errors', '0');
@@ -37,7 +44,11 @@ final class Front
         header_remove('X-Powered-By');
 
         try {
-            [$status, $body, $headers] = self::answer(SiteFiles::release($webspace, $release));
+            $answer = self::answer(SiteFiles::release($webspace, $release));
+            if ($answer === null) {
+                return;
+            }
+            [$status, $body, $headers] = $answer;
         } catch (\Throwable $e) {
             error_log("Leporello: $e");
             [$status, $body, $headers] = [500, self::statusPage('Internal Server Error'), []];
@@ -64,11 +75,15 @@ final class Front
                 header("$name: $line", replace: $i === 0);
             }
         }
-        echo $body;
+        if ($body instanceof \Closure) {
+            $body();
+        } else {
+            echo $body;
+        }
     }
 
-    /** @return array{int, string, array<string, string>} status, body and extra headers */
-    private static function answer(SiteFiles $site): array
+    /** @return array{int, string|\Closure(): void, array<string, string>}|null status, body or what prints it, and extra headers, or null when a file is sent already */
+    private static function answer(SiteFiles $site): ?array
     {
         if (!in_array(self::host(), $site->config()->hosts, true) && !Serve::takes(self::host())) {
             return [421, self::statusPage('Misdirected Request'), []];
@@ -121,6 +136,9 @@ final class Front
             // Before migrating too: a backup must work while the Content is behind the release.
             return (new SnapshotEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
+        if (str_starts_with($path, BackupEndpoint::PREFIX)) {
+            return (new BackupEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
+        }
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (!Migrate::caughtUp($site)) {
             return self::whileMigrating($site, $path);
@@ -134,7 +152,17 @@ final class Front
             return Preview::land($site, self::server('REQUEST_METHOD'), substr($path, strlen(Preview::PREFIX)));
         }
         if (str_starts_with($path, PanelApi::PREFIX)) {
-            return (new PanelApi($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
+            [$api, $request] = [new PanelApi($site), Request::fromGlobals($path, $site->config()->trustedProxies)];
+            $file = $api->file($request);
+            if (is_string($file)) {
+                // A document opens in the tab, since whoever looks at it here wants to read it.
+                header('Cache-Control: private, no-store');
+                Serve::send($file);
+
+                return null;
+            }
+
+            return $file ?? $api->answer($request);
         }
         if (OAuth::handles($path)) {
             return (new OAuth($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
@@ -159,6 +187,28 @@ final class Front
             }
 
             return (new Server($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
+        }
+        if (preg_match(self::MEDIA, $path, $media) === 1) {
+            // The web server hands out the current version itself, and PHP hears of the others.
+            $current = Library::of($site)->insteadOf($media[1], $media[2]);
+            if ($current !== null) {
+                return [302, self::statusPage('Found'), ['Location' => $current]];
+            }
+        }
+        if (preg_match(self::DOCUMENT, $path, $media) === 1) {
+            $library = Library::of($site);
+            $current = $library->insteadOf($media[1], "$media[2].pdf");
+            if ($current !== null) {
+                return [302, self::statusPage('Found'), ['Location' => $current]];
+            }
+            $file = $library->holds($media[1]) ? $library->stored($media[1], "$media[2].pdf") : null;
+            if ($file !== null) {
+                // Apache serves it itself. This is for a host without `.htaccess`.
+                header('Content-Disposition: attachment');
+                Serve::send($file);
+
+                return null;
+            }
         }
         $page = static fn (Renderer $renderer, ?Outcome $outcome = null): array => self::page($site, $path, $renderer, $cache, $outcome);
         if ($previewCookie === '') {

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react"
 import type { Api } from "./Api.ts"
 import { Editor } from "./Editor.ts"
 import { PageTree } from "./PageTree.ts"
+import { OneTab } from "./OneTab.ts"
 
 // The way from the panel to the website: the Page as visitors see it now, at the address they use.
 
@@ -11,27 +12,16 @@ export const useWebsiteUrl = (page: Api.PageSummary | undefined): string | undef
   return (lang === null ? undefined : page?.urls[lang]) ?? Object.values(page?.urls ?? {})[0]
 }
 
-/** Above the page preview: opens the public Page, or says why there is none to open. */
+/** Above the page preview: opens the public Page while there is one. */
 export function WebsiteLink(props: { readonly page: Api.PageSummary | undefined }) {
   const url = useWebsiteUrl(props.page)
-  const count = useAtomValue(Editor.countAtom)
-  if (props.page === undefined) return null
-  if (url === undefined)
-    return (
-      <p className="web hint">
-        {props.page.created === true ? "Diese Seite ist noch nicht auf der Website. Sobald du sie veröffentlichst, kannst du sie hier öffnen." : "Diese Seite ist auf der Website gerade nicht zu sehen."}
-      </p>
-    )
+  // The bar says whether the Page is online.
+  if (props.page === undefined || url === undefined) return null
   return (
     <p className="web">
-      <a className="btn-sm web-a" href={url} target="_blank" rel="noreferrer">
+      <a className="btn-sm web-a" href={url} target={OneTab.WEBSITE}>
         Seite auf der Website ansehen
-      </a>{" "}
-      <span className="web-url">
-        {window.location.host}
-        {url}
-      </span>
-      {count > 0 && <span className="web-note hint">Deine Änderungen siehst du dort erst nach dem Veröffentlichen.</span>}
+      </a>
     </p>
   )
 }
@@ -42,7 +32,7 @@ export function Address(props: { readonly page: Api.PageSummary | undefined; rea
   return url === undefined ? (
     <span className="card-sub">{PageTree.url(props.path)}</span>
   ) : (
-    <a className="card-sub" href={url} target="_blank" rel="noreferrer">
+    <a className="card-sub" href={url} target={OneTab.WEBSITE}>
       {window.location.host}
       {url}
     </a>
@@ -53,7 +43,7 @@ export function Address(props: { readonly page: Api.PageSummary | undefined; rea
 export function SeeOnline(props: { readonly page: Api.PageSummary | undefined }) {
   const url = useWebsiteUrl(props.page)
   return url === undefined ? null : (
-    <a className="web-see" href={url} target="_blank" rel="noreferrer">
+    <a className="web-see" href={url} target={OneTab.WEBSITE}>
       Seite ansehen
     </a>
   )

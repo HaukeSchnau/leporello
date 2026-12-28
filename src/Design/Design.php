@@ -93,7 +93,7 @@ final readonly class Design
         $takesPages = array_keys(array_filter(is_array($dump['sectionTypes'] ?? null) ? $dump['sectionTypes'] : [], static fn (mixed $type): bool => is_array($type) && ($type['tones'] ?? []) === []));
         $tokens = self::tokens($tones, $colours, $takesPages);
 
-        $bundled = [self::IMAGES, $tokens];
+        $bundled = [self::IMAGES . $schema->cropCss(), $tokens];
         $named = Assets::of($code);
         $problems = [...$problems, ...$named->problems];
         $assets = $named->files;

@@ -19,7 +19,10 @@ final readonly class Image implements \Stringable
     /** The width of the plain `src`, for browsers that read no `srcset`. */
     private const int SRC_WIDTH = 1600;
 
-    /** @param ?string $media the media ID the value names */
+    /**
+     * @param ?string $media the media ID the value names
+     * @param (\Closure(string): void)|null $onCut hears of each shape the photo is cut to
+     */
     public function __construct(
         public string $page,
         public string $field,
@@ -28,16 +31,17 @@ final readonly class Image implements \Stringable
         private ?Picture $picture,
         private ?File $file,
         private ?FieldTags $tags = null,
+        private ?\Closure $onCut = null,
     ) {}
 
     public function __toString(): string
     {
-        return (string) $this->url;
+        return (string) $this->url();
     }
 
     public function raw(): string
     {
-        return $this->url->raw();
+        return $this->url()->raw();
     }
 
     public function isEmpty(): bool
@@ -48,6 +52,8 @@ final readonly class Image implements \Stringable
     /** Its master's URL. `url()->absolute()` is the one for Open Graph. */
     public function url(): Url
     {
+        $this->tags?->note($this->field, $this->url->raw());
+
         return $this->url;
     }
 
@@ -86,6 +92,12 @@ final readonly class Image implements \Stringable
         return $this->picture?->height;
     }
 
+    /** The point that stays visible, as CSS says a position: `30% 20%`. For a `background-position` of the template's own; img() has it already. */
+    public function position(): string
+    {
+        return $this->picture->focus ?? '50% 50%';
+    }
+
     /**
      * The image as `<picture>`: WebP for browsers that read it, the JPEG (or PNG) for the rest, and the
      * file's alt text in the page's language. The bundle's first rule (Design::IMAGES) gives the `<picture>` no box, so CSS lays the `<img>` out as
@@ -97,12 +109,16 @@ final readonly class Image implements \Stringable
      * @param ?string $class the `<img>`'s class
      * @param 'lazy'|'eager'|null $loading lazy unless $fetchpriority is high
      * @param 'high'|'low'|'auto'|null $fetchpriority `high` for the one large image a visitor sees first
+     * @param ?\BackedEnum $crop the shape to cut it to, one of `\Site\Crop`, which the Schema declares with crops()
      */
-    public function img(string $sizes = '100vw', Text|string|null $alt = null, ?string $class = null, ?string $loading = null, ?string $fetchpriority = null): string
+    public function img(string $sizes = '100vw', Text|string|null $alt = null, ?string $class = null, ?string $loading = null, ?string $fetchpriority = null, ?\BackedEnum $crop = null): string
     {
         $picture = $this->picture;
         if ($picture === null) {
             return '';
+        }
+        if ($crop !== null && $this->onCut !== null) {
+            ($this->onCut)((string) $crop->value);
         }
         $alt = $alt instanceof Text ? $alt->raw() : $alt ?? $picture->alt ?? '';
         $src = $picture->url;
@@ -112,7 +128,9 @@ final readonly class Image implements \Stringable
             }
         }
 
-        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority];
+        // The panel finds a picture by its address, as it finds a text by its words.
+        $this->tags?->note($this->field, $src);
+        $attributes = ['class' => $class, 'loading' => $loading ?? ($fetchpriority === 'high' ? 'eager' : 'lazy'), 'fetchpriority' => $fetchpriority, 'data-crop' => $crop?->value, 'style' => $picture->focus === null ? null : "object-position: $picture->focus"];
         $more = '';
         foreach (array_filter($attributes, is_string(...)) as $name => $value) {
             $more .= " $name=\"" . self::escaped($value) . '"';

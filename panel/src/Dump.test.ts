@@ -10,6 +10,7 @@ const dump = Schema.decodeUnknownSync(Dump.Shape)({
   embeds: {},
   fieldTypes: {},
   sectionTypes: {},
+  forms: {},
   tones: {},
   templates: {
     termin: {

@@ -9,13 +9,13 @@ import { Typed } from "./Typed.ts"
 
 const when = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeStyle: "short" })
 const at = (time: string) => when.format(new Date(time))
-const count = (n: number) => (n === 1 ? "1 Nachricht" : `${n} Nachrichten`)
+const count = (n: number) => (n === 1 ? "1 Anfrage" : `${n} Anfragen`)
 
 type Failure = Api.Unauthorized | Api.Stale | Api.Conflicted | Api.Invalid | Api.Refused | Api.Offline
 type Change = (effect: Effect.Effect<ReadonlyArray<Submissions.Form>, Failure>, done: string) => void
 
 /** What visitors sent through each of the Site's forms: read, export, delete, and how long they are kept. */
-export function Nachrichten({ session }: { readonly session: Api.Session }) {
+export function Anfragen({ session }: { readonly session: Api.Session }) {
   const registry = useContext(RegistryContext)
   const [forms, setForms] = useState<ReadonlyArray<Submissions.Form> | null>(null)
   const [done, setDone] = useState<string | null>(null)
@@ -42,10 +42,10 @@ export function Nachrichten({ session }: { readonly session: Api.Session }) {
   useEffect(() => void run(Submissions.all, null), [run])
 
   return (
-    <section className="card sbm" aria-labelledby="nachrichten-h">
+    <section className="card sbm" aria-labelledby="anfragen-h">
       <header className="card-h">
-        <h1 className="card-t" id="nachrichten-h">
-          Nachrichten
+        <h1 className="card-t" id="anfragen-h">
+          Anfragen
         </h1>
         <span className="card-sub">Was Besucher über die Formulare geschickt haben</span>
       </header>
@@ -59,7 +59,7 @@ export function Nachrichten({ session }: { readonly session: Api.Session }) {
       </p>
       {forms === null && problem === null && (
         <p className="mat-empty" aria-busy="true">
-          Die Nachrichten werden geladen …
+          Die Anfragen werden geladen …
         </p>
       )}
       {forms?.length === 0 && <p className="card-lead">Diese Website hat kein Formular.</p>}
@@ -85,7 +85,7 @@ function FormSubmissions({ form, csrf, busy, change }: FormProps) {
         <h2 className="card-t" id={`form-${form.name}`}>
           {form.label}
         </h2>
-        <span className="card-sub">{form.submissions.length === 0 ? "Noch keine Nachricht" : count(form.submissions.length)}</span>
+        <span className="card-sub">{form.submissions.length === 0 ? "Noch keine Anfrage" : count(form.submissions.length)}</span>
         {form.submissions.length > 0 && (
           <a className="btn-sm sbm-csv" href={Submissions.exportUrl(form.name)} download>
             Als CSV herunterladen
@@ -142,13 +142,13 @@ function Entry(props: { readonly form: string; readonly submission: Submissions.
         </dl>
         {asking ? (
           <p className="sbm-ask">
-            Die Nachricht ist danach endgültig weg.{" "}
+            Die Anfrage ist danach endgültig weg.{" "}
             <button
               className="btn-sm"
               type="button"
               autoFocus
               disabled={busy}
-              onClick={() => change(Submissions.remove({ csrf, form, id: submission.id }), "Die Nachricht ist gelöscht.")}
+              onClick={() => change(Submissions.remove({ csrf, form, id: submission.id }), "Die Anfrage ist gelöscht.")}
             >
               Endgültig löschen
             </button>{" "}
@@ -185,7 +185,7 @@ function Retention({ form, csrf, busy, change }: FormProps) {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     if (deleted > 0 && !asking) return setAsking(true)
-    change(Submissions.keepFor({ csrf, form: form.name, days }), `Gespeichert. Leporello bewahrt Nachrichten jetzt ${days === 1 ? "einen Tag" : `${days} Tage`} auf.`)
+    change(Submissions.keepFor({ csrf, form: form.name, days }), `Gespeichert. Leporello bewahrt Anfragen jetzt ${days === 1 ? "einen Tag" : `${days} Tage`} auf.`)
   }
 
   return (
@@ -212,7 +212,7 @@ function Retention({ form, csrf, busy, change }: FormProps) {
           Speichern
         </button>
       )}
-      <p className="hint">Danach löscht Leporello jede Nachricht von selbst. Der Zeitraum muss zu deiner Datenschutzerklärung passen.</p>
+      <p className="hint">Danach löscht Leporello jede Anfrage von selbst. Der Zeitraum muss zu deiner Datenschutzerklärung passen.</p>
       {asking && deleted > 0 && (
         <p className="sbm-ask" role="alert">
           {count(deleted)} {deleted === 1 ? "ist" : "sind"} schon älter und {deleted === 1 ? "wird" : "werden"} sofort gelöscht.{" "}

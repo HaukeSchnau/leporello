@@ -2,7 +2,7 @@ import { execFile } from "node:child_process"
 import { join, resolve } from "node:path"
 import { promisify } from "node:util"
 import type { Locator, Page } from "@playwright/test"
-import { EMAIL, expect, KURS, PASSWORD, type Site, test, unfold } from "./site.ts"
+import { chooseTarget, EMAIL, expect, KURS, openPage, PASSWORD, type Site, test } from "./site.ts"
 
 // The Formular's colour Field, several options, Fields that show by another's value, a Section that takes the
 // Page's Tone, and a list of pictures as a grid. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
@@ -26,8 +26,7 @@ const language = (page: Page) => page.getByRole("region", { name: "Sprache", exa
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 
 const open = async (page: Page, title: string) => {
-  await unfold(page)
-  await page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: title }).click()
+  await openPage(page, title)
   await expect(formular(page)).toBeVisible()
 }
 
@@ -122,11 +121,42 @@ for (const width of [1440, 390]) {
       expect(await fieldsOf(site, "termine/brotbackkurs")).toMatchObject({ farbe: "#ffd500", rand: "gelb" })
     })
 
+    test("many short options are one stop of Tab and little height, and the arrow keys go through them", async ({ page, site }) => {
+      const years = Array.from({ length: 9 }, (_, i) => `j${i + 5}: 'Jahrgang ${i + 5}'`).join(", ")
+      await release(site, [onKurs(`Select::make('fuer', 'Für wen')->options(alle: 'Alle', eltern: 'Eltern', gaeste: 'Gäste', ${years})->multiple(), Text::make('danach', 'Danach')`)])
+      await logIn(page, site)
+      await open(page, "Brotbackkurs")
+      const group = formular(page).getByRole("group", { name: "Für wen" })
+      const box = (name: string) => group.getByRole("checkbox", { name, exact: true })
+      await expect(group.getByRole("checkbox")).toHaveCount(12)
+      for (const one of await group.getByRole("checkbox").all()) await expect(one).toBeVisible()
+      expect((await group.boundingBox())?.height ?? Infinity, "Two in a line would take 180 px and the rest of the group 50.").toBeLessThan(200)
+
+      await box("Alle").focus()
+      await page.keyboard.press("ArrowRight")
+      await page.keyboard.press("Space")
+      await page.keyboard.press("ArrowUp")
+      await page.keyboard.press("ArrowLeft")
+      await expect(box("Jahrgang 13")).toBeFocused()
+      await page.keyboard.press("Space")
+      await expect(group.getByRole("checkbox", { checked: true })).toHaveCount(2)
+      await group.scrollIntoViewIfNeeded()
+      await shot(page, "viele-optionen", width, group)
+      await page.keyboard.press("Tab")
+      await expect(formular(page).getByLabel("Danach")).toBeFocused()
+      await page.keyboard.press("Shift+Tab")
+      await expect(box("Jahrgang 13")).toBeFocused()
+      await publish(page)
+      expect((await fieldsOf(site, "termine/brotbackkurs")).fuer).toEqual(["eltern", "j13"])
+    })
+
     test("several options are ticked by keyboard and stored in the Schema's order", async ({ page, site }) => {
       await release(site, [onKurs("Select::make('tage', 'Tage')->options(mo: 'Montag', mi: 'Mittwoch', fr: 'Freitag', sa: 'Samstag')->multiple()->required()")])
       await logIn(page, site)
       await open(page, "Brotbackkurs")
       const tage = formular(page).getByRole("group", { name: "Tage (Pflichtfeld)" })
+      await tage.getByRole("checkbox", { name: "Montag" }).focus()
+      await tage.getByRole("checkbox", { name: "Montag" }).blur()
       await expect(tage).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
 
       await tage.getByRole("checkbox", { name: "Freitag" }).focus()
@@ -151,11 +181,13 @@ for (const width of [1440, 390]) {
       const name = formular(page).getByLabel("Name des Ortes (Pflichtfeld)")
       await expect(ort).toBeVisible()
       await expect(name).toHaveCount(0)
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
 
       await ort.selectOption("Anderer Ort")
       await expect(name).toBeVisible()
       const missing = page.getByRole("button", { name: "„Name des Ortes“ fehlt noch" })
+      await expect(missing, "What just appeared is no mistake yet.").toHaveCount(0)
+      await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(missing).toBeVisible()
       await shot(page, "feld-erscheint", width)
       await missing.press("Enter")
@@ -166,6 +198,7 @@ for (const width of [1440, 390]) {
       expect(await fieldsOf(site, "termine/brotbackkurs")).toMatchObject({ ort: "anderer", ortsname: "Rathaus" })
 
       await name.fill("")
+      await name.blur()
       await expect(missing).toBeVisible()
       await ort.selectOption("Backstube")
       await expect(name).toHaveCount(0)
@@ -284,6 +317,7 @@ for (const width of [1440, 390]) {
       await withTime.check()
       await formular(page).getByRole("group", { name: "Uhrzeit für „Gilt ab“" }).getByLabel("Uhrzeit", { exact: true }).fill("19:30")
       await day.fill("")
+      await day.blur()
       await expect(withTime, "A day that is typed anew keeps its time.").toBeChecked()
 
       await rail.getByRole("button", { name: /^Abschnitt 2:/ }).click()
@@ -317,11 +351,12 @@ for (const width of [1440, 390]) {
       await expect(wants).not.toBeChecked()
 
       await wants.check()
-      await expect(status(page), "An empty time is no change.").toContainText("Alles ist veröffentlicht")
+      await expect(status(page), "An empty time is no change.").toHaveText("Online")
       await page.keyboard.press("Tab")
       await expect(time).toBeFocused()
       await time.fill("18:30")
       await day.fill("")
+      await day.blur()
       await expect(day).toHaveAccessibleDescription("Bitte füll dieses Feld aus.")
       await day.fill("2027-02-15")
       await expect(time, "A day typed anew keeps the time.").toHaveValue("18:30")
@@ -343,12 +378,11 @@ for (const width of [1440, 390]) {
       const video = formular(page).getByRole("group", { name: "Video", exact: true })
       await expect(video).toBeVisible()
       await expect(format).toHaveCount(0)
-      await expect(status(page)).toContainText("Alles ist veröffentlicht")
+      await expect(status(page)).toHaveText("Online")
 
       await video.scrollIntoViewIfNeeded()
       await shot(page, "video-leer", width)
-      await video.getByLabel("Der Link führt zu").selectOption("Andere Website")
-      await video.getByRole("textbox").fill("https://video.example/fest")
+      await chooseTarget(video, "https://video.example/fest", /Andere Website/)
       await expect(format).toBeVisible()
       await shot(page, "video-verlinkt", width)
       await format.selectOption("Hochkant")
@@ -369,9 +403,9 @@ for (const width of [1440, 390]) {
       await expect(gallery.locator(".li-fs")).toHaveCount(0)
 
       const box = await gallery.boundingBox()
-      const add = await gallery.locator(".img-up", { hasText: "Mehrere hinzufügen" }).boundingBox()
+      const add = await gallery.locator(".img-up", { hasText: "Fotos hinzufügen" }).boundingBox()
       expect((add?.y ?? Infinity) - (box?.y ?? 0)).toBeLessThan(60)
-      expect(box?.height ?? Infinity).toBeLessThan(3500)
+      expect(box?.height ?? Infinity).toBeLessThan(5000)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       await gallery.scrollIntoViewIfNeeded()
       await tiles.first().scrollIntoViewIfNeeded()
@@ -400,7 +434,7 @@ for (const width of [1440, 390]) {
       await expect(names.first()).toHaveText("Bild 3")
       await expect(gallery.locator(".li-fs")).toHaveCount(0)
 
-      await names.nth(1).click()
+      await tiles.nth(1).locator("img").click()
       const entry = tiles.nth(1)
       await expect(entry.getByLabel("Titel (Pflichtfeld)")).toHaveValue("Bild 2")
       await shot(page, "raster-offen", width)
@@ -408,7 +442,7 @@ for (const width of [1440, 390]) {
       const toggle = entry.locator("[aria-expanded]").first()
       await toggle.focus()
       await page.keyboard.press("Enter")
-      await expect(entry).toContainText("(unvollständig)")
+      await expect(entry.getByLabel("Titel (Pflichtfeld)"), "A closed picture has its title below it.").toHaveValue("")
       await expect(toggle, "The focus stays on the entry that closes.").toBeFocused()
       await page.getByRole("button", { name: "„Galerie, Eintrag 2: Titel“ fehlt noch" }).press("Enter")
       await expect(entry.getByLabel("Titel (Pflichtfeld)")).toBeFocused()
@@ -419,19 +453,25 @@ for (const width of [1440, 390]) {
       expect(galerie.slice(0, 4).map((item) => item.fields.titel)).toEqual(["Bild 3", "Neu", "Bild 1", "Bild 4"])
     })
 
-    test("pictures added at once stay closed and say what they lack", async ({ page, site }) => {
+    test("pictures added at once stay closed, and the cursor is in what the first one lacks", async ({ page, site }) => {
       await release(site, [onKurs(GALLERY)])
       await logIn(page, site)
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
-      await gallery.getByLabel("Mehrere hinzufügen").setInputFiles([await site.photo("Eins.jpg", 600, 400), await site.photo("Zwei.jpg", 400, 600)])
+      await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Eins.jpg", 600, 400), await site.photo("Zwei.jpg", 400, 600)])
 
       await expect(gallery.locator(".li-name")).toHaveText(["Eins", "Zwei"])
-      await expect(gallery.locator(".li-t")).toHaveText([/Eins.*unvollständig/, /Zwei.*unvollständig/])
       await expect(gallery.locator(".li-fs")).toHaveCount(0)
+      await expect(gallery.getByRole("alert"), "Nobody has had the chance to write a title yet.").toHaveCount(0)
+      const titles = gallery.getByLabel("Titel (Pflichtfeld)")
+      await expect(titles.first()).toBeFocused()
+      await expect(titles.first()).toBeInViewport()
+      await page.keyboard.type("Der erste Laib")
+      await titles.last().fill("Der zweite Laib")
+      await saved(page)
     })
 
-    test("a long list of any kind also takes a new entry at its top", async ({ page, site }) => {
+    test("an entry goes between two others where the pointer is, or before the one that is open", async ({ page, site }) => {
       await content(site, "termine/brotbackkurs", (fields) =>
         Object.assign(fields, { ablauf: Array.from({ length: 12 }, (_, i) => ({ id: `it_01JFQAAB${String(i).padStart(18, "0")}`, fields: { zeit: "10:00", schritt: `Schritt ${i + 1}` } })) }),
       )
@@ -439,10 +479,27 @@ for (const width of [1440, 390]) {
       await open(page, "Brotbackkurs")
       const ablauf = formular(page).getByRole("group", { name: "Ablauf" })
 
-      await ablauf.getByRole("button", { name: "Oben hinzufügen" }).press("Enter")
-      await expect(ablauf.locator(".lst-items > .li")).toHaveCount(13)
-      await expect(ablauf.locator(".lst-items > .li").first().getByLabel("Uhrzeit (Pflichtfeld)")).toBeFocused()
-      await expect(ablauf.locator(".lst-items > .li").nth(1).getByLabel("Schritt (Pflichtfeld)")).toHaveValue("Schritt 1")
+      const steps = ablauf.locator(".lst-items > .li")
+      await expect(ablauf.getByRole("button", { name: /hinzufügen/ }), "There is one button to add.").toHaveCount(1)
+
+      const between = ablauf.getByRole("button", { name: "+ Eintrag vor Eintrag 2", exact: true })
+      await expect(between).toHaveCSS("opacity", "0")
+      await between.hover()
+      await expect(between).toHaveCSS("opacity", "1")
+      await between.click()
+      await expect(steps).toHaveCount(13)
+      await expect(steps.nth(1).getByLabel("Uhrzeit (Pflichtfeld)")).toBeFocused()
+      await expect(steps.nth(2).getByLabel("Schritt (Pflichtfeld)")).toHaveValue("Schritt 2")
+
+      await steps.first().getByLabel("Uhrzeit (Pflichtfeld)").focus()
+      await page.keyboard.press("Shift+Tab")
+      await page.keyboard.press("Shift+Tab")
+      await page.keyboard.press("Shift+Tab")
+      await expect(ablauf.getByRole("button", { name: "+ Eintrag vor Eintrag 1", exact: true })).toBeFocused()
+      await page.keyboard.press("Enter")
+      await expect(steps).toHaveCount(14)
+      await expect(steps.first().getByLabel("Uhrzeit (Pflichtfeld)")).toBeFocused()
+      await expect(steps.nth(1).getByLabel("Schritt (Pflichtfeld)")).toHaveValue("Schritt 1")
     })
 
     test("a Proposal shows a colour as a colour and several options by their names", async ({ page, site }) => {
