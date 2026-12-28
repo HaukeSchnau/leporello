@@ -63,6 +63,7 @@ trait EditingTab
                 '$page', '$media' => $record,
                 '$path' => $read->path ?? null,
                 '$file' => $record->file ?? null,
+                '$status' => $record->status ?? null,
                 default => $record->fields->{$name} ?? null,
             };
         }

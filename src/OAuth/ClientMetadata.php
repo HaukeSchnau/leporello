@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Leporello\OAuth;
 
 use Leporello\AtomicFiles;
+use Leporello\Http\Outbound;
 use Leporello\Json;
 use Leporello\SiteFiles;
-use Leporello\TestHooks;
 
 /**
  * Client ID Metadata Documents, fetched only from the hosts of known clients. This is the one
@@ -75,10 +75,8 @@ final readonly class ClientMetadata
         if (!in_array($host, self::HOSTS, true)) {
             throw new \LogicException("$host is not on the allowlist.");
         }
-        $ca = TestHooks::outboundCa();
-        $context = stream_context_create(['ssl' => ['peer_name' => $host, 'verify_peer' => true, 'verify_peer_name' => true, ...($ca === null ? [] : ['cafile' => $ca])]]);
 
-        return @stream_socket_client('ssl://' . (TestHooks::outboundAddress() ?? "$host:443"), $errorCode, $error, self::TIMEOUT_SECONDS, STREAM_CLIENT_CONNECT, $context);
+        return Outbound::connect($host, self::TIMEOUT_SECONDS);
     }
 
     /**
