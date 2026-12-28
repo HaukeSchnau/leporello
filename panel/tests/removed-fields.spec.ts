@@ -50,7 +50,7 @@ const save = (page: Page, record: string, changes: ReadonlyArray<{ readonly page
 const update = async (page: Page, site: Site, pieces: Readonly<Record<string, string>>) => {
   let php = await site.read(SCHEMA)
   for (const [piece, instead] of Object.entries(pieces)) {
-    expect(php, piece).toContain(piece)
+    expect(php.split(piece), `The Schema has this once: ${piece}`).toHaveLength(2)
     php = php.replace(piece, instead)
   }
   await site.write(SCHEMA, php)
@@ -194,6 +194,7 @@ test("whatever the Content holds, the panel stays on the screen", async ({ page,
     await page.reload()
     const shown = JSON.stringify(one)
     await expect(page.getByRole("navigation", { name: "Bereiche" }), shown).toBeVisible()
+    await expect(page.getByRole("button", { name: /^Abschnitt 1:/ }).first(), shown).toBeVisible()
     for (const section of [2, 3]) {
       const entry = page.getByRole("button", { name: new RegExp(`^Abschnitt ${section}:`) }).first()
       if ((await entry.count()) > 0) await entry.click()
@@ -431,7 +432,7 @@ test("a photo's description shows to copy when the Field that showed the photo i
   ])
   expect(bild).toBe(file)
 
-  await update(page, site, { [RAUM]: "", "            Image::make('bild', 'Bild')->required(),\n": "" })
+  await update(page, site, { [RAUM]: "", "            Image::make('bild', 'Bild')->required(),\n            Link::make('anmeldung'": "            Link::make('anmeldung'" })
 
   await expect(gone(page).getByRole("group", { name: "Beschreibung des Bildes" })).toContainText("Der Laib im Hafenspeicher")
   await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
