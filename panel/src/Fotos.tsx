@@ -4,7 +4,7 @@ import { useMemo, useState } from "react"
 import type { Api } from "./Api.ts"
 import { standsOn } from "./Dokumente.tsx"
 import type { Editor } from "./Editor.ts"
-import { WHY } from "./ImageDescription.tsx"
+import { EXAMPLE, WHY } from "./ImageDescription.tsx"
 import { Link } from "./Link.ts"
 import { Ticked, toggled } from "./Loeschen.tsx"
 import { Thumb } from "./Player.tsx"
@@ -90,7 +90,7 @@ function Describing({ files, controller }: { readonly files: ReadonlyArray<Api.M
   }
   return (
     <>
-      <p className="hint">{WHY} Ein Satz genügt, zum Beispiel: Drei runde Brote auf einem Holzbrett.</p>
+      <p className="hint">{WHY} Ein Satz genügt, zum Beispiel: {EXAMPLE}.</p>
       <ul className="ds" aria-label="Fotos ohne Beschreibung">
         {files.map((file) => (
           <li key={file.id}>

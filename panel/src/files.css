@@ -471,10 +471,6 @@
   border-radius: 4px;
 }
 
-.af {
-  flex-basis: 100%;
-}
-
 @media (max-width: 899px) {
   /* Above the tabs, which stand at the bottom of every screen but an open record's. */
   .panel:has(> .tabs) :is(.ds-bar, .ts-at) {

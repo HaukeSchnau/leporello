@@ -276,15 +276,20 @@ for (const width of [1440, 390]) {
       await expect(page.getByText("nicht mehr vollständig")).toHaveCount(0)
     })
 
-    test("an empty entry that was added and removed again keeps nothing after it from going online", async ({ page, site }) => {
+    test("an entry without its photo, as an import may leave one, keeps nothing after it from going online once it is removed", async ({ page, site }) => {
       await logIn(page, site)
       await withGallery(page, site)
+      const kurs = JSON.parse(await site.read("content/termine/brotbackkurs/page.json"))
+      kurs.fields.galerie = [{ id: "it_01JFQA0EMPTY00000000000000", fields: { zeile: null, foto: null } }]
+      await site.write("content/termine/brotbackkurs/page.json", JSON.stringify(kurs, null, 4))
       await open(page, "Brotbackkurs")
       const gallery = formular(page).getByRole("group", { name: "Galerie" })
-      await gallery.getByLabel("Fotos hinzufügen").setInputFiles([await site.photo("Null.jpg", 600, 400)])
-      await expect(gallery.locator(".li .li-name")).toHaveText(["Null"])
-      await gallery.locator(".li-t").click()
-      await gallery.getByRole("group", { name: "Foto (Pflichtfeld)" }).getByRole("button", { name: "Entfernen" }).click()
+      const zeile = gallery.getByLabel("Zeile")
+      if (!(await zeile.isVisible())) await gallery.locator(".li-t").click()
+      const refused = page.waitForResponse((response) => response.request().method() === "PUT" && response.status() === 422)
+      await zeile.fill("Null")
+      await zeile.blur()
+      await refused
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(status(page)).toContainText("fehlt noch")
       await gallery.getByRole("button", { name: "Eintrag 1 entfernen" }).click()
@@ -635,7 +640,9 @@ test("a file the library has is used where it was sent again", async ({ page, si
   const photo = await site.photo("Kurs.jpg", 1200, 800)
   await image.getByLabel("Foto hochladen").setInputFiles(photo)
   await expect(image.locator(".img-name")).toHaveText("Kurs")
-  await image.getByRole("button", { name: "Entfernen" }).click()
+  await image.getByRole("button", { name: "Aus den Fotos wählen" }).click()
+  await image.getByRole("radio", { name: "Ein Laib Brot" }).click()
+  await expect(image.locator(".img-name")).toHaveText("Ein Laib Brot")
 
   await image.getByLabel("Foto hochladen").setInputFiles(photo)
 

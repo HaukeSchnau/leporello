@@ -220,14 +220,20 @@ const focusAfter = (editor: TipTap, id: string) => {
   editor.view.focus()
 }
 
-export const Modal = (props: { readonly title: string; readonly onClose: () => void; readonly children: ReactNode }) => {
+export const Modal = (props: { readonly title: string; readonly className?: string; readonly onClose: () => void; readonly children: ReactNode }) => {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useEffect(() => {
     ref.current?.showModal()
   }, [])
   return (
-    <dialog ref={ref} className="dlg" aria-labelledby={titleId} onClose={props.onClose}>
+    <dialog
+      ref={ref}
+      className={props.className === undefined ? "dlg" : `dlg ${props.className}`}
+      aria-labelledby={titleId}
+      // React tells a window about the ones opened from it too, and closing those leaves this one open.
+      onClose={(event) => event.target === event.currentTarget && props.onClose()}
+    >
       <h2 className="dlg-t" id={titleId}>
         {props.title}
       </h2>
@@ -532,7 +538,7 @@ function EmbedDialog(props: { readonly title: string; readonly onRemove: () => v
           Fertig
         </button>
         <button className="btn-sm" type="button" onClick={props.onRemove}>
-          Entfernen
+          Aus dem Text entfernen
         </button>
       </div>
     </Modal>

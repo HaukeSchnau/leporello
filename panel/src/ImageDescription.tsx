@@ -9,6 +9,8 @@ import { PhotoPoint } from "./PhotoPoint.tsx"
 /** Why a photo has a description, wherever one is asked for. */
 export const WHY = "Für alle, die das Foto nicht sehen können."
 
+export const EXAMPLE = "Drei Kinder kneten Teig"
+
 /**
  * What belongs to a photo wherever it stands, right where the person meets it on a Page: what of it stays visible,
  * and what it shows, in words. Both are part of the Page's draft and go online with it.
@@ -96,7 +98,7 @@ function Description(props: { readonly file: Api.MediaFile; readonly required: b
           id={id}
           className={problem === undefined ? "in" : "in bad"}
           rows={1}
-          placeholder="Zum Beispiel: Drei runde Brote auf einem Holzbrett"
+          placeholder={`Zum Beispiel: ${EXAMPLE}`}
           aria-invalid={problem !== undefined}
           aria-describedby={`${id}-about`}
           value={text}

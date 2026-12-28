@@ -40,7 +40,7 @@ export function PhotoPoint(props: { readonly file: Api.MediaFile; readonly shape
     event.preventDefault()
     change(point.x + by[0], point.y + by[1])
   }
-  if (cuts.length === 0 && set === null)
+  if (cuts.length === 0)
     return (
       <div className="pt">
         <img className="nv-photo" src={src} alt="" />
@@ -48,6 +48,14 @@ export function PhotoPoint(props: { readonly file: Api.MediaFile; readonly shape
     )
   return (
     <div className="pt">
+      <p className="hint">
+        Klick auf das, was immer zu sehen sein soll.{" "}
+        {set !== null && (
+          <button className="chipbtn" type="button" onClick={() => props.onChange(null)}>
+            Zurück zur Mitte
+          </button>
+        )}
+      </p>
       <button
         className="pt-photo"
         type="button"
@@ -63,24 +71,14 @@ export function PhotoPoint(props: { readonly file: Api.MediaFile; readonly shape
         <img src={src} alt="" draggable={false} />
         <i className="pt-mark" data-set={set === null ? undefined : ""} style={{ left: `${point.x}%`, top: `${point.y}%` }} aria-hidden="true" />
       </button>
-      {cuts.length > 0 && (
-        <ul className="pt-cuts" aria-label="So schneidet die Website zu">
-          {cuts.map(({ label, ratio: [width, height] }) => (
-            <li key={label} style={{ width: (width / height) * CUT_HEIGHT }}>
-              <img src={src} alt="" style={{ aspectRatio: `${width} / ${height}`, objectPosition: `${point.x}% ${point.y}%` }} />
-              <small>{label}</small>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="hint">
-        Klick auf das, was immer zu sehen sein soll.{" "}
-        {set !== null && (
-          <button className="chipbtn" type="button" onClick={() => props.onChange(null)}>
-            Zurück zur Mitte
-          </button>
-        )}
-      </p>
+      <ul className="pt-cuts" aria-label="So schneidet die Website zu">
+        {cuts.map(({ label, ratio: [width, height] }) => (
+          <li key={label} style={{ width: (width / height) * CUT_HEIGHT }}>
+            <img src={src} alt="" style={{ aspectRatio: `${width} / ${height}`, objectPosition: `${point.x}% ${point.y}%` }} />
+            <small>{label}</small>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

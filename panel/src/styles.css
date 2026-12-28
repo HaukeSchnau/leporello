@@ -1784,6 +1784,46 @@ p.hint {
   color: var(--c-ink);
   background: var(--c-surf);
   box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+  overscroll-behavior: contain;
+}
+
+/* Choosing among many: as high from the start as it gets, so that a search moves nothing. */
+.dlg-files[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, calc(100vw - 32px));
+  height: min(760px, calc(100dvh - 32px));
+  max-height: none;
+}
+
+.dlg-scroll {
+  flex: 1;
+  min-height: 0;
+  /* Room for the ring around a chosen photo. */
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dlg-scroll .lib-search {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--c-surf);
+}
+
+.dlg-scroll .img-lib {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  margin: 0 0 8px;
+}
+
+.dlg-scroll .img-pick {
+  align-content: start;
+}
+
+.dlg-scroll .img-rows {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .dlg::backdrop {
@@ -1999,6 +2039,8 @@ fieldset.img > legend {
   top: calc(var(--bar, 0px) + 4px);
   max-height: calc(100dvh - var(--bar, 0px) - 16px);
   overflow: auto;
+  /* The wheel over it moves it alone, also at its end. */
+  overscroll-behavior: contain;
 }
 
 .outline {
@@ -2455,12 +2497,6 @@ fieldset.img > legend {
   align-items: center;
   gap: 12px;
   margin-top: 18px;
-}
-.img-shelf {
-  margin-top: 10px;
-}
-.img-shelf .img-lib {
-  margin-top: 0;
 }
 /* Dragging a file needs a mouse. */
 @media (hover: none) {

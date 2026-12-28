@@ -131,26 +131,34 @@ interface Place {
   readonly label: string
 }
 
-const labelIn = (fields: ReadonlyArray<Dump.Field>, path: string, value: unknown): string => {
+const labelIn = (fields: ReadonlyArray<Dump.Field>, path: string, value: unknown, embeds: Dump.Embeds): string => {
   const [name = path, id, ...rest] = path.split("/")
   const field = fields.find((candidate) => candidate.name === name)
+  if (field?.type === "richtext" && id !== undefined) {
+    // People look for the picture in the text, not for the text. "Bild: Bild" would say it twice.
+    const node = FieldPath.embeds(value).find(({ attrs }) => attrs.id === id)
+    const embed = embeds[node?.attrs.type ?? ""]
+    if (node === undefined || embed === undefined) return field.label
+    const inner = labelIn(embed.fields, rest.join("/"), node.attrs.fields[rest[0] ?? ""], embeds)
+    return inner === embed.label || rest.length === 0 ? embed.label : `${embed.label}: ${inner}`
+  }
   if (field?.type !== "list" || id === undefined) return field?.label ?? name
   const items = FieldPath.items(value)
   const at = items.findIndex((item) => item.id === id)
-  return `${field.label}, ${Lists.nth(field, at + 1)}: ${labelIn(field.fields, rest.join("/"), items[at]?.fields[rest[0] ?? ""])}`
+  return `${field.label}, ${Lists.nth(field, at + 1)}: ${labelIn(field.fields, rest.join("/"), items[at]?.fields[rest[0] ?? ""], embeds)}`
 }
 
 const placeOf = (editing: Editor.Editing, path: string): Place => {
   const [stack = path, id, ...rest] = path.split("/")
   const value = editing.draft.values[stack]
-  if (editing.fields.find((field) => field.name === stack)?.type !== "sections" || id === undefined) return { section: null, label: labelIn(editing.fields, path, value) }
+  if (editing.fields.find((field) => field.name === stack)?.type !== "sections" || id === undefined) return { section: null, label: labelIn(editing.fields, path, value, editing.embeds) }
   const sections = Sections.of(value)
   const at = sections.findIndex((section) => section.id === id)
   const section = sections[at]
   const type = section === undefined ? undefined : editing.kit[section.type]
   return {
     section: { path: `${stack}/${id}`, label: `Abschnitt ${at + 1}: ${type?.label ?? section?.type ?? ""}`, says: (section === undefined ? undefined : Names.words(type?.fields ?? [], section.fields)) ?? type?.label ?? "" },
-    label: labelIn(type?.fields ?? [], rest.join("/"), section?.fields[rest[0] ?? ""]),
+    label: labelIn(type?.fields ?? [], rest.join("/"), section?.fields[rest[0] ?? ""], editing.embeds),
   }
 }
 
@@ -158,7 +166,7 @@ const labelledAt = (editing: Editor.Editing, path: string): Place => {
   const translation = FieldPath.translation(path)
   const place = placeOf(editing, translation?.field ?? path)
   const field = translation === undefined ? undefined : Editor.fieldOf(editing, translation.key)
-  return translation === undefined || field === undefined ? place : { ...place, label: labelIn([{ ...field, name: FieldPath.VALUE }], translation.inner, Draft.translatedValue(editing.draft.values[translation.key])) }
+  return translation === undefined || field === undefined ? place : { ...place, label: labelIn([{ ...field, name: FieldPath.VALUE }], translation.inner, Draft.translatedValue(editing.draft.values[translation.key]), editing.embeds) }
 }
 
 /** A Field path in words, such as "Abschnitt 2: Öffnungszeiten, Überschrift". In another language it may lie in a list of its own, whose entries count. */
