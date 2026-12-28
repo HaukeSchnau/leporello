@@ -1,7 +1,10 @@
+import { mkdir } from "node:fs/promises"
+import { join } from "node:path"
 import type { Page } from "@playwright/test"
-import { ABLAUF, ARTIKEL, EMAIL, expect, KURS, leave, openPage, PASSWORD, places, type Site, test } from "./site.ts"
+import { ABLAUF, ARTIKEL, EMAIL, expect, go, KURS, leave, openPage, PASSWORD, places, type Site, test } from "./site.ts"
 
-// A person looks for something and has it: words in the text of a Page. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
+// A person looks for something and has it: words in the text of a Page, where a new Page goes, an event by its month,
+// and the kind of target a link takes. With LEPORELLO_SHOTS set to a folder, each run saves screenshots there.
 
 const card = (page: Page) => page.getByRole("region", { name: "Formular" })
 const box = (page: Page) => page.getByRole("combobox", { name: "Suchen" })
@@ -104,6 +107,51 @@ for (const width of [1440, 390]) {
       await search(page, "beginner")
       await inText(page).click()
       await expect(card(page).getByRole("textbox", { name: "Untertitel (Englisch)" })).toBeFocused()
+    })
+
+    test("the hint in the search for a target can be read to its end, also in an entry of a list", async ({ page, site }) => {
+      const schema = "releases/test/site/schema.php"
+      await site.write(schema, (await site.read(schema)).replace("Text::make('schritt', 'Schritt')->required()", "Link::make('mehr', 'Mehr dazu'), Text::make('schritt', 'Schritt')->required()"))
+      await logIn(page, site)
+      await openPage(page, "Brotbackkurs")
+      // With three Fields an entry is folded until someone opens it.
+      await card(page).getByRole("group", { name: "Ablauf" }).getByRole("button", { name: "Sauerteig ansetzen", exact: true }).click()
+      for (const name of ["Anmeldung", "Mehr dazu"]) {
+        const field = card(page).getByRole("group", { name, exact: true }).first()
+        await field.getByRole("button", { name: /Ziel wählen$/ }).click()
+        const fits = await field.getByRole("combobox").evaluate((input: HTMLInputElement) => {
+          input.value = input.placeholder
+          return input.scrollWidth <= input.clientWidth
+        })
+        expect(fits, name).toBe(true)
+      }
+    })
+  })
+
+  test.describe(`on the starter Site at ${width} px`, () => {
+    test.use({ viewport: { width, height: 900 }, fixture: "starter", ...(width === 390 ? { hasTouch: true, isMobile: true } : {}) })
+
+    test("an event says when it ends and is found by its month", async ({ page, site }) => {
+      const event = { format: 2, id: "pg_01JFQ9SPRECHTAG00000000000", template: "termin", status: "listed", fields: { title: "Elternsprechtag", start: "2031-02-11T14:00", ende: "2031-02-11T18:00" } }
+      await mkdir(join(site.root, "content/termine/sprechtag"))
+      await site.write("content/termine/sprechtag/page.json", JSON.stringify(event))
+      await logIn(page, site)
+      await go(page, "Termine")
+      await page.getByRole("searchbox", { name: "Termine durchsuchen" }).fill("februar")
+      await expect(page.getByRole("list", { name: "Kommen noch" }).getByRole("listitem")).toHaveText([/Elternsprechtag.*11\. Februar 2031, 14:00 bis 18:00 Uhr/])
+    })
+
+    test("a document is among the documents while it loads", async ({ page, site }) => {
+      await logIn(page, site)
+      await go(page, "Dokumente")
+      const release = await hold(page, /\/panel\/api\/media\/md_/)
+      await page.getByRole("main").getByRole("link", { name: /\S/ }).first().click()
+      await expect(page).toHaveURL(/#\/medien\/md_/)
+      await expect(page.locator(".bar-back")).toHaveText("Dokumente")
+      if (width === 1440) await expect(places(page).locator('[aria-current="page"]')).toHaveText("Dokumente")
+      release()
+      await expect(card(page)).toBeVisible()
+      await expect(page.locator(".bar-back")).toHaveText("Dokumente")
     })
   })
 }

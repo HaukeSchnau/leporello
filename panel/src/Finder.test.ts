@@ -55,6 +55,10 @@ describe("the one search", () => {
   it("finds the home Page by what people call it", () => {
     expect(find("Startseite")).toEqual([["Seiten", "home"]])
   })
+  it("finds an event by its month and its day", () => {
+    expect(find("März")).toEqual([["Termine", "schnuppertag"], ["Nachrichten", "bericht"]])
+    expect(find("12. märz 2027")).toEqual([["Termine", "schnuppertag"]])
+  })
   it("puts what the texts hold after everything else, once for each Page that no name found", () => {
     const text = (id: string, more: Partial<Texts.TextHit> = {}): Texts.TextHit => ({ page: id, field: "text", text: ["Mit der ", "Oberstufe", " am Deich"], ...more })
     const texts: Texts.Found = { query: "oberstufe", total: 4, hits: [text("oberstufe"), text("lernen", { field: "inhalt/se_1/text" }), text("bericht", { lang: "en" }), text("gone")] }

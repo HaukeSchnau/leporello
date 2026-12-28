@@ -1191,7 +1191,7 @@ p.hint {
   margin-bottom: 6px;
 }
 
-.li-fs > .fe:has(.rt) {
+.li-fs > .fe:has(.rt, .tg) {
   grid-column: 1 / -1;
 }
 
