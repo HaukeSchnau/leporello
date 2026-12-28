@@ -89,6 +89,7 @@ final class DoctorTest extends TestCase
         self::assertSame('mkdir', $doctor['lock']);
         self::assertSame([
             'ok' => false,
+            'fallback' => 'mkdir',
             'message' => 'flock sperrt auf diesem Host nicht über Anfragen hinweg. Leporello sperrt die Website deshalb mit mkdir.',
         ], $doctor['checks']['flock']);
         self::assertTrue($doctor['checks']['link']['ok']);
@@ -141,7 +142,7 @@ final class DoctorTest extends TestCase
 
         $doctor = $this->runDoctor();
 
-        foreach (['flock', 'htaccessDeny', 'cache', 'time', 'authorization'] as $name) {
+        foreach (['flock', 'htaccessDeny', 'cache', 'time', 'apacheZone', 'authorization'] as $name) {
             self::assertSame(['ok' => null, 'message' => 'Der Server hat sich unter seiner eigenen Adresse nicht erreicht, deshalb ist das unbekannt.'], $doctor['checks'][$name], $name);
         }
     }

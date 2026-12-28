@@ -16,8 +16,8 @@ final readonly class AreaEntries
     public function __construct(private Site $schema, private Library $library) {}
 
     /**
-     * `chosen` holds the options by which a list on the Site can be filtered. `until` is the last day any of its
-     * dates names, on a Page that takes place: it is over after that. `thumbnail` shows its first image.
+     * `chosen` holds the options by which a list on the Site can be filtered. `until` is the last date any of its
+     * Fields names, with its time if it has one, on a Page that takes place: it is over after that day. `thumbnail` shows its first image.
      *
      * @return array{entry?: \stdClass} `{chosen?, until?, thumbnail?}`, or nothing for a Page of no Area
      */
@@ -29,17 +29,17 @@ final readonly class AreaEntries
         }
         $filter = $this->schema->filterOf($page->template);
         $chosen = $filter === null ? [] : array_values(array_filter((array) $page->field($filter), is_string(...)));
-        $days = [];
+        $dates = [];
         foreach ($template->looksAhead() ? $template->allFields() : [] as $field) {
             $value = $field instanceof Date ? $page->field($field->name) : null;
             if (is_string($value)) {
-                $days[] = substr($value, 0, 10);
+                $dates[] = $value;
             }
         }
         $thumbnail = $this->thumbnail($page);
 
         return ['entry' => (object) (($chosen === [] ? [] : ['chosen' => $chosen])
-            + ($days === [] ? [] : ['until' => max($days)])
+            + ($dates === [] ? [] : ['until' => max($dates)])
             + ($thumbnail === null ? [] : ['thumbnail' => $thumbnail]))];
     }
 

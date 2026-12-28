@@ -325,7 +325,7 @@ final class PanelApiTest extends TestCase
         $refused = $this->request('PUT', '/panel/api/pages/' . self::KURS . '/change-set', ['Cookie' => $this->anna['cookie'], 'X-Leporello-Csrf' => $this->anna['csrf'], 'Content-Type' => 'application/json'], '{"rev":0,"changes":[{"field":"title","after":"Brotbackkurs am Hafen"}]}');
 
         self::assertSame(400, $refused['status']);
-        self::assertStringContainsString('Lade das Panel neu.', $refused['body']);
+        self::assertStringContainsString('Lade die Seite neu.', $refused['body']);
         self::assertNull($this->pendingFile());
     }
 

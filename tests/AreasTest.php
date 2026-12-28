@@ -52,7 +52,7 @@ final class AreasTest extends TestCase
                         Date::make('start', 'Beginn')->required()->withTime(optional: true),
                         Date::make('ende', 'Ende')->withTime(optional: true),
                     ),
-                    Template::make('liste', 'Liste')->filteredBy('neuigkeit', 'stufe')->fields($titel()),
+                    Template::make('liste', 'Liste')->filteredBy('neuigkeit', 'stufe')->menuField('ohneMenue', hides: true)->fields($titel(), Toggle::make('ohneMenue', 'Nicht im Menü')),
             PHP, (string) file_get_contents($schema)));
         foreach (['neuigkeit', 'fest', 'liste'] as $template) {
             file_put_contents($this->release() . "/site/templates/$template.php", '<h1><?= $page->title ?></h1>');
@@ -86,6 +86,23 @@ final class AreasTest extends TestCase
 
         $this->page('aktuelles/kurz', 'pg_01JFQ9KVRZ0000000000000000', 'neuigkeit', ['title' => 'Kurz notiert', 'datum' => '2027-01-21']);
         self::assertStringContainsString('"title":"Kurz notiert","date":"2027-01-21","entry":{},', $this->api('GET', 'pages')['body'], 'An object also when there is nothing to show.');
+    }
+
+    public function testAnEventSaysWhenItEndsWithItsTime(): void
+    {
+        $this->page('sprechtag', 'pg_01JFQ9SPRECHTAG00000000000', 'fest', ['title' => 'Sprechtag', 'start' => '2027-02-11T14:00', 'ende' => '2027-02-11T18:00']);
+
+        self::assertSame(['until' => '2027-02-11T18:00'], $this->listed('pg_01JFQ9SPRECHTAG00000000000'));
+    }
+
+    public function testAPageSaysWhetherTheMenuHasItWhereASwitchDecidesThat(): void
+    {
+        $this->page('drin', 'pg_01JFQ9DR1N0000000000000000', 'liste', ['title' => 'Drin']);
+        $this->page('fehlt', 'pg_01JFQ9FEH1T000000000000000', 'liste', ['title' => 'Fehlt', 'ohneMenue' => true]);
+        $inMenu = array_column($this->pages(), 'inMenu', 'id');
+
+        self::assertSame([true, false], [$inMenu['pg_01JFQ9DR1N0000000000000000'], $inMenu['pg_01JFQ9FEH1T000000000000000']]);
+        self::assertArrayNotHasKey(self::KURS, $inMenu, 'Its Template has no switch.');
     }
 
     public function testEveryoneSeesTheDraftsOfAllAndWhoseTheyAre(): void

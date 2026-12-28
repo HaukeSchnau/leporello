@@ -68,7 +68,7 @@ final readonly class ScheduleApi
         }
         $seen = PanelApi::seen($input);
         if ($seen === null) {
-            return PanelApi::json(400, ['error' => 'Das Einplanen braucht changeSet, rev, start und end. Lade das Panel neu.']);
+            return PanelApi::json(400, ['error' => 'Das Einplanen braucht changeSet, rev, start und end. Lade die Seite neu.']);
         }
         $answer = $this->scheduled->approve(PanelApi::author($account), $record, $seen[0], $seen[1], $input->start ?? null, $input->end ?? null);
 
@@ -96,7 +96,7 @@ final readonly class ScheduleApi
         $before = $input->before ?? null;
         [$start, $end] = $before instanceof \stdClass ? [$before->start ?? null, $before->end ?? null] : [null, null];
         if (!property_exists($input, 'end') || !$before instanceof \stdClass || !($start === null || is_string($start)) || !($end === null || is_string($end))) {
-            return PanelApi::json(400, ['error' => 'Das Verschieben braucht before, start und end. Lade das Panel neu.']);
+            return PanelApi::json(400, ['error' => 'Das Verschieben braucht before, start und end. Lade die Seite neu.']);
         }
         $answer = $this->scheduled->move(PanelApi::author($account), $id, ['start' => $start, 'end' => $end], $input->start ?? null, $input->end);
 

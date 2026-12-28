@@ -1,4 +1,4 @@
-import { RegistryContext } from "@effect/atom-react"
+import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import * as Effect from "effect/Effect"
 import * as Result from "effect/Result"
 import { type FormEvent, type ReactNode, useContext, useId, useState } from "react"
@@ -7,6 +7,8 @@ import { Areas } from "./Areas.ts"
 import { Beginning } from "./Beginning.ts"
 import type { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
+import { Here } from "./Here.ts"
+import { PagePicker } from "./PagePicker.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Route } from "./Route.ts"
@@ -17,21 +19,27 @@ import { Worded } from "./Worded.tsx"
 const isTaken = (problem: Api.Problem) => problem.field === "$path" && problem.code !== "wrongPlace"
 
 /**
- * A new Page: a title, and one is writing. It starts as an entry of its Area, or where the person was, `under`, as the kind of Page
- * there is there, and its address makes itself. Creating it starts the editor's editing Change set, and the Page goes live
+ * A new Page: a title, and one is writing. It starts as an entry of its Area, or in the section the person started it from or was
+ * in last, as the kind of Page there is there. That section is named and another one press away. Its address makes itself. Creating it starts the editor's editing Change set, and the Page goes live
  * with its first Publish.
  */
-export function NewPage(props: { readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary>; readonly area: Areas.Area | undefined; /** The path of the Page or folder the person starts it from. */ readonly under: string | null }) {
-  const { dump, pages, area, under: at } = props
+export function NewPage(props: { readonly session: Api.Session; readonly dump: Dump.Shape; readonly pages: ReadonlyArray<Api.PageSummary>; readonly area: Areas.Area | undefined; /** The path of the section the person starts it from, null when they said none. */ readonly under: string | null }) {
+  const { dump, pages, area } = props
   const registry = useContext(RegistryContext)
   const id = useId()
-  const start = area === undefined ? Beginning.beside(dump, pages, at) : { template: area.name, under: Beginning.placeOf(dump, pages, area.name, null) }
+  const here = useAtomValue(Here.placeAtom)
+  const at = props.under ?? here
+  const form = area?.name ?? `neue-seite ${props.under ?? ""}`
+  /** Where the person wants it, once they chose: a path, or "/" for the top level. */
+  const [chosen, setPlace] = Typed.useTyped(`${form} ort`, "")
+  const place = chosen === "/" ? null : chosen
+  const start = area !== undefined ? { template: area.name, under: Beginning.placeOf(dump, pages, area.name, null) } : chosen === "" ? Beginning.beside(dump, pages, at) : Beginning.moved(dump, pages, Beginning.beside(dump, pages, at), place)
   const templates = area === undefined ? Beginning.templates(dump, pages, start?.template) : []
-  const form = area?.name ?? `neue-seite ${at ?? ""}`
   const [wanted, setTemplate] = Typed.useTyped(`${form} vorlage`, "")
   // An update may have removed the one chosen before the login.
   const template = templates.some(([name]) => name === wanted) ? wanted : (start?.template ?? "")
   const under = template === start?.template ? start.under : Beginning.placeOf(dump, pages, template, start?.under ?? null)
+  const places = PageTree.places(pages, dump.templates[template]?.under)
   const [title, setTitle] = Typed.useTyped(`${form} titel`, "")
   const [problem, setProblem] = useState<{ readonly at: "title" | "form"; readonly text: string } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -105,8 +113,13 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
             <input id={`${id}-title`} className="in in-title" type="text" autoFocus value={title} onChange={(event) => setTitle(event.currentTarget.value)} aria-describedby={`${id}-title-about`} />
           </Choice>
         )}
+        {area === undefined && places.length > 1 && (
+          <Choice id={`${id}-under`} label="Liegt unter">
+            <PagePicker id={`${id}-under`} places={places} value={under} onChange={(path) => setPlace(path ?? "/")} />
+          </Choice>
+        )}
         <p className="card-lead">
-          {area !== undefined ? "" : under === null ? "Liegt auf der obersten Ebene. " : `Liegt unter „${PageTree.nameAt(pages, under)}“. `}Das ist erst ein Entwurf. Online geht er, wenn du ihn veröffentlichst.
+          {area === undefined && places.length === 1 && under !== null && `Liegt unter „${PageTree.nameAt(pages, under)}“. `}Das ist erst ein Entwurf. Online geht er, wenn du ihn veröffentlichst.
         </p>
         {problem?.at === "form" && (
           <p className="problem" role="alert">

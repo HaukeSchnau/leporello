@@ -81,7 +81,7 @@ final class SiteFieldsHttpTest extends TestCase
         self::assertNull(self::decode($this->api('GET', 'pages')['body'])['site']);
         self::assertSame(['warnings' => [[
             'code' => 'siteFieldsTaken',
-            'message' => 'Unter der Adresse /site/ liegt die Seite „Kontakt“. Diesen Platz braucht Leporello für „Auf allen Seiten“, also für Angaben wie die Telefonnummer. Sie bleiben leer, bis du der Seite eine andere Adresse gibst.',
+            'message' => 'Unter der Adresse /site/ liegt die Seite „Kontakt“. Diesen Platz braucht die Website für „Auf allen Seiten“, also für Angaben wie die Telefonnummer. Sie bleiben leer, bis du der Seite eine andere Adresse gibst.',
             'page' => self::KONTAKT,
         ]]], self::decode($this->api('GET', 'warnings')['body']));
 

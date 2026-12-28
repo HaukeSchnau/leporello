@@ -221,7 +221,7 @@ for (const width of [1440, 390]) {
 
       // Beside an open Page a new one starts where that lies.
       await page.goto(`${site.url}/panel/#/seiten/neu/publikationen/heft-3`)
-      await expect(page.getByText("Liegt unter „publikationen“.")).toBeVisible()
+      await expect(page.getByRole("combobox", { name: "Liegt unter" })).toHaveValue("publikationen")
       await page.getByRole("textbox", { name: "Titel" }).fill("Heft 31")
       await page.getByRole("button", { name: "Weiter" }).click()
       await expect(card(page).getByRole("heading", { name: "Heft 31" })).toBeVisible()

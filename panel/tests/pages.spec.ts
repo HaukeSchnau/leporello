@@ -133,7 +133,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
       expect((await visit(page, site, "/backstube/")).status).toBe(410)
       await go(page, "Seiten")
-      await expect(tree(page).getByRole("link", { name: "Kontakt" })).toBeVisible()
+      await expect(tree(page).getByRole("link", { name: "Kontakt", exact: true })).toBeVisible()
       await expect(tree(page).getByRole("link", { name: "Über die Backstube" })).toHaveCount(0)
     })
 

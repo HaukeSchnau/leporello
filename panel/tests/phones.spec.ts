@@ -360,7 +360,7 @@ test.describe("on a phone", () => {
     await page.getByLabel("E-Mail-Adresse").fill(EMAIL)
     await page.getByLabel("Passwort").fill(PASSWORD)
     await page.getByRole("button", { name: "Anmelden" }).tap()
-    await expect(page.getByLabel("Code aus der Authenticator-App")).toHaveCSS("font-size", "16px")
+    await expect(page.getByLabel("Code aus der App auf deinem Handy")).toHaveCSS("font-size", "16px")
   })
 
   test("a Page without Sections has no minimap", async ({ page, site }) => {

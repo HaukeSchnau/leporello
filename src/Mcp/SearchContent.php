@@ -8,6 +8,7 @@ use Leporello\Content\Ids;
 use Leporello\ContentError;
 use Leporello\Media\Library;
 use Leporello\Render\UrlTree;
+use Leporello\Search\Excerpt;
 use Leporello\Search\PageText;
 use Leporello\Search\Query;
 use Leporello\Search\SearchIndex;
@@ -33,8 +34,6 @@ final readonly class SearchContent implements Tool
     private const int MAX_HITS = 20;
     /** The most characters of a snippet, without its ellipses. */
     private const int SNIPPET = 160;
-    /** How many characters before the match a snippet starts at most. */
-    private const int BEFORE = 60;
 
     public function __construct(private SiteFiles $site) {}
 
@@ -124,33 +123,12 @@ final readonly class SearchContent implements Tool
                         'url' => $tree->origin . $hit['url'],
                         'lang' => $lang,
                         'field' => $field,
-                        'snippet' => self::snippet($value, ...$match),
+                        'snippet' => Excerpt::around($value, $match[0], $match[1], self::SNIPPET),
                     ];
                 }
             }
         }
 
         return ['query' => $query, 'total' => count($hits), 'hits' => array_slice($hits, 0, self::MAX_HITS)];
-    }
-
-    /** The text around the match at $offset, cut at spaces, with an ellipsis where text is left out. */
-    private static function snippet(string $text, int $offset, int $length): string
-    {
-        $all = mb_strlen($text, 'UTF-8');
-        if ($all <= self::SNIPPET) {
-            return $text;
-        }
-        $start = max(0, $offset - self::BEFORE);
-        $space = $start === 0 ? false : mb_strpos($text, ' ', $start, 'UTF-8');
-        if ($space !== false && $space < $offset) {
-            $start = $space + 1;
-        }
-        $end = min($all, $start + self::SNIPPET);
-        $space = $end === $all ? false : mb_strrpos(mb_substr($text, 0, $end + 1, 'UTF-8'), ' ', 0, 'UTF-8');
-        if ($space !== false && $space >= $offset + $length) {
-            $end = $space;
-        }
-
-        return ($start > 0 ? '…' : '') . trim(mb_substr($text, $start, $end - $start, 'UTF-8')) . ($end < $all ? '…' : '');
     }
 }

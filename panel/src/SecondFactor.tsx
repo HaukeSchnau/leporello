@@ -42,6 +42,8 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
   const registry = useContext(RegistryContext)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // A computer without Bluetooth can't reach the phone, and trying again would never help.
+  const [unreached, setUnreached] = useState(false)
   const methods = session.methods ?? []
 
   const run = async (effect: Effect.Effect<Api.Session, Attempt.Failure>) => {
@@ -67,8 +69,9 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
         {methods.includes("totp") && (
           <form className="login" onSubmit={submit}>
             <label className="fld">
-              <span className="fld-l">Code aus der Authenticator-App</span>
+              <span className="fld-l">Code aus der App auf deinem Handy</span>
               <input className="in" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]*" required autoFocus />
+              <span className="fld-l">Auf dem iPhone meist in „Passwörter“, sonst zum Beispiel in „Google Authenticator“.</span>
             </label>
             <button className="btn-pri" type="submit" disabled={busy}>
               Bestätigen
@@ -82,7 +85,7 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
                 className={methods.includes("totp") ? "btn-sec" : "btn-pri"}
                 type="button"
                 disabled={busy}
-                onClick={() => void run(Api.passkeyLoginOptions.pipe(Effect.flatMap(Passkey.get), Effect.flatMap(Api.logInWithPasskey)))}
+                onClick={() => void run(Api.passkeyLoginOptions.pipe(Effect.flatMap(Passkey.get), Effect.tapError(() => Effect.sync(() => setUnreached(true))), Effect.flatMap(Api.logInWithPasskey)))}
               >
                 {Passkey.CONFIRM}
               </button>
@@ -92,8 +95,13 @@ export function SecondFactor({ session }: { readonly session: Api.Session }) {
             <p className="card-lead">Du hast ein anderes Gerät dafür eingerichtet, und dieser Browser ist zu alt dafür. Melde dich dort an.</p>
           ))}
         <Problem problem={problem} />
+        {unreached && !methods.includes("totp") && (
+          <p className="card-lead">
+            Klappt es an diesem Computer nicht, melde dich am Handy an: {window.location.host}/panel. Unter „Team und Zugang“, „Gesicht, Fingerabdruck und Handy“ richtest du den Code vom Handy ein. Der geht an jedem Computer.
+          </p>
+        )}
         <Lost question="Handy verloren oder App gelöscht?">
-          <p>Bitte jemanden, der bei euch die Zugänge verwaltet: Im Team neben deinem Namen auf „Handy verloren“ drücken. Du bekommst ein Blatt, mit dem du wieder hineinkommst.</p>
+          <p>Bitte jemanden, der bei euch die Zugänge verwaltet: Im Team neben deinem Namen auf „Handy verloren“ drücken. Du bekommst einen QR-Code auf Papier, mit dem du wieder hineinkommst.</p>
           <p>Verwaltest nur du die Zugänge, frag, wer eure Website betreut.</p>
         </Lost>
         <button className="login-x" type="button" onClick={() => void Panel.logOut(registry, session.csrf)}>
@@ -124,25 +132,25 @@ export function Enrol({ session }: { readonly session: Api.Session }) {
     <main className="mat mat-login">
       <div className="card login enrol">
         <h1 className="card-t">Noch ein Schritt, dann bist du drin</h1>
-        <p className="card-lead">Du verwaltest Zugänge, deshalb weist du dich außer mit dem Passwort mit etwas aus, das nur du hast. So kommt niemand hinein, der bloß dein Passwort kennt.</p>
+        <p className="card-lead">Du verwaltest Zugänge. Damit niemand hineinkommt, der bloß dein Passwort kennt, bestätigst du jede Anmeldung mit etwas, das nur du hast{here === false && ": deinem Handy"}.</p>
         {here === true && (
           <section>
             <button className="btn-pri" type="button" disabled={busy} onClick={() => void passkey()}>
               Dieses Gerät verwenden
             </button>
-            <p className="hint">Am einfachsten: mit Face ID, Fingerabdruck, Windows Hello oder PIN. Dein Gerät nennt das vielleicht „Passkey“.</p>
+            <p className="hint">Am einfachsten: mit Face ID, Fingerabdruck, Windows Hello oder PIN. Dein Gerät nennt das vielleicht „Passkey“. Nicht an einem Computer, den du mit anderen teilst.</p>
           </section>
         )}
-        {here === false && <p className="card-lead">{NOT_HERE} Nimm die App.</p>}
         {here !== null && (
           <section>
-            <TotpSetup csrf={session.csrf} first={!here} onDone={done} onSignedOut={signedOut} />
-            <p className="hint">Eine App auf deinem Handy zeigt dir jedes Mal einen Code. Gut, wenn du dich an mehreren Geräten anmeldest.</p>
+            <TotpSetup csrf={session.csrf} first={!here} onDone={done} onSignedOut={signedOut}>
+              <p className="hint">Dein Handy zeigt dir bei jeder Anmeldung sechs Ziffern, die du hier eingibst. Das geht an jedem Computer.</p>
+            </TotpSetup>
           </section>
         )}
         <Problem problem={problem} />
         <Lost question="Was, wenn ich mein Handy verliere?">
-          <p>Dann gibt dir jemand anderes, der Zugänge verwaltet, ein neues Blatt, und du richtest alles neu ein. Seid ihr noch nicht zu zweit, lade bald jemanden dazu ein.</p>
+          <p>Dann druckt dir jemand anderes, der Zugänge verwaltet, einen QR-Code aus. Damit legst du ein neues Passwort fest und richtest dein neues Handy ein. Verwaltest nur du die Zugänge, lade bald jemanden dazu ein.</p>
         </Lost>
         <button className="login-x" type="button" onClick={() => void Panel.logOut(registry, session.csrf)}>
           Abmelden
@@ -157,7 +165,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("de-DE", { day: "n
 const summaryOf = (security: Api.Security | null): string => {
   if (security === null) return "Wird geladen …"
   const devices = security.passkeys.length
-  const ways = [...(devices === 0 ? [] : [devices === 1 ? "1 Gerät" : `${devices} Geräte`]), ...(security.totp ? ["die App"] : [])]
+  const ways = [...(devices === 0 ? [] : [devices === 1 ? "1 Gerät" : `${devices} Geräte`]), ...(security.totp ? ["Code vom Handy"] : [])]
   return ways.length === 0 ? "Noch nicht eingerichtet" : `Eingerichtet: ${ways.join(" und ")}`
 }
 
@@ -189,7 +197,7 @@ export function OwnFactor({ session, open }: { readonly session: Api.Session; re
 
   const ways = security === null ? 0 : security.passkeys.length + (security.totp ? 1 : 0)
   return (
-    <Own icon="key" title="Gesicht, Fingerabdruck und App" detail={summaryOf(security)} open={open}>
+    <Own icon="key" title="Gesicht, Fingerabdruck und Handy" detail={summaryOf(security)} open={open}>
       {session.account.role === "admin" && ways === 1 && (
         <p className="card-lead">
           Du hast erst einen Weg eingerichtet. Mit einem zweiten kommst du auch dann hinein, wenn dieses Gerät weg ist.
@@ -218,20 +226,19 @@ export function OwnFactor({ session, open }: { readonly session: Api.Session; re
           {here ? "Dieses Gerät einrichten" : "Handy oder Sicherheitsschlüssel einrichten"}
         </button>
       )}
-      <h3>Authenticator-App</h3>
+      <h3>Code vom Handy</h3>
       {security?.totp === true ? (
         <>
-          <p className="card-lead">Eingerichtet. Nach dem Passwort fragt die Anmeldung nach einem Code aus der App.</p>
+          <p className="card-lead">Eingerichtet. Nach dem Passwort fragt die Anmeldung nach sechs Ziffern aus der App.</p>
           <button className="btn-sm" type="button" disabled={busy} onClick={() => void run(Api.removeTotp(csrf), setSecurity)}>
-            App entfernen
+            Code vom Handy entfernen
           </button>
         </>
       ) : (
         security !== null && (
-          <>
-            <p className="card-lead">Eine App auf dem Handy zeigt dir einen Code, den du nach dem Passwort eingibst.</p>
-            <TotpSetup csrf={csrf} onDone={() => void reload()} onSignedOut={signedOut} />
-          </>
+          <TotpSetup csrf={csrf} onDone={() => void reload()} onSignedOut={signedOut}>
+            <p className="hint">Dein Handy zeigt dir sechs Ziffern, die du nach dem Passwort eingibst.</p>
+          </TotpSetup>
         )
       )}
       <Problem problem={problem} />

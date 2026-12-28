@@ -161,7 +161,7 @@ Templates, the layout and parts name all three, and `check` finds a wrong name o
 
 ## The menu
 
-`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Nur mit Link" in the panel takes a Page out of lists, cards and the search too, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, name it with `->menuField('ohneMenue', hides: true)` on the Template, and leave out both in the layout. The panel then asks one question, "Wer sieht die Seite?", with "Alle, auch im Menü", "Alle, aber nicht im Menü" and "Nur mit Link":
+`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Nur mit Link" in the panel takes a Page out of lists, cards and the search too, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, name it with `->menuField('ohneMenue', hides: true)` on the Template, and leave out both in the layout. The panel then asks one question, "Wo finden Besucher die Seite?", with "Im Menü", "Nicht im Menü" and "Nur mit Link":
 
 ```php
 Toggle::make('ohneMenue', 'Nicht im Menü zeigen')->help('Die Seite steht weiter auf Karten, in Listen und in der Suche.')

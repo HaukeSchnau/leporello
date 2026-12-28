@@ -12,9 +12,12 @@ import { Library } from "./Library.ts"
 import type { Nav } from "./Nav.ts"
 import { Recent } from "./Recent.ts"
 import { type Tab, TargetSearch } from "./TargetSearch.tsx"
+import { Texts } from "./Texts.ts"
+import { Versions } from "./Versions.ts"
 
 // The panel's one search, over whatever is on the screen: Pages, entries of the Areas, documents, photos, what
-// the Site Fields hold, and what a person can do. It answers from what the panel has loaded (Finder.ts).
+// the Site Fields hold, and what a person can do. It answers from what the panel has loaded (Finder.ts), and a
+// moment later with what the texts of Pages hold (Texts.ts).
 
 export const searchingAtom = Atom.make(false).pipe(Atom.keepAlive)
 
@@ -83,9 +86,9 @@ const actions = (nav: Nav.Nav, admin: boolean): { readonly toDo: ReadonlyArray<F
       go("Geplante Änderungen", "#/geplant", "clock", "einplanen zeitplan"),
       go("Passwort ändern", "#/passwort", "key", "kennwort"),
       go("Dein Name", "#/name", "people", "heißen umbenennen"),
-      go("Gesicht, Fingerabdruck und App", "#/anmeldung", "key", "anmeldung passkey face id windows hello authenticator einloggen handy zweiter nachweis"),
+      go("Gesicht, Fingerabdruck und Handy", "#/anmeldung", "key", "anmeldung passkey face id windows hello authenticator einloggen handy zweiter nachweis"),
       go("KI-Assistenten", "#/assistenten", "star", "claude chatgpt"),
-      ...(admin ? [go("Team", "#/konten", "people", "konto benutzer kollegin kollege jemanden einladen zugang beenden sperren passwort zurücksetzen vergessen handy verloren blatt"), go("Technik", "#/server", "list", "server")] : []),
+      ...(admin ? [go("Team", "#/konten", "people", "konto benutzer kollegin kollege jemanden einladen zugang beenden sperren passwort zurücksetzen vergessen handy verloren blatt"), go("Technik", "#/server", "list", "server alles in ordnung fehler problem sicherung backup prüfen")] : []),
     ],
   }
 }
@@ -118,18 +121,34 @@ function Palette(props: Props & { readonly onClose: () => void }) {
       }),
     [nav, pages, today, files, values, site?.title, dump.site, session.account.role, recent],
   )
-  const tabs = useMemo((): ReadonlyArray<Tab<Finder.Hit>> => [{ key: "all", label: "Treffer", options: (query) => find(query, opened) }], [find, opened])
+  const [query, setQuery] = useState("")
+  const texts = Texts.useTexts(query)
+  const found = texts === "failed" ? undefined : texts
+  const tabs = useMemo((): ReadonlyArray<Tab<Finder.Hit>> => [{ key: "all", label: "Treffer", options: (typed) => find(typed, opened, found) }], [find, opened, found])
+  const isEmpty = useMemo(() => find(query, opened, found).length === 0, [find, query, opened, found])
 
   const choose = (hit: Finder.Hit) => {
     if (hit.rest !== undefined) return setOpened({ query: hit.rest, groups: [...(opened.query === hit.rest ? opened.groups : []), hit.group] })
     onClose()
-    if (hit.field !== undefined) controller.openSiteField(hit.field)
+    if (hit.at !== undefined) {
+      registry.set(Versions.shownAtom, false)
+      controller.openAt(hit.at.page, hit.at.key)
+    } else if (hit.field !== undefined) controller.openSiteField(hit.field)
     else if (hit.outside === true) window.open(hit.href, "_blank", "noreferrer")
     else window.location.hash = hit.href
   }
   return (
     <dialog className="find" ref={dialog} aria-label="Suchen" onClose={onClose} onClick={(event) => event.target === dialog.current && onClose()}>
-      <TargetSearch tabs={tabs} label="Suchen" placeholder="Seite, Dokument, Foto, Telefonnummer …" onChoose={choose} onClose={onClose} close="Schließen" />
+      <TargetSearch
+        tabs={tabs}
+        label="Suchen"
+        placeholder="Wort, Name, Datum, Telefonnummer …"
+        onQuery={setQuery}
+        note={texts === "failed" ? "In den Texten ließ sich gerade nicht suchen." : texts === null && isEmpty ? "Sucht in Texten und Fotos …" : undefined}
+        onChoose={choose}
+        onClose={onClose}
+        close="Schließen"
+      />
       {library.kind === "loading" && <p className="hint find-wait">Dokumente und Fotos kommen gleich dazu.</p>}
     </dialog>
   )

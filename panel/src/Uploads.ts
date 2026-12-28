@@ -268,7 +268,7 @@ export const make = (options: { readonly registry: AtomRegistry.AtomRegistry; re
     }
     registry.set(waitingAtom, false)
     mayWait = false
-    registry.update(leftAtom, (left) => [...left, `Deine Dateien sind hochgeladen, aber noch nicht online. ${failure._tag === "Api.Refused" ? failure.message : "Lade das Panel neu, um es noch einmal zu versuchen."}`])
+    registry.update(leftAtom, (left) => [...left, `Deine Dateien sind hochgeladen, aber noch nicht online. ${failure._tag === "Api.Refused" ? failure.message : "Lade die Seite neu, um es noch einmal zu versuchen."}`])
   }
 
   /** The same once no file is on its way any more. */

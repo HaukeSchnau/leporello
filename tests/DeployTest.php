@@ -908,6 +908,9 @@ final class DeployTest extends TestCase
         $again = self::decode($stdout);
         self::assertSame(["00000001-$id", false], [$again['pointer'], $again['installed']]);
         $new = self::at($again, 'firstAdminLink', 'url');
+        $until = self::at($again, 'firstAdminLink', 'expiresAt');
+        self::assertIsString($until);
+        self::assertEqualsWithDelta(72 * 3600, strtotime($until) - time(), 60, 'A console keeps what it printed, so its link is shorter than an invitation.');
         self::assertIsString($new);
         self::assertStringStartsWith('https://backstube-moewe.test/panel/#/willkommen/', $new);
         self::assertSame(404, $this->choosePassword($old));

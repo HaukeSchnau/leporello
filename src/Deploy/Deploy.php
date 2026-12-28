@@ -687,8 +687,8 @@ final readonly class Deploy
         $byStatus = array_column($accounts->list(), null, 'status');
         $link = match (true) {
             isset($byStatus['active']) => null,
-            isset($byStatus['invited']) => $accounts->newLink($byStatus['invited']->account->id)[1] ?? null,
-            $email !== null => $accounts->invite($email, 'admin')[1],
+            isset($byStatus['invited']) => $accounts->newLink($byStatus['invited']->account->id, Accounts::CONSOLE_SECONDS)[1] ?? null,
+            $email !== null => $accounts->invite($email, 'admin', seconds: Accounts::CONSOLE_SECONDS)[1],
             default => null,
         };
 
