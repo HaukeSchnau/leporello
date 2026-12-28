@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react"
 import type { Api } from "./Api.ts"
 import { Editor } from "./Editor.ts"
 import { PageTree } from "./PageTree.ts"
+import { OneTab } from "./OneTab.ts"
 
 // The way from the panel to the website: the Page as visitors see it now, at the address they use.
 
@@ -18,7 +19,7 @@ export function WebsiteLink(props: { readonly page: Api.PageSummary | undefined 
   if (props.page === undefined || url === undefined) return null
   return (
     <p className="web">
-      <a className="btn-sm web-a" href={url} target="_blank" rel="noreferrer">
+      <a className="btn-sm web-a" href={url} target={OneTab.WEBSITE}>
         Seite auf der Website ansehen
       </a>
     </p>
@@ -31,7 +32,7 @@ export function Address(props: { readonly page: Api.PageSummary | undefined; rea
   return url === undefined ? (
     <span className="card-sub">{PageTree.url(props.path)}</span>
   ) : (
-    <a className="card-sub" href={url} target="_blank" rel="noreferrer">
+    <a className="card-sub" href={url} target={OneTab.WEBSITE}>
       {window.location.host}
       {url}
     </a>
@@ -42,7 +43,7 @@ export function Address(props: { readonly page: Api.PageSummary | undefined; rea
 export function SeeOnline(props: { readonly page: Api.PageSummary | undefined }) {
   const url = useWebsiteUrl(props.page)
   return url === undefined ? null : (
-    <a className="web-see" href={url} target="_blank" rel="noreferrer">
+    <a className="web-see" href={url} target={OneTab.WEBSITE}>
       Seite ansehen
     </a>
   )

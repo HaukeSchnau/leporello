@@ -11,6 +11,7 @@ import { Icon, type IconName } from "./Icon.tsx"
 import { Library } from "./Library.ts"
 import type { Nav } from "./Nav.ts"
 import { Recent } from "./Recent.ts"
+import { OneTab } from "./OneTab.ts"
 import { type Tab, TargetSearch } from "./TargetSearch.tsx"
 
 // The panel's one search, over whatever is on the screen: Pages, entries of the Areas, documents, photos, what
@@ -124,7 +125,7 @@ function Palette(props: Props & { readonly onClose: () => void }) {
     if (hit.rest !== undefined) return setOpened({ query: hit.rest, groups: [...(opened.query === hit.rest ? opened.groups : []), hit.group] })
     onClose()
     if (hit.field !== undefined) controller.openSiteField(hit.field)
-    else if (hit.outside === true) window.open(hit.href, "_blank", "noreferrer")
+    else if (hit.outside === true) window.open(hit.href, OneTab.WEBSITE)
     else window.location.hash = hit.href
   }
   return (

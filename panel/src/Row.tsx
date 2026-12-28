@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import type { Areas } from "./Areas.ts"
 import { Icon, type IconName } from "./Icon.tsx"
+import { OneTab } from "./OneTab.ts"
 
 // The line of every list in the panel: a picture, what it is, what stands under that, and its state in words.
 
@@ -41,7 +42,7 @@ export function Row(props: {
       {props.href === null ? (
         <span className="row-a">{inside}</span>
       ) : (
-        <a className="row-a" href={props.href} {...(props.href.startsWith("/") ? { target: "_blank", rel: "noreferrer" } : {})}>
+        <a className="row-a" href={props.href} {...(props.href.startsWith("/") ? { target: OneTab.WEBSITE } : {})}>
           {inside}
         </a>
       )}

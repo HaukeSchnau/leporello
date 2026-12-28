@@ -16,6 +16,7 @@ import { People } from "./People.ts"
 import { tabsOf } from "./Rail.tsx"
 import { Picture, Row } from "./Row.tsx"
 import { Schedule } from "./Schedule.ts"
+import { OneTab } from "./OneTab.ts"
 import { openAtom as proposalsAtom, refreshOpen } from "./Vorschlag.tsx"
 
 // The start page: what people come to do, what is not online yet and whose it is, who changed what last, and
@@ -29,7 +30,7 @@ const greeting = (hour: number): string => (hour >= 5 && hour < 11 ? "Guten Morg
 function Task(props: { readonly href: string; readonly icon: IconName; readonly children: string }) {
   return (
     <li>
-      <a className="task" href={props.href} {...(props.href.startsWith("/") ? { target: "_blank", rel: "noreferrer" } : {})}>
+      <a className="task" href={props.href} {...(props.href.startsWith("/") ? { target: OneTab.WEBSITE } : {})}>
         <Icon name={props.icon} />
         {props.children}
       </a>

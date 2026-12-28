@@ -4,10 +4,11 @@ import { Areas as AreaLinks } from "./Areas.ts"
 import { Icon } from "./Icon.tsx"
 import type { Nav } from "./Nav.ts"
 import { SearchEntry, SearchTab } from "./Suche.tsx"
+import { OneTab } from "./OneTab.ts"
 
 export function NavLink({ item, current }: { readonly item: Nav.Item; readonly current: boolean }) {
   return (
-    <a className="ri" href={item.href} title={item.label} aria-current={current ? "page" : undefined} {...(item.outside === true ? { target: "_blank", rel: "noreferrer" } : {})}>
+    <a className="ri" href={item.href} title={item.label} aria-current={current ? "page" : undefined} {...(item.outside === true ? { target: OneTab.WEBSITE } : {})}>
       <Icon name={item.icon} />
       <span className="ri-l">{item.label}</span>
       {item.count !== undefined && item.count > 0 && <span className="ri-n">{item.count.toLocaleString("de-DE")}</span>}
