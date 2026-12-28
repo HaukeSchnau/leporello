@@ -1,3 +1,5 @@
+import { mkdir } from "node:fs/promises"
+import { join } from "node:path"
 import type { Page } from "@playwright/test"
 import { EMAIL, expect, KURS, PASSWORD, type Site, test } from "./site.ts"
 
@@ -58,6 +60,28 @@ for (const width of [1440, 390]) {
       await ben.goto(`${site.url}/panel/#/server`)
       await expect(ben.getByText(/^(Wähl links eine Seite aus|Tipp auf die Seite), die du bearbeiten möchtest\.$/)).toBeVisible()
       await expect(ben.getByRole("region", { name: "Server" })).toHaveCount(0)
+    })
+
+    test("an admin sees when the last backup was stored, and a warning once they stopped", async ({ page, site }) => {
+      for (const folder of ["doctor", "state"]) await mkdir(join(site.root, "storage", folder), { recursive: true })
+      await site.write("storage/doctor/report.json", JSON.stringify({ checkedAt: "2026-01-05T07:00:00Z", lock: "flock", checks: { php: { ok: true } } }))
+      await logIn(page, site, EMAIL, PASSWORD)
+      await rail(page).getByRole("link", { name: "Server" }).click()
+      const screen = page.getByRole("region", { name: "Server" })
+      const backup = screen.getByRole("term").filter({ hasText: "Letzte Sicherung" }).locator("+ dd")
+      await expect(backup).toHaveText("keine bekannt")
+      await expect(screen).toContainText("Alles in Ordnung.")
+
+      await site.write("storage/state/backup.json", JSON.stringify({ storedAt: "2026-01-04T02:10:00Z" }))
+      await page.reload()
+      await expect(backup).toHaveText("4. Januar 2026 um 03:10")
+      await expect(screen.getByRole("listitem")).toContainText("Die letzte Sicherung ist vom 4.1.2026. Seitdem kam keine mehr an.")
+      if (process.env.LEPORELLO_SHOTS !== undefined) {
+        for (const colorScheme of ["light", "dark"] as const) {
+          await page.emulateMedia({ colorScheme })
+          await page.screenshot({ path: `${process.env.LEPORELLO_SHOTS}/server-backup-${width}-${colorScheme}.png` })
+        }
+      }
     })
   })
 }

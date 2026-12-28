@@ -590,8 +590,8 @@ const Check = Schema.Struct({
   /** The upload check's limit: the largest file that reaches Leporello. */
   maxBytes: Schema.optionalKey(Schema.Number),
 })
-const Doctor = Schema.Struct({ checkedAt: Schema.String, checks: Schema.Record(Schema.String, Check) })
-/** The doctor check's last report on the host: what it can do, and what it can't. */
+const Doctor = Schema.Struct({ checkedAt: Schema.String, checks: Schema.Record(Schema.String, Check), backupStoredAt: Schema.NullOr(Schema.String) })
+/** The doctor check's last report on the host: what it can do, and what it can't. With it, when a complete backup was last stored, as of now. */
 export interface Doctor extends Schema.Schema.Type<typeof Doctor> {}
 
 /** The last report, or null before the doctor check first ran. */

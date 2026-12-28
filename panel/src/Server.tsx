@@ -102,6 +102,8 @@ export function Server({ session }: { readonly session: Api.Session }) {
             )}
             <dt>Zuletzt geprüft</dt>
             <dd>{checkedAt(doctor.checkedAt)}</dd>
+            <dt>Letzte Sicherung</dt>
+            <dd>{doctor.backupStoredAt === null ? "keine bekannt" : checkedAt(doctor.backupStoredAt)}</dd>
           </dl>
           <p className="card-lead">
             So groß darf ein Bild höchstens sein, damit der Server es verkleinern kann. Das Panel verkleinert Fotos schon vor dem Hochladen auf 3200 Pixel an der
