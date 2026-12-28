@@ -32,9 +32,10 @@ final readonly class PanelBundle
     /**
      * @param string $path the URL path, at or below `/panel`
      * @param string $host the Site's allowlisted host the browser asked, with its port
+     * @param \Closure(): ?string $siteName what the Site is called, for the browser's tab until the panel says more there
      * @return array{int, string, array<string, string>} status, body and headers
      */
-    public function answer(string $path, string $host): array
+    public function answer(string $path, string $host, \Closure $siteName): array
     {
         if ($path === rtrim(self::PREFIX, '/')) {
             return [301, '', ['Location' => self::PREFIX]];
@@ -42,7 +43,7 @@ final readonly class PanelBundle
         if ($path === self::PREFIX) {
             $html = @file_get_contents("$this->dist/index.html");
 
-            return $html === false ? self::missing() : [200, $html, [
+            return $html === false ? self::missing() : [200, str_replace('<title>Leporello</title>', '<title>' . htmlspecialchars($siteName() ?? (string) preg_replace('/:\d+\z/', '', $host)) . '</title>', $html), [
                 'Content-Type' => 'text/html; charset=utf-8',
                 // The page names the hashed assets of this release, so it is fetched again every time.
                 'Cache-Control' => 'no-cache',

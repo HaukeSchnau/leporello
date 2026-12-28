@@ -10,7 +10,7 @@ import { Areas } from "./Areas.ts"
 import { Assistenten } from "./Assistenten.tsx"
 import { Bar } from "./Bar.tsx"
 import { Bereich, Sides } from "./Bereich.tsx"
-import { Brand, useSiteName } from "./Brand.tsx"
+import { Brand, SERVED, useSiteName } from "./Brand.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
 import { Drafts } from "./Drafts.ts"
@@ -67,6 +67,11 @@ import { Zugang } from "./Zugang.tsx"
 export function App() {
   const route = Route.useRoute()
   const auth = useAtomValue(Panel.authAtom)
+  // Whoever logged out leaves no title of a Page behind.
+  const isIn = auth.kind === "in"
+  useEffect(() => {
+    if (!isIn) document.title = SERVED
+  }, [isIn])
   // A password link works whoever is logged in on this device.
   if (route.kind === "welcome" || route.kind === "reset") return <Welcome token={route.token} kind={route.kind} />
   if (route.kind === "forgot") return <Forgot />

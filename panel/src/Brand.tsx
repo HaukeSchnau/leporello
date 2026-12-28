@@ -33,6 +33,9 @@ const read = async (): Promise<Told> => {
   }
 }
 
+/** The Site's name as the server put it into the tab. */
+export const SERVED = document.title
+
 const toldAtom = Atom.make(Effect.promise(read)).pipe(Atom.keepAlive)
 
 const useTold = (): Told => {
@@ -43,7 +46,7 @@ const useTold = (): Told => {
 /** What the Site is called: as it is shared, or by its home Page's title without what follows the name there. Before a login only the home page itself tells that title. */
 export const useSiteName = (pages: ReadonlyArray<Api.PageSummary>): string => {
   const told = useTold()
-  return told.name ?? (pages.find((page) => page.path === "home")?.title ?? told.title)?.split(/\s+[–—|·-]\s+/)[0] ?? window.location.hostname
+  return told.name ?? (pages.find((page) => page.path === "home")?.title ?? told.title)?.split(/\s+[–—|·-]\s+/)[0] ?? SERVED
 }
 
 export function Brand({ name }: { readonly name: string }): ReactNode {

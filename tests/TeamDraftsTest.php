@@ -40,8 +40,8 @@ final class TeamDraftsTest extends TestCase
 
     public function testWhoSeesADraftWithoutALinkIsEveryoneElseWhoCanLogIn(): void
     {
-        self::assertSame(['ben.otto'], self::body($this->api('GET', 'pages/' . self::KURS . '/preview-links'))['team']);
-        self::assertSame(['anna'], self::body($this->asBen(fn (): array => $this->api('GET', 'pages/' . self::KURS . '/preview-links')))['team']);
+        self::assertSame(['ben.otto@backstube-moewe.test'], self::body($this->api('GET', 'pages/' . self::KURS . '/preview-links'))['team']);
+        self::assertSame(['anna@backstube-moewe.test'], self::body($this->asBen(fn (): array => $this->api('GET', 'pages/' . self::KURS . '/preview-links')))['team']);
     }
 
     public function testAColleaguesDraftSaysWhoseItIsAndWhatItWouldChange(): void
@@ -50,7 +50,7 @@ final class TeamDraftsTest extends TestCase
 
         $other = $this->others(self::KURS)[0];
 
-        self::assertSame(['ben.otto', false, 1, ['Titel: „Kurs am Hafen“ statt „Brotbackkurs“'], true], [$other['by'], $other['mine'], $other['changes'], $other['what'], $other['writing']]);
+        self::assertSame(['ben.otto@backstube-moewe.test', false, 1, ['Titel: „Kurs am Hafen“ statt „Brotbackkurs“'], true], [$other['by'], $other['mine'], $other['changes'], $other['what'], $other['writing']]);
         self::assertSame([], $this->asBen(fn (): array => $this->others(self::KURS)), 'One\'s own draft is no colleague\'s.');
         self::assertStringContainsString('Kurs am Hafen', $this->api('GET', "drafts/{$this->id($other)}/preview")['body']);
         self::assertStringNotContainsString('Kurs am Hafen', $this->api('GET', "drafts/{$this->id($other)}/online")['body']);
@@ -66,7 +66,7 @@ final class TeamDraftsTest extends TestCase
         $this->ageDrafts('-4 minutes');
 
         self::assertFalse($this->others(self::KURS)[0]['writing']);
-        self::assertSame(['ben.otto', false], array_values(array_intersect_key(self::rows(self::body($this->api('GET', 'pages'))['drafts'])[0], ['by' => true, 'writing' => true])));
+        self::assertSame(['ben.otto@backstube-moewe.test', false], array_values(array_intersect_key(self::rows(self::body($this->api('GET', 'pages'))['drafts'])[0], ['by' => true, 'writing' => true])));
     }
 
     public function testTakingADraftOverMovesItAndTellsItsAuthor(): void
@@ -77,16 +77,16 @@ final class TeamDraftsTest extends TestCase
 
         $taken = $this->take($theirs);
 
-        self::assertSame(['record' => self::KURS, 'by' => 'ben.otto', 'left' => []], $taken);
+        self::assertSame(['record' => self::KURS, 'by' => 'ben.otto@backstube-moewe.test', 'left' => []], $taken);
         self::assertSame(['raum' => 'Keller', 'title' => 'Kurs am Hafen'], $this->draft(self::KURS));
         self::assertSame([], $this->others(self::KURS));
         self::assertSame(303, $this->get((string) parse_url($link, PHP_URL_PATH))['status'], 'A link Ben sent goes on showing the draft.');
         $this->asBen(function () use ($theirs): void {
             self::assertNull($this->draft(self::KURS));
-            self::assertSame('anna', $this->others(self::KURS)[0]['by']);
+            self::assertSame('anna@backstube-moewe.test', $this->others(self::KURS)[0]['by']);
             $told = self::rows(self::body($this->api('GET', 'pages'))['discarded'])[0];
-            self::assertSame([$theirs, self::KURS, 'anna'], [$told['id'], $told['page'], $told['by']]);
-            self::assertSame('anna', self::body($this->api('GET', 'pages/' . self::KURS . "/change-set?seen=$theirs"))['takenBy'], 'So does a tab Ben still has open.');
+            self::assertSame([$theirs, self::KURS, 'anna@backstube-moewe.test'], [$told['id'], $told['page'], $told['by']]);
+            self::assertSame('anna@backstube-moewe.test', self::body($this->api('GET', 'pages/' . self::KURS . "/change-set?seen=$theirs"))['takenBy'], 'So does a tab Ben still has open.');
         });
 
         $this->publish(self::KURS, 1);
@@ -105,9 +105,9 @@ final class TeamDraftsTest extends TestCase
         $this->publish(self::KURS, 2);
 
         $entry = self::rows(self::body($this->api('GET', 'history'))['history'])[0];
-        self::assertSame(['anna', 'ben.otto'], [self::map($entry['who'])['name'], self::map($entry['wrote'])['name']]);
+        self::assertSame(['anna@backstube-moewe.test', 'ben.otto@backstube-moewe.test'], [self::map($entry['who'])['name'], self::map($entry['wrote'])['name']]);
         $version = self::rows(self::body($this->api('GET', 'pages/' . self::KURS . '/history'))['versions'])[0];
-        self::assertSame(['anna', 'ben.otto'], [self::map($version['who'])['name'], self::map($version['wrote'])['name']]);
+        self::assertSame(['anna@backstube-moewe.test', 'ben.otto@backstube-moewe.test'], [self::map($version['who'])['name'], self::map($version['wrote'])['name']]);
         foreach ([$entry['who'], $entry['wrote']] as $person) {
             self::assertSame([$entry['seq']], array_column(self::rows(self::body($this->api('GET', 'history?who=' . self::string(self::map($person)['id'])))['history']), 'seq'), 'Both find it under their name.');
         }
@@ -126,7 +126,7 @@ final class TeamDraftsTest extends TestCase
         $this->publish(self::KURS, 3);
 
         $entry = self::rows(self::body($this->api('GET', 'history'))['history'])[0];
-        self::assertSame(['anna', 'ben.otto'], [self::map($entry['who'])['name'], self::map($entry['wrote'])['name']]);
+        self::assertSame(['anna@backstube-moewe.test', 'ben.otto@backstube-moewe.test'], [self::map($entry['who'])['name'], self::map($entry['wrote'])['name']]);
     }
 
     public function testWhatIsTypedAfterATakeoverIsRefusedAsStaleAndNamesWhoTookIt(): void
@@ -137,7 +137,7 @@ final class TeamDraftsTest extends TestCase
 
         $late = $this->asBen(fn (): array => $this->api('PUT', 'pages/' . self::KURS . '/change-set', ['changeSet' => $theirs, 'rev' => 1, 'changes' => [['field' => 'raum', 'before' => 'Backstube', 'after' => 'Keller links']]]));
 
-        self::assertSame([409, 'stale', 'anna'], [$late['status'], self::body($late)['code'], self::body($late)['takenBy']]);
+        self::assertSame([409, 'stale', 'anna@backstube-moewe.test'], [$late['status'], self::body($late)['code'], self::body($late)['takenBy']]);
         self::assertSame(['raum' => 'Keller'], $this->draft(self::KURS));
         $this->asBen(fn () => $this->save(self::KURS, 0, ['raum' => 'Keller links']));
         self::assertSame(['Raum: „Keller links“ statt „Backstube“'], $this->others(self::KURS)[0]['what'], 'Ben can go on with a draft of his own.');
@@ -303,7 +303,7 @@ final class TeamDraftsTest extends TestCase
             $this->publish(self::KURS, 1);
         });
 
-        self::assertSame('ben.otto', self::body($this->api('GET', 'pages/' . self::KURS . "/change-set?live=$live"))['published']);
+        self::assertSame('ben.otto@backstube-moewe.test', self::body($this->api('GET', 'pages/' . self::KURS . "/change-set?live=$live"))['published']);
     }
 
     /** @return iterable<string, array{string}> */

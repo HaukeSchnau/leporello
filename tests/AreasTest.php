@@ -114,8 +114,8 @@ final class AreasTest extends TestCase
         $this->anna = $this->logInAs(self::BEN, 'Roggen und Dinkel 42');
         self::assertSame(200, $this->autosave(0, ['title' => 'Backkurs'])['status']);
 
-        $own = ['record' => self::KURS, 'title' => 'Brotbackkurs', 'by' => 'ben', 'mine' => true, 'changes' => 1, 'days' => 0];
-        $new = ['record' => self::string(self::decode($created['body'])['id'] ?? null), 'title' => 'Neuer Ofen', 'by' => 'anna', 'mine' => false, 'changes' => 3, 'days' => 0, 'created' => 'neuigkeit'];
+        $own = ['record' => self::KURS, 'title' => 'Brotbackkurs', 'by' => 'ben@backstube-moewe.test', 'mine' => true, 'changes' => 1, 'days' => 0];
+        $new = ['record' => self::string(self::decode($created['body'])['id'] ?? null), 'title' => 'Neuer Ofen', 'by' => 'anna@backstube-moewe.test', 'mine' => false, 'changes' => 3, 'days' => 0, 'created' => 'neuigkeit'];
         self::assertEqualsCanonicalizing([$own, $new], $this->drafts());
         self::assertNotContains($new['record'], array_column($this->pages(), 'id'), 'It is no Page yet that Ben could open.');
 

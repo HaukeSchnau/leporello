@@ -197,7 +197,7 @@ test("who sees a draft without a link is said by name", async ({ page, site }) =
   await card(page).getByRole("textbox", { name: "Titel (Pflichtfeld)" }).fill("Kurs")
   await expect(status(page)).toContainText("Gespeichert")
   await page.getByRole("button", { name: "Jemandem zeigen" }).click()
-  await expect(page.getByRole("region", { name: "Jemandem zeigen" })).toContainText("ben braucht keinen Link: Dein Entwurf steht auf der Startseite unter „Noch nicht online“.")
+  await expect(page.getByRole("region", { name: "Jemandem zeigen" })).toContainText("ben@backstube-moewe.test braucht keinen Link: Dein Entwurf steht auf der Startseite unter „Noch nicht online“.")
 })
 
 test("the line about several photos on the start page leads to them", async ({ page, site }) => {

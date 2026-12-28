@@ -174,7 +174,7 @@ final class Front
             return (new PanelApi($site))->kit(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         if ($path === '/panel' || str_starts_with($path, PanelBundle::PREFIX)) {
-            return PanelBundle::packaged()->answer($path, strtolower(self::server('HTTP_HOST')));
+            return PanelBundle::packaged()->answer($path, strtolower(self::server('HTTP_HOST')), static fn (): ?string => Titles::ofSite($site));
         }
         $editCookie = self::cookie(EditButton::COOKIE);
         if (str_starts_with($path, EditButton::PREFIX)) {

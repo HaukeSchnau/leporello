@@ -94,7 +94,7 @@ final class FilesApiTest extends TestCase
         $versions = self::list($file['versions']);
         self::assertNull($file['next']);
         self::assertSame([[$next, true], [$old, false]], array_map(static fn (array $entry): array => [$entry['version'], $entry['current']], $versions));
-        self::assertSame('anna', self::at($versions, 0, 'who', 'name'));
+        self::assertSame('anna@backstube-moewe.test', self::at($versions, 0, 'who', 'name'));
         self::assertIsString(self::at($versions, 0, 'at'));
 
         self::assertSame(200, $this->api('POST', 'media/' . self::BROT . '/revert', ['id' => $id])['status']);
@@ -253,7 +253,7 @@ final class FilesApiTest extends TestCase
         $plan = $this->plan([$a, $b]);
 
         self::assertSame([$b], $plan['files']);
-        self::assertSame([$a, 'draft', 'ben'], [self::at($plan, 'kept', 0, 'file'), self::at($plan, 'kept', 0, 'why'), self::at($plan, 'kept', 0, 'who', 'name')]);
+        self::assertSame([$a, 'draft', 'ben@backstube-moewe.test'], [self::at($plan, 'kept', 0, 'file'), self::at($plan, 'kept', 0, 'why'), self::at($plan, 'kept', 0, 'who', 'name')]);
     }
 
     public function testADeletionThatIsNoLongerWhatThePersonSawAsksAgain(): void
