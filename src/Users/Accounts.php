@@ -596,6 +596,8 @@ final readonly class Accounts
             PasswordLink::expiry($record->passwordLink ?? null),
             self::status($record) === 'active' && $record->role === 'admin' && !$factors->totp && $factors->passkeys === [],
             $recovered instanceof \stdClass && is_string($recovered->at ?? null) && is_string($recovered->by ?? null) ? ['at' => $recovered->at, 'by' => $recovered->by] : null,
+            // Recovering takes the password away.
+            is_string($record->passwordHash ?? null) || $recovered instanceof \stdClass,
         );
     }
 

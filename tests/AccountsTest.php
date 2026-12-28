@@ -73,7 +73,7 @@ final class AccountsTest extends TestCase
         $account = self::array($body['account'] ?? null);
         $id = self::string($account['id'] ?? null);
         self::assertMatchesRegularExpression('/\Aus_[0-9A-Z]{26}\z/', $id);
-        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'invited', 'enrolling' => false], array_diff_key($account, ['createdAt' => true, 'linkExpiresAt' => true]));
+        self::assertSame(['id' => $id, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'invited', 'enrolling' => false, 'wasIn' => false], array_diff_key($account, ['createdAt' => true, 'linkExpiresAt' => true]));
         $link = self::array($body['link'] ?? null);
         $token = self::string($link['token'] ?? null);
         self::assertMatchesRegularExpression('/\A[A-Za-z0-9_-]{43}\z/', $token, '256 random bits');
@@ -184,10 +184,10 @@ final class AccountsTest extends TestCase
         self::assertSame(200, $listed['status'], $listed['body']);
         $accounts = array_map(static fn (mixed $account): array => array_diff_key(self::array($account), ['createdAt' => true]), self::array(self::decode($listed['body'])['accounts'] ?? null));
         self::assertSame([
-            ['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false],
-            ['id' => $ben, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false],
-            ['id' => $carla, 'email' => 'carla@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'carla', 'status' => 'invited', 'linkExpiresAt' => $carlas, 'enrolling' => false],
-            ['id' => $dirk, 'email' => 'dirk@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'dirk', 'status' => 'disabled', 'linkExpiresAt' => null, 'enrolling' => false],
+            ['id' => $this->accountId, 'email' => self::EMAIL, 'role' => 'admin', 'name' => null, 'displayName' => 'anna', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => true],
+            ['id' => $ben, 'email' => self::BEN, 'role' => 'editor', 'name' => null, 'displayName' => 'ben', 'status' => 'active', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => true],
+            ['id' => $carla, 'email' => 'carla@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'carla', 'status' => 'invited', 'linkExpiresAt' => $carlas, 'enrolling' => false, 'wasIn' => false],
+            ['id' => $dirk, 'email' => 'dirk@backstube-moewe.test', 'role' => 'editor', 'name' => null, 'displayName' => 'dirk', 'status' => 'disabled', 'linkExpiresAt' => null, 'enrolling' => false, 'wasIn' => false],
         ], $accounts, 'Oldest first.');
         self::assertStringNotContainsString('passwordHash', $listed['body']);
         self::assertStringNotContainsString('$argon2', $listed['body']);
