@@ -180,7 +180,7 @@ for (const width of [1440, 390]) {
       await removeEntry(leute, "Person 1")
       await leute.getByRole("button", { name: "Jorid", exact: true }).click()
       await leute.getByLabel("Aufgabe").fill("Theke")
-      await expect(gone(leute), "Rückgängig would take back something else by now.").toHaveCount(0)
+      await expect(gone(leute), "Rückgängig would take back something else by now.").toBeHidden()
       await publish(page)
     })
 

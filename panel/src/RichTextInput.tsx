@@ -227,6 +227,8 @@ export const Modal = (props: { readonly title: string; readonly className?: stri
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   useEffect(() => {
+    // What scrolls can take the focus too, and would get it before the first box inside it.
+    ref.current?.querySelector(".dlg-scroll :is(input, select, textarea, button):enabled")?.setAttribute("autofocus", "")
     ref.current?.showModal()
   }, [])
   return (
