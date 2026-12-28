@@ -152,6 +152,18 @@ _Avoid_: build, generate
 Upload a **Site**'s code to its host. A deploy never touches **Content** or the **Change log**.
 _Avoid_: publish, release
 
+**Snapshot**:
+A **Site**'s **Content** at one moment: its **Pages**, the pending **Change sets**, the **Change log** and the records of the **Media library**, without the files' bytes, accounts or **Submissions**.
+_Avoid_: dump, export
+
+**Backup**:
+A complete copy of a **Site** away from its host, one per night: a **Snapshot**, every file of the **Media library** with its old versions, and accounts, **Submissions** and settings under a seal. A restore needs it, the **Site**'s code and the **Backup key**.
+_Avoid_: snapshot, mirror, archive
+
+**Backup key**:
+The private key that alone opens the accounts and **Submissions** in a **Backup**. Its owner keeps it away from the host and from the machine that fetches the backups.
+_Avoid_: password, backup token
+
 **Fleet**:
 Your control plane over every client **Site**: versions, backups, updates and scheduled triggers.
 _Avoid_: dashboard, manager

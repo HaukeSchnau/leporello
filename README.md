@@ -84,6 +84,23 @@ LEPORELLO_ADMIN_EMAIL=anna@example.org vendor/bin/leporello deploy --archive sit
 
 Upload `site.tar.gz` to the server and run the printed `command` in the folder it is in, as root or as the user the docroot belongs to. It installs the Site as a Deploy over SFTP does and prints a link, by which the first admin chooses their password. The docroot must exist and belong to the user PHP runs as, such as `www-data`. For every later Deploy, leave out `--first` and the address: the archive then holds the code alone, a few megabytes. Running a command twice does no harm, and the printed `rollback` goes back to the release before.
 
+## Backing up a Site
+
+A nightly job on another machine runs `leporello backup` in a checkout of the Site. It brings home over HTTPS whatever is new, accounts and form submissions included, and keeps it in a [restic](https://restic.net) repository. Set it up once:
+
+```sh
+vendor/bin/leporello backup:key ~/site-backup-key      # keep this file in your password manager, not on the job's machine
+php releases/<id>/vendor/bin/leporello backup-token:create nightly <public key>     # on the server, in the docroot, as its owner
+```
+
+| Variable | Holds |
+|---|---|
+| `LEPORELLO_BACKUP_TOKEN_FILE` | the token the second command printed |
+| `RESTIC_REPOSITORY_FILE`, `RESTIC_PASSWORD_FILE` | the restic repository and its password |
+| `LEPORELLO_BACKUP_KEY_FILE` | the private key, for `leporello restore` alone |
+
+Keep `storage/backup/` in that checkout from night to night, or everything travels again. The job exits with 1 when something is wrong, and the panel warns when no backup came for 3 days. Accounts and submissions open only with the private key, so try a restore before you need one. The spec's "Backups" describes it step by step.
+
 ## Versions and support
 
 Leporello follows strict [SemVer](https://semver.org):

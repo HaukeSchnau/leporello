@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Leporello\Http;
 
 use Leporello\AtomicFiles;
+use Leporello\Backup\LastBackup;
 use Leporello\Changes\ChangeLog;
 use Leporello\Changes\ChangeSet;
 use Leporello\Changes\EditingChangeSets;
@@ -241,7 +242,7 @@ final readonly class PanelApi
             ['POST', 'doctor'] => $this->withSession(
                 $request,
                 write: true,
-                then: fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, Doctor::run($this->site, $request))),
+                then: fn (Account $account): array => self::asAdmin($account, fn (): array => self::json(200, $this->withBackup(Doctor::run($this->site, $request)))),
                 stages: Doctor::report($this->site) === null ? $enrolling : [Stage::Full],
             ),
             ['GET', 'history'] => $read(fn (): array => (new HistoryApi($this->site))->recent($request)),
@@ -316,7 +317,9 @@ final readonly class PanelApi
             'reason' => $set['code'],
         ], Publish::of($this->site, $schema)->overdue());
 
-        return [...($warning === null ? [] : [$warning]), ...$overdue, ...$this->siteFieldsTaken()];
+        $backup = LastBackup::of($this->site)->warning();
+
+        return [...($warning === null ? [] : [$warning]), ...$overdue, ...$this->siteFieldsTaken(), ...($backup === null ? [] : [$backup])];
     }
 
     /** @return list<array<string, string>> the warning that a Page sits where the Site Fields go, which keeps them empty and out of the panel */
@@ -569,7 +572,18 @@ final readonly class PanelApi
     {
         $report = Doctor::report($this->site);
 
-        return $report === null ? self::json(404, ['error' => 'Der Doctor-Check ist noch nicht gelaufen.']) : self::json(200, $report);
+        return $report === null ? self::json(404, ['error' => 'Der Doctor-Check ist noch nicht gelaufen.']) : self::json(200, $this->withBackup($report));
+    }
+
+    /**
+     * The doctor's report with when the last backup was stored as of now, since the report may be months old.
+     *
+     * @param array<string, mixed> $report
+     * @return array<string, mixed>
+     */
+    private function withBackup(array $report): array
+    {
+        return $report + ['backupStoredAt' => LastBackup::of($this->site)->storedAt()];
     }
 
     /**

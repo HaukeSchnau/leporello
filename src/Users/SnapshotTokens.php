@@ -14,13 +14,17 @@ use Leporello\SiteFiles;
  * and with their own `lps_` prefix. Neither kind's lookup reads the other's folder, so an Assistant
  * token can never fetch a snapshot and a snapshot token can never call the MCP endpoint.
  *
- * When a token was last used sits in `storage/token-use/<sn_ ID>.json`, beside the Assistant tokens' use.
+ * Backup tokens are a third kind, `lpb_` in `storage/backup-tokens/`, each with the public key that what its
+ * holder fetches is sealed for. Only the CLI makes one, so an admin's stolen session can't.
+ *
+ * When a token was last used sits in `storage/token-use/<ID>.json`, beside the Assistant tokens' use.
  */
 final readonly class SnapshotTokens
 {
-    private const string FORMAT = '/\Alps_[A-Za-z0-9_-]{43}\z/';
-
+    /** @param 'lps_'|'lpb_' $prefix of the secrets */
     private function __construct(
+        private string $prefix,
+        private string $idPrefix,
         private string $folder,
         private string $useFolder,
         private AtomicFiles $files,
@@ -28,14 +32,22 @@ final readonly class SnapshotTokens
 
     public static function of(SiteFiles $site): self
     {
-        return new self($site->storage('snapshot-tokens'), $site->storage('token-use'), new AtomicFiles($site->storage('tmp')));
+        return new self('lps_', 'sn', $site->storage('snapshot-tokens'), $site->storage('token-use'), new AtomicFiles($site->storage('tmp')));
     }
 
-    /** @return array{string, SnapshotToken} the token, `lps_` plus 256 random bits in URL-safe base64, and its record */
-    public function create(string $name): array
+    public static function forBackups(SiteFiles $site): self
     {
-        $secret = 'lps_' . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
-        $token = new SnapshotToken(Ids::new('sn'), $name, gmdate('Y-m-d\TH:i:s\Z'), null);
+        return new self('lpb_', 'bk', $site->storage('backup-tokens'), $site->storage('token-use'), new AtomicFiles($site->storage('tmp')));
+    }
+
+    /**
+     * @param ?string $publicKey for a backup token
+     * @return array{string, SnapshotToken} the token, its prefix plus 256 random bits in URL-safe base64, and its record
+     */
+    public function create(string $name, ?string $publicKey = null): array
+    {
+        $secret = $this->prefix . rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
+        $token = new SnapshotToken(Ids::new($this->idPrefix), $name, gmdate('Y-m-d\TH:i:s\Z'), null, $publicKey);
         $this->write(hash('sha256', $secret), $token);
 
         return [$secret, $token];
@@ -44,7 +56,7 @@ final readonly class SnapshotTokens
     /** The token a request presented, unless it is unknown or revoked. Finding it counts as using it. */
     public function use(string $secret): ?SnapshotToken
     {
-        if (preg_match(self::FORMAT, $secret) !== 1) {
+        if (preg_match("/\\A{$this->prefix}[A-Za-z0-9_-]{43}\\z/", $secret) !== 1) {
             return null;
         }
         $token = $this->read("$this->folder/" . hash('sha256', $secret) . '.json');
@@ -56,7 +68,7 @@ final readonly class SnapshotTokens
         return $token;
     }
 
-    /** @return list<array{id: string, name: string, createdAt: string, lastUsedAt: ?string, revokedAt: ?string}> every token, revoked ones included, oldest first */
+    /** @return list<array{id: string, name: string, createdAt: string, lastUsedAt: ?string, revokedAt: ?string, publicKey?: string}> every token, revoked ones included, oldest first */
     public function list(): array
     {
         $tokens = array_values($this->all());
@@ -68,14 +80,14 @@ final readonly class SnapshotTokens
     /**
      * Revokes the token $id for good.
      *
-     * @return ?array{id: string, name: string, createdAt: string, lastUsedAt: ?string, revokedAt: ?string} null when there is no such token
+     * @return ?array{id: string, name: string, createdAt: string, lastUsedAt: ?string, revokedAt: ?string, publicKey?: string} null when there is no such token
      */
     public function revoke(string $id): ?array
     {
         foreach ($this->all() as $hash => $token) {
             if ($token->id === $id) {
                 if ($token->revokedAt === null) {
-                    $token = new SnapshotToken($token->id, $token->name, $token->createdAt, gmdate('Y-m-d\TH:i:s\Z'));
+                    $token = new SnapshotToken($token->id, $token->name, $token->createdAt, gmdate('Y-m-d\TH:i:s\Z'), $token->publicKey);
                     $this->write($hash, $token);
                 }
 
@@ -114,9 +126,11 @@ final readonly class SnapshotTokens
         if (!$record instanceof \stdClass || !is_string($record->id ?? null) || !is_string($record->name ?? null) || !is_string($record->createdAt ?? null)) {
             return null;
         }
-        $revokedAt = $record->revokedAt ?? null;
+        [$revokedAt, $publicKey] = [$record->revokedAt ?? null, $record->publicKey ?? null];
 
-        return $revokedAt === null || is_string($revokedAt) ? new SnapshotToken($record->id, $record->name, $record->createdAt, $revokedAt) : null;
+        return ($revokedAt === null || is_string($revokedAt)) && ($publicKey === null || is_string($publicKey))
+            ? new SnapshotToken($record->id, $record->name, $record->createdAt, $revokedAt, $publicKey)
+            : null;
     }
 
     private function write(string $hash, SnapshotToken $token): void
@@ -126,7 +140,7 @@ final readonly class SnapshotTokens
             'name' => $token->name,
             'createdAt' => $token->createdAt,
             'revokedAt' => $token->revokedAt,
-        ]));
+        ] + ($token->publicKey === null ? [] : ['publicKey' => $token->publicKey])));
     }
 
     private function useFile(string $id): string

@@ -114,25 +114,31 @@ final readonly class Restore
      * `storage/snapshots/restic-<ID>.replaced.zip`. A media file that is missing or has other bytes
      * than the mirror gets the mirror's; one the mirror lacks stays. Safe to repeat.
      *
-     * A version whose bytes in the mirror do not hash to its name was damaged when the backup ran, so
-     * it is named in `damaged` and never written.
+     * A version whose bytes in the mirror do not hash to its name was damaged when the backup ran, and a file
+     * whose bytes are not those `files.json` names was damaged since. Either is named in `damaged` and never written.
+     *
+     * Accounts and submissions don't go into the repository: they come out as an archive for the webspace
+     * (see privateFiles()), when the backup has them and the private key is there.
      *
      * @param string $snapshot `latest` or a restic snapshot's ID
+     * @param ?string $privateKey the private backup key, or null to leave accounts and submissions sealed
      * @param string $scratch an empty private folder, which restic restores into
-     * @return array{snapshot: string, time: string, restored: array{format: int, pages: int, pending: int, log: int, media: int}, copied: int, damaged: list<string>, replaced: string} the media files written, and those damaged in the backup
+     * @return array{snapshot: string, time: string, restored: array{format: int, pages: int, pending: int, log: int, media: int}, copied: int, damaged: list<string>, replaced: string, private?: array<string, string|int>} the media files written, and those damaged in the backup
      */
-    public static function fromBackup(SiteFiles $site, Publish $publish, Restic $restic, string $snapshot, string $scratch): array
+    public static function fromBackup(SiteFiles $site, Publish $publish, Restic $restic, string $snapshot, ?string $privateKey, string $scratch): array
     {
         $found = $restic->restore($snapshot, $scratch);
-        // A broken snapshot stops the restore before it adds a single byte.
+        // A broken snapshot or the wrong key stops the restore before it adds a single byte.
         Snapshot::entries("$scratch/snapshot.zip");
+        $private = is_file("$scratch/private.sealed") ? self::privateFiles($site, "$scratch/private.sealed", $found['id'], $privateKey, $scratch) : null;
+        $hashes = json_decode((string) @file_get_contents("$scratch/files.json"), true);
         $mirror = self::mirrored("$scratch/media");
         $media = dirname($site->content) . '/media';
         $files = new AtomicFiles($site->storage('tmp'));
         [$copied, $damaged] = [0, []];
         foreach ($mirror as $name) {
             $hash = hash_file('sha256', "$scratch/media/$name");
-            if (Upload::isDamaged("$scratch/media/$name")) {
+            if (Upload::isDamaged("$scratch/media/$name") || (is_array($hashes) && ($hashes["media/$name"] ?? null) !== $hash)) {
                 $damaged[] = "media/$name";
             } elseif (!is_file("$media/$name") || hash_file('sha256', "$media/$name") !== $hash) {
                 self::folder(dirname("$media/$name"));
@@ -143,7 +149,38 @@ final readonly class Restore
         $replaced = "restic-{$found['id']}.replaced.zip";
         $restored = self::snapshot($site, $publish, "$scratch/snapshot.zip", $site->storage('snapshots') . "/$replaced");
 
-        return ['snapshot' => $found['id'], 'time' => $found['time'], 'restored' => $restored, 'copied' => $copied, 'damaged' => $damaged, 'replaced' => "storage/snapshots/$replaced"];
+        return ['snapshot' => $found['id'], 'time' => $found['time'], 'restored' => $restored, 'copied' => $copied, 'damaged' => $damaged, 'replaced' => "storage/snapshots/$replaced"] + ($private === null ? [] : ['private' => $private]);
+    }
+
+    /**
+     * Opens accounts and submissions into `storage/restored/<snapshot>.tar.gz`, which unpacks in a docroot to
+     * the `storage/` they came from, each file readable by its owner alone. They stay out of this repository's
+     * own `storage/`, which may hold a developer's test accounts.
+     *
+     * @return array<string, string|int> the archive with what it holds, or why there is none
+     */
+    private static function privateFiles(SiteFiles $site, string $sealed, string $snapshot, ?string $privateKey, string $scratch): array
+    {
+        if ($privateKey === null) {
+            return ['sealed' => 'The backup holds accounts and submissions too. Set LEPORELLO_BACKUP_KEY_FILE to the file with the private backup key to restore them.'];
+        }
+        file_put_contents("$scratch/private.zip", BackupKey::open((string) file_get_contents($sealed), $privateKey));
+        $files = PrivateFiles::entries("$scratch/private.zip");
+        foreach ($files as $path => $bytes) {
+            is_dir(dirname("$scratch/private/storage/$path")) || mkdir(dirname("$scratch/private/storage/$path"), 0700, true);
+            file_put_contents("$scratch/private/storage/$path", $bytes);
+            chmod("$scratch/private/storage/$path", 0600);
+        }
+        is_dir("$scratch/private/storage") || mkdir("$scratch/private/storage", 0700, true);
+        $archive = $site->storage('restored') . "/$snapshot.tar.gz";
+        touch($archive);
+        chmod($archive, 0600);
+        $tar = proc_open(['tar', '-czf', $archive, '-C', "$scratch/private", 'storage'], [1 => STDERR, 2 => STDERR], $pipes, null, ['COPYFILE_DISABLE' => '1'] + getenv());
+        if (!is_resource($tar) || proc_close($tar) !== 0) {
+            throw new ContentError('tar could not write the archive of accounts and submissions.');
+        }
+
+        return ['archive' => "storage/restored/$snapshot.tar.gz", ...PrivateFiles::count($files), 'do' => 'Unpack it in the docroot as the docroot\'s owner, with tar -xzpf, before or after the Deploy, and then delete it here and there: it holds password hashes, second factors and what visitors sent.'];
     }
 
     /**

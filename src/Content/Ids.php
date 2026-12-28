@@ -29,6 +29,11 @@ final class Ids
         return preg_match('/\Asn_' . self::ULID . '\z/', $id) === 1;
     }
 
+    public static function isBackupToken(string $id): bool
+    {
+        return preg_match('/\Abk_' . self::ULID . '\z/', $id) === 1;
+    }
+
     public static function isMedia(string $id): bool
     {
         return preg_match('/\Amd_' . self::ULID . '\z/', $id) === 1;

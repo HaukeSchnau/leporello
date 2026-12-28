@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Leporello;
 
+use Leporello\Backup\BackupKey;
 use Leporello\Backup\NightlyBackup;
 use Leporello\Backup\Pull;
 use Leporello\Backup\Restic;
@@ -139,17 +140,31 @@ final class Cli
                          that release <ID> can take over, as a Deploy does before its switch
           pull <url>     replace this repository's Content and media records with the Site's at <url>;
                          reads LEPORELLO_SNAPSHOT_TOKEN
+          backup:key <file>
+                         make the key pair of a backup: the private key goes to <file>, to be kept where
+                         neither the server nor the nightly job is, and the public key is printed
+          backup-token:create <name> <public key>
+                         on a webspace, mint the token for a backup over HTTPS, shown once; accounts and
+                         submissions are sealed so that only the private key opens them
+          backup-token:list
+                         every backup token, with when it was last used
+          backup-token:revoke <bk_id>
+                         revoke a backup token for good
+          backup         the nightly backup: fetch what is new on the Site over HTTPS, with accounts and
+                         submissions, store everything as one restic snapshot, then keep 30 daily and
+                         12 monthly ones; fails after that when a media file is damaged on the webspace,
+                         and names it; reads the backup token from the file LEPORELLO_BACKUP_TOKEN_FILE
+                         names, and the backup repository from RESTIC_REPOSITORY_FILE and
+                         RESTIC_PASSWORD_FILE; keep storage/backup/ here from night to night
           backup <sftp-url>
-                         the nightly backup: store the Site's snapshot and a mirror of the webspace's
-                         media/ at sftp://user@host/path as one restic snapshot, then keep 30 daily
-                         and 12 monthly ones; fails after that when a media file is damaged on the
-                         webspace, and names it; reads the snapshot token from the file
-                         LEPORELLO_SNAPSHOT_TOKEN_FILE names, the SFTP credentials as deploy does, and
-                         the backup repository from RESTIC_REPOSITORY_FILE and RESTIC_PASSWORD_FILE
+                         the same without accounts and submissions, with all of media/ copied each night
+                         from sftp://user@host/path; reads the snapshot token from the file
+                         LEPORELLO_SNAPSHOT_TOKEN_FILE names, and the SFTP credentials as deploy does
           restore [<snapshot>]
                          bring the latest restic snapshot of the Site, or <snapshot>, back into this
                          repository, run recovery, then check; reads the backup repository as
-                         backup does
+                         backup does; with the private key in the file LEPORELLO_BACKUP_KEY_FILE names,
+                         also writes accounts and submissions to an archive for the webspace
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
@@ -186,7 +201,7 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'prune' && ctype_digit($arguments[1]) => [0, (new Prune($site, Publish::of($site, $site->schema())))((int) $arguments[1])],
                 count($arguments) === 2 && $arguments[0] === 'snapshot-token:create' => self::createSnapshotToken($site, $arguments[1]),
                 $arguments === ['snapshot-token:list'] => [0, ['tokens' => SnapshotTokens::of($site)->list()]],
-                count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeSnapshotToken($site, $arguments[1]),
+                count($arguments) === 2 && $arguments[0] === 'snapshot-token:revoke' => self::revokeToken(SnapshotTokens::of($site), Ids::isSnapshotToken($arguments[1]), 'snapshot token', $arguments[1]),
                 $arguments === ['deploy'] => self::onServer('deploy', static fn (Deploy $deploy, string $id): array => $deploy($id)),
                 in_array(count($arguments), [4, 5], true) && array_slice($arguments, 0, 2) === ['deploy', '--archive'] && ($arguments[4] ?? '--first') === '--first' => self::archive($site, $arguments[2], $arguments[3], isset($arguments[4])),
                 count($arguments) === 2 && $arguments[0] === 'deploy' => self::deploy($site, $arguments[1]),
@@ -195,6 +210,11 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'rollback' => self::rollback($site, $arguments[1], null),
                 count($arguments) === 4 && $arguments[0] === 'rollback' && $arguments[2] === '--to' => self::rollback($site, $arguments[1], $arguments[3]),
                 $arguments === ['preflight'] => self::preflight($site),
+                count($arguments) === 2 && $arguments[0] === 'backup:key' => [0, self::makeBackupKey($arguments[1])],
+                count($arguments) === 3 && $arguments[0] === 'backup-token:create' => self::createBackupToken($site, $arguments[1], $arguments[2]),
+                $arguments === ['backup-token:list'] => [0, ['tokens' => SnapshotTokens::forBackups($site)->list()]],
+                count($arguments) === 2 && $arguments[0] === 'backup-token:revoke' => self::revokeToken(SnapshotTokens::forBackups($site), Ids::isBackupToken($arguments[1]), 'backup token', $arguments[1]),
+                $arguments === ['backup'] => self::backup($site, null),
                 count($arguments) === 2 && $arguments[0] === 'backup' => self::backup($site, $arguments[1]),
                 in_array(count($arguments), [1, 2], true) && $arguments[0] === 'restore' => self::restore($site, $arguments[1] ?? 'latest'),
                 count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
@@ -490,23 +510,50 @@ final class Cli
      */
     private static function createSnapshotToken(SiteFiles $site, string $name): array
     {
-        if (trim($name) === '' || mb_strlen($name) > 80) {
-            throw new UsageError('A snapshot token needs a name of up to 80 characters.');
-        }
-        [$secret, $token] = SnapshotTokens::of($site)->create(trim($name));
+        [$secret, $token] = SnapshotTokens::of($site)->create(self::tokenName($name));
 
         return [0, ['token' => $token->toJson(null), 'secret' => $secret]];
     }
 
-    /** @return array{int, array<string, mixed>} */
-    private static function revokeSnapshotToken(SiteFiles $site, string $id): array
+    /**
+     * The private key goes to a file, never to the output, which a console or a CI log keeps.
+     *
+     * @return array{privateKey: string, publicKey: string}
+     */
+    private static function makeBackupKey(string $file): array
     {
-        if (!Ids::isSnapshotToken($id)) {
-            throw new UsageError("$id is not a snapshot token ID.");
+        [$private, $public] = BackupKey::pair();
+        $handle = @fopen($file, 'x');
+        if ($handle === false || !chmod($file, 0600) || fwrite($handle, "$private\n") === false || !fclose($handle)) {
+            throw new ContentError("Could not create $file. A key that is there already is never replaced, since older backups need it.");
         }
-        $token = SnapshotTokens::of($site)->revoke($id);
 
-        return $token === null ? [1, ['error' => "No snapshot token has the ID $id."]] : [0, ['token' => $token]];
+        return ['privateKey' => $file, 'publicKey' => $public];
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function createBackupToken(SiteFiles $site, string $name, string $publicKey): array
+    {
+        BackupKey::requirePublic($publicKey);
+        [$secret, $token] = SnapshotTokens::forBackups($site)->create(self::tokenName($name), $publicKey);
+
+        return [0, ['token' => $token->toJson(null), 'secret' => $secret]];
+    }
+
+    private static function tokenName(string $name): string
+    {
+        return trim($name) === '' || mb_strlen($name) > 80 ? throw new UsageError('A token needs a name of up to 80 characters.') : trim($name);
+    }
+
+    /** @return array{int, array<string, mixed>} */
+    private static function revokeToken(SnapshotTokens $tokens, bool $isId, string $kind, string $id): array
+    {
+        if (!$isId) {
+            throw new UsageError("$id is not a $kind ID.");
+        }
+        $token = $tokens->revoke($id);
+
+        return $token === null ? [1, ['error' => "No $kind has the ID $id."]] : [0, ['token' => $token]];
     }
 
     /** @return array{int, array<string, mixed>} */
@@ -627,7 +674,7 @@ final class Cli
     }
 
     /** @return array{int, array<string, mixed>} */
-    private static function backup(SiteFiles $site, string $url): array
+    private static function backup(SiteFiles $site, ?string $url): array
     {
         $scratch = sys_get_temp_dir() . '/leporello-backup-' . bin2hex(random_bytes(8));
         mkdir($scratch, 0700);
@@ -653,11 +700,16 @@ final class Cli
             throw new ContentError('restore runs in the Site\'s repository, as pull does, not on a webspace.');
         }
         $restic = Restic::of($site);
+        $keyFile = (string) getenv('LEPORELLO_BACKUP_KEY_FILE');
+        $privateKey = $keyFile === '' ? null : trim((string) @file_get_contents($keyFile));
+        if ($privateKey === '') {
+            throw new ContentError('LEPORELLO_BACKUP_KEY_FILE names a file that cannot be read or is empty.');
+        }
         $publish = Publish::of($site, $site->schema());
         $scratch = sys_get_temp_dir() . '/leporello-restore-' . bin2hex(random_bytes(8));
         mkdir($scratch, 0700);
         try {
-            $answer = Restore::fromBackup($site, $publish, $restic, $snapshot, $scratch);
+            $answer = Restore::fromBackup($site, $publish, $restic, $snapshot, $privateKey, $scratch);
         } finally {
             self::removeTree($scratch);
         }

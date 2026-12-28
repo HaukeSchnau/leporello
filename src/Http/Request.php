@@ -32,7 +32,7 @@ final readonly class Request
         public string $address,
         public ?string $body,
         public string $server,
-        private bool $https,
+        public bool $https,
     ) {}
 
     /** @param list<string> $trustedProxies the peers whose `X-Forwarded-For` and `X-Forwarded-Proto` count */

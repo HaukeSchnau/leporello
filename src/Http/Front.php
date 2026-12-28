@@ -61,10 +61,14 @@ final class Front
         foreach ($headers as $name => $value) {
             header("$name: $value");
         }
-        echo $body;
+        if ($body instanceof \Closure) {
+            $body();
+        } else {
+            echo $body;
+        }
     }
 
-    /** @return array{int, string, array<string, string>} status, body and extra headers */
+    /** @return array{int, string|\Closure(): void, array<string, string>} status, body or what prints it, and extra headers */
     private static function answer(SiteFiles $site): array
     {
         if (!in_array(self::host(), $site->config()->hosts, true) && !Serve::takes(self::host())) {
@@ -117,6 +121,9 @@ final class Front
         if ($path === SnapshotEndpoint::PATH) {
             // Before migrating too: a backup must work while the Content is behind the release.
             return (new SnapshotEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
+        }
+        if (str_starts_with($path, BackupEndpoint::PREFIX)) {
+            return (new BackupEndpoint($site))->answer(Request::fromGlobals($path, $site->config()->trustedProxies));
         }
         // Migrating comes first, because behind the format every due Change set is a format-mismatch.
         if (!Migrate::caughtUp($site)) {

@@ -293,7 +293,7 @@ final class DoctorTest extends TestCase
         self::assertSame(200, $response['status'], $response['body'] . $this->serverLog());
         self::assertSame('no-store', $response['headers']['cache-control']);
         $report = self::decode($response['body']);
-        self::assertSame($report, self::decode($this->read('storage/doctor/report.json')), 'The report is kept for the install flow.');
+        self::assertSame($report, self::decode($this->read('storage/doctor/report.json')) + ['backupStoredAt' => null], 'The report is kept for the install flow. When the last backup came is no part of it, since that is as of now.');
         self::assertIsArray($report['checks'] ?? null);
         $checks = [];
         foreach ($report['checks'] as $name => $check) {
