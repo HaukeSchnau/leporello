@@ -48,7 +48,7 @@ final readonly class PanelBundle
                 'Cache-Control' => 'no-cache',
                 // A frame shows nothing but previews of Pages and Proposals, whose own policy lets no script run: neither a
                 // template's `<meta http-equiv="refresh">` nor a link leads it to a page that has scripts.
-                'Content-Security-Policy' => "default-src 'self'; frame-src $host/panel/api/pages/ $host/panel/api/proposals/; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+                'Content-Security-Policy' => "default-src 'self'; frame-src $host/panel/api/pages/ $host/panel/api/drafts/ $host/panel/api/proposals/; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
                 'Referrer-Policy' => 'same-origin',
                 'X-Content-Type-Options' => 'nosniff',
             ]];

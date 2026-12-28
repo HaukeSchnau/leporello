@@ -72,7 +72,7 @@ for (const width of [1440, 390]) {
       await field("Telefon").fill("+49 4298 999")
       await field("E-Mail").fill("abends@example.org")
       await formular.getByRole("group", { name: "Eintrag 2" }).getByLabel("Schritt (Pflichtfeld)").fill("Brote formen und backen")
-      await expect(status(page)).toContainText("13 Änderungen warten")
+      await expect(status(page)).toContainText("Gespeichert: 13 Änderungen")
 
       await publish(page)
       expect(await liveFields(site)).toMatchObject({

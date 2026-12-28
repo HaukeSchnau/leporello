@@ -12,6 +12,7 @@ import { Language } from "./Language.ts"
 import { Library } from "./Library.ts"
 import { ItemName } from "./List.tsx"
 import { Lists } from "./Lists.ts"
+import { Names } from "./Names.ts"
 import { ForeignSlug } from "./PageSettings.tsx"
 import { RichText } from "./RichText.ts"
 import { Sections } from "./Sections.ts"
@@ -126,7 +127,7 @@ function PreviewNote({ editing, lang }: { readonly editing: Editor.Editing; read
 /** Where a Field path sits, in the words of the Formular: the Section, and in it the Field. */
 interface Place {
   /** The Section's path and name, or null for the Page's own Fields. */
-  readonly section: { readonly path: string; readonly label: string } | null
+  readonly section: { readonly path: string; readonly label: string; /** What stands in it, or else its type. */ readonly says: string } | null
   readonly label: string
 }
 
@@ -148,18 +149,28 @@ const placeOf = (editing: Editor.Editing, path: string): Place => {
   const section = sections[at]
   const type = section === undefined ? undefined : editing.kit[section.type]
   return {
-    section: { path: `${stack}/${id}`, label: `Abschnitt ${at + 1}: ${type?.label ?? section?.type ?? ""}` },
+    section: { path: `${stack}/${id}`, label: `Abschnitt ${at + 1}: ${type?.label ?? section?.type ?? ""}`, says: (section === undefined ? undefined : Names.words(type?.fields ?? [], section.fields)) ?? type?.label ?? "" },
     label: labelIn(type?.fields ?? [], rest.join("/"), section?.fields[rest[0] ?? ""]),
   }
 }
 
-/** A Field path in words, such as "Abschnitt 2: Öffnungszeiten, Überschrift". In another language it may lie in a list of its own, whose entries count. */
-export const labelAt = (editing: Editor.Editing, path: string): string => {
+const labelledAt = (editing: Editor.Editing, path: string): Place => {
   const translation = FieldPath.translation(path)
   const place = placeOf(editing, translation?.field ?? path)
   const field = translation === undefined ? undefined : Editor.fieldOf(editing, translation.key)
-  const label = translation === undefined || field === undefined ? place.label : labelIn([{ ...field, name: FieldPath.VALUE }], translation.inner, Draft.translatedValue(editing.draft.values[translation.key]))
-  return place.section === null ? label : `${place.section.label}, ${label}`
+  return translation === undefined || field === undefined ? place : { ...place, label: labelIn([{ ...field, name: FieldPath.VALUE }], translation.inner, Draft.translatedValue(editing.draft.values[translation.key])) }
+}
+
+/** A Field path in words, such as "Abschnitt 2: Öffnungszeiten, Überschrift". In another language it may lie in a list of its own, whose entries count. */
+export const labelAt = (editing: Editor.Editing, path: string): string => {
+  const { section, label } = labelledAt(editing, path)
+  return section === null ? label : `${section.label}, ${label}`
+}
+
+/** The same by what stands there, as the history says it: "Text im Abschnitt „Unser Brot“". */
+export const spokenAt = (editing: Editor.Editing, path: string): string => {
+  const { section, label } = labelledAt(editing, path)
+  return section === null ? label : `${label} im Abschnitt „${section.says}“`
 }
 
 /** Every stale and missing Translation of the Page by Section, each a way to its Field. */

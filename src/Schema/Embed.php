@@ -19,7 +19,7 @@ final class Embed
 
     private function __construct(
         public readonly string $name,
-        private readonly string $label,
+        public readonly string $label,
     ) {
         $this->fields = Fields::of();
     }
@@ -34,6 +34,12 @@ final class Embed
         $this->fields = Fields::of(...$fields);
 
         return $this;
+    }
+
+    /** @return list<Field> in declared order */
+    public function allFields(): array
+    {
+        return $this->fields->all();
     }
 
     /** Places the Site's form $name wherever the Embed sits, where its template prints `$embed->form`. */

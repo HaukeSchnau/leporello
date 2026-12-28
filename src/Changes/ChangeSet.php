@@ -366,6 +366,12 @@ final readonly class ChangeSet
         return $this->meta['approvedBy'] ?? null;
     }
 
+    /** Who answers for this set: whoever approved it, or else its author. */
+    public function answersFor(): string
+    {
+        return $this->approvedBy() ?? $this->author;
+    }
+
     /** Why a person rejected this Proposal, if they said. */
     public function reason(): ?string
     {
@@ -499,6 +505,38 @@ final readonly class ChangeSet
         $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => $this->author, 'rejectedAt' => $now];
 
         return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, pending: $pending);
+    }
+
+    /** This draft in the hands of $by, who took it over at $now: what its author is told, for as long as a discarded one stays. */
+    public function takenBy(string $by, string $now): self
+    {
+        $pending = ['updatedAt' => $this->updatedAt() ?? $now, 'rejectedBy' => $by, 'rejectedAt' => $now];
+
+        return new self($this->id, 'rejected', $this->format, $this->author, $this->meta, $this->changes, $this->rev, $this->baseSeq, pending: $pending);
+    }
+
+    /** This draft as the draft $id of $author, who took it over. It keeps when it was begun, and the live Site it was begun on. */
+    public function handedTo(string $id, string $author, string $now): self
+    {
+        $record = array_intersect_key($this->pending, ['record' => true]);
+
+        return new self($id, 'editing', $this->format, $author, $this->meta, $this->changes, 1, $this->baseSeq, pending: ['updatedAt' => $now] + $record);
+    }
+
+    /**
+     * What is left of this draft for its author, as the draft $id. Nobody saved it just now, so it says so no more than before.
+     *
+     * @param list<FieldChange> $changes
+     */
+    public function leftWith(string $id, array $changes): self
+    {
+        return new self($id, 'editing', $this->format, $this->author, $this->meta, $changes, 1, $this->baseSeq, pending: ['updatedAt' => (string) $this->updatedAt()]);
+    }
+
+    /** Whether someone else took this draft over from its author. */
+    public function wasTaken(): bool
+    {
+        return $this->status === 'rejected' && str_starts_with($this->author, 'user:') && str_starts_with((string) $this->rejectedBy(), 'user:') && $this->rejectedBy() !== $this->author;
     }
 
     /** Whether this is a draft on $record that $author discarded themselves. */

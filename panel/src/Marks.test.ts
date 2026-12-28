@@ -19,3 +19,8 @@ test("two long texts without a word in common are not compared word by word", ()
   expect(row.filter(({ kind }) => kind === "then")).toHaveLength(2000)
   expect(row.filter(({ kind }) => kind === "now")).toHaveLength(2000)
 })
+
+test("a sentence that was replaced stays in one piece, though its spaces are the same", () => {
+  const row = Marks.steps(["Am", " ", "Montag", " ", "zu", "."], ["Am", " ", "Freitag", " ", "auf", "."])
+  expect(row.map(({ kind, word }) => `${kind}:${word}`)).toEqual(["same:Am", "same: ", "now:Freitag", "now: ", "now:auf", "then:Montag", "then: ", "then:zu", "same:."])
+})

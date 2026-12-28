@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
+import { Aenderungen } from "./Aenderungen.tsx"
 import { Anfragen } from "./Anfragen.tsx"
 import { Api } from "./Api.ts"
 import { Assistenten } from "./Assistenten.tsx"
@@ -10,6 +11,7 @@ import { Bereich } from "./Bereich.tsx"
 import { Brand, useSiteName } from "./Brand.tsx"
 import { Conflicts, type Row } from "./Conflicts.tsx"
 import { Draft } from "./Draft.ts"
+import { Drafts } from "./Drafts.ts"
 import { Dockable, useDock, useNarrow } from "./Dock.tsx"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
@@ -19,6 +21,7 @@ import { Formular } from "./Formular.tsx"
 import { GoneFields } from "./GoneFields.tsx"
 import { Geplant, GeplantLink, GeplantNotice, GeplantOnPage } from "./Geplant.tsx"
 import { Here } from "./Here.ts"
+import { Beside, Entwurf } from "./Kollegen.tsx"
 import { Login } from "./Login.tsx"
 import { Logout } from "./Logout.tsx"
 import { LogoutFailed } from "./LogoutFailed.tsx"
@@ -38,7 +41,7 @@ import { Enrol, SecondFactor } from "./SecondFactor.tsx"
 import { Seite } from "./Seite.tsx"
 import { Seiten } from "./Seiten.tsx"
 import { Server } from "./Server.tsx"
-import { labelOf, Status } from "./Stand.tsx"
+import { conflictAt, Status } from "./Stand.tsx"
 import { Start } from "./Start.tsx"
 import { Suche } from "./Suche.tsx"
 import { Teilen } from "./Teilen.tsx"
@@ -122,11 +125,13 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const registry = useContext(RegistryContext)
   // The open record: a Page, or a file of the library, which the Editor opens the same way.
   const page = route.kind === "page" || route.kind === "media" ? route.id : null
+  const seq = route.kind === "page" || route.kind === "media" ? route.seq : null
   // Users, settings and tokens are the agency's. An editor never sees them, even by typing the address.
   const admin = session.account.role === "admin"
   const open = useAtomValue(Editor.openAtom)
   const isComing = open.kind === "loading" && !open.page.startsWith("md_")
   const verlauf = useAtomValue(Versions.shownAtom)
+  const entwurf = useAtomValue(Drafts.shownAtom)
   const narrow = useNarrow()
   const nav = useMemo(() => Nav.make({ dump, pages, site, today, session }), [dump, pages, site, today, session])
   const siteName = useSiteName(pages)
@@ -162,12 +167,13 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
     else void controller.open(page)
     if (page !== null) Recent.note(session.account.id, page)
     registry.set(Schedule.planningAtom, false)
-    registry.set(Versions.shownAtom, false)
+    registry.set(Versions.shownAtom, seq !== null)
+    registry.set(Drafts.shownAtom, null)
     // The lists show each draft's age. Refreshing them on the way between Pages, never while one is
     // edited, keeps a drag in the Formular from being re-rendered away. The login brought them just now.
     if (!isFresh.current) void Panel.refreshPages(registry)
     isFresh.current = false
-  }, [registry, controller, session.account.id, page])
+  }, [registry, controller, session.account.id, page, seq])
 
   useEffect(() => {
     window.addEventListener("keydown", controller.onHistoryKey, { capture: true })
@@ -196,7 +202,9 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   const media = open.kind === "editing" ? open.media : null
   // The list the person comes from knows the kind of a file before the file is read.
   const fileType = media?.record.file.type ?? (library.kind === "loaded" ? library.files.find((file) => file.id === page)?.type : undefined) ?? null
-  const title = open.kind === "editing" && media !== null ? null : (summary?.title ?? null)
+  // A colleague's new Page is in no list but theirs, and shows as their draft.
+  const theirs = open.kind === "failed" ? drafts.find((draft) => draft.record === open.page && !draft.mine && draft.created !== undefined) : undefined
+  const title = open.kind === "editing" && media !== null ? null : (summary?.title ?? theirs?.title ?? null)
   const place = Nav.placeOf(route, summary, nav, fileType, Api.SITE)
   const item = nav.work.find((candidate) => candidate.key === place)
   // The Site Fields are in no list, so the way back from them leads to the start.
@@ -228,6 +236,8 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
         return <Vorschlag key={route.id} id={route.id} session={session} dump={dump} pages={pages} />
       case "access":
         return <Zugang key={route.open} session={session} open={route.open} logout={narrow ? logout : null} />
+      case "history":
+        return <Aenderungen me={session.account.id} pages={pages} site={site} />
       case "trash":
         return <Papierkorb session={session} />
       case "assistants":
@@ -281,20 +291,23 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
                 {open.page.startsWith("md_") ? "Die Datei wird geladen …" : "Die Seite wird geladen …"}
               </p>
             )}
-            {open.kind === "failed" && (
+            {theirs !== undefined && <Entwurf draft={theirs} controller={controller} onClose={null} />}
+            {open.kind === "failed" && theirs === undefined && (
               <p className="problem" role="alert">
                 <span className="problem-mk" aria-hidden="true">!</span> {open.message}
               </p>
             )}
+            {open.kind === "editing" && <Beside controller={controller} />}
             {open.kind === "editing" && <RevertConflict editing={open} controller={controller} context={props} />}
             {open.kind === "editing" && open.offered[0] !== undefined && <Offered key={open.offered[0].key} editing={open} copy={open.offered[0]} controller={controller} context={props} />}
             {open.kind === "editing" && <GoneFields gone={open.gone} controller={controller} context={props} />}
             {open.kind === "editing" && <MovedConflict editing={open} controller={controller} context={props} />}
             {open.kind === "editing" && <GeplantOnPage key={`geplant ${open.page}`} controller={controller} csrf={session.csrf} />}
-            {open.kind === "editing" && open.media !== null && !verlauf && <MediaWorkspace key={open.page} editing={open} controller={controller} />}
-            {open.kind === "editing" && verlauf && <Verlauf key={open.page} editing={open} controller={controller} />}
+            {open.kind === "editing" && entwurf !== null && <Entwurf key={entwurf.id} draft={entwurf} controller={controller} onClose={() => registry.set(Drafts.shownAtom, null)} />}
+            {open.kind === "editing" && entwurf === null && verlauf && <Verlauf key={open.page} editing={open} controller={controller} at={seq} />}
+            {open.kind === "editing" && open.media !== null && entwurf === null && !verlauf && <MediaWorkspace key={open.page} editing={open} controller={controller} />}
             {/* The page is asked for beside its record, so its frame is there before the form and stays when that comes. */}
-            {(isComing || (open.kind === "editing" && open.media === null)) && !verlauf && (
+            {(isComing || (open.kind === "editing" && open.media === null)) && entwurf === null && !verlauf && (
               <Workspace
                 key={open.page}
                 page={open.page}
@@ -391,7 +404,7 @@ function MovedConflict({ editing, controller, context }: { readonly editing: Edi
     page: moved.page,
     field: moved.field,
     lang: moved.lang,
-    label: stackLabel(editing, moved) ?? labelOf(editing, moved.field, moved.lang, moved.page),
+    label: stackLabel(editing, moved) ?? conflictAt(editing, moved.field, moved.lang, moved.page),
     now: moved.now,
     mine: Draft.valueAt(editing.draft, moved.field, moved.lang, moved.page),
     show: (value) => <Fassung editing={editing} at={moved} value={value} context={context} />,
@@ -424,7 +437,7 @@ function Offered({ editing, copy, controller, context }: { readonly editing: Edi
       <p className="cf-p">{editing.media === null ? "Diese Seite" : "Diese Datei"} wurde inzwischen an anderer Stelle gespeichert. Was du davor geschrieben hast, ist noch da. Soll es wieder hinein?</p>
       {Draft.differences(editing.draft, mine.draft).map((difference) => (
         <div className="cf-row" key={Draft.keyOf(difference)}>
-          <div className="cf-l">{stackLabel(mine, difference) ?? labelOf(mine, difference.field, difference.lang, difference.page)}</div>
+          <div className="cf-l">{stackLabel(mine, difference) ?? conflictAt(mine, difference.field, difference.lang, difference.page)}</div>
           <div className="cf-opts">
             {([["Jetzt gespeichert", editing, difference.now], ["Deine Fassung", mine, difference.mine]] as const).map(([label, shown, value]) => (
               <div className="opt" key={label}>
@@ -458,20 +471,20 @@ function RevertConflict({ editing, controller, context }: { readonly editing: Ed
     page: conflict.page,
     field: conflict.field,
     lang: conflict.lang,
-    label: stackLabel(editing, conflict) ?? labelOf(editing, conflict.field, conflict.lang, conflict.page),
+    label: stackLabel(editing, conflict) ?? conflictAt(editing, conflict.field, conflict.lang, conflict.page),
     now: conflict.now,
     mine: revert.changes.find((change) => Draft.keyOf(change) === Draft.keyOf(conflict))?.after,
     show: (value) => <Fassung editing={editing} at={conflict} value={value} context={context} />,
   }))
-  const others = revert.changes.filter((change) => !conflicting.has(Draft.keyOf(change))).map((change) => labelOf(editing, change.field, change.lang, change.page))
+  const others = revert.changes.filter((change) => !conflicting.has(Draft.keyOf(change))).map((change) => conflictAt(editing, change.field, change.lang, change.page))
   return (
     <Conflicts
       key={revert.id + JSON.stringify(revert.conflicts)}
       heading="Rückgängig: inzwischen geändert"
-      intro="Jemand hat diese Felder geändert, nachdem du veröffentlicht hast. Rückgängig überschreibt nichts, bis du entscheidest."
+      intro="Diese Stellen wurden danach noch einmal geändert. Rückgängig überschreibt nichts, bis du entscheidest."
       rows={rows}
       theirs={{ label: "Jetzt online", cta: "Fassung von jetzt behalten" }}
-      mine={{ label: "Vor deiner Veröffentlichung", cta: "Frühere Fassung zurückholen" }}
+      mine={{ label: "Vor der Änderung", cta: "Frühere Fassung zurückholen" }}
       footnote={others.length === 0 ? undefined : `Ohne Rückfrage zurückgesetzt: ${others.join(", ")}.`}
       confirm="Freigeben und veröffentlichen"
       onConfirm={controller.revert}
@@ -491,10 +504,11 @@ const readDismissed = (account: string): ReadonlyArray<string> => {
   }
 }
 
-/** The editor's drafts the server discarded after 90 untouched days, until they hide the notice. */
+/** The editor's drafts that a colleague took over, or the server discarded after 90 untouched days, until they hide the notice. */
 function Discarded(props: { readonly account: string; readonly discarded: ReadonlyArray<Api.Discarded> }) {
   const [dismissed, setDismissed] = useState(() => readDismissed(props.account))
-  const shownNow = props.discarded.filter((record) => !dismissed.includes(record.id))
+  // A draft that went back and forth says only who has it now.
+  const shownNow = props.discarded.filter((record, i) => !dismissed.includes(record.id) && (record.by === null || props.discarded.findIndex((other) => other.by !== null && other.page === record.page) === i))
   const dismiss = (id: string) => {
     const next = [...dismissed, id]
     setDismissed(next)
@@ -506,6 +520,20 @@ function Discarded(props: { readonly account: string; readonly discarded: Readon
   }
   return shownNow.map((record) => {
     const name = record.title === null ? "eine Seite" : `„${record.title}“`
+    if (record.by !== null)
+      return (
+        <p className="notice notice-now" role="status" key={record.id}>
+          {record.by} hat deinen Entwurf für {name} übernommen.{" "}
+          {record.page !== null && (
+            <a className="chipbtn" href={record.page.startsWith("md_") ? `#/medien/${record.page}` : `#/seiten/${record.page}`}>
+              Ansehen
+            </a>
+          )}{" "}
+          <button className="chipbtn" type="button" onClick={() => dismiss(record.id)}>
+            Ausblenden
+          </button>
+        </p>
+      )
     return (
       <p className="notice notice-gone" role="status" key={record.id}>
         <span className="notice-tag">

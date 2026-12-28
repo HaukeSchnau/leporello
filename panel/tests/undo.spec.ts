@@ -56,8 +56,8 @@ for (const width of [1440, 390]) {
       await page.getByRole("button", { name: "Rückgängig" }).click()
       // It says what it takes back before it does.
       const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
-      await expect(asks).toContainText(/Du hast die Seite „Brotbackkurs am Hafen“ heute um \d\d:\d\d Uhr veröffentlicht\./)
-      await expect(asks.getByRole("listitem")).toHaveText(["Titel"])
+      await expect(asks).toContainText(/Du hast die Seite „Brotbackkurs am Hafen“ heute, \d\d?:\d\d veröffentlicht\./)
+      await expect(asks.getByRole("listitem")).toHaveText(["Titel: „Brotbackkurs am Hafen“ statt „Brotbackkurs“"])
       await asks.getByRole("button", { name: "Abbrechen" }).click()
       await expect(asks).toHaveCount(0)
       expect(await heading(site)).toBe("Brotbackkurs am Hafen")

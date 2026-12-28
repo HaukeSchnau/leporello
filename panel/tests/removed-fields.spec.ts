@@ -87,7 +87,7 @@ for (const width of [1440, 390]) {
 
       await expect(gone(page)).toContainText("Hafenspeicher, zweiter Stock")
       await expect(field(page, "Titel (Pflichtfeld)")).toHaveValue("Kurs am Hafen")
-      await expect(status(page)).toContainText("1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
       await shot(page, "entwurf-feld-weg")
       await field(page, "Untertitel").fill("Mit Blick aufs Wasser")
       await publish(page)
@@ -145,7 +145,7 @@ for (const [name, instead] of [
     await update(page, site, { [TEXT_FIELD]: instead })
 
     await field(page, "Titel (Pflichtfeld)").fill("Die Backstube")
-    await expect(status(page)).toContainText("1 Änderung wartet")
+    await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
     await page.getByRole("button", { name: /^Abschnitt 3:/ }).first().click()
     const text = formular(page).getByRole("textbox", { name: "Text" })
     await expect(text).toContainText("Unser Brot")

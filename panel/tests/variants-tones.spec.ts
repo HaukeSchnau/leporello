@@ -86,13 +86,13 @@ for (const viewport of [
       await tones(page).getByRole("radio", { name: "Hell" }).check()
       await expect(onPage(page, HERO)).toHaveAttribute("data-tone", "hell")
       await expect(onPage(page, HERO)).toHaveCSS("background-color", "rgb(255, 250, 241)")
-      await expect(status(page)).toContainText("2 Änderungen warten")
+      await expect(status(page)).toContainText("Gespeichert: 2 Änderungen")
 
       // Each choice is a step of its own.
       await page.keyboard.press("Control+z")
       await expect(tones(page).getByRole("radio", { name: "Dunkel" })).toBeChecked()
       await expect(onPage(page, HERO)).toHaveAttribute("data-tone", "dunkel")
-      await expect(status(page)).toContainText("1 Änderung wartet")
+      await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
       await page.getByRole("button", { name: "Schritt zurück" }).click()
       await expect(variants(page).getByRole("radio", { name: "Bild daneben" })).toBeChecked()
       await expect(onPage(page, HERO)).toHaveAttribute("data-variant", "geteilt")
@@ -100,7 +100,7 @@ for (const viewport of [
 
       await variants(page).getByRole("radio", { name: "Nur Text" }).check()
       await tones(page).getByRole("radio", { name: "Hell" }).check()
-      await expect(status(page)).toContainText("2 Änderungen warten")
+      await expect(status(page)).toContainText("Gespeichert: 2 Änderungen")
       await publish(page)
 
       expect(await logged(site, 1)).toEqual([

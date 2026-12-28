@@ -78,7 +78,7 @@ final class FilesApiTest extends TestCase
         self::assertSame([201, 'draft'], [$stored['status'], self::body($stored)['result']], $stored['body']);
         self::assertSame([$old, $before, $entries], [$this->record(self::BROT)['file'], $this->get('/backstube/')['body'], $this->entries()], 'Nothing goes online that nobody asked for.');
         $drafts = self::list(self::body($this->api('GET', 'pages'))['drafts']);
-        self::assertSame([[self::BROT, true]], array_map(static fn (array $draft): array => [$draft['record'], $draft['exchanges'] ?? false], $drafts));
+        self::assertSame([[self::BROT, true]], array_map(static fn (array $draft): array => [$draft['record'], isset($draft['file'])], $drafts));
         $next = self::at(self::body($this->api('GET', 'media/' . self::BROT)), 'next', 'version');
         $name = self::at($next, 'name');
         self::assertIsString($name);

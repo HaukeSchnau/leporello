@@ -63,8 +63,7 @@ export const stateOf = (page: Api.PageSummary, waiting: Waiting): State => {
 export interface Row {
   readonly id: string
   readonly title: string
-  /** Where it opens, or null for a colleague's new Page, which only they can open. */
-  readonly href: string | null
+  readonly href: string
   readonly date: string | null
   readonly until: string | undefined
   readonly chosen: ReadonlyArray<string>
@@ -83,7 +82,7 @@ export const rows = (area: Area, pages: ReadonlyArray<Api.PageSummary>, waiting:
     .map((draft): Row => ({
       id: draft.record,
       title: draft.title ?? UNTITLED,
-      href: null,
+      href: `#/seiten/${draft.record}`,
       date: null,
       until: undefined,
       chosen: [],
@@ -133,7 +132,7 @@ export const split = (rows: ReadonlyArray<Row>, today: string): { readonly ahead
 
 /** What stands under a line's title: when, and what it chose. */
 export const detail = (area: Area, row: Row, today: string): string =>
-  [row.date === null ? (row.href === null ? "" : "noch ohne Datum") : area.looksAhead ? Days.appointment(row.date, row.until) : Days.day(row.date, today), ...row.chosen.map((value) => area.options.get(value) ?? value)]
+  [row.date === null ? (row.page.path === "" ? "" : "noch ohne Datum") : area.looksAhead ? Days.appointment(row.date, row.until) : Days.day(row.date, today), ...row.chosen.map((value) => area.options.get(value) ?? value)]
     .filter((part) => part !== "")
     .join(" · ")
 

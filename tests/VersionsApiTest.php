@@ -39,12 +39,13 @@ final class VersionsApiTest extends TestCase
         $list = $this->answered('pages/' . self::KURS . '/history');
 
         self::assertSame([2, 1, 0], array_column(self::rows($list['versions']), 'seq'));
-        self::assertSame(['Titel und Titel (Englisch) geändert', 'Titel und Raum geändert', 'Stand davor'], array_column(self::rows($list['versions']), 'what'));
+        self::assertSame([['Titel: „Zweite“ statt „Erste“', 'Titel auf Englisch: „Second“, vorher leer'], ['Titel: „Erste“ statt „Brotbackkurs“', 'Raum: „Keller“ statt „Backstube“'], ['Stand davor']], array_column(self::rows($list['versions']), 'what'));
         self::assertSame([['id' => $this->annaId, 'name' => 'anna'], null], [self::rows($list['versions'])[1]['who'], self::rows($list['versions'])[2]['who']]);
         self::assertFalse($list['more']);
         self::assertSame(['Zweite', 'Keller'], [$this->was(2)['title'], $this->was(2)['raum']]);
         self::assertSame(['Erste', 'Keller'], [$this->was(1)['title'], $this->was(1)['raum']]);
         self::assertSame(['Brotbackkurs', 'Backstube'], [$this->was(0)['title'], $this->was(0)['raum']], 'What was there before the log began can come back too.');
+        self::assertSame(['Titel: „Erste“ statt „Zweite“', 'Titel auf Englisch: jetzt leer, vorher „Second“'], $this->answered('pages/' . self::KURS . '/history/1')['what'], 'What bringing it back would change online.');
         self::assertStringContainsString('Erste</h1>', $this->shown(self::KURS, 1));
         self::assertStringNotContainsString('Zweite', $this->shown(self::KURS, 1));
     }
@@ -71,7 +72,23 @@ final class VersionsApiTest extends TestCase
         self::assertSame([self::HERO, 'se_01JFQA0ZTS0000000000000000', $new->id], array_column($then(3), 'id'));
         self::assertStringContainsString('Brot vom Hafen', $this->shown(self::BACKSTUBE, 1));
         self::assertStringNotContainsString('Brot vom Hafen', $this->shown(self::BACKSTUBE, 4));
-        self::assertSame('aus dem Bestand übernommen', array_column(self::rows($this->answered('pages/' . self::BACKSTUBE . '/history')['versions']), 'what', 'seq')[1]);
+        self::assertSame(['Aus dem Bestand übernommen'], array_column(self::rows($this->answered('pages/' . self::BACKSTUBE . '/history')['versions']), 'what', 'seq')[1]);
+    }
+
+    public function testEachChangeSaysWhetherItCanBeUndoneAndUndoingItLeavesTheLaterOnes(): void
+    {
+        self::assertSame(0, $this->leporello(['adopt', '--all'])[0]);
+        $this->publishAsAnna(['title' => 'Falsch', 'raum' => 'Keller']);
+        $this->publishSet('user:x', [[self::KURS, 'plaetze', 12, 8]]);
+        $undo = fn (): array => array_column(self::rows($this->answered('pages/' . self::KURS . '/history')['versions']), 'undo', 'seq');
+        self::assertSame([3 => 'can', 2 => 'can'], $undo(), 'The first entry took the Page over as it was found.');
+
+        $id = self::rows($this->answered('pages/' . self::KURS . '/history')['versions'])[1]['id'];
+        self::assertSame(200, $this->api('POST', 'pages/' . self::KURS . '/revert', ['id' => $id])['status']);
+
+        self::assertSame(['Brotbackkurs', 'Backstube', 8], [$this->live('title'), $this->live('raum'), $this->live('plaetze')]);
+        self::assertSame([4 => 'can', 3 => 'can', 2 => 'done'], $undo());
+        self::assertSame(['Änderung zurückgenommen', 'Titel: „Brotbackkurs“ statt „Falsch“', 'Raum: „Backstube“ statt „Keller“'], self::rows($this->answered('pages/' . self::KURS . '/history')['versions'])[0]['what']);
     }
 
     public function testAnAddressAndAVisibilityOfThenAreNamedAsOther(): void
@@ -122,7 +139,7 @@ final class VersionsApiTest extends TestCase
 
         $list = $this->answered("media/$photo/history");
 
-        self::assertSame(['Beschreibung geändert', 'hochgeladen'], array_column(self::rows($list['versions']), 'what'));
+        self::assertSame([['Beschreibung: „Kinder am Ofen“, vorher leer'], ['Hochgeladen']], array_column(self::rows($list['versions']), 'what'));
         $then = $this->answered("media/$photo/history/1");
         self::assertNull(self::map(self::map($then['record'])['fields'])['alt']);
         self::assertTrue($then['kept']);
@@ -160,7 +177,7 @@ final class VersionsApiTest extends TestCase
 
         $list = $this->answered('pages/' . self::KURS . '/history');
 
-        self::assertSame(['Raum geändert', 'Stand davor'], array_column(self::rows($list['versions']), 'what'), 'A step is nobody\'s change.');
+        self::assertSame([['Raum: „Keller“ statt „Backstube“'], ['Stand davor']], array_column(self::rows($list['versions']), 'what'), 'A step is nobody\'s change.');
         self::assertSame([$this->siteFormat(), 'Backstube'], [self::map($this->answered('pages/' . self::KURS . '/history/0')['page'])['format'], $this->was(0)['raum']]);
     }
 

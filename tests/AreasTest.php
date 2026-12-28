@@ -141,7 +141,8 @@ final class AreasTest extends TestCase
     /** @return list<array<mixed>> */
     private function drafts(): array
     {
-        return self::rows(self::decode($this->api('GET', 'pages')['body'])['drafts'] ?? null);
+        // What each would change and since when is TeamDraftsTest's.
+        return array_map(static fn (array $draft): array => array_diff_key($draft, array_flip(['id', 'what', 'since', 'at', 'writing'])), self::rows(self::decode($this->api('GET', 'pages')['body'])['drafts'] ?? null));
     }
 
     /** @return ?array<mixed> what `GET pages` says of a Page as an entry of its Area */

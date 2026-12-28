@@ -33,8 +33,6 @@ export interface Stand {
 
 const isOffline = (live: string | null) => live === null || live === "draft"
 
-const count = (n: number): string => `${n} ${n === 1 ? "Änderung" : "Änderungen"}`
-
 export const of = (facts: Facts): Stand => {
   const { live, waiting } = facts
   const act: Act = facts.deletes ? "delete" : !isOffline(live) && facts.wants === "draft" ? "offline" : "publish"
@@ -43,9 +41,9 @@ export const of = (facts: Facts): Stand => {
   const says = ((): string => {
     if (act === "delete") return `${now}, soll gelöscht werden`
     if (act === "offline") return `${now}, soll von der Website`
-    if (live === null || waiting === 0) return now
-    if (facts.exchanges === true) return "Online ist noch die bisherige Fassung"
-    return `${now}. ${count(waiting)} ${waiting === 1 ? "wartet" : "warten"}`
+    if (waiting === 0 || isOffline(live) || facts.moved) return now
+    // "Online" beside "Gespeichert" left open which of the two visitors see.
+    return facts.exchanges === true ? "Online ist noch die bisherige Fassung" : "Online ist noch der bisherige Stand"
   })()
   const besides = facts.moved && changed ? ", inzwischen online geändert" : facts.scheduled && !changed && live !== null ? ". Eine Änderung ist geplant" : ""
   return {

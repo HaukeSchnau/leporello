@@ -166,7 +166,7 @@ for (const width of [1440, 390]) {
       await page.clock.pauseAt(Date.now() + 60_000)
       await titel(page).fill("Brotbackkurs am Hafen")
 
-      await expect(status(page)).toContainText("1 Änderung wartet")
+      await expect(status(page)).toContainText("Online ist noch der bisherige Stand")
       await expect(status(page)).toContainText("Wird gespeichert …")
       expect(await draftTitle(page)).toBeUndefined()
 
@@ -327,7 +327,7 @@ test("what is typed while Publish checks the live Site goes online too", async (
   await titel(page).fill("Brotbackkurs am Hafen")
   await expect(status(page)).toContainText("Gespeichert")
   const [asked, held] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
-  await page.route(`**/panel/api/pages/${KURS}/change-set`, async (route) => {
+  await page.route(`**/panel/api/pages/${KURS}/change-set*`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback()
     asked.resolve()
     await held.promise
@@ -705,7 +705,7 @@ test("a tab that has nothing unsaved leaves alone what another tab keeps in the 
   await expect.poll(() => kept(second)).toHaveLength(1)
 
   // The first tab's window comes back, and it asks the server how things stand.
-  const asked = page.waitForResponse((response) => response.url().endsWith(`/pages/${KURS}/change-set`))
+  const asked = page.waitForResponse((response) => new URL(response.url()).pathname.endsWith(`/pages/${KURS}/change-set`))
   await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await (await asked).finished()
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 200)))

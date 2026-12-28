@@ -126,7 +126,7 @@ for (const width of [1440, 390]) {
       // The telephone: the tab goes, and it is on the start page.
       const again = await reopened(page, site)
       const waiting = again.getByRole("region", { name: "Noch nicht online" }).getByRole("listitem").filter({ hasText: "Preisliste" })
-      await expect(waiting).toContainText("Neue Fassung, von dir, heute")
+      await expect(waiting).toContainText(/Neue Fassung der Datei\s*von dir, heute/)
       await shot(again, "start-neue-fassung", width)
       await waiting.getByRole("link").click()
       await again.getByRole("button", { name: "Veröffentlichen" }).click()
@@ -136,7 +136,7 @@ for (const width of [1440, 390]) {
       expect(after).not.toBe(before)
       for (const path of ["downloads", "verein"]) expect(await fields(site, `content/${path}/page.json`)).toMatchObject({ eintraege: [{ fields: { datei: PREISLISTE } }] })
       await again.goto(`${site.url}/panel/#/`)
-      await expect(again.getByRole("list", { name: "Zuletzt geändert" })).toContainText(/Preisliste\s*Du: Datei ausgetauscht/)
+      await expect(again.getByRole("list", { name: "Zuletzt geändert" })).toContainText(/Preisliste\s*Datei ausgetauscht\s*Du, heute/)
       await expect(again.getByText("Alles ist online.")).toBeVisible()
 
       await again.goto(`${site.url}/panel/#/medien/${PREISLISTE}`)
@@ -184,7 +184,7 @@ for (const width of [1440, 390]) {
       isBroken = false
       const third = await reopened(second, site)
       await expect(toast(third)).toContainText("Die neue Fassung von „Preisliste“ ist hochgeladen, aber noch nicht online.")
-      await expect(line(third)).toContainText("Neue Fassung, von dir, heute")
+      await expect(line(third)).toContainText(/Neue Fassung der Datei\s*von dir, heute/)
       await toast(third).getByRole("link", { name: "Ansehen" }).click()
       await expect(next(third)).toContainText("Preise 2027 richtig.pdf")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
@@ -208,7 +208,7 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("figure", { name: "Neue Fassung" })).toContainText("Preise 2027.pdf")
       expect(await fileOf(site, PREISLISTE)).toBe(before)
 
-      await page.getByRole("button", { name: "Entwurf verwerfen" }).click()
+      await page.getByRole("button", { name: "Änderung verwerfen" }).click()
       await page.getByRole("dialog").getByRole("button", { name: "Verwerfen" }).click()
       await expect(status(page)).toHaveText("Online")
       await toLibrary(page, "Dokumente")
@@ -286,7 +286,7 @@ for (const width of [1440, 390]) {
       await page.reload()
       await expect(photo).toHaveAccessibleName(/20 % von links, 10 % von oben/)
       await expect(page.getByText("gibt es so nicht mehr")).toHaveCount(0)
-      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("1 Änderung wartet")
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert: 1 Änderung")
       await page.getByRole("button", { name: "Veröffentlichen" }).click()
       await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("online")
       expect(await (await fetch(`${site.url}/album/`)).text()).toMatch(/data-crop="karte" style="object-position: 20% 10%"/)

@@ -5,8 +5,8 @@ import * as Result from "effect/Result"
 import { type ReactNode, useContext, useEffect, useMemo, useState } from "react"
 import { Api } from "./Api.ts"
 import { Areas } from "./Areas.ts"
+import { ChangeRow, recordHref } from "./Aenderungen.tsx"
 import { AreaRow, useWaiting } from "./Bereich.tsx"
-import { Days } from "./Days.ts"
 import { Icon, type IconName } from "./Icon.tsx"
 import { Kind } from "./Kind.ts"
 import { Library } from "./Library.ts"
@@ -15,6 +15,7 @@ import { PageTree } from "./PageTree.ts"
 import { People } from "./People.ts"
 import { tabsOf } from "./Rail.tsx"
 import { Picture, Row } from "./Row.tsx"
+import { Said } from "./Said.ts"
 import { Schedule } from "./Schedule.ts"
 import { OneTab } from "./OneTab.ts"
 import { Uploads } from "./Uploads.ts"
@@ -23,7 +24,7 @@ import { openAtom as proposalsAtom, refreshOpen } from "./Vorschlag.tsx"
 // The start page: what people come to do, what is not online yet and whose it is, who changed what last, and
 // what is coming up. A Site without Areas has its Pages there instead of events.
 
-/** Who changed what last, kept so that coming back shows it at once. */
+/** Who changed what last, a line for each Page and person, kept so that coming back shows it at once. */
 const recentAtom = Atom.make<ReadonlyArray<Api.HistoryEntry> | null>(null).pipe(Atom.keepAlive)
 
 const greeting = (hour: number): string => (hour >= 5 && hour < 11 ? "Guten Morgen" : hour >= 11 && hour < 18 ? "Guten Tag" : "Guten Abend")
@@ -84,7 +85,7 @@ export function Start(props: Nav.Loaded & {
   useEffect(() => {
     Library.load(registry)
     void refreshOpen(registry)
-    void Effect.runPromise(Effect.result(Api.history(6))).then((result) => Result.isSuccess(result) && registry.set(recentAtom, result.success))
+    void Effect.runPromise(Effect.result(Api.history({ limit: 6, once: true }))).then((result) => Result.isSuccess(result) && registry.set(recentAtom, result.success.history))
   }, [registry])
   const waiting = useWaiting(props.drafts)
   const [hour] = useState(() => new Date().getHours())
@@ -97,21 +98,11 @@ export function Start(props: Nav.Loaded & {
     <>
       <NotOnline {...props} waiting={waiting} />
       {recent !== null && recent.length > 0 && (
-        <Part title="Zuletzt geändert">
+        <Part title="Zuletzt geändert" all="#/verlauf">
           <ul className="rows" aria-label="Zuletzt geändert">
-            {recent.map((entry, i) => {
-              const who = entry.who.id === session.account.id ? "Du" : entry.who.name
-              const file = entry.record?.startsWith("md_") === true
-              return (
-                <Row
-                  key={`${entry.at} ${entry.record ?? i}`}
-                  href={entry.record === null || entry.deleted === true ? null : file ? `#/medien/${entry.record}` : `#/seiten/${entry.record}`}
-                  lead={<span className="who" aria-hidden="true">{People.initials(entry.who.name)}</span>}
-                  title={entry.title}
-                  detail={`${who}: ${entry.what}, ${Days.ago(entry.at)}`}
-                />
-              )
-            })}
+            {recent.map((entry) => (
+              <ChangeRow key={`${entry.seq} ${entry.record}`} entry={entry} me={session.account.id} href={recordHref(entry)} />
+            ))}
           </ul>
         </Part>
       )}
@@ -214,7 +205,7 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
     }
     const page = pages.find((candidate) => candidate.id === record)
     const area = nav.areas.find((candidate) => candidate.name === (page?.template ?? created))
-    return { href: page === undefined ? null : `#/seiten/${record}`, lead: <Picture src={page?.entry?.thumbnail} icon={area?.icon ?? "page"} /> }
+    return { href: page === undefined && created === undefined ? null : `#/seiten/${record}`, lead: <Picture src={page?.entry?.thumbnail} icon={area?.icon ?? "page"} /> }
   }
   const rows = [
     // What never arrived comes first: nobody else will tell.
@@ -232,9 +223,10 @@ function NotOnline(props: Nav.Loaded & { readonly nav: Nav.Nav; readonly drafts:
     ...proposals.map((proposal) => <Row key={proposal.id} href={`#/vorschlaege/${proposal.id}`} lead={<Picture src={null} icon="star" />} title={proposal.note ?? "Vorschlag"} detail={`Vorschlag${proposal.assistant === null ? "" : ` von ${proposal.assistant}`}, wartet auf eine Entscheidung`} state={{ kind: "changed", text: "Vorschlag" }} />),
     ...props.drafts.filter((draft) => !draft.mine || !uploads.some((upload) => upload.exchanges?.file === draft.record && Uploads.isActive(upload))).map((draft) => {
       const { href, lead } = about(draft.record, draft.created)
-      const kind = draft.exchanges === true ? "Neue Fassung" : draft.created === undefined ? (draft.changes === 1 ? "1 Änderung" : `${draft.changes} Änderungen`) : (dump.templates[draft.created]?.label ?? "Neue Seite")
+      const kind = dump.templates[draft.created ?? ""]?.label ?? "Neue Seite"
       const age = draft.days === null || draft.days === 0 ? "heute" : draft.days === 1 ? "gestern" : `vor ${draft.days} Tagen`
-      return <Row key={`${draft.record} ${draft.by}`} href={href} lead={lead} title={draft.title ?? "Ohne Titel"} detail={`${kind}, ${draft.mine ? "von dir" : `von ${draft.by}`}, ${age}`} state={draft.created === undefined ? { kind: "changed", text: "Geändert" } : { kind: "draft", text: "Entwurf" }} />
+      const whose = draft.writing && !draft.mine ? `${draft.by} schreibt gerade` : `${draft.mine ? "von dir" : `von ${draft.by}`}, ${age}`
+      return <Row key={draft.id} href={href} lead={lead} title={draft.title ?? "Ohne Titel"} detail={draft.created === undefined ? Said.short(draft.what) : `${kind}, ${whose}`} note={draft.created === undefined ? whose : undefined} state={draft.created === undefined ? { kind: "changed", text: "Geändert" } : { kind: "draft", text: "Entwurf" }} />
     }),
     ...props.waiting.scheduled.map((entry) => {
       const whose = entry.by === "assistant" ? "von einem Assistenten" : entry.mine ? "von dir" : `von ${entry.name}`

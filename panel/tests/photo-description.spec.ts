@@ -68,7 +68,7 @@ for (const width of [1440, 390]) {
 
       await description(page).fill(DESCRIPTION)
       await expect(bild(page).getByRole("alert")).toHaveCount(0)
-      await expect(status(page)).toContainText("2 Änderungen warten")
+      await expect(status(page)).toContainText("Gespeichert: 2 Änderungen")
       await expect(status(page)).toContainText("Gespeichert")
       // The page preview shows the photo with its description before it is online.
       await expect(page.frameLocator(".seite-frame").getByRole("img", { name: DESCRIPTION })).toBeVisible()
@@ -88,7 +88,7 @@ for (const width of [1440, 390]) {
 
       await page.getByRole("button", { name: "Rückgängig" }).click()
       const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
-      await expect(asks.getByRole("listitem")).toHaveText(["Abschnitt 1: Titelbild, Bild", "Beschreibung des Bildes „dinkelbrot“"])
+      await expect(asks.getByRole("listitem")).toHaveText([/^Bild im Abschnitt „.+“: „dinkelbrot“ statt Foto ohne Titel$/, `Beschreibung beim Foto „dinkelbrot“: „${DESCRIPTION}“, vorher leer`])
       await shot(page, "revert-asks", width)
       await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
       await expect(status(page)).toContainText("Rückgängig gemacht.")
@@ -157,7 +157,7 @@ test("a photo and its description survive a reload, and a description without it
   await expect(status(page)).toContainText("2 Änderungen")
 
   await bild(page).getByRole("button", { name: "Entfernen" }).click()
-  await expect(status(page)).toContainText("1 Änderung wartet")
+  await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
   await expect(status(page)).toContainText("Gespeichert")
   await publishButton(page).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")

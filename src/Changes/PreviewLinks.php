@@ -44,13 +44,7 @@ final readonly class PreviewLinks
         $secret = 'lpv_' . rtrim(strtr(base64_encode(random_bytes(16)), '+/', '-_'), '=');
         $now = TestHooks::time();
         $link = new PreviewLink(Ids::new('pv'), $set->id, $author, gmdate('Y-m-d\TH:i:s\Z', $now), $now + self::DAYS * 86400);
-        $this->files->replace("$this->folder/" . hash('sha256', $secret) . '.json', Json::encode([
-            'id' => $link->id,
-            'changeSet' => $link->changeSet,
-            'author' => $link->author,
-            'createdAt' => $link->createdAt,
-            'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $link->expiresAt),
-        ]));
+        $this->write("$this->folder/" . hash('sha256', $secret) . '.json', $link);
 
         return [$secret, $link];
     }
@@ -91,6 +85,27 @@ final readonly class PreviewLinks
         }
 
         return false;
+    }
+
+    /** Has the links to the draft $from show the draft $to, into which someone took it over. */
+    public function follow(string $from, string $to): void
+    {
+        foreach ($this->all() as $file => $link) {
+            if ($link->changeSet === $from) {
+                $this->write($file, new PreviewLink($link->id, $to, $link->author, $link->createdAt, $link->expiresAt));
+            }
+        }
+    }
+
+    private function write(string $file, PreviewLink $link): void
+    {
+        $this->files->replace($file, Json::encode([
+            'id' => $link->id,
+            'changeSet' => $link->changeSet,
+            'author' => $link->author,
+            'createdAt' => $link->createdAt,
+            'expiresAt' => gmdate('Y-m-d\TH:i:s\Z', $link->expiresAt),
+        ]));
     }
 
     /** The Change set a link shows, while the link lives. */

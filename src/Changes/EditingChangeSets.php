@@ -368,6 +368,32 @@ final readonly class EditingChangeSets
         return $drafts;
     }
 
+    /** The draft $id, whoever's it is, or null when it is published, discarded or in other hands. */
+    public function draft(string $id): ?ChangeSet
+    {
+        $set = $this->pendingSet($id);
+
+        return $set !== null && $set->isEditingOf($set->author, $set->record() ?? '') ? $set : null;
+    }
+
+    /** Who took the draft $id over from $author, or null when nobody did. */
+    public function takenBy(string $author, ?string $id): ?string
+    {
+        $set = $id === null ? null : $this->pendingSet($id);
+
+        return $set !== null && $set->author === $author && $set->wasTaken() ? $set->rejectedBy() : null;
+    }
+
+    private function pendingSet(string $id): ?ChangeSet
+    {
+        $json = @file_get_contents("$this->changes/pending/$id.json");
+        try {
+            return $json === false ? null : ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+        } catch (ContentError) {
+            return null;
+        }
+    }
+
     /**
      * The files $author is sending, each stored already, until the last is there and all go live as one. The
      * person's drafts may use them meanwhile. One that lost its bytes is of no use to them, and is not among them.
@@ -540,7 +566,7 @@ final readonly class EditingChangeSets
     }
 
     /**
-     * The records of $author's drafts that were discarded in the last 30 days.
+     * The records of $author's drafts that ended without them in the last 30 days: no one saved one, or a colleague took it over.
      *
      * @return list<ChangeSet>
      */
@@ -548,7 +574,7 @@ final readonly class EditingChangeSets
     {
         $records = [];
         foreach ($this->pending() as $set) {
-            if ($set->author === $author && $set->status === 'rejected' && $set->rejectedBy() === ChangeSet::DISCARD) {
+            if ($set->author === $author && ($set->wasTaken() || ($set->status === 'rejected' && $set->rejectedBy() === ChangeSet::DISCARD))) {
                 $records[] = $set;
             }
         }

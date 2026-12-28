@@ -2,21 +2,22 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { useCallback, useContext, useEffect, useRef, useState } from "react"
 import { Api } from "./Api.ts"
 import { Attempt } from "./Attempt.ts"
-import { Canvas } from "./Canvas.ts"
 import { useNarrow } from "./Dock.tsx"
 import { Draft } from "./Draft.ts"
 import { Editor } from "./Editor.ts"
 import { Kind } from "./Kind.ts"
-import { Library } from "./Library.ts"
-import { Marks } from "./Marks.ts"
+import { Lines } from "./Kollegen.tsx"
 import { Panel } from "./Panel.ts"
 import { Modal } from "./RichTextInput.tsx"
-import { describe } from "./Rueckgaengig.tsx"
+import { Said } from "./Said.ts"
+import { useShowWhyNot } from "./Scroll.ts"
+import { Vergleich } from "./Vergleich.tsx"
 import { Versions } from "./Versions.ts"
 import { When } from "./When.ts"
 
-// Verlauf: the versions of the open Page or file in place of its form, and the one picked in the middle, with what
-// differs from now marked. Bringing one back changes the draft alone.
+// Verlauf: who changed what on the open Page or file, in place of its form, and the one picked in the middle with the
+// page as it was after it. One change can be taken back alone, which visitors see at once, or a whole version brought
+// back into the draft.
 
 /** In the bar beside "Veröffentlichen". A Page that was never online has no history. */
 export function VerlaufButton({ editing }: { readonly editing: Editor.Editing }) {
@@ -31,8 +32,9 @@ export function VerlaufButton({ editing }: { readonly editing: Editor.Editing })
 }
 
 const nameOf = (entry: Api.VersionEntry) => (entry.at === null ? "Ältester Stand" : When.said(entry.at))
+const byOf = (entry: Api.VersionEntry) => (entry.who === null ? "" : `${entry.who.name}${entry.helped === true ? " mit Assistent" : ""}`)
 
-export function Verlauf({ editing, controller }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller }) {
+export function Verlauf({ editing, controller, at }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; /** The entry to start at. */ readonly at: number | null }) {
   const registry = useContext(RegistryContext)
   const narrow = useNarrow()
   const [entries, setEntries] = useState<ReadonlyArray<Api.VersionEntry> | null>(null)
@@ -41,19 +43,28 @@ export function Verlauf({ editing, controller }: { readonly editing: Editor.Edit
   const [picked, setPicked] = useState<Api.VersionEntry | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const known = useRef<number | null>(null)
   const { page } = editing
   const failed = useCallback((shown: string | Api.Unauthorized) => (typeof shown === "string" ? setProblem(shown) : Panel.signedOut(registry, shown)), [registry])
 
   useEffect(() => {
     let here = true
     void Attempt.run(
-      Api.versions(page),
+      Api.versions(page, at === null || known.current !== null ? undefined : at + 1),
       (answer) => {
         if (!here) return
+        // What was asked for may lie further back than the newest thirty.
+        const start = at === null || known.current !== null ? undefined : answer.versions.find((entry) => entry.seq === at)
         setEntries(answer.versions)
         setMore(answer.more)
         setNewest(answer.newest)
-        if (!narrow) setPicked((now) => now ?? answer.versions[0] ?? null)
+        // The person put something online from here: that is what they look at next. What a colleague did takes nothing from the screen.
+        const isNewer = known.current !== null && known.current !== answer.newest && registry.get(Editor.outcomeAtom) !== null
+        // Until then, the entry it knew stays the one to compare with: the outcome may be heard of after the entry.
+        if (known.current === null || isNewer) known.current = answer.newest ?? 0
+        if (isNewer) heading.current?.scrollIntoView({ block: "nearest" })
+        // Whoever went back to the list on a phone meanwhile stays there.
+        setPicked((now) => (narrow && now === null ? (start ?? null) : ((isNewer ? null : now) ?? start ?? answer.versions[0] ?? null)))
       },
       failed,
     )
@@ -61,7 +72,7 @@ export function Verlauf({ editing, controller }: { readonly editing: Editor.Edit
       here = false
     }
     // A Publish while it shows adds a version.
-  }, [page, editing.draft.before, failed, narrow])
+  }, [page, at, editing.draft.before, editing.outcome, failed, narrow, registry])
   useEffect(() => heading.current?.focus(), [])
 
   const close = () => {
@@ -77,6 +88,7 @@ export function Verlauf({ editing, controller }: { readonly editing: Editor.Edit
       },
       failed,
     )
+  const isAll = entries === null || newest === null || entries[0]?.seq === newest || entries[0]?.seq === 0
 
   const list = (
     <section className="card vl" aria-labelledby="verlauf-h">
@@ -95,6 +107,11 @@ export function Verlauf({ editing, controller }: { readonly editing: Editor.Edit
       )}
       {entries === null && problem === null && <p className="hint" aria-busy="true">Der Verlauf wird geladen …</p>}
       {entries?.length === 0 && <p className="hint">Hier hat noch niemand etwas geändert.</p>}
+      {!isAll && (
+        <button className="btn-sm" type="button" onClick={() => void Attempt.run(Api.versions(page), (answer) => (setEntries(answer.versions), setMore(answer.more)), failed)}>
+          Neuere zeigen
+        </button>
+      )}
       <ol className="vl-list">
         {entries?.map((entry) => (
           <li key={entry.seq}>
@@ -103,8 +120,8 @@ export function Verlauf({ editing, controller }: { readonly editing: Editor.Edit
                 {nameOf(entry)}
                 {entry.seq === newest && <span className="vl-now">Jetzt online</span>}
               </span>
-              {entry.who !== null && <span className="vl-who">{entry.who.name}</span>}
-              {entry.who !== null && <span className="vl-what">{entry.what}</span>}
+              {entry.who !== null && <span className="vl-who">{byOf(entry)}</span>}
+              {entry.who !== null && <span className="vl-what">{Said.short(entry.what, 2)}</span>}
             </button>
           </li>
         ))}
@@ -120,21 +137,24 @@ export function Verlauf({ editing, controller }: { readonly editing: Editor.Edit
   return (
     <div className="ws ws-vl">
       {(!narrow || picked === null) && <div className="ws-card">{list}</div>}
-      {picked !== null && newest !== null && <Fassung key={picked.seq} editing={editing} controller={controller} entry={picked} newest={newest} {...(narrow ? { onBack: () => setPicked(null) } : {})} />}
+      {picked !== null && newest !== null && <Stand key={picked.seq} editing={editing} controller={controller} entry={picked} newest={newest} {...(narrow ? { onBack: () => setPicked(null) } : {})} />}
     </div>
   )
 }
 
-/** One version: what it says about itself, the way to bring it back, and the page or file as it was. */
-function Fassung(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly entry: Api.VersionEntry; readonly newest: number; readonly onBack?: () => void }) {
+/** One entry: what it changed, the way to take that back, and the page or file as it was after it, with the way to bring all of that back. */
+function Stand(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly entry: Api.VersionEntry; readonly newest: number; readonly onBack?: () => void }) {
   const { editing, controller, entry, newest } = props
   const registry = useContext(RegistryContext)
-  const library = useAtomValue(Library.libraryAtom)
+  const lang = useAtomValue(Editor.languageAtom)
   const [version, setVersion] = useState<Api.RecordVersion | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
-  const [asking, setAsking] = useState(false)
+  const [asking, setAsking] = useState<"replace" | "undo" | null>(null)
+  const [busy, setBusy] = useState(false)
+  const showWhyNot = useShowWhyNot()
+  // What of the version could not come along, once it is in the draft.
+  const [brought, setBrought] = useState<ReadonlyArray<string> | null>(null)
   const { page } = editing
-  useEffect(() => Library.load(registry), [registry])
   useEffect(() => {
     let here = true
     void Attempt.run(
@@ -149,65 +169,133 @@ function Fassung(props: { readonly editing: Editor.Editing; readonly controller:
     return () => {
       here = false
     }
-  }, [page, entry.seq, registry])
+  }, [page, entry.seq, newest, registry])
 
   const isNow = entry.seq === newest
-  const changes = version === null ? null : differencesIn(editing, version, library.kind === "loaded" ? library.files : [])
   const count = Draft.count(editing.draft)
   const bringBack = () => {
     if (version === null) return
-    setAsking(false)
-    registry.set(Versions.shownAtom, false)
-    controller.bringBack(version, (lost) => ["Die Fassung liegt jetzt in deinem Entwurf. Online ändert sich erst etwas, wenn du veröffentlichst.", ...staysAway(version, lost)].join(" "))
-    window.scrollTo({ top: 0 })
+    setAsking(null)
+    setBrought(controller.bringBack(version))
+  }
+  const undo = async () => {
+    setBusy(true)
+    if (entry.id !== null) await controller.revert(undefined, entry.id)
+    setBusy(false)
+    setAsking(null)
+    showWhyNot()
+  }
+  const publish = async () => {
+    setBusy(true)
+    await controller.publish()
+    setBusy(false)
+    showWhyNot()
   }
 
   return (
     <div className="vl-page">
-      <section className="card vl-about" aria-label="Diese Fassung">
+      <section className="card vl-about" aria-label="Diese Änderung">
         {props.onBack !== undefined && (
           <button className="btn-sm" type="button" onClick={props.onBack}>
             Zurück zum Verlauf
           </button>
         )}
-        <p className="vl-title" role="status">
-          {isNow ? "So ist es jetzt online" : `So war es ${entry.at === null ? "am Anfang" : `nach der Änderung ${entry.who === null ? "" : `von ${entry.who.name} `}(${When.said(entry.at)})`}`}
-        </p>
+        <h3 className="vl-title">{entry.at === null ? "Ältester Stand" : `${byOf(entry)}, ${When.said(entry.at)}`}</h3>
+        {entry.at !== null && <Lines lines={entry.what} label="Was geändert wurde" />}
         {problem !== null && (
           <p className="problem" role="alert">
             <span className="problem-mk" aria-hidden="true">!</span> {problem}
           </p>
         )}
-        {!isNow && changes !== null && version !== null && (
+        {brought === null ? (
           <>
-            {changes.length === 0 ? (
-              <p className="hint">Der Inhalt ist derselbe wie jetzt.</p>
+            <div className="vl-acts">
+              {entry.undo === "can" && (
+                <button className={entry.undoes === true ? "btn-sec" : "btn-pri"} type="button" aria-haspopup="dialog" onClick={() => setAsking("undo")}>
+                  {entry.undoes === true ? "Doch wieder so wie davor" : "Diese Änderung zurücknehmen"}
+                </button>
+              )}
+              {!isNow && version !== null && version.what.length > 0 && (
+                <button className="btn-sec" type="button" {...(count > 0 ? { "aria-haspopup": "dialog" } : {})} onClick={() => (count > 0 ? setAsking("replace") : bringBack())}>
+                  Diese Fassung zurückholen
+                </button>
+              )}
+            </div>
+            {entry.undo === "done" && <p className="hint">Diese Änderung ist schon zurückgenommen.</p>}
+            {isNow ? (
+              <p className="hint">So ist es jetzt online.</p>
             ) : (
-              <>
-                <p className="hint">Anders als jetzt: {changes.join(", ")}.</p>
-                {editing.media === null && (
+              version !== null && (
+                <>
                   <p className="hint">
-                    <ins className="vl-then">Unterstrichen</ins> steht nur in dieser Fassung, <del className="vl-gone">durchgestrichen</del> nur jetzt online.
+                    {entry.at === null ? "So war es am Anfang." : "So war es danach."}
+                    {version.what.length === 0 && " Der Inhalt ist derselbe wie jetzt."}
+                    {version.what.length > 0 && editing.media === null && (
+                      <>
+                        {" "}
+                        <ins className="vl-then">Unterstrichen</ins> steht nur in dieser Fassung, <del className="vl-gone">durchgestrichen</del> nur jetzt online.
+                      </>
+                    )}
                   </p>
-                )}
-              </>
+                  {staysAway(version, []).map((sentence) => (
+                    <p className="hint" key={sentence}>
+                      {sentence}
+                    </p>
+                  ))}
+                </>
+              )
             )}
-            {staysAway(version, []).map((sentence) => (
-              <p className="hint" key={sentence}>
-                {sentence}
-              </p>
-            ))}
-            {(changes.length > 0 || count > 0) && (
-              <button className="btn-pri" type="button" onClick={() => (count > 0 ? setAsking(true) : bringBack())}>
-                Diese Fassung zurückholen
+          </>
+        ) : (
+          <>
+            <p className="vl-brought" role="status">
+              Diese Fassung liegt jetzt in deinem Entwurf. Besucher sehen sie, sobald du veröffentlichst.
+            </p>
+            {version !== null &&
+              staysAway(version, brought).map((sentence) => (
+                <p className="hint" key={sentence}>
+                  {sentence}
+                </p>
+              ))}
+            <div className="vl-acts">
+              <button className="btn-pri" type="button" disabled={busy || count === 0} onClick={() => void publish()}>
+                Jetzt veröffentlichen
               </button>
-            )}
+              <button
+                className="btn-sec"
+                type="button"
+                onClick={() => {
+                  registry.set(Versions.shownAtom, false)
+                  window.scrollTo({ top: 0 })
+                }}
+              >
+                Weiter bearbeiten
+              </button>
+            </div>
           </>
         )}
       </section>
-      {editing.media === null ? <Damals page={page} seq={entry.seq} newest={newest} /> : version?.kind === "media" && <Datei version={version} />}
-      {asking && (
-        <Modal title="Deinen Entwurf ersetzen?" onClose={() => setAsking(false)}>
+      {editing.media === null ? (
+        <Vergleich src={Api.versionUrl(page, entry.seq, lang)} online={isNow ? null : Api.versionUrl(page, newest, lang)} only="Nur in dieser Fassung" title="Die Seite in dieser Fassung" />
+      ) : (
+        version?.kind === "media" && <Datei version={version} />
+      )}
+      {asking === "undo" && (
+        <Modal title={entry.undoes === true ? "Doch wieder so wie davor?" : "Diese Änderung zurücknehmen?"} onClose={() => setAsking(null)}>
+          <Lines lines={entry.what} label="Was zurückgenommen wird" />
+          <p className="rg-p">Auf der Website steht dann sofort wieder, was vorher dort stand. Was danach geändert wurde, bleibt.</p>
+          <div className="dlg-b">
+            <button className="btn-pri" type="button" disabled={busy} onClick={() => void undo()}>
+              {entry.undoes === true ? "Ja, so wie davor" : "Ja, zurücknehmen"}
+            </button>
+            <button className="btn-sm" type="button" onClick={() => setAsking(null)}>
+              Abbrechen
+            </button>
+          </div>
+        </Modal>
+      )}
+      {asking === "replace" && (
+        <Modal title="Deinen Entwurf ersetzen?" onClose={() => setAsking(null)}>
           <p className="rg-p">
             In deinem Entwurf {count === 1 ? "steckt 1 Änderung, die" : `stecken ${count} Änderungen, die`} noch nicht online {count === 1 ? "ist" : "sind"}. Die alte Fassung kommt an ihre Stelle. Mit „Schritt zurück“ holst du sie wieder.
           </p>
@@ -215,7 +303,7 @@ function Fassung(props: { readonly editing: Editor.Editing; readonly controller:
             <button className="btn-pri" type="button" onClick={bringBack}>
               Entwurf ersetzen
             </button>
-            <button className="btn-sm" type="button" onClick={() => setAsking(false)}>
+            <button className="btn-sm" type="button" onClick={() => setAsking(null)}>
               Abbrechen
             </button>
           </div>
@@ -223,12 +311,6 @@ function Fassung(props: { readonly editing: Editor.Editing; readonly controller:
       )}
     </div>
   )
-}
-
-/** What bringing the version back would change online, by the names the panel has for it. */
-const differencesIn = (editing: Editor.Editing, version: Api.RecordVersion, files: ReadonlyArray<Api.MediaFile>): ReadonlyArray<string> => {
-  const then = Versions.differences(editing, version)
-  return [...new Set(Draft.changesOf(then.draft).map((change) => describe(then, change, files)))]
 }
 
 const quoted = (names: ReadonlyArray<string>) => names.map((name) => `„${name}“`).join(", ")
@@ -245,51 +327,6 @@ const staysAway = (version: Api.RecordVersion, lost: ReadonlyArray<string>): Rea
   }
   if (version.address || version.status) sentences.push(`${version.address && version.status ? "Adresse und Sichtbarkeit bleiben" : version.address ? "Die Adresse bleibt" : "Die Sichtbarkeit bleibt"}, wie jetzt.`)
   return sentences
-}
-
-/** The page as it was, in a frame like that of the preview, with what differs from now marked. */
-function Damals({ page, seq, newest }: { readonly page: string; readonly seq: number; readonly newest: number }) {
-  const lang = useAtomValue(Editor.languageAtom)
-  const frame = useRef<HTMLIFrameElement>(null)
-  const src = Api.versionUrl(page, seq, lang)
-  useEffect(() => {
-    let next = 0
-    let here = true
-    let observer: ResizeObserver | undefined
-    const fit = () => frame.current !== null && Canvas.fit(frame.current)
-    const inert = (event: Event) => event.preventDefault()
-    const look = () => {
-      const then = frame.current?.contentDocument
-      if (then === null || then === undefined || then.readyState === "loading" || !then.URL.endsWith(src) || then.head === null) {
-        next = requestAnimationFrame(look)
-        return
-      }
-      // Links and forms stay inert: this is not the live Site.
-      then.addEventListener("click", inert, { capture: true })
-      fit()
-      observer = new ResizeObserver(fit)
-      for (const element of Canvas.measured(then)) observer.observe(element)
-      if (seq === newest) return
-      void fetch(Api.versionUrl(page, newest, lang), { credentials: "same-origin" }).then(async (answer) => {
-        if (!answer.ok || !here) return
-        Marks.draw(then, new DOMParser().parseFromString(await answer.text(), "text/html"))
-        fit()
-      })
-    }
-    look()
-    window.addEventListener("resize", fit)
-    return () => {
-      here = false
-      cancelAnimationFrame(next)
-      observer?.disconnect()
-      window.removeEventListener("resize", fit)
-    }
-  }, [src, page, seq, newest, lang])
-  return (
-    <div className="seite">
-      <iframe ref={frame} className="seite-frame" title="Die Seite in dieser Fassung" src={src} sandbox={Canvas.sandbox()} />
-    </div>
-  )
 }
 
 function Datei({ version }: { readonly version: Extract<Api.RecordVersion, { readonly kind: "media" }> }) {

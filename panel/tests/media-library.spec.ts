@@ -126,7 +126,7 @@ for (const width of [1440, 390]) {
       await german.getByLabel("Beschreibung (Pflichtfeld)").fill("Ein Laib Roggenbrot")
       await german.getByLabel("Foto oder Grafik von").fill("Foto: Backstube Möwe")
       await english.getByLabel("Beschreibung (Englisch)").fill("A loaf of rye bread")
-      await expect(status(page)).toContainText("3 Änderungen warten")
+      await expect(status(page)).toContainText("Gespeichert: 3 Änderungen")
       await saved(page)
       expect((await record(site, BROT)).fields.alt).toBe("Ein Laib Brot")
       await shot(page, "metadata", width)

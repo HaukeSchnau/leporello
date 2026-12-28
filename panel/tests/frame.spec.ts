@@ -109,7 +109,7 @@ for (const width of [1440, 390]) {
         await expect(main(page).getByRole("listitem")).toHaveText([/^4MaiBacktag von früherDo\., 4\. Mai 2023, 09:00 Uhr/])
       })
 
-      test("the start page says who has what in work and who changed what, and only its author opens a new Page", async ({ page, site, browser }) => {
+      test("the start page says who has what in work and who changed what, and a colleague's new Page opens as their draft", async ({ page, site, browser }) => {
         await site.createEditor(BEN, BENS_PASSWORD)
         const ben = await (await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "de-DE" })).newPage()
         await logIn(ben, site, BEN, BENS_PASSWORD)
@@ -127,10 +127,9 @@ for (const width of [1440, 390]) {
 
         await logIn(page, site)
         const waiting = list(page, "Noch nicht online").getByRole("listitem").filter({ hasText: "Bens Neuigkeit" })
-        await expect(waiting).toContainText("Neuigkeit, von ben, heute")
-        await expect(waiting.getByRole("link")).toHaveCount(0)
+        await expect(waiting).toContainText("Neuigkeit, ben schreibt gerade")
         const change = list(page, "Zuletzt geändert").getByRole("listitem").first()
-        await expect(change).toContainText(/Termine und Feste.*ben: Titel geändert, heute, \d\d:\d\d/)
+        await expect(change).toContainText(/Termine und Feste.*Titel: „Termine und Feste“ statt „Termine“.*ben, heute, \d\d:\d\d/)
         await shot(page, "start-team")
         await change.getByRole("link").click()
         await expect(card(page).getByRole("heading", { name: "Termine und Feste" })).toBeVisible()
@@ -138,6 +137,8 @@ for (const width of [1440, 390]) {
         await go(page, "Aktuelles")
         await main(page).getByRole("button", { name: "Entwürfe" }).click()
         await expect(list(page, "Aktuelles").getByRole("listitem")).toHaveText([/^Bens Neuigkeit.*Entwurf von ben$/])
+        await list(page, "Aktuelles").getByRole("link", { name: "Bens Neuigkeit" }).click()
+        await expect(main(page).getByRole("heading", { name: "Neue Seite von ben" })).toBeVisible()
       })
 
       test("Pages hardly anyone opens fold away, and a section starts a new Page in itself", async ({ page, site }) => {

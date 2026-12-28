@@ -209,7 +209,7 @@ test("rich text is translated whole, and an unpublished Translation is there aft
   await expect(status(page)).toContainText("Gespeichert")
 
   await page.reload()
-  await expect(status(page)).toContainText("1 Änderung wartet")
+  await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
   await language(page, "Englisch").click()
   await outline(page).getByRole("button", { name: /^Abschnitt 1:/ }).click()
   await expect(text).toHaveText("Two days of sourdough.")

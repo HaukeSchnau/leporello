@@ -7,13 +7,15 @@ namespace Leporello\Changes;
 use Leporello\AtomicFiles;
 use Leporello\Content\Ids;
 use Leporello\Content\Pages;
+use Leporello\Json;
 use Leporello\Schema\Site;
 use Leporello\TestHooks;
 
 /**
  * "Rückgängig" after a Publish: a new Change set that `reverts` one in the log, by the person who
  * asked, published at once. Its `before` values are the `after` values it undoes, so when a colleague
- * changed one of those Fields since, Publish finds it conflicted and nothing is overwritten. The
+ * changed one of those Fields since, Publish finds it conflicted and nothing is overwritten, unless it was
+ * another paragraph of a text or another entry of a list (Merge). The
  * conflicted revert stays pending for its author, who resolves it Field by Field: keeping theirs
  * drops the Field, keeping mine takes the live value as its new `before`. Then it is approved again
  * and published. A choice counts only against the live value its author saw: when that moved again,
@@ -119,6 +121,18 @@ final readonly class Reverts
         return $reverts;
     }
 
+    /** Whether a set in the log can be undone from the record $page at all, whatever happened since. */
+    private static function reverts(ChangeSet $live, string $page): bool
+    {
+        return $live->migratesTo() === null && !ChangeSet::isAdoption($live->id) && ($live->edits($page) || $live->ordersPages() || $live->describesFiles());
+    }
+
+    /** Whether the history of $page offers to undo $live. Undoing the entry that created the record would delete it, which nobody means by that. */
+    public static function undoes(ChangeSet $live, string $page): bool
+    {
+        return self::reverts($live, $page) && array_filter($live->changes, static fn (FieldChange $change): bool => $change->page === $page && in_array($change->field, ['$page', '$media'], true)) === [];
+    }
+
     /** The folder whose Pages $order puts in order, null when the Page it starts with is gone. */
     private function folderOf(ChangeSet $order): ?string
     {
@@ -138,7 +152,7 @@ final readonly class Reverts
         }
         // A set that created, moved or deleted the Page reverts like any other: its inverse puts the Page
         // back, with the files the set deleted along with it.
-        if ($live->migratesTo() !== null || ChangeSet::isAdoption($id) || !($live->edits($page) || $live->ordersPages() || $live->describesFiles())) {
+        if (!self::reverts($live, $page)) {
             return ['result' => 'cannot', 'id' => $id];
         }
         $folder = $live->ordersPages() ? $this->folderOf($live) : null;
@@ -175,6 +189,35 @@ final readonly class Reverts
             }
         }
 
-        return ChangeSet::revertOf($live, Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now());
+        $revert = ChangeSet::revertOf($live, Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now());
+
+        return $revert->withChanges($this->past($revert));
+    }
+
+    /**
+     * The changes of $revert against the Site as it is now: one that others changed around in the same text or list
+     * since leaves that as it is, and conflicts only where they changed the same paragraph or entry.
+     *
+     * @return list<FieldChange>
+     */
+    private function past(ChangeSet $revert): array
+    {
+        $now = [];
+        foreach ($this->sets->moved($revert) as $moved) {
+            $now[($moved['page'] ?? $revert->record()) . " {$moved['field']} " . ($moved['lang'] ?? '')] = $moved['now'];
+        }
+        $changes = [];
+        foreach ($revert->changes as $change) {
+            $at = "$change->page $change->field " . ($change->lang ?? '');
+            // The value to go back to is what the change made of `after`, so undoing runs from there.
+            $merged = array_key_exists($at, $now) && !$change->translates($this->schema->sourceLanguage()) ? Merge::without($change->after, $change->before, $now[$at]) : null;
+            if ($merged === null) {
+                $changes[] = $change;
+            } elseif (!Json::equal($now[$at], $merged[0])) {
+                $changes[] = new FieldChange($change->page, $change->field, $change->lang, $now[$at], $merged[0]);
+            }
+        }
+
+        return $changes;
     }
 }

@@ -48,10 +48,4 @@ export const broughtBack = (editing: Editor.Editing, version: Api.RecordVersion)
   return { draft: Draft.editAll(draft, { ...draft.before, ...Object.fromEntries(empty.map((key) => [key, values[key] ?? null])), ...file }), lost }
 }
 
-/** What bringing the version back would change online, whatever the draft holds now. */
-export const differences = (editing: Editor.Editing, version: Api.RecordVersion): Editor.Editing => {
-  const online = { ...editing, draft: { ...editing.draft, values: editing.draft.before, steps: [], kept: [] } }
-  return { ...online, draft: broughtBack(online, version).draft }
-}
-
 export * as Versions from "./Versions.ts"

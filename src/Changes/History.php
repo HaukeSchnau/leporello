@@ -17,12 +17,12 @@ use Leporello\SiteFiles;
  * The Change log by record: which entries changed a Page or a media file, what the record held after each,
  * and which records are deleted.
  *
- * `storage/state/history.json` holds the entries of each record by seq, so nobody waits for the whole log. It is
+ * `storage/state/history.json` holds the entries of each record and of each author by seq, so nobody waits for the whole log. It is
  * derived from the log and holds no value of any Field, so whoever reads it needs no Site lock: two that bring
  * it up at once write the same, and a `redact` leaves nothing in it. What a record held comes from the
  * log each time, backwards from the record as it is now: each entry since gives its `before` back.
  *
- * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>, erased: list<string>}
+ * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>, erased: list<string>, authors: array<string, list<int>>}
  */
 final class History
 {
@@ -51,6 +51,12 @@ final class History
     public function of(string $record): array
     {
         return array_reverse($this->index()['records'][$record] ?? []);
+    }
+
+    /** @return array<string, list<int>> by who answers for them, the entries people see in the history, the oldest first */
+    public function authors(): array
+    {
+        return $this->index()['authors'];
     }
 
     /**
@@ -266,7 +272,7 @@ final class History
         $oldest = $this->log->oldest();
         $index = $this->stored($head, $oldest);
         $fresh = $index === null;
-        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => [], 'erased' => []];
+        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => [], 'erased' => [], 'authors' => []];
         for ($seq = $index['seq'] + 1; $seq <= $head; $seq++) {
             $set = $this->log->changeSet($seq);
             if ($set === null) {
@@ -278,13 +284,16 @@ final class History
         if ($oldest > 1) {
             // Pruning took the entries before.
             $kept = static fn (int $seq): bool => $seq >= $oldest;
-            $index['records'] = array_filter(array_map(static fn (array $seqs): array => array_values(array_filter($seqs, $kept)), $index['records']), static fn (array $seqs): bool => $seqs !== []);
+            foreach (['records', 'authors'] as $of) {
+                $index[$of] = array_filter(array_map(static fn (array $seqs): array => array_values(array_filter($seqs, $kept)), $index[$of]), static fn (array $seqs): bool => $seqs !== []);
+            }
             $index['deleted'] = array_filter($index['deleted'], $kept);
             $index['steps'] = array_values(array_filter($index['steps'], $kept));
         }
-        if ($fresh) {
+        // An empty log has no entry the index could be known by, and costs nothing to read.
+        if ($fresh && $head > 0) {
             SiteFiles::storageBeside($this->site->content, 'state');
-            $this->files->replace($this->file, json_encode(['records' => (object) $index['records'], 'deleted' => (object) $index['deleted']] + $index, JSON_THROW_ON_ERROR));
+            $this->files->replace($this->file, json_encode(['records' => (object) $index['records'], 'deleted' => (object) $index['deleted'], 'authors' => (object) $index['authors']] + $index, JSON_THROW_ON_ERROR));
         }
 
         return $this->index = $index;
@@ -306,6 +315,9 @@ final class History
         if ($erased !== null) {
             $index['erased'][] = $erased;
         }
+        if ($set->isShownInHistory()) {
+            $index['authors'][$set->answersFor()][] = $seq;
+        }
         foreach ($set->changes as $change) {
             if (($index['records'][$change->page][count($index['records'][$change->page] ?? []) - 1] ?? null) !== $seq) {
                 $index['records'][$change->page][] = $seq;
@@ -326,10 +338,10 @@ final class History
     {
         $json = @file_get_contents($this->file);
         $index = $json === false ? null : json_decode($json, true);
-        if (!is_array($index) || !is_int($index['seq'] ?? null) || !is_string($index['id'] ?? null) || !is_array($index['records'] ?? null) || !is_array($index['deleted'] ?? null) || !is_array($index['steps'] ?? null) || !is_array($index['erased'] ?? null)) {
+        if (!is_array($index) || !is_int($index['seq'] ?? null) || !is_string($index['id'] ?? null) || !is_array($index['records'] ?? null) || !is_array($index['deleted'] ?? null) || !is_array($index['steps'] ?? null) || !is_array($index['erased'] ?? null) || !is_array($index['authors'] ?? null)) {
             return null;
         }
-        if ($index['seq'] > $head || $index['seq'] < $oldest || $this->log->changeSet($index['seq'])?->id !== $index['id']) {
+        if ($index['seq'] < 1 || $index['seq'] > $head || $index['seq'] < $oldest || $this->log->changeSet($index['seq'])?->id !== $index['id']) {
             return null;
         }
         /** @var Index $index the file only ever holds what index() wrote */
