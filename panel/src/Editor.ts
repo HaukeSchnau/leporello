@@ -626,6 +626,13 @@ const undescribedAtom = Atom.make((get): ReadonlyArray<AltText.Photo> => {
   const seen = new Set<string>()
   return AltText.photos(open, open.draft.values).filter(({ file, isDescribed }) => !isDescribed && says(file) === "" && seen.size < seen.add(file).size)
 })
+/** The files of the photos the Page shows besides the image Field at `path`, each once, in the Page's order and apart by a space. */
+export const otherPhotosAtom = Atom.family((path: string) =>
+  Atom.make((get) => {
+    const open = editing(get(openAtom))
+    return open === undefined ? "" : [...new Set(AltText.photos(open, open.draft.values).flatMap((photo) => (photo.path === path ? [] : [photo.file])))].join(" ")
+  }),
+)
 export const undescribedCountAtom = Atom.make((get) => get(undescribedAtom).length)
 /** Where the first of them is. */
 export const undescribedPathAtom = Atom.make((get) => get(undescribedAtom)[0]?.path ?? null)

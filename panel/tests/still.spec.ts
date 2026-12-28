@@ -150,6 +150,166 @@ for (const width of [1440, 390]) {
       await expect.poll(shade).toBe(0)
     })
 
+    test("the page keeps the place of what a search found while its fonts and photos still come", async ({ page, site }) => {
+      const words = "Nachzügler melden sich im Sekretariat."
+      const paragraph = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] })
+      const at = "content/alles/page.json"
+      const record = JSON.parse(await site.read(at)) as { fields: Record<string, unknown> }
+      record.fields.text = { type: "doc", content: [...Array.from({ length: 14 }, () => paragraph(LONG.repeat(2))), paragraph(words), ...Array.from({ length: 14 }, () => paragraph(LONG))] }
+      await site.write(at, JSON.stringify(record))
+      const template = "releases/test/site/templates/alles.php"
+      // A photo from elsewhere, without its size, as a template may have one.
+      await site.write(template, `<img src="/spaet.svg" alt="">${await site.read(template)}`)
+      let come = () => {}
+      const late = new Promise<void>((done) => (come = done))
+      await page.route(/spaet\.svg|\.woff2/, async (route) => {
+        if (route.request().frame() === page.mainFrame()) return route.continue()
+        await late
+        return route.request().url().endsWith(".svg") ? route.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="240"/>' }) : route.continue()
+      })
+      await page.goto(`${site.url}/panel/#/`)
+      await page.reload()
+      await page.getByRole("navigation", { name: "Bereiche" }).waitFor()
+      await page.keyboard.press("ControlOrMeta+k")
+      await page.getByRole("dialog").getByRole("combobox").fill("Nachzügler")
+      await page.getByRole("option").filter({ hasText: "Alles" }).first().click()
+      const found = page.locator("iframe").contentFrame().getByText(words)
+      await expect(found).toBeVisible()
+      await expect(page.locator(".seite:not([data-loading])")).toBeVisible()
+      // In the middle of the screen, where someone reads it, on a phone too.
+      await found.evaluate((element) => {
+        const frame = element.ownerDocument.defaultView?.frameElement
+        window.parent.scrollBy(0, (frame?.getBoundingClientRect().top ?? 0) + element.getBoundingClientRect().top - 420)
+      })
+      // From the panel, since nothing runs in the frame itself.
+      await page.evaluate((words) => {
+        const frame = document.querySelector("iframe")
+        const element = [...(frame?.contentDocument?.querySelectorAll("p") ?? [])].find((one) => one.textContent === words)
+        const panel = window as Window & { tops?: Array<number> }
+        const tops: Array<number> = (panel.tops = [])
+        // An observer of sizes runs last in each frame, after whatever scrolls, so it reads what is painted then.
+        const pulse = document.body.appendChild(document.createElement("i"))
+        pulse.style.cssText = "position: fixed; display: block; height: 1px"
+        new ResizeObserver(() => tops.push((frame?.getBoundingClientRect().top ?? 0) + (element?.getBoundingClientRect().top ?? Number.NaN))).observe(pulse)
+        const beat = () => {
+          pulse.style.width = pulse.style.width === "1px" ? "2px" : "1px"
+          requestAnimationFrame(beat)
+        }
+        beat()
+      }, words)
+      const height = await found.evaluate((element) => element.ownerDocument.body.scrollHeight)
+      // The person has come to rest there before anything arrives.
+      const painted = () => page.evaluate(() => (window as Window & { tops?: Array<number> }).tops?.length ?? 0)
+      await expect.poll(painted).toBeGreaterThan(5)
+      const before = await painted()
+      come()
+      await expect.poll(() => found.evaluate((element) => element.ownerDocument.fonts.status === "loaded" && [...element.ownerDocument.images].every((image) => image.complete))).toBe(true)
+      await expect.poll(() => found.evaluate((element) => element.ownerDocument.body.scrollHeight), "What came moved the page.").toBeGreaterThan(height + 100)
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))))
+      const tops = await page.evaluate(() => (window as Window & { tops?: Array<number> }).tops ?? [])
+      expect(tops.length).toBeGreaterThan(before + 2)
+      expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(1)
+    })
+
+    test("a window has the height its content needs, and what one writes in is in sight whole", async ({ page, site }) => {
+      const at = "content/alles/page.json"
+      const record = JSON.parse(await site.read(at)) as { fields: Record<string, unknown> }
+      const photos = Array.from({ length: width === 390 ? 5 : 8 }, (_, n) => ({ id: `it_01JFQ9GA1ER1E000000000000${n}`, fields: { bild: BROT } }))
+      record.fields.text = { type: "doc", content: [{ type: "embed", attrs: { id: "em_01JFQ9GA1ER1E0000000000000", type: "galerie", fields: { bilder: photos, unterschrift: null } } }] }
+      await site.write(at, JSON.stringify(record))
+      await page.reload()
+      await page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Bildergalerie" }).getByRole("button", { name: "Bearbeiten" }).click()
+      const window = page.getByRole("dialog", { name: "Bildergalerie" })
+      const boxes = window.locator(".cap textarea")
+      await expect(boxes).toHaveCount(photos.length)
+      expect((await window.boundingBox())?.height).toBeGreaterThan(800)
+      const shade = () => window.locator(".dlg-scroll").evaluate((content) => Number(getComputedStyle(content, "::after").opacity))
+      expect(await shade()).toBe(1)
+
+      // The wheel beside the window moves nothing behind it, nor at the window's own end.
+      const before = await page.evaluate(() => scrollY)
+      await page.mouse.move(3, 450)
+      await page.mouse.wheel(0, 600)
+      await page.mouse.move(width / 2, 450)
+      await page.mouse.wheel(0, 5000)
+      await page.mouse.wheel(0, 5000)
+      await expect.poll(shade).toBe(0)
+      expect(await page.evaluate(() => scrollY)).toBe(before)
+
+      // Enter leads from photo to photo, each with its words in sight, and Shift+Enter back.
+      await boxes.first().focus()
+      for (let n = 1; n < photos.length; n++) {
+        await page.keyboard.press("Enter")
+        await expect(boxes.nth(n)).toBeFocused()
+        await expect(window.locator(".tile").nth(n)).toBeInViewport({ ratio: 1 })
+      }
+      const isClear = await boxes.last().evaluate((box) => box.getBoundingClientRect().bottom <= (box.closest(".dlg-scroll")?.getBoundingClientRect().bottom ?? 0))
+      expect(isClear).toBe(true)
+      await page.keyboard.press("Shift+Enter")
+      await expect(boxes.nth(photos.length - 2)).toBeFocused()
+      await expect(boxes.nth(photos.length - 2), "No line comes into it.").not.toHaveValue(/\n/)
+    })
+
+    test("a new entry folds the one before and comes into sight whole, with room below", async ({ page }) => {
+      const people = page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Leute", exact: true })
+      await people.getByRole("button", { name: "Ada" }).click()
+      await expect(people.getByRole("group", { name: "Person 1" }).getByLabel("Fach")).toBeVisible()
+      await people.getByRole("button", { name: /^Person hinzufügen$/ }).click()
+      const added = people.getByRole("group", { name: "Person 3" })
+      const name = added.getByLabel("Name (Pflichtfeld)")
+      await expect(name).toBeFocused()
+      await expect(people.getByRole("button", { name: "Ada" })).toHaveAttribute("aria-expanded", "false")
+      const free = await name.evaluate((box) => {
+        const column = box.closest(".ws-card")
+        const end = column !== null && getComputedStyle(column).position === "sticky" ? column.getBoundingClientRect().bottom : innerHeight
+        const start = document.querySelector(".bar")?.getBoundingClientRect().bottom ?? 0
+        const { top, bottom } = box.getBoundingClientRect()
+        return { above: top - start, below: end - bottom }
+      })
+      expect(free.above).toBeGreaterThan(0)
+      expect(free.below).toBeGreaterThan(90)
+    })
+
+    test("the large photo is first offered from those the Page shows, with one press", async ({ page, site }) => {
+      const photo = page.getByRole("region", { name: "Formular" }).getByRole("group", { name: "Großes Foto", exact: true })
+      const own = photo.getByRole("group", { name: "Von dieser Seite" })
+      await expect(own.getByRole("button")).toHaveCount(1)
+      await measuring(page).press("one of them", own.getByRole("button"), "below")
+      await expect(own.getByRole("button")).toHaveAttribute("aria-pressed", "true")
+      await expect(photo.getByRole("button", { name: "Entfernen" })).toBeVisible()
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("Gespeichert")
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await expect(page.getByRole("status").filter({ has: page.locator(".dot") })).toContainText("online")
+      expect((JSON.parse(await site.read("content/alles/page.json")) as { fields: { foto: string } }).fields.foto).toBe(BROT)
+    })
+
+    test("the toolbar of a text on the page hides no other words, and what one is on has no black frame", async ({ page, site }) => {
+      test.skip(width === 390, "A phone has the toolbar under the bar.")
+      const at = "content/alles/page.json"
+      const record = JSON.parse(await site.read(at)) as { fields: Record<string, unknown> }
+      Object.assign(record.fields, { leute: null, bilder: null, absatz: LONG, text: { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Kommt einfach vorbei." }] }] } })
+      await site.write(at, JSON.stringify(record))
+      await page.reload()
+      const canvas = page.locator("iframe").contentFrame()
+      const before = canvas.getByText(LONG.trim())
+      await page.getByRole("region", { name: "Formular" }).getByLabel("Absatz", { exact: true }).click()
+      await expect(canvas.locator("[data-current]")).toHaveText(LONG.trim())
+      await expect(canvas.locator("[data-current]")).toHaveCSS("outline-style", "none")
+      await expect(canvas.locator("[data-current]")).not.toHaveCSS("box-shadow", "none")
+
+      await canvas.getByText("Kommt einfach vorbei.").click()
+      const bar = page.locator(".canvas-bar")
+      await expect(bar).toBeInViewport({ ratio: 1 })
+      const tools = await bar.evaluate((element) => element.getBoundingClientRect().toJSON() as DOMRect)
+      const hidden = await before.evaluate((element, tools) => {
+        const range = element.ownerDocument.createRange()
+        range.selectNodeContents(element)
+        const { left, top } = element.ownerDocument.defaultView?.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
+        return [...range.getClientRects()].filter((line) => left + line.left < tools.right && left + line.right > tools.left && top + line.top < tools.bottom && top + line.bottom > tools.top).length
+      }, tools)
+      expect(hidden).toBe(0)
+    })
+
     test("words, numbers and choices", async ({ page }) => {
       const form = page.getByRole("region", { name: "Formular" })
       const field = (label: string) => form.getByLabel(label, { exact: true })
@@ -256,7 +416,8 @@ for (const width of [1440, 390]) {
       await press("a gallery", form.getByRole("menuitem", { name: "Bildergalerie" }))
       await act("photos for the gallery", window.locator("label:has(input[type=file])").first(), () => upload(window, [lauf, chor], window.locator(".cap"), 2), "below")
       await type("the first caption", window.getByRole("textbox").first(), LONG)
-      await type("the second caption", window.getByRole("textbox").nth(1), "Der Chor", "above")
+      // It stands beside the first, so what lies below both makes the room.
+      await type("the second caption", window.getByRole("textbox").nth(1), "Der Chor", "all")
       await press("the gallery is done", window.getByRole("button", { name: "Fertig" }))
 
       const bar = page.getByRole("banner")

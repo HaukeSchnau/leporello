@@ -16,6 +16,7 @@ import { Editor } from "./Editor.ts"
 import { Shown } from "./Shown.ts"
 import { FieldPath } from "./FieldPath.ts"
 import { show, useFollow } from "./Follow.ts"
+import { Keep } from "./Keep.ts"
 import { useAboveKeyboard } from "./Keyboard.ts"
 import { ListAdd } from "./ListAdd.tsx"
 import { Origin } from "./Origin.ts"
@@ -29,6 +30,8 @@ import { type Whose, WhoseNote } from "./Whose.tsx"
 // a text is edited right there. Canvas.ts reaches into the frame, CanvasEditor.tsx edits in it.
 
 const NOWHERE: ReadonlyArray<string> = []
+/** How long a page waits for its fonts, in milliseconds. After that they come as they come, and it keeps its place (Keep.ts). */
+const FONTS = 600
 const NO_EMBEDS: ReadonlyMap<string, ReadonlyArray<Node>> = new Map()
 
 /** Where a focus or a press keeps the text on the page open: the canvas itself, its toolbar and dialogs, and the bar with "Schritt zurück". */
@@ -213,8 +216,11 @@ export function Seite(props: {
       afterPress(() => {
         if (frame.current === null || document === null) return
         Canvas.fit(frame.current)
-        // The page shows once its styles are there, and never as bare text.
-        if (document.readyState === "complete" || [...document.styleSheets].length >= document.querySelectorAll("link[rel=stylesheet]").length) setFitted(true)
+        // The page shows once its styles are there, and never as bare text. Its fonts would break every line anew, so it waits for them a moment.
+        if (document.readyState !== "complete" && [...document.styleSheets].length < document.querySelectorAll("link[rel=stylesheet]").length) return
+        void Promise.race([document.fonts.ready, new Promise((done) => setTimeout(done, FONTS))]).then(() => {
+          if (frame.current?.contentDocument === document) setFitted(true)
+        })
       }),
     [afterPress, document],
   )
@@ -231,6 +237,9 @@ export function Seite(props: {
       window.removeEventListener("resize", fit)
     }
   }, [document, render, fit])
+
+  // On a phone the card lies in the page, and takes the page along itself while someone writes in it.
+  useEffect(() => (document === null || !fitted || frame.current === null ? undefined : Keep.keep(document, frame.current, () => card.current?.contains(window.document.activeElement) === true || registry.get(viewAtom) === "desk")), [document, fitted, registry])
 
   const view = useAtomValue(viewAtom)
   useDesk(view, frame, document, fit)
@@ -426,7 +435,7 @@ export function Seite(props: {
     if (document === null) return
     for (const name of [Canvas.SELECTED, Canvas.CURRENT]) for (const marked of document.querySelectorAll(`[${name}]`)) marked.removeAttribute(name)
     if (selected !== null) Canvas.sectionElement(document, selected)?.setAttribute(Canvas.SELECTED, "")
-    if (field !== null) for (const shown of Canvas.fieldElements(document, field)) shown.setAttribute(Canvas.CURRENT, "")
+    if (field !== null) Canvas.markCurrent(document, field)
   }, [selected, field, document, render])
 
   // What stands above the page changes with the draft, which must not move the page the person looks at.
@@ -448,14 +457,14 @@ export function Seite(props: {
   }, [narrow])
 
   // Keeps what is selected elsewhere in view.
-  useEffect(() => {
-    if (document === null || selected === null) return
+  useLayoutEffect(() => {
+    if (document === null || selected === null || !fitted) return
     const here = clicked.current === selected
     clicked.current = undefined
     if (!here) afterPress(() => Canvas.sectionElement(document, selected)?.scrollIntoView({ block: "nearest" }))
-  }, [selected, document, afterPress])
+  }, [selected, document, fitted, afterPress])
   // From "Seite bearbeiten" on the website the person comes to what they looked at there.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (document === null || !fitted) return
     const arrive = () => {
       const arrival = Arrival.at(page, document)
@@ -600,6 +609,12 @@ function Tools(props: { readonly host: HTMLElement; readonly frame: { readonly c
   const [box, setBox] = useState<{ readonly top: number; readonly left: number; readonly height: number; readonly below: boolean } | null>(null)
   useLayoutEffect(() => {
     const page = host.ownerDocument
+    // What stands around the text, which the toolbar must not hide: someone may be on the way there.
+    let words: ReadonlyArray<DOMRect> = []
+    const read = () => {
+      words = textsAround(host)
+      place()
+    }
     const place = () => {
       const text = host.getBoundingClientRect()
       const height = (bar.current?.offsetHeight ?? 0) + 8
@@ -608,12 +623,22 @@ function Tools(props: { readonly host: HTMLElement; readonly frame: { readonly c
       const line = lineOf(host)
       // It lies above the text, or under the bar once the text's start is out of sight.
       const above = Math.max(top + text.top - height, covered() + 12)
-      const below = line !== null && top + line.bottom > above && top + line.top < above + height
-      const next = { top: (frame.current?.offsetTop ?? 0) + text.top - (below ? 0 : height), left: Math.max(8, Math.min(text.left, room)), height: height + text.height, below }
+      const isUnder = line !== null && top + line.bottom > above && top + line.top < above + height
+      const width = bar.current?.offsetWidth ?? 0
+      const [start, end] = [Math.max(8, Math.min(text.left, room)), Math.max(8, Math.min(text.right - width, room))]
+      const isFree = (left: number, at: number) => !words.some((box) => box.left < left + width && box.right > left && box.top < at + height - 8 && box.bottom > at)
+      const spots = [
+        { below: false, left: start },
+        { below: false, left: end },
+        { below: true, left: start },
+        { below: true, left: end },
+      ].filter((spot) => !isUnder || spot.below)
+      const { below, left } = spots.find((spot) => isFree(spot.left, spot.below ? text.bottom + 8 : text.top - height)) ?? { below: isUnder, left: start }
+      const next = { top: (frame.current?.offsetTop ?? 0) + text.top - (below ? 0 : height), left, height: height + text.height, below }
       setBox((now) => (now !== null && now.top === next.top && now.left === next.left && now.height === next.height && now.below === next.below ? now : next))
     }
-    place()
-    const observer = new ResizeObserver(place)
+    read()
+    const observer = new ResizeObserver(read)
     observer.observe(host)
     observer.observe(page.documentElement)
     if (bar.current !== null) observer.observe(bar.current)
@@ -632,6 +657,21 @@ function Tools(props: { readonly host: HTMLElement; readonly frame: { readonly c
       </div>
     </div>
   )
+}
+
+/** Where the words lie that stand near a text and are not its own. */
+const textsAround = (host: HTMLElement): ReadonlyArray<DOMRect> => {
+  const page = host.ownerDocument
+  const { top, bottom } = host.getBoundingClientRect()
+  const walk = page.createTreeWalker(page.body, NodeFilter.SHOW_TEXT, (node) => (host.contains(node) || node.nodeValue?.trim() === "" ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT))
+  const range = page.createRange()
+  const found: Array<DOMRect> = []
+  while (walk.nextNode()) {
+    range.selectNodeContents(walk.currentNode)
+    const box = range.getBoundingClientRect()
+    if (box.width > 0 && box.bottom > top - 60 && box.top < bottom + 60) found.push(...range.getClientRects())
+  }
+  return found
 }
 
 /** The line of a text the cursor is in, or what is marked of it. */

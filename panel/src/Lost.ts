@@ -50,7 +50,7 @@ const inFields = (fields: ReadonlyArray<Dump.Field>, values: Values, live: Value
     }),
   )
 
-/** Whether the Field's editor can show the value. A text typed where a number or an address belongs is one it shows, with what is wrong. */
+/** Whether the Field's editor can show the value. A text typed where a number, a date or an address belongs is one it shows, with what is wrong. */
 const isShown = (field: Dump.Field, value: unknown, known: Known): boolean => {
   switch (field.type) {
     case "list":
@@ -59,7 +59,6 @@ const isShown = (field: Dump.Field, value: unknown, known: Known): boolean => {
     case "richtext":
       return isDoc(value)
     case "toggle":
-    case "date":
     case "time":
       return Dump.problem(Dump.valueSchema(field, known.embeds, known.kit), value) === undefined
     case "select":

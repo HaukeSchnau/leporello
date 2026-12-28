@@ -159,7 +159,7 @@ const ownProblems = (node: Node, value: unknown): ReadonlyArray<string> | "insid
       if (node.minLength !== undefined && length < node.minLength) problems.push(`Mindestens ${node.minLength} Zeichen, jetzt ${length}.`)
       if (node.maxLength !== undefined && length > node.maxLength) problems.push(`Höchstens ${node.maxLength} Zeichen, jetzt ${length}.`)
       if (node.pattern !== undefined && regex(node.pattern)?.test(value) === false) {
-        problems.push(isDay(node) ? "Bitte gib ein Datum an." : "Das hat nicht die verlangte Form.")
+        problems.push(isDay(node) ? "Bitte schreib das Datum mit Jahr, zum Beispiel 11.02.2027." : "Das hat nicht die verlangte Form.")
       }
       if (node.enum !== undefined && !node.enum.includes(value)) problems.push("Bitte wähl eine der Möglichkeiten.")
       return problems

@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client"
 import { App } from "./App.tsx"
 import { Panel } from "./Panel.ts"
 import { OneTab } from "./OneTab.ts"
+import { Sight } from "./Sight.ts"
 import { Still } from "./Still.ts"
 import { Unbroken } from "./Unbroken.tsx"
 
@@ -20,6 +21,7 @@ const registry = AtomRegistry.make({ scheduleTask })
 void Panel.boot(registry)
 OneTab.name()
 Still.watch()
+Sight.watch()
 
 const root = document.getElementById("root")
 if (root === null) throw new Error("index.html has no #root")

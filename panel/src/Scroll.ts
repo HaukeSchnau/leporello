@@ -43,6 +43,13 @@ export const afterPress = (run: () => void) => {
   else run()
 }
 
+/** Opens a window. The page behind it doesn't scroll meanwhile and loses its scroll bar, whose room stays when it had one (still.css). */
+export const showModal = (dialog: HTMLDialogElement | null) => {
+  const { documentElement } = document
+  if (document.querySelector("dialog:modal") === null) documentElement.toggleAttribute("data-bar", window.innerWidth > documentElement.clientWidth)
+  dialog?.showModal()
+}
+
 /** Brings the reason why the live Site stayed as it was onto the screen: it stands above the page. */
 export const useShowWhyNot = () =>
   useCallback(

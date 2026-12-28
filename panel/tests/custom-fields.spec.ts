@@ -45,8 +45,8 @@ for (const width of [1440, 390]) {
         const zeitraum = eintrag.getByRole("group", { name: "Zeitraum (Pflichtfeld)" })
         const von = zeitraum.getByLabel("Von (Pflichtfeld)")
         const bis = zeitraum.getByLabel("Bis (Pflichtfeld)")
-        await expect(von).toHaveValue("2026-12-24")
-        await expect(bis).toHaveValue("2026-12-26")
+        await expect(von).toHaveValue("24.12.2026")
+        await expect(bis).toHaveValue("26.12.2026")
 
         // A day the shape requires, left empty, shows at that day.
         await von.fill("")
@@ -167,7 +167,7 @@ test.describe("at 1440 px", () => {
     const formular = await open(page, "Stollen")
 
     await expect(formular.getByText("Der eigene Editor für dieses Feld ließ sich nicht laden.")).toBeVisible()
-    await expect(formular.getByRole("group", { name: "Gilt (Pflichtfeld)" }).getByLabel("Von (Pflichtfeld)")).toHaveValue("2027-12-01")
+    await expect(formular.getByRole("group", { name: "Gilt (Pflichtfeld)" }).getByLabel("Von (Pflichtfeld)")).toHaveValue("01.12.2027")
   })
 })
 

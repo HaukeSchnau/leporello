@@ -840,7 +840,6 @@ select.in {
 }
 
 /* Native date and time pickers draw their icon in the system's ink. */
-input.in[type="date"],
 input.in[type="datetime-local"],
 input.in[type="time"] {
   min-height: 2.1em;
@@ -849,6 +848,53 @@ input.in[type="time"] {
 .day-time {
   display: flex;
   gap: 14px;
+}
+
+/* The button lies in the box, and the browser's own over it, unseen: a press there opens the calendar on every device. */
+.day-box {
+  position: relative;
+  display: flex;
+  flex: 1 1 8em;
+  min-width: 0;
+  max-width: 16em;
+}
+.day-box > .in {
+  flex: 1;
+  min-width: 0;
+  min-height: 2.1em;
+  padding-right: 34px;
+}
+.day-cal {
+  position: absolute;
+  inset: 0 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  color: var(--c-mute);
+}
+.day-cal:hover {
+  color: var(--c-ink);
+}
+.day-cal svg {
+  width: 16px;
+  height: 16px;
+}
+.day-cal > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.day-cal > input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  cursor: pointer;
 }
 
 .in.time {

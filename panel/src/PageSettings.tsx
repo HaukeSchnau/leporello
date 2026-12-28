@@ -23,8 +23,6 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
   const { editing, controller, template } = props
   const children = PageTree.below(props.pages, editing.path)
   const hasChildren = children.length > 0
-  const page = props.pages.find((candidate) => candidate.id === editing.page)
-  const [asking, setAsking] = useState(false)
   if (!hasSettings(editing)) return props.children
   return (
     <>
@@ -38,9 +36,7 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
       {!editing.created && (
         <div className="page-del">
           {editing.live !== "draft" && <TakeOffline controller={controller} below={Online.ofChildren(children)} />}
-          <button className="btn-sm" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)} disabled={hasChildren} aria-describedby={hasChildren ? "page-del-why" : undefined}>
-            {nounOf(template)} löschen
-          </button>
+          <DeletePage {...props} disabled={hasChildren} />
           {hasChildren && (
             <span className="hint" id="page-del-why">
               Unter dieser Seite liegen Unterseiten. Verschieb oder lösch sie zuerst.
@@ -49,7 +45,20 @@ export function PageSettings(props: { readonly editing: Editor.Editing; readonly
         </div>
       )}
       {props.children}
-      {asking && page !== undefined && <PageDeletion page={page} controller={controller} onClose={() => setAsking(false)} />}
+    </>
+  )
+}
+
+/** The way to delete the open Page: in its settings, and for an entry of an Area at the end of its form too, where people look for it. */
+export function DeletePage(props: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly pages: ReadonlyArray<Api.PageSummary>; readonly template: Dump.Template | undefined; readonly disabled?: boolean }) {
+  const page = props.pages.find((candidate) => candidate.id === props.editing.page)
+  const [asking, setAsking] = useState(false)
+  return (
+    <>
+      <button className="btn-sm" type="button" aria-haspopup="dialog" onClick={() => setAsking(true)} disabled={props.disabled} aria-describedby={props.disabled === true ? "page-del-why" : undefined}>
+        {nounOf(props.template)} löschen
+      </button>
+      {asking && page !== undefined && <PageDeletion page={page} controller={props.controller} onClose={() => setAsking(false)} />}
     </>
   )
 }

@@ -453,6 +453,7 @@ const isDate = (text: string, withTime: DateField["withTime"]) => {
 const dateProblem = (text: string, field: DateField) => {
   const [day = "", time] = text.split(/T(.*)/s)
   if (time !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return "Bitte gib die Uhrzeit wie 14:30 an."
+  if (day !== "" && !isDate(day, false)) return "Bitte schreib das Datum mit Jahr, zum Beispiel 11.02.2027."
   if (field.withTime === true) return "Bitte gib Datum und Uhrzeit an."
   return time === undefined || day !== "" ? "Bitte gib ein Datum an." : field.after === undefined ? "Bitte gib auch den Tag an." : "Dazu fehlt noch der Tag, an dem es beginnt."
 }
