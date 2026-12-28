@@ -29,7 +29,7 @@ use Leporello\TestHooks;
  * @phpstan-type Way 'above'|'moved'|'top'|'address'|'draft'
  * @phpstan-type Offer array{way: Way, name?: string, path?: string}
  * @phpstan-type Refused array{result: 'cannot', code: string, offers: list<Offer>}
- * @phpstan-type Back array{result: 'live'|'draft', record: string, path: ?string, status: ?string, gone: list<string>, count: int}
+ * @phpstan-type Back array{result: 'live'|'draft', record: string, path: ?string, status: ?string, gone: list<string>, count: int, pages?: int}
  */
 final readonly class Trash
 {
@@ -108,8 +108,8 @@ final readonly class Trash
      */
     public function bringBack(string $author, string $record, ?string $way, bool $withBelow): array
     {
-        $back = $draft = null;
-        $answer = $this->publish->write(function () use ($author, $record, $way, $withBelow, &$back, &$draft): ChangeSet|array {
+        $back = null;
+        $answer = $this->publish->write(function () use ($author, $record, $way, $withBelow, &$back): ChangeSet|Together|array {
             $item = $this->item($record);
             if ($item === null) {
                 return ['result' => 'gone'];
@@ -125,6 +125,7 @@ final readonly class Trash
                 $entries = $item['set']->deletesFiles() && $item['set']->format === ChangeSet::siteFormat("{$this->site->content}/.changes")
                     ? FileDeletion::entriesBack($item['set'], array_keys($files), $this->pages, $this->schema->sourceLanguage())
                     : [];
+                $back['pages'] = count(array_unique(array_column($entries, 'page')));
 
                 return $this->reverting($item, [...array_values(array_map(self::file(...), $files)), ...$entries], $author);
             }
@@ -158,12 +159,17 @@ final readonly class Trash
                 if ($this->sets->of($author, $page->id) !== null) {
                     return ['result' => 'cannot', 'code' => 'draftExists', 'offers' => []];
                 }
-                $draft = array_values(array_filter($changes, static fn (FieldChange $change): bool => $change->page === $page->id));
+                $draft = $this->draftOf($author, array_values(array_filter($changes, static fn (FieldChange $change): bool => $change->page === $page->id)));
                 $back = ['result' => 'draft', 'count' => 1] + $back;
                 $files = array_values(array_filter($changes, MediaChanges::addresses(...)));
 
-                // The files it shows go online first, since a draft names only files that are there.
-                return $files === [] ? ['result' => 'live'] : $this->reverting($item, $files, $author);
+                // The files it shows go online with it, since a draft names only files that are there.
+                if ($files !== []) {
+                    return new Together($this->reverting($item, $files, $author), put: [$draft]);
+                }
+                $this->publish->pending()->put($draft);
+
+                return ['result' => 'live'];
             }
             $refusal = $this->publish->refusal($set);
             if ($refusal !== null && $way === 'address') {
@@ -174,10 +180,6 @@ final readonly class Trash
 
             return $refusal === null ? $set : $this->refused($refusal, $all, $path, $template->folders(array_values($this->pages->paths())) === []);
         });
-
-        if ($answer['result'] === 'live' && $draft !== null) {
-            $this->publish->hold(fn () => $this->startDraft($author, $draft));
-        }
 
         return $answer['result'] === 'live' && $back !== null ? $back : match ($answer['result']) {
             'cannot', 'gone' => $answer,
@@ -217,15 +219,15 @@ final readonly class Trash
     }
 
     /**
-     * Puts a Page that can't go online as it is into $author's drafts, as a new one.
+     * A Page that can't go online as it is, as a new draft of $author's.
      *
      * @param list<FieldChange> $changes
      */
-    private function startDraft(string $author, array $changes): void
+    private function draftOf(string $author, array $changes): ChangeSet
     {
         $head = (new ChangeLog("{$this->site->content}/.changes/log", $this->files))->head();
-        $draft = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), $author, TestHooks::now(), $head, $changes);
-        $this->files->replace("{$this->site->content}/.changes/pending/$draft->id.json", $draft->toJson());
+
+        return ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), $author, TestHooks::now(), $head, $changes);
     }
 
     /**

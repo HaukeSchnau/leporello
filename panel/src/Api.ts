@@ -36,7 +36,7 @@ const ChangeSet = Schema.Struct({
 export interface ChangeSet extends Schema.Schema.Type<typeof ChangeSet> {}
 
 /** A revert ("Rückgängig") that conflicted: what it puts back, and the Fields a colleague changed since. */
-const Revert = Schema.Struct({ id: Schema.String, reverts: Schema.String, changes: Schema.Array(Change), conflicts: Schema.Array(Moved) })
+const Revert = Schema.Struct({ id: Schema.String, reverts: Schema.String, /** Whether what it undoes was itself an undoing, so that it puts something online again. */ again: Schema.Boolean, changes: Schema.Array(Change), conflicts: Schema.Array(Moved) })
 export interface Revert extends Schema.Schema.Type<typeof Revert> {}
 
 const Method = Schema.Literals(["totp", "passkey"])
@@ -598,6 +598,8 @@ const MediaFile = Schema.Struct({
   since: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The editor's draft of it, if there is one. */
   draft: Schema.optionalKey(Schema.Struct({ changes: Schema.Number, days: Schema.NullOr(Schema.Number) })),
+  /** Whether a Field beside it says what it shows wherever it stands, so that it needs no description. */
+  described: Schema.optionalKey(Schema.Boolean),
 })
 /** A file in the media library, as the library lists it and an image Field offers it. */
 export interface MediaFile extends Schema.Schema.Type<typeof MediaFile> {}
@@ -855,6 +857,8 @@ const ChangeSetBody = Schema.Struct({
   published: Schema.optionalKey(Schema.String),
   /** The colleague who took over the draft the panel shows. */
   takenBy: Schema.optionalKey(Schema.String),
+  /** The photos the person let go of whose description is their draft of the photo now. */
+  aside: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 /** The editing set as the server holds it, and for a Page what is left to translate and, once it is live, its Status there. */
 export interface Saved extends Schema.Schema.Type<typeof ChangeSetBody> {}
@@ -876,6 +880,9 @@ const Taken = Schema.Struct({
 export interface Taken extends Schema.Schema.Type<typeof Taken> {}
 
 /** Makes the colleague's draft `id` the person's own. */
+/** A draft of anyone's as the team sees it. */
+export const teamDraft = (id: string) => send("GET", `drafts/${id}`).pipe(Effect.flatMap(decode(Schema.Struct({ draft: TeamDraft }))), Effect.map(({ draft }) => draft))
+
 export const takeDraft = (options: { readonly csrf: string; readonly id: string }) => send("POST", `drafts/${options.id}/take`, { csrf: options.csrf }).pipe(Effect.flatMap(decode(Taken)))
 
 /** Where the Site renders the Page of the draft `id`: with the draft applied, or as visitors see it. */
@@ -974,6 +981,20 @@ export const revert = (options: { readonly csrf: string; readonly page: string; 
     Effect.flatMap(decode(Schema.Struct({ result: Schema.Literals(["live", "already", "nothing"]) }))),
     Effect.asVoid,
   )
+
+const Undoing = Schema.Struct({
+  /** What is other online afterwards, a line each. */
+  what: Schema.Array(Schema.String),
+  /** Whether others changed the same since, so that the person decides on it first. */
+  asks: Schema.Boolean,
+  /** Why there is nothing to undo. */
+  result: Schema.optionalKey(Schema.String),
+})
+/** What `revert` with the same options would do now. */
+export interface Undoing extends Schema.Schema.Type<typeof Undoing> {}
+
+export const undoing = (options: { readonly page: string; readonly id: string; readonly alone: boolean }) =>
+  send("GET", `${at(options.page)}/revert?id=${options.id}${options.alone ? "&alone=1" : ""}`).pipe(Effect.flatMap(decode(Undoing)))
 
 /** Drops the revert of `id` that conflicted. The live Site stays as it is. */
 export const cancelRevert = (options: { readonly csrf: string; readonly page: string; readonly id: string }) =>
@@ -1091,6 +1112,8 @@ const Scheduled = Schema.Struct({
   start: Schema.NullOr(Schema.String),
   end: Schema.NullOr(Schema.String),
   changes: Schema.Number,
+  /** What it changes online when its time comes, a line each. */
+  what: Schema.Array(Schema.String),
   /** How many of its Fields someone changed on the live Site since. */
   moved: Schema.Number,
   /** What it fills that an update of the Site removed, which keeps all of it from going live. */
@@ -1207,6 +1230,8 @@ const PageVersion = Schema.Struct({
   /** Whether its address or its visibility was another one than now. */
   address: Schema.Boolean,
   status: Schema.Boolean,
+  /** How many photos on it were described otherwise. */
+  photos: Schema.Number,
 })
 const FileVersion = Schema.Struct({
   what,
@@ -1253,7 +1278,7 @@ export const trash = send("GET", "trash").pipe(
 const Offer = Schema.Struct({ way: Schema.Literals(["above", "moved", "top", "address", "draft"]), name: Schema.optionalKey(Schema.String), path: Schema.optionalKey(Schema.String) })
 export interface Offer extends Schema.Schema.Type<typeof Offer> {}
 
-const Back = Schema.Struct({ result: Schema.Literals(["live", "draft"]), record: Schema.String, status: Schema.NullOr(Schema.String), gone: Schema.Number, count: Schema.Number })
+const Back = Schema.Struct({ result: Schema.Literals(["live", "draft"]), record: Schema.String, status: Schema.NullOr(Schema.String), gone: Schema.Number, count: Schema.Number, /** Pages that list a file again which came back. */ pages: Schema.optionalKey(Schema.Number) })
 const Cannot = Schema.Struct({ error: Schema.String, code: Schema.String, offers: Schema.Array(Offer) })
 /** What became of bringing something back: it is there, or why not and what works instead. */
 export type BroughtBack = typeof Back.Type | ({ readonly result: "cannot" } & typeof Cannot.Type)

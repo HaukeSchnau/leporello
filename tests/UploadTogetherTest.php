@@ -287,8 +287,8 @@ final class UploadTogetherTest extends TestCase
 
         self::assertSame([$stored, $again], $this->stored([$stored, $again, $refused, $never]));
 
-        // Sent again after its answer got lost, and refused this time, it is stored all the same.
-        self::assertSame(422, $this->put('Hafen.jpg', 'kaputt', true, $stored)['status']);
+        // Sent again after its answer got lost, it gets that one, whatever came of the bytes this time.
+        self::assertSame(201, $this->put('Hafen.jpg', 'kaputt', true, $stored)['status']);
         self::assertSame([$stored], $this->stored([$stored]));
         $ben = $this->ben();
         self::assertSame([], $this->stored([$stored], $ben), 'Nobody else learns of it.');

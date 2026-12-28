@@ -11,6 +11,7 @@ import { Panel } from "./Panel.ts"
 import { People } from "./People.ts"
 import { Press } from "./Press.tsx"
 import { Modal } from "./RichTextInput.tsx"
+import { UndoQuestion } from "./Rueckgaengig.tsx"
 import { Said } from "./Said.ts"
 import { useShowWhyNot } from "./Scroll.ts"
 import { Vergleich } from "./Vergleich.tsx"
@@ -187,11 +188,6 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
     setAsking(null)
     setBrought(controller.bringBack(version))
   }
-  const undo = async () => {
-    if (entry.id !== null) await controller.revert(undefined, entry.id)
-    setAsking(null)
-    showWhyNot()
-  }
   const publish = async () => {
     await controller.publish()
     showWhyNot()
@@ -234,7 +230,7 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
                 <>
                   <p className="hint">
                     {entry.at === null ? "So war es zuerst." : "So war es danach."}
-                    {version.what.length === 0 && " Der Inhalt ist derselbe wie jetzt."}
+                    {version.what.length === 0 && (isOther(version) ? " Der Text ist derselbe wie jetzt." : " Der Inhalt ist derselbe wie jetzt.")}
                     {version.what.length > 0 && editing.media === null && (
                       <>
                         {" "}
@@ -281,28 +277,17 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
         )}
       </section>
       {editing.media === null ? (
-        <Vergleich src={Api.versionUrl(page, entry.seq, lang)} online={isNow ? null : Api.versionUrl(page, newest, lang)} only="Nur in dieser Fassung" title="Die Seite in dieser Fassung" />
+        <Vergleich src={Api.versionUrl(page, entry.seq, lang)} online={isNow ? null : Api.versionUrl(page, newest, lang)} only="Nur in dieser Fassung" gone="Nur jetzt online" title="Die Seite in dieser Fassung" />
       ) : (
         version?.kind === "media" && <Datei version={version} />
       )}
-      {asking === "undo" && (
-        <Modal title={entry.undoes === true ? "Doch wieder veröffentlichen?" : `${takesBack(entry)}?`} onClose={() => setAsking(null)}>
-          <Lines lines={entry.what} label={entry.undoes === true ? "Was wieder online geht" : "Was zurückgenommen wird"} />
-          <p className="rg-p">{entry.undoes === true ? "Das steht dann sofort wieder auf der Website." : "Auf der Website steht dann sofort wieder, was vorher dort stand."} Was danach geändert wurde, bleibt.</p>
-          <div className="dlg-b">
-            <Press className="btn-pri" onPress={undo}>
-              {entry.undoes === true ? "Ja, wieder veröffentlichen" : "Ja, zurücknehmen"}
-            </Press>
-            <button className="btn-sm" type="button" onClick={() => setAsking(null)}>
-              Abbrechen
-            </button>
-          </div>
-        </Modal>
-      )}
+      {asking === "undo" && entry.id !== null && <UndoQuestion name={entry.undoes === true ? "Doch wieder veröffentlichen" : takesBack(entry)} record={page} id={entry.id} alone again={entry.undoes === true} controller={controller} onClose={() => setAsking(null)} />}
       {asking === "replace" && (
         <Modal title="Deinen Entwurf ersetzen?" onClose={() => setAsking(null)}>
+          <p className="rg-p">Danach steht in deinem Entwurf:</p>
+          {version !== null && <Lines lines={version.what} label="Was danach in deinem Entwurf steht" />}
           <p className="rg-p">
-            In deinem Entwurf {count === 1 ? "steckt 1 Änderung, die" : `stecken ${count} Änderungen, die`} noch nicht online {count === 1 ? "ist" : "sind"}. Die alte Fassung kommt an ihre Stelle. Mit „Schritt zurück“ holst du sie wieder.
+            Jetzt {count === 1 ? "steckt darin 1 Änderung, die" : `stecken darin ${count} Änderungen, die`} noch nicht online {count === 1 ? "ist" : "sind"} und dann {count === 1 ? "verschwindet" : "verschwinden"}. Mit „Schritt zurück“ holst du sie wieder.
           </p>
           <div className="dlg-b">
             <button className="btn-pri" type="button" onClick={bringBack}>
@@ -320,6 +305,9 @@ function Stand(props: { readonly editing: Editor.Editing; readonly controller: E
 
 const quoted = (names: ReadonlyArray<string>) => names.map((name) => `„${name}“`).join(", ")
 
+/** Whether something a visitor meets was other in a version, though it holds the same text: who saw the Page where, or what its photos say. */
+const isOther = (version: Api.RecordVersion): boolean => version.kind === "page" && (version.photos > 0 || version.address || version.status)
+
 /** What of a version doesn't come back with it, a sentence each. */
 const staysAway = (version: Api.RecordVersion, lost: ReadonlyArray<string>): ReadonlyArray<string> => {
   const sentences: Array<string> = []
@@ -330,6 +318,7 @@ const staysAway = (version: Api.RecordVersion, lost: ReadonlyArray<string>): Rea
     const name = title === null ? (file ? "Eine Datei" : "Eine verlinkte Seite") : `${file ? "Die Datei" : "Die verlinkte Seite"} „${title}“`
     sentences.push(`${name} ist gelöscht${file ? " und fehlt dann" : ""}.${trash ? " Du kannst sie vorher aus dem Papierkorb holen." : ""}`)
   }
+  if (version.photos > 0) sentences.push(`${version.photos === 1 ? "Ein Foto hatte" : `${version.photos} Fotos hatten`} noch eine andere Beschreibung oder keine. Die Beschreibung bleibt, wie sie jetzt ist.`)
   if (version.address || version.status) sentences.push(`${version.address && version.status ? "Adresse und Sichtbarkeit bleiben" : version.address ? "Die Adresse bleibt" : "Die Sichtbarkeit bleibt"}, wie jetzt.`)
   return sentences
 }

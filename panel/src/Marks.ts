@@ -5,12 +5,15 @@ import { Canvas } from "./Canvas.ts"
 // one are underlined, words that stand only in the new one are put in and struck through, and a Section or a
 // picture that is another one gets a frame with a word on it. Nothing is told by colour alone.
 
-const style = (only: string) => `
+const style = (only: string, missing: string) => `
 ins[data-then] { background: #d9efdd; color: #12351f; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 2px; }
 del[data-now] { background: #f5ddd6; color: #5b2013; text-decoration: line-through; }
 del[data-now] + ins[data-then], ins[data-then] + del[data-now] { margin-left: 0.2em; }
 [data-only-then] { outline: 3px solid #2f7d4f; outline-offset: -3px; position: relative; }
 [data-only-then]::before { content: "${only}"; position: absolute; z-index: 1; top: 0; left: 0; padding: 2px 8px; background: #2f7d4f; color: #ffffff; font: 600 13px/1.5 system-ui, sans-serif; letter-spacing: 0; text-transform: none; }
+[data-only-now] { outline: 3px dashed #a1452f; outline-offset: -3px; position: relative; text-decoration: line-through; }
+[data-only-now]::before { content: "${missing}"; position: absolute; z-index: 1; top: 0; right: 0; padding: 2px 8px; background: #a1452f; color: #ffffff; font: 600 13px/1.5 system-ui, sans-serif; letter-spacing: 0; text-transform: none; text-decoration: none; }
+[data-only-now] img { opacity: 0.6; }
 img[data-other] { outline: 3px dashed #2f7d4f; outline-offset: -3px; }
 `
 
@@ -166,10 +169,69 @@ const markTexts = (then: Element, now: Element | undefined) => {
   }
 }
 
-/** Marks in `then`, a page in a frame, what is other in `now`. A Section that stands only in `then` says `only`. */
-export const draw = (then: Document, now: Document, only: string) => {
+/**
+ * What each Section and each entry of a list on a page is known by, and the outermost elements that show that one and
+ * nothing else: one for a card, and a heading and a list for a group of people that nothing wraps.
+ */
+const parts = (page: Document): ReadonlyMap<string, ReadonlyArray<Element>> => {
+  const fields = [...page.querySelectorAll(`[${Canvas.FIELD}]`)].map((element) => ({ element, steps: (element.getAttribute(Canvas.FIELD) ?? "").split("/") }))
+  // How far the paths of all Fields in an element agree.
+  const shared = new Map<Element, ReadonlyArray<string>>()
+  for (const { element, steps } of fields)
+    for (let around: Element | null = element; around !== null && around !== page.body; around = around.parentElement) {
+      const known = shared.get(around)
+      const end = known?.findIndex((step, index) => step !== steps[index]) ?? -1
+      shared.set(around, known === undefined ? steps : end === -1 ? known : known.slice(0, end))
+    }
+  const found = new Map<string, Array<Element>>(Canvas.sections(page).map(({ path, element }) => [path, [element]]))
+  const sections = new Set(found.keys())
+  for (const { element, steps } of fields)
+    for (const [index, step] of steps.entries()) {
+      if (!step.startsWith("it_")) continue
+      const key = steps.slice(0, index + 1).join("/")
+      const isAlone = (around: Element) => shared.get(around)?.slice(0, index + 1).join("/") === key
+      let whole = element
+      while (whole.parentElement !== null && isAlone(whole.parentElement)) whole = whole.parentElement
+      const known = found.get(key) ?? []
+      if (!known.includes(whole) && !sections.has(key)) found.set(key, [...known, whole])
+    }
+  return found
+}
+
+/**
+ * Puts what stands only in `now` into `then`, struck through and behind what it stands behind there: a Section, or an
+ * entry of a list, such as a person who joined since. Someone who looks for them finds them.
+ */
+const putIn = (then: Document, now: Document) => {
+  const [here, there] = [parts(then), parts(now)]
+  const known = new Map(here)
+  const keys = [...there.keys()]
+  const listOf = (key: string) => key.slice(0, key.lastIndexOf("/"))
+  for (const [key, elements] of there) {
+    // What lies in something that is missing comes along with that.
+    if (here.has(key) || keys.some((other) => !here.has(other) && key.startsWith(`${other}/`))) continue
+    const copies = elements.map((element) => {
+      const copy = then.importNode(element, true)
+      for (const inner of [copy, ...copy.querySelectorAll("*")]) for (const name of ["id", Canvas.FIELD, "data-section"]) inner.removeAttribute(name)
+      copy.setAttribute("data-only-now", "")
+      return copy
+    })
+    const beside = keys.filter((other) => listOf(other) === listOf(key))
+    const at = beside.indexOf(key)
+    const before = known.get(beside.slice(0, at).findLast((other) => known.has(other)) ?? "")?.at(-1)
+    const after = here.get(beside.slice(at + 1).find((other) => here.has(other)) ?? "")?.[0]
+    if (before !== undefined) before.after(...copies)
+    else if (after !== undefined) after.before(...copies)
+    // The first of its list there: at the end of what holds the list.
+    else here.get(listOf(listOf(key)))?.at(-1)?.after(...copies)
+    known.set(key, copies.filter((copy) => copy.isConnected))
+  }
+}
+
+/** Marks in `then`, a page in a frame, what is other in `now`. What stands only in `then` says `only`, and what stands only in `now` says `missing`. */
+export const draw = (then: Document, now: Document, only: string, missing: string) => {
   const sheet = then.createElement("style")
-  sheet.textContent = style(only)
+  sheet.textContent = style(only, missing)
   then.head.append(sheet)
   const sections = new Set(Canvas.sections(now).map(({ path }) => path))
   const gone = new Set<Element>()
@@ -195,6 +257,7 @@ export const draw = (then: Document, now: Document, only: string) => {
       if (element.getAttribute("src") !== other?.getAttribute("src")) element.setAttribute("data-other", "")
     } else if (textOf(element) !== (other === undefined ? "" : textOf(other))) markTexts(element, other)
   }
+  putIn(then, now)
 }
 
 export * as Marks from "./Marks.ts"

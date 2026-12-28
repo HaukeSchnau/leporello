@@ -263,6 +263,8 @@ for (const width of [1440, 390]) {
       await type("something after it", form.getByLabel("Schluss"), "Ende")
       await press("a step back", bar.getByRole("button", { name: "Schritt zurück" }))
       await type("something again", form.getByLabel("Schluss"), "Ende")
+      // On a phone the bar's row of names goes with the page, so one scrolls up to it first.
+      await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }))
       await press("drop the draft", bar.getByRole("button", { name: /verwerfen$/ }))
       await press("don't drop it", page.getByRole("dialog").getByRole("button", { name: "Abbrechen" }))
       await press("plan it", bar.getByRole("button", { name: /^Später/ }), "below")

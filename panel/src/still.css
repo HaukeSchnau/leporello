@@ -114,8 +114,8 @@
   .bar-acts > .bar-room {
     display: none;
   }
-  /* Four lines: what visitors see, and what is saved. */
-  .bar-status {
+  /* Four lines: what visitors see, and what is saved or the way to the website. */
+  .bar-says {
     min-height: 68px;
   }
 }

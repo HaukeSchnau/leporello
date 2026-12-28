@@ -18,6 +18,8 @@ final class Image extends Field
     /** @var list<string> */
     private array $crops = [];
 
+    private ?string $describedBy = null;
+
     /** The file must have alt text in the source language, since the image carries meaning a reader needs. */
     public function requireAlt(): static
     {
@@ -37,6 +39,27 @@ final class Image extends Field
         return $this;
     }
 
+    /**
+     * The text Field beside this one that says what the image shows, such as a partner's name beside its logo. It is the
+     * image's alt text wherever this Field shows it, and nobody is asked to describe the file as well.
+     */
+    public function describedBy(string $field): static
+    {
+        $this->describedBy = $field;
+
+        return $this;
+    }
+
+    public function descriptionField(): ?string
+    {
+        return $this->describedBy;
+    }
+
+    public function requiresAlt(): bool
+    {
+        return $this->requireAlt;
+    }
+
     protected function type(): string
     {
         return 'image';
@@ -44,7 +67,7 @@ final class Image extends Field
 
     protected function rules(): array
     {
-        return ($this->requireAlt ? ['requireAlt' => true] : []) + ($this->crops === [] ? [] : ['crops' => $this->crops]);
+        return ($this->requireAlt ? ['requireAlt' => true] : []) + ($this->describedBy === null ? [] : ['describedBy' => $this->describedBy]) + ($this->crops === [] ? [] : ['crops' => $this->crops]);
     }
 
     protected function ruleProblems(string $path, Site $site): array

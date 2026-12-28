@@ -26,33 +26,20 @@ final readonly class Scheduled
 {
     private const string UTC = 'Y-m-d\TH:i:s\Z';
 
-    private string $pending;
-    private AtomicFiles $files;
+    private Pending $pending;
     private ChangeLog $log;
 
     /** @param string $content the Site's `content/` folder */
-    public function __construct(string $content, private Site $schema, private WallClock $clock, private Publish $publish, private EditingChangeSets $sets)
+    public function __construct(string $content, private WallClock $clock, private Publish $publish, private EditingChangeSets $sets)
     {
-        $this->pending = "$content/.changes/pending";
-        $this->files = new AtomicFiles("$content/.changes/tmp");
-        $this->log = new ChangeLog("$content/.changes/log", $this->files);
+        $this->pending = $publish->pending();
+        $this->log = new ChangeLog("$content/.changes/log", new AtomicFiles("$content/.changes/tmp"));
     }
 
     /** @return list<ChangeSet> by the time each goes live, or was to */
     public function all(): array
     {
-        $all = [];
-        foreach (glob("$this->pending/*.json") ?: [] as $file) {
-            try {
-                $set = $this->get(basename($file, '.json'));
-            } catch (ContentError) {
-                // `check` reports it; one broken file never hides the others.
-                continue;
-            }
-            if ($set !== null) {
-                $all[] = $set;
-            }
-        }
+        $all = array_values(array_filter($this->pending->all(''), self::isScheduled(...)));
         usort($all, static fn (ChangeSet $a, ChangeSet $b): int => [strtotime((string) $a->publishAt()), $a->id] <=> [strtotime((string) $b->publishAt()), $b->id]);
 
         return $all;
@@ -72,7 +59,7 @@ final readonly class Scheduled
     /**
      * Approves $author's draft for the record $record to go live at $start and, with $end, back at
      * $end, both on the Site's wall clock. It is held to everything a Publish checks, now: what keeps
-     * it from going live now comes back at once, and the draft stays a draft.
+     * it from going live now comes back at once, and the draft stays a draft. Asked again after a lost answer, it says the same.
      *
      * @return Refusal|BadTime|array{result: 'approved'|'missing', id: string}|array{result: 'stale', id: string, rev: ?int}
      */
@@ -80,6 +67,10 @@ final readonly class Scheduled
     {
         return $this->publish->hold(function () use ($author, $record, $id, $rev, $start, $end): array {
             $set = $this->sets->of($author, $record);
+            $asked = $id === null || $set?->id === $id ? null : $this->get($id);
+            if ($asked !== null && $asked->approvedBy() === $author && $asked->rev === $rev && $this->shownTimes($asked) === ['start' => $start, 'end' => $end]) {
+                return ['result' => 'approved', 'id' => $asked->id];
+            }
             if ($set === null) {
                 return ['result' => 'missing', 'id' => $record];
             }
@@ -94,7 +85,7 @@ final readonly class Scheduled
             if ($refusal !== null) {
                 return $refusal;
             }
-            $this->replace($set->scheduled($author, ...$times));
+            $this->pending->put($set->scheduled($author, ...$times));
 
             return ['result' => 'approved', 'id' => $set->id];
         });
@@ -116,11 +107,14 @@ final readonly class Scheduled
             if ($set === null) {
                 return ['result' => 'gone', 'id' => $id];
             }
+            if ($set->status === 'approved' && $this->shownTimes($set) === ['start' => $start, 'end' => $end]) {
+                return ['result' => 'moved', 'id' => $id];
+            }
             if ($this->shownTimes($set) !== $before) {
                 return ['result' => 'movedAgain', 'id' => $id];
             }
             if ($set->isScheduledRevert() && $end === null) {
-                $this->delete($set);
+                $this->pending->drop($id);
 
                 return ['result' => 'cancelled', 'id' => $id];
             }
@@ -139,7 +133,7 @@ final readonly class Scheduled
                     return $times;
                 }
             }
-            $this->replace($set->scheduled($by, ...$times));
+            $this->pending->put($set->scheduled($by, ...$times));
 
             return ['result' => 'moved', 'id' => $id];
         });
@@ -160,10 +154,12 @@ final readonly class Scheduled
         return $this->publish->hold(function () use ($author, $id): array {
             $set = $this->get($id);
             if ($set === null) {
-                return ['result' => 'gone', 'id' => $id];
+                $draft = $this->sets->draft($id);
+
+                return $draft?->author === $author ? ['result' => 'draft', 'id' => $id, 'record' => (string) $draft->record()] : ['result' => 'gone', 'id' => $id];
             }
             if (str_starts_with($set->author, 'mcp:')) {
-                $this->replace($set->proposedAgain());
+                $this->pending->put($set->proposedAgain());
 
                 return ['result' => 'proposed', 'id' => $id];
             }
@@ -182,10 +178,7 @@ final readonly class Scheduled
                 return ['result' => 'draftExists', 'id' => $id];
             }
             $draft = $set->takenBack($set->isScheduledRevert() ? Ids::newChangeSet() : $id, $author, $this->log->head(), TestHooks::now());
-            $this->replace($draft);
-            if ($draft->id !== $id) {
-                $this->delete($set);
-            }
+            $this->pending->together([$draft], $draft->id === $id ? [] : [$id]);
 
             return ['result' => 'draft', 'id' => $draft->id, 'record' => $record];
         });
@@ -207,16 +200,20 @@ final readonly class Scheduled
     /** The scheduled set $id, or null when it is live, gone or not scheduled. */
     private function get(string $id): ?ChangeSet
     {
-        $json = @file_get_contents("$this->pending/$id.json");
-        $set = $json === false ? null : ChangeSet::fromJson($json, "pending/$id.json", $this->schema->sourceLanguage());
+        $set = $this->pending->get($id);
 
-        if ($set === null || $set->changes === [] || !in_array($set->status, ['approved', 'conflicted'], true)) {
-            return null;
+        return $set !== null && self::isScheduled($set) ? $set : null;
+    }
+
+    private static function isScheduled(ChangeSet $set): bool
+    {
+        if ($set->changes === [] || !in_array($set->status, ['approved', 'conflicted'], true)) {
+            return false;
         }
         // A time that is no instant never comes: the Schedule skips the set too, and `check` reports it.
         $times = array_filter([$set->publishAt(), $set->revertAt()], is_string(...));
 
-        return isset($times[0]) && !in_array(null, array_map(Schedule::instant(...), $times), true) ? $set : null;
+        return isset($times[0]) && !in_array(null, array_map(Schedule::instant(...), $times), true);
     }
 
     /** @return array{string, ?string}|BadTime `publishAt` and `revertAt` in UTC */
@@ -253,17 +250,5 @@ final readonly class Scheduled
             $instant <= TestHooks::time() => ['result' => 'badTime', 'code' => "{$which}Passed"],
             default => $instant,
         };
-    }
-
-    private function replace(ChangeSet $set): void
-    {
-        $this->files->replace("$this->pending/$set->id.json", $set->toJson());
-    }
-
-    private function delete(ChangeSet $set): void
-    {
-        if (!unlink("$this->pending/$set->id.json")) {
-            throw new \RuntimeException("Could not delete pending/$set->id.json.");
-        }
     }
 }

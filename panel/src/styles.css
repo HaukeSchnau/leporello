@@ -4182,8 +4182,8 @@ html {
   .bar-status small {
     font-size: 14px;
   }
-  /* Beside a draft there is no room for it. Once that is online there is. */
-  .bar-status:not([data-state="pub"]) .bar-photos {
+  /* The bar keeps its height, and the way to the website is worth the room more. Each photo says it itself. */
+  .bar-photos {
     display: none;
   }
   /* What to do next says more there than how much is saved. */

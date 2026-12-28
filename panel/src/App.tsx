@@ -3,6 +3,7 @@ import { type ReactNode, useContext, useEffect, useId, useLayoutEffect, useMemo,
 import { Abschnitte } from "./Abschnitte.tsx"
 import { Accounts } from "./Accounts.tsx"
 import { Aenderungen } from "./Aenderungen.tsx"
+import { Ahead } from "./Ahead.ts"
 import { Anfragen } from "./Anfragen.tsx"
 import { Api } from "./Api.ts"
 import { Areas } from "./Areas.ts"
@@ -169,6 +170,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
   )
 
   useEffect(() => controller.start(), [controller])
+  useEffect(() => Ahead.listen(registry), [registry])
 
   const isFresh = useRef(true)
   useEffect(() => {
@@ -488,14 +490,14 @@ function RevertConflict({ editing, controller, context }: { readonly editing: Ed
   return (
     <Conflicts
       key={revert.id + JSON.stringify(revert.conflicts)}
-      heading="Zurücknehmen: inzwischen geändert"
+      heading={`${revert.again ? "Wieder veröffentlichen" : "Zurücknehmen"}: inzwischen geändert`}
       intro="Diese Stellen wurden danach noch einmal geändert. Online ändert sich nichts, bis du entscheidest."
       rows={rows}
       theirs={{ label: "Jetzt online", cta: "Fassung von jetzt behalten" }}
-      mine={{ label: "Vor der Änderung", cta: "Frühere Fassung zurückholen" }}
-      footnote={others.length === 0 ? undefined : `Ohne Rückfrage zurückgesetzt: ${others.join(", ")}.`}
+      mine={{ label: revert.again ? "Was wieder online soll" : "Vor der Änderung", cta: revert.again ? "Das wieder veröffentlichen" : "Frühere Fassung zurückholen" }}
+      footnote={others.length === 0 ? undefined : `Ohne Rückfrage ${revert.again ? "wieder online" : "zurückgesetzt"}: ${others.join(", ")}.`}
       confirm="So veröffentlichen"
-      onConfirm={controller.revert}
+      onConfirm={(choices) => controller.revert(choices)}
       onCancel={controller.cancelRevert}
     />
   )

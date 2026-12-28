@@ -198,7 +198,7 @@ final class MediaLibraryTest extends TestCase
         self::assertSame([], $this->pendingFiles());
     }
 
-    public function testKeepingAColleaguesPhotoLetsGoOfTheOwnOneWithItsDescription(): void
+    public function testKeepingAColleaguesPhotoLetsGoOfTheOwnOneAndKeepsWhatWasWrittenAboutIt(): void
     {
         [$mine, $theirs] = array_map(fn (int $width): mixed => self::at(self::body($this->upload("$width.jpg", self::photo($width, 400))), 'media', 'id'), [600, 700]);
         self::assertIsString($mine);
@@ -210,8 +210,9 @@ final class MediaLibraryTest extends TestCase
         $resolved = $this->api('POST', "$route/resolve", ['rev' => 1, 'resolutions' => [['field' => 'bild', 'keep' => 'theirs', 'now' => $theirs]]]);
 
         self::assertSame([200, null], [$resolved['status'], self::body($resolved)['changeSet']], $resolved['body']);
-        self::assertSame([], $this->pendingFiles(), 'No draft of the photo is left that nobody was told of.');
-        self::assertNull(self::body($this->api('GET', "media/$mine"))['changeSet']);
+        self::assertSame([$mine], self::body($resolved)['aside'], 'The panel says where the words are now.');
+        self::assertCount(1, $this->pendingFiles());
+        self::assertSame('Ein Brotkorb', self::at(self::body($this->api('GET', "media/$mine")), 'changeSet', 'changes', 0, 'after'));
         self::assertSame($theirs, $this->live('bild'));
     }
 

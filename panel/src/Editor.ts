@@ -51,7 +51,7 @@ export type Outcome =
   /** Took the Page off the Website as `id`, which "Rückgängig" takes back. */
   | { readonly kind: "offline"; readonly id: string }
   /** `earlier`: an entry of the history, after which others may have changed more. */
-  | { readonly kind: "reverted"; readonly earlier: boolean }
+  | { readonly kind: "reverted"; readonly earlier: boolean; readonly again: boolean }
 
 export interface Editing {
   readonly kind: "editing"
@@ -167,7 +167,7 @@ export const broughtBackAtom = Atom.make<{ readonly path: string } | null>(null)
 /** Whether the open record is being read again, after a Publish for one: it stays on the screen meanwhile, and takes no edits. */
 export const reopeningAtom = Atom.make(false).pipe(Atom.keepAlive)
 /** What a press is doing to the open record until the server has answered, for the bar to say at once. */
-export type Doing = "publish" | "plan" | "revert" | "offline" | "online" | "discard"
+export type Doing = "publish" | "plan" | "revert" | "again" | "offline" | "online" | "discard"
 export const doingAtom = Atom.make<Doing | null>(null).pipe(Atom.keepAlive)
 /**
  * The Field paths and draft keys the person has left once, or was led to: only there does the card say what is
@@ -614,20 +614,17 @@ export const outcomeAtom = Atom.make((get) => {
   return open === undefined || Draft.canUndo(open.draft) || Draft.canRedo(open.draft) ? null : open.outcome
 })
 
-/** The photos that the draft, or what was published from it just now, put on the Page and that have no description. */
+/** The photos on the open Page that have no description, each once: as the draft shows it, or as it is online when there is none. Nobody is told it is done before it is. */
 const undescribedAtom = Atom.make((get): ReadonlyArray<AltText.Photo> => {
   const open = editing(get(openAtom))
   const library = get(Library.libraryAtom)
   if (open === undefined || open.media !== null || library.kind !== "loaded" || Draft.deletes(open.draft)) return []
-  const outcome = get(outcomeAtom)
-  const { values, before } = outcome?.kind === "published" ? outcome.draft.draft : open.draft
-  const had = new Set(AltText.photos(open, before).map(({ file }) => file))
   const says = (file: string) => {
     const key = AltText.key(file)
     return (key in open.draft.values ? open.draft.values[key] : Library.alt(library, file)) ?? ""
   }
   const seen = new Set<string>()
-  return AltText.photos(open, values).filter(({ file }) => !had.has(file) && says(file) === "" && seen.size < seen.add(file).size)
+  return AltText.photos(open, open.draft.values).filter(({ file, isDescribed }) => !isDescribed && says(file) === "" && seen.size < seen.add(file).size)
 })
 export const undescribedCountAtom = Atom.make((get) => get(undescribedAtom).length)
 /** Where the first of them is. */
@@ -1781,6 +1778,7 @@ export const make = (options: {
       )
       // The draft shows an older record than the one decided on, or lacks a Section of the order decided on.
       if (kept || resolutions.some((resolution) => !Draft.knowsOrder(target.draft, resolution))) await open(target.page)
+      if (result.success.aside !== undefined) registry.set(noticeAtom, "Dein Foto ist nicht mehr auf der Seite. Was du dazu geschrieben hast, liegt als Entwurf bei dem Foto.")
       return
     }
     switch (result.failure._tag) {
@@ -1802,9 +1800,9 @@ export const make = (options: {
 
   /**
    * Takes the last Publish back, or the one the history names as `earlier`, through a Change set that
-   * reverts it, or resolves and publishes the revert that conflicted.
+   * reverts it, or resolves and publishes the revert that conflicted. What that one had undone is online `again` then.
    */
-  const revert = (choices?: ReadonlyArray<Api.Choice>, earlier?: string) => doing(earlier === undefined && choices === undefined && current()?.outcome?.kind === "offline" ? "online" : "revert", async () => {
+  const revert = (choices?: ReadonlyArray<Api.Choice>, earlier?: string, again = current()?.revert?.again === true) => doing(earlier === undefined && choices === undefined && current()?.outcome?.kind === "offline" ? "online" : again ? "again" : "revert", async () => {
     const target = current()
     const id = earlier ?? target?.revert?.reverts ?? (target?.outcome?.kind === "published" || target?.outcome?.kind === "offline" ? target.outcome.id : undefined)
     if (target === undefined || id === undefined) return
@@ -1813,7 +1811,7 @@ export const make = (options: {
     if (Result.isSuccess(result)) {
       if (here()) {
         await open(target.page)
-        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: { kind: "reverted", earlier: earlier !== undefined || choices !== undefined } })))
+        registry.update(openAtom, (now) => updateEditing(now, target.page, (editing) => ({ ...editing, outcome: { kind: "reverted", earlier: earlier !== undefined || choices !== undefined, again } })))
       }
       return options.onPublished()
     }
@@ -1828,10 +1826,10 @@ export const make = (options: {
       case "Api.Refused":
         return registry.set(noticeAtom, result.failure.message)
       case "Api.Invalid":
-        return registry.set(noticeAtom, `Zurücknehmen ging nicht: ${listed(current(), result.failure.problems)}`)
+        return registry.set(noticeAtom, `${again ? "Veröffentlichen" : "Zurücknehmen"} ging nicht: ${listed(current(), result.failure.problems)}`)
       case "Api.Stale":
       case "Api.Offline":
-        return registry.set(noticeAtom, "Zurücknehmen hat nicht geklappt. Versuch es gleich noch einmal.")
+        return registry.set(noticeAtom, `${again ? "Veröffentlichen" : "Zurücknehmen"} hat nicht geklappt. Versuch es gleich noch einmal.`)
     }
   })
 
@@ -2037,6 +2035,15 @@ export const make = (options: {
     selectField(path)
     registry.set(clickedAtom, clicked)
     registry.set(focusAtom, path)
+  }
+
+  /** Puts the cursor where the photo in the image Field at `path` is described. Its box takes it, wherever the photo shows its own (AltText.at()). */
+  const describe = (path: string) => {
+    const open = current()
+    if (open === undefined) return
+    registry.set(languageAtom, null)
+    select(sectionOf(open, path))
+    registry.set(focusAtom, AltText.at(path))
   }
 
   /** Opens another record, at the Field a Page shows of it or a search found, in the language `lang` or the one the person works in. */
@@ -2394,6 +2401,7 @@ export const make = (options: {
     selectField,
     confirmTranslation,
     goTo,
+    describe,
     openAt,
     openSiteField,
     undo,

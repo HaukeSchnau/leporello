@@ -18,6 +18,7 @@ use Leporello\Export;
 use Leporello\Json;
 use Leporello\Media\Library;
 use Leporello\Media\MediaFile;
+use Leporello\Media\Receipts;
 use Leporello\Media\Uses;
 use Leporello\Render\HtmlCache;
 use Leporello\Render\UrlTree;
@@ -190,6 +191,8 @@ final readonly class Redact
         (new Uses($content, new AtomicFiles("$content/.changes/tmp")))->forget();
         // It names entries whose changes on a record may be gone now.
         @unlink($this->site->storagePath('state') . '/history.json');
+        // An answer names a file as it was called.
+        Receipts::forgetAnswers($this->site);
         Doctor::refreshPdfTitles($this->site);
         // Publish renders the cache again and refreshes the index before it lets go of the lock.
         HtmlCache::of($this->site)?->expire();

@@ -2,6 +2,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react"
 import { arrayMove } from "@dnd-kit/sortable"
 import { type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from "react"
 import { AddFiles } from "./AddFiles.tsx"
+import { AltText } from "./AltText.ts"
 import { Dump } from "./Dump.ts"
 import { Editor } from "./Editor.ts"
 import { FieldPath } from "./FieldPath.ts"
@@ -116,7 +117,10 @@ function GoneLine({ text, went, onUndo }: { readonly text: string; readonly went
 }
 
 /** Whether a picture's own description stands below it: it must have one, or nothing else says what it shows. */
-const isDescribed = (list: Dump.ListField) => Dump.pictureOf(list)?.requireAlt === true || Lists.captionsOf(list).length === 0
+const isDescribed = (list: Dump.ListField) => {
+  const picture = Dump.pictureOf(list)
+  return picture?.describedBy === undefined && (picture?.requireAlt === true || Lists.captionsOf(list).length === 0)
+}
 
 /** The file an entry of a grid shows, or undefined while it has none or the library is not there yet. */
 const useFile = (id: unknown) => {
@@ -194,7 +198,9 @@ function ItemCard(props: {
   const pointed = useAtomValue(Editor.pointedInAtom(at))
   const incomplete = useAtomValue(Editor.itemIncompleteAtom(at))
   const isTiled = props.form === "tiles"
-  const wanted = (pointed !== null && !captions.some((field) => pathOf(field.name) === pointed)) || (!isTiled && (isNew || incomplete))
+  // What has a box below the picture is written there.
+  const isBelow = pointed !== null && (captions.some((field) => pathOf(field.name) === pointed) || (describes && picture !== undefined && AltText.at(pathOf(picture.name)) === pointed))
+  const wanted = (pointed !== null && !isBelow) || (!isTiled && (isNew || incomplete))
   const [opened, setOpened] = useState(wanted)
   // Opening follows what the person selects on the page, and stays when they select something else.
   const [seen, setSeen] = useState(wanted)
@@ -256,7 +262,7 @@ function ItemCard(props: {
         )}
       </div>
       {isTile && captions.map((field) => <FieldEditor key={field.name} field={field} path={pathOf(field.name)} controller={controller} />)}
-      {isTile && describes && file !== undefined && <Caption file={file} controller={controller} />}
+      {isTile && describes && file !== undefined && picture !== undefined && <Caption file={file} path={pathOf(picture.name)} controller={controller} />}
       {open && (
         <div className="li-fs">
           <Until missing={missing} />

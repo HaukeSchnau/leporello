@@ -27,14 +27,21 @@ final readonly class PreviewLinks
 
     private function __construct(
         private string $folder,
-        private string $pending,
-        private string $sourceLanguage,
+        private Pending $pending,
         private AtomicFiles $files,
     ) {}
 
     public static function of(SiteFiles $site): self
     {
-        return new self($site->storage('preview-links'), "$site->content/.changes/pending", $site->schema()->sourceLanguage(), new AtomicFiles($site->storage('tmp')));
+        return new self($site->storage('preview-links'), Pending::in($site->content, $site->schema()->sourceLanguage()), new AtomicFiles($site->storage('tmp')));
+    }
+
+    /** Those of the Site whose `content/` folder is $content, which are none when it has no folder for them. */
+    public static function beside(string $content, Pending $pending): self
+    {
+        $storage = dirname($content) . '/storage';
+
+        return new self("$storage/preview-links", $pending, new AtomicFiles("$storage/tmp"));
     }
 
     public function create(ChangeSet $set, string $author): PreviewLink
@@ -113,17 +120,13 @@ final readonly class PreviewLinks
         if (TestHooks::time() >= $link->expiresAt) {
             return null;
         }
-        $json = @file_get_contents("$this->pending/$link->changeSet.json");
-        if ($json === false) {
-            return null;
-        }
         try {
-            $set = ChangeSet::fromJson($json, "pending/$link->changeSet.json", $this->sourceLanguage);
+            $set = $this->pending->get($link->changeSet);
         } catch (ContentError) {
             return null;
         }
 
-        return $set->isDraft() || $set->isOpenProposal() ? $set : null;
+        return $set !== null && ($set->isDraft() || $set->isOpenProposal()) ? $set : null;
     }
 
     /** Deletes the files of links that no longer live, so the folder holds only living ones. */

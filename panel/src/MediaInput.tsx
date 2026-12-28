@@ -158,7 +158,7 @@ export function MediaInput({ field, path, controller }: { readonly field: Dump.O
         </FileWindow>
       )}
       {/* While another photo is on its way, what someone types would describe the one that goes. */}
-      {isPhoto && !busy && <PhotoDetails key={chosen.id} file={chosen} shapes={field.crops ?? []} required={field.requireAlt === true} controller={controller} />}
+      {isPhoto && !busy && <PhotoDetails key={chosen.id} file={chosen} path={path} isDescribed={field.describedBy !== undefined} shapes={field.crops ?? []} required={field.requireAlt === true} controller={controller} />}
       <div className="fld-about" id={`${id}-about`}>
         {message !== undefined ? (
           <span className="problem" role="alert">

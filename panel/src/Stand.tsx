@@ -41,6 +41,7 @@ const happened = (outcome: Editor.Outcome, page: Api.PageSummary | undefined, me
     case "offline":
       return "Nicht mehr online. Besucher sehen die Seite nicht."
     case "reverted":
+      if (outcome.again) return "Wieder veröffentlicht. So ist es jetzt online."
       if (outcome.earlier) return "Zurückgenommen. So ist es jetzt online."
       return `Zurückgenommen. ${media ? "Die Datei ist" : site ? "Alle Seiten sind" : "Die Seite ist"} wieder wie vorher.`
   }
@@ -51,6 +52,7 @@ const DOING: Readonly<Record<Editor.Doing, string>> = {
   publish: "Wird veröffentlicht …",
   plan: "Wird geplant …",
   revert: "Wird zurückgenommen …",
+  again: "Wird wieder veröffentlicht …",
   offline: "Wird von der Website genommen …",
   online: "Wird wieder online gestellt …",
   discard: "Wird verworfen …",
@@ -77,7 +79,7 @@ export function Status({ controller, title, page, editing }: { readonly controll
   const stand = Online.of({ live: editing.live, wants, waiting, deletes, moved: moved.length > 0, scheduled })
   // A draft that waits is none of what taking the Page offline did, so that stays on offer beside it.
   const done = revert === null && (count === 0 || outcome?.kind === "offline") ? outcome : null
-  const [mark, says] = doing !== null ? ["edit", DOING[doing]] : revert !== null ? ["conf", "Zurücknehmen wartet auf deine Entscheidung"] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
+  const [mark, says] = doing !== null ? ["edit", DOING[doing]] : revert !== null ? ["conf", `${revert.again ? "Veröffentlichen" : "Zurücknehmen"} wartet auf deine Entscheidung`] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
   const coming = useComing(useAtomValue(Editor.recordAtom))
   // What is saved and what visitors see are two things, so the count stands with what is saved.
   // A colleague's draft does not go along, which the person hears before they publish.
@@ -101,7 +103,7 @@ export function Status({ controller, title, page, editing }: { readonly controll
               {undescribed > 0 && undescribedAt !== null && (
                 <span className="bar-photos">
                   {(count > 0 || coming !== null) && <span aria-hidden="true">{" · "}</span>}
-                  <button className="chipbtn" type="button" onClick={() => controller.goTo(undescribedAt)}>
+                  <button className="chipbtn" type="button" onClick={() => controller.describe(undescribedAt)}>
                     {undescribed === 1 ? "1 Foto ohne Beschreibung" : `${undescribed} Fotos ohne Beschreibung`}
                   </button>
                 </span>

@@ -12,6 +12,7 @@ import { dropCursor } from "@tiptap/pm/dropcursor"
 import { GapCursor, gapCursor } from "@tiptap/pm/gapcursor"
 import { Plugin, type Selection, TextSelection } from "@tiptap/pm/state"
 import { type Editor as TipTap, EditorContent, NodeViewWrapper, type ReactNodeViewProps, ReactNodeViewRenderer, useEditor, useEditorState } from "@tiptap/react"
+import { useAtomValue } from "@effect/atom-react"
 import { type FormEvent, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Draft } from "./Draft.ts"
 import { Dump } from "./Dump.ts"
@@ -403,6 +404,13 @@ export function RichTextTools(
     openLink: () => setLink({ href: editor.isActive("link") ? String(editor.getAttributes("link")["href"]) : null }),
     editEmbed: setEditing,
   }
+
+  // What the cursor is wanted for in an Embed has its box in the Embed's dialog.
+  const wanted = /\/(em_[^/]+)\//.exec(useAtomValue(Editor.focusAtom) ?? "")?.[1]
+  const isHere = wanted !== undefined && FieldPath.embeds(props.value).some((node) => node.attrs.id === wanted)
+  useEffect(() => {
+    if (isHere) setEditing(wanted)
+  }, [isHere, wanted])
 
   useEffect(() => {
     if (closed === null) return

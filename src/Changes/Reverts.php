@@ -44,7 +44,11 @@ final readonly class Reverts
     /**
      * Reverts the Change set $id on the record $page, a Page or a media file, for $author, or resolves
      * and publishes again the revert of it that conflicted. A revert of a set that edits another
-     * record, a migration, or an adoption, which would delete what it recorded, `cannot` be. An order of Pages is on no one record, so any Page will do.
+     * record, a migration, or an adoption, which would delete what it recorded, `cannot` be. An order of Pages is on
+     * no one record, so any Page will do, and one thing: when it moved since, there is nothing to choose from.
+     *
+     * A person has one revert of a set waiting on a record. Choices answer that one. Asked without any, it begins
+     * afresh, with what is asked for now, so one from another place never decides how much goes back.
      *
      * @param ?list<Resolution> $resolutions how $author resolves each Field that conflicts, if they did
      * @param bool $alone whether only what the set changed on $page is undone (own()), as its history offers
@@ -52,9 +56,16 @@ final readonly class Reverts
      */
     public function revert(string $author, string $page, string $id, ?array $resolutions, bool $alone = false): array
     {
-        return $this->publish->write(function () use ($author, $page, $id, $resolutions, $alone): ChangeSet|array {
-            $set = $this->pending($author, $id, $page) ?? $this->fromLog($author, $page, $id, $alone);
+        return $this->publish->write(function () use ($author, $page, $id, $resolutions, $alone): Together|array {
+            $waiting = $this->pending($author, $id, $page);
+            $set = ($resolutions === null ? null : $waiting) ?? $this->fromLog($author, $page, $id, $alone, $waiting?->id);
+            if ($set instanceof ChangeSet && $set->ordersPages() && ($this->publish->refusal($set)['result'] ?? null) === 'conflicted') {
+                $set = ['result' => 'orderMoved', 'id' => $id];
+            }
             if (!$set instanceof ChangeSet) {
+                // It can't be undone any more, or is, so nothing waits for an answer.
+                $this->publish->pending()->drop($waiting?->id);
+
                 return $set;
             }
             if ($resolutions !== null) {
@@ -62,21 +73,19 @@ final readonly class Reverts
                 $resolved = $set->resolved($moved, $resolutions, $this->schema->sourceLanguage());
                 if ($resolved === null) {
                     $conflicts = array_map(static fn (array $change): array => ['page' => $change['page'] ?? $page, 'field' => $change['field'], 'now' => $change['now']], $moved);
-                    $this->files->replace("$this->changes/pending/$set->id.json", $set->conflicted($conflicts)->toJson());
+                    $this->publish->pending()->put($set->conflicted($conflicts));
 
                     return ['result' => 'conflicted', 'id' => $set->id, 'conflicts' => $conflicts];
                 }
                 $set = $resolved;
             }
             if ($set->changes === []) {
-                if (is_file("$this->changes/pending/$set->id.json") && !unlink("$this->changes/pending/$set->id.json")) {
-                    throw new \RuntimeException("Could not delete pending/$set->id.json.");
-                }
+                $this->publish->pending()->drop($set->id);
 
                 return ['result' => 'nothing', 'id' => $id];
             }
 
-            return $set->approved($author);
+            return new Together($set->approved($author), was: $waiting);
         });
     }
 
@@ -85,44 +94,37 @@ final readonly class Reverts
     {
         return $this->publish->hold(function () use ($author, $page, $id): bool {
             $set = $this->pending($author, $id, $page);
-            if ($set === null) {
-                return false;
-            }
-            if (!unlink("$this->changes/pending/$set->id.json")) {
-                throw new \RuntimeException("Could not delete pending/$set->id.json.");
-            }
+            $this->publish->pending()->drop($set?->id);
 
-            return true;
+            return $set !== null;
         });
     }
 
-    /** $author's pending revert, asked for from the record $page, of the Change set $id: one that conflicted. */
+    /** $author's revert of the Change set $id that waits on the record $page, where they asked for it: one that conflicted. */
     public function pending(string $author, string $id, string $page): ?ChangeSet
     {
-        foreach ($this->sets->pending() as $set) {
-            if ($set->isRevertBy($author, $id) && (!Ids::isMedia($page) || in_array($page, array_column($set->changes, 'page'), true))) {
-                return $set;
-            }
-        }
-
-        return null;
+        return array_values(array_filter($this->on($author, $page), static fn (ChangeSet $set): bool => $set->isRevertBy($author, $id)))[0] ?? null;
     }
 
     /**
-     * $author's pending reverts of Change sets on the Page $page.
+     * $author's reverts that wait on the record $page.
      *
      * @return list<ChangeSet>
      */
     public function on(string $author, string $page): array
     {
-        $reverts = [];
-        foreach ($this->sets->pending() as $set) {
-            if ($set->reverts() !== null && $set->isRevertBy($author, $set->reverts()) && $set->edits($page)) {
-                $reverts[] = $set;
-            }
-        }
+        return array_values(array_filter($this->sets->pending(), static fn (ChangeSet $set): bool => $set->reverts() !== null && $set->isRevertBy($author, $set->reverts()) && $set->record() === $page));
+    }
 
-        return $reverts;
+    /**
+     * What revert() would do, as the set it would publish now. It writes nothing, so the question before it can say
+     * what then happens.
+     *
+     * @return ChangeSet|Refused
+     */
+    public function would(string $author, string $page, string $id, bool $alone): ChangeSet|array
+    {
+        return $this->fromLog($author, $page, $id, $alone, null);
     }
 
     /**
@@ -153,7 +155,7 @@ final readonly class Reverts
             default => null,
         };
 
-        return $shown === null ? $set : $set->withChanges(array_values(array_filter($set->changes, static fn (FieldChange $change): bool => isset($shown[$change->page]))));
+        return $shown === null ? $set : $set->withChanges(array_values(array_filter($set->changes, static fn (FieldChange $change): bool => isset($shown[$change->page]))))->on($record);
     }
 
     /**
@@ -200,8 +202,11 @@ final readonly class Reverts
         return $path === null ? null : dirname($path);
     }
 
-    /** @return ChangeSet|Refused a fresh revert of the set $id in the log, at the format the Site is at */
-    private function fromLog(string $author, string $page, string $id, bool $alone): ChangeSet|array
+    /**
+     * @param ?string $as the ID it gets, that of the one it takes the place of
+     * @return ChangeSet|Refused a fresh revert of the set $id in the log, asked for on $page, at the format the Site is at
+     */
+    private function fromLog(string $author, string $page, string $id, bool $alone, ?string $as): ChangeSet|array
     {
         $log = new ChangeLog("$this->changes/log", $this->files);
         $seq = $log->seqOf($id);
@@ -258,7 +263,7 @@ final readonly class Reverts
             }
         }
 
-        $revert = ChangeSet::revertOf($live, Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now());
+        $revert = ChangeSet::revertOf($live, $as ?? Ids::newChangeSet(), ChangeSet::siteFormat($this->changes), $author, TestHooks::now())->on($page);
 
         return $revert->withChanges($this->past($revert));
     }

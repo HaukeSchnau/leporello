@@ -310,6 +310,7 @@ final readonly class PanelApi
             ['GET', 'pages/{page}/history'] => $read(fn (): array => (new HistoryApi($this->site))->versions($request, (string) $page)),
             ['GET', 'pages/{page}/history/{seq}'] => $read(fn (): array => (new HistoryApi($this->site))->version((string) $page, (int) $version)),
             ['GET', 'pages/{page}/history/{seq}/preview'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->preview($request, $account, (string) $page, (int) $version)),
+            ['GET', 'pages/{page}/revert'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->undo($request, (string) $page, self::author($account))),
             ['GET', 'trash'] => $read(fn (Account $account): array => (new HistoryApi($this->site))->trash((new DraftsApi($this->site))->dropped($account))),
             ['DELETE', 'trash/{record}'] => $write(fn (Account $account): array => self::asAdmin($account, fn (): array => (new HistoryApi($this->site))->erase((string) $deleted, self::author($account)))),
             ['POST', 'trash/{record}'] => $write(fn (Account $account): array => (new HistoryApi($this->site))->bringBack($request, (string) $deleted, self::author($account))),
@@ -1191,7 +1192,7 @@ final readonly class PanelApi
         }
         $set = $saved['changeSet'];
 
-        return self::json(201, ['id' => $set->changes[0]->page, 'changeSet' => $this->changeSet($sets, $set)]);
+        return self::json(201, ['id' => $set->record(), 'changeSet' => $this->changeSet($sets, $set)]);
     }
 
     /**
@@ -1209,13 +1210,16 @@ final readonly class PanelApi
         // What the person is sending is theirs to use before the last file is there and all go live.
         $arriving = $sets->arriving(self::author($account));
         $library = Publish::of($this->site, $this->site->schema())->media()->library($arriving)->forPanel();
-        $pages = $this->livePages()->all($this->site->schema());
+        $live = $this->livePages();
+        $pages = $live->all($this->site->schema());
         $since = new Replacements($this->site);
+        // A logo that its partner's name describes wherever it stands waits for no description.
+        $described = (new Shapes(Renderer::dump($this->site->schema())))->described(array_column([...array_values($pages), ...($live->pathOf(Page::SITE) === null ? [] : [$live->get(Page::SITE)])], null, 'id'), $uses);
         $media = [];
         foreach (array_reverse(array_unique([...$library->ids(), ...array_column($arriving, 'page')])) as $id) {
             $file = $library->get($id);
             if ($file !== null) {
-                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null);
+                $media[] = self::mediaEntry($library, $file) + ['uses' => $this->usedOn($pages, $uses[$id] ?? []), 'since' => $since->of($id)] + $this->draft($sets, $drafts[$id] ?? null) + (isset($described[$id]) ? ['described' => true] : []);
             }
         }
 
@@ -1340,13 +1344,17 @@ final readonly class PanelApi
             return self::json(404, ['error' => 'Diese Datei gibt es nicht.']);
         }
 
-        return $this->withReceipt($request, $account, fn (): array => $this->received($request, function (string $path, string $name) use ($account, $library, $id, $current): array {
+        return $this->withReceipt($request, $account, fn (?\Closure $note, ?Receipts $receipts): array => $this->received($request, function (string $path, string $name) use ($request, $account, $library, $id, $current, $note, $receipts): array {
             $upload = Upload::check($path, $name);
             if (MediaFile::replacementProblem($current, $upload) !== null) {
                 return self::json(422, ['error' => 'Eine Datei ersetzt du nur durch eine Datei derselben Art.', 'code' => 'kind']);
             }
             $version = $library->add($id, $path, $upload, $name);
-            $answer = ['result' => $this->editingSets()->exchange(self::author($account), $id, $version)];
+            $sets = $this->editingSets();
+            $draft = $sets->of(self::author($account), $id);
+            $mayExchange = $note === null || $receipts === null
+                || $receipts->mayExchange($request->header('X-Leporello-Upload'), $version['name'], $draft === null ? null : $sets->exchanges($draft)['name'] ?? null, $note);
+            $answer = ['result' => $mayExchange ? $sets->exchange(self::author($account), $id, $version) : 'draft'];
 
             return match ($answer['result']) {
                 'gone' => self::json(404, ['error' => 'Diese Datei gibt es nicht mehr.']),
@@ -1896,6 +1904,11 @@ final readonly class PanelApi
         }
         $sets = $this->editingSets();
         $set = $sets->of(self::author($account), $page);
+        // Asked again after a lost answer: it went online.
+        $seq = $seen[0] === null || $set !== null ? null : $this->log()->seqOf($seen[0]);
+        if ($seq !== null && $this->log()->changeSet($seq)?->answersFor() === self::author($account)) {
+            return self::json(200, ['result' => 'already', 'id' => $seen[0], 'seq' => $seq]);
+        }
         if ($set === null) {
             return self::json(404, ['error' => 'Auf dieser Seite gibt es nichts zu veröffentlichen.']);
         }
@@ -1940,7 +1953,7 @@ final readonly class PanelApi
         $changeSet = ['changeSet' => $this->changeSet($sets, $resolved['changeSet'])];
 
         return match ($resolved['result']) {
-            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page)),
+            'saved' => self::json(200, $changeSet + $this->translations($sets, $account, $page) + $this->liveStatus($page) + $this->beside($account, $page) + (isset($resolved['aside']) ? ['aside' => $resolved['aside']] : [])),
             'movedAgain' => self::json(409, ['error' => self::MOVED_AGAIN, 'code' => 'conflicted'] + $changeSet),
             'stale' => $this->stale($sets, $account, $seen[0], $resolved['changeSet']),
         };
@@ -1968,12 +1981,6 @@ final readonly class PanelApi
         $sets = $this->editingSets();
         $reverts = $this->reverts($sets);
         $answer = $reverts->revert(self::author($account), $page, $id, $resolutions, ($input->alone ?? false) === true);
-
-        if ($answer['result'] === 'conflicted' && $reverts->pending(self::author($account), $id, $page)?->ordersPages() === true) {
-            // An order is one thing: there are no Fields to choose from, so the newer order stays.
-            $reverts->cancel(self::author($account), $page, $id);
-            $answer = ['result' => 'orderMoved', 'id' => $id];
-        }
 
         return match ($answer['result']) {
             'conflicted' => self::json(409, [
@@ -2060,6 +2067,7 @@ final readonly class PanelApi
         return [
             'id' => $revert->id,
             'reverts' => $revert->reverts(),
+            'again' => (new History($this->site, Publish::of($this->site, $this->site->schema())))->bringsBack($revert),
             'changes' => self::shownChanges($revert, $revert->changes),
             'conflicts' => $sets->moved($revert),
         ];
@@ -2119,6 +2127,11 @@ final readonly class PanelApi
         $schema = $this->site->schema();
 
         return new EditingChangeSets($this->site->content, $schema, Publish::of($this->site, $schema, AfterTheAnswer::index(...)));
+    }
+
+    private function log(): ChangeLog
+    {
+        return new ChangeLog("{$this->site->content}/.changes/log", new AtomicFiles("{$this->site->content}/.changes/tmp"));
     }
 
     private function livePages(): Pages

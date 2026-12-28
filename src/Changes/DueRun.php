@@ -60,7 +60,7 @@ final readonly class DueRun
         $sets = new EditingChangeSets($this->site->content, $this->schema, $this->publish);
         $config = $this->site->config();
         $clock = new WallClock($config->zone);
-        $scheduled = new Scheduled($this->site->content, $this->schema, $clock, $this->publish, $sets);
+        $scheduled = new Scheduled($this->site->content, $clock, $this->publish, $sets);
         $set = array_column($scheduled->all(), null, 'id')[$id] ?? throw new ContentError('it is no longer scheduled');
         $account = $this->account($scheduled->authorOf($set));
         if ($account === null) {

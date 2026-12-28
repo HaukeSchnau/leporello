@@ -59,6 +59,26 @@ final class ImageRenderTest extends TestCase
         self::assertSame(2, substr_count($body, 'sizes="100vw"><img'), 'Both have a WebP source at 300 px.');
     }
 
+    public function testAFieldBesideAnImageIsItsAltTextInEveryLanguage(): void
+    {
+        $schema = "{$this->release()}/site/schema.php";
+        file_put_contents($schema, str_replace("Image::make('bild', 'Bild')->required(),\n            Link::make('anmeldung'", "Image::make('bild', 'Bild')->required()->describedBy('untertitel'),\n            Link::make('anmeldung'", (string) file_get_contents($schema), $count));
+        self::assertSame(1, $count);
+        $this->showTheCourseImage("<?= \$page->bild->img() ?>|<?= \$page->bild->alt() ?>|");
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y0Z', [
+            ['page' => self::KURS, 'field' => 'untertitel', 'lang' => 'de', 'before' => "Sauerteig von Grund auf\nmit Anna aus der Backstube", 'after' => 'Anna am Ofen'],
+            ['page' => self::KURS, 'field' => 'untertitel', 'lang' => 'en', 'before' => null, 'after' => self::translation('Anna at the oven', 'Anna am Ofen')],
+            ['page' => 'pg_01JFQ9TERM0000000000000000', 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => self::translation('events', 'termine')],
+            ['page' => self::KURS, 'field' => '$slug', 'lang' => 'en', 'before' => null, 'after' => self::translation('bread-class', 'brotbackkurs')],
+        ]);
+
+        self::assertMatchesRegularExpression('~ alt="Anna am Ofen"[^>]*></picture>\|Anna am Ofen\|~', $this->get('/termine/brotbackkurs/')['body']);
+        self::assertStringContainsString(' alt="Anna at the oven"', $this->get('/en/events/bread-class/')['body']);
+
+        $this->publish('cs_01JFQ8M3XK7T9V2B5N4R6W8Y1A', [['page' => self::KURS, 'field' => 'untertitel', 'lang' => 'de', 'before' => 'Anna am Ofen', 'after' => null], ['page' => self::KURS, 'field' => 'untertitel', 'lang' => 'en', 'before' => self::translation('Anna at the oven', 'Anna am Ofen'), 'after' => null]]);
+        self::assertStringContainsString(' alt="Ein Laib Brot"', $this->get('/termine/brotbackkurs/')['body'], 'While it is empty, the file speaks for itself.');
+    }
+
     public function testATemplateSetsTheClassTheLoadingAndThePriorityOfAnImageByName(): void
     {
         $this->showTheCourseImage("<?= \$page->bild->img('50vw', class: 'rund \"gross\"', fetchpriority: 'high') ?>\n<?= \$page->bild->img(loading: 'eager') ?>");
