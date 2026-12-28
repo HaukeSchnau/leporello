@@ -8,9 +8,11 @@ use Leporello\Http\OAuth;
 use Leporello\Http\Request;
 use Leporello\Json;
 use Leporello\SiteFiles;
+use Leporello\Users\Access;
 use Leporello\Users\Accounts;
 use Leporello\Users\AssistantToken;
 use Leporello\Users\AssistantTokens;
+use Leporello\Users\NotYours;
 
 /**
  * The MCP endpoint at `/mcp`: MCP 2026-07-28 over Streamable HTTP, one JSON response per POST, with
@@ -54,7 +56,8 @@ final readonly class Server
         [$presented, $secret] = $request->credential();
         $token = $tokens->find($secret);
         // A disabled account's tokens stop with it, and work again once an admin enables it.
-        if ($token === null || Accounts::of($this->site)->find($token->accountId) === null) {
+        $account = $token === null ? null : Accounts::of($this->site)->find($token->accountId);
+        if ($token === null || $account === null) {
             return self::error(401, null, -32600, 'This needs a valid Assistant token in the Authorization header.', [
                 'WWW-Authenticate' => self::challenge($request, invalid: $presented),
             ]);
@@ -83,7 +86,10 @@ final readonly class Server
             return [202, '', ['Cache-Control' => 'no-store']];
         }
 
-        return $this->respond($request, $message->method, $message->id, ($message->params ?? null) instanceof \stdClass ? $message->params : new \stdClass(), $token);
+        // The Assistant may change what its person may change now, whatever that was when they connected it.
+        $server = new self($this->site->actingAs(Access::of($this->site, $account)));
+
+        return $server->respond($request, $message->method, $message->id, ($message->params ?? null) instanceof \stdClass ? $message->params : new \stdClass(), $token);
     }
 
     /** @return array{int, string, array<string, string>} */
@@ -160,6 +166,8 @@ final readonly class Server
             $structured = $tool->call($arguments, $token);
         } catch (ToolError $e) {
             return $result(['content' => [['type' => 'text', 'text' => $e->getMessage()]], 'isError' => true]);
+        } catch (NotYours) {
+            return $result(['content' => [['type' => 'text', 'text' => 'Nothing was changed. The person you work for may change only pages with these templates: ' . implode(', ', $this->site->schema()->areas()) . ', and files that no other page uses. ' . implode(' or ', array_slice(Access::whoMay($this->site), 0, 3)) . ' can change the rest.']], 'isError' => true]);
         }
 
         return $result(['content' => [['type' => 'text', 'text' => self::encode($structured)]], 'structuredContent' => $structured, 'isError' => false]);

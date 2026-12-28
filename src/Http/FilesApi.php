@@ -19,6 +19,7 @@ use Leporello\Media\MediaFile;
 use Leporello\Schema\Site;
 use Leporello\Schema\Template;
 use Leporello\SiteFiles;
+use Leporello\Users\NotYours;
 use Leporello\Users\People;
 
 /**
@@ -114,6 +115,7 @@ final readonly class FilesApi
      * the answer the person saw, it deletes them. When that changed since, the answer is the new one.
      *
      * @return Response
+     * @throws NotYours
      */
     public function delete(Request $request): array
     {
@@ -125,6 +127,9 @@ final readonly class FilesApi
         $agreed = $input->agreed ?? null;
         if ($files === [] || !($agreed === null || is_string($agreed))) {
             return PanelApi::json(400, ['error' => 'files ist eine Liste von Datei-IDs, und agreed der hash der Antwort davor.']);
+        }
+        if (array_filter($files, fn (string $file): bool => $this->site->access?->mayChange($file) === false) !== []) {
+            throw new NotYours('One of the files is on a Page the person may not change.');
         }
         $deletion = $this->deletion();
         if ($agreed === null) {

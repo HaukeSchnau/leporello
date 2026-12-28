@@ -125,7 +125,7 @@ final readonly class Accounts
     /**
      * A new account, without a password until its person uses the link.
      *
-     * @param 'admin'|'editor' $role
+     * @param 'admin'|'editor'|'areas' $role
      * @param ?string $name what the admin calls the person, until they say it themselves
      * @param int $seconds how long the link lasts
      * @return array{AccountEntry, PasswordLink}
@@ -181,6 +181,23 @@ final readonly class Accounts
     public function enable(string $id): ?AccountEntry
     {
         return $this->change($id, static fn (\stdClass $record): \stdClass => (object) [...(array) $record, 'disabledAt' => null]);
+    }
+
+    /**
+     * @param 'admin'|'editor'|'areas' $role
+     * @return ?AccountEntry null when there is no such account
+     * @throws AccountError when nobody else is left to look after the accounts
+     */
+    public function changeRole(string $id, string $role): ?AccountEntry
+    {
+        return $this->change($id, function (\stdClass $record) use ($id, $role): \stdClass {
+            $admins = array_filter(iterator_to_array($this->all(), false), static fn (\stdClass $other): bool => $other->id !== $id && $other->role === 'admin' && self::status($other) === 'active');
+            if ($record->role === 'admin' && $role !== 'admin' && $admins === []) {
+                throw new AccountError('The last admin stays one.');
+            }
+
+            return (object) [...(array) $record, 'role' => $role];
+        });
     }
 
     /**
@@ -644,7 +661,7 @@ final readonly class Accounts
     {
         if (
             !$record instanceof \stdClass || !is_string($record->id ?? null) || !is_string($record->email ?? null)
-            || !in_array($record->role ?? null, ['admin', 'editor'], true)
+            || !in_array($record->role ?? null, ['admin', 'editor', 'areas'], true)
         ) {
             throw new \RuntimeException('An account file is broken.');
         }

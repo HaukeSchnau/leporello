@@ -76,7 +76,7 @@ final readonly class ProposeChange implements Tool
                     self::operation('remove_section', ['page' => $page, 'version' => $version, 'field' => $sections, 'section' => $string], ['field']),
                     self::operation('move_section', ['page' => $page, 'version' => $version, 'field' => $sections, 'section' => $string, 'after' => $after], ['field']),
                     self::operation('create_page', [
-                        'template' => ['type' => 'string', 'enum' => self::names($dump['templates'])],
+                        'template' => ['type' => 'string', 'enum' => array_values(array_filter(self::names($dump['templates']), fn (string $template): bool => $this->site->access?->mayCreate($template) !== false))],
                         'path' => ['type' => 'string', 'description' => 'Where the page goes, such as termine/osterbacken'],
                         'fields' => $fields,
                         'translations' => ['type' => 'object', 'description' => 'Translations by language, then by field path, such as {"en": {"title": "Easter baking", "$slug": "easter-baking"}}; $slug is the page\'s URL segment in that language'],
@@ -145,6 +145,7 @@ final readonly class ProposeChange implements Tool
             throw new ToolError("Nothing was proposed. Fix these and call propose_change again:\n" . implode("\n", $lines));
         }
 
+        Publish::of($this->site, $schema)->demand($changes);
         $id = Ids::newChangeSet();
         $set = ChangeSet::proposed($id, ChangeSet::siteFormat("$content/.changes"), $caller->author(), TestHooks::now(), trim($note), $publishAt, $revertAt, $changes);
         // A fresh ID needs no lock: nobody else writes this file.

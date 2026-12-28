@@ -12,7 +12,7 @@ use Leporello\Schema\Site;
 use Leporello\TestHooks;
 
 /**
- * A colleague's draft becomes someone else's own, to finish or publish. Whoever logs in may do it, as they may publish.
+ * A colleague's draft becomes someone else's own, to finish or publish. Whoever may change everything in it may do it, as they may publish it.
  *
  * An editor has one draft per record, so a draft that meets one takes in what the other changes elsewhere. Where both
  * changed the same, neither is overwritten: that part stays the colleague's draft. A colleague who loses a draft keeps
@@ -44,6 +44,7 @@ final readonly class Takeover
             if ($draft === null || $record === null) {
                 return ['result' => 'gone'];
             }
+            $this->publish->demand($draft->changes);
             if ($draft->author === $author) {
                 return ['result' => 'taken', 'id' => $id, 'record' => $record, 'from' => $author, 'left' => null];
             }

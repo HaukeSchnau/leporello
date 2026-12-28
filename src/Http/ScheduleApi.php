@@ -51,7 +51,7 @@ final readonly class ScheduleApi
     {
         return PanelApi::json(200, [
             'zone' => $this->site->config()->zone->getName(),
-            'scheduled' => array_map(fn (ChangeSet $set): array => $this->entry($account, $set), $this->scheduled->all()),
+            'scheduled' => array_map(fn (ChangeSet $set): array => $this->entry($account, $set), array_values(array_filter($this->scheduled->all(), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false))),
         ]);
     }
 

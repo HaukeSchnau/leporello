@@ -20,6 +20,14 @@ _Avoid_: entry, node, document
 A **Template** whose **Pages** people work with by the dozen, such as news or events. The panel gives them a list of their own under the name the **Schema** says, and leaves them out of "Seiten".
 _Avoid_: collection, section, module, content type
 
+**Access**:
+What an account may change, by its role, and so what of it it may read before that is online. It is decided in one place for the panel, the website's button and an **Assistant**.
+_Avoid_: permission, ACL, policy
+
+**Right**:
+What a route of the panel's API asks of whoever calls it, such as that they may change the record in its address. Every route names one.
+_Avoid_: scope, guard, middleware
+
 **Place**:
 Where a **Page** stands among the Pages of its folder, as an editor arranged them. Menus and lists follow it. A Page its **Template** lists by a date has none.
 _Avoid_: position, sort order, weight
@@ -241,8 +249,8 @@ _Avoid_: Konten, Benutzer, Verwaltung
 **Blatt**: what an admin prints for someone who is invited, forgot their password or lost their phone, with a one-time link as a QR code. Whoever may never have seen one reads "ein QR-Code auf Papier" or "ein Blatt mit einem QR-Code" instead.
 _Avoid_: Einladungslink, Token
 
-**Inhalte bearbeiten**, **Zugänge verwalten**: what an editor and an admin may do.
-_Avoid_: Rolle, Redaktion, Admin
+**Die ganze Website bearbeiten**, **Zugänge verwalten**, **Nur Nachrichten und Termine bearbeiten**: what an editor, an admin and someone with the role `areas` may do. The last one names the Site's **Areas** in their order. "Rechte ändern" is the button that gives someone another of the three.
+_Avoid_: Rolle, Redaktion, Admin, Inhalte bearbeiten, which says nothing beside the other two
 
 **Zugang beenden**, **Wieder zulassen**: disabling an account and enabling it.
 _Avoid_: sperren, freischalten, löschen, since everything the person did stays

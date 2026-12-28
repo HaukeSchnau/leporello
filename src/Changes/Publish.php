@@ -29,6 +29,8 @@ use Leporello\Schema\Template;
 use Leporello\Search\SearchIndex;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
+use Leporello\Users\Access;
+use Leporello\Users\NotYours;
 
 /**
  * Applies a pending Change set to the live Site. The panel button, accepting a Proposal, the
@@ -64,8 +66,9 @@ final readonly class Publish
     /**
      * @param string $content the Site's `content/` folder
      * @param ?\Closure(\Closure(): void): void $later runs the build of the search index, for a caller that answers first
+     * @param ?Access $access what the person it publishes for may change, null for everything
      */
-    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null)
+    public function __construct(private string $content, private Site $schema, private SiteLock $lock, private ?HtmlCache $cache = null, private ?SearchIndex $search = null, bool $writes = true, private ?\Closure $later = null, private ?Access $access = null)
     {
         $this->changes = "$content/.changes";
         $this->files = new AtomicFiles("$this->changes/tmp");
@@ -107,13 +110,25 @@ final readonly class Publish
      */
     public static function of(SiteFiles $site, Site $schema, ?\Closure $later = null): self
     {
-        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later);
+        return new self($site->content, $schema, SiteLock::of($site), HtmlCache::of($site), new SearchIndex($site), later: $later, access: $site->access);
     }
 
     /** For a caller that only asks, such as lost(): it creates no folder, so it works on Content nobody may write to. */
     public static function reading(SiteFiles $site, Site $schema): self
     {
         return new self($site->content, $schema, SiteLock::of($site), writes: false);
+    }
+
+    /**
+     * Stops whoever is about to write $changes, to `pending/` or the log, unless the person they do it for may make
+     * them. Call it under the Site lock, before the first write.
+     *
+     * @param list<FieldChange> $changes
+     * @throws NotYours
+     */
+    public function demand(array $changes): void
+    {
+        $this->access?->demand($changes);
     }
 
     /**
@@ -154,6 +169,7 @@ final readonly class Publish
             if (!$waits && !($proposal->status === 'approved' && $proposal->approvedBy() === $by)) {
                 return ['result' => 'not-proposed', 'id' => $id, 'status' => $proposal->status];
             }
+            $this->demand($proposal->changes);
             $this->files->replace($pending, $proposal->approved($by)->toJson());
             $publishAt = $proposal->publishAt();
             $answer = $this->locked($id, checkOnly: $publishAt !== null && strtotime($publishAt) > TestHooks::time());
@@ -176,6 +192,7 @@ final readonly class Publish
     public function now(array $changes, string $author): array
     {
         return $this->hold(function () use ($changes, $author): array {
+            $this->demand($changes);
             $id = Ids::newChangeSet();
             $pending = "$this->changes/pending/$id.json";
             $set = ChangeSet::editing($id, ChangeSet::siteFormat($this->changes), $author, TestHooks::now(), $this->log->head(), $changes);
@@ -212,6 +229,7 @@ final readonly class Publish
             if (!$set instanceof ChangeSet) {
                 return $set;
             }
+            $this->demand($set->changes);
             $pending = "$this->changes/pending/$set->id.json";
             $this->files->replace($pending, $set->toJson());
             $answer = $this->locked($set->id);
@@ -539,6 +557,7 @@ final readonly class Publish
     private function vetted(ChangeSet $changeSet): ChangeSet|array
     {
         $id = $changeSet->id;
+        $this->demand($changeSet->changes);
         // Paths written at another format may point at Fields that no longer exist, or not yet.
         $needs = Migrations::shipped()->format();
         $site = ChangeSet::siteFormat($this->changes);

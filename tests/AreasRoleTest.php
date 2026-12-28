@@ -1,0 +1,249 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Leporello\Tests;
+
+use PHPUnit\Framework\TestCase;
+
+/** Seam 2: Rita only writes news. She does all of that alone, nothing else gives way to her, and an admin changes later what she may do. */
+final class AreasRoleTest extends TestCase
+{
+    use FirstAdmin;
+    use McpCalls;
+    use NewsRoom, Webspace {
+        NewsRoom::startServer insteadof Webspace;
+        Webspace::startServer as private startWebspace;
+        Webspace::setUp as private setUpWebspace;
+    }
+    use PanelClient;
+    use SecondFactorLogin;
+
+    protected function setUp(): void
+    {
+        $this->setUpWebspace();
+        $this->openNewsRoom();
+        $this->anna = $this->as['areas'];
+    }
+
+    public function testShePublishesAPieceOfNewsWithAPhotoAndTakesItAwayAgain(): void
+    {
+        $photo = $this->send('foto-neu.jpg');
+        $made = self::body($this->api('POST', 'pages', ['template' => 'neuigkeit', 'path' => 'sommerfest', 'fields' => ['title' => 'Sommerfest', 'foto' => $photo]]));
+        $page = self::text($made, 'id');
+        $changes = self::rows(self::rows([$made['changeSet']])[0]['changes'] ?? null);
+        $saved = $this->api('PUT', "pages/$page/change-set", ['changeSet' => self::text($made, 'changeSet', 'id'), 'rev' => 1, 'changes' => [...$changes, ['page' => $photo, 'field' => 'alt', 'before' => null, 'after' => 'Kinder tanzen im Hof']]]);
+        self::assertSame(200, $saved['status'], $saved['body']);
+
+        $this->publishDraftOn($page, 2);
+        self::assertStringContainsString('Sommerfest', $this->get('/sommerfest/')['body']);
+        self::assertStringContainsString('Kinder tanzen im Hof', $this->read("media/$photo/media.json"));
+
+        self::assertSame(200, $this->api('POST', "pages/$page/offline")['status']);
+        self::assertSame(404, $this->get('/sommerfest/')['status']);
+        self::assertSame(200, $this->api('GET', "pages/$page")['status'], 'It is hers while it is offline too.');
+
+        $this->delete($page, 'sommerfest');
+        self::assertContains($page, array_column(self::rows(self::body($this->api('GET', 'trash'))['trash']), 'record'));
+        self::assertSame(200, $this->api('POST', "trash/$page", new \stdClass())['status']);
+        self::assertSame(200, $this->api('GET', "pages/$page")['status']);
+    }
+
+    public function testAPhotoOnAPageOfNoAreaIsNotHersInHerOwnDraftEither(): void
+    {
+        $this->draftOn(self::OFEN, ['foto' => self::KURS_PHOTO]);
+
+        $described = $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 1, 'changes' => [['field' => 'foto', 'after' => self::KURS_PHOTO], ['page' => self::KURS_PHOTO, 'field' => 'alt', 'before' => 'Anna Möwe vor der Backstube', 'after' => 'Anders']]]);
+
+        self::assertNotTheirs($described);
+        $this->publishDraftOn(self::OFEN);
+        $listed = array_column(self::rows(self::body($this->api('GET', 'media'))['media']), null, 'id');
+        self::assertTrue($listed[self::KURS_PHOTO]['readOnly'] ?? null, 'She may show it.');
+        self::assertArrayNotHasKey('readOnly', $listed[self::OFEN_PHOTO]);
+    }
+
+    public function testHerPhotoIsNoLongerHersOnceSomebodyPutsItElsewhere(): void
+    {
+        $photo = $this->send('foto-neu.jpg');
+        $this->being('editor', fn (): string => $this->draftOn(self::KURS, ['bild' => $photo]));
+
+        self::assertNotTheirs($this->api('GET', "media/$photo"), 'In a colleague\'s draft.');
+
+        $this->being('editor', fn (): string => $this->publishDraftOn(self::KURS));
+        self::assertNotTheirs($this->api('POST', 'media/details', ['changes' => [['file' => $photo, 'field' => 'alt', 'before' => null, 'after' => 'Anders']]]));
+        self::assertNotTheirs($this->api('POST', 'media/deletion', ['files' => [$photo]]));
+    }
+
+    public function testNothingOfAnotherPageComesAlongThroughOneOfHers(): void
+    {
+        $set = $this->being('editor', function (): string {
+            $this->draftOn(self::KURS, ['title' => 'Kurs am Hafen']);
+
+            return $this->publishDraftOn(self::KURS);
+        });
+        $order = $this->being('editor', function (): string {
+            self::assertSame(200, $this->api('POST', 'pages/order', ['under' => null, 'pages' => $this->topPages()])['status']);
+
+            return self::text(self::rows([$this->logEntry(2)])[0], 'id');
+        });
+        $live = $this->read(self::KURS_FILE);
+
+        self::assertNotTheirs($this->api('POST', 'pages/' . self::OFEN . '/revert', ['id' => $order]), 'An order of Pages is undone through any Page.');
+        self::assertSame(422, $this->api('POST', 'pages/' . self::OFEN . '/revert', ['id' => $set])['status']);
+        self::assertSame(422, $this->api('PUT', 'pages/' . self::OFEN . '/change-set', ['rev' => 0, 'changes' => [['page' => self::KURS, 'field' => 'title', 'before' => 'Kurs am Hafen', 'after' => 'Anders']]])['status']);
+        self::assertSame($live, $this->read(self::KURS_FILE));
+        self::assertSame([], $this->pendingFiles());
+    }
+
+    public function testTheHistoryNamesOnlyWhoDidSomethingWithTheNews(): void
+    {
+        $this->being('admin', function (): void {
+            $this->draftOn(self::KURS, ['title' => 'Kurs am Hafen']);
+            $this->publishDraftOn(self::KURS);
+        });
+        $this->being('editor', function (): void {
+            $this->draftOn(self::OFEN, ['title' => 'Der neue Ofen']);
+            $this->publishDraftOn(self::OFEN);
+        });
+
+        $history = self::body($this->api('GET', 'history'));
+
+        self::assertSame([['ben'], [self::OFEN], false], [array_column(self::rows($history['people']), 'name'), array_column(self::rows($history['history']), 'record'), $history['more']]);
+        self::assertSame([], self::body($this->api('GET', 'history?record=' . self::KURS))['history']);
+    }
+
+    public function testHerAssistantMayDoWhatSheMay(): void
+    {
+        $rita = ['account' => $this->ids['areas'], 'email' => self::RITA, 'password' => self::THEIR_PASSWORD] + $this->anna;
+        $this->token = $this->createToken(publish: true, as: $rita)[0];
+        $set = static fn (string $page): array => ['note' => 'Neuer Titel', 'changes' => [['op' => 'set', 'page' => $page, 'field' => 'title', 'value' => 'Vom Assistenten']]];
+
+        self::assertStringContainsString('neuigkeit', $this->toolError('propose_change', $set(self::KURS)));
+        self::assertStringContainsString('not online', $this->toolError('get_page', ['page' => self::HIDDEN]));
+        self::assertSame([], $this->pendingFiles());
+        $site = $this->tool('get_site', new \stdClass());
+        self::assertSame([['neuigkeit'], false], [array_column(self::rows($site['templates']), 'name'), in_array(self::HIDDEN, array_column(self::rows($site['pages']), 'id'), true)]);
+
+        $this->tool('publish_proposal', ['id' => $this->tool('propose_change', $set(self::OFEN))['id']]);
+        self::assertStringContainsString('Vom Assistenten', $this->get('/ofen/')['body']);
+
+        // What an Assistant of Ben's proposed, once he may no longer do it himself.
+        $ben = ['account' => $this->ids['editor'], 'email' => self::BEN, 'password' => self::THEIR_PASSWORD] + $this->as['editor'];
+        $this->token = $this->createToken(publish: true, as: $ben)[0];
+        $proposal = $this->tool('propose_change', $set(self::KURS))['id'];
+        $this->become($this->ids['editor'], 'areas');
+        self::assertStringContainsString('Nothing was changed', $this->toolError('publish_proposal', ['id' => $proposal]));
+        self::assertSame('Brotbackkurs', $this->live('title'));
+    }
+
+    public function testTheWebsiteOffersHerToEditOnlyWhatIsHers(): void
+    {
+        $on = fn (string $mark, string $path): bool => str_contains($this->get($path, ['Cookie' => $mark])['body'], 'Seite bearbeiten');
+        [$hers, $his] = [$this->editMark('areas'), $this->editMark('editor')];
+
+        self::assertSame([true, false], [$on($hers, '/ofen/'), $on($hers, '/termine/brotbackkurs/')]);
+        self::assertSame([true, true], [$on($his, '/ofen/'), $on($his, '/termine/brotbackkurs/')]);
+    }
+
+    public function testSomeoneWhoMayLessFromNowOnLeavesTheirDraftToTheOthers(): void
+    {
+        $draft = $this->being('editor', fn (): string => $this->draftOn(self::KURS, ['title' => 'Kurs am Hafen']));
+
+        $entry = $this->become($this->ids['editor'], 'areas');
+
+        self::assertSame('areas', $entry['role']);
+        $this->being('editor', function (): void {
+            self::assertNotTheirs($this->api('PUT', 'pages/' . self::KURS . '/change-set', ['rev' => 1, 'changes' => []]), 'The tab they have open.');
+            self::assertSame([], self::body($this->api('GET', 'pages'))['drafts']);
+            self::assertSame(['anna'], self::body($this->api('GET', 'session'))['ask'] ?? null);
+        });
+        $this->being('admin', function () use ($draft): void {
+            self::assertSame(200, $this->api('POST', "drafts/$draft/take")['status']);
+            $this->publishDraftOn(self::KURS);
+        });
+        self::assertSame('Kurs am Hafen', $this->live('title'));
+
+        $this->become($this->ids['editor'], 'editor');
+        self::assertSame(200, $this->being('editor', fn (): int => $this->api('GET', 'pages/' . self::KURS)['status']));
+    }
+
+    public function testWhoLooksAfterTheAccountsFromNowOnNeedsASecondFactorFirst(): void
+    {
+        $this->become($this->ids['areas'], 'admin');
+
+        self::assertSame([403, 'enrol'], [($answer = $this->api('GET', 'pages'))['status'], self::body($answer)['code'] ?? null]);
+        self::assertSame('enrol', self::body($this->api('GET', 'session'))['stage'] ?? null, 'The session goes on where it needs to.');
+    }
+
+    public function testSomebodyAlwaysLooksAfterTheAccounts(): void
+    {
+        self::assertSame(409, $this->being('admin', fn (): int => $this->api('PUT', "accounts/{$this->ids['admin']}/role", ['role' => 'editor'])['status']));
+        self::assertSame(400, $this->being('admin', fn (): int => $this->api('PUT', "accounts/{$this->ids['editor']}/role", ['role' => 'chefin'])['status']));
+        self::assertSame(403, $this->being('editor', fn (): int => $this->api('PUT', "accounts/{$this->ids['areas']}/role", ['role' => 'admin'])['status']));
+    }
+
+    public function testASiteWithoutAreasHasNoSuchRole(): void
+    {
+        $schema = $this->release() . '/site/schema.php';
+        file_put_contents($schema, str_replace("->area('Neues', new: 'Neue Nachricht', icon: 'news')", '', (string) file_get_contents($schema)));
+
+        self::assertSame(400, $this->being('admin', fn (): int => $this->api('POST', 'accounts', ['email' => 'neu@backstube-moewe.test', 'role' => 'areas'])['status']));
+        self::assertNotTheirs($this->api('GET', 'pages/' . self::OFEN), 'Whoever had it may change nothing now.');
+    }
+
+    public function testTheConsoleInvitesSomeoneForTheAreasToo(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['user:create', '--areas', 'ole@backstube-moewe.test']);
+        self::assertSame(0, $exitCode, $stdout);
+        $made = self::decode($stdout);
+        self::assertSame(['areas', 'invited'], [self::text($made, 'account', 'role'), self::text($made, 'account', 'status')]);
+        self::assertSame(1, preg_match('~\Ahttps://[^/]+/panel/#/willkommen/([A-Za-z0-9_-]{43})\z~', self::text($made, 'link'), $link));
+
+        $in = $this->request('POST', '/panel/api/password', ['Content-Type' => 'application/json'], (string) json_encode(['token' => $link[1] ?? '', 'password' => self::THEIR_PASSWORD]));
+
+        self::assertSame([200, 'areas'], [$in['status'], self::text(self::decode($in['body']), 'account', 'role')]);
+    }
+
+    /** @return array<mixed> the account as the admin sees it after */
+    private function become(string $account, string $role): array
+    {
+        $changed = $this->being('admin', fn (): array => $this->api('PUT', "accounts/$account/role", ['role' => $role]));
+        self::assertSame(200, $changed['status'], $changed['body']);
+
+        return self::rows([self::body($changed)['account']])[0];
+    }
+
+    private function send(string $file): string
+    {
+        $sent = $this->request('PUT', '/panel/api/media', ['Cookie' => $this->anna['cookie'], 'X-Leporello-Csrf' => $this->anna['csrf'], 'X-Leporello-File-Name' => $file, 'Content-Type' => 'application/octet-stream'], (string) file_get_contents(__DIR__ . "/fixtures/media/$file"));
+        self::assertSame(201, $sent['status'], $sent['body']);
+
+        return self::text(self::body($sent), 'media', 'id');
+    }
+
+    private function delete(string $page, string $path): void
+    {
+        $whole = self::body($this->api('GET', "pages/$page"))['page'];
+        $gone = $this->api('PUT', "pages/$page/change-set", ['changeSet' => null, 'rev' => 0, 'changes' => [['field' => '$page', 'before' => $whole, 'after' => null], ['field' => '$path', 'before' => $path, 'after' => null]]]);
+        self::assertSame(200, $gone['status'], $gone['body']);
+        $this->publishDraftOn($page);
+    }
+
+    /** @return list<string> the Pages at the top that take a place, in another order than now */
+    private function topPages(): array
+    {
+        $top = array_filter(self::rows(self::body($this->api('GET', 'pages'))['pages']), static fn (array $page): bool => is_string($page['path']) && !str_contains($page['path'], '/') && $page['path'] !== 'home' && $page['template'] !== 'neuigkeit');
+
+        return array_reverse(array_values(array_filter(array_column($top, 'id'), is_string(...))));
+    }
+
+    /**
+     * The cookie a login leaves for the whole Site.
+     *
+     * @param 'admin'|'editor'|'areas' $role
+     */
+    private function editMark(string $role): string
+    {
+        return $this->being($role, fn (): string => explode(';', $this->request('GET', '/panel/api/session', ['Cookie' => $this->anna['cookie']])['headers']['set-cookie'] ?? '')[0]);
+    }
+}

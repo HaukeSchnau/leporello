@@ -184,7 +184,7 @@ final class AssistantTokensTest extends TestCase
     private function ben(): array
     {
         $this->createEditor($this->owner, self::BEN, self::BENS_PASSWORD);
-        $ben = $this->login(self::BEN, self::BENS_PASSWORD);
+        $ben = $this->panelSession(self::BEN, self::BENS_PASSWORD);
         [$secret, $id] = $this->createToken(as: $ben);
 
         return [$ben, $id, $secret];

@@ -168,6 +168,9 @@ final class Cli
           setup:secret   mint the one-time secret that creates the first admin
           user:create --admin <email>
                          create the first admin; reads LEPORELLO_SETUP_SECRET and LEPORELLO_PASSWORD
+          user:create --editor|--areas <email>
+                         invite someone who may change the whole Site, or only the Pages of its Areas, such
+                         as its news; prints a link that sets their password, once and for 3 days
           smtp:password  store the password of the mailbox the config names; reads LEPORELLO_SMTP_PASSWORD
           --version      print the version
 
@@ -220,6 +223,8 @@ final class Cli
                 count($arguments) === 2 && $arguments[0] === 'pull' => [0, (Pull::of($site, $arguments[1], (string) getenv('LEPORELLO_SNAPSHOT_TOKEN')))()],
                 $arguments === ['setup:secret'] => [0, ['setupSecret' => Accounts::of($site)->mintSetupSecret()]],
                 count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--admin'] => self::createFirstAdmin($site, $arguments[2]),
+                count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--editor'] => self::invite($site, $arguments[2], 'editor'),
+                count($arguments) === 3 && array_slice($arguments, 0, 2) === ['user:create', '--areas'] => self::invite($site, $arguments[2], 'areas'),
                 count($arguments) === 2 && $arguments[0] === 'publish' && Ids::isChangeSet($arguments[1]) => self::publish($site, $arguments[1]),
                 count($arguments) === 2 && $arguments[0] === 'publish' => throw new UsageError("{$arguments[1]} is not a Change set ID."),
                 count($arguments) >= 2 && $arguments[0] === 'media:import' => self::importMedia($site, array_slice($arguments, 1)),
@@ -486,6 +491,21 @@ final class Cli
         $account = Accounts::of($site)->createFirstAdmin((string) getenv('LEPORELLO_SETUP_SECRET'), $email, $password);
 
         return [0, ['account' => $account->toJson()]];
+    }
+
+    /**
+     * @param 'editor'|'areas' $role
+     * @return array{int, array<string, mixed>}
+     */
+    private static function invite(SiteFiles $site, string $email, string $role): array
+    {
+        if ($role === 'areas' && $site->schema()->areas() === []) {
+            throw new AccountError('The Site has no Areas. Give a Template area() in site/schema.php, or invite an editor.');
+        }
+        // A console keeps what it printed where others may read it, so the link doesn't last as long as one from the panel.
+        [$entry, $link] = Accounts::of($site)->invite($email, $role, seconds: Accounts::CONSOLE_SECONDS);
+
+        return [0, ['account' => $entry->toJson(), 'link' => $site->config()->origin() . "/panel/#/willkommen/$link->token"]];
     }
 
     /**

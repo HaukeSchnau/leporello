@@ -104,6 +104,9 @@ final readonly class GetPage implements Tool
         } catch (ContentError $e) {
             throw new ToolError("The page $path cannot be read: {$e->getMessage()} leporello check reports it.");
         }
+        if ($this->site->access?->mayRead($page) === false) {
+            throw new ToolError("The page $path is not online, and the person you work for may not change it.");
+        }
         $template = $schema->template($page->template)
             ?? throw new ToolError("The page $path has the template $page->template, which the Schema does not declare.");
 

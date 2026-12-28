@@ -120,7 +120,8 @@ final readonly class GetSite implements Tool
         $dump = $schema->toDump();
         $tree = UrlTree::of($this->site);
         $pages = new Pages($this->site->content, new AtomicFiles("{$this->site->content}/.changes/tmp"));
-        $live = $pages->all($schema);
+        $access = $this->site->access;
+        $live = array_filter($pages->all($schema), static fn (Page $page): bool => $access?->mayRead($page) !== false);
         if ($offset > 0 && $offset >= count($live)) {
             throw new ToolError('This cursor is out of date. Call get_site without a cursor to start over.');
         }
@@ -146,15 +147,15 @@ final readonly class GetSite implements Tool
         return [
             'site' => ['url' => $tree->origin, 'sourceLanguage' => $schema->sourceLanguage(), 'languages' => [$schema->sourceLanguage(), ...$schema->translationLanguages()]],
             'pages' => $listed,
-            ...($siteFields === null || $pages->pathOf(Page::SITE) === null ? [] : ['siteFields' => [
+            ...($siteFields === null || $access?->isWhole() === false || $pages->pathOf(Page::SITE) === null ? [] : ['siteFields' => [
                 'page' => Page::SITE,
                 'label' => $siteFields->label,
                 'fields' => self::fields($siteFields->toDump()['fields']),
                 'translations' => self::translations($pages->get(Page::SITE), $schema),
             ]]),
-            'templates' => self::templates($dump),
+            'templates' => array_values(array_filter(self::templates($dump), static fn (array $template): bool => $access?->mayCreate($template['name']) !== false)),
             'sectionTypes' => self::sectionTypes($dump),
-            ...$this->media($pages, $tree->origin),
+            ...$this->media($pages, array_column($live, 'id'), $tree->origin),
             'openProposals' => $this->openProposals($caller, $tree->origin, $schema->sourceLanguage()),
             ...($next < count($live) ? ['nextCursor' => base64_encode("pages:$next")] : []),
         ];
@@ -172,9 +173,10 @@ final readonly class GetSite implements Tool
      * Every image in the library with its metadata in the source language and the Pages that use it, and
      * every other file.
      *
+     * @param list<string> $readable the Pages the caller hears of
      * @return array{images: list<array<string, mixed>>, files: list<array<string, mixed>>}
      */
-    private function media(Pages $pages, string $origin): array
+    private function media(Pages $pages, array $readable, string $origin): array
     {
         $byPage = [];
         foreach (array_keys($pages->paths()) as $id) {
@@ -194,12 +196,12 @@ final readonly class GetSite implements Tool
                 continue;
             }
             $version = $file?->file();
-            if ($file === null || $version === null) {
+            if ($file === null || $version === null || $this->site->access?->mayUse($id) === false) {
                 continue;
             }
             $text = static fn (string $field): ?string => is_string($file->field($field)) ? $file->field($field) : null;
             $url = "$origin/media/$id/{$version['name']}";
-            $usedOn = array_values(array_unique(array_column($uses[$id] ?? [], 'page')));
+            $usedOn = array_values(array_intersect(array_unique(array_column($uses[$id] ?? [], 'page')), [...$readable, Page::SITE]));
             if (!isset($version['width'], $version['height'])) {
                 $files[] = [
                     'id' => $id,
@@ -256,7 +258,7 @@ final readonly class GetSite implements Tool
 
     /**
      * @param array<string, mixed> $dump
-     * @return list<array<string, mixed>>
+     * @return list<array{name: string, label: string, fields: list<array<string, mixed>>}>
      */
     private static function templates(array $dump): array
     {

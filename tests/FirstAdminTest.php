@@ -105,6 +105,17 @@ final class FirstAdminTest extends TestCase
         self::assertSame(0, $this->createAdmin(self::EMAIL, self::PASSWORD, $secret)[0], 'A refused attempt leaves the secret usable.');
     }
 
+    public function testAnEditorIsInvitedAndASiteWithoutAreasHasNobodyForThem(): void
+    {
+        [$exitCode, $stdout] = $this->leporello(['user:create', '--editor', self::EMAIL]);
+        self::assertSame(0, $exitCode, $stdout);
+        self::assertStringContainsString('"role":"editor"', str_replace(': ', ':', $stdout));
+
+        [$exitCode, $stdout, $stderr] = $this->leporello(['user:create', '--areas', 'rita@backstube-moewe.test']) + [2 => ''];
+        self::assertNotSame(0, $exitCode);
+        self::assertStringContainsString('The Site has no Areas.', $stdout . $stderr);
+    }
+
     public function testThePasswordIsRequired(): void
     {
         [$exitCode, $stdout] = $this->leporello(['user:create', '--admin', self::EMAIL], env: ['LEPORELLO_SETUP_SECRET' => $this->setupSecret()]);

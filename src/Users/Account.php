@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Leporello\Users;
 
-/** Someone who logs in to the panel: an `admin` of the agency or an `editor` of the client. */
+/** Someone who logs in to the panel: an `admin` of the agency, an `editor` of the client, or someone who works in the Site's `areas` alone. Access says what each may change. */
 final readonly class Account
 {
     /**
-     * @param 'admin'|'editor' $role
+     * @param 'admin'|'editor'|'areas' $role
      * @param ?string $name what the person calls themselves, null while they never said
      */
     public function __construct(

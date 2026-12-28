@@ -223,6 +223,7 @@ final readonly class Trash
      */
     private function startDraft(string $author, array $changes): void
     {
+        $this->publish->demand($changes);
         $head = (new ChangeLog("{$this->site->content}/.changes/log", $this->files))->head();
         $draft = ChangeSet::editing(Ids::newChangeSet(), ChangeSet::siteFormat("{$this->site->content}/.changes"), $author, TestHooks::now(), $head, $changes);
         $this->files->replace("{$this->site->content}/.changes/pending/$draft->id.json", $draft->toJson());

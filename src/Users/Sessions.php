@@ -104,6 +104,17 @@ final readonly class Sessions
         }
     }
 
+    /** Takes every session of the account back to $stage of the login, when more is asked of it than before. What its person has not saved stays in their tab. */
+    public function holdBack(Account $account, Stage $stage): void
+    {
+        foreach (glob("$this->folder/*.json") ?: [] as $file) {
+            $session = self::read($file);
+            if ($session?->accountId === $account->id && $session->stage !== $stage) {
+                $this->files->replace($file, Json::encode(['account' => $account->id, 'csrf' => $session->csrf, 'expiresAt' => min($session->expiresAt, time() + $stage->lifetimeSeconds()), 'stage' => $stage->value]));
+            }
+        }
+    }
+
     /** Deletes sessions that ran out long ago, so they do not pile up. */
     private function sweep(): void
     {

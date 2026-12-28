@@ -219,7 +219,7 @@ final class ProposalToolsTest extends TestCase
     {
         $this->createEditor($this->owner, 'ben@backstube-moewe.test', 'Roggen und Dinkel 42');
 
-        return $this->createToken(publish: true, as: $this->login('ben@backstube-moewe.test', 'Roggen und Dinkel 42'))[0];
+        return $this->createToken(publish: true, as: $this->panelSession('ben@backstube-moewe.test', 'Roggen und Dinkel 42'))[0];
     }
 
     /** @return list<string> the tool names `tools/list` shows the token, in order */

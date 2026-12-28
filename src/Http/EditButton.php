@@ -7,12 +7,13 @@ namespace Leporello\Http;
 use Leporello\Render\Renderer;
 use Leporello\SiteFiles;
 use Leporello\TestHooks;
+use Leporello\Users\Access;
 use Leporello\Users\Accounts;
 use Leporello\Users\Sessions;
 use Leporello\Users\Stage;
 
 /**
- * "Seite bearbeiten" on every public Page, for a browser that is logged in to the panel. It opens that
+ * "Seite bearbeiten" on every public Page that the person may change, for a browser that is logged in to the panel. It opens that
  * Page in the panel.
  *
  * The session's own cookie stays with `/panel/`. A login sets a second one for the whole Site, the
@@ -167,11 +168,12 @@ final readonly class EditButton
         [$status, $body, $headers] = $answer;
         [$mark, $away] = explode('.', $cookie, 2) + [1 => '0'];
         $session = Sessions::of($this->site)->marked($mark);
-        if ($session === null || $session->stage !== Stage::Full || Accounts::of($this->site)->find($session->accountId) === null) {
+        $account = $session?->stage === Stage::Full ? Accounts::of($this->site)->find($session->accountId) : null;
+        if ($session === null || $account === null) {
             return [$status, $body, $headers + ['Set-Cookie' => self::cleared()]];
         }
         $page = $status === 200 && $method === 'GET' && !isset($headers['Content-Type']) && (int) $away <= TestHooks::time() ? $renderer->pageAt($path) : null;
-        if ($page === null) {
+        if ($page === null || Access::of($this->site, $account)->mayChange($page) !== true) {
             return $answer;
         }
 

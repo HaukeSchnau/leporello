@@ -25,8 +25,8 @@ use Leporello\Users\Account;
 use Leporello\Users\AssistantTokens;
 
 /**
- * The panel's API under `proposals/`, where any person who is logged in reviews what an Assistant
- * proposed. PanelApi has checked the session, and the CSRF token on a write.
+ * The panel's API under `proposals/`, where a person reviews what an Assistant proposed on
+ * what they may change. PanelApi has checked the session, the Right, and the CSRF token on a write.
  *
  *     GET    proposals                             the open ones
  *     GET    proposals/<cs_>                       one, open or decided, with its `hash`
@@ -71,7 +71,7 @@ final readonly class ProposalApi
                 'status' => $set->status,
                 'note' => $set->note(),
                 'assistant' => $this->assistant($set),
-            ], $this->proposals->open())]);
+            ], array_values(array_filter($this->proposals->open(), fn (ChangeSet $set): bool => $this->site->access?->covers($set->changes) !== false)))]);
         }
         $id = $parts[0];
         if (!Ids::isChangeSet($id)) {

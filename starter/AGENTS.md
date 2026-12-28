@@ -199,6 +199,7 @@ Template::make('neuigkeit', 'Neuigkeit')->under('aktuelles')->newestFirst('datum
 
 - `->under('aktuelles')` keeps its Pages right under `content/aktuelles/`, so "+ Neue Seite" doesn't ask the client where news belongs. If a client moves that folder, a new Page may lie anywhere until you name the new path.
 - `->newestFirst('datum')` lists them by that date Field in the panel, `$pages->of()`, `children()` and the menu. Without it, Pages stand as the client drags them and then by folder name, `jahrgang-5` before `jahrgang-10`.
+- `->area('Aktuelles', new: 'Neuigkeit schreiben', icon: 'news')` gives them a list of their own in the panel. It also lets an admin invite someone who may change the Pages of the Areas and nothing else of the Site.
 - `->once()` is for a Template with one Page, such as the home Page or the legal notice.
 - `->description('…')` says what its Pages are for, in a few words. The panel shows it where a new Page may become one of several kinds.
 - `->default(…)` on a Field of a Template is what a new Page starts with. A date Field takes `'today'`.

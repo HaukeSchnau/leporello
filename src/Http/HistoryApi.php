@@ -90,6 +90,9 @@ final class HistoryApi
     /** @var array<string, array<string, mixed>>|null */
     private ?array $uses = null;
 
+    /** @var list<int>|null */
+    private ?array $theirs = null;
+
     public function __construct(private readonly SiteFiles $site)
     {
         $files = new AtomicFiles("$site->content/.changes/tmp");
@@ -123,7 +126,8 @@ final class HistoryApi
             $set = $seq < $before ? $this->log->changeSet($seq) : null;
             foreach ($set === null || !$set->isShownInHistory() ? [] : $this->entries($seq, $set) as $entry) {
                 $key = $entry['record'] . ' ' . ($entry['who']['id'] ?? $entry['who']['name']);
-                if (($record === null || $entry['record'] === $record || $entry['record'] === null) && !(isset($query['once']) && isset($seen[$key]))) {
+                $isTheirs = $entry['record'] === null ? $this->site->access?->covers($set->changes ?? []) !== false : $this->site->access?->mayChange($entry['record']) !== false;
+                if ($isTheirs && ($record === null || $entry['record'] === $record || $entry['record'] === null) && !(isset($query['once']) && isset($seen[$key]))) {
                     $seen[$key] = true;
                     $entries[] = $entry;
                 }
@@ -150,7 +154,8 @@ final class HistoryApi
      */
     private function seqs(?string $who, ?string $record): iterable
     {
-        if ($who === null && $record === null) {
+        $theirs = $this->theirs();
+        if ($who === null && $record === null && $theirs === null) {
             for ($seq = $this->log->head(), $oldest = max(1, $this->log->oldest()); $seq >= $oldest; $seq--) {
                 yield $seq;
             }
@@ -167,16 +172,31 @@ final class HistoryApi
             $who === null => $of,
             default => array_intersect($of, $by),
         };
-        $seqs = array_unique($seqs);
+        $seqs = array_unique($theirs === null ? $seqs : ($who === null && $record === null ? $theirs : array_intersect($seqs, $theirs)));
         rsort($seqs);
         yield from $seqs;
+    }
+
+    /** @return list<int>|null the entries on what the person may change, or null for all, when that is the whole Site */
+    private function theirs(): ?array
+    {
+        $access = $this->site->access;
+        if ($access === null || $access->isWhole()) {
+            return null;
+        }
+
+        return $this->theirs ??= array_merge([], ...array_map($this->history->of(...), array_values(array_filter($this->history->records(), static fn (string $record): bool => $access->mayChange($record) === true))));
     }
 
     /** @return list<array{id: string, name: string}> everyone the history names, by name, and who stands for what no person did */
     private function authors(): array
     {
         $people = [];
-        foreach (array_keys($this->history->authors()) as $author) {
+        $theirs = $this->theirs();
+        foreach ($this->history->authors() as $author => $seqs) {
+            if ($theirs !== null && array_intersect($seqs, $theirs) === []) {
+                continue;
+            }
             $who = $this->people->who($author);
             $people[$who['id'] ?? self::NOBODY] = $who['id'] === null ? People::NOBODY : $who['name'];
         }
@@ -401,7 +421,8 @@ final class HistoryApi
      */
     public function trash(array $drafts): array
     {
-        $items = $this->trash->items();
+        $access = $this->site->access;
+        $items = array_values(array_filter($this->trash->items(), static fn (array $item): bool => $access === null || ($item['page'] === null ? $access->mayChange($item['record']) === true : $access->mayCreate($item['page']->template))));
 
         return PanelApi::json(200, ['trash' => array_map(function (array $item) use ($items): array {
             $was = $item['page'] ?? $item['file'];

@@ -817,6 +817,7 @@ final readonly class EditingChangeSets
      */
     private function write(string $author, string $page, ?ChangeSet $set, array $changes): ?ChangeSet
     {
+        $this->publish->demand($changes);
         if ($changes === []) {
             if ($set !== null) {
                 $this->delete($set);
