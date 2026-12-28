@@ -34,6 +34,8 @@ final class Template
     private ?array $filter = null;
     private ?string $tone = null;
     private ?string $toneField = null;
+    /** @var array{field: string, hides: bool}|null */
+    private ?array $menuField = null;
 
     private function __construct(
         public readonly string $name,
@@ -145,6 +147,17 @@ final class Template
     public function toneField(string $field): self
     {
         $this->toneField = $field;
+
+        return $this;
+    }
+
+    /**
+     * The toggle Field by which the Site's layout decides whether the Page is in the menu: on when it is, or with
+     * $hides on when it isn't. The panel makes it one question with who sees the Page.
+     */
+    public function menuField(string $field, bool $hides = false): self
+    {
+        $this->menuField = ['field' => $field, 'hides' => $hides];
 
         return $this;
     }
@@ -304,6 +317,9 @@ final class Template
         if ($this->tone !== null && !$site->hasTone($this->tone)) {
             $problems[] = ['path' => $path, 'message' => "has the Tone $this->tone, which the Site does not declare"];
         }
+        if ($this->menuField !== null && !$this->field($this->menuField['field']) instanceof Toggle) {
+            $problems[] = ['path' => $path, 'message' => "is in the menu by {$this->menuField['field']}, which is not one of its toggle Fields"];
+        }
         if ($this->toneField !== null) {
             $field = $this->field($this->toneField);
             $strange = $field instanceof Select && !$field->isMultiple() ? array_filter($field->values(), static fn (string $tone): bool => !$site->hasTone($tone)) : null;
@@ -317,7 +333,7 @@ final class Template
         return $problems;
     }
 
-    /** @return array{label: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false|'unlisted', under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, fields: list<array<string, mixed>>} */
+    /** @return array{label: string, area?: array{label: string, new: string, icon: string, looksAhead?: true}, search?: false|'unlisted', under?: list<string>, once?: true, newestFirst?: string, paged?: int, filteredBy?: array{string, string}, tone?: string, toneField?: string, menuField?: array{field: string, hides?: true}, fields: list<array<string, mixed>>} */
     public function toDump(): array
     {
         return ['label' => $this->label]
@@ -330,6 +346,7 @@ final class Template
             + ($this->filter === null ? [] : ['filteredBy' => $this->filter])
             + ($this->tone === null ? [] : ['tone' => $this->tone])
             + ($this->toneField === null ? [] : ['toneField' => $this->toneField])
+            + ($this->menuField === null ? [] : ['menuField' => ['field' => $this->menuField['field']] + ($this->menuField['hides'] ? ['hides' => true] : [])])
             + ['fields' => $this->fields->toDump()];
     }
 }

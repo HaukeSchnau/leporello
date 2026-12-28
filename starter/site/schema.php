@@ -223,7 +223,7 @@ return Site::make()
         Template::make('termin', 'Termin')->area('Termine', new: 'Neuer Termin', icon: 'calendar')->under('termine')->newestFirst('start')->fields(
             $titel(),
             Date::make('start', 'Beginn')->required()->withTime(),
-            Date::make('ende', 'Letzter Tag')->help('Nur wenn der Termin mehrere Tage dauert. Danach verschwindet er aus der Liste.'),
+            Date::make('ende', 'Letzter Tag')->after('start')->help('Nur wenn der Termin mehrere Tage dauert. Danach verschwindet er aus der Liste.'),
             $kurztext(),
             Select::make('kategorie', 'Kategorie')->options(kurs: 'Kurs', fest: 'Fest', markt: 'Markt'),
             Toggle::make('ausgebucht', 'Ausgebucht'),

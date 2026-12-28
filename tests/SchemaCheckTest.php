@@ -70,6 +70,22 @@ final class SchemaCheckTest extends TestCase
                 ['path' => 'templates/angebot', 'message' => 'is an area, a list of many Pages, but the Site has one of it at most'],
             ],
         ];
+        yield 'a setting that is no Field of a Template' => [
+            ["Image::make('bild', 'Bild'),\n            )," => "Image::make('bild', 'Bild')->setting(),\n            ),"],
+            [['path' => 'sectionTypes/hero/bild', 'message' => 'is a setting, which only a Field of a Template can be: the panel shows it beside the address of a Page']],
+        ];
+        yield 'a group that other Fields interrupt' => [
+            ["Time::make('einlass', 'Einlass')" => "Time::make('einlass', 'Einlass')->group('Zeiten')", "Toggle::make('ausgebucht', 'Ausgebucht')" => "Toggle::make('ausgebucht', 'Ausgebucht')->group('Zeiten')"],
+            [['path' => 'templates/termin/ausgebucht', 'message' => 'is in the group Zeiten, which other Fields interrupt; put the Fields of a group one after the other']],
+        ];
+        yield 'an end of something that is no date' => [
+            ["Tel::make('telefon', 'Telefon')" => "Tel::make('telefon', 'Telefon'), Date::make('frist', 'Frist')->after('telefon')"],
+            [['path' => 'templates/termin/frist', 'message' => 'comes after telefon, which is no date above it among the same Fields']],
+        ];
+        yield 'a menu by a Field that is no toggle' => [
+            ["Template::make('artikel', 'Artikel')" => "Template::make('artikel', 'Artikel')->menuField('title')"],
+            [['path' => 'templates/artikel', 'message' => 'is in the menu by title, which is not one of its toggle Fields']],
+        ];
         yield 'an invalid preset, used in every Template' => [
             ["\$titel = static fn () => Text::make('title', 'Titel')->required()->maxLength(70);" => "\$titel = static fn () => Select::make('title', 'Titel')->required();"],
             [

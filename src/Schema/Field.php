@@ -25,6 +25,8 @@ abstract class Field
     private ?string $help = null;
     private bool $required = false;
     private ?When $when = null;
+    private ?string $group = null;
+    private bool $setting = false;
     private bool $searched = true;
     /** @var list<string>|string|int|float|bool|null */
     private array|string|int|float|bool|null $default = null;
@@ -74,6 +76,32 @@ abstract class Field
         return $this;
     }
 
+    /** Puts the Field under a short heading in the panel, together with those beside it that name the same one. */
+    public function group(string $heading): static
+    {
+        $this->group = $heading;
+
+        return $this;
+    }
+
+    public function heading(): ?string
+    {
+        return $this->group;
+    }
+
+    /** Puts the Field of a Template under "Einstellungen" in the panel, beside the Page's address: what is about the Page rather than on it. */
+    public function setting(): static
+    {
+        $this->setting = true;
+
+        return $this;
+    }
+
+    public function isSetting(): bool
+    {
+        return $this->setting;
+    }
+
     public function condition(): ?When
     {
         return $this->when;
@@ -109,11 +137,13 @@ abstract class Field
         return $this->default;
     }
 
-    /** @return array<string, mixed> the dump entry: name, type, label, help, required, when, default, translatable, search, then the type's rules */
+    /** @return array<string, mixed> the dump entry: name, type, label, help, group, setting, required, when, default, translatable, search, then the type's rules */
     final public function toDump(): array
     {
         return ['name' => $this->name, 'type' => $this->type(), 'label' => $this->label]
             + ($this->help === null ? [] : ['help' => $this->help])
+            + ($this->group === null ? [] : ['group' => $this->group])
+            + ($this->setting ? ['setting' => true] : [])
             + ($this->required ? ['required' => true] : [])
             + ($this->when === null ? [] : ['when' => $this->when->toDump()])
             + ($this->default === null ? [] : ['default' => $this->default])

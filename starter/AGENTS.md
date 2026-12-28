@@ -81,6 +81,9 @@ A phone number, an address, footer links, a slogan, social profiles, a banner: w
 | A Field that is needed only sometimes | `Text::make('ortsname', 'Name des Ortes')->required()->when('ort', 'anderer')`, below the select or toggle it follows. While it is hidden it keeps its value, isn't required and is empty in the template |
 | A Field that means something only beside a link, an image or a file | `Select::make('format', 'Format des Videos')->options(…)->whenFilled('video')`, below that Field |
 | A date that may have a time | `Date::make('start', 'Beginn')->withTime(optional: true)`. `withTime()` alone asks for a time in every value. In the template `$page->start->hasTime()` tells an event that lasts all day, and `Calendar` writes it as one |
+| The end of an event | `Date::make('ende', 'Ende')->withTime(optional: true)->after('start')`, below the date it ends. It never lies before the start, the panel asks for a time alone while both are on one day, and an event that moves takes its end along |
+| A long form in parts | `->group('Kopfbereich')` on each Field of a part, one after the other. They stand under that heading |
+| A Field about the Page rather than on it | `->setting()` on a Field of a Template, such as a text for search engines. It stands under "Einstellungen", beside the address |
 | One background for the whole Page | Leave `tones()` off the Section types, and set the Tone on the Template: `->tone('dunkel')`, or `->toneField('grund')` for a select whose options are Tones. `<body data-tone="<?= $page->tone() ?>">` gives it to the layout. Such a Section then paints no background of its own, so `body[data-tone="dunkel"] { background: var(--himmel) }` in `site/theme.css` shows behind it |
 | Many pictures | `Items` with one `Image` and at most two short Fields. The panel shows it as a grid |
 | A list with other entries or another order per language | `Items::make('logos', 'Logos')->perLanguage()->fields(…)`. English shows the German list until someone gives it its own in the panel. The template prints it like any list |
@@ -158,7 +161,7 @@ Templates, the layout and parts name all three, and `check` finds a wrong name o
 
 ## The menu
 
-`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Öffentlich" in the panel also decides whether lists, cards and the search show a Page, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, and leave out both in the layout:
+`$menu` holds every listed Page at the top of the Site, and the home Page is always its first entry. "Nur mit Link" in the panel takes a Page out of lists, cards and the search too, so it is the wrong switch for a Page that should only leave the menu. Give its Template a switch of its own, name it with `->menuField('ohneMenue', hides: true)` on the Template, and leave out both in the layout. The panel then asks one question, "Wer sieht die Seite?", with "Alle, auch im Menü", "Alle, aber nicht im Menü" and "Nur mit Link":
 
 ```php
 Toggle::make('ohneMenue', 'Nicht im Menü zeigen')->help('Die Seite steht weiter auf Karten, in Listen und in der Suche.')
