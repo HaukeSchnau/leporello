@@ -225,8 +225,11 @@ test("a press on a photo's button counts, though the page beside it arrives in t
   await bild(page).getByRole("button", { name: "Aus den Fotos wählen" }).hover()
   await page.mouse.down()
   arrive()
-  await expect(page.frameLocator('iframe[title="Vorschau der Seite"]').locator("[data-selected]").first()).toBeVisible()
+  const selected = page.frameLocator('iframe[title="Vorschau der Seite"]').locator("[data-selected]").first()
+  // The page is there, and takes its place once the press is over.
+  await expect(selected).toBeAttached()
   await page.mouse.up()
+  await expect(selected).toBeVisible()
   await expect(bild(page).getByRole("radiogroup", { name: "Fotos" })).toBeVisible()
 })
 

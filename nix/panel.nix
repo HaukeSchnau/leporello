@@ -111,7 +111,8 @@ in
         cp -r ${bundle} dist
         # In memory, for the reason flake.nix gives.
         if [ -w /dev/shm ]; then export TMPDIR=/dev/shm; fi
-        bun run test:browser
+        # Tower gives all its builds 5 GB together. Two of these runs with six browsers each took more, and tests died.
+        bun run test:browser --workers=4
       '';
       installPhase = "touch $out";
     };

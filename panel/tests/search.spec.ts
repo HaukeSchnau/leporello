@@ -96,7 +96,7 @@ for (const width of WIDTHS) {
       await shoot(page, `pdf-${width}`)
       const download = page.waitForEvent("download")
       await link.click()
-      expect((await download).suggestedFilename()).toMatch(/^[0-9a-f]{16}\.pdf$/)
+      expect((await download).suggestedFilename()).toBe("Kursprogramm-Brotbackkurs.pdf")
     })
   })
 }
