@@ -125,7 +125,7 @@ for (const width of [1440, 390]) {
       await field.getByLabel("Foto hochladen").setInputFiles(photo)
       await expect(field).toContainText("Brotkorb")
       await expect(page.getByText("Gespeichert")).toBeVisible()
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 
       const [id] = await uploaded(site)
@@ -143,7 +143,7 @@ for (const width of [1440, 390]) {
       await bild.getByRole("radiogroup", { name: "Fotos" }).getByRole("radio", { name: "Brotkorb" }).click()
       await expect(bild).toContainText("Brotkorb")
       await expect(page.getByText("Gespeichert")).toBeVisible()
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       expect(JSON.parse(await site.read("content/termine/brotbackkurs/page.json")).fields.bild).toBe(id)
     })

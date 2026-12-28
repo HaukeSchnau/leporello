@@ -15,7 +15,7 @@ export const viewAtom = Atom.make<View>(START).pipe(Atom.keepAlive)
 
 const CHOICES: ReadonlyArray<Choice> = [
   ...(["pdf", "audio", "video"] as const).map((kind): Choice => ({ key: kind, label: Kind.PLURAL[kind], takes: (file) => Kind.of(file.type) === kind })),
-  { key: "unused", label: "Nicht verwendet", takes: isUnused },
+  { key: "unused", label: "Auf keiner Seite", takes: isUnused },
 ]
 
 const byName = new Intl.Collator("de", { numeric: true, sensitivity: "base" })

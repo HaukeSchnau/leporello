@@ -31,7 +31,7 @@ const open = async (page: Page, title: string) => {
 }
 
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("online")
 }
 
@@ -187,7 +187,7 @@ for (const width of [1440, 390]) {
       await expect(name).toBeVisible()
       const missing = page.getByRole("button", { name: "„Name des Ortes“ fehlt noch" })
       await expect(missing, "What just appeared is no mistake yet.").toHaveCount(0)
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(missing).toBeVisible()
       await shot(page, "feld-erscheint", width)
       await missing.press("Enter")

@@ -128,7 +128,7 @@ for (const width of [1440, 390]) {
       await field.getByRole("radio", { name: /^film/ }).click({ force: true })
       await expect(field.locator("video.player")).toHaveCount(1)
       await expect(status(page)).toContainText("Gespeichert")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("online")
 
       const kurs = JSON.parse(await site.read("content/termine/brotbackkurs/page.json"))

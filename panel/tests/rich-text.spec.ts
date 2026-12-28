@@ -16,7 +16,7 @@ const open = async (page: Page, site: Site, title: string) => {
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 
@@ -130,18 +130,18 @@ for (const width of [1440, 390]) {
 
       const dialog = page.getByRole("dialog", { name: "Wohin führt der Link?" })
       const linked = (href: string) => ({ type: "doc", content: [paragraph(text("Zum Kurs", { type: "link", attrs: { href } }))] })
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect(dialog.getByRole("alert")).toContainText("Wähl aus, wohin der Link führen soll.")
       const address = dialog.getByRole("combobox", { name: "Wohin soll der Link führen?" })
       for (const typed of ["javascript:alert(1)", "ftp://example.org/", "nirgends"]) {
         await address.fill(typed)
         await expect(dialog.getByRole("option")).toHaveCount(0)
-        await dialog.getByRole("button", { name: "Übernehmen" }).click()
+        await dialog.getByRole("button", { name: "Link setzen" }).click()
         await expect(dialog.getByRole("alert")).toContainText("Wähl aus, wohin der Link führen soll.")
       }
       // An address that was typed counts, also for whoever goes straight on.
       await address.fill("example.org/kurs")
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect(dialog).toBeHidden()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked("https://example.org/kurs"))
 
@@ -152,7 +152,7 @@ for (const width of [1440, 390]) {
       await expect(address).toHaveValue("https://example.org/kurs")
       await page.keyboard.type("kurse@example.org")
       await page.keyboard.press("Enter")
-      await expect(dialog.getByRole("button", { name: "Übernehmen" })).toBeFocused()
+      await expect(dialog.getByRole("button", { name: "Link setzen" })).toBeFocused()
       await page.keyboard.press("Enter")
       await expect(dialog).toBeHidden()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked("mailto:kurse@example.org"))
@@ -160,7 +160,7 @@ for (const width of [1440, 390]) {
       await editor.getByRole("link", { name: "Zum Kurs" }).click()
       await page.keyboard.press("ControlOrMeta+k")
       await chooseTarget(dialog, "brotback", /^Brotbackkurs/)
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect(dialog).toBeHidden()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual(linked(KURS))
     })
@@ -177,7 +177,7 @@ for (const width of [1440, 390]) {
       await link.click()
       await expect(dialog.getByRole("button", { name: "Abbrechen" }), "One way out, not two.").toHaveCount(1)
       await chooseTarget(dialog, "brotback", /^Brotbackkurs/)
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Zu den "), text("Möwen-Kursen", href), text(" gehen"))] })
 
       // Escape leaves the window with the search in it, and the cursor is back in the text.
@@ -193,7 +193,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.type(": ")
       await link.click()
       await chooseTarget(dialog, "brotback", /^Brotbackkurs/)
-      await dialog.getByRole("button", { name: "Übernehmen" }).click()
+      await dialog.getByRole("button", { name: "Link setzen" }).click()
       await expect.poll(() => after(page, ARTIKEL, "text")).toEqual({ type: "doc", content: [paragraph(text("Zu den "), text("Möwen-Kursen", href), text(" gehen: "), text("Brotbackkurs", href))] })
     })
 
@@ -379,7 +379,7 @@ for (const width of [1440, 390]) {
       await toolbar.getByRole("button", { name: "Link" }).click()
       await page.keyboard.type("https://example.org/dinkel?sorte=1&gross=ja")
       await page.keyboard.press("Enter")
-      await expect(page.getByRole("dialog").getByRole("button", { name: "Übernehmen" })).toBeFocused()
+      await expect(page.getByRole("dialog").getByRole("button", { name: "Link setzen" })).toBeFocused()
       await page.keyboard.press("Enter")
       // The editor takes the focus back a frame after the dialog closes.
       await expect(editor).toBeFocused()

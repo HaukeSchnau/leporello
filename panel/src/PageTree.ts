@@ -52,6 +52,12 @@ export const called = (page: Api.PageSummary): string => purpose(page) ?? page.t
 /** The addresses the law gives a Page for, which somebody opens once in years. */
 const LEGAL = /^(?:impressum|datenschutz(?:erklaerung)?|barrierefreiheit(?:serklaerung)?|agb|widerruf(?:sbelehrung)?|cookies?)$/
 
+/** Those people look for by name, the most wanted first. */
+const WANTED = [/^impressum$/, /^datenschutz/, LEGAL]
+
+/** How soon a Page is named among those hardly anyone opens: the lower, the sooner. */
+export const wanted = (path: string): number => WANTED.filter((names) => !names.test(path)).length
+
 /** Whether hardly anyone opens a Page: at the top, alone, and in no menu or there by law, such as the one for wrong addresses. */
 export const isRare = ({ page, path, children }: Folder): boolean => page !== null && !path.includes("/") && children.length === 0 && page.created !== true && (page.status === "unlisted" || LEGAL.test(path))
 

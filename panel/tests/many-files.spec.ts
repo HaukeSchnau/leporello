@@ -207,10 +207,10 @@ for (const width of [1440, 390]) {
       const title = formular(page).getByRole("textbox", { name: "Titel", exact: true })
       await title.fill("Der Hafen")
       await expect(status(page)).toContainText("Gespeichert")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
-      await page.getByRole("button", { name: "1 Änderung rückgängig machen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
+      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
-      await expect(status(page)).toContainText("Rückgängig gemacht.")
+      await expect(status(page)).toContainText("Zurückgenommen.")
       expect(await titles(site)).toEqual(["Eins", "Zwei"])
     })
 
@@ -267,7 +267,7 @@ for (const width of [1440, 390]) {
       await page.reload()
       await expect(page.getByText("„Eins“ ist auf dem Server nicht mehr vollständig")).toBeVisible()
       const read = page.waitForResponse("**/panel/api/media/lost")
-      await page.getByRole("button", { name: "Ausblenden" }).click()
+      await page.getByRole("button", { name: "Meldung schließen" }).click()
       await read
       const asked = page.waitForResponse(publish)
       await page.reload()
@@ -290,7 +290,7 @@ for (const width of [1440, 390]) {
       await zeile.fill("Null")
       await zeile.blur()
       await refused
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("fehlt noch")
       await removeEntry(gallery, "Eintrag 1")
 
@@ -298,7 +298,7 @@ for (const width of [1440, 390]) {
 
       await expect(gallery.locator(".li .li-name")).toHaveText(["Eins"])
       await expect(status(page)).toContainText("Gespeichert")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("online")
     })
 
@@ -326,7 +326,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Control+Shift+Z")
       await expect(gallery.locator(".li")).toHaveCount(3)
       await expect(status(page)).toContainText("Gespeichert")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("online")
       const [eins, drei, zwei] = await uploaded(site)
       const kurs = JSON.parse(await site.read("content/termine/brotbackkurs/page.json"))
@@ -354,8 +354,8 @@ for (const width of [1440, 390]) {
       const waits = page.getByRole("banner").getByRole("link", { name: "Noch 1, 2 warten auf Brotbackkurs" })
       await expect(waits).toBeVisible()
       await shot(page, "wartet", width)
-      // It shares its row with "Einplanen", which a phone has no second one for.
-      const [signBox, planBox] = [await waits.boundingBox(), await page.getByRole("button", { name: "Einplanen" }).boundingBox()]
+      // It shares its row with "Später veröffentlichen", which a phone has no second one for.
+      const [signBox, planBox] = [await waits.boundingBox(), await page.getByRole("button", { name: "Später veröffentlichen", exact: true }).boundingBox()]
       expect(Math.abs((signBox?.y ?? 0) + (signBox?.height ?? 0) / 2 - (planBox?.y ?? 0) - (planBox?.height ?? 0) / 2)).toBeLessThan(6)
       expect(await waits.locator("span").evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
@@ -373,7 +373,7 @@ for (const width of [1440, 390]) {
       await expect(names).toHaveCount(0)
       await page.keyboard.press("Control+Shift+Z")
       await expect(names).toHaveText(["Eins", "Zwei", "Drei", "Vier"])
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("online")
       expect(JSON.parse(await site.read("content/termine/brotbackkurs/page.json")).fields.galerie).toHaveLength(4)
     })
@@ -435,7 +435,7 @@ for (const width of [1440, 390]) {
       await expect(left).toContainText("waren 2 Dateien noch nicht hochgeladen: „Zwei.jpg“, „Drei.jpg“.")
       await expect(left).toContainText("1 Datei ist hochgeladen, aber noch nicht auf der Seite „Brotbackkurs“: „Eins.jpg“.")
       await shot(page, "sitzung", width)
-      await left.getByRole("button", { name: "Ausblenden" }).press("Enter")
+      await left.getByRole("button", { name: "Meldung schließen" }).press("Enter")
       await expect(left).toHaveCount(0)
       await page.reload()
       await expect(page.getByRole("navigation", { name: "Bereiche" })).toBeVisible()
@@ -472,7 +472,7 @@ for (const width of [1440, 390]) {
       const kinds = library(page).getByRole("group", { name: "Zeigen" })
       await search.fill("brot")
       await expect(files(page)).toHaveCount(1)
-      await kinds.getByRole("button", { name: "Nicht verwendet" }).press("Enter")
+      await kinds.getByRole("button", { name: "Auf keiner Seite" }).press("Enter")
       await expect(files(page)).toHaveCount(0)
       await search.fill("")
       await expect(library(page)).toContainText("60 von 1.000")

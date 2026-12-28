@@ -36,7 +36,7 @@ const raum = (page: Page) => page.getByRole("textbox", { name: "Raum", exact: tr
 const status = (page: Page) => page.locator(".bar-status")
 const saved = (page: Page, count = 1) => expect(status(page)).toContainText(`Gespeichert: ${count === 1 ? "1 Änderung" : `${count} Änderungen`}`)
 const publish = async (page: Page) => {
-  await page.locator(".bar").getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.locator(".bar").getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht.")
 }
 /** The panel looks again, as every 30 seconds and whenever its window comes back. */
@@ -73,6 +73,9 @@ for (const width of [1440, 390]) {
       await waiting.getByRole("link").click()
       await expect(line(page, "ben schreibt gerade hier.")).toBeVisible()
       await shot(page, "beside")
+      await page.goto(`${site.url}/panel/#/seiten`)
+      await expect(page.getByRole("navigation", { name: "Seiten" }).getByRole("link", { name: /^Brotbackkurs/ })).toContainText("Entwurf von ben")
+      await open(page, site)
 
       await line(page, "ben schreibt").getByRole("button", { name: "Ansehen" }).click()
       await expect(page.getByRole("heading", { name: "Entwurf von ben" })).toBeFocused()
@@ -81,12 +84,16 @@ for (const width of [1440, 390]) {
       await expect(heading.locator("ins")).toHaveText(" am Hafen")
       await shot(page, "draft")
 
-      await page.getByRole("button", { name: "Übernehmen" }).click()
+      await page.getByRole("button", { name: "Entwurf übernehmen" }).click()
       await expect(line(page, "Der Entwurf von ben gehört jetzt dir. Online ist davon noch nichts.")).toBeVisible()
       await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
       expect((await fields(site))["title"]).toBe("Brotbackkurs")
       await publish(page)
       expect((await fields(site))["title"]).toBe("Brotbackkurs am Hafen")
+      await page.goto(`${site.url}/panel/#/verlauf`)
+      await page.getByLabel("Von wem").selectOption({ label: "ben" })
+      await expect(page.getByRole("list", { name: "Alle Änderungen" }).getByRole("listitem")).toContainText(/Geschrieben von ben, veröffentlicht von dir, heute/)
+      await shot(page, "whose")
       await ben.context().close()
     })
   })
@@ -126,7 +133,7 @@ test("two drafts become one, but for what both changed, which stays with the col
   await saved(page)
 
   await line(page, "ben schreibt").getByRole("button", { name: "Ansehen" }).click()
-  await page.getByRole("button", { name: "Übernehmen" }).click()
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click()
 
   await expect(line(page, "Eine Stelle habt ihr beide geändert: Hier steht deine Fassung, die von ben bleibt offen.")).toBeVisible()
   await expect(titel(page)).toHaveValue("Brotbackkurs am Deich")
@@ -146,7 +153,7 @@ test("what someone types while a colleague takes their draft over is offered bac
   await saved(ben)
   await open(page, site)
   await line(page, "ben schreibt").getByRole("button", { name: "Ansehen" }).click()
-  await page.getByRole("button", { name: "Übernehmen" }).click()
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click()
   await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
 
   await raum(ben).fill("Keller")
@@ -185,15 +192,13 @@ test("a colleague's new Page opens as their draft, and is taken over from there"
   await page.getByRole("list", { name: "Noch nicht online" }).getByRole("link", { name: "Hoffest" }).click()
   await expect(page.getByRole("heading", { name: "Neue Seite von ben" })).toBeVisible()
   await expect(page.frameLocator('iframe[title="Die Seite mit dem Entwurf von ben"]').getByRole("heading", { level: 1 })).toHaveText("Hoffest")
-  await page.getByRole("button", { name: "Übernehmen" }).click()
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click()
   await expect(titel(page)).toHaveValue("Hoffest")
   await expect(page).toHaveURL(new RegExp(`#/seiten/${id}$`))
   await publish(page)
 
   // Nothing anyone wrote is at stake once it is online either.
-  await titel(page).fill("Hoffe")
-  await page.keyboard.press("Control+z")
-  await expect(page.locator(".bar")).not.toContainText("rückgängig machen")
+  await expect(page.locator(".bar")).not.toContainText("Veröffentlichung zurücknehmen")
   await page.locator(".bar").getByRole("button", { name: "Von der Website nehmen" }).click()
   await page.getByRole("button", { name: "Jetzt von der Website nehmen" }).click()
   await expect(status(page)).toContainText("Nicht mehr online.")

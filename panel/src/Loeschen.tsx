@@ -7,6 +7,7 @@ import { Library } from "./Library.ts"
 import { Link } from "./Link.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Modal } from "./RichTextInput.tsx"
 
 // The question before files are deleted: what else changes on the website, and what stays and why. The server
@@ -115,9 +116,9 @@ export function Deletion(props: { readonly files: ReadonlyArray<string>; readonl
           </button>
         ) : (
           <>
-            <button className="btn-pri" type="button" disabled={busy} onClick={() => void confirm()}>
+            <Press className="btn-pri" disabled={busy} onPress={() => confirm()}>
               {single ? "Löschen" : `${counted(going, plan.files.length)} löschen`}
-            </button>
+            </Press>
             <button className="btn-sm" type="button" onClick={onClose}>
               Abbrechen
             </button>

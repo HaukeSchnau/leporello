@@ -166,7 +166,7 @@ for (const width of [1440, 390]) {
       await page.clock.pauseAt(Date.now() + 60_000)
       await titel(page).fill("Brotbackkurs am Hafen")
 
-      await expect(status(page)).toContainText("Online ist noch der bisherige Stand")
+      await expect(status(page)).toContainText("Online ist noch die bisherige Fassung")
       await expect(status(page)).toContainText("Wird gespeichert …")
       expect(await draftTitle(page)).toBeUndefined()
 
@@ -182,7 +182,7 @@ for (const width of [1440, 390]) {
       await expect(status(page)).toContainText("Gespeichert")
       const reconnect = await cutOff(page)
       await titel(page).fill("Brotbackkurs am Deich")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
 
       const why = page.getByText("Noch nicht veröffentlicht. Deine letzten Änderungen ließen sich gerade nicht speichern.")
       await expect(why).toBeInViewport()
@@ -192,7 +192,7 @@ for (const width of [1440, 390]) {
       await shot(page, "veroeffentlichen-nicht-gespeichert", width)
 
       await reconnect()
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       await expect(why).toHaveCount(0)
       expect(await liveTitle(site)).toBe("Brotbackkurs am Deich")
@@ -257,7 +257,7 @@ for (const width of [1440, 390]) {
       await expect.poll(() => draftTitle(page)).toBe("Brotbackkurs am Hafen")
       await shot(page, "feld-weg", width)
       await gone.getByRole("button", { name: "Text kopieren" }).click()
-      await expect(gone.getByRole("button", { name: "Kopiert" })).toBeVisible()
+      await expect(gone.getByRole("button", { name: "Text kopiert" })).toBeVisible()
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("Hafenspeicher, zweiter Stock")
 
       // Undecided, it is still there the next time.
@@ -305,7 +305,7 @@ for (const width of [1440, 390]) {
       await titel(page).fill("Brotbackkurs am Hafen")
       await expect(offer(page)).toContainText("Brotbackkurs am Hafen")
 
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht")
       await page.reload()
       await expect(offer(page)).toContainText("Brotbackkurs am Hafen")
@@ -333,7 +333,7 @@ test("what is typed while Publish checks the live Site goes online too", async (
     await held.promise
     await route.continue()
   })
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await asked.promise
   await titel(page).fill("Brotbackkurs am Deich")
   held.resolve()
@@ -353,7 +353,7 @@ test("what is typed while a Publish is on its way stays, as the next draft", asy
     await held.promise
     await route.continue()
   })
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await asked.promise
   await titel(page).fill("Brotbackkurs am Deich")
   // Leaving the Field asks for an autosave at once.
@@ -377,7 +377,7 @@ test("a Publish that answers after the person went on leaves them on the Page th
     await held.promise
     await route.continue()
   })
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await asked.promise
   await open(page, "Kontakt")
   await expect(titel(page)).toHaveValue("Kontakt")
@@ -652,10 +652,10 @@ test("what is typed while the draft is being scheduled is the next draft", async
     await held.promise
     await route.continue()
   })
-  await page.getByRole("button", { name: "Einplanen" }).click()
-  const planning = page.getByRole("region", { name: "Einplanen" })
+  await page.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
+  const planning = page.getByRole("region", { name: "Später veröffentlichen" })
   await planning.getByLabel("Online ab").fill(`${new Date().getFullYear() + 1}-12-24T00:00`)
-  await planning.getByRole("button", { name: "Einplanen" }).click()
+  await planning.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
   await asked.promise
   await page.getByRole("textbox", { name: "Raum", exact: true }).fill("Hafenspeicher")
   await readLate(page)
@@ -680,7 +680,7 @@ test("what is typed while a Publish is on its way still shows when the Page is s
     await held.promise
     await route.continue()
   })
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await asked.promise
   await page.getByRole("textbox", { name: "Raum", exact: true }).fill("Hafenspeicher")
   await readLate(page)

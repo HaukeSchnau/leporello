@@ -9,6 +9,7 @@ use Leporello\Content\Ids;
 use Leporello\Content\Page;
 use Leporello\Content\Pages;
 use Leporello\Media\Library;
+use Leporello\Render\UrlTree;
 use Leporello\Schema\Site;
 
 /** What the Pages and files that a change mentions are called, those that are deleted too. */
@@ -18,6 +19,16 @@ final class Titles
     private array $known = [];
 
     public function __construct(private readonly Site $schema, private readonly Pages $pages, private readonly Library $library, private readonly History $history) {}
+
+    /** What the panel calls the live Page $id in every list: the start page and the one for wrong addresses go by what they are for. */
+    public static function purpose(Pages $pages, string $id): ?string
+    {
+        return match ($pages->pathOf($id)) {
+            'home' => 'Startseite',
+            UrlTree::MISSING => 'Hinweis bei falscher Adresse',
+            default => null,
+        };
+    }
 
     public function of(string $record): ?string
     {

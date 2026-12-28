@@ -29,7 +29,7 @@ const logIn = async (page: Page, site: Site, hash = "") => {
 
 const titel = (page: Page) => page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
-const planning = (page: Page) => page.getByRole("region", { name: "Einplanen" })
+const planning = (page: Page) => page.getByRole("region", { name: "Später veröffentlichen" })
 const onPage = (page: Page) => page.getByRole("region", { name: "Auf dieser Seite geplant" })
 
 /** Opens the Brotbackkurs, renames it, and asks to schedule that. */
@@ -38,14 +38,14 @@ const rename = async (page: Page, site: Site, title: string) => {
   await titel(page).fill(title)
   await titel(page).blur()
   await expect(status(page)).toContainText("Gespeichert")
-  await page.getByRole("button", { name: "Einplanen" }).click()
+  await page.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
   await expect(planning(page)).toBeVisible()
 }
 
 const schedule = async (page: Page, start: string, end: string) => {
   await planning(page).getByLabel("Online ab").fill(start)
   await planning(page).getByLabel("Wieder zurück am").fill(end)
-  await planning(page).getByRole("button", { name: "Einplanen" }).click()
+  await planning(page).getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
 }
 
 const pending = async (site: Site): Promise<ReadonlyArray<Record<string, unknown>>> => {
@@ -100,7 +100,7 @@ for (const width of [1440, 390]) {
       await titel(page).fill("Brotbackkurs im Winter")
       await schedule(page, START, END)
 
-      await expect(planning(page).getByRole("alert")).toContainText("Noch nicht eingeplant. Deine letzten Änderungen ließen sich gerade nicht speichern.")
+      await expect(planning(page).getByRole("alert")).toContainText("Noch nicht geplant. Deine letzten Änderungen ließen sich gerade nicht speichern.")
       expect(await pending(site)).toEqual([expect.objectContaining({ status: "editing" })])
       await shot(page, "einplanen-nicht-gespeichert")
     })
@@ -118,9 +118,9 @@ for (const width of [1440, 390]) {
       await shot(page, "warnung")
 
       await warning.getByRole("radio", { name: "Meine Fassung behalten" }).click()
-      await warning.getByRole("button", { name: "Übernehmen" }).click()
+      await warning.getByRole("button", { name: "Weiter mit dieser Auswahl" }).click()
       await expect(warning).toHaveCount(0)
-      await planning(page).getByRole("button", { name: "Einplanen" }).click()
+      await planning(page).getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
       await expect(onPage(page)).toBeVisible()
       expect((await pending(site)).map((set) => set.status)).toEqual(["approved"])
     })
@@ -155,8 +155,8 @@ for (const width of [1440, 390]) {
       await list.getByRole("button", { name: "Zurück in den Entwurf" }).click()
 
       await page.getByRole("radio", { name: "Meine Fassung behalten" }).click()
-      await page.getByRole("button", { name: "Übernehmen" }).click()
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Weiter mit dieser Auswahl" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht.")
       expect(await liveTitle(site)).toBe("Brotbackkurs im Advent")
       await expect(notice).toHaveCount(0)

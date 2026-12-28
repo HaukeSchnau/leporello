@@ -176,7 +176,7 @@ final class ProposeChangeTest extends TestCase
         $set = $this->pending()[self::str($result['id'])];
         self::assertSame(['2027-12-19T23:00:00Z', '2028-01-02T00:00:00Z'], [$set['publishAt'], $set['revertAt']], 'Stored in UTC.');
         self::assertSame(['2027-12-19T23:00:00Z', '2028-01-02T00:00:00Z'], [$result['publishAt'], $result['revertAt']]);
-        self::assertStringEndsWith('Nach der Freigabe geht er am 20.12.2027 um 00:00 Uhr live und wird am 02.01.2028 um 01:00 Uhr wieder zurückgenommen.', self::str($result['message']));
+        self::assertStringEndsWith('Nimmt ihn jemand an, geht er am 20.12.2027 um 00:00 Uhr live und wird am 02.01.2028 um 01:00 Uhr wieder zurückgenommen.', self::str($result['message']));
 
         $error = $this->toolError('propose_change', [
             'note' => 'Falsch herum',

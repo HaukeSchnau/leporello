@@ -108,6 +108,18 @@ final readonly class Uses
         return $byPage;
     }
 
+    /**
+     * Each live Page's references as the last Publish left them, for a caller that only says where a file is and holds no lock.
+     *
+     * @return array<string, array<string, list<Use>>> by Page, then by media ID
+     */
+    public function last(): array
+    {
+        $stored = $this->stored();
+
+        return $stored === null ? $this->now() : self::byPage($stored['uses']);
+    }
+
     /** The Pages as they are now: a Publish creates, moves and deletes some between two calls. */
     private function pages(): Pages
     {

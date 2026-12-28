@@ -341,7 +341,7 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await page.goto(`${site.url}/panel/#/seiten/${HOFFEST}`)
       await title(page).fill("Hoffest im Regen")
-      await expect(status(page)).toContainText(/Online ist noch der bisherige Stand\s*Gespeichert: 1 Änderung/)
+      await expect(status(page)).toContainText(/Online ist noch die bisherige Fassung\s*Gespeichert: 1 Änderung/)
       await expect(status(page)).toContainText("Gespeichert")
       await page.reload()
       await expect(act(page, "Schritt zurück")).toBeDisabled()

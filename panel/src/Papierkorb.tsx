@@ -6,7 +6,9 @@ import { Editor } from "./Editor.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Modal } from "./RichTextInput.tsx"
+import { Said } from "./Said.ts"
 import { When } from "./When.ts"
 
 const KINDS: Readonly<Record<string, string>> = { page: "Seite", image: "Bild", pdf: "PDF", audio: "Ton", video: "Film" }
@@ -33,17 +35,18 @@ const offerText = (offer: Api.Offer): string => {
   }
 }
 
-/** The deleted Pages and files, each with the way back. */
+/** The deleted Pages and files, and the drafts the person discarded in the last 30 days, each with the way back. */
 export function Papierkorb({ session }: { readonly session: Api.Session }) {
   const registry = useContext(RegistryContext)
   const [items, setItems] = useState<ReadonlyArray<Api.Deleted> | null>(null)
+  const [drafts, setDrafts] = useState<ReadonlyArray<Api.Dropped>>([])
   const [asked, setAsked] = useState<Asked | null>(null)
   const [erasing, setErasing] = useState<Api.Deleted | null>(null)
   const [done, setDone] = useState<{ readonly text: string; readonly record: string | null } | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const failed = useCallback((shown: string | Api.Unauthorized) => (typeof shown === "string" ? setProblem(shown) : Panel.signedOut(registry, shown)), [registry])
-  const load = useCallback(() => Attempt.run(Api.trash, setItems, failed), [failed])
+  const load = useCallback(() => Attempt.run(Api.trash, ({ trash, drafts }) => (setItems(trash), setDrafts(drafts)), failed), [failed])
   useEffect(() => {
     void load()
     // The list says it, and has the way back.
@@ -76,6 +79,23 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
     setBusy(false)
   }
 
+  /** A discarded draft goes back to being the person's own, and opens. */
+  const resume = async (draft: Api.Dropped) => {
+    setProblem(null)
+    setDone(null)
+    await Attempt.run(
+      Api.restoreDraft({ csrf: session.csrf, page: draft.record, id: draft.id }),
+      async () => {
+        setDone({ record: draft.record, text: `Dein Entwurf „${draft.title ?? "Ohne Titel"}“ ist wieder da. Online ist davon noch nichts.` })
+        await Promise.all([load(), Panel.refreshPages(registry)])
+      },
+      (shown) => {
+        failed(shown)
+        void load()
+      },
+    )
+  }
+
   const erase = async (item: Api.Deleted) => {
     setBusy(true)
     setProblem(null)
@@ -104,8 +124,25 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
         </p>
       )}
       {items === null && problem === null && <p className="hint" aria-busy="true">Der Papierkorb wird geladen …</p>}
-      {items?.length === 0 && <p className="hint">Der Papierkorb ist leer.</p>}
-      <ul className="pk-list">
+      {items?.length === 0 && drafts.length === 0 && <p className="hint">Der Papierkorb ist leer.</p>}
+      {drafts.length > 0 && (
+        <ul className="pk-list" aria-label="Verworfene Entwürfe">
+          {drafts.map((draft) => (
+            <li className="pk-e" key={draft.id}>
+              <span className="pk-text">
+                <span className="pk-title">{draft.title ?? "Ohne Titel"}</span>
+                <span className="hint">
+                  {draft.created === undefined ? `Entwurf: ${Said.short(draft.what)}` : "Entwurf, war nie online"} · verworfen von dir, {When.said(draft.at)}
+                </span>
+              </span>
+              <Press className="btn-sec" disabled={busy} aria-label={`Entwurf „${draft.title ?? "Ohne Titel"}“ zurückholen`} onPress={() => resume(draft)}>
+                Zurückholen
+              </Press>
+            </li>
+          ))}
+        </ul>
+      )}
+      <ul className="pk-list" aria-label="Gelöscht">
         {items?.map((item) => (
           <li className="pk-e" key={item.record}>
             {item.thumbnail !== null && <img className="pk-pic" src={item.thumbnail} alt="" loading="lazy" />}
@@ -116,9 +153,9 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
                 {item.path === undefined ? "" : ` ${PageTree.url(item.path)}`} · gelöscht von {item.who.name}, {When.said(item.at)}
               </span>
             </span>
-            <button className="btn-sec" type="button" disabled={busy} aria-label={`„${item.title}“ zurückholen`} onClick={() => ((item.below ?? 0) > 0 ? setAsked({ item, why: null, offers: [] }) : void bringBack(item))}>
+            <Press className="btn-sec" disabled={busy} aria-label={`„${item.title}“ zurückholen`} onPress={() => ((item.below ?? 0) > 0 ? setAsked({ item, why: null, offers: [] }) : bringBack(item))}>
               Zurückholen
-            </button>
+            </Press>
             {session.account.role === "admin" && (
               <button className="chipbtn" type="button" disabled={busy} aria-label={`„${item.title}“ endgültig löschen`} onClick={() => setErasing(item)}>
                 Endgültig löschen
@@ -131,9 +168,9 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
         <Modal title={`„${erasing.title}“ endgültig löschen?`} onClose={() => setErasing(null)}>
           <p className="rg-p">Das kann niemand zurücknehmen. In Sicherungskopien, bei Suchmaschinen und in Browsern kann noch eine Weile etwas davon liegen{erasing.kind === "page" ? "" : ", und was auf Seiten über die Datei stand, bleibt in deren Verlauf"}.</p>
           <div className="dlg-b">
-            <button className="btn-pri" type="button" disabled={busy} onClick={() => void erase(erasing)}>
+            <Press className="btn-pri" disabled={busy} onPress={() => erase(erasing)}>
               Endgültig löschen
-            </button>
+            </Press>
             <button className="btn-sm" type="button" onClick={() => setErasing(null)}>
               Abbrechen
             </button>
@@ -146,12 +183,12 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
             <>
               <p className="rg-p">{asked.item.below === 1 ? "Darunter lag 1 Seite, die auch im Papierkorb ist." : `Darunter lagen ${asked.item.below ?? 0} Seiten, die auch im Papierkorb sind.`}</p>
               <div className="dlg-b">
-                <button className="btn-pri" type="button" disabled={busy} onClick={() => void bringBack(asked.item, { below: true })}>
+                <Press className="btn-pri" disabled={busy} onPress={() => bringBack(asked.item, { below: true })}>
                   Alle zurückholen
-                </button>
-                <button className="btn-sec" type="button" disabled={busy} onClick={() => void bringBack(asked.item)}>
+                </Press>
+                <Press className="btn-sec" disabled={busy} onPress={() => bringBack(asked.item)}>
                   Nur diese Seite
-                </button>
+                </Press>
               </div>
             </>
           ) : (
@@ -159,9 +196,9 @@ export function Papierkorb({ session }: { readonly session: Api.Session }) {
               <p className="rg-p">So wie vorher geht es nicht. {asked.why}</p>
               <div className="dlg-b">
                 {asked.offers.map((offer, index) => (
-                  <button className={index === 0 ? "btn-pri" : "btn-sec"} type="button" disabled={busy} key={offer.way} onClick={() => void bringBack(asked.item, { way: offer.way })}>
+                  <Press className={index === 0 ? "btn-pri" : "btn-sec"} disabled={busy} key={offer.way} onPress={() => bringBack(asked.item, { way: offer.way })}>
                     {offerText(offer)}
-                  </button>
+                  </Press>
                 ))}
                 <button className="btn-sm" type="button" onClick={() => setAsked(null)}>
                   Abbrechen

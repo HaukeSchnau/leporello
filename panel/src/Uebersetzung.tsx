@@ -321,7 +321,7 @@ function OwnList({ field, path, lang, controller }: TranslatedProps<Dump.ListFie
                       <ItemName list={field} item={item} position={position} />
                     </span>
                     <button className="chipbtn" type="button" onClick={() => controller.changeItems(at, (now) => [...now, item])}>
-                      Übernehmen
+                      Hinzufügen
                     </button>
                   </li>
                 ))}

@@ -39,7 +39,7 @@ const outline = (page: Page) => page.getByRole("navigation", { name: "Abschnitte
 
 const publish = async (page: Page) => {
   await expect(status(page)).toContainText("Gespeichert")
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 
@@ -182,7 +182,7 @@ test("removing a list item takes its Translations along in the same Change set, 
   await removeEntry(card(page).getByRole("group", { name: "Zeiten (Pflichtfeld)" }), "Zeit 1")
   await expect(status(page)).toContainText("2 Änderungen")
   await page.getByRole("button", { name: "Schritt zurück" }).click()
-  await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
+  await expect(status(page)).toHaveText("Online")
   await language(page, "Englisch").click()
   await expect(days).toHaveValue("Mon–Fri")
   await language(page, "Deutsch").click()
@@ -256,13 +256,13 @@ test.describe("on the fixture Site", () => {
     await expect(field(page, "Titel")).toContainText("Aktuell")
     const live = JSON.parse(await site.read(file)) as Record<string, unknown>
     await site.write(file, `${JSON.stringify({ ...live, translations: { en: { title: { value: "Get in touch", source: "0123456789abcdef" } } } }, null, 4)}\n`)
-    await page.getByRole("button", { name: "Veröffentlichen" }).click()
+    await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
 
     const warning = page.getByRole("region", { name: "Inzwischen online geändert" })
     const choice = warning.getByRole("radiogroup", { name: "Titel (en)" })
     await expect(choice.getByRole("radio", { name: /Get in touch/ })).toBeVisible()
     await choice.getByRole("radio", { name: /Contact us/ }).click()
-    await warning.getByRole("button", { name: "Übernehmen" }).click()
+    await warning.getByRole("button", { name: "Weiter mit dieser Auswahl" }).click()
     await publish(page)
     expect((await english(site, file)).title?.value).toBe("Contact us")
   })

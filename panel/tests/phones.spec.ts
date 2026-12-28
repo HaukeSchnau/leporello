@@ -311,7 +311,7 @@ test.describe("on a phone", () => {
         Object.assign(window.visualViewport ?? {}, now)
         window.visualViewport?.dispatchEvent(new Event("scroll"))
       }, { offsetTop, height, scale })
-    const publish = page.getByRole("button", { name: "Veröffentlichen" })
+    const publish = page.getByRole("button", { name: "Veröffentlichen", exact: true })
     const top = async () => (await box(publish)).y
     await expect.poll(top).toBeLessThan(20)
     const before = await top()

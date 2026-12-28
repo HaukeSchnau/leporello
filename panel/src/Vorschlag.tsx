@@ -14,6 +14,7 @@ import { Latest } from "./Latest.ts"
 import { Library } from "./Library.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Sections } from "./Sections.ts"
 import { PreviewLinks } from "./Teilen.tsx"
 import { Visibility } from "./Visibility.ts"
@@ -40,7 +41,7 @@ type Status = Api.Proposal["status"]
 /** Each state as the review says it, with the marker's shape. */
 const STATES: Readonly<Record<Status, readonly [marker: string, label: string]>> = {
   proposed: ["edit", "Wartet auf deine Entscheidung"],
-  approved: ["clean", "Freigegeben"],
+  approved: ["clean", "Geplant"],
   conflicted: ["conf", "Konflikt"],
   rejected: ["gone", "Abgelehnt"],
   live: ["pub", "Online"],
@@ -105,7 +106,7 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
         case "Api.Refused":
           return error.message
         case "Api.Invalid":
-          return `Der Vorschlag passt nicht mehr zur Website, deshalb wurde nichts freigegeben. ${error.problems.map((problem) => Api.problemText(problem)).join(" ")}`
+          return `Der Vorschlag passt nicht mehr zur Website, deshalb ist nichts davon online gegangen. ${error.problems.map((problem) => Api.problemText(problem)).join(" ")}`
         default:
           return "Der Server ist gerade nicht erreichbar. Versuch es gleich noch einmal."
       }
@@ -200,7 +201,7 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
             }))}
             theirs={{ label: "Jetzt online", cta: "Diese Fassung behalten" }}
             mine={{ label: "Vorschlag", cta: "Vorschlag übernehmen" }}
-            confirm="Übernehmen"
+            confirm="Weiter mit dieser Auswahl"
             onConfirm={(choices) =>
               decide(Api.resolveProposal({ csrf, id, hash: proposal.hash, resolutions: Api.resolutions(choices, moved.map((change) => ({ ...change, now: change.before }))) }))
             }
@@ -211,8 +212,9 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
           <Entscheidung
             id={id}
             busy={busy}
+            isPlanned={proposal.publishAt !== null && new Date(proposal.publishAt).getTime() > Date.now()}
             canAccept={proposal.status !== "approved" && moved.length === 0}
-            onAccept={() => void decide(Api.acceptProposal({ csrf, id, hash: proposal.hash }))}
+            onAccept={() => decide(Api.acceptProposal({ csrf, id, hash: proposal.hash }))}
             onReject={(reason) => void decide(Api.rejectProposal({ csrf, id, reason }))}
           />
         )}
@@ -227,8 +229,6 @@ export function Vorschlag(props: { readonly id: string; readonly session: Api.Se
           <PreviewLinks
             record={id}
             csrf={csrf}
-            shareable
-            hint="Zeigt die ganze Website mit diesem Vorschlag, ohne Anmeldung."
             shows="die Website mit diesem Vorschlag"
             ends="oder bis er online geht oder abgelehnt wird"
           />
@@ -260,7 +260,7 @@ function Zeiten({ proposal }: { readonly proposal: Api.Proposal }) {
       {publishAt !== null && (
         <>
           <dt>Geht online</dt>
-          <dd>{undecided && past(publishAt) ? `sofort nach der Freigabe (geplant war ${when(publishAt, zone)})` : when(publishAt, zone)}</dd>
+          <dd>{undecided && past(publishAt) ? `sofort (geplant war ${when(publishAt, zone)})` : when(publishAt, zone)}</dd>
         </>
       )}
       {revertAt !== null && (
@@ -414,7 +414,7 @@ function Seite(props: { readonly value: unknown; readonly change: Api.ProposalCh
 }
 
 /** Accept, or reject with a reason the Assistant reads. */
-function Entscheidung(props: { readonly id: string; readonly busy: boolean; readonly canAccept: boolean; readonly onAccept: () => void; readonly onReject: (reason: string) => void }) {
+function Entscheidung(props: { readonly id: string; readonly busy: boolean; readonly canAccept: boolean; readonly onAccept: () => unknown; /** Whether it goes online only at a time to come. */ readonly isPlanned: boolean; readonly onReject: (reason: string) => void }) {
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = Typed.useTyped(`vorschlag ${props.id}`, "")
   if (rejecting) {
@@ -431,9 +431,9 @@ function Entscheidung(props: { readonly id: string; readonly busy: boolean; read
           <textarea className="in" rows={2} maxLength={1000} autoFocus value={reason} onChange={(event) => setReason(event.currentTarget.value)} />
         </label>
         <div className="vs-acts">
-          <button className="btn-pri" type="submit" disabled={props.busy}>
+          <Press className="btn-pri" type="submit" running={props.busy}>
             Vorschlag ablehnen
-          </button>
+          </Press>
           <button className="btn-sec" type="button" disabled={props.busy} onClick={() => setRejecting(false)}>
             Abbrechen
           </button>
@@ -443,9 +443,9 @@ function Entscheidung(props: { readonly id: string; readonly busy: boolean; read
   }
   return (
     <div className="vs-decide vs-acts">
-      <button className="btn-pri" type="button" disabled={props.busy || !props.canAccept} onClick={props.onAccept}>
-        Freigeben
-      </button>
+      <Press className="btn-pri" disabled={props.busy || !props.canAccept} onPress={props.onAccept}>
+        {props.isPlanned ? "Wie geplant veröffentlichen" : "Veröffentlichen"}
+      </Press>
       <button className="btn-sec" type="button" disabled={props.busy} onClick={() => setRejecting(true)}>
         Ablehnen
       </button>

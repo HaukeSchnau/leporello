@@ -17,12 +17,12 @@ use Leporello\SiteFiles;
  * The Change log by record: which entries changed a Page or a media file, what the record held after each,
  * and which records are deleted.
  *
- * `storage/state/history.json` holds the entries of each record and of each author by seq, so nobody waits for the whole log. It is
+ * `storage/state/history.json` holds the entries of each record and of each person by seq, so nobody waits for the whole log. It is
  * derived from the log and holds no value of any Field, so whoever reads it needs no Site lock: two that bring
  * it up at once write the same, and a `redact` leaves nothing in it. What a record held comes from the
  * log each time, backwards from the record as it is now: each entry since gives its `before` back.
  *
- * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>, erased: list<string>, authors: array<string, list<int>>}
+ * @phpstan-type Index array{seq: int, id: string, records: array<string, list<int>>, deleted: array<string, int>, steps: list<int>, erased: list<string>, authors: array<string, list<int>>, writers: true}
  */
 final class History
 {
@@ -53,7 +53,7 @@ final class History
         return array_reverse($this->index()['records'][$record] ?? []);
     }
 
-    /** @return array<string, list<int>> by who answers for them, the entries people see in the history, the oldest first */
+    /** @return array<string, list<int>> by who put them online and by who wrote them, the entries people see in the history, the oldest first */
     public function authors(): array
     {
         return $this->index()['authors'];
@@ -272,7 +272,7 @@ final class History
         $oldest = $this->log->oldest();
         $index = $this->stored($head, $oldest);
         $fresh = $index === null;
-        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => [], 'erased' => [], 'authors' => []];
+        $index ??= ['seq' => max(0, $oldest - 1), 'id' => '', 'records' => [], 'deleted' => [], 'steps' => [], 'erased' => [], 'authors' => [], 'writers' => true];
         for ($seq = $index['seq'] + 1; $seq <= $head; $seq++) {
             $set = $this->log->changeSet($seq);
             if ($set === null) {
@@ -316,7 +316,9 @@ final class History
             $index['erased'][] = $erased;
         }
         if ($set->isShownInHistory()) {
-            $index['authors'][$set->answersFor()][] = $seq;
+            foreach (array_filter([$set->answersFor(), $set->writtenBy()], is_string(...)) as $person) {
+                $index['authors'][$person][] = $seq;
+            }
         }
         foreach ($set->changes as $change) {
             if (($index['records'][$change->page][count($index['records'][$change->page] ?? []) - 1] ?? null) !== $seq) {
@@ -339,6 +341,10 @@ final class History
         $json = @file_get_contents($this->file);
         $index = $json === false ? null : json_decode($json, true);
         if (!is_array($index) || !is_int($index['seq'] ?? null) || !is_string($index['id'] ?? null) || !is_array($index['records'] ?? null) || !is_array($index['deleted'] ?? null) || !is_array($index['steps'] ?? null) || !is_array($index['erased'] ?? null) || !is_array($index['authors'] ?? null)) {
+            return null;
+        }
+        if (($index['writers'] ?? null) !== true) {
+            // From a release that named only who put an entry online.
             return null;
         }
         if ($index['seq'] < 1 || $index['seq'] > $head || $index['seq'] < $oldest || $this->log->changeSet($index['seq'])?->id !== $index['id']) {

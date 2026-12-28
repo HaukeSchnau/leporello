@@ -40,7 +40,7 @@ final readonly class ScheduleApi
     public function __construct(private SiteFiles $site)
     {
         $schema = $site->schema();
-        $publish = $this->publish = Publish::of($site, $schema);
+        $publish = $this->publish = Publish::of($site, $schema, AfterTheAnswer::index(...));
         $clock = new WallClock($site->config()->zone);
         $this->sets = new EditingChangeSets($site->content, $schema, $publish);
         $this->scheduled = new Scheduled($site->content, $schema, $clock, $publish, $this->sets);

@@ -72,7 +72,7 @@ final class VersionsApiTest extends TestCase
         self::assertSame([self::HERO, 'se_01JFQA0ZTS0000000000000000', $new->id], array_column($then(3), 'id'));
         self::assertStringContainsString('Brot vom Hafen', $this->shown(self::BACKSTUBE, 1));
         self::assertStringNotContainsString('Brot vom Hafen', $this->shown(self::BACKSTUBE, 4));
-        self::assertSame(['Aus dem Bestand übernommen'], array_column(self::rows($this->answered('pages/' . self::BACKSTUBE . '/history')['versions']), 'what', 'seq')[1]);
+        self::assertSame(['Neu eingespielt'], array_column(self::rows($this->answered('pages/' . self::BACKSTUBE . '/history')['versions']), 'what', 'seq')[1]);
     }
 
     public function testEachChangeSaysWhetherItCanBeUndoneAndUndoingItLeavesTheLaterOnes(): void
@@ -88,7 +88,7 @@ final class VersionsApiTest extends TestCase
 
         self::assertSame(['Brotbackkurs', 'Backstube', 8], [$this->live('title'), $this->live('raum'), $this->live('plaetze')]);
         self::assertSame([4 => 'can', 3 => 'can', 2 => 'done'], $undo());
-        self::assertSame(['Änderung zurückgenommen', 'Titel: „Brotbackkurs“ statt „Falsch“', 'Raum: „Backstube“ statt „Keller“'], self::rows($this->answered('pages/' . self::KURS . '/history')['versions'])[0]['what']);
+        self::assertSame(['Veröffentlichung zurückgenommen. Titel: „Brotbackkurs“ statt „Falsch“', 'Raum: „Backstube“ statt „Keller“'], self::rows($this->answered('pages/' . self::KURS . '/history')['versions'])[0]['what']);
     }
 
     public function testAnAddressAndAVisibilityOfThenAreNamedAsOther(): void

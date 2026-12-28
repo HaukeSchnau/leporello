@@ -56,7 +56,7 @@ final readonly class DraftsApi
     public function __construct(private SiteFiles $site)
     {
         $this->schema = $site->schema();
-        $this->publish = Publish::of($site, $this->schema);
+        $this->publish = Publish::of($site, $this->schema, AfterTheAnswer::index(...));
         $this->sets = new EditingChangeSets($site->content, $this->schema, $this->publish);
         $this->pages = new Pages($site->content, new AtomicFiles("$site->content/.changes/tmp"));
         $this->people = People::of($site);
@@ -68,6 +68,15 @@ final readonly class DraftsApi
     public function all(Account $account): array
     {
         return array_map(fn (ChangeSet $set): array => $this->entry($account, $set), $this->sets->allDrafts());
+    }
+
+    /** @return list<array{id: string, record: string, title: ?string, what: non-empty-list<string>, at: ?string, created?: string}> the drafts the person discarded and can have back, the last one first */
+    public function dropped(Account $account): array
+    {
+        return array_map(
+            fn (ChangeSet $set): array => ['at' => $set->rejectedAt()] + array_intersect_key($this->entry($account, $set), array_flip(['id', 'record', 'title', 'what', 'created'])),
+            $this->sets->dropped(PanelApi::author($account)),
+        );
     }
 
     /** @return list<Draft> what colleagues have open on $record, the one saved last first */
@@ -211,7 +220,7 @@ final readonly class DraftsApi
         return [
             'id' => $set->id,
             'record' => $record,
-            'title' => $new === null ? $this->titles->of($record) : (is_string($title = $new[1]->field('title')) ? $title : null),
+            'title' => $new === null ? Titles::purpose($this->pages, $record) ?? $this->titles->of($record) : (is_string($title = $new[1]->field('title')) ? $title : null),
             'by' => $this->people->who($set->author)['name'],
             'mine' => $set->author === PanelApi::author($account),
             'changes' => count($this->sets->shown($set)),

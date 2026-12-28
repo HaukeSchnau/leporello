@@ -55,7 +55,7 @@ final readonly class ProposalApi
     {
         $this->schema = $site->schema();
         $this->proposals = Proposals::of($site);
-        $this->publish = Publish::of($site, $this->schema);
+        $this->publish = Publish::of($site, $this->schema, AfterTheAnswer::index(...));
         $this->sets = new EditingChangeSets($site->content, $this->schema, $this->publish);
     }
 
@@ -129,7 +129,7 @@ final readonly class ProposalApi
         }
         $hash = $input->hash ?? null;
         if (!is_string($hash)) {
-            return PanelApi::json(400, ['error' => 'Das Freigeben braucht den hash des Vorschlags, den du gesehen hast.']);
+            return PanelApi::json(400, ['error' => 'Das Veröffentlichen braucht den hash des Vorschlags, den du gesehen hast.']);
         }
         $answer = $this->publish->accept($id, $by, $hash);
 
@@ -184,7 +184,7 @@ final readonly class ProposalApi
     /** @return Answer */
     private function revised(string $id): array
     {
-        return $this->now($id, 409, ['code' => 'revised', 'error' => 'Der Vorschlag hat sich geändert, seit du ihn geöffnet hast. Es wurde nichts freigegeben. Schau ihn dir bitte noch einmal an.']);
+        return $this->now($id, 409, ['code' => 'revised', 'error' => 'Der Vorschlag hat sich geändert, seit du ihn geöffnet hast. Online ist davon nichts. Schau ihn dir bitte noch einmal an.']);
     }
 
     /** @return Answer */
@@ -209,7 +209,7 @@ final readonly class ProposalApi
     /** @return Answer */
     private function links(ChangeSet $set): array
     {
-        return PanelApi::json(200, ['links' => array_map(static fn (PreviewLink $link): array => $link->toJson(), PreviewLinks::of($this->site)->to($set->id))]);
+        return PanelApi::json(200, ['links' => array_map(fn (PreviewLink $link): array => Preview::linked($this->site, $link), PreviewLinks::of($this->site)->to($set->id))]);
     }
 
     /** @return Answer the token is in this answer and nowhere else */
@@ -218,9 +218,8 @@ final readonly class ProposalApi
         if (!$set->isOpenProposal()) {
             return $this->closed($set->id);
         }
-        [$token, $link] = PreviewLinks::of($this->site)->create($set, $by);
 
-        return PanelApi::json(201, ['link' => $link->toJson() + ['url' => $this->site->config()->origin() . Preview::PREFIX . $token]]);
+        return PanelApi::json(201, ['link' => Preview::linked($this->site, PreviewLinks::of($this->site)->create($set, $by))]);
     }
 
     /**

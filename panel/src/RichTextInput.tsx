@@ -264,7 +264,7 @@ function LinkDialog(props: { readonly href: string | null; readonly onSet: (href
         />
         <div className="dlg-b">
           <button className="btn-pri" type="submit">
-            Übernehmen
+            Link setzen
           </button>
           {props.href !== null && (
             <button className="btn-sm" type="button" onClick={props.onRemove}>

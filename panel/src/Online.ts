@@ -14,8 +14,6 @@ export interface Facts {
   readonly deletes: boolean
   /** Whether a colleague published something the draft changes too. */
   readonly moved: boolean
-  /** Whether the draft exchanges the open file for another version. */
-  readonly exchanges?: boolean
   /** Whether a change of the record waits for its time. */
   readonly scheduled: boolean
 }
@@ -24,7 +22,8 @@ export interface Facts {
 export type Act = "publish" | "offline" | "delete"
 
 export interface Stand {
-  readonly mark: "clean" | "edit" | "conf"
+  /** The marks of the lists (Row.tsx), so that one state looks the same everywhere. */
+  readonly mark: "online" | "offline" | "draft" | "edit" | "conf"
   readonly says: string
   readonly act: Act
   /** Whether the button has something to do. */
@@ -43,11 +42,11 @@ export const of = (facts: Facts): Stand => {
     if (act === "offline") return `${now}, soll von der Website`
     if (waiting === 0 || isOffline(live) || facts.moved) return now
     // "Online" beside "Gespeichert" left open which of the two visitors see.
-    return facts.exchanges === true ? "Online ist noch die bisherige Fassung" : "Online ist noch der bisherige Stand"
+    return "Online ist noch die bisherige Fassung"
   })()
   const besides = facts.moved && changed ? ", inzwischen online geändert" : facts.scheduled && !changed && live !== null ? ". Eine Änderung ist geplant" : ""
   return {
-    mark: facts.moved && changed ? "conf" : changed || live === null ? "edit" : "clean",
+    mark: facts.moved && changed ? "conf" : live === null ? "draft" : changed ? "edit" : isOffline(live) ? "offline" : "online",
     says: `${says}${besides}`,
     act,
     ready: changed || isOffline(live),

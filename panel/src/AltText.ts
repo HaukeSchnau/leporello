@@ -54,6 +54,33 @@ const requiringInOwn = (record: Record, file: string): ReadonlyArray<string> =>
     return field?.type === "list" ? FieldPath.items(Draft.translatedValue(value)).flatMap((item) => requiringIn(record, field.fields, item.fields, file, `${FieldPath.item(key, item.id)}/`)) : []
   })
 
+/** A photo a Page shows, and the image Field that holds it. */
+export interface Photo {
+  readonly path: string
+  readonly file: string
+}
+
+const photosIn = (record: Omit<Record, "draft">, fields: ReadonlyArray<Dump.Field>, values: Readonly<{ [name: string]: unknown }>, at: string): ReadonlyArray<Photo> =>
+  Dump.shown(fields, values).flatMap((field) => {
+    const value = values[field.name]
+    const path = `${at}${field.name}`
+    switch (field.type) {
+      case "other":
+        return field.of === "image" && typeof value === "string" ? [{ path, file: value }] : []
+      case "list":
+        return FieldPath.items(value).flatMap((item) => photosIn(record, field.fields, item.fields, `${path}/${item.id}/`))
+      case "sections":
+        return Sections.of(value).flatMap((section) => photosIn(record, record.kit[section.type]?.fields ?? [], section.fields, `${path}/${section.id}/`))
+      case "richtext":
+        return FieldPath.embeds(value).flatMap((node) => photosIn(record, record.embeds[node.attrs.type]?.fields ?? [], node.attrs.fields, `${path}/${node.attrs.id}/`))
+      default:
+        return []
+    }
+  })
+
+/** Every photo the Page shows with these values, in the order of its Fields. */
+export const photos = (record: Omit<Record, "draft">, values: Readonly<{ [name: string]: unknown }>): ReadonlyArray<Photo> => photosIn(record, record.fields, values, "")
+
 /** The first image Field that requires alt text and shows the file whose alt text `key` is, if the draft has one. */
 export const requiring = (record: Record, key: string): string | undefined =>
   isKey(key) ? (requiringIn(record, record.fields, record.draft.values, file(key), "")[0] ?? requiringInOwn(record, file(key))[0]) : undefined

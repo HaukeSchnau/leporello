@@ -253,8 +253,57 @@ final class HistoryApiTest extends TestCase
 
         [$two, $one] = $this->history();
 
-        self::assertSame([null, 'several', '2 Dateien', ['id' => null, 'name' => 'Technik'], ['Hochgeladen']], [$two['record'], $two['kind'], $two['title'], $two['who'], $two['what']]);
+        self::assertSame([null, 'several', '2 Dateien', ['id' => null, 'name' => 'Website-Betreuung'], ['Hochgeladen']], [$two['record'], $two['kind'], $two['title'], $two['who'], $two['what']]);
         self::assertSame(['image', 'eins', ['Hochgeladen']], [$one['kind'], $one['title'], $one['what']]);
+    }
+
+    public function testDescriptionsGivenTogetherAreToldByEachPhotoAndByThePageThatShowsIt(): void
+    {
+        [$hafen, $ofen] = [$this->import('hafen', 40), $this->import('ofen', 50)];
+        $this->publishSet("user:$this->annaId", [[self::KURS, 'bild', $this->live('bild'), $hafen]]);
+        $this->publishSet("user:$this->annaId", [[$hafen, 'alt', null, 'Der Hafen'], [$ofen, 'alt', null, 'Der Ofen']]);
+        $lines = ['hafen' => 'Beschreibung: „Der Hafen“, vorher leer', 'ofen' => 'Beschreibung: „Der Ofen“, vorher leer', 'page' => 'Beschreibung beim Foto „hafen“: „Der Hafen“, vorher leer'];
+
+        self::assertSame([null, '2 Fotos', ['Beschreibungen geändert']], [$this->history()[0]['record'], $this->history()[0]['title'], $this->history()[0]['what']]);
+        self::assertSame([[$lines['hafen']], [$lines['ofen']], [$lines['page']]], [$this->newest("media/$hafen")['what'], $this->newest("media/$ofen")['what'], $this->newest('pages/' . self::KURS)['what']]);
+
+        $undone = $this->api('POST', "media/$hafen/revert", ['id' => $this->newest("media/$hafen")['id'], 'alone' => true]);
+
+        self::assertSame(200, $undone['status'], $undone['body']);
+        self::assertSame([null, 'Der Ofen'], [$this->altOf($hafen), $this->altOf($ofen)], 'Undoing it at one photo leaves the other.');
+        $first = fn (string $route): mixed => self::rows(self::body($this->api('GET', "$route/history"))['versions'])[1]['undo'] ?? null;
+        self::assertSame(['done', 'can'], [$first("media/$hafen"), $this->newest("media/$ofen")['undo'] ?? null]);
+        self::assertSame(409, $this->api('POST', "media/$hafen/revert", ['id' => self::rows(self::body($this->api('GET', "media/$hafen/history"))['versions'])[1]['id'], 'alone' => true])['status']);
+        self::assertSame(200, $this->api('POST', "media/$ofen/revert", ['id' => $this->newest("media/$ofen")['id'], 'alone' => true])['status']);
+        self::assertNull($this->altOf($ofen));
+    }
+
+    public function testRueckgaengigRightAfterDescribingSeveralPhotosTakesAllBack(): void
+    {
+        [$hafen, $ofen] = [$this->import('hafen', 40), $this->import('ofen', 50)];
+        $id = $this->publishSet("user:$this->annaId", [[$hafen, 'alt', null, 'Der Hafen'], [$ofen, 'alt', null, 'Der Ofen']]);
+
+        self::assertSame(200, $this->api('POST', "media/$hafen/revert", ['id' => $id])['status']);
+
+        self::assertSame([null, null], [$this->altOf($hafen), $this->altOf($ofen)]);
+    }
+
+    public function testPhotosDescribedOnOnePageAreThatPagesNews(): void
+    {
+        [$hafen, $ofen] = [$this->import('hafen', 40), $this->import('ofen', 50)];
+        $hero = 'inhalt/' . self::HERO . '/bild';
+        $brot = 'md_01JFQB00000000000000000000';
+        $this->publishSet("user:$this->annaId", [[self::BACKSTUBE, $hero, $brot, $hafen], [self::BACKSTUBE, 'inhalt/se_01JFQANEW00000000000000000', null, ['id' => 'se_01JFQANEW00000000000000000', 'type' => 'hero', 'variant' => 'schlicht', 'tone' => 'hell', 'fields' => ['titel' => 'Am Ofen', 'bild' => $ofen]]]]);
+        $this->publishSet("user:$this->annaId", [[$hafen, 'alt', null, 'Der Hafen'], [$ofen, 'alt', null, 'Der Ofen']]);
+
+        self::assertSame([self::BACKSTUBE, 'Über die Backstube', ['Beschreibung beim Foto „hafen“: „Der Hafen“, vorher leer', 'Beschreibung beim Foto „ofen“: „Der Ofen“, vorher leer']], [$this->history()[0]['record'], $this->history()[0]['title'], $this->history()[0]['what']]);
+    }
+
+    public function testTheStartPageGoesByWhatItIsForAsInEveryList(): void
+    {
+        $this->publishSet("user:$this->annaId", [['pg_01JFQ9H0ME0000000000000000', 'title', 'Backstube Möwe – Brot & Kuchen', 'Backstube am Hafen']]);
+
+        self::assertSame('Startseite', $this->history()[0]['title']);
     }
 
     public function testTheListIsAsLongAsAskedFor(): void
@@ -297,8 +346,45 @@ final class HistoryApiTest extends TestCase
         self::assertSame([4, 3, 2], $seqs('?record=' . self::KURS));
         self::assertSame([3], $seqs("?who=$benId&record=" . self::KURS));
         self::assertSame([4], $seqs('?who=technik'));
-        self::assertSame([['id' => 'technik', 'name' => 'Technik'], ['id' => $this->annaId, 'name' => 'anna'], ['id' => $benId, 'name' => 'ben.otto']], $this->answer('')['people']);
+        self::assertSame([['id' => 'technik', 'name' => 'Website-Betreuung'], ['id' => $this->annaId, 'name' => 'anna'], ['id' => $benId, 'name' => 'ben.otto']], $this->answer('')['people']);
         self::assertSame(400, $this->api('GET', 'history?before=x')['status']);
+    }
+
+    /** @return array<mixed> the newest entry of a record's own history */
+    private function newest(string $route): array
+    {
+        return self::rows(self::body($this->api('GET', "$route/history"))['versions'])[0];
+    }
+
+    private function altOf(string $media): mixed
+    {
+        $fields = self::decode($this->read("media/$media/media.json"))['fields'];
+
+        return is_array($fields) ? $fields['alt'] ?? null : null;
+    }
+
+    /** @param int<1, max> $width */
+    private function import(string $name, int $width): string
+    {
+        file_put_contents("$this->site/$name.jpg", self::photo($width, 30));
+        [$exitCode, $stdout] = $this->leporello(['media:import', "$name.jpg"]);
+        self::assertSame(0, $exitCode, $stdout);
+        $media = self::decode($stdout)['media'];
+        self::assertIsString($media);
+
+        return $media;
+    }
+
+    /** @return list<array<mixed>> */
+    private static function rows(mixed $value): array
+    {
+        self::assertIsArray($value);
+
+        return array_values(array_map(static function (mixed $row): array {
+            self::assertIsArray($row);
+
+            return $row;
+        }, $value));
     }
 
     /** @return array<mixed> */

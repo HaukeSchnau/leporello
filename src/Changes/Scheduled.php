@@ -64,7 +64,9 @@ final readonly class Scheduled
         $reverts = $set->reverts();
         $seq = $reverts === null ? null : $this->log->seqOf($reverts);
 
-        return ($seq === null ? null : $this->log->changeSet($seq)?->author) ?? $set->author;
+        $live = $seq === null ? null : $this->log->changeSet($seq);
+
+        return $live === null ? $set->author : ($live->writtenBy() === null ? $live->author : $live->answersFor());
     }
 
     /**

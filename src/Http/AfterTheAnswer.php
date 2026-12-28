@@ -10,6 +10,12 @@ namespace Leporello\Http;
  */
 final class AfterTheAnswer
 {
+    /** The search index after a Publish: it takes most of one, and whoever published waits for the answer. */
+    public static function index(\Closure $build): void
+    {
+        self::run($build, 'the search index did not follow a Publish');
+    }
+
     /** @param string $failed what the error log says before the reason */
     public static function run(\Closure $work, string $failed): void
     {

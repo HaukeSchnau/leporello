@@ -8,6 +8,7 @@ import { FieldPath } from "./FieldPath.ts"
 import { PlanButton } from "./Geplant.tsx"
 import { Online } from "./Online.ts"
 import { draftAge } from "./PageList.tsx"
+import { Press } from "./Press.tsx"
 import { Modal } from "./RichTextInput.tsx"
 import { RevertButton } from "./Rueckgaengig.tsx"
 import { Schedule } from "./Schedule.ts"
@@ -40,9 +41,19 @@ const happened = (outcome: Editor.Outcome, page: Api.PageSummary | undefined, me
     case "offline":
       return "Nicht mehr online. Besucher sehen die Seite nicht."
     case "reverted":
-      if (outcome.earlier) return "Rückgängig gemacht. So ist es jetzt online."
-      return `Rückgängig gemacht. ${media ? "Die Datei ist" : site ? "Alle Seiten sind" : "Die Seite ist"} wieder wie vorher.`
+      if (outcome.earlier) return "Zurückgenommen. So ist es jetzt online."
+      return `Zurückgenommen. ${media ? "Die Datei ist" : site ? "Alle Seiten sind" : "Die Seite ist"} wieder wie vorher.`
   }
+}
+
+/** What the bar says while a press waits for the server. */
+const DOING: Readonly<Record<Editor.Doing, string>> = {
+  publish: "Wird veröffentlicht …",
+  plan: "Wird geplant …",
+  revert: "Wird zurückgenommen …",
+  offline: "Wird von der Website genommen …",
+  online: "Wird wieder online gestellt …",
+  discard: "Wird verworfen …",
 }
 
 export function Status({ controller, title, page, editing }: { readonly controller: Editor.Controller; readonly title: string | null; readonly page: Api.PageSummary | undefined; readonly editing: Editor.Editing }) {
@@ -54,17 +65,19 @@ export function Status({ controller, title, page, editing }: { readonly controll
   const days = useAtomValue(Editor.daysAtom)
   const saving = useAtomValue(Editor.statusAtom)
   const canUndo = useAtomValue(Editor.canUndoAtom)
+  const doing = useAtomValue(Editor.doingAtom)
+  const undescribed = useAtomValue(Editor.undescribedCountAtom)
+  const undescribedAt = useAtomValue(Editor.undescribedPathAtom)
   const obstacle = useAtomValue(Editor.obstacleAtom)
   const wants = useAtomValue(Editor.valueAtom("$status"))
   const deletes = useAtomValue(Editor.pageChangeAtom) === "delete"
   const media = editing.media !== null
   const scheduled = useAtomValue(Schedule.onOpenAtom).length > 0
   const showWhyNot = useShowWhyNot()
-  const stand = Online.of({ live: editing.live, wants, waiting, deletes, moved: moved.length > 0, exchanges: exchangesIn(editing), scheduled })
-  // Undo before Publish steps back through the draft; after it, "Rückgängig" takes the Publish back.
+  const stand = Online.of({ live: editing.live, wants, waiting, deletes, moved: moved.length > 0, scheduled })
   // A draft that waits is none of what taking the Page offline did, so that stays on offer beside it.
-  const done = revert === null && (count === 0 || (outcome?.kind === "offline" && !canUndo)) ? outcome : null
-  const [mark, says] = revert !== null ? ["conf", "Rückgängig wartet auf deine Entscheidung"] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
+  const done = revert === null && (count === 0 || outcome?.kind === "offline") ? outcome : null
+  const [mark, says] = doing !== null ? ["edit", DOING[doing]] : revert !== null ? ["conf", "Zurücknehmen wartet auf deine Entscheidung"] : done !== null ? ["pub", happened(done, page, media)] : [stand.mark, stand.says]
   const coming = useComing(useAtomValue(Editor.recordAtom))
   // What is saved and what visitors see are two things, so the count stands with what is saved.
   // A colleague's draft does not go along, which the person hears before they publish.
@@ -78,13 +91,21 @@ export function Status({ controller, title, page, editing }: { readonly controll
       <div className="bar-status" data-state={mark} role="status">
         <i className="dot" aria-hidden="true" />
         <span>{says}</span>
-        {done?.kind === "published" && !media && <SeeOnline page={page} />}
-        {(count > 0 || coming !== null) && (
+        {doing === null && done?.kind === "published" && !media && <SeeOnline page={page} />}
+        {(count > 0 || coming !== null || undescribed > 0) && (
           <small>
-            {saved}
+            {(count > 0 || coming !== null) && saved}
             {/* A phone has no room for more than that it is saved. The line about the colleague stands right below. */}
             {counts && <span className="bar-more">{`: ${counted(waiting)}${others.length === 0 ? "" : `, ohne die von ${others.join(" und ")}`}`}</span>}
             {days !== null && days > 0 && count > 0 && ` · ${draftAge(days)}`}
+            {undescribed > 0 && undescribedAt !== null && (
+              <span className="bar-photos">
+                {(count > 0 || coming !== null) && <span aria-hidden="true">{" · "}</span>}
+                <button className="chipbtn" type="button" onClick={() => controller.goTo(undescribedAt)}>
+                  {undescribed === 1 ? "1 Foto ohne Beschreibung" : `${undescribed} Fotos ohne Beschreibung`}
+                </button>
+              </span>
+            )}
           </small>
         )}
         {hasDraft && obstacle !== null && (
@@ -97,23 +118,22 @@ export function Status({ controller, title, page, editing }: { readonly controll
         {done?.kind === "published" && done.draft.created ? (
           // A new Page goes off the Website and stays in the list: nothing anyone wrote is at stake.
           <TakeOffline controller={controller} below={undefined} className="btn-sec" />
-        ) : done?.kind === "published" ? (
-          <RevertButton published={done} title={title} controller={controller} />
         ) : done?.kind === "offline" ? (
-          <button className="btn-sec" type="button" onClick={() => void controller.revert()}>
-            Rückgängig machen
-          </button>
+          <Press className="btn-sec" onPress={() => controller.revert()}>
+            Wieder online stellen
+          </Press>
         ) : (
           <button className="btn-sec" type="button" onClick={controller.undo} disabled={!canUndo}>
             Schritt zurück
           </button>
         )}
-        {hasDraft && <Discard editing={editing} controller={controller} />}
+        {/* Before it is online, the draft is dropped here, and after that, what was put online is taken back. */}
+        {done?.kind === "published" && !done.draft.created ? <RevertButton published={done} title={title} controller={controller} /> : hasDraft && done?.kind !== "published" && <Discard editing={editing} controller={controller} />}
         <VerlaufButton editing={editing} />
         <PlanButton disabled={!stand.ready || moved.length > 0} isReady={() => !controller.showObstacles()} />
-        <button className="btn-pub" type="button" onClick={() => void controller.publish().then(showWhyNot)} disabled={!stand.ready}>
+        <Press className="btn-pub" running={doing === "publish"} onPress={() => void controller.publish().then(showWhyNot)} disabled={!stand.ready}>
           {media && stand.act === "delete" ? "Datei löschen" : Online.LABELS[stand.act]}
-        </button>
+        </Press>
       </div>
     </>
   )
@@ -193,7 +213,7 @@ export function TakeOffline(props: { readonly controller: Editor.Controller; rea
               Jetzt von der Website nehmen
             </button>
             <button className="btn-sm" type="button" onClick={later}>
-              Später
+              Später von der Website nehmen
             </button>
             <button className="btn-sm" type="button" onClick={() => setAsking(false)}>
               Abbrechen

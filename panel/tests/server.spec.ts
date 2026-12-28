@@ -37,6 +37,8 @@ for (const width of [1440, 390]) {
     test.use({ viewport: { width, height: 900 } })
 
     test("opening it checks by itself, and what got no answer is neither fine nor a reason to worry", async ({ browser, page, site }) => {
+      await mkdir(join(site.root, "storage/state"), { recursive: true })
+      await site.write("storage/state/backup.json", JSON.stringify({ storedAt: new Date().toISOString() }))
       await logIn(page, site, EMAIL, PASSWORD)
       await openSetting(page, "Technik")
       const verdict = screenOf(page).getByRole("status")
@@ -96,10 +98,11 @@ for (const width of [1440, 390]) {
       const screen = screenOf(page)
       await expect(screen.getByRole("status")).toHaveText("Etwas braucht Hilfe")
       const help = screen.getByRole("list", { name: "Braucht Hilfe" }).first().getByRole("listitem")
-      await expect(help).toHaveCount(2)
+      await expect(help).toHaveCount(3)
       await expect(help.first()).toContainText("Eine geplante Änderung sollte seit 5.1.2026, 8:00 Uhr online sein, lässt sich aber nicht veröffentlichen.")
-      await expect(help.last()).toContainText("Vertrauliches ist nicht geschützt")
-      await expect(help.last()).not.toContainText("storage/")
+      await expect(help.nth(1)).toContainText("Vertrauliches ist nicht geschützt")
+      await expect(help.nth(1)).not.toContainText("storage/")
+      await expect(help.last()).toContainText("Von einer Sicherung ist hier nichts bekannt")
       await shot(page, "technik-hilfe")
 
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
@@ -113,12 +116,14 @@ for (const width of [1440, 390]) {
       await expect(page.getByRole("heading", { name: "Geplante Änderungen" })).toBeVisible()
     })
 
-    test("an admin sees when the last backup was stored, and that they stopped", async ({ page, site }) => {
+    test("no known backup is a question to ask, one that comes is named, and one that stays out needs help", async ({ page, site }) => {
       await reportOf(site, {})
       await logIn(page, site, EMAIL, PASSWORD)
       await openSetting(page, "Technik")
-      await expect(screenOf(page).getByRole("status")).toHaveText("Alles in Ordnung")
-      await expect(screenOf(page)).toContainText("Von einer Sicherung ist hier nichts bekannt.")
+      await expect(screenOf(page).getByRole("status")).toHaveText("Gibt es eine Sicherung?")
+      await expect(screenOf(page).getByRole("list", { name: "Zu klären" }).first()).toContainText("Frag, wer eure Website betreut, ob es eine gibt.")
+      await expect(screenOf(page).getByRole("button", { name: "Text kopieren" })).toBeVisible()
+      await shot(page, "technik-frage")
 
       await mkdir(join(site.root, "storage/state"), { recursive: true })
       await site.write("storage/state/backup.json", JSON.stringify({ storedAt: "2026-01-04T02:10:00Z" }))

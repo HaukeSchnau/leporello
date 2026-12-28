@@ -278,6 +278,9 @@ export const redo = (draft: Draft): Draft => {
     : { ...draft, values: { ...draft.values, ...step.values }, steps: [...draft.steps, inverse(draft, step)], undone: draft.undone.slice(0, -1), typing: null }
 }
 
+/** The draft with nothing to step back or forward to. */
+export const withoutSteps = (draft: Draft): Draft => ({ ...draft, steps: [], undone: [], typing: null })
+
 export const canUndo = (draft: Draft): boolean => draft.steps.length > 0
 
 export const canRedo = (draft: Draft): boolean => draft.undone.length > 0

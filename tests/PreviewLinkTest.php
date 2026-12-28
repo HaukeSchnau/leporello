@@ -120,7 +120,7 @@ final class PreviewLinkTest extends TestCase
         self::assertSame(404, $this->get('/termine/osterbacken/')['status']);
     }
 
-    public function testTheTokenHas128BitsAndIsStoredOnlyAsItsHash(): void
+    public function testTheTokenHas128BitsAndLiesOnlyBesideTheLinksOwnRecord(): void
     {
         self::assertSame(200, $this->autosave(0, ['title' => 'Brotbackkurs am Hafen'])['status']);
         $link = $this->createLink();
@@ -132,9 +132,8 @@ final class PreviewLinkTest extends TestCase
         $token = 'lpv_' . $match[1];
         $stored = array_map(fn (string $file): string => substr($file, strlen("$this->site/")), self::filesUnder("$this->site/storage"));
         self::assertContains('storage/preview-links/' . hash('sha256', $token) . '.json', $stored);
-        foreach (self::filesUnder($this->site) as $file) {
-            self::assertStringNotContainsString($match[1], (string) file_get_contents($file), "$file holds the token.");
-        }
+        $holding = array_filter(self::filesUnder($this->site), static fn (string $file): bool => str_contains((string) file_get_contents($file), $match[1]));
+        self::assertSame(['storage/preview-links/' . hash('sha256', $token) . '.json'], array_values(array_map(fn (string $file): string => substr($file, strlen("$this->site/")), $holding)), 'Nothing that a backup or the repository holds.');
         self::assertSame(404, $this->get('/_leporello/vorschau/lpv_' . str_repeat('A', 22))['status'], 'A guessed token opens nothing.');
     }
 
@@ -245,7 +244,11 @@ final class PreviewLinkTest extends TestCase
             'id' => $link['id'],
             'createdAt' => $link['createdAt'],
             'expiresAt' => $link['expiresAt'],
-        ]], self::links($this->api('GET', 'pages/' . self::KURS . '/preview-links')), 'The list never shows a token again.');
+            'url' => $link['url'],
+        ]], self::links($this->api('GET', 'pages/' . self::KURS . '/preview-links')), 'The link shows for as long as it lives.');
+        $record = "$this->site/storage/preview-links/" . hash('sha256', basename(self::pathOf($link['url']))) . '.json';
+        file_put_contents($record, json_encode(array_diff_key(self::decode((string) file_get_contents($record)), ['token' => true]), JSON_THROW_ON_ERROR));
+        self::assertSame([null], array_column(self::links($this->api('GET', 'pages/' . self::KURS . '/preview-links')), 'url'), 'One from a release that kept no token.');
         self::assertSame(404, $this->api('DELETE', 'pages/' . self::KURS . '/preview-links/pv_01JFQZZZZZZZZZZZZZZZZZZZZZ')['status']);
     }
 

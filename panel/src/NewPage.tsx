@@ -11,6 +11,7 @@ import { Here } from "./Here.ts"
 import { PagePicker } from "./PagePicker.tsx"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Route } from "./Route.ts"
 import { Typed } from "./Typed.ts"
 import { Worded } from "./Worded.tsx"
@@ -132,9 +133,9 @@ export function NewPage(props: { readonly session: Api.Session; readonly dump: D
           </p>
         )}
         <div className="form-acts">
-          <button className="btn-pri" type="submit" disabled={busy}>
+          <Press className="btn-pri" type="submit" running={busy}>
             Weiter
-          </button>
+          </Press>
           <a className="btn-sec" href={area === undefined ? "#/seiten" : Areas.href(area)}>
             Abbrechen
           </a>

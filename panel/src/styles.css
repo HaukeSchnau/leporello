@@ -167,7 +167,7 @@ a {
   text-align: left;
 }
 
-/* The marker's shape differs per state too, so it never depends on colour alone. */
+/* The marker's shape differs per state too, so it never depends on colour alone. Each state has the mark it has in the lists (.st-mk). */
 .dot {
   width: 8px;
   height: 8px;
@@ -177,8 +177,22 @@ a {
   transition: background-color var(--fade), box-shadow var(--fade);
 }
 
+[data-state="online"] > .dot {
+  background: var(--c-ok);
+  box-shadow: none;
+}
+
+[data-state="offline"] > .dot {
+  background: linear-gradient(135deg, transparent 43%, var(--c-mute) 43% 57%, transparent 57%);
+}
+
+[data-state="draft"] > .dot {
+  box-shadow: inset 0 0 0 2px var(--c-edit);
+}
+
 [data-state="edit"] > .dot {
   background: var(--c-edit);
+  border-radius: 1px;
   box-shadow: none;
 }
 
@@ -222,6 +236,26 @@ a {
 .btn-pri:disabled,
 .btn-sec:disabled {
   opacity: 0.4;
+}
+
+/* A press the server has not answered yet (Press.tsx). The button keeps its size, so nothing moves under the pointer. */
+button[aria-busy="true"]:has(> .press-r) {
+  position: relative;
+  cursor: progress;
+}
+.press-l {
+  display: contents;
+  visibility: hidden;
+}
+.press-l * {
+  visibility: hidden;
+}
+.press-r {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  white-space: nowrap;
 }
 
 /* ---------- rail ---------- */
@@ -2253,31 +2287,26 @@ fieldset.img > legend {
   font-size: calc(13px + var(--up));
 }
 
-.teilen-row,
-.teilen-list li {
+.teilen-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
 }
 
-.teilen-hint,
-.teilen-list {
-  color: var(--c-mute);
-}
-
-.teilen-list {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.teilen-new {
+.teilen-new,
+.teilen-link {
   display: grid;
   gap: 8px;
   justify-items: start;
+}
+
+.teilen-new p {
+  margin: 0;
+}
+
+.teilen-link {
+  width: 100%;
 }
 
 .teilen-new .fld {
@@ -4138,7 +4167,7 @@ html {
     order: 5;
   }
   /* Right after Publish there is nothing to publish, and the message needs the room. */
-  .bar-status[data-state="pub"] ~ .bar-acts > .btn-pub:disabled {
+  .bar-status[data-state="pub"] ~ .bar-acts > :is(.btn-pub, .btn-sec:not(.btn-names)):disabled {
     display: none;
   }
   .bar-status {
@@ -4165,6 +4194,10 @@ html {
   }
   .bar-status small {
     font-size: 14px;
+  }
+  /* Beside a draft there is no room for it. Once that is online there is. */
+  .bar-status:not([data-state="pub"]) .bar-photos {
+    display: none;
   }
   /* What to do next says more there than how much is saved. */
   .bar-status:has(> .bar-why) > small {
@@ -4934,11 +4967,18 @@ a.row-a:hover,
   align-items: center;
   column-gap: 8px;
 }
+/* Its button stays in the row under the pointer, and what it opens lies below the row. */
 .seite-h > .teilen {
-  order: 1;
+  display: contents;
 }
-.seite-h > .teilen:has(.teilen-new, .teilen-list, .problem) {
+.seite-h > .teilen > .teilen-row {
+  order: 1;
+  margin-bottom: 12px;
+}
+.seite-h > .teilen > .teilen-new {
+  order: 1;
   flex: 1 1 100%;
+  margin-bottom: 12px;
 }
 .seite-h > .view-hint {
   order: 2;
@@ -5011,11 +5051,13 @@ a.row-a:hover,
     min-height: 60px;
     padding-block: 6px;
   }
+  /* The name gives way first: the card below says it whole, and what visitors see is said nowhere else. */
   .bar:has(.bar-acts) > .bar-page {
-    flex: 0 1 auto;
+    flex: 0 999 auto;
+    min-width: 0;
   }
   .bar-status {
-    flex: 1 1 0;
+    flex: 1 1 250px;
     min-width: 150px;
     display: grid;
     grid-template-columns: auto minmax(0, max-content);

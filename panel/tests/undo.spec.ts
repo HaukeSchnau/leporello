@@ -29,7 +29,7 @@ const status = (page: Page) => page.getByRole("status").filter({ has: page.locat
 const saved = (page: Page) => expect(status(page)).toContainText("Gespeichert")
 
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 
@@ -51,9 +51,9 @@ for (const width of [1440, 390]) {
       await titel(page).fill("Brotbackkurs am Hafen")
       await publish(page)
       expect(await heading(site)).toBe("Brotbackkurs am Hafen")
-      await expect(page.getByRole("button", { name: "Schritt zurück" })).toHaveCount(0)
+      await expect(page.getByRole("button", { name: "Schritt zurück", disabled: false })).toHaveCount(0)
 
-      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       // It says what it takes back before it does.
       const asks = page.getByRole("dialog", { name: "Veröffentlichung zurücknehmen?" })
       await expect(asks).toContainText(/Du hast die Seite „Brotbackkurs am Hafen“ heute, \d\d?:\d\d veröffentlicht\./)
@@ -61,17 +61,73 @@ for (const width of [1440, 390]) {
       await asks.getByRole("button", { name: "Abbrechen" }).click()
       await expect(asks).toHaveCount(0)
       expect(await heading(site)).toBe("Brotbackkurs am Hafen")
-      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       await asks.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
-      await expect(status(page)).toContainText("Rückgängig gemacht. Die Seite ist wieder wie vorher.")
+      await expect(status(page)).toContainText("Zurückgenommen. Die Seite ist wieder wie vorher.")
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       expect(await heading(site)).toBe("Brotbackkurs")
       const published = await logEntry(site, 1)
       const revert = await logEntry(site, 2)
       expect(revert.reverts).toBe(published.id)
       expect(revert.changes).toEqual([{ page: KURS, field: "title", before: "Brotbackkurs am Hafen", after: "Brotbackkurs" }])
+      await expect(page.getByRole("button", { name: "Schritt zurück", disabled: false })).toHaveCount(0)
+    })
+
+    test("once the person has typed on, a step back is all there is, and the history has the rest", async ({ page, site }) => {
+      await openKurs(page, site)
+      await titel(page).fill("Brotbackkurs am Hafen")
+      await publish(page)
+      const takeBack = page.getByRole("button", { name: "Veröffentlichung zurücknehmen" })
+      await expect(takeBack).toBeVisible()
+
+      await titel(page).fill("Brotbackkurs am Deich")
+      await expect(takeBack).toHaveCount(0)
+      await titel(page).press("Control+z")
+      await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
       await expect(page.getByRole("button", { name: "Schritt zurück" })).toBeDisabled()
+      await expect(takeBack, "It would look like one more step back, and acts online.").toHaveCount(0)
+    })
+
+    test("a press says at once that it runs, however long the server takes, and a second one sends nothing", async ({ page, site }) => {
+      await openKurs(page, site)
+      await titel(page).fill("Brotbackkurs am Hafen")
+      await expect(status(page)).toContainText("Gespeichert")
+      let sent = 0
+      let answer = () => {}
+      const held = new Promise<void>((resolve) => (answer = resolve))
+      await page.route("**/change-set/publish", async (route) => {
+        sent++
+        await held
+        await route.continue()
+      })
+
+      await page.locator(".btn-pub").click()
+
+      await expect(page.locator(".btn-pub")).toHaveText("VeröffentlichenLäuft …")
+      await expect(page.locator(".btn-pub")).toHaveAttribute("aria-busy", "true")
+      await expect(status(page)).toContainText("Wird veröffentlicht …")
+      await page.locator(".btn-pub").dispatchEvent("click")
+      answer()
+      await expect(status(page)).toContainText("Veröffentlicht.")
+      expect(sent).toBe(1)
+      expect(await heading(site)).toBe("Brotbackkurs am Hafen")
+    })
+
+    test("a discarded draft lies in the trash and comes back from there", async ({ page, site }) => {
+      await openKurs(page, site)
+      await titel(page).fill("Brotbackkurs am Hafen")
+      await expect(status(page)).toContainText("Gespeichert")
+      await page.getByRole("button", { name: "Änderung verwerfen" }).click()
+      await page.getByRole("dialog").getByRole("button", { name: "Verwerfen", exact: true }).click()
+      await expect(page.getByRole("status").filter({ hasText: "Deine Änderungen sind verworfen." })).toBeVisible()
+
+      await page.goto(`${site.url}/panel/#/papierkorb`)
+      const draft = page.getByRole("list", { name: "Verworfene Entwürfe" }).getByRole("listitem")
+      await expect(draft).toContainText("Titel: „Brotbackkurs am Hafen“ statt „Brotbackkurs“ · verworfen von dir, heute")
+      await draft.getByRole("button", { name: /zurückholen$/ }).click()
+      await page.getByRole("status").getByRole("link", { name: "Seite öffnen" }).click()
+      await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
     })
 
     test("Rückgängig after a colleague edited the same Fields shows a conflict, overwrites nothing, and publishes what the editor picks per Field", async ({ page, site }) => {
@@ -81,23 +137,23 @@ for (const width of [1440, 390]) {
       await publish(page)
       await site.publishAsColleague(KURS, { title: ["Brotbackkurs am Hafen", "Brotbackkurs (ausgebucht)"], raum: ["Hafenspeicher", "Keller"] })
 
-      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
 
-      const conflict = page.getByRole("region", { name: "Rückgängig: inzwischen geändert" })
+      const conflict = page.getByRole("region", { name: "Zurücknehmen: inzwischen geändert" })
       await expect(conflict).toBeVisible()
       await expect(conflict.getByText(/^\W*Konflikt$/)).toBeVisible()
-      await expect(status(page)).toContainText("Rückgängig wartet auf deine Entscheidung")
+      await expect(status(page)).toContainText("Zurücknehmen wartet auf deine Entscheidung")
       expect(await live(site)).toMatchObject({ title: "Brotbackkurs (ausgebucht)", raum: "Keller" })
       expect(await heading(site)).toBe("Brotbackkurs (ausgebucht)")
 
-      const confirm = conflict.getByRole("button", { name: "Freigeben und veröffentlichen" })
+      const confirm = conflict.getByRole("button", { name: "So veröffentlichen" })
       await choose(page, "Titel", "Frühere Fassung zurückholen").click()
       await expect(confirm).toBeDisabled()
       await choose(page, "Raum", "Fassung von jetzt behalten").click()
       await confirm.click()
 
-      await expect(status(page)).toContainText("Rückgängig gemacht.")
+      await expect(status(page)).toContainText("Zurückgenommen.")
       await expect(conflict).toHaveCount(0)
       expect(await live(site)).toMatchObject({ title: "Brotbackkurs", raum: "Keller" })
       expect(await heading(site)).toBe("Brotbackkurs")
@@ -111,10 +167,10 @@ for (const width of [1440, 390]) {
       await titel(page).fill("Brotbackkurs am Hafen")
       await publish(page)
       await site.publishAsColleague(KURS, { title: ["Brotbackkurs am Hafen", "Brotbackkurs (ausgebucht)"] })
-      await page.getByRole("button", { name: "Rückgängig" }).click()
+      await page.getByRole("button", { name: "Veröffentlichung zurücknehmen" }).click()
       await page.getByRole("button", { name: "Ja, zurücknehmen" }).click()
-      const conflict = page.getByRole("region", { name: "Rückgängig: inzwischen geändert" })
-      const confirm = conflict.getByRole("button", { name: "Freigeben und veröffentlichen" })
+      const conflict = page.getByRole("region", { name: "Zurücknehmen: inzwischen geändert" })
+      const confirm = conflict.getByRole("button", { name: "So veröffentlichen" })
       await choose(page, "Titel", "Frühere Fassung zurückholen").click()
 
       await site.publishAsColleague(KURS, { title: ["Brotbackkurs (ausgebucht)", "Brotbackkurs (verschoben)"] })
@@ -126,7 +182,7 @@ for (const width of [1440, 390]) {
       expect((await live(site)).title).toBe("Brotbackkurs (verschoben)")
       await choose(page, "Titel", "Frühere Fassung zurückholen").click()
       await confirm.click()
-      await expect(status(page)).toContainText("Rückgängig gemacht.")
+      await expect(status(page)).toContainText("Zurückgenommen.")
       expect((await live(site)).title).toBe("Brotbackkurs")
 
       // A draft's conflict asks again too.
@@ -138,11 +194,11 @@ for (const width of [1440, 390]) {
       const warning = page.getByRole("region", { name: "Inzwischen online geändert" })
       await choose(page, "Titel", "Meine Fassung behalten").click()
       await site.publishAsColleague(KURS, { title: ["Brotbackkurs für alle", "Brotbackkurs für Kinder"] })
-      await warning.getByRole("button", { name: "Übernehmen" }).click()
+      await warning.getByRole("button", { name: "Weiter mit dieser Auswahl" }).click()
       await expect(choose(page, "Titel", "Diese Fassung behalten")).toContainText("Brotbackkurs für Kinder")
       await expect(choose(page, "Titel", "Meine Fassung behalten")).not.toBeChecked()
       await choose(page, "Titel", "Diese Fassung behalten").click()
-      await warning.getByRole("button", { name: "Übernehmen" }).click()
+      await warning.getByRole("button", { name: "Weiter mit dieser Auswahl" }).click()
       await expect(warning).toHaveCount(0)
       await expect(titel(page)).toHaveValue("Brotbackkurs für Kinder")
     })
@@ -159,9 +215,9 @@ for (const width of [1440, 390]) {
       await expect(notice).toBeVisible()
       expect((await fetch(`${site.url}/kontakt/`)).status).toBe(410)
 
-      await notice.getByRole("button", { name: "Löschen rückgängig machen" }).click()
+      await notice.getByRole("button", { name: "Rückgängig" }).click()
 
-      await expect(page.getByText("Rückgängig gemacht. Die Seite ist wieder da.")).toBeVisible()
+      await expect(page.getByText("Die Seite ist wieder da.")).toBeVisible()
       await expect(page.getByRole("region", { name: "Formular" })).toBeVisible()
       // The bar names the Page from the list of Pages, which has it again.
       await expect(page.getByRole("banner")).toContainText("Kontakt")
@@ -192,14 +248,14 @@ for (const width of [1440, 390]) {
       await expect(warning).toBeVisible()
       await expect(warning.getByRole("radiogroup")).toHaveCount(1)
       await expect(choose(page, "Titel", "Diese Fassung behalten")).toContainText("Brotbackkurs (ausgebucht)")
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(warning).toBeInViewport()
       expect((await live(site)).title).toBe("Brotbackkurs (ausgebucht)")
       expect(reads).not.toContain(`/panel/api/pages/${KURS}`)
       expect(publishes, "The warning comes before any Publish.").toEqual([])
 
       await choose(page, "Titel", "Meine Fassung behalten").click()
-      await warning.getByRole("button", { name: "Übernehmen" }).click()
+      await warning.getByRole("button", { name: "Weiter mit dieser Auswahl" }).click()
       await expect(warning).toHaveCount(0)
       await publish(page)
       expect(await live(site)).toMatchObject({ title: "Brotbackkurs am Hafen", raum: "Keller" })
@@ -221,9 +277,9 @@ for (const width of [1440, 390]) {
         await card.getByRole("radiogroup", { name: "Darstellung" }).getByRole("radio", { name: "Nur Text" }).check()
         await saved(page)
         await site.publishAsColleague(BACKSTUBE, { [`inhalt/${HERO}/titel`]: ["Brot vom Hafen", "Brot vom Deich"] })
-        await page.getByRole("button", { name: "Veröffentlichen" }).click()
+        await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
         await page.getByRole("radio", { name: cta }).click()
-        await page.getByRole("button", { name: "Übernehmen", exact: true }).click()
+        await page.getByRole("button", { name: "Weiter mit dieser Auswahl", exact: true }).click()
         await expect(page.getByRole("region", { name: "Inzwischen online geändert" })).toHaveCount(0)
         await expect(ueberschrift).toHaveValue(decided)
 
@@ -304,9 +360,9 @@ for (const width of [1440, 390]) {
       await rail.getByRole("link", { name: "Brotbackkurs" }).click()
       await expect(titel(page)).toHaveValue("Brotbackkurs")
       await expect(status(page)).toHaveText("Online")
-      await notice.first().getByRole("button", { name: "Ausblenden" }).click()
+      await notice.first().getByRole("button", { name: "Meldung schließen" }).click()
       await expect(notice).toHaveCount(1)
-      await notice.first().getByRole("button", { name: "Ausblenden" }).click()
+      await notice.first().getByRole("button", { name: "Meldung schließen" }).click()
       await expect(notice).toHaveCount(0)
       await page.reload()
       await expect(titel(page)).toBeVisible()

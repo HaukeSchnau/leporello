@@ -30,12 +30,14 @@ import { Minimap } from "./Minimap.tsx"
 import { Narrowed } from "./Narrowed.ts"
 import { Nav } from "./Nav.ts"
 import { NewPage } from "./NewPage.tsx"
+import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
 import { Papierkorb } from "./Papierkorb.tsx"
 import { Leftovers } from "./Leftovers.tsx"
 import { Library } from "./Library.ts"
 import { MediaWorkspace } from "./Datei.tsx"
 import { Mediathek } from "./Mediathek.tsx"
+import { Press } from "./Press.tsx"
 import { Rail, Tabs } from "./Rail.tsx"
 import { Recent } from "./Recent.ts"
 import { Route } from "./Route.ts"
@@ -227,7 +229,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
       case "area":
         return area === undefined ? start : <Bereich key={area.name} area={area} above={Areas.above(area, dump, pages)} pages={pages} drafts={drafts} today={today} />
       case "pages":
-        return <Seiten pages={pages} areas={nav.areas} csrf={session.csrf} account={session.account.id} />
+        return <Seiten pages={pages} areas={nav.areas} drafts={drafts} csrf={session.csrf} account={session.account.id} />
       case "library":
         return <Mediathek key={route.only} controller={controller} only={route.only} />
       case "new":
@@ -276,7 +278,7 @@ function Shell(props: Panel.In & { readonly route: Route.Route }) {
             <a className="bar-back" href={back.href}>
               {back.label}
             </a>
-            {title !== null && page !== Api.SITE && <span className="bar-page">{title}</span>}
+            {title !== null && page !== Api.SITE && <span className="bar-page">{summary === undefined ? title : PageTree.called(summary)}</span>}
             {page === Api.SITE && <span className="bar-page">{item?.label}</span>}
             <UploadSign />
             {open.kind === "editing" && <Status controller={controller} title={title} page={summary} editing={open} />}
@@ -430,7 +432,7 @@ function MovedConflict({ editing, controller, context }: { readonly editing: Edi
       theirs={{ label: "Jetzt online", cta: "Diese Fassung behalten" }}
       mine={{ label: "Dein Entwurf", cta: "Meine Fassung behalten" }}
       footnote={editing.moved.some((moved) => namesNew(editing, moved)) ? "Ein Abschnitt, den jemand neu dazugestellt hat, bleibt in beiden Fassungen." : undefined}
-      confirm="Übernehmen"
+      confirm="Weiter mit dieser Auswahl"
       onConfirm={controller.resolveMoved}
     />
   )
@@ -473,7 +475,7 @@ function Offered({ editing, copy, controller, context }: { readonly editing: Edi
   )
 }
 
-/** A "Rückgängig" that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
+/** A "Veröffentlichung zurücknehmen" that found Fields a colleague changed since: nothing is overwritten until the editor decides. */
 function RevertConflict({ editing, controller, context }: { readonly editing: Editor.Editing; readonly controller: Editor.Controller; readonly context: Context }) {
   const revert = editing.revert
   if (revert === null) return null
@@ -491,15 +493,15 @@ function RevertConflict({ editing, controller, context }: { readonly editing: Ed
   return (
     <Conflicts
       key={revert.id + JSON.stringify(revert.conflicts)}
-      heading="Rückgängig: inzwischen geändert"
-      intro="Diese Stellen wurden danach noch einmal geändert. Rückgängig überschreibt nichts, bis du entscheidest."
+      heading="Zurücknehmen: inzwischen geändert"
+      intro="Diese Stellen wurden danach noch einmal geändert. Online ändert sich nichts, bis du entscheidest."
       rows={rows}
       theirs={{ label: "Jetzt online", cta: "Fassung von jetzt behalten" }}
       mine={{ label: "Vor der Änderung", cta: "Frühere Fassung zurückholen" }}
       footnote={others.length === 0 ? undefined : `Ohne Rückfrage zurückgesetzt: ${others.join(", ")}.`}
-      confirm="Freigeben und veröffentlichen"
+      confirm="So veröffentlichen"
       onConfirm={controller.revert}
-      onCancel={() => void controller.cancelRevert()}
+      onCancel={controller.cancelRevert}
     />
   )
 }
@@ -540,9 +542,7 @@ function Discarded(props: { readonly account: string; readonly discarded: Readon
               Ansehen
             </a>
           )}{" "}
-          <button className="chipbtn" type="button" onClick={() => dismiss(record.id)}>
-            Ausblenden
-          </button>
+          <Close onClick={() => dismiss(record.id)} />
         </p>
       )
     return (
@@ -551,13 +551,17 @@ function Discarded(props: { readonly account: string; readonly discarded: Readon
           <i className="mk-gone" aria-hidden="true" /> Verworfen
         </span>{" "}
         Dein Entwurf für {name} lag 90 Tage unberührt. Leporello hat ihn verworfen, online hat sich nichts geändert.{" "}
-        <button className="chipbtn" type="button" onClick={() => dismiss(record.id)}>
-          Ausblenden
-        </button>
+        <Close onClick={() => dismiss(record.id)} />
       </p>
     )
   })
 }
+
+const Close = (props: { readonly onClick: () => void }) => (
+  <button className="chipbtn" type="button" aria-label="Meldung schließen" onClick={props.onClick}>
+    ×
+  </button>
+)
 
 /** What just happened, and after a Page was deleted, the way to take that back. */
 function Notice({ controller }: { readonly controller: Editor.Controller }) {
@@ -583,30 +587,25 @@ function Notice({ controller }: { readonly controller: Editor.Controller }) {
       {discarded?.notice === notice && (
         <>
           {" "}
-          <button className="chipbtn" type="button" onClick={() => void controller.restoreDiscarded()}>
+          <Press className="chipbtn" onPress={() => controller.restoreDiscarded()}>
             Rückgängig
-          </button>
+          </Press>
         </>
       )}
       {gone !== null && discarded?.notice !== notice && (
         <>
           {" "}
-          <button className="chipbtn" type="button" onClick={() => void controller.revertGone()}>
-            Löschen rückgängig machen
-          </button>
+          <Press className="chipbtn" onPress={() => controller.revertGone()}>
+            Rückgängig
+          </Press>
         </>
       )}{" "}
-      <button
-        className="chipbtn"
-        type="button"
-        aria-label="Meldung schließen"
+      <Close
         onClick={() => {
           registry.set(Editor.noticeAtom, null)
           registry.set(Editor.goneAtom, null)
         }}
-      >
-        ×
-      </button>
+      />
     </p>
   )
 }

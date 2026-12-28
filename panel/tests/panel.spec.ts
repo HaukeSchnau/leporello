@@ -67,7 +67,7 @@ for (const width of [1440, 390]) {
       await expect(titel(page)).toHaveValue("Brotbackkurs am Hafen")
       await expect(status(page)).toContainText("Gespeichert: 1 Änderung")
 
-      await page.getByRole("button", { name: "Veröffentlichen" }).click()
+      await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
       await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
       const live = await page.request.get(`${site.url}/termine/brotbackkurs/`)
       expect(live.status()).toBe(200)
@@ -96,7 +96,7 @@ test("edits count per Field, and undo steps back until a Field drops out at its 
   await expect(titel(page)).toHaveValue("Brotbackkurs")
   await expect(status(page)).toHaveText("Online")
   await expect(undo).toBeDisabled()
-  await expect(page.getByRole("button", { name: "Veröffentlichen" })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Veröffentlichen", exact: true })).toBeDisabled()
   // The set is empty again, so the server deleted it.
   await expect.poll(() => changeSet(page)).toBeNull()
 })
@@ -138,7 +138,7 @@ test("a tab still open on a draft that was published since does not write into t
   await expect(titel(second)).toHaveValue("Brotbackkurs am Hafen")
 
   // The next draft counts its revs from 1 again, as the one the second tab still shows did.
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
   await raum(page).fill("Keller")
   await raum(page).blur()
@@ -163,7 +163,7 @@ test("the panel never autosaves a value its own schema rejects", async ({ page, 
   await raum(page).blur()
   await expect(status(page)).toContainText("Noch nicht alles gespeichert")
 
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(titel(page), "The press leads to what is wrong.").toBeFocused()
   expect((await changeSet(page))?.changes).toEqual([{ field: "raum", before: "Backstube", after: "Keller" }])
   expect(sent.length).toBeGreaterThan(0)

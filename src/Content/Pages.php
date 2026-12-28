@@ -24,6 +24,14 @@ final class Pages
     /** One URL segment: what a path is made of, so a path can never leave `content/` or reach `.changes/`. */
     private const string SEGMENT = '[a-z0-9]+(?:-[a-z0-9]+)*';
 
+    /**
+     * The ID in each page.json read so far, by the hash of its bytes. One request looks for its Pages several times, and
+     * decoding them all took most of an autosave.
+     *
+     * @var array<string, string>
+     */
+    private static array $ids = [];
+
     /** @var array<string, string>|null page ID => path */
     private ?array $paths = null;
 
@@ -249,7 +257,9 @@ final class Pages
         foreach (self::files($this->root) as $file) {
             $path = substr(dirname($file), strlen($this->root) + 1);
             if ($path !== '') {
-                $paths[Page::fromJson($this->read($path), "$path/page.json")->id] ??= $path;
+                $json = $this->read($path);
+                $id = self::$ids[hash('xxh128', $json)] ??= Page::fromJson($json, "$path/page.json")->id;
+                $paths[$id] ??= $path;
             }
         }
 

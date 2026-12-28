@@ -13,6 +13,7 @@ import { Icon } from "./Icon.tsx"
 import { Latest } from "./Latest.ts"
 import { PageTree } from "./PageTree.ts"
 import { Panel } from "./Panel.ts"
+import { Press } from "./Press.tsx"
 import { Recent } from "./Recent.ts"
 import { needsTranslation, PageOpen } from "./Uebersetzung.tsx"
 import { Visibility } from "./Visibility.ts"
@@ -68,6 +69,8 @@ interface Moved {
 interface ListProps {
   readonly pages: ReadonlyArray<Api.PageSummary>
   readonly areas: ReadonlyArray<Areas.Area>
+  /** Everyone's drafts, of which the list shows those of colleagues beside the person's own. */
+  readonly drafts: ReadonlyArray<Api.TeamDraft>
   /** The Page that was open last. */
   readonly current: string | null
 }
@@ -83,7 +86,7 @@ export function PageList(props: Omit<ListProps, "current"> & {
   readonly csrf: string
   readonly account: string
 }) {
-  const { pages, areas, csrf } = props
+  const { pages, areas, drafts, csrf } = props
   const registry = useContext(RegistryContext)
   const list = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState("")
@@ -136,31 +139,31 @@ export function PageList(props: Omit<ListProps, "current"> & {
       />
       <div className="ri-list" ref={list}>
         {query.trim() !== "" ? (
-          <Found pages={PageTree.search(pages, query.trim())} all={pages} current={current} />
+          <Found pages={PageTree.search(pages, query.trim())} all={pages} drafts={drafts} current={current} />
         ) : props.untranslated ? (
           <ul>
             {pages.filter(needsTranslation).map((page) => (
               <li key={page.id}>
-                <PageLink page={page} current={current} />
+                <PageLink page={page} drafts={drafts} current={current} />
                 <PageOpen page={page} />
               </li>
             ))}
           </ul>
         ) : (
           <>
-            <Siblings pages={pages} areas={areas} current={current} folders={folders.filter((folder) => !rare.includes(folder))} depth={0} isOpen={isOpen} isOnTheWay={isOnTheWay} onToggle={look} onMove={move} />
+            <Siblings pages={pages} areas={areas} drafts={drafts} current={current} folders={folders.filter((folder) => !rare.includes(folder))} depth={0} isOpen={isOpen} isOnTheWay={isOnTheWay} onToggle={look} onMove={move} />
             {rare.length > 0 && (
               <details className="rare" open={rare.some(({ page }) => page?.id === current)}>
                 <summary>
-                  Selten gebraucht <span className="ri-count">{rare.length}</span>
-                  {rare.some(({ page }) => page?.draft !== undefined) && (
+                  {rareName(rare)}
+                  {rare.some(({ page }) => page !== null && isDrafted(page, drafts)) && (
                     <small className="ri-draft">
                       <i className="mk-draft" aria-hidden="true" /> Entwurf darin
                     </small>
                   )}
                 </summary>
                 <ul>
-                  {rare.map(({ page }) => page !== null && <li key={page.id}><PageLink page={page} current={current} /></li>)}
+                  {rare.map(({ page }) => page !== null && <li key={page.id}><PageLink page={page} drafts={drafts} current={current} /></li>)}
                 </ul>
               </details>
             )}
@@ -172,13 +175,12 @@ export function PageList(props: Omit<ListProps, "current"> & {
             {moved.undo !== undefined && (
               <>
                 {" "}
-                <button
+                <Press
                   className="chipbtn"
-                  type="button"
-                  onClick={() => moved.undo !== undefined && void run(Api.revert({ csrf, ...moved.undo }).pipe(Effect.as({ text: "Die Reihenfolge ist wieder wie vorher." })))}
+                  onPress={() => moved.undo !== undefined && run(Api.revert({ csrf, ...moved.undo }).pipe(Effect.as({ text: "Die Reihenfolge ist wieder wie vorher." })))}
                 >
                   Rückgängig
-                </button>
+                </Press>
               </>
             )}
           </p>
@@ -189,7 +191,7 @@ export function PageList(props: Omit<ListProps, "current"> & {
 }
 
 /** The Pages a search found, each with the folders it lies in. */
-function Found(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonly all: ReadonlyArray<Api.PageSummary>; readonly current: string | null }) {
+function Found(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonly all: ReadonlyArray<Api.PageSummary>; readonly drafts: ReadonlyArray<Api.TeamDraft>; readonly current: string | null }) {
   const count = props.pages.length
   return (
     <>
@@ -199,7 +201,7 @@ function Found(props: { readonly pages: ReadonlyArray<Api.PageSummary>; readonly
       <ul>
         {props.pages.map((page) => (
           <li key={page.id}>
-            <PageLink page={page} current={props.current}>
+            <PageLink page={page} drafts={props.drafts} current={props.current}>
               <small className="ri-what">{PageTree.trail(props.all, page.path) || PageTree.url(page.path)}</small>
             </PageLink>
           </li>
@@ -264,7 +266,7 @@ function Siblings(props: SiblingsProps) {
   const isDated = ({ page }: PageTree.Folder) => page !== null && PageTree.isDated(page)
   const dated = folders.filter(isDated)
   // The open Page and one with a draft always show, however old.
-  const rest = all ? [] : dated.slice(NEWEST).filter((folder) => folder.page?.id !== props.current && !props.isOnTheWay(folder.path) && ![folder.page, ...pagesIn(folder)].some((page) => page?.draft !== undefined))
+  const rest = all ? [] : dated.slice(NEWEST).filter((folder) => folder.page?.id !== props.current && !props.isOnTheWay(folder.path) && ![folder.page, ...pagesIn(folder)].some((page) => page != null && isDrafted(page, props.drafts)))
   const movable = folders.flatMap(({ page }) => (page !== null && PageTree.isMovable(page) ? [page] : []))
   const ids = movable.map((page) => page.id)
   const position = (id: UniqueIdentifier) => ids.indexOf(String(id)) + 1
@@ -334,19 +336,30 @@ function SortableItem(props: RowProps & { readonly page: Api.PageSummary }) {
   )
 }
 
-const DraftMark = ({ page }: { readonly page: Api.PageSummary }) =>
-  page.draft !== undefined && (
-    <small className="ri-draft">
-      <i className="mk-draft" aria-hidden="true" /> {draftAge(page.draft.days)}
+/** Whether somebody has something on a Page that is not online. */
+const isDrafted = (page: Api.PageSummary, drafts: ReadonlyArray<Api.TeamDraft>) => page.draft !== undefined || drafts.some((draft) => draft.record === page.id)
+
+/** What of a Page is not online yet: the person's own draft with its age, and whose the others are. */
+const DraftMark = ({ page, drafts }: { readonly page: Api.PageSummary; readonly drafts: ReadonlyArray<Api.TeamDraft> }) =>
+  [...(page.draft === undefined ? [] : [draftAge(page.draft.days)]), ...drafts.filter((draft) => draft.record === page.id && !draft.mine).map((draft) => `Entwurf von ${draft.by}`)].map((says) => (
+    <small className="ri-draft" key={says}>
+      <i className="mk-draft" aria-hidden="true" /> {says}
     </small>
-  )
+  ))
+
+/** The Pages hardly anyone opens, by the names of the first two: whoever looks for the Impressum finds it by that. */
+const rareName = (rare: ReadonlyArray<PageTree.Folder>): string => {
+  const names = rare.toSorted((a, b) => PageTree.wanted(a.path) - PageTree.wanted(b.path)).flatMap(({ page }) => (page === null ? [] : [nameOf(page)]))
+  const rest = names.length - 2
+  return rest > 0 ? `${names.slice(0, 2).join(", ")} und ${rest} weitere` : names.join(" und ")
+}
 
 const indentOf = (depth: number) => (depth === 0 ? undefined : { paddingInlineStart: `${16 + depth * 22}px` })
 
 const day = new Intl.DateTimeFormat("de-DE", { dateStyle: "medium", timeZone: "UTC" })
 
 /** The way to a Page, with its date and what sets it apart: that it is new, that not everyone finds it, and a draft of it. */
-function PageLink(props: { readonly page: Api.PageSummary; readonly current: string | null; readonly depth?: number; readonly children?: ReactNode }) {
+function PageLink(props: { readonly page: Api.PageSummary; readonly drafts: ReadonlyArray<Api.TeamDraft>; readonly current: string | null; readonly depth?: number; readonly children?: ReactNode }) {
   const { page } = props
   // The date alone, as it is stored: a local time without a zone, which is never converted.
   const mark = Visibility.mark(page)
@@ -363,7 +376,7 @@ function PageLink(props: { readonly page: Api.PageSummary; readonly current: str
           {page.status === "draft" && <i className="mk-gone" aria-hidden="true" />} {mark}
         </small>
       )}
-      <DraftMark page={page} />
+      <DraftMark page={page} drafts={props.drafts} />
     </a>
   )
 }
@@ -401,8 +414,8 @@ function Row({ handle, ...props }: RowProps & { readonly handle?: ReactNode }) {
           </button>
         ) : (
           <>
-            <PageLink page={page} current={props.current} depth={depth}>
-              {!open && inside.some((child) => child.draft !== undefined) && page.draft === undefined && (
+            <PageLink page={page} drafts={props.drafts} current={props.current} depth={depth}>
+              {!open && inside.some((child) => isDrafted(child, props.drafts)) && !isDrafted(page, props.drafts) && (
                 <small className="ri-draft">
                   <i className="mk-draft" aria-hidden="true" /> Entwurf darin
                 </small>

@@ -1,6 +1,7 @@
 import { useAtom } from "@effect/atom-react"
-import { useEffect, useState } from "react"
+import { useEffect } from "react"
 import { Files } from "./Files.ts"
+import { Press } from "./Press.tsx"
 
 /**
  * What the last press on a file did, with "Rückgängig" beside it. It stays until the person closes it or goes
@@ -8,7 +9,6 @@ import { Files } from "./Files.ts"
  */
 export function Toast() {
   const [done, setDone] = useAtom(Files.doneAtom)
-  const [busy, setBusy] = useState(false)
   useEffect(() => {
     if (done === null) return
     const moved = () => window.location.hash !== done.at && setDone(null)
@@ -26,17 +26,9 @@ export function Toast() {
             </a>
           )}
           {done.undo !== null && (
-            <button
-              className="ts-b"
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setBusy(true)
-                void done.undo?.().finally(() => setBusy(false))
-              }}
-            >
+            <Press className="ts-b" onPress={done.undo}>
               Rückgängig
-            </button>
+            </Press>
           )}
           <button className="ts-b" type="button" aria-label="Meldung schließen" onClick={() => setDone(null)}>
             ×

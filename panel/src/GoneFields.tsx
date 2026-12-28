@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from "react"
 import type { Editor } from "./Editor.ts"
+import { Press } from "./Press.tsx"
 import { Sections } from "./Sections.ts"
 import { Abschnitt, type Context, Wert } from "./Wert.tsx"
 
@@ -18,9 +19,9 @@ export function GoneFields(props: { readonly gone: ReadonlyArray<Editor.Gone>; r
         <Entry key={`${entry.key} ${entry.path}`} entry={entry} context={props.context} />
       ))}
       <div className="cf-acts">
-        <button className="btn-sec" type="button" onClick={() => void props.controller.dropGone()}>
+        <Press className="btn-sec" onPress={() => props.controller.dropGone()}>
           Brauche ich nicht mehr
-        </button>
+        </Press>
       </div>
     </section>
   )
@@ -41,7 +42,7 @@ function Entry({ entry, context }: { readonly entry: Editor.Gone; readonly conte
         {sections.length > 0 ? sections.map((section) => <Abschnitt key={section.id} section={section} context={context} />) : <Wert field={undefined} value={entry.value} context={context} />}
       </div>
       <button className="btn-sm" type="button" onClick={() => void copy()}>
-        {copied ? "Kopiert" : "Text kopieren"}
+        {copied ? "Text kopiert" : "Text kopieren"}
       </button>
     </div>
   )

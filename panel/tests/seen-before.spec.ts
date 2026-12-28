@@ -38,7 +38,7 @@ const jonas = async (browser: Browser, site: Site, width: number): Promise<{ pag
 const titel = (page: Page) => page.getByRole("textbox", { name: "Titel (Pflichtfeld)", exact: true })
 const status = (page: Page) => page.getByRole("status").filter({ has: page.locator(".dot") })
 const publish = async (page: Page) => {
-  await page.getByRole("button", { name: "Veröffentlichen" }).click()
+  await page.getByRole("button", { name: "Veröffentlichen", exact: true }).click()
   await expect(status(page)).toContainText("Veröffentlicht. Die Seite ist online.")
 }
 
@@ -46,7 +46,7 @@ const conflict = (page: Page) => page.getByRole("region", { name: "Inzwischen on
 const theirs = (page: Page, field: string | RegExp) => conflict(page).getByRole("radiogroup", { name: field }).getByRole("radio", { name: "Diese Fassung behalten" })
 const mine = (page: Page, field: string | RegExp) => conflict(page).getByRole("radiogroup", { name: field }).getByRole("radio", { name: "Meine Fassung behalten" })
 const decide = async (page: Page) => {
-  await conflict(page).getByRole("button", { name: "Übernehmen" }).click()
+  await conflict(page).getByRole("button", { name: "Weiter mit dieser Auswahl" }).click()
   await expect(conflict(page)).toHaveCount(0)
 }
 
@@ -201,10 +201,10 @@ for (const width of [1440, 390]) {
       await logIn(page, site)
       await open(page, "Brotbackkurs")
       await titel(page).fill("Kurs im Advent")
-      await page.getByRole("button", { name: "Einplanen" }).click()
-      const planning = page.getByRole("region", { name: "Einplanen" })
+      await page.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
+      const planning = page.getByRole("region", { name: "Später veröffentlichen" })
       await planning.getByLabel("Online ab").fill(`${year}-12-20T00:00`)
-      await planning.getByRole("button", { name: "Einplanen" }).click()
+      await planning.getByRole("button", { name: "Später veröffentlichen", exact: true }).click()
       const entry = (on: Page) => on.getByRole("region", { name: "Auf dieser Seite geplant" })
       await expect(entry(page)).toContainText(`20.12.${year}, 00:00 Uhr`)
       const move = async (on: Page, start: string) => {

@@ -65,7 +65,7 @@ final readonly class ChangeWords
                 $whole->after === null => $set->isScheduledRevert() ? 'Wie geplant gelöscht' : ($set->appliedAt === null ? 'Soll gelöscht werden' : 'Gelöscht'),
                 $set->reverts() !== null => 'Zurückgeholt',
                 $whole->field === '$media' => 'Hochgeladen',
-                $set->author === 'sync' => 'Aus dem Bestand übernommen',
+                $set->author === 'sync' => 'Neu eingespielt',
                 default => $set->appliedAt === null ? 'Neu, noch nie online' : 'Neu angelegt',
             }];
         }
@@ -81,12 +81,16 @@ final readonly class ChangeWords
         $waits = static fn (string $line): string => $line === 'Datei ausgetauscht' ? 'Neue Fassung der Datei' : $line;
         $lines = array_values(array_unique($set->appliedAt === null ? array_map($waits, $lines) : $lines));
         $undone = match (true) {
-            $set->isScheduledRevert() => ['Geplantes Ende'],
-            $set->reverts() !== null => ['Änderung zurückgenommen'],
-            default => [],
+            $set->isScheduledRevert() => 'Geplantes Ende',
+            $set->reverts() !== null => 'Veröffentlichung zurückgenommen',
+            default => null,
         };
+        if ($undone !== null) {
+            // On one line with the first change, since a list has room for only one.
+            return [$lines === [] ? $undone : "$undone. $lines[0]", ...array_slice($lines, 1)];
+        }
 
-        return [...$undone, ...$lines] ?: ['Geändert'];
+        return $lines ?: ['Geändert'];
     }
 
     /**
