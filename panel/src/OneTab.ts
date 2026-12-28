@@ -3,6 +3,8 @@
 
 /** The tab every link to the website opens in. */
 export const WEBSITE = "leporello-website"
+/** The website with "Seite bearbeiten" large and with a word about it, for whoever goes there to change something (src/Http/EditButton.php). */
+export const TO_CLICK = "/_leporello/bearbeiten/zeigen"
 /** The panel's own, which "Seite bearbeiten" on the website names (src/Http/EditButton.php). */
 const PANEL = "leporello-panel"
 

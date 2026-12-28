@@ -408,8 +408,12 @@ export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | nu
   const wanted = useAtomValue(Editor.focusAtom) === path && path !== null
   useEffect(() => {
     if (!wanted) return
-    // On a narrow screen the card shows only once it is placed under its Section.
-    const frame = requestAnimationFrame(() => {
+    const take = () => {
+      // On a narrow screen the card shows only once it is placed under its Section, for which the page has to be there.
+      if (box.current?.checkVisibility({ visibilityProperty: true }) === false) {
+        frame = requestAnimationFrame(take)
+        return
+      }
       registry.set(Editor.focusAtom, null)
       box.current?.scrollIntoView({ block: "center" })
       // A rich text's tools stand before its text, and an empty list or picture has only the button that fills it.
@@ -419,7 +423,8 @@ export const useFocus = (path: string | null, box: RefObject<HTMLDivElement | nu
       if (clicked === "beside") return
       target?.focus({ preventScroll: true })
       if (clicked !== null && target !== undefined) Caret.put(target, clicked)
-    })
+    }
+    let frame = requestAnimationFrame(take)
     return () => cancelAnimationFrame(frame)
   }, [wanted, registry, box, input])
 }

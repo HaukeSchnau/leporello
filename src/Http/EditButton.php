@@ -35,6 +35,14 @@ final readonly class EditButton
     /** The path after PREFIX that puts the button away for the day. */
     private const string AWAY = 'weg';
 
+    /**
+     * The path after PREFIX that whoever goes to the website to change something comes by (panel/src/OneTab.ts): it takes
+     * back that they put the button away, and leads to the home Page with the button as its target. There it stands large
+     * and says what to do with it, until they go on to the next Page. That takes no script and nothing to remember.
+     */
+    private const string SHOWN = 'zeigen';
+    private const string TARGET = 'leporello-bearbeiten';
+
     /** The Page loads it as well, where the rules that start with `:host` match nothing. */
     private const string STYLES = <<<'CSS'
         leporello-edit{position:fixed!important;left:0;bottom:0;z-index:2147483646;margin:0!important}
@@ -45,6 +53,14 @@ final readonly class EditButton
         :host button{justify-content:center;width:44px;padding:0;border:0;border-radius:0 999px 999px 0;background:none}
         :host a:hover,:host button:hover{background:#3a3c40}
         :host a:focus-visible,:host button:focus-visible{outline:2px solid #fff;outline-offset:-4px}
+        :host p{display:none}
+        :host(:target) .bar[hidden]{flex-wrap:wrap;width:min(340px,calc(100vw - 32px));border-radius:20px;font-size:19px;line-height:26px;animation:shown .5s ease-out}
+        :host(:target) p{display:block;flex:1 0 100%;box-sizing:border-box;margin:0;padding:18px 20px 14px;font-weight:400;font-size:17px}
+        :host(:target) a{flex:1;min-height:60px;padding-left:20px;background:#fff;color:#18191b;border-radius:0 0 0 20px}
+        :host(:target) a:hover{background:#e5e6e2}
+        :host(:target) button{width:60px;border-radius:0 0 20px 0}
+        @keyframes shown{from{translate:0 24px;opacity:0}}
+        @media (prefers-reduced-motion:reduce){:host .bar[hidden]{animation:none!important}}
         :host svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
         @media print{leporello-edit,:host .bar{display:none!important}}
         CSS;
@@ -70,7 +86,7 @@ final readonly class EditButton
     }
 
     /**
-     * The button's stylesheet, or its own form's post, which puts it away until midnight.
+     * The button's stylesheet, its own form's post, which puts it away until midnight, or the way that brings it back.
      *
      * @return array{int, string, array<string, string>}
      */
@@ -80,11 +96,14 @@ final readonly class EditButton
         if ($file === self::stylesheet() && $method === 'GET') {
             return [200, self::STYLES, ['Content-Type' => 'text/css; charset=utf-8', 'Cache-Control' => 'public, max-age=31536000, immutable']];
         }
+        $mark = explode('.', $cookie)[0];
+        $session = Sessions::of($this->site)->marked($mark);
+        if ($file === self::SHOWN && $method === 'GET') {
+            return [303, '', ['Location' => '/#' . self::TARGET, 'Set-Cookie' => $session === null ? self::cleared() : self::cookie($mark, $session->expiresAt - time()), 'Cache-Control' => 'no-store']];
+        }
         if ($file !== self::AWAY || $method !== 'POST') {
             return [404, '', ['Cache-Control' => 'no-store']];
         }
-        $mark = explode('.', $cookie)[0];
-        $session = Sessions::of($this->site)->marked($mark);
 
         return [303, '', [
             // Only a path of this Site: after `//` or `/\` a browser reads a host.
@@ -120,7 +139,7 @@ final readonly class EditButton
     {
         $styles = '<link rel="stylesheet" href="' . self::PREFIX . self::stylesheet() . '">';
         $back = htmlspecialchars($path, ENT_QUOTES | ENT_SUBSTITUTE | ENT_HTML5);
-        $button = "<leporello-edit lang=\"de\"><template shadowrootmode=\"open\">$styles<div class=\"bar\" role=\"group\" aria-label=\"Leporello\" hidden>"
+        $button = '<leporello-edit id="' . self::TARGET . "\" lang=\"de\"><template shadowrootmode=\"open\">$styles<div class=\"bar\" role=\"group\" aria-label=\"Leporello\" hidden><p>Geh auf die Seite, die du ändern willst. Dann drück hier:</p>"
             . "<a href=\"/panel/#/seiten/$page\" target=\"" . self::TAB . "\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z\"/></svg>Seite bearbeiten</a>"
             . '<form method="post" action="' . self::PREFIX . self::AWAY . "\"><input type=\"hidden\" name=\"zurueck\" value=\"$back\">"
             . '<button aria-label="Für heute ausblenden" title="Für heute ausblenden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></form>'
